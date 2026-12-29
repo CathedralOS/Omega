@@ -692,7 +692,7 @@ machine seal_less(
 // Checked `.psi` Extraction (Standalone Wire + Inspected ScalarProgram)
 // ============================================================================
 
-machine op_direct_callee(
+public machine op_direct_callee(
     op: @|scalar|::ScalarOperation
 ) -> u64
     reaches none
@@ -705,12 +705,20 @@ machine op_direct_callee(
     }
 }
 
-machine op_requires_runtime_trap(
+public machine op_requires_runtime_trap(
     op: @|scalar|::ScalarOperation
 ) -> bool8
     reaches none
 {
     op.kind == |structural|::OP_TRAPPING_INTEGER || (op.kind == |structural|::OP_FLOAT_RESULT_POLICY && op.constant == (|structural|::FLOAT_POLICY_TRAPPING as u64))
+}
+
+public machine op_is_cpu_nop(
+    op: @|scalar|::ScalarOperation
+) -> bool8
+    reaches none
+{
+    |scalar|::cpu_nop(op)
 }
 
 machine derive_semantic_identity_from_bytes(
@@ -1284,6 +1292,33 @@ public machine extract_psi_index_from_inspected_psi_with_policy(
 ) -> PsiExtractOutcome
     reaches |virtual_memory|::OsPageMemory
 {
+    let empty_rt: [|scalar|::RuntimeIndex; 0] = [];
+    extract_psi_index_from_inspected_psi_with_runtime_indices(
+        psi_bytes,
+        program,
+        machines,
+        parameters,
+        operations,
+        block_rows,
+        block_parameters,
+        @empty_rt[..],
+        require_proof_ledger
+    )
+}
+
+public machine extract_psi_index_from_inspected_psi_with_runtime_indices(
+    psi_bytes: @[u8],
+    program: @|scalar_insp|::ScalarProgram,
+    machines: @[|scalar_insp|::MachineSummary],
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation],
+    block_rows: @[|scalar|::ScalarBlock],
+    block_parameters: @[|scalar|::ScalarValue],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    require_proof_ledger: bool8
+) -> PsiExtractOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
     let env: |envelope|::EnvelopeDecodeResult = decode_envelope_dynamic(psi_bytes, |closed|::default_load_limits());
     let outcome: PsiExtractOutcome = match env.status != |envelope|::ENV_OK {
         true -> PsiExtractOutcome::Failed { missing_proof_ledger: false },
@@ -1318,7 +1353,9 @@ public machine extract_psi_index_from_inspected_psi_with_policy(
                                                         parameters,
                                                         operations,
                                                         block_rows,
-                                                        block_parameters
+                                                        block_parameters,
+                                                        @program.blocks.runtime_indices,
+                                                        rt_rows
                                                     ),
                                                 false -> false
                                             };
@@ -1357,11 +1394,36 @@ public machine extract_psi_index_from_verified_tables(
 ) -> PsiExtractOutcome
     reaches |virtual_memory|::OsPageMemory
 {
+    let empty_rt: [|scalar|::RuntimeIndex; 0] = [];
+    extract_psi_index_from_verified_tables_with_runtime_indices(program, machines, parameters, operations, block_rows, block_parameters, @empty_rt[..])
+}
+
+public machine extract_psi_index_from_verified_tables_with_runtime_indices(
+    program: @|scalar_insp|::ScalarProgram,
+    machines: @[|scalar_insp|::MachineSummary],
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation],
+    block_rows: @[|scalar|::ScalarBlock],
+    block_parameters: @[|scalar|::ScalarValue],
+    rt_rows: @[|scalar|::RuntimeIndex]
+) -> PsiExtractOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: PsiExtractOutcome = match psi_index_new(program.identity.vocabulary_marker, program.identity.program_fingerprint) {
         PsiExtractOutcome::Failed { missing_proof_ledger } -> PsiExtractOutcome::Failed { missing_proof_ledger: missing_proof_ledger },
         PsiExtractOutcome::Ok { index as raw_idx } -> {
             mutable idx: PsiVerificationIndex = move raw_idx;
-            let machines_ok: bool8 = extract_all_machines(@mutable idx, program.count, machines, parameters, operations, block_rows, block_parameters);
+            let machines_ok: bool8 = extract_all_machines(
+                @mutable idx,
+                program.count,
+                machines,
+                parameters,
+                operations,
+                block_rows,
+                block_parameters,
+                @program.blocks.runtime_indices,
+                rt_rows
+            );
             match machines_ok {
                 true -> {
                     psi_index_finalize(@mutable idx);
@@ -1384,7 +1446,9 @@ machine extract_all_machines(
     parameters: @[|scalar|::ScalarValue],
     operations: @[|scalar|::ScalarOperation],
     block_rows: @[|scalar|::ScalarBlock],
-    block_parameters: @[|scalar|::ScalarValue]
+    block_parameters: @[|scalar|::ScalarValue],
+    rt_pool: @|scalar|::RuntimeIndexPool,
+    rt_rows: @[|scalar|::RuntimeIndex]
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
@@ -1411,6 +1475,8 @@ machine extract_all_machines(
                         operations,
                         block_rows,
                         block_parameters,
+                        rt_pool,
+                        rt_rows,
                         @mutable scratch_vals,
                         @mutable scratch_obls
                     );
@@ -1432,6 +1498,8 @@ machine extract_machines_with_scratch(
     operations: @[|scalar|::ScalarOperation],
     block_rows: @[|scalar|::ScalarBlock],
     block_parameters: @[|scalar|::ScalarValue],
+    rt_pool: @|scalar|::RuntimeIndexPool,
+    rt_rows: @[|scalar|::RuntimeIndex],
     scratch_vals: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     scratch_obls: @mutable |dynamic_buffer|::DynamicBuffer<u32>
 ) -> bool8
@@ -1465,6 +1533,8 @@ machine extract_machines_with_scratch(
                                 operations,
                                 block_rows,
                                 block_parameters,
+                                rt_pool,
+                                rt_rows,
                                 scratch_vals,
                                 scratch_obls,
                                 @mutable op_ids,
@@ -1491,6 +1561,8 @@ machine extract_machines_with_scratch(
         ops: @[|scalar|::ScalarOperation],
         blks: @[|scalar|::ScalarBlock],
         blk_params: @[|scalar|::ScalarValue],
+        rt_pool: @|scalar|::RuntimeIndexPool,
+        rt_rows: @[|scalar|::RuntimeIndex],
         s_vals: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         s_obls: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         s_op_ids: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
@@ -1528,6 +1600,8 @@ machine extract_machines_with_scratch(
                                     ops,
                                     blks,
                                     blk_params,
+                                    rt_pool,
+                                    rt_rows,
                                     s_vals,
                                     s_obls,
                                     s_op_ids,
@@ -1559,6 +1633,8 @@ machine extract_machines_with_scratch(
         ops: @[|scalar|::ScalarOperation],
         blks: @[|scalar|::ScalarBlock],
         blk_params: @[|scalar|::ScalarValue],
+        rt_pool: @|scalar|::RuntimeIndexPool,
+        rt_rows: @[|scalar|::RuntimeIndex],
         s_vals: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         s_obls: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         s_op_ids: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
@@ -1594,6 +1670,8 @@ machine extract_machines_with_scratch(
                     true ->
                         collect_ops(
                             ops,
+                            rt_pool,
+                            rt_rows,
                             m.first_operation,
                             m.body.operation_count,
                             s_vals,
@@ -1649,6 +1727,8 @@ machine extract_machines_with_scratch(
                                     ops,
                                     blks,
                                     blk_params,
+                                    rt_pool,
+                                    rt_rows,
                                     s_vals,
                                     s_obls,
                                     s_op_ids,
@@ -1732,8 +1812,50 @@ machine extract_machines_with_scratch(
         transition_result
     }
 
+    machine push_op_obligation(
+        obligation_id: u64,
+        out_obls: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        out_op_obls: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match obligation_id == 0u64 {
+            true -> true,
+            false -> {
+                let pushed: bool8 = |dynamic_buffer|::push_in_place::<u64>(out_op_obls, obligation_id);
+                match pushed && obligation_id <= MAX_U32_U64 {
+                    true -> |dynamic_buffer|::push_in_place::<u32>(out_obls, obligation_id as u32),
+                    false -> pushed
+                }
+            }
+        };
+        outcome
+    }
+
+    machine push_requirement_run(
+        first_id: u64,
+        remaining: u64,
+        out_obls: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        out_op_obls: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> bool8
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false ->
+                match push_op_obligation(first_id, out_obls, out_op_obls) {
+                    false -> false,
+                    true -> push_requirement_run(first_id +| 1u64, remaining - 1u64, out_obls, out_op_obls)
+                }
+        };
+        outcome
+    }
+
     machine collect_ops(
         ops: @[|scalar|::ScalarOperation],
+        rt_pool: @|scalar|::RuntimeIndexPool,
+        rt_rows: @[|scalar|::RuntimeIndex],
         first_op: u64,
         op_count: u64,
         out_vals: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
@@ -1762,28 +1884,17 @@ machine extract_machines_with_scratch(
                             false -> true
                         };
                         let obls_start: u64 = out_op_obls.length;
-                        let ok_o1: bool8 = match ok_v && op.obligation != 0u64 {
-                            true -> {
-                                let p1: bool8 = |dynamic_buffer|::push_in_place::<u64>(out_op_obls, op.obligation);
-                                match p1 && op.obligation <= MAX_U32_U64 {
-                                    true -> |dynamic_buffer|::push_in_place::<u32>(out_obls, op.obligation as u32),
-                                    false -> p1
-                                }
-                            },
-                            false -> ok_v
-                        };
-                        let ok_o2: bool8 = match ok_o1 && op.store_obligation != 0u64 {
-                            true -> {
-                                let p2: bool8 = |dynamic_buffer|::push_in_place::<u64>(out_op_obls, op.store_obligation);
-                                match p2 && op.store_obligation <= MAX_U32_U64 {
-                                    true -> |dynamic_buffer|::push_in_place::<u32>(out_obls, op.store_obligation as u32),
-                                    false -> p2
-                                }
-                            },
-                            false -> ok_o1
+                        let ok_o1: bool8 = ok_v && push_op_obligation(op.obligation, out_obls, out_op_obls);
+                        let ok_o2: bool8 = ok_o1 && push_op_obligation(op.store_obligation, out_obls, out_op_obls);
+                        let rt: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(rt_pool, rt_rows, op.runtime_index_slot);
+                        let ok_o3: bool8 = ok_o2 && push_op_obligation(rt.obligation, out_obls, out_op_obls);
+                        let ok_o4: bool8 = ok_o3 && push_op_obligation(rt.outer_obligation, out_obls, out_op_obls);
+                        let ok_o5: bool8 = match ok_o4 && op.requirements.count != 0u64 && op.requirements.first != 0u64 {
+                            true -> push_requirement_run(op.requirements.first, op.requirements.count, out_obls, out_op_obls),
+                            false -> ok_o4
                         };
                         let obls_len: u64 = out_op_obls.length -| obls_start;
-                        let ok_row: bool8 = match ok_o2 && obls_start <= MAX_U32_U64 && obls_len <= MAX_U32_U64 {
+                        let ok_row: bool8 = match ok_o5 && obls_start <= MAX_U32_U64 && obls_len <= MAX_U32_U64 {
                             true ->
                                 |dynamic_buffer|::push_in_place::<u64>(out_op_ids, op.id) && |dynamic_buffer|::push_in_place::<u64>(
                                     out_callees,
@@ -1799,6 +1910,8 @@ machine extract_machines_with_scratch(
                             true ->
                                 collect_ops(
                                     ops,
+                                    rt_pool,
+                                    rt_rows,
                                     first_op,
                                     op_count,
                                     out_vals,
@@ -2362,7 +2475,8 @@ public machine extract_psi_index_from_psi_bytes(
                     |dynamic_buffer|::as_slice::<|scalar|::ScalarValue>(@core.params),
                     |dynamic_buffer|::as_slice::<|scalar|::ScalarOperation>(@core.ops),
                     |dynamic_buffer|::as_slice::<|scalar|::ScalarBlock>(@core.block_rows),
-                    |dynamic_buffer|::as_slice::<|scalar|::ScalarValue>(@core.block_params)
+                    |dynamic_buffer|::as_slice::<|scalar|::ScalarValue>(@core.block_params),
+                    |dynamic_buffer|::as_slice::<|scalar|::RuntimeIndex>(@aux.rt_rows)
                 )
         };
         outcome
@@ -2426,13 +2540,25 @@ public machine extract_psi_index_from_psi_bytes(
         params: @[|scalar|::ScalarValue],
         ops: @[|scalar|::ScalarOperation],
         block_rows: @[|scalar|::ScalarBlock],
-        block_params: @[|scalar|::ScalarValue]
+        block_params: @[|scalar|::ScalarValue],
+        rt_rows: @[|scalar|::RuntimeIndex]
     ) -> PsiExtractOutcome
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: PsiExtractOutcome = match ws_ro.length == 0u64 {
             true -> PsiExtractOutcome::Failed { missing_proof_ledger: false },
-            false -> extract_psi_index_from_inspected_psi(bytes, @ws_ro[0u64].summary, machines, params, ops, block_rows, block_params)
+            false ->
+                extract_psi_index_from_inspected_psi_with_runtime_indices(
+                    bytes,
+                    @ws_ro[0u64].summary,
+                    machines,
+                    params,
+                    ops,
+                    block_rows,
+                    block_params,
+                    rt_rows,
+                    true
+                )
         };
         outcome
     }

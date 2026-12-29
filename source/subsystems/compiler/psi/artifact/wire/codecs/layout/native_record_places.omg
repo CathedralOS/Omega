@@ -6022,7 +6022,8 @@ public machine read_store(
     let outcome: bool8 = match {
         cursor_position.offset == 0 || locals.discard != 0 -> false,
         |stores|::decode_store_structural_field(@mutable reader, bytes, store) != |codec|::CODEC_OK -> false,
-        store.streaming || store.field != 0 || store.path.len > store.path.segments.length -> false,
+        (store.streaming && store.disposition != |storage|::DISPOSITION_REPLACE_DISCARDABLE) || store.field != 0 || store.path.len > store.path.segments.length ->
+            false,
         _ -> {
             let last_tag: u8 = match store.path.len > 0 && store.path.len <= store.path.segments.length {
                 true -> store.path.segments[store.path.len - 1].tag,
@@ -6522,6 +6523,25 @@ public machine transfer(
 
 // A transfer kills a value on this path. Its declaration and field
 // bindings still describe the value on independent sibling paths.
+public machine consume_decomposed_root(
+    locals: @mutable Locals,
+    place: u64
+) -> bool8 {
+    let outcome: bool8 = match place == 0 || place > locals.slots.length || !locals.slots[place - 1].live || open_view_aliases(locals, place, false) {
+        true -> false,
+        false -> {
+            match owns_root(locals, place) {
+                true -> {
+                    consume(locals, place);
+                },
+                false -> {}
+            };
+            true
+        }
+    };
+    outcome
+}
+
 machine consume(
     locals: @mutable Locals,
     place: u64

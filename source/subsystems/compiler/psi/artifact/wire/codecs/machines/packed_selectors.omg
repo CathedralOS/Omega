@@ -1,19 +1,21 @@
 // Packed operation fields in wire_fields.rs. Read the selector and any
-// immediate, then hand the structural operands back to machine_body_catalog.
+// immediate, then hand the structural operands back to machine_body_catalog
+// and scalar_operation_rows.
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 
-const INTEGER_BINARY: u8 = 142;
-const INTEGER_UNARY: u8 = 143;
-const FLOAT_BINARY: u8 = 148;
-const FLOAT_TERNARY: u8 = 149;
-const FLOAT_UNARY: u8 = 153;
-const INTEGER_TERNARY: u8 = 156;
+public const OP_PACKED_INTEGER_BINARY: u8 = 142u8;
+public const OP_PACKED_INTEGER_UNARY: u8 = 143u8;
+public const OP_PACKED_FLOAT_BINARY: u8 = 148u8;
+public const OP_PACKED_FLOAT_TERNARY: u8 = 149u8;
+public const OP_PACKED_FLOAT_UNARY: u8 = 153u8;
+public const OP_PACKED_INTEGER_TERNARY: u8 = 156u8;
 
 public machine is_packed_operation(
     tag: u8
 ) -> bool8 {
-    tag == INTEGER_UNARY || tag == INTEGER_BINARY || tag == INTEGER_TERNARY || tag == FLOAT_UNARY || tag == FLOAT_BINARY || tag == FLOAT_TERNARY
+    tag == OP_PACKED_INTEGER_UNARY || tag == OP_PACKED_INTEGER_BINARY || tag == OP_PACKED_INTEGER_TERNARY || tag == OP_PACKED_FLOAT_UNARY || tag == OP_PACKED_FLOAT_BINARY
+        || tag == OP_PACKED_FLOAT_TERNARY
 }
 
 public data Operands [copy] {
@@ -21,31 +23,90 @@ public data Operands [copy] {
     count: u64;
 }
 
+public data SelectorDetail [copy] {
+    status: u8;
+    count: u64;
+    selector: u8;
+    immediate: u64;
+}
+
+data ImmediateRead [copy] {
+    status: u8;
+    value: u64;
+}
+
 public machine read_selector(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     tag: u8
 ) -> Operands {
+    let detail: SelectorDetail = read_selector_detail(reader, bytes, tag);
+    Operands { status: detail.status, count: detail.count }
+}
+
+public machine read_selector_detail(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    tag: u8
+) -> SelectorDetail {
     let selector: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let value: u8 = selector.value;
-    let outcome: Operands = match {
-        selector.status != |codec|::CODEC_OK -> Operands { status: selector.status, .. },
-        tag == INTEGER_UNARY && value <= 87 -> Operands { status: read_unary_immediate(reader, bytes, value), count: 1 },
-        tag == INTEGER_BINARY && value <= 208 -> Operands {
-                status: read_binary_immediate(reader, bytes, value),
-                count: 2
-            },
-        tag == INTEGER_TERNARY && value <= 9 -> Operands { status: |codec|::CODEC_OK, count: 3 },
-        tag == FLOAT_UNARY && value <= 29 -> {
-            let status: u8 = match value == 7 {
-                true -> |wire|::read_u8(reader, bytes).status,
-                false -> |codec|::CODEC_OK
-            };
-            Operands { status: status, count: 1 }
+    let outcome: SelectorDetail = match {
+        selector.status != |codec|::CODEC_OK -> SelectorDetail { status: selector.status, .. },
+        tag == OP_PACKED_INTEGER_UNARY && value <= 87u8 -> {
+            let imm: ImmediateRead = read_unary_immediate(reader, bytes, value);
+            SelectorDetail {
+                status: imm.status,
+                count: 1u64,
+                selector: value,
+                immediate: imm.value
+            }
         },
-        tag == FLOAT_BINARY && value <= 30 && value != 3 && value != 7 -> Operands { status: |codec|::CODEC_OK, count: 2 },
-        tag == FLOAT_TERNARY && (value == 0 || value == 3 || (value >= 5 && value <= 8)) -> Operands { status: |codec|::CODEC_OK, count: 3 },
-        _ -> Operands { status: |codec|::CODEC_ERR_INVALID_TAG, .. }
+        tag == OP_PACKED_INTEGER_BINARY && value <= 208u8 -> {
+            let imm: ImmediateRead = read_binary_immediate(reader, bytes, value);
+            SelectorDetail {
+                status: imm.status,
+                count: 2u64,
+                selector: value,
+                immediate: imm.value
+            }
+        },
+        tag == OP_PACKED_INTEGER_TERNARY && value <= 9u8 -> SelectorDetail {
+                status: |codec|::CODEC_OK,
+                count: 3u64,
+                selector: value,
+                immediate: 0u64
+            },
+        tag == OP_PACKED_FLOAT_UNARY && value <= 29u8 -> {
+            let imm: ImmediateRead = match value == 7u8 {
+                true -> {
+                    let mask: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                    ImmediateRead { status: mask.status, value: mask.value as u64 }
+                },
+                false -> ImmediateRead { status: |codec|::CODEC_OK, value: 0u64 }
+            };
+            SelectorDetail {
+                status: imm.status,
+                count: 1u64,
+                selector: value,
+                immediate: imm.value
+            }
+        },
+        tag == OP_PACKED_FLOAT_BINARY && value <= 30u8 && value != 3u8 && value != 7u8 ->
+            SelectorDetail {
+                status: |codec|::CODEC_OK,
+                count: 2u64,
+                selector: value,
+                immediate: 0u64
+            },
+        tag == OP_PACKED_FLOAT_TERNARY && (value == 0u8 || value == 3u8 || (value >= 5u8 && value <= 8u8)) ->
+            SelectorDetail {
+                status: |codec|::CODEC_OK,
+                count: 3u64,
+                selector: value,
+                immediate: 0u64
+            },
+        _ -> SelectorDetail { status: |codec|::CODEC_ERR_INVALID_TAG, .. }
     };
     outcome
 }
@@ -54,29 +115,24 @@ machine read_binary_immediate(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     selector: u8
-) -> u8 {
-    let outcome: u8 = match {
-        selector == 2 -> {
+) -> ImmediateRead {
+    let outcome: ImmediateRead = match {
+        selector == 2u8 -> {
             // ShuffleI16x8 has eight byte indexes into sixteen input lanes.
             // Read the whole array first. Each index must fit in four bits.
             let lanes: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
             match {
-                lanes.status != |codec|::CODEC_OK -> lanes.status,
-                _ -> {
-                    match (lanes.value & 0xf0f0f0f0f0f0f0f0u64) != 0 {
-                        true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                        false -> |codec|::CODEC_OK
-                    }
-                }
+                lanes.status != |codec|::CODEC_OK -> ImmediateRead { status: lanes.status, value: 0u64 },
+                (lanes.value & 0xf0f0f0f0f0f0f0f0u64) != 0u64 -> ImmediateRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 },
+                _ -> ImmediateRead { status: |codec|::CODEC_OK, value: lanes.value }
             }
         },
-        selector == 67 || selector == 148 -> read_bounded_count(reader, bytes, 15),
-        _ -> {
-            match selector == 149 {
-                true -> |wire|::read_u8(reader, bytes).status,
-                false -> |codec|::CODEC_OK
-            }
-        }
+        selector == 67u8 || selector == 148u8 -> read_bounded_count(reader, bytes, 15u8),
+        selector == 149u8 -> {
+            let mask: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            ImmediateRead { status: mask.status, value: mask.value as u64 }
+        },
+        _ -> ImmediateRead { status: |codec|::CODEC_OK, value: 0u64 }
     };
     outcome
 }
@@ -85,20 +141,19 @@ machine read_unary_immediate(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     selector: u8
-) -> u8 {
-    let outcome: u8 = match {
-        selector == 0 || selector == 23 || selector == 24 || selector == 29 || selector == 30 || selector == 37 || selector == 73 || selector == 86 ->
-            read_bounded_count(reader, bytes, 15),
-        selector == 7 || selector == 15 || selector == 20 || selector == 21 || selector == 32 || selector == 33 || selector == 38 || selector == 71 ->
-            read_bounded_count(reader, bytes, 31),
-        selector == 25 || selector == 26 -> read_bounded_count(reader, bytes, 63),
-        selector == 36 || selector == 41 -> read_bounded_count(reader, bytes, 8),
-        _ -> {
-            match selector == 31 {
-                true -> |wire|::read_u8(reader, bytes).status,
-                false -> |codec|::CODEC_OK
-            }
-        }
+) -> ImmediateRead {
+    let outcome: ImmediateRead = match {
+        selector == 0u8 || selector == 23u8 || selector == 24u8 || selector == 29u8 || selector == 30u8 || selector == 37u8 || selector == 73u8 || selector == 86u8 ->
+            read_bounded_count(reader, bytes, 15u8),
+        selector == 7u8 || selector == 15u8 || selector == 20u8 || selector == 21u8 || selector == 32u8 || selector == 33u8 || selector == 38u8 || selector == 71u8 ->
+            read_bounded_count(reader, bytes, 31u8),
+        selector == 25u8 || selector == 26u8 -> read_bounded_count(reader, bytes, 63u8),
+        selector == 36u8 || selector == 41u8 -> read_bounded_count(reader, bytes, 8u8),
+        selector == 31u8 -> {
+            let mask: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            ImmediateRead { status: mask.status, value: mask.value as u64 }
+        },
+        _ -> ImmediateRead { status: |codec|::CODEC_OK, value: 0u64 }
     };
     outcome
 }
@@ -107,16 +162,12 @@ machine read_bounded_count(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     maximum: u8
-) -> u8 {
+) -> ImmediateRead {
     let count: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    let outcome: u8 = match {
-        count.status != |codec|::CODEC_OK -> count.status,
-        _ -> {
-            match count.value > maximum {
-                true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                false -> |codec|::CODEC_OK
-            }
-        }
+    let outcome: ImmediateRead = match {
+        count.status != |codec|::CODEC_OK -> ImmediateRead { status: count.status, value: 0u64 },
+        count.value > maximum -> ImmediateRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 },
+        _ -> ImmediateRead { status: |codec|::CODEC_OK, value: count.value as u64 }
     };
     outcome
 }

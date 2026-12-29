@@ -3,6 +3,11 @@
 // Mirrors unit tests in `x86_64_decode.rs` and `aarch64_decode.rs`, plus coverage
 // for AArch64 pre/post-indexed frame transfers emitted by `source/`.
 
+use {system}/virtual_memory/virtual_memory.omg;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg as scalar_insp;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/machines/packed_selectors.omg as packed;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use x86_64_decode.omg as x86;
 use aarch64_decode.omg as a64;
 use psi_extract.omg as psi;
@@ -10,6 +15,7 @@ use verify.omg;
 
 public trait NativePccVerifierTests {
     machine run()
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -357,4 +363,220 @@ public machine test_full_context_exits_require_exact_frame_and_register_restore(
             }
         };
     }
+}
+
+public machine test_psi_extract_stage10_ops_obligations_and_fail_closed_twins()
+    satisfies NativePccVerifierTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+    let bool_ty: |scalar|::ScalarType = |scalar|::boolean_type();
+    let unit_ty: |scalar|::ScalarType = |scalar|::unit_result_type();
+
+    mutable program: |scalar_insp|::ScalarProgram;
+    program.count = 1u64;
+    program.identity.vocabulary_marker = 335u16;
+    program.identity.program_fingerprint[0u64] = 0x5au8;
+    mutable rt_rows: [|scalar|::RuntimeIndex; 4];
+    mutable rt_slot_atomic: u16 = 0u16;
+    mutable rt_slot_packed: u16 = 0u16;
+    require_ok(|scalar|::alloc_runtime_index(
+        @mutable program.blocks.runtime_indices,
+        @mutable rt_rows[..],
+        @mutable rt_slot_atomic,
+        |scalar|::RuntimeIndex {
+            value: 1u64,
+            obligation: 102u64,
+            outer_value: 2u64,
+            outer_obligation: 103u64,
+            ..
+        }
+    ));
+    require_ok(|scalar|::alloc_runtime_index(
+        @mutable program.blocks.runtime_indices,
+        @mutable rt_rows[..],
+        @mutable rt_slot_packed,
+        |scalar|::RuntimeIndex { value: 3u64, obligation: 104u64, .. }
+    ));
+
+    mutable machines: [|scalar_insp|::MachineSummary; 1];
+    machines[0u64].id = 7u64;
+    machines[0u64].first_parameter = 0u64;
+    machines[0u64].first_operation = 0u64;
+    machines[0u64].body.ok = true;
+    machines[0u64].body.parameter_count = 1u64;
+    machines[0u64].body.operation_count = 11u64;
+    machines[0u64].body.first_block = 0u64;
+    machines[0u64].body.block_count = 1u64;
+    machines[0u64].body.entry_block = 1u64;
+
+    mutable params: [|scalar|::ScalarValue; 1];
+    params[0u64] = |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty };
+    mutable block_rows: [|scalar|::ScalarBlock; 1];
+    block_rows[0u64] = |scalar|::ScalarBlock { id: 1u64, first_op: 0u64, op_count: 11u64, .. };
+    let block_params: [|scalar|::ScalarValue; 0] = [];
+
+    mutable ops: [|scalar|::ScalarOperation; 11];
+    ops[0u64] = |scalar|::ScalarOperation {
+        id: 10u64,
+        kind: |scalar|::OP_CPU_SUPPORTS,
+        result: |scalar|::ScalarValue { id: 10u64, scalar_type: bool_ty },
+        ..
+    };
+    ops[1u64] = |scalar|::ScalarOperation {
+        id: 11u64,
+        kind: |structural|::OP_INTEGER_BIT_OP,
+        result: |scalar|::ScalarValue { id: 11u64, scalar_type: u64_ty },
+        ..
+    };
+    ops[2u64] = |scalar|::ScalarOperation {
+        id: 12u64,
+        kind: |scalar|::OP_ATOMIC_FENCE,
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    ops[3u64] = |scalar|::ScalarOperation {
+        id: 13u64,
+        kind: |scalar|::OP_ATOMIC_ACCESS_RESTRICTED,
+        result: |scalar|::ScalarValue { id: 12u64, scalar_type: u64_ty },
+        obligation: 101u64,
+        runtime_index_slot: rt_slot_atomic,
+        ..
+    };
+    ops[4u64] = |scalar|::ScalarOperation {
+        id: 14u64,
+        kind: |packed|::OP_PACKED_INTEGER_BINARY,
+        runtime_index_slot: rt_slot_packed,
+        ..
+    };
+    ops[5u64] = |scalar|::ScalarOperation {
+        id: 15u64,
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED,
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        store_obligation: 105u64,
+        ..
+    };
+    ops[6u64] = |scalar|::ScalarOperation {
+        id: 16u64,
+        kind: |scalar|::OP_REGISTER_ACCESS_PLAIN,
+        constant: 0x0509u64,
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    ops[7u64] = |scalar|::ScalarOperation {
+        id: 17u64,
+        kind: |scalar|::OP_REGISTER_ACCESS_SERVICE,
+        constant: 0x0302u64,
+        callee: 99u64,
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    ops[8u64] = |scalar|::ScalarOperation {
+        id: 18u64,
+        kind: |structural|::OP_TRAPPING_INTEGER,
+        result: |scalar|::ScalarValue { id: 13u64, scalar_type: u64_ty },
+        ..
+    };
+    ops[9u64] = |scalar|::ScalarOperation {
+        id: 19u64,
+        kind: |structural|::OP_FLOAT_RESULT_POLICY,
+        constant: |structural|::FLOAT_POLICY_TRAPPING as u64,
+        result: |scalar|::ScalarValue { id: 14u64, scalar_type: u64_ty },
+        ..
+    };
+    ops[10u64] = |scalar|::ScalarOperation {
+        id: 20u64,
+        kind: |scalar|::SCALAR_CALL,
+        callee: 42u64,
+        result: |scalar|::ScalarValue { id: 15u64, scalar_type: u64_ty },
+        ..
+    };
+    ops[10u64].requirements.first = 201u64;
+    ops[10u64].requirements.count = 2u64;
+
+    // Direct classification helper parity checks.
+    require_ok(|psi|::op_is_cpu_nop(@ops[6u64]) && !|psi|::op_is_cpu_nop(@ops[7u64]));
+    require_ok(|psi|::op_direct_callee(@ops[7u64]) == 0u64 && |psi|::op_direct_callee(@ops[10u64]) == 42u64);
+    require_ok(|psi|::op_requires_runtime_trap(@ops[8u64]) && |psi|::op_requires_runtime_trap(@ops[9u64]) && !|psi|::op_requires_runtime_trap(@ops[0u64]));
+
+    match |psi|::extract_psi_index_from_verified_tables_with_runtime_indices(
+            @program,
+            @machines[..],
+            @params[..],
+            @ops[..],
+            @block_rows[..],
+            @block_params[..],
+            @rt_rows[..]
+        ) {
+        |psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } -> {
+            crash Trap;
+        },
+        |psi|::PsiExtractOutcome::Ok { index as raw_idx } -> {
+            let idx: |psi|::PsiVerificationIndex = move raw_idx;
+            let m_slot: u64 = |psi|::psi_index_find_machine(@idx, 7u64);
+            require_ok(m_slot != |psi|::NO_INDEX);
+            require_ok(|psi|::psi_index_has_value(@idx, m_slot, 1u32) && |psi|::psi_index_has_value(@idx, m_slot, 10u32) && |psi|::psi_index_has_value(
+                @idx,
+                m_slot,
+                11u32
+            ) && |psi|::psi_index_has_value(@idx, m_slot, 12u32) && |psi|::psi_index_has_value(@idx, m_slot, 15u32) && !|psi|::psi_index_has_value(
+                @idx,
+                m_slot,
+                999u32
+            ));
+            require_ok(|psi|::psi_index_has_obligation(@idx, m_slot, 101u32) && |psi|::psi_index_has_obligation(@idx, m_slot, 102u32) && |psi|::psi_index_has_obligation(
+                @idx,
+                m_slot,
+                103u32
+            ) && |psi|::psi_index_has_obligation(@idx, m_slot, 104u32) && |psi|::psi_index_has_obligation(@idx, m_slot, 105u32) && |psi|::psi_index_has_obligation(
+                @idx,
+                m_slot,
+                201u32
+            ) && |psi|::psi_index_has_obligation(@idx, m_slot, 202u32) && !|psi|::psi_index_has_obligation(@idx, m_slot, 203u32));
+
+            let atomic_slot: u64 = |psi|::psi_index_find_operation(@idx, m_slot, 13u32);
+            let atomic_row: |psi|::PsiOpSummary = |psi|::psi_index_operation(@idx, atomic_slot);
+            require_ok(atomic_row.obligations_len == 3u32 && |psi|::psi_index_operation_obligation(@idx, atomic_row.obligations_start as u64) == 101u64
+                && |psi|::psi_index_operation_obligation(@idx, (atomic_row.obligations_start as u64) + 1u64) == 102u64 && |psi|::psi_index_operation_obligation(
+                @idx,
+                (atomic_row.obligations_start as u64) + 2u64
+            ) == 103u64);
+
+            let call_slot: u64 = |psi|::psi_index_find_operation(@idx, m_slot, 20u32);
+            let call_row: |psi|::PsiOpSummary = |psi|::psi_index_operation(@idx, call_slot);
+            require_ok(call_row.direct_callee == 42u64 && call_row.obligations_len == 2u32 && |psi|::psi_index_operation_obligation(
+                @idx,
+                call_row.obligations_start as u64
+            ) == 201u64 && |psi|::psi_index_operation_obligation(@idx, (call_row.obligations_start as u64) + 1u64) == 202u64);
+
+            let trap_slot: u64 = |psi|::psi_index_find_operation(@idx, m_slot, 19u32);
+            require_ok(|psi|::psi_index_operation(@idx, trap_slot).requires_runtime_trap);
+
+            |psi|::psi_index_release(move idx);
+        }
+    };
+
+    // Fail-closed negative twins on truncated / malformed .psi bytes.
+    let target_name: [u8; 12] = [
+        108u8, 105u8, 110u8, 117u8, 120u8, 95u8, 120u8, 56u8, 54u8, 95u8, 54u8, 52u8
+    ];
+    let empty_psi: [u8; 0] = [];
+    match |psi|::extract_psi_index_from_psi_bytes(@empty_psi[..], @target_name[..]) {
+        |psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } -> {},
+        |psi|::PsiExtractOutcome::Ok { index as leak_empty } -> {
+            |psi|::psi_index_release(move leak_empty);
+            crash Trap;
+        }
+    };
+    let bad_psi: [u8; 12] = [
+        0x50u8, 0x53u8, 0x49u8, 0x54u8, 0x45u8, 0x52u8, 0x4du8, 0x00u8, 0xffu8, 0xffu8, 0xffu8, 0xffu8
+    ];
+    match |psi|::extract_psi_index_from_psi_bytes(@bad_psi[..], @target_name[..]) {
+        |psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } -> {},
+        |psi|::PsiExtractOutcome::Ok { index as leak_bad } -> {
+            |psi|::psi_index_release(move leak_bad);
+            crash Trap;
+        }
+    };
 }
