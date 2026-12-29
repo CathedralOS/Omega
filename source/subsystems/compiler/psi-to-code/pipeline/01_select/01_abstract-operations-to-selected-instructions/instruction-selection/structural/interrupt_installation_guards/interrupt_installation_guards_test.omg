@@ -27,6 +27,92 @@ machine assert_true(
     }
 }
 
+machine is_custody_status(
+    status: |interrupt_installation_guards_lowering|::IgStatus
+) -> bool8 {
+    transition status {
+        |interrupt_installation_guards_lowering|::IgStatus::Ok -> false,
+        |interrupt_installation_guards_lowering|::IgStatus::Custody -> true,
+        |interrupt_installation_guards_lowering|::IgStatus::CapacityExceeded -> false
+    }
+}
+
+machine is_conditional_branch_to_zero(
+    block: |interrupt_installation_guards_lowering|::IgBlock,
+    expected_zero_block: u32
+) -> bool8 {
+    transition block.terminator {
+        |interrupt_installation_guards_lowering|::IgTerminatorKind::Jump -> false,
+        |interrupt_installation_guards_lowering|::IgTerminatorKind::ConditionalBranch ->
+            block.when_nonzero_block != block.when_zero_block && block.when_zero_block == expected_zero_block
+    }
+}
+
+machine is_compare_i64_zero(
+    kind: |interrupt_installation_guards_lowering|::IgInstKind
+) -> bool8 {
+    transition kind {
+        |interrupt_installation_guards_lowering|::IgInstKind::MaterializeI64 -> false,
+        |interrupt_installation_guards_lowering|::IgInstKind::WrappingAddI64 -> false,
+        |interrupt_installation_guards_lowering|::IgInstKind::WrappingSubtractI64 -> false,
+        |interrupt_installation_guards_lowering|::IgInstKind::WrappingMultiplyI64 -> false,
+        |interrupt_installation_guards_lowering|::IgInstKind::WrappingShiftLeftI64 -> false,
+        |interrupt_installation_guards_lowering|::IgInstKind::BitwiseAndI64 -> false,
+        |interrupt_installation_guards_lowering|::IgInstKind::BitwiseOrI64 -> false,
+        |interrupt_installation_guards_lowering|::IgInstKind::CompareI64 -> false,
+        |interrupt_installation_guards_lowering|::IgInstKind::CompareI64Zero -> true,
+        |interrupt_installation_guards_lowering|::IgInstKind::MaterializeBooleanEqual -> false,
+        |interrupt_installation_guards_lowering|::IgInstKind::MaterializeBooleanU64LessThan -> false,
+        |interrupt_installation_guards_lowering|::IgInstKind::MaterializeBooleanU64LessOrEqual -> false,
+        |interrupt_installation_guards_lowering|::IgInstKind::Load8 -> false,
+        |interrupt_installation_guards_lowering|::IgInstKind::Load16 -> false,
+        |interrupt_installation_guards_lowering|::IgInstKind::Load32 -> false,
+        |interrupt_installation_guards_lowering|::IgInstKind::Load64 -> false,
+        |interrupt_installation_guards_lowering|::IgInstKind::Store -> false,
+        |interrupt_installation_guards_lowering|::IgInstKind::AddressOffset -> false,
+        |interrupt_installation_guards_lowering|::IgInstKind::ImageAddressRetainedEntryStart -> false,
+        |interrupt_installation_guards_lowering|::IgInstKind::FrameAddressActivationBase -> false,
+        |interrupt_installation_guards_lowering|::IgInstKind::InstalledInterruptCpuCheck -> false
+    }
+}
+
+machine check_simultaneous_pair(
+    first_placement: u64,
+    second_placement: u64,
+    placements: @[u64]
+) -> |interrupt_installation_guards|::PairRelationResult {
+    |interrupt_installation_guards|::validate_simultaneous_pair_relation(first_placement, second_placement, true, true, true, placements)
+}
+
+machine check_stack_bounds(
+    interrupt_stack_table_index: u64,
+    stack_words: u64,
+    stack_top: u64,
+    alignment: u64,
+    required_bytes: u64,
+    root_slot_from_top: u64,
+    has_root_interval: bool8,
+    root_start: u64,
+    root_end: u64,
+    has_prior_root: bool8,
+    prior_root: u64
+) -> |interrupt_installation_guards|::RuntimeStackCheckResult {
+    |interrupt_installation_guards|::validate_runtime_stack_bounds(
+        interrupt_stack_table_index,
+        4096u64,
+        stack_words,
+        stack_top,
+        alignment,
+        required_bytes,
+        root_slot_from_top,
+        has_root_interval,
+        root_start,
+        root_end,
+        has_prior_root,
+        prior_root
+    )
+}
+
 public machine test_roster_layout_and_simultaneous_pairs()
     satisfies InterruptInstallationGuardsTests::run
     crashes? Trap
@@ -45,15 +131,7 @@ public machine test_roster_layout_and_simultaneous_pairs()
     assert_true(!|interrupt_installation_guards|::binary_search_placement(@ordered[..], 5u64));
     // Unsorted/duplicate placement slices fail closed in binary search and pair relation checks.
     assert_true(!|interrupt_installation_guards|::binary_search_placement(@unordered[..], 4u64));
-    let pair_unsorted: |interrupt_installation_guards|::PairRelationResult = |interrupt_installation_guards|::validate_simultaneous_pair_relation(
-        1u64,
-        4u64,
-        true,
-        true,
-        true,
-        @unordered[..]
-    );
-    assert_true(!pair_unsorted.valid);
+    assert_true(!check_simultaneous_pair(1u64, 4u64, @unordered[..]).valid);
 
     let entries: [|interrupt_installation_guards|::GuardPlacementEntry; 2] = [
         |interrupt_installation_guards|::GuardPlacementEntry {
@@ -69,37 +147,15 @@ public machine test_roster_layout_and_simultaneous_pairs()
             is_dedicated_stack: true
         }
     ];
-    let cp: |interrupt_installation_guards|::CounterpartResult = |interrupt_installation_guards|::find_unique_counterpart(@entries[..], 4u64);
-    assert_true(cp.found && cp.entry_index == 1u64);
+    let counterpart: |interrupt_installation_guards|::CounterpartResult = |interrupt_installation_guards|::find_unique_counterpart(@entries[..], 4u64);
+    assert_true(counterpart.found && counterpart.entry_index == 1u64);
 
     // Reciprocal pair: (1, 4) emits check; (4, 1) is valid but skipped (canonical order); (1, 1) rejected.
-    let pair_fwd: |interrupt_installation_guards|::PairRelationResult = |interrupt_installation_guards|::validate_simultaneous_pair_relation(
-        1u64,
-        4u64,
-        true,
-        true,
-        true,
-        @ordered[..]
-    );
-    assert_true(pair_fwd.valid && pair_fwd.emit_disjoint_check);
-    let pair_rev: |interrupt_installation_guards|::PairRelationResult = |interrupt_installation_guards|::validate_simultaneous_pair_relation(
-        4u64,
-        1u64,
-        true,
-        true,
-        true,
-        @ordered[..]
-    );
-    assert_true(pair_rev.valid && !pair_rev.emit_disjoint_check);
-    let pair_self: |interrupt_installation_guards|::PairRelationResult = |interrupt_installation_guards|::validate_simultaneous_pair_relation(
-        1u64,
-        1u64,
-        true,
-        true,
-        true,
-        @ordered[..]
-    );
-    assert_true(!pair_self.valid);
+    let pair_forward: |interrupt_installation_guards|::PairRelationResult = check_simultaneous_pair(1u64, 4u64, @ordered[..]);
+    assert_true(pair_forward.valid && pair_forward.emit_disjoint_check);
+    let pair_reverse: |interrupt_installation_guards|::PairRelationResult = check_simultaneous_pair(4u64, 1u64, @ordered[..]);
+    assert_true(pair_reverse.valid && !pair_reverse.emit_disjoint_check);
+    assert_true(!check_simultaneous_pair(1u64, 1u64, @ordered[..]).valid);
 
     assert_true(|interrupt_installation_guards|::intervals_are_disjoint(100u64, 200u64, 200u64, 300u64));
     assert_true(!|interrupt_installation_guards|::intervals_are_disjoint(100u64, 201u64, 200u64, 300u64));
@@ -116,18 +172,17 @@ public machine test_x86_vector_frames_and_runtime_stack_bounds()
     assert_true(|interrupt_installation_guards|::x86_vector_has_error_code(14u64));
     assert_true(!|interrupt_installation_guards|::x86_vector_has_error_code(32u64));
 
-    let pf_ok: |interrupt_installation_guards|::ArrivalFrameResult = |interrupt_installation_guards|::validate_arrival_frame_agreement(
+    let page_fault_valid: |interrupt_installation_guards|::ArrivalFrameResult = |interrupt_installation_guards|::validate_arrival_frame_agreement(
         14u64 * 16u64,
         |interrupt_installation_guards|::PROTOCOL_ACKNOWLEDGEMENT,
         |interrupt_installation_guards|::FRAME_ERROR_CODE
     );
-    assert_true(pf_ok.valid && pf_ok.vector == 14u64);
-    let pf_bad: |interrupt_installation_guards|::ArrivalFrameResult = |interrupt_installation_guards|::validate_arrival_frame_agreement(
+    assert_true(page_fault_valid.valid && page_fault_valid.vector == 14u64);
+    assert_true(!|interrupt_installation_guards|::validate_arrival_frame_agreement(
         14u64 * 16u64,
         |interrupt_installation_guards|::PROTOCOL_ACKNOWLEDGEMENT,
         |interrupt_installation_guards|::FRAME_NO_ERROR_CODE
-    );
-    assert_true(!pf_bad.valid);
+    ).valid);
     // Unaligned gate offset, out-of-range vector (> 255), unknown protocol, and unknown frame_kind fail closed.
     assert_true(!|interrupt_installation_guards|::validate_arrival_frame_agreement(
         14u64 * 16u64 + 8u64,
@@ -148,9 +203,8 @@ public machine test_x86_vector_frames_and_runtime_stack_bounds()
     assert_true(!|interrupt_installation_guards|::validate_stack_requirement(4096u64, 64u64, 8u64));
 
     // Valid IST=1 stack [4096..8192), top=8192 (16-aligned), disjoint from root [0..4096), ack root at 8192-64=8128.
-    let st_ok: |interrupt_installation_guards|::RuntimeStackCheckResult = |interrupt_installation_guards|::validate_runtime_stack_bounds(
+    let valid_stack_bounds: |interrupt_installation_guards|::RuntimeStackCheckResult = check_stack_bounds(
         1u64,
-        4096u64,
         512u64,
         8192u64,
         16u64,
@@ -162,102 +216,21 @@ public machine test_x86_vector_frames_and_runtime_stack_bounds()
         true,
         0u64
     );
-    assert_true(st_ok.valid && st_ok.root_word == 8128u64);
+    assert_true(valid_stack_bounds.valid && valid_stack_bounds.root_word == 8128u64);
 
     // Alignment < 16, inverted root interval [4096..0), zero words/bytes, and under-8B or unaligned ack root slot fail closed.
-    assert_true(!|interrupt_installation_guards|::validate_runtime_stack_bounds(
-        1u64,
-        4096u64,
-        512u64,
-        8192u64,
-        8u64,
-        4096u64,
-        64u64,
-        false,
-        0u64,
-        0u64,
-        true,
-        0u64
-    ).valid);
-    assert_true(!|interrupt_installation_guards|::validate_runtime_stack_bounds(
-        1u64,
-        4096u64,
-        512u64,
-        8192u64,
-        16u64,
-        4096u64,
-        64u64,
-        true,
-        4096u64,
-        0u64,
-        true,
-        0u64
-    ).valid);
-    assert_true(!|interrupt_installation_guards|::validate_runtime_stack_bounds(1u64, 4096u64, 0u64, 4096u64, 16u64, 0u64, 0u64, false, 0u64, 0u64, false, 0u64).valid);
-    assert_true(!|interrupt_installation_guards|::validate_runtime_stack_bounds(
-        1u64,
-        4096u64,
-        512u64,
-        8192u64,
-        16u64,
-        4096u64,
-        4u64,
-        false,
-        0u64,
-        0u64,
-        true,
-        0u64
-    ).valid);
-    assert_true(!|interrupt_installation_guards|::validate_runtime_stack_bounds(
-        1u64,
-        4096u64,
-        512u64,
-        8192u64,
-        16u64,
-        4096u64,
-        12u64,
-        false,
-        0u64,
-        0u64,
-        true,
-        0u64
-    ).valid);
+    assert_true(!check_stack_bounds(1u64, 512u64, 8192u64, 8u64, 4096u64, 64u64, false, 0u64, 0u64, true, 0u64).valid);
+    assert_true(!check_stack_bounds(1u64, 512u64, 8192u64, 16u64, 4096u64, 64u64, true, 4096u64, 0u64, true, 0u64).valid);
+    assert_true(!check_stack_bounds(1u64, 0u64, 4096u64, 16u64, 0u64, 0u64, false, 0u64, 0u64, false, 0u64).valid);
+    assert_true(!check_stack_bounds(1u64, 512u64, 8192u64, 16u64, 4096u64, 4u64, false, 0u64, 0u64, true, 0u64).valid);
+    assert_true(!check_stack_bounds(1u64, 512u64, 8192u64, 16u64, 4096u64, 12u64, false, 0u64, 0u64, true, 0u64).valid);
 
     // Mismatched prior_root rejected; IST=0 rejected.
-    let st_mismatch: |interrupt_installation_guards|::RuntimeStackCheckResult = |interrupt_installation_guards|::validate_runtime_stack_bounds(
-        1u64,
-        4096u64,
-        512u64,
-        8192u64,
-        16u64,
-        4096u64,
-        64u64,
-        true,
-        0u64,
-        4096u64,
-        true,
-        8000u64
-    );
-    assert_true(!st_mismatch.valid);
-
-    let st_ist0: |interrupt_installation_guards|::RuntimeStackCheckResult = |interrupt_installation_guards|::validate_runtime_stack_bounds(
-        0u64,
-        4096u64,
-        512u64,
-        8192u64,
-        16u64,
-        4096u64,
-        64u64,
-        false,
-        0u64,
-        0u64,
-        false,
-        0u64
-    );
-    assert_true(!st_ist0.valid);
+    assert_true(!check_stack_bounds(1u64, 512u64, 8192u64, 16u64, 4096u64, 64u64, true, 0u64, 4096u64, true, 8000u64).valid);
+    assert_true(!check_stack_bounds(0u64, 512u64, 8192u64, 16u64, 4096u64, 64u64, false, 0u64, 0u64, false, 0u64).valid);
 }
 
-machine test_ig_keys(
+machine sample_constraint_keys(
 ) -> |interrupt_installation_guards_lowering|::IgConstraintKeys {
     |interrupt_installation_guards_lowering|::IgConstraintKeys {
         materialize_i64: 1u32,
@@ -294,8 +267,8 @@ machine eval_gate_attr_body_loop(
     body_length: u64,
     index: u64,
     register_values: @mutable [u64],
-    cmp_left_operand: u64,
-    cmp_right_operand: u64
+    compare_left_operand: u64,
+    compare_right_operand: u64
 ) -> bool8
     requires body_length <= instructions.length
     requires index <= body_length
@@ -312,27 +285,27 @@ machine eval_gate_attr_body_loop(
                         false -> false,
                         true -> {
                             register_values[instruction.op0 as u64] = instruction.imm_u64;
-                            eval_gate_attr_body_loop(instructions, body_length, index + 1u64, register_values, cmp_left_operand, cmp_right_operand)
+                            eval_gate_attr_body_loop(instructions, body_length, index + 1u64, register_values, compare_left_operand, compare_right_operand)
                         }
                     },
                 |interrupt_installation_guards_lowering|::IgInstKind::CompareI64 ->
                     match (instruction.op0 as u64) < register_values.length && (instruction.op1 as u64) < register_values.length {
                         false -> false,
                         true -> {
-                            let lv: u64 = register_values[instruction.op0 as u64];
-                            let rv: u64 = register_values[instruction.op1 as u64];
-                            eval_gate_attr_body_loop(instructions, body_length, index + 1u64, register_values, lv, rv)
+                            let left_value: u64 = register_values[instruction.op0 as u64];
+                            let right_value: u64 = register_values[instruction.op1 as u64];
+                            eval_gate_attr_body_loop(instructions, body_length, index + 1u64, register_values, left_value, right_value)
                         }
                     },
                 |interrupt_installation_guards_lowering|::IgInstKind::MaterializeBooleanEqual ->
                     match (instruction.op0 as u64) < register_values.length {
                         false -> false,
                         true -> {
-                            register_values[instruction.op0 as u64] = match cmp_left_operand == cmp_right_operand {
+                            register_values[instruction.op0 as u64] = match compare_left_operand == compare_right_operand {
                                 true -> 1u64,
                                 false -> 0u64
                             };
-                            eval_gate_attr_body_loop(instructions, body_length, index + 1u64, register_values, cmp_left_operand, cmp_right_operand)
+                            eval_gate_attr_body_loop(instructions, body_length, index + 1u64, register_values, compare_left_operand, compare_right_operand)
                         }
                     },
                 |interrupt_installation_guards_lowering|::IgInstKind::BitwiseOrI64 ->
@@ -340,10 +313,26 @@ machine eval_gate_attr_body_loop(
                         false -> false,
                         true -> {
                             register_values[instruction.op2 as u64] = register_values[instruction.op0 as u64] | register_values[instruction.op1 as u64];
-                            eval_gate_attr_body_loop(instructions, body_length, index + 1u64, register_values, cmp_left_operand, cmp_right_operand)
+                            eval_gate_attr_body_loop(instructions, body_length, index + 1u64, register_values, compare_left_operand, compare_right_operand)
                         }
                     },
-                _ -> false
+                |interrupt_installation_guards_lowering|::IgInstKind::WrappingAddI64 -> false,
+                |interrupt_installation_guards_lowering|::IgInstKind::WrappingSubtractI64 -> false,
+                |interrupt_installation_guards_lowering|::IgInstKind::WrappingMultiplyI64 -> false,
+                |interrupt_installation_guards_lowering|::IgInstKind::WrappingShiftLeftI64 -> false,
+                |interrupt_installation_guards_lowering|::IgInstKind::BitwiseAndI64 -> false,
+                |interrupt_installation_guards_lowering|::IgInstKind::CompareI64Zero -> false,
+                |interrupt_installation_guards_lowering|::IgInstKind::MaterializeBooleanU64LessThan -> false,
+                |interrupt_installation_guards_lowering|::IgInstKind::MaterializeBooleanU64LessOrEqual -> false,
+                |interrupt_installation_guards_lowering|::IgInstKind::Load8 -> false,
+                |interrupt_installation_guards_lowering|::IgInstKind::Load16 -> false,
+                |interrupt_installation_guards_lowering|::IgInstKind::Load32 -> false,
+                |interrupt_installation_guards_lowering|::IgInstKind::Load64 -> false,
+                |interrupt_installation_guards_lowering|::IgInstKind::Store -> false,
+                |interrupt_installation_guards_lowering|::IgInstKind::AddressOffset -> false,
+                |interrupt_installation_guards_lowering|::IgInstKind::ImageAddressRetainedEntryStart -> false,
+                |interrupt_installation_guards_lowering|::IgInstKind::FrameAddressActivationBase -> false,
+                |interrupt_installation_guards_lowering|::IgInstKind::InstalledInterruptCpuCheck -> false
             }
         }
     };
@@ -353,7 +342,7 @@ machine eval_gate_attr_body_loop(
 machine verify_all_256_gate_bytes_loop(
     instructions: @[|interrupt_installation_guards_lowering|::IgInst],
     body_length: u64,
-    attr_register: u32,
+    attribute_register: u32,
     condition_register: u32,
     byte_value: u64
 ) -> bool8
@@ -365,16 +354,16 @@ machine verify_all_256_gate_bytes_loop(
         true -> true,
         false -> {
             mutable register_values: [u64; 32];
-            match (attr_register as u64) < 32u64 && (condition_register as u64) < 32u64 {
+            match (attribute_register as u64) < 32u64 && (condition_register as u64) < 32u64 {
                 false -> false,
                 true -> {
-                    register_values[attr_register as u64] = byte_value;
-                    let ok: bool8 = eval_gate_attr_body_loop(instructions, body_length, 0u64, @mutable register_values[..], 0u64, 0u64);
+                    register_values[attribute_register as u64] = byte_value;
+                    let evaluated: bool8 = eval_gate_attr_body_loop(instructions, body_length, 0u64, @mutable register_values[..], 0u64, 0u64);
                     let accepted: bool8 = register_values[condition_register as u64] != 0u64;
                     let expected: bool8 = byte_value == 142u64 || byte_value == 238u64;
-                    match ok && accepted == expected {
+                    match evaluated && accepted == expected {
                         false -> false,
-                        true -> verify_all_256_gate_bytes_loop(instructions, body_length, attr_register, condition_register, byte_value + 1u64)
+                        true -> verify_all_256_gate_bytes_loop(instructions, body_length, attribute_register, condition_register, byte_value + 1u64)
                     }
                 }
             }
@@ -388,7 +377,7 @@ public machine test_gate_attributes_accepts_only_dpl0_and_dpl3_across_all_256_by
     crashes? Trap
 {
     mutable lowering_state: |interrupt_installation_guards_lowering|::IgState = |interrupt_installation_guards_lowering|::new_ig_state(
-        test_ig_keys(),
+        sample_constraint_keys(),
         2u32,
         0u32,
         2u32
@@ -401,28 +390,17 @@ public machine test_gate_attributes_accepts_only_dpl0_and_dpl3_across_all_256_by
         control_home_reg: 0u32,
         refusal_block_id: 1u32
     };
-    let slice: |interrupt_installation_guards_lowering|::IgStatus = |interrupt_installation_guards_lowering|::emit_validate_gate_attributes(
+    let status: |interrupt_installation_guards_lowering|::IgStatus = |interrupt_installation_guards_lowering|::emit_validate_gate_attributes(
         @mutable lowering_state,
         @mutable instructions[..],
         @mutable blocks[..],
         checks,
         1u32
     );
-    assert_true(|interrupt_installation_guards_lowering|::ig_status_is_ok(slice));
+    assert_true(|interrupt_installation_guards_lowering|::ig_status_is_ok(status));
     assert_true(lowering_state.block_len == 1u64 && lowering_state.inst_len == 8u64);
-    assert_true(
-        match blocks[0u64].terminator {
-            |interrupt_installation_guards_lowering|::IgTerminatorKind::ConditionalBranch ->
-                blocks[0u64].when_nonzero_block != blocks[0u64].when_zero_block && blocks[0u64].when_zero_block == 1u32,
-            _ -> false
-        }
-    );
-    assert_true(
-        match instructions[7u64].kind {
-            |interrupt_installation_guards_lowering|::IgInstKind::CompareI64Zero -> true,
-            _ -> false
-        }
-    );
+    assert_true(is_conditional_branch_to_zero(blocks[0u64], 1u32));
+    assert_true(is_compare_i64_zero(instructions[7u64].kind));
     let condition_register: u32 = instructions[7u64].op0;
     assert_true(verify_all_256_gate_bytes_loop(@instructions[..], 7u64, 1u32, condition_register, 0u64));
 }
@@ -450,8 +428,8 @@ machine sample_dedicated_entry(
     gate_offset: u32,
     address_register: u32,
     frame_kind: u64,
-    sim_start: u64,
-    sim_length: u64
+    simultaneous_start: u64,
+    simultaneous_length: u64
 ) -> |interrupt_installation_guards_lowering|::IgGuardEntrySpec {
     |interrupt_installation_guards_lowering|::IgGuardEntrySpec {
         entry_machine: 5u32,
@@ -480,8 +458,36 @@ machine sample_dedicated_entry(
         root_reserve_bytes: 4096u64,
         own_bytes: 1024u64,
         has_fault_exclusion: true,
-        simultaneous_start: sim_start,
-        simultaneous_len: sim_length
+        simultaneous_start: simultaneous_start,
+        simultaneous_len: simultaneous_length
+    }
+}
+
+machine sample_installation_spec(
+    argument_count: u64
+) -> |interrupt_installation_guards_lowering|::IgInstallationSpec {
+    |interrupt_installation_guards_lowering|::IgInstallationSpec {
+        source_machine: 5u32,
+        target_id: 1u32,
+        operation: 77u32,
+        argument_count: argument_count,
+        table_place: 1u32,
+        gdt_place: 2u32,
+        task_place: 3u32,
+        stacks_place: 4u32,
+        arrivals_place: 5u32,
+        table_reg: 10u32,
+        table_prefix: 0u32,
+        table_index_count: 0u32,
+        gdt_reg: 11u32,
+        task_reg: 12u32,
+        context_reg: 13u32,
+        stacks_reg: 14u32,
+        stack_length_reg: 15u32,
+        arrivals_reg: 16u32,
+        arrival_length_reg: 17u32,
+        control_home_reg: 18u32,
+        refusal_block_id: 1u32
     }
 }
 
@@ -490,7 +496,7 @@ public machine test_with_validated_full_pipeline_and_negative_twins()
     crashes? Trap
 {
     mutable lowering_state: |interrupt_installation_guards_lowering|::IgState = |interrupt_installation_guards_lowering|::new_ig_state(
-        test_ig_keys(),
+        sample_constraint_keys(),
         20u32,
         0u32,
         2u32
@@ -499,97 +505,46 @@ public machine test_with_validated_full_pipeline_and_negative_twins()
     mutable blocks: [|interrupt_installation_guards_lowering|::IgBlock; 256];
     mutable footprints: [|interrupt_installation_guards_lowering|::IgFootprint; 256];
 
-    let spec: |interrupt_installation_guards_lowering|::IgInstallationSpec = |interrupt_installation_guards_lowering|::IgInstallationSpec {
-        source_machine: 5u32,
-        target_id: 1u32,
-        operation: 77u32,
-        argument_count: 6u64,
-        table_place: 1u32,
-        gdt_place: 2u32,
-        task_place: 3u32,
-        stacks_place: 4u32,
-        arrivals_place: 5u32,
-        table_reg: 10u32,
-        table_prefix: 0u32,
-        table_index_count: 0u32,
-        gdt_reg: 11u32,
-        task_reg: 12u32,
-        context_reg: 13u32,
-        stacks_reg: 14u32,
-        stack_length_reg: 15u32,
-        arrivals_reg: 16u32,
-        arrival_length_reg: 17u32,
-        control_home_reg: 18u32,
-        refusal_block_id: 1u32
-    };
     let entries: [|interrupt_installation_guards_lowering|::IgGuardEntrySpec; 2] = [
         sample_dedicated_entry(0u64, 32u32 * 16u32, 19u32, |interrupt_installation_guards|::FRAME_NO_ERROR_CODE, 0u64, 1u64),
         sample_dedicated_entry(1u64, 14u32 * 16u32, 19u32, |interrupt_installation_guards|::FRAME_ERROR_CODE, 1u64, 1u64)
     ];
-    let sim_pool: [u64; 2] = [1u64, 0u64];
+    let simultaneous_pool: [u64; 2] = [1u64, 0u64];
 
     let outcome: |interrupt_installation_guards_lowering|::IgValidatedInstallation = |interrupt_installation_guards_lowering|::emit_with_validated(
         @mutable lowering_state,
         @mutable instructions[..],
         @mutable blocks[..],
         @mutable footprints[..],
-        spec,
+        sample_installation_spec(6u64),
         sample_layout(),
         @entries[..],
         2u64,
-        @sim_pool[..]
+        @simultaneous_pool[..]
     );
     assert_true(|interrupt_installation_guards_lowering|::ig_status_is_ok(outcome.status));
     assert_true(outcome.table_reg == 10u32 && outcome.gdt_reg == 11u32 && outcome.table_bytes == 4096u32 && outcome.gdt_bytes == 64u32);
     assert_true(lowering_state.inst_len > 200u64 && lowering_state.block_len > 40u64 && lowering_state.footprint_len > 40u64);
 
     // Negative twin 1: invalid roster length fails closed immediately.
-    mutable st_bad: |interrupt_installation_guards_lowering|::IgState = |interrupt_installation_guards_lowering|::new_ig_state(
-        test_ig_keys(),
+    mutable negative_lowering_state: |interrupt_installation_guards_lowering|::IgState = |interrupt_installation_guards_lowering|::new_ig_state(
+        sample_constraint_keys(),
         20u32,
         0u32,
         2u32
     );
-    let bad_spec: |interrupt_installation_guards_lowering|::IgInstallationSpec = |interrupt_installation_guards_lowering|::IgInstallationSpec {
-        source_machine: 5u32,
-        target_id: 1u32,
-        operation: 77u32,
-        argument_count: 5u64,
-        table_place: 1u32,
-        gdt_place: 2u32,
-        task_place: 3u32,
-        stacks_place: 4u32,
-        arrivals_place: 5u32,
-        table_reg: 10u32,
-        table_prefix: 0u32,
-        table_index_count: 0u32,
-        gdt_reg: 11u32,
-        task_reg: 12u32,
-        context_reg: 13u32,
-        stacks_reg: 14u32,
-        stack_length_reg: 15u32,
-        arrivals_reg: 16u32,
-        arrival_length_reg: 17u32,
-        control_home_reg: 18u32,
-        refusal_block_id: 1u32
-    };
     let bad_roster: |interrupt_installation_guards_lowering|::IgValidatedInstallation = |interrupt_installation_guards_lowering|::emit_with_validated(
-        @mutable st_bad,
+        @mutable negative_lowering_state,
         @mutable instructions[..],
         @mutable blocks[..],
         @mutable footprints[..],
-        bad_spec,
+        sample_installation_spec(5u64),
         sample_layout(),
         @entries[..],
         2u64,
-        @sim_pool[..]
+        @simultaneous_pool[..]
     );
-    assert_true(
-        match bad_roster.status {
-            |interrupt_installation_guards_lowering|::IgStatus::Custody -> true,
-            _ -> false
-        }
-    );
+    assert_true(is_custody_status(bad_roster.status));
 
     // Negative twin 2: non-reciprocal simultaneous pair fails closed.
     let bad_pool: [u64; 2] = [1u64, 1u64];
@@ -600,7 +555,7 @@ public machine test_with_validated_full_pipeline_and_negative_twins()
         refusal_block_id: 1u32
     };
     let bad_pair: |interrupt_installation_guards_lowering|::IgStatus = |interrupt_installation_guards_lowering|::emit_validate_simultaneous_pairs(
-        @mutable st_bad,
+        @mutable negative_lowering_state,
         @mutable instructions[..],
         @mutable blocks[..],
         @mutable footprints[..],
@@ -617,15 +572,10 @@ public machine test_with_validated_full_pipeline_and_negative_twins()
         15u32,
         sample_layout()
     );
-    assert_true(
-        match bad_pair {
-            |interrupt_installation_guards_lowering|::IgStatus::Custody -> true,
-            _ -> false
-        }
-    );
+    assert_true(is_custody_status(bad_pair));
 
     // Negative twin 3: vector 14 (#PF) with FRAME_NO_ERROR_CODE rejected in validate_arrivals.
-    let bad_pf: |interrupt_installation_guards_lowering|::IgGuardEntrySpec = sample_dedicated_entry(
+    let invalid_page_fault_entry: |interrupt_installation_guards_lowering|::IgGuardEntrySpec = sample_dedicated_entry(
         0u64,
         14u32 * 16u32,
         19u32,
@@ -633,8 +583,8 @@ public machine test_with_validated_full_pipeline_and_negative_twins()
         0u64,
         0u64
     );
-    let bad_arr: |interrupt_installation_guards_lowering|::IgStatus = |interrupt_installation_guards_lowering|::emit_validate_arrivals(
-        @mutable st_bad,
+    let rejected_arrivals: |interrupt_installation_guards_lowering|::IgStatus = |interrupt_installation_guards_lowering|::emit_validate_arrivals(
+        @mutable negative_lowering_state,
         @mutable instructions[..],
         @mutable blocks[..],
         @mutable footprints[..],
@@ -643,18 +593,13 @@ public machine test_with_validated_full_pipeline_and_negative_twins()
         16u32,
         17u32,
         sample_layout(),
-        bad_pf
+        invalid_page_fault_entry
     );
-    assert_true(
-        match bad_arr {
-            |interrupt_installation_guards_lowering|::IgStatus::Custody -> true,
-            _ -> false
-        }
-    );
+    assert_true(is_custody_status(rejected_arrivals));
 
     // Negative twin 4: gdt_bytes < 8 rejected in validate_code_selector.
-    let bad_cs: |interrupt_installation_guards_lowering|::IgStatus = |interrupt_installation_guards_lowering|::emit_validate_code_selector(
-        @mutable st_bad,
+    let rejected_code_selector: |interrupt_installation_guards_lowering|::IgStatus = |interrupt_installation_guards_lowering|::emit_validate_code_selector(
+        @mutable negative_lowering_state,
         @mutable instructions[..],
         @mutable blocks[..],
         @mutable footprints[..],
@@ -667,12 +612,7 @@ public machine test_with_validated_full_pipeline_and_negative_twins()
         4u32,
         32u32 * 16u32
     );
-    assert_true(
-        match bad_cs {
-            |interrupt_installation_guards_lowering|::IgStatus::Custody -> true,
-            _ -> false
-        }
-    );
+    assert_true(is_custody_status(rejected_code_selector));
 }
 
 public machine test_wired_interrupt_installation_guards_entrypoints()

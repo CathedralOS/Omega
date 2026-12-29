@@ -1,4 +1,4 @@
-use scoped_ranges_relations_and_queries.omg as core;
+use scoped_ranges_relations_and_queries.omg as ranges_queries;
 
 public trait ScopedRangesRelationsAndQueriesTests {
     machine run()
@@ -27,13 +27,151 @@ machine assert_true(
 }
 
 machine decision_is(
-    decision: |core|::ThreeValuedDecision,
+    decision: |ranges_queries|::ThreeValuedDecision,
     expected_code: u8
 ) -> bool8 {
     transition decision {
-        |core|::ThreeValuedDecision::Undecided -> expected_code == 0u8,
-        |core|::ThreeValuedDecision::DecidedFalse -> expected_code == 1u8,
-        |core|::ThreeValuedDecision::DecidedTrue -> expected_code == 2u8
+        |ranges_queries|::ThreeValuedDecision::Undecided -> expected_code == 0u8,
+        |ranges_queries|::ThreeValuedDecision::DecidedFalse -> expected_code == 1u8,
+        |ranges_queries|::ThreeValuedDecision::DecidedTrue -> expected_code == 2u8
+    }
+}
+
+machine checked_access_is_byte_transfer(
+    kind: |ranges_queries|::CheckedAccessKind
+) -> bool8 {
+    transition kind {
+        |ranges_queries|::CheckedAccessKind::SealedIndexAccess -> false,
+        |ranges_queries|::CheckedAccessKind::ByteRead { source as _ } -> true,
+        |ranges_queries|::CheckedAccessKind::ByteWrite { destination as _ } -> true,
+        |ranges_queries|::CheckedAccessKind::SharedByteLength { view as _, offset as _ } -> false,
+        |ranges_queries|::CheckedAccessKind::UnsignedMaxConstant -> false,
+        |ranges_queries|::CheckedAccessKind::Unsigned64Compare -> false,
+        |ranges_queries|::CheckedAccessKind::PureEffectChainCarrier -> false,
+        |ranges_queries|::CheckedAccessKind::BarrierOrOther -> false
+    }
+}
+
+machine checked_access_is_unsigned_compare(
+    kind: |ranges_queries|::CheckedAccessKind
+) -> bool8 {
+    transition kind {
+        |ranges_queries|::CheckedAccessKind::SealedIndexAccess -> false,
+        |ranges_queries|::CheckedAccessKind::ByteRead { source as _ } -> false,
+        |ranges_queries|::CheckedAccessKind::ByteWrite { destination as _ } -> false,
+        |ranges_queries|::CheckedAccessKind::SharedByteLength { view as _, offset as _ } -> false,
+        |ranges_queries|::CheckedAccessKind::UnsignedMaxConstant -> false,
+        |ranges_queries|::CheckedAccessKind::Unsigned64Compare -> true,
+        |ranges_queries|::CheckedAccessKind::PureEffectChainCarrier -> false,
+        |ranges_queries|::CheckedAccessKind::BarrierOrOther -> false
+    }
+}
+
+machine make_observation(
+    kind: |ranges_queries|::CheckedAccessKind,
+    effect_input: u64,
+    effect_output: u64,
+    result_value_id: u32,
+    is_sealed_order: bool8,
+    index_value_id: u32,
+    length_value_id: u32,
+    fact_identity: u64,
+    compare_left_value_id: u32,
+    compare_right_value_id: u32,
+    compare_predicate: |ranges_queries|::OrderComparisonPredicate
+) -> |ranges_queries|::CheckedAccessObservation {
+    |ranges_queries|::CheckedAccessObservation {
+        kind: kind,
+        effect_input: effect_input,
+        effect_output: effect_output,
+        has_ownership: false,
+        has_result: result_value_id != 0u32,
+        result_value_id: result_value_id,
+        result_is_boolean: checked_access_is_unsigned_compare(kind),
+        is_sealed_order: is_sealed_order,
+        index_value_id: index_value_id,
+        length_value_id: length_value_id,
+        fact_identity: fact_identity,
+        compare_left_value_id: compare_left_value_id,
+        compare_right_value_id: compare_right_value_id,
+        compare_predicate: compare_predicate
+    }
+}
+
+machine make_compare_observation(
+    effect_input: u64,
+    effect_output: u64,
+    result_value_id: u32,
+    compare_left_value_id: u32,
+    compare_right_value_id: u32,
+    compare_predicate: |ranges_queries|::OrderComparisonPredicate
+) -> |ranges_queries|::CheckedAccessObservation {
+    make_observation(
+        |ranges_queries|::CheckedAccessKind::Unsigned64Compare,
+        effect_input,
+        effect_output,
+        result_value_id,
+        false,
+        0u32,
+        0u32,
+        0u64,
+        compare_left_value_id,
+        compare_right_value_id,
+        compare_predicate
+    )
+}
+
+machine step(
+    kind: |ranges_queries|::CheckedAccessKind,
+    input: u64,
+    output: u64,
+    result_id: u32
+) -> |ranges_queries|::CheckedAccessObservation {
+    make_observation(
+        kind,
+        input,
+        output,
+        result_id,
+        checked_access_is_byte_transfer(kind),
+        1u32,
+        3u32,
+        71u64,
+        1u32,
+        7u32,
+        |ranges_queries|::OrderComparisonPredicate::LessThan
+    )
+}
+
+machine make_incoming_edge(
+    bindings_length: u32,
+    guard_condition_value_id: u32,
+    guard_expected_value: bool8
+) -> |ranges_queries|::IncomingEdgeRecord {
+    |ranges_queries|::IncomingEdgeRecord {
+        predecessor_block_index: 0u32,
+        bindings_start: 0u32,
+        bindings_length: bindings_length,
+        has_boolean_guard: true,
+        guard_condition_value_id: guard_condition_value_id,
+        guard_expected_value: guard_expected_value
+    }
+}
+
+machine make_guard_scan_instruction(
+    operation_id: u32,
+    kind: |ranges_queries|::GuardScanInstructionKind,
+    result_value_id: u32,
+    left_value_id: u32,
+    right_value_id: u32
+) -> |ranges_queries|::GuardScanInstruction {
+    |ranges_queries|::GuardScanInstruction {
+        operation_id: operation_id,
+        kind: kind,
+        has_ownership: false,
+        has_boolean_result: true,
+        result_value_id: result_value_id,
+        left_value_id: left_value_id,
+        right_value_id: right_value_id
     }
 }
 
@@ -41,506 +179,283 @@ public machine test_value_order_and_checked_access()
     satisfies ScopedRangesRelationsAndQueriesTests::run
     crashes? Trap
 {
-    let less: |core|::ValueOrder = |core|::value_order_less();
-    let reversed_less: |core|::ValueOrder = |core|::value_order_reversed(less);
+    let less: |ranges_queries|::ValueOrder = |ranges_queries|::value_order_less();
+    let reversed_less: |ranges_queries|::ValueOrder = |ranges_queries|::value_order_reversed(less);
     assert_true(reversed_less.bits == 4u8);
-    assert_true(|core|::value_order_negated(less).bits == 6u8);
-    assert_true(decision_is(|core|::value_order_decides(less, |core|::value_order_less_or_equal()), 2u8));
-    assert_true(decision_is(|core|::value_order_decides(less, |core|::value_order_equal()), 1u8));
-    assert_true(decision_is(|core|::value_order_decides(|core|::ValueOrder { bits: 0u8 }, less), 0u8));
+    assert_true(|ranges_queries|::value_order_negated(less).bits == 6u8);
+    assert_true(decision_is(|ranges_queries|::value_order_decides(less, |ranges_queries|::value_order_less_or_equal()), 2u8));
+    assert_true(decision_is(|ranges_queries|::value_order_decides(less, |ranges_queries|::value_order_equal()), 1u8));
+    assert_true(decision_is(|ranges_queries|::value_order_decides(|ranges_queries|::ValueOrder { bits: 0u8 }, less), 0u8));
 
-    let state0: |core|::CheckedAccessState = |core|::checked_access_empty();
-    let sealed_access: |core|::CheckedAccessResult = |core|::observe_checked_access_instruction(
-        state0,
-        |core|::CheckedAccessObservation {
-            kind: |core|::CheckedAccessKind::SealedIndexAccess,
-            effect_input: 1u64,
-            effect_output: 2u64,
-            has_ownership: false,
-            has_result: true,
-            result_value_id: 10u32,
-            result_is_boolean: false,
-            is_sealed_order: true,
-            index_value_id: 1u32,
-            length_value_id: 2u32,
-            fact_identity: 99u64,
-            compare_left_value_id: 0u32,
-            compare_right_value_id: 0u32,
-            compare_predicate: |core|::OrderComparisonPredicate::LessThan
-        }
+    let initial_state: |ranges_queries|::CheckedAccessState = |ranges_queries|::checked_access_empty();
+    let sealed_access: |ranges_queries|::CheckedAccessResult = |ranges_queries|::observe_checked_access_instruction(
+        initial_state,
+        make_observation(
+            |ranges_queries|::CheckedAccessKind::SealedIndexAccess,
+            1u64,
+            2u64,
+            10u32,
+            true,
+            1u32,
+            2u32,
+            99u64,
+            0u32,
+            0u32,
+            |ranges_queries|::OrderComparisonPredicate::LessThan
+        )
     );
     assert_true(!sealed_access.decided && sealed_access.next_state.has_active);
 
     // Materialize u64::MAX witness along uninterrupted effect chain.
-    let max_witness: |core|::CheckedAccessResult = |core|::observe_checked_access_instruction(
+    let max_witness: |ranges_queries|::CheckedAccessResult = |ranges_queries|::observe_checked_access_instruction(
         sealed_access.next_state,
-        |core|::CheckedAccessObservation {
-            kind: |core|::CheckedAccessKind::UnsignedMaxConstant,
-            effect_input: 2u64,
-            effect_output: 3u64,
-            has_ownership: false,
-            has_result: true,
-            result_value_id: 77u32,
-            result_is_boolean: false,
-            is_sealed_order: false,
-            index_value_id: 0u32,
-            length_value_id: 0u32,
-            fact_identity: 0u64,
-            compare_left_value_id: 0u32,
-            compare_right_value_id: 0u32,
-            compare_predicate: |core|::OrderComparisonPredicate::LessThan
-        }
+        make_observation(
+            |ranges_queries|::CheckedAccessKind::UnsignedMaxConstant,
+            2u64,
+            3u64,
+            77u32,
+            false,
+            0u32,
+            0u32,
+            0u64,
+            0u32,
+            0u32,
+            |ranges_queries|::OrderComparisonPredicate::LessThan
+        )
     );
     assert_true(max_witness.next_state.has_maximum_witness && max_witness.next_state.maximum_witness_value_id == 77u32);
 
     // Compare `index < u64::MAX` must decide true with fact_identity == 99.
-    let compare_max: |core|::CheckedAccessResult = |core|::observe_checked_access_instruction(
+    let compare_max: |ranges_queries|::CheckedAccessResult = |ranges_queries|::observe_checked_access_instruction(
         max_witness.next_state,
-        |core|::CheckedAccessObservation {
-            kind: |core|::CheckedAccessKind::Unsigned64Compare,
-            effect_input: 3u64,
-            effect_output: 4u64,
-            has_ownership: false,
-            has_result: true,
-            result_value_id: 88u32,
-            result_is_boolean: true,
-            is_sealed_order: false,
-            index_value_id: 0u32,
-            length_value_id: 0u32,
-            fact_identity: 0u64,
-            compare_left_value_id: 1u32,
-            compare_right_value_id: 77u32,
-            compare_predicate: |core|::OrderComparisonPredicate::LessThan
-        }
+        make_compare_observation(3u64, 4u64, 88u32, 1u32, 77u32, |ranges_queries|::OrderComparisonPredicate::LessThan)
     );
     assert_true(compare_max.decided && compare_max.answer && compare_max.result_value_id == 88u32 && compare_max.fact_identity == 99u64);
 
     // Reversed compare `length <= index` must decide false.
-    let compare_reversed: |core|::CheckedAccessResult = |core|::observe_checked_access_instruction(
+    let compare_reversed: |ranges_queries|::CheckedAccessResult = |ranges_queries|::observe_checked_access_instruction(
         compare_max.next_state,
-        |core|::CheckedAccessObservation {
-            kind: |core|::CheckedAccessKind::Unsigned64Compare,
-            effect_input: 4u64,
-            effect_output: 5u64,
-            has_ownership: false,
-            has_result: true,
-            result_value_id: 89u32,
-            result_is_boolean: true,
-            is_sealed_order: false,
-            index_value_id: 0u32,
-            length_value_id: 0u32,
-            fact_identity: 0u64,
-            compare_left_value_id: 2u32,
-            compare_right_value_id: 1u32,
-            compare_predicate: |core|::OrderComparisonPredicate::LessOrEqual
-        }
+        make_compare_observation(4u64, 5u64, 89u32, 2u32, 1u32, |ranges_queries|::OrderComparisonPredicate::LessOrEqual)
     );
     assert_true(compare_reversed.decided && !compare_reversed.answer && compare_reversed.result_value_id == 89u32);
 
     // Broken effect token ends the active window.
-    let broken: |core|::CheckedAccessResult = |core|::observe_checked_access_instruction(
+    let broken: |ranges_queries|::CheckedAccessResult = |ranges_queries|::observe_checked_access_instruction(
         compare_reversed.next_state,
-        |core|::CheckedAccessObservation {
-            kind: |core|::CheckedAccessKind::Unsigned64Compare,
-            effect_input: 999u64,
-            effect_output: 1000u64,
-            has_ownership: false,
-            has_result: true,
-            result_value_id: 90u32,
-            result_is_boolean: true,
-            is_sealed_order: false,
-            index_value_id: 0u32,
-            length_value_id: 0u32,
-            fact_identity: 0u64,
-            compare_left_value_id: 1u32,
-            compare_right_value_id: 2u32,
-            compare_predicate: |core|::OrderComparisonPredicate::LessThan
-        }
+        make_compare_observation(999u64, 1000u64, 90u32, 1u32, 2u32, |ranges_queries|::OrderComparisonPredicate::LessThan)
     );
     assert_true(!broken.decided && !broken.next_state.has_active);
-}
-
-machine step(
-    kind: |core|::CheckedAccessKind,
-    input: u64,
-    output: u64,
-    result_id: u32
-) -> |core|::CheckedAccessObservation {
-    let sealed: bool8 = match kind {
-        |core|::CheckedAccessKind::ByteRead { source } -> true,
-        |core|::CheckedAccessKind::ByteWrite { destination } -> true,
-        _ -> false
-    };
-    |core|::CheckedAccessObservation {
-        kind: kind,
-        effect_input: input,
-        effect_output: output,
-        has_ownership: false,
-        has_result: result_id != 0u32,
-        result_value_id: result_id,
-        result_is_boolean: match kind {
-            |core|::CheckedAccessKind::Unsigned64Compare -> true,
-            _ -> false
-        },
-        is_sealed_order: sealed,
-        index_value_id: 1u32,
-        length_value_id: 3u32,
-        fact_identity: 71u64,
-        compare_left_value_id: 1u32,
-        compare_right_value_id: 7u32,
-        compare_predicate: |core|::OrderComparisonPredicate::LessThan
-    }
 }
 
 public machine test_checked_byte_comparison()
     satisfies ScopedRangesRelationsAndQueriesTests::run
     crashes? Trap
 {
-    let whole: |core|::CheckedByteView = |core|::CheckedByteView { place: 1u32, path: 2u32, indices: 3u32 };
-    let other: |core|::CheckedByteView = |core|::CheckedByteView { place: 2u32, path: 2u32, indices: 3u32 };
-    let first: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::SharedByteLength { view: whole, offset: 8u32 }, 0, 1, 3u32);
-    let read: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::ByteRead { source: whole }, 1, 2, 4u32);
-    let widen: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::PureEffectChainCarrier, 2, 3, 5u32);
-    let shorter: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::SharedByteLength { view: other, offset: 8u32 }, 3, 4, 6u32);
-    let repeated: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::SharedByteLength { view: whole, offset: 8u32 }, 4, 5, 7u32);
-    let compare: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::Unsigned64Compare, 5, 6, 8u32);
-    mutable steps: [|core|::CheckedAccessObservation; 5] = [first, read, widen, shorter, repeated];
-    let result: |core|::CheckedAccessResult = |core|::checked_byte_comparison(@steps[..], compare);
+    let whole: |ranges_queries|::CheckedByteView = |ranges_queries|::CheckedByteView { place: 1u32, path: 2u32, indices: 3u32 };
+    let other: |ranges_queries|::CheckedByteView = |ranges_queries|::CheckedByteView { place: 2u32, path: 2u32, indices: 3u32 };
+    let first: |ranges_queries|::CheckedAccessObservation = step(
+        |ranges_queries|::CheckedAccessKind::SharedByteLength { view: whole, offset: 8u32 },
+        0,
+        1,
+        3u32
+    );
+    let read: |ranges_queries|::CheckedAccessObservation = step(|ranges_queries|::CheckedAccessKind::ByteRead { source: whole }, 1, 2, 4u32);
+    let widen: |ranges_queries|::CheckedAccessObservation = step(|ranges_queries|::CheckedAccessKind::PureEffectChainCarrier, 2, 3, 5u32);
+    let shorter: |ranges_queries|::CheckedAccessObservation = step(
+        |ranges_queries|::CheckedAccessKind::SharedByteLength { view: other, offset: 8u32 },
+        3,
+        4,
+        6u32
+    );
+    let repeated: |ranges_queries|::CheckedAccessObservation = step(
+        |ranges_queries|::CheckedAccessKind::SharedByteLength { view: whole, offset: 8u32 },
+        4,
+        5,
+        7u32
+    );
+    let compare: |ranges_queries|::CheckedAccessObservation = step(|ranges_queries|::CheckedAccessKind::Unsigned64Compare, 5, 6, 8u32);
+    mutable steps: [|ranges_queries|::CheckedAccessObservation; 5] = [first, read, widen, shorter, repeated];
+    let result: |ranges_queries|::CheckedAccessResult = |ranges_queries|::checked_byte_comparison(@steps[..], compare);
     assert_true(result.decided && result.answer && result.fact_identity == 71u64 && result.next_state.length_value_id == 3u32);
-    mutable query: |core|::CheckedAccessObservation = compare;
+    mutable query: |ranges_queries|::CheckedAccessObservation = compare;
     query.compare_right_value_id = 6u32;
-    assert_true(!|core|::checked_byte_comparison(@steps[..], query).decided);
+    assert_true(!|ranges_queries|::checked_byte_comparison(@steps[..], query).decided);
     query.compare_right_value_id = 3u32;
-    assert_true(|core|::checked_byte_comparison(@steps[..], query).decided);
+    assert_true(|ranges_queries|::checked_byte_comparison(@steps[..], query).decided);
     query.compare_left_value_id = 7u32;
     query.compare_right_value_id = 1u32;
-    let reversed: |core|::CheckedAccessResult = |core|::checked_byte_comparison(@steps[..], query);
+    let reversed: |ranges_queries|::CheckedAccessResult = |ranges_queries|::checked_byte_comparison(@steps[..], query);
     assert_true(reversed.decided && !reversed.answer && reversed.fact_identity == 71u64);
-    steps[1] = step(|core|::CheckedAccessKind::ByteWrite { destination: whole }, 1, 2, 0u32);
-    let store: |core|::CheckedAccessResult = |core|::checked_byte_comparison(@steps[..], compare);
+    steps[1] = step(|ranges_queries|::CheckedAccessKind::ByteWrite { destination: whole }, 1, 2, 0u32);
+    let store: |ranges_queries|::CheckedAccessResult = |ranges_queries|::checked_byte_comparison(@steps[..], compare);
     assert_true(store.decided && store.answer && store.fact_identity == 71u64);
-    steps[1] = step(|core|::CheckedAccessKind::ByteWrite { destination: other }, 1, 2, 0u32);
-    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    steps[1] = step(|ranges_queries|::CheckedAccessKind::ByteWrite { destination: other }, 1, 2, 0u32);
+    assert_true(!|ranges_queries|::checked_byte_comparison(@steps[..], compare).decided);
     steps[1] = read;
-    steps[4] = step(|core|::CheckedAccessKind::SharedByteLength { view: whole, offset: 0u32 }, 4, 5, 7u32);
-    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
-    let field: |core|::CheckedByteView = |core|::CheckedByteView { place: 1u32, path: 4u32, indices: 3u32 };
-    let item: |core|::CheckedByteView = |core|::CheckedByteView { place: 1u32, path: 2u32, indices: 4u32 };
-    steps[4] = step(|core|::CheckedAccessKind::SharedByteLength { view: field, offset: 8u32 }, 4, 5, 7u32);
-    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
-    steps[4] = step(|core|::CheckedAccessKind::SharedByteLength { view: item, offset: 8u32 }, 4, 5, 7u32);
-    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    steps[4] = step(|ranges_queries|::CheckedAccessKind::SharedByteLength { view: whole, offset: 0u32 }, 4, 5, 7u32);
+    assert_true(!|ranges_queries|::checked_byte_comparison(@steps[..], compare).decided);
+    let field: |ranges_queries|::CheckedByteView = |ranges_queries|::CheckedByteView { place: 1u32, path: 4u32, indices: 3u32 };
+    let item: |ranges_queries|::CheckedByteView = |ranges_queries|::CheckedByteView { place: 1u32, path: 2u32, indices: 4u32 };
+    steps[4] = step(|ranges_queries|::CheckedAccessKind::SharedByteLength { view: field, offset: 8u32 }, 4, 5, 7u32);
+    assert_true(!|ranges_queries|::checked_byte_comparison(@steps[..], compare).decided);
+    steps[4] = step(|ranges_queries|::CheckedAccessKind::SharedByteLength { view: item, offset: 8u32 }, 4, 5, 7u32);
+    assert_true(!|ranges_queries|::checked_byte_comparison(@steps[..], compare).decided);
     steps[4] = repeated;
     steps[3].has_ownership = true;
-    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    assert_true(!|ranges_queries|::checked_byte_comparison(@steps[..], compare).decided);
     steps[3] = shorter;
     steps[3].effect_input = 99u64;
-    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
-    steps[3] = step(|core|::CheckedAccessKind::ByteRead { source: whole }, 3, 4, 6u32);
-    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    assert_true(!|ranges_queries|::checked_byte_comparison(@steps[..], compare).decided);
+    steps[3] = step(|ranges_queries|::CheckedAccessKind::ByteRead { source: whole }, 3, 4, 6u32);
+    assert_true(!|ranges_queries|::checked_byte_comparison(@steps[..], compare).decided);
     steps[3] = shorter;
     steps[1].is_sealed_order = false;
-    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    assert_true(!|ranges_queries|::checked_byte_comparison(@steps[..], compare).decided);
 }
 
 public machine test_paired_read_bounds()
     satisfies ScopedRangesRelationsAndQueriesTests::run
     crashes? Trap
 {
-    let left: |core|::CheckedByteView = |core|::CheckedByteView { place: 1u32, path: 2u32, indices: 3u32 };
-    let right: |core|::CheckedByteView = |core|::CheckedByteView { place: 2u32, path: 2u32, indices: 3u32 };
-    let first: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::SharedByteLength { view: left, offset: 8u32 }, 0, 1, 3u32);
-    let read: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::ByteRead { source: left }, 1, 2, 4u32);
-    let other: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::SharedByteLength { view: right, offset: 8u32 }, 2, 3, 5u32);
-    mutable later: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::ByteRead { source: right }, 3, 4, 6u32);
+    let left: |ranges_queries|::CheckedByteView = |ranges_queries|::CheckedByteView { place: 1u32, path: 2u32, indices: 3u32 };
+    let right: |ranges_queries|::CheckedByteView = |ranges_queries|::CheckedByteView { place: 2u32, path: 2u32, indices: 3u32 };
+    let first: |ranges_queries|::CheckedAccessObservation = step(|ranges_queries|::CheckedAccessKind::SharedByteLength { view: left, offset: 8u32 }, 0, 1, 3u32);
+    let read: |ranges_queries|::CheckedAccessObservation = step(|ranges_queries|::CheckedAccessKind::ByteRead { source: left }, 1, 2, 4u32);
+    let other: |ranges_queries|::CheckedAccessObservation = step(
+        |ranges_queries|::CheckedAccessKind::SharedByteLength { view: right, offset: 8u32 },
+        2,
+        3,
+        5u32
+    );
+    mutable later: |ranges_queries|::CheckedAccessObservation = step(|ranges_queries|::CheckedAccessKind::ByteRead { source: right }, 3, 4, 6u32);
     later.length_value_id = 5u32;
     later.fact_identity = 73u64;
-    let repeated: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::SharedByteLength { view: left, offset: 8u32 }, 4, 5, 7u32);
-    let compare: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::Unsigned64Compare, 5, 6, 8u32);
-    mutable steps: [|core|::CheckedAccessObservation; 5] = [first, read, other, later, repeated];
-    let early: |core|::CheckedAccessResult = |core|::checked_byte_comparison(@steps[..], compare);
+    let repeated: |ranges_queries|::CheckedAccessObservation = step(
+        |ranges_queries|::CheckedAccessKind::SharedByteLength { view: left, offset: 8u32 },
+        4,
+        5,
+        7u32
+    );
+    let compare: |ranges_queries|::CheckedAccessObservation = step(|ranges_queries|::CheckedAccessKind::Unsigned64Compare, 5, 6, 8u32);
+    mutable steps: [|ranges_queries|::CheckedAccessObservation; 5] = [first, read, other, later, repeated];
+    let early: |ranges_queries|::CheckedAccessResult = |ranges_queries|::checked_byte_comparison(@steps[..], compare);
     assert_true(early.decided && early.answer && early.fact_identity == 71u64);
-    assert_true(!|core|::checked_byte_comparison(@steps[2..], compare).decided);
-    steps[4].kind = |core|::CheckedAccessKind::SharedByteLength { view: right, offset: 8u32 };
-    let late: |core|::CheckedAccessResult = |core|::checked_byte_comparison(@steps[2..], compare);
+    assert_true(!|ranges_queries|::checked_byte_comparison(@steps[2..], compare).decided);
+    steps[4].kind = |ranges_queries|::CheckedAccessKind::SharedByteLength { view: right, offset: 8u32 };
+    let late: |ranges_queries|::CheckedAccessResult = |ranges_queries|::checked_byte_comparison(@steps[2..], compare);
     assert_true(late.decided && late.answer && late.fact_identity == 73u64);
-    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    assert_true(!|ranges_queries|::checked_byte_comparison(@steps[..], compare).decided);
     steps[3].index_value_id = 2u32;
-    assert_true(!|core|::checked_byte_comparison(@steps[2..], compare).decided);
+    assert_true(!|ranges_queries|::checked_byte_comparison(@steps[2..], compare).decided);
     steps[4] = repeated;
-    let distinct: |core|::CheckedAccessResult = |core|::checked_byte_comparison(@steps[..], compare);
+    let distinct: |ranges_queries|::CheckedAccessResult = |ranges_queries|::checked_byte_comparison(@steps[..], compare);
     assert_true(distinct.decided && distinct.answer && distinct.fact_identity == 71u64);
     steps[3].is_sealed_order = false;
-    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    assert_true(!|ranges_queries|::checked_byte_comparison(@steps[..], compare).decided);
     steps[3] = later;
     steps[3].has_ownership = true;
-    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    assert_true(!|ranges_queries|::checked_byte_comparison(@steps[..], compare).decided);
     steps[3] = later;
     steps[3].length_value_id = 3u32;
-    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    assert_true(!|ranges_queries|::checked_byte_comparison(@steps[..], compare).decided);
     steps[3] = later;
     steps[3].effect_input = 91;
-    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    assert_true(!|ranges_queries|::checked_byte_comparison(@steps[..], compare).decided);
     steps[3] = later;
-    steps[3].kind = |core|::CheckedAccessKind::ByteRead { source: left };
-    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
-    steps[3].kind = |core|::CheckedAccessKind::ByteWrite { destination: right };
-    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    steps[3].kind = |ranges_queries|::CheckedAccessKind::ByteRead { source: left };
+    assert_true(!|ranges_queries|::checked_byte_comparison(@steps[..], compare).decided);
+    steps[3].kind = |ranges_queries|::CheckedAccessKind::ByteWrite { destination: right };
+    assert_true(!|ranges_queries|::checked_byte_comparison(@steps[..], compare).decided);
     steps[3] = later;
-    steps[1].kind = |core|::CheckedAccessKind::ByteWrite { destination: left };
-    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    steps[1].kind = |ranges_queries|::CheckedAccessKind::ByteWrite { destination: left };
+    assert_true(!|ranges_queries|::checked_byte_comparison(@steps[..], compare).decided);
+}
+
+machine resolve_small_order(
+    loop_headers: @[bool8],
+    spans: @[|ranges_queries|::BlockIncomingSpan],
+    edges: @[|ranges_queries|::IncomingEdgeRecord],
+    budget: u64
+) -> |ranges_queries|::PossibleOrderResult
+    requires budget < 34u64
+{
+    let conditions: [|ranges_queries|::ConditionDefinition; 1] = [|ranges_queries|::ConditionDefinition { result_value_id: 3u32, kind: |ranges_queries|::ConditionDefinitionKind::Compare, predicate: |ranges_queries|::OrderComparisonPredicate::LessThan, left_value_id: 1u32, right_value_id: 2u32 }];
+    let swap_bindings: [|ranges_queries|::EdgeParameterBinding; 2] = [
+        |ranges_queries|::EdgeParameterBinding { parameter_value_id: 1u32, argument_value_id: 2u32 },
+        |ranges_queries|::EdgeParameterBinding { parameter_value_id: 2u32, argument_value_id: 1u32 }
+    ];
+    let no_contracts: [|ranges_queries|::ParameterOrderContract; 0] = [];
+    mutable frame_stack: [|ranges_queries|::OrderSearchFrame; 34];
+    |ranges_queries|::resolve_possible_order(
+        0u32,
+        loop_headers,
+        spans,
+        edges,
+        @swap_bindings[..],
+        @conditions[..],
+        @no_contracts[..],
+        @mutable frame_stack[..],
+        1u32,
+        1u32,
+        2u32,
+        budget
+    )
 }
 
 public machine test_comparison_facts_and_queries()
     satisfies ScopedRangesRelationsAndQueriesTests::run
     crashes? Trap
 {
-    let conditions: [|core|::ConditionDefinition; 1] = [|core|::ConditionDefinition { result_value_id: 3u32, kind: |core|::ConditionDefinitionKind::Compare, predicate: |core|::OrderComparisonPredicate::LessThan, left_value_id: 1u32, right_value_id: 2u32 }];
-    let no_bindings: [|core|::EdgeParameterBinding; 2] = [
-        |core|::EdgeParameterBinding { parameter_value_id: 1u32, argument_value_id: 2u32 },
-        |core|::EdgeParameterBinding { parameter_value_id: 2u32, argument_value_id: 1u32 }
-    ];
-    let no_contracts: [|core|::ParameterOrderContract; 0] = [];
-
     // Diamond join with both true and false arms of `1 < 2` -> ANY even with budget 1.
-    let diamond_edges: [|core|::IncomingEdgeRecord; 2] = [
-        |core|::IncomingEdgeRecord {
-            predecessor_block_index: 0u32,
-            bindings_start: 0u32,
-            bindings_length: 0u32,
-            has_boolean_guard: true,
-            guard_condition_value_id: 3u32,
-            guard_expected_value: true
-        },
-        |core|::IncomingEdgeRecord {
-            predecessor_block_index: 0u32,
-            bindings_start: 0u32,
-            bindings_length: 0u32,
-            has_boolean_guard: true,
-            guard_condition_value_id: 3u32,
-            guard_expected_value: false
-        }
+    let diamond_edges: [|ranges_queries|::IncomingEdgeRecord; 2] = [
+        make_incoming_edge(0u32, 3u32, true),
+        make_incoming_edge(0u32, 3u32, false)
     ];
-    let diamond_spans: [|core|::BlockIncomingSpan; 2] = [
-        |core|::BlockIncomingSpan { edges_start: 0u32, edges_length: 0u32 },
-        |core|::BlockIncomingSpan { edges_start: 0u32, edges_length: 2u32 }
+    let diamond_spans: [|ranges_queries|::BlockIncomingSpan; 2] = [
+        |ranges_queries|::BlockIncomingSpan { edges_start: 0u32, edges_length: 0u32 },
+        |ranges_queries|::BlockIncomingSpan { edges_start: 0u32, edges_length: 2u32 }
     ];
     let no_headers: [bool8; 2] = [false, false];
-    let empty_frame: |core|::OrderSearchFrame = |core|::empty_order_search_frame();
-    mutable frame_stack: [|core|::OrderSearchFrame; 34] = [
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame,
-        empty_frame
-    ];
-    let diamond_budget_1: |core|::PossibleOrderResult = |core|::resolve_possible_order(
-        0u32,
-        @no_headers[..],
-        @diamond_spans[..],
-        @diamond_edges[..],
-        @no_bindings[..],
-        @conditions[..],
-        @no_contracts[..],
-        @mutable frame_stack[..],
-        1u32,
-        1u32,
-        2u32,
-        1u64
-    );
+
+    let diamond_budget_1: |ranges_queries|::PossibleOrderResult = resolve_small_order(@no_headers[..], @diamond_spans[..], @diamond_edges[..], 1u64);
     assert_true(diamond_budget_1.order.bits == 7u8);
 
     // Single incoming guarded edge proves LESS (1u8); marking block 1 as loop header resets to ANY (7u8).
-    let single_spans: [|core|::BlockIncomingSpan; 2] = [
-        |core|::BlockIncomingSpan { edges_start: 0u32, edges_length: 0u32 },
-        |core|::BlockIncomingSpan { edges_start: 0u32, edges_length: 1u32 }
+    let single_spans: [|ranges_queries|::BlockIncomingSpan; 2] = [
+        |ranges_queries|::BlockIncomingSpan { edges_start: 0u32, edges_length: 0u32 },
+        |ranges_queries|::BlockIncomingSpan { edges_start: 0u32, edges_length: 1u32 }
     ];
-    let single_proved: |core|::PossibleOrderResult = |core|::resolve_possible_order(
-        0u32,
-        @no_headers[..],
-        @single_spans[..],
-        @diamond_edges[..],
-        @no_bindings[..],
-        @conditions[..],
-        @no_contracts[..],
-        @mutable frame_stack[..],
-        1u32,
-        1u32,
-        2u32,
-        32u64
-    );
+    let single_proved: |ranges_queries|::PossibleOrderResult = resolve_small_order(@no_headers[..], @single_spans[..], @diamond_edges[..], 32u64);
     assert_true(single_proved.order.bits == 1u8);
 
     let header_flags: [bool8; 2] = [false, true];
-    let header_blocked: |core|::PossibleOrderResult = |core|::resolve_possible_order(
-        0u32,
-        @header_flags[..],
-        @single_spans[..],
-        @diamond_edges[..],
-        @no_bindings[..],
-        @conditions[..],
-        @no_contracts[..],
-        @mutable frame_stack[..],
-        1u32,
-        1u32,
-        2u32,
-        32u64
-    );
+    let header_blocked: |ranges_queries|::PossibleOrderResult = resolve_small_order(@header_flags[..], @single_spans[..], @diamond_edges[..], 32u64);
     assert_true(header_blocked.order.bits == 7u8);
 
     // Simultaneous edge swap `(1 -> 2, 2 -> 1)` reverses `1 < 2` into GREATER (4u8).
-    let swap_edges: [|core|::IncomingEdgeRecord; 1] = [|core|::IncomingEdgeRecord { predecessor_block_index: 0u32, bindings_start: 0u32, bindings_length: 2u32, has_boolean_guard: true, guard_condition_value_id: 3u32, guard_expected_value: true }];
-    let swap_proved: |core|::PossibleOrderResult = |core|::resolve_possible_order(
-        0u32,
-        @no_headers[..],
-        @single_spans[..],
-        @swap_edges[..],
-        @no_bindings[..],
-        @conditions[..],
-        @no_contracts[..],
-        @mutable frame_stack[..],
-        1u32,
-        1u32,
-        2u32,
-        32u64
-    );
+    let swap_edges: [|ranges_queries|::IncomingEdgeRecord; 1] = [make_incoming_edge(2u32, 3u32, true)];
+    let swap_proved: |ranges_queries|::PossibleOrderResult = resolve_small_order(@no_headers[..], @single_spans[..], @swap_edges[..], 32u64);
     assert_true(swap_proved.order.bits == 4u8);
 
     // Unchanged mask operand queries.
-    let mask_ok: |core|::UnchangedMaskResult = |core|::unchanged_mask_operand_query(
-        10u32,
-        false,
-        0u64,
-        true,
-        |core|::SignedInterval { minimum: 0i64, maximum: 15i64 },
-        11u32,
-        true,
-        0x0Fu64,
-        false,
-        |core|::SignedInterval { minimum: 0i64, maximum: 0i64 }
-    );
+    let mask_ok: |ranges_queries|::UnchangedMaskResult = query_mask_for_upper_bound(15i64);
     assert_true(mask_ok.unchanged && mask_ok.source_value_id == 10u32);
 
-    let mask_too_wide: |core|::UnchangedMaskResult = |core|::unchanged_mask_operand_query(
-        10u32,
-        false,
-        0u64,
-        true,
-        |core|::SignedInterval { minimum: 0i64, maximum: 16i64 },
-        11u32,
-        true,
-        0x0Fu64,
-        false,
-        |core|::SignedInterval { minimum: 0i64, maximum: 0i64 }
-    );
+    let mask_too_wide: |ranges_queries|::UnchangedMaskResult = query_mask_for_upper_bound(16i64);
     assert_true(!mask_too_wide.unchanged);
 
     // BooleanGuards fused single-pass analysis.
-    let scan_instructions: [|core|::GuardScanInstruction; 5] = [
-        |core|::GuardScanInstruction {
-            operation_id: 100u32,
-            kind: |core|::GuardScanInstructionKind::BooleanConstantFalse,
-            has_ownership: false,
-            has_boolean_result: true,
-            result_value_id: 1u32,
-            left_value_id: 0u32,
-            right_value_id: 0u32
-        },
-        |core|::GuardScanInstruction {
-            operation_id: 101u32,
-            kind: |core|::GuardScanInstructionKind::BooleanConstantTrue,
-            has_ownership: false,
-            has_boolean_result: true,
-            result_value_id: 2u32,
-            left_value_id: 0u32,
-            right_value_id: 0u32
-        },
-        |core|::GuardScanInstruction {
-            operation_id: 102u32,
-            kind: |core|::GuardScanInstructionKind::BooleanEqualCompare,
-            has_ownership: false,
-            has_boolean_result: true,
-            result_value_id: 3u32,
-            left_value_id: 50u32,
-            right_value_id: 1u32
-        },
-        |core|::GuardScanInstruction {
-            operation_id: 103u32,
-            kind: |core|::GuardScanInstructionKind::BooleanEqualCompare,
-            has_ownership: false,
-            has_boolean_result: true,
-            result_value_id: 4u32,
-            left_value_id: 2u32,
-            right_value_id: 60u32
-        },
-        |core|::GuardScanInstruction {
-            operation_id: 104u32,
-            kind: |core|::GuardScanInstructionKind::BooleanEqualCompare,
-            has_ownership: false,
-            has_boolean_result: true,
-            result_value_id: 5u32,
-            left_value_id: 1u32,
-            right_value_id: 1u32
-        }
+    let scan_instructions: [|ranges_queries|::GuardScanInstruction; 5] = [
+        make_guard_scan_instruction(100u32, |ranges_queries|::GuardScanInstructionKind::BooleanConstantFalse, 1u32, 0u32, 0u32),
+        make_guard_scan_instruction(101u32, |ranges_queries|::GuardScanInstructionKind::BooleanConstantTrue, 2u32, 0u32, 0u32),
+        make_guard_scan_instruction(102u32, |ranges_queries|::GuardScanInstructionKind::BooleanEqualCompare, 3u32, 50u32, 1u32),
+        make_guard_scan_instruction(103u32, |ranges_queries|::GuardScanInstructionKind::BooleanEqualCompare, 4u32, 2u32, 60u32),
+        make_guard_scan_instruction(104u32, |ranges_queries|::GuardScanInstructionKind::BooleanEqualCompare, 5u32, 1u32, 1u32)
     ];
-    let empty_literal: |core|::BooleanLiteralEntry = |core|::BooleanLiteralEntry { value_id: 0u32, invert: false, constant_operation_id: 0u32 };
-    mutable literals_scratch: [|core|::BooleanLiteralEntry; 5] = [
-        empty_literal,
-        empty_literal,
-        empty_literal,
-        empty_literal,
-        empty_literal
-    ];
-    let empty_candidate: |core|::BooleanCompareCandidate = |core|::BooleanCompareCandidate {
-        operation_id: 0u32,
-        left_value_id: 0u32,
-        right_value_id: 0u32
-    };
-    mutable candidates_scratch: [|core|::BooleanCompareCandidate; 5] = [
-        empty_candidate,
-        empty_candidate,
-        empty_candidate,
-        empty_candidate,
-        empty_candidate
-    ];
-    let empty_row: |core|::BooleanGuardRow = |core|::BooleanGuardRow {
-        operation_id: 0u32,
-        operand_value_id: 0u32,
-        constant_value_id: 0u32,
-        invert: false,
-        constant_operation_id: 0u32
-    };
-    mutable guard_rows: [|core|::BooleanGuardRow; 5] = [empty_row, empty_row, empty_row, empty_row, empty_row];
-    let guard_count: u64 = |core|::analyze_boolean_guards(
+    mutable literals_scratch: [|ranges_queries|::BooleanLiteralEntry; 5];
+    mutable candidates_scratch: [|ranges_queries|::BooleanCompareCandidate; 5];
+    mutable guard_rows: [|ranges_queries|::BooleanGuardRow; 5];
+    let guard_count: u64 = |ranges_queries|::analyze_boolean_guards(
         @scan_instructions[..],
         @mutable literals_scratch[..],
         @mutable candidates_scratch[..],
@@ -549,10 +464,27 @@ public machine test_comparison_facts_and_queries()
     assert_true(guard_count == 2u64);
     assert_true(guard_rows[0u64].operation_id == 102u32 && guard_rows[0u64].operand_value_id == 50u32 && guard_rows[0u64].invert && guard_rows[0u64].constant_operation_id == 100u32);
     assert_true(guard_rows[1u64].operation_id == 103u32 && guard_rows[1u64].operand_value_id == 60u32 && !guard_rows[1u64].invert && guard_rows[1u64].constant_operation_id == 101u32);
+
+    machine query_mask_for_upper_bound(
+        maximum_value: i64
+    ) -> |ranges_queries|::UnchangedMaskResult {
+        |ranges_queries|::unchanged_mask_operand_query(
+            10u32,
+            false,
+            0u64,
+            true,
+            |ranges_queries|::SignedInterval { minimum: 0i64, maximum: maximum_value },
+            11u32,
+            true,
+            0x0Fu64,
+            false,
+            |ranges_queries|::SignedInterval { minimum: 0i64, maximum: 0i64 }
+        )
+    }
 }
 
 machine init_deep_and_guard_tree(
-    conditions: @mutable [|core|::ConditionDefinition],
+    conditions: @mutable [|ranges_queries|::ConditionDefinition],
     index: u64
 )
     requires conditions.length >= 2u64
@@ -565,10 +497,10 @@ machine init_deep_and_guard_tree(
         false -> {
             match index == 0u64 {
                 true -> {
-                    conditions[index] = |core|::ConditionDefinition {
+                    conditions[index] = |ranges_queries|::ConditionDefinition {
                         result_value_id: 10u32,
-                        kind: |core|::ConditionDefinitionKind::Compare,
-                        predicate: |core|::OrderComparisonPredicate::LessThan,
+                        kind: |ranges_queries|::ConditionDefinitionKind::Compare,
+                        predicate: |ranges_queries|::OrderComparisonPredicate::LessThan,
                         left_value_id: 1u32,
                         right_value_id: 2u32
                     };
@@ -576,10 +508,10 @@ machine init_deep_and_guard_tree(
                 false -> {
                     let previous_id: u32 = (10u64 + index - 1u64) as u32;
                     let current_id: u32 = (10u64 + index) as u32;
-                    conditions[index] = |core|::ConditionDefinition {
+                    conditions[index] = |ranges_queries|::ConditionDefinition {
                         result_value_id: current_id,
-                        kind: |core|::ConditionDefinitionKind::BooleanAnd,
-                        predicate: |core|::OrderComparisonPredicate::Equal,
+                        kind: |ranges_queries|::ConditionDefinitionKind::BooleanAnd,
+                        predicate: |ranges_queries|::OrderComparisonPredicate::Equal,
                         left_value_id: previous_id,
                         right_value_id: 999u32
                     };
@@ -590,46 +522,68 @@ machine init_deep_and_guard_tree(
     };
 }
 
+machine resolve_deep_order_with_guard_stack(
+    conditions: @[|ranges_queries|::ConditionDefinition],
+    frame_stack: @mutable [|ranges_queries|::OrderSearchFrame],
+    active_guard_stack: @mutable [|ranges_queries|::GuardWorkItem]
+) -> |ranges_queries|::PossibleOrderResult
+    requires frame_stack.length > 300u64 && active_guard_stack.length <= 1048576u64
+{
+    let no_bindings: [|ranges_queries|::EdgeParameterBinding; 0] = [];
+    let no_contracts: [|ranges_queries|::ParameterOrderContract; 0] = [];
+    let edges: [|ranges_queries|::IncomingEdgeRecord; 1] = [make_incoming_edge(0u32, 30u32, true)];
+    let spans: [|ranges_queries|::BlockIncomingSpan; 2] = [
+        |ranges_queries|::BlockIncomingSpan { edges_start: 0u32, edges_length: 0u32 },
+        |ranges_queries|::BlockIncomingSpan { edges_start: 0u32, edges_length: 1u32 }
+    ];
+    let no_headers: [bool8; 2] = [false, false];
+    |ranges_queries|::resolve_possible_order_with_guard_scratch(
+        0u32,
+        @no_headers[..],
+        @spans[..],
+        @edges[..],
+        @no_bindings[..],
+        conditions,
+        @no_contracts[..],
+        frame_stack,
+        active_guard_stack,
+        24u64,
+        1u32,
+        1u32,
+        2u32,
+        300u64
+    )
+}
+
 public machine test_resolve_possible_order_deep_guard_tree_and_large_budget()
     satisfies ScopedRangesRelationsAndQueriesTests::run
     crashes? Trap
 {
     // Depth-20 BooleanAnd guard chain (exceeds legacy 8-depth and 16-stack ceilings),
     // with remaining_budget = 300 (> 256 legacy cap).
-    mutable conditions: [|core|::ConditionDefinition; 21];
+    mutable conditions: [|ranges_queries|::ConditionDefinition; 21];
     init_deep_and_guard_tree(@mutable conditions[..], 0u64);
-    let no_bindings: [|core|::EdgeParameterBinding; 0] = [];
-    let no_contracts: [|core|::ParameterOrderContract; 0] = [];
-    let edges: [|core|::IncomingEdgeRecord; 1] = [|core|::IncomingEdgeRecord { predecessor_block_index: 0u32, bindings_start: 0u32, bindings_length: 0u32, has_boolean_guard: true, guard_condition_value_id: 30u32, guard_expected_value: true }];
-    let spans: [|core|::BlockIncomingSpan; 2] = [
-        |core|::BlockIncomingSpan { edges_start: 0u32, edges_length: 0u32 },
-        |core|::BlockIncomingSpan { edges_start: 0u32, edges_length: 1u32 }
+    let no_bindings: [|ranges_queries|::EdgeParameterBinding; 0] = [];
+    let no_contracts: [|ranges_queries|::ParameterOrderContract; 0] = [];
+    let edges: [|ranges_queries|::IncomingEdgeRecord; 1] = [make_incoming_edge(0u32, 30u32, true)];
+    let spans: [|ranges_queries|::BlockIncomingSpan; 2] = [
+        |ranges_queries|::BlockIncomingSpan { edges_start: 0u32, edges_length: 0u32 },
+        |ranges_queries|::BlockIncomingSpan { edges_start: 0u32, edges_length: 1u32 }
     ];
     let no_headers: [bool8; 2] = [false, false];
-    mutable frame_stack: [|core|::OrderSearchFrame; 301];
-    mutable guard_stack: [|core|::GuardWorkItem; 32];
+    mutable frame_stack: [|ranges_queries|::OrderSearchFrame; 301];
+    mutable guard_stack: [|ranges_queries|::GuardWorkItem; 32];
 
-    let deep_proved: |core|::PossibleOrderResult = |core|::resolve_possible_order_with_guard_scratch(
-        0u32,
-        @no_headers[..],
-        @spans[..],
-        @edges[..],
-        @no_bindings[..],
+    let deep_proved: |ranges_queries|::PossibleOrderResult = resolve_deep_order_with_guard_stack(
         @conditions[..],
-        @no_contracts[..],
         @mutable frame_stack[..],
-        @mutable guard_stack[..],
-        24u64,
-        1u32,
-        1u32,
-        2u32,
-        300u64
+        @mutable guard_stack[..]
     );
     assert_true(deep_proved.order.bits == 1u8);
     assert_true(deep_proved.remaining_budget == 299u64);
 
     // Negative twin: legacy resolve_possible_order (depth 8 / 16-item stack) cannot reach depth-20 leaf.
-    let legacy_capped: |core|::PossibleOrderResult = |core|::resolve_possible_order(
+    let legacy_capped: |ranges_queries|::PossibleOrderResult = |ranges_queries|::resolve_possible_order(
         0u32,
         @no_headers[..],
         @spans[..],
@@ -646,27 +600,16 @@ public machine test_resolve_possible_order_deep_guard_tree_and_large_budget()
     assert_true(legacy_capped.order.bits == 7u8);
 
     // Negative twin: empty guard_work_stack safely skips guard refinement without trapping.
-    let empty_stack_result: |core|::PossibleOrderResult = |core|::resolve_possible_order_with_guard_scratch(
-        0u32,
-        @no_headers[..],
-        @spans[..],
-        @edges[..],
-        @no_bindings[..],
+    let empty_stack_result: |ranges_queries|::PossibleOrderResult = resolve_deep_order_with_guard_stack(
         @conditions[..],
-        @no_contracts[..],
         @mutable frame_stack[..],
-        @mutable guard_stack[0u64..0u64],
-        24u64,
-        1u32,
-        1u32,
-        2u32,
-        300u64
+        @mutable guard_stack[0u64..0u64]
     );
     assert_true(empty_stack_result.order.bits == 7u8);
 }
 
 machine init_unsorted_boolean_guard_stream(
-    instructions: @mutable [|core|::GuardScanInstruction],
+    instructions: @mutable [|ranges_queries|::GuardScanInstruction],
     pair_count: u64,
     index: u64
 )
@@ -678,39 +621,32 @@ machine init_unsorted_boolean_guard_stream(
     match index == pair_count {
         true -> {},
         false -> {
-            let rev: u64 = (pair_count - 1u64) - index;
-            let literal_value_id: u32 = (1000u64 + rev) as u32;
-            let literal_operation_id: u32 = (2000u64 + rev) as u32;
-            let cmp_operation: u32 = (5000u64 + rev) as u32;
-            let operand_value: u32 = (8000u64 + rev) as u32;
-            let is_false_lit: bool8 = (rev & 1u64) == 0u64;
-            instructions[index] = |core|::GuardScanInstruction {
-                operation_id: literal_operation_id,
-                kind: match is_false_lit {
-                    true -> |core|::GuardScanInstructionKind::BooleanConstantFalse,
-                    false -> |core|::GuardScanInstructionKind::BooleanConstantTrue
-                },
-                has_ownership: false,
-                has_boolean_result: true,
-                result_value_id: literal_value_id,
-                left_value_id: 0u32,
-                right_value_id: 0u32
+            let reverse_index: u64 = (pair_count - 1u64) - index;
+            let literal_value_id: u32 = (1000u64 + reverse_index) as u32;
+            let literal_operation_id: u32 = (2000u64 + reverse_index) as u32;
+            let compare_operation_id: u32 = (5000u64 + reverse_index) as u32;
+            let operand_value: u32 = (8000u64 + reverse_index) as u32;
+            let is_false_literal: bool8 = (reverse_index & 1u64) == 0u64;
+            let literal_kind: |ranges_queries|::GuardScanInstructionKind = match is_false_literal {
+                true -> |ranges_queries|::GuardScanInstructionKind::BooleanConstantFalse,
+                false -> |ranges_queries|::GuardScanInstructionKind::BooleanConstantTrue
             };
-            instructions[pair_count + index] = |core|::GuardScanInstruction {
-                operation_id: cmp_operation,
-                kind: |core|::GuardScanInstructionKind::BooleanEqualCompare,
-                has_ownership: false,
-                has_boolean_result: true,
-                result_value_id: (9000u64 + rev) as u32,
-                left_value_id: match is_false_lit {
-                    true -> operand_value,
-                    false -> literal_value_id
-                },
-                right_value_id: match is_false_lit {
-                    true -> literal_value_id,
-                    false -> operand_value
-                }
+            instructions[index] = make_guard_scan_instruction(literal_operation_id, literal_kind, literal_value_id, 0u32, 0u32);
+            let left_operand: u32 = match is_false_literal {
+                true -> operand_value,
+                false -> literal_value_id
             };
+            let right_operand: u32 = match is_false_literal {
+                true -> literal_value_id,
+                false -> operand_value
+            };
+            instructions[pair_count + index] = make_guard_scan_instruction(
+                compare_operation_id,
+                |ranges_queries|::GuardScanInstructionKind::BooleanEqualCompare,
+                (9000u64 + reverse_index) as u32,
+                left_operand,
+                right_operand
+            );
             init_unsorted_boolean_guard_stream(instructions, pair_count, index + 1u64)
         }
     };
@@ -722,27 +658,32 @@ public machine test_analyze_boolean_guards_unbounded_unsorted_and_lookup()
 {
     // 300 instructions (> 256 legacy cap) in descending value_id and operation_id order
     // to exercise both heapsort paths and O(log N) binary-search resolution & lookup.
-    mutable instructions: [|core|::GuardScanInstruction; 300];
+    mutable instructions: [|ranges_queries|::GuardScanInstruction; 300];
     init_unsorted_boolean_guard_stream(@mutable instructions[..], 150u64, 0u64);
-    mutable literals_scratch: [|core|::BooleanLiteralEntry; 300];
-    mutable candidates_scratch: [|core|::BooleanCompareCandidate; 300];
-    mutable guard_rows: [|core|::BooleanGuardRow; 300];
+    mutable literals_scratch: [|ranges_queries|::BooleanLiteralEntry; 300];
+    mutable candidates_scratch: [|ranges_queries|::BooleanCompareCandidate; 300];
+    mutable guard_rows: [|ranges_queries|::BooleanGuardRow; 300];
 
-    let count: u64 = |core|::analyze_boolean_guards(@instructions[..], @mutable literals_scratch[..], @mutable candidates_scratch[..], @mutable guard_rows[..]);
+    let count: u64 = |ranges_queries|::analyze_boolean_guards(
+        @instructions[..],
+        @mutable literals_scratch[..],
+        @mutable candidates_scratch[..],
+        @mutable guard_rows[..]
+    );
     assert_true(count == 150u64);
     assert_true(guard_rows[0u64].operation_id == 5000u32);
     assert_true(guard_rows[149u64].operation_id == 5149u32);
 
-    let first_hit: |core|::BooleanGuardLookupResult = |core|::lookup_boolean_guard(@guard_rows[..], count, 5000u32);
+    let first_hit: |ranges_queries|::BooleanGuardLookupResult = |ranges_queries|::lookup_boolean_guard(@guard_rows[..], count, 5000u32);
     assert_true(first_hit.found && first_hit.row.operand_value_id == 8000u32 && first_hit.row.invert && first_hit.row.constant_operation_id == 2000u32);
 
-    let mid_hit: |core|::BooleanGuardLookupResult = |core|::lookup_boolean_guard(@guard_rows[..], count, 5075u32);
-    assert_true(mid_hit.found && mid_hit.row.operand_value_id == 8075u32 && !mid_hit.row.invert && mid_hit.row.constant_operation_id == 2075u32);
+    let middle_hit: |ranges_queries|::BooleanGuardLookupResult = |ranges_queries|::lookup_boolean_guard(@guard_rows[..], count, 5075u32);
+    assert_true(middle_hit.found && middle_hit.row.operand_value_id == 8075u32 && !middle_hit.row.invert && middle_hit.row.constant_operation_id == 2075u32);
 
-    let last_hit: |core|::BooleanGuardLookupResult = |core|::lookup_boolean_guard(@guard_rows[..], count, 5149u32);
+    let last_hit: |ranges_queries|::BooleanGuardLookupResult = |ranges_queries|::lookup_boolean_guard(@guard_rows[..], count, 5149u32);
     assert_true(last_hit.found && last_hit.row.operand_value_id == 8149u32 && !last_hit.row.invert && last_hit.row.constant_operation_id == 2149u32);
 
     // Negative twin: absent operation_id returns found == false.
-    let miss: |core|::BooleanGuardLookupResult = |core|::lookup_boolean_guard(@guard_rows[..], count, 9999u32);
+    let miss: |ranges_queries|::BooleanGuardLookupResult = |ranges_queries|::lookup_boolean_guard(@guard_rows[..], count, 9999u32);
     assert_true(!miss.found);
 }

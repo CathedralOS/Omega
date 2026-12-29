@@ -1,4 +1,4 @@
-use static_interrupts_and_foreign_abi.omg as sifa;
+use static_interrupts_and_foreign_abi.omg as interrupts_abi;
 use static_interrupts_and_installation_lowering.omg;
 
 public trait StaticInterruptsAndForeignAbiTests {
@@ -27,129 +27,57 @@ machine assert_true(
     }
 }
 
-public machine test_static_interrupts_and_installation_calls()
-    satisfies StaticInterruptsAndForeignAbiTests::run
-    crashes? Trap
-{
-    let context: |sifa|::StaticInterruptPlan = |sifa|::plan_static_interrupt_op(
-        |sifa|::StaticInterruptOpKind::Context,
-        true,
-        false,
-        true,
-        40u64,
-        8u64,
-        true,
-        8u64,
-        8u64
-    );
-    assert_true(context.valid && context.word_checks == 5u64 && !context.clears_debt_and_frame);
-
-    let fin: |sifa|::StaticInterruptPlan = |sifa|::plan_static_interrupt_op(
-        |sifa|::StaticInterruptOpKind::FinishCompletion,
-        true,
-        false,
-        true,
-        24u64,
-        8u64,
-        false,
-        0u64,
-        0u64
-    );
-    assert_true(fin.valid && fin.word_checks == 3u64 && fin.clears_debt_and_frame);
-
-    let instruction_rej: |sifa|::StaticInterruptPlan = |sifa|::plan_static_interrupt_op(
-        |sifa|::StaticInterruptOpKind::Install,
-        true,
-        false,
-        true,
-        40u64,
-        8u64,
-        false,
-        0u64,
-        0u64
-    );
-    assert_true(!instruction_rej.valid);
-
-    let arm_rej: |sifa|::StaticInterruptPlan = |sifa|::plan_static_interrupt_op(
-        |sifa|::StaticInterruptOpKind::BeginCompletion,
-        false,
-        false,
-        true,
-        40u64,
-        8u64,
-        true,
-        24u64,
-        8u64
-    );
-    assert_true(!arm_rej.valid);
-
-    let fin_bad_res: |sifa|::StaticInterruptPlan = |sifa|::plan_static_interrupt_op(
-        |sifa|::StaticInterruptOpKind::FinishCompletion,
-        true,
-        false,
-        true,
-        24u64,
-        8u64,
-        false,
-        8u64,
-        0u64
-    );
-    assert_true(!fin_bad_res.valid && fin_bad_res.expected_token_bytes == 0u64 && fin_bad_res.word_checks == 0u64 && !fin_bad_res.clears_debt_and_frame);
-
-    assert_true(|sifa|::is_shared_arrival_frame_reference(true, true, 21u64, true));
-    assert_true(!|sifa|::is_shared_arrival_frame_reference(true, true, 20u64, true));
-    assert_true(!|sifa|::is_shared_arrival_frame_reference(false, true, 21u64, true));
-
-    let v_call: |sifa|::InstallationCallPlan = |sifa|::plan_installation_call(|sifa|::InstallationCallRoleKind::Validate);
-    assert_true(v_call.appends_boolean_output && !v_call.finishes_installation_work && !v_call.is_no_normal);
-    let w_call: |sifa|::InstallationCallPlan = |sifa|::plan_installation_call(|sifa|::InstallationCallRoleKind::Work);
-    assert_true(!w_call.appends_boolean_output && w_call.finishes_installation_work && w_call.is_no_normal);
+machine constraint_family_is_system_call(
+    family: |interrupts_abi|::ConstraintFamilyKind
+) -> bool8 {
+    transition family {
+        |interrupts_abi|::ConstraintFamilyKind::Call -> false,
+        |interrupts_abi|::ConstraintFamilyKind::SystemCall -> true
+    }
 }
 
-public machine test_normalized_foreign_abi_and_argument_order()
-    satisfies StaticInterruptsAndForeignAbiTests::run
-    crashes? Trap
-{
-    let f_sys: |sifa|::ConstraintFamilyKind = |sifa|::foreign_entry_family(|sifa|::ForeignMechanismKind::SystemCall);
-    match f_sys {
-        |sifa|::ConstraintFamilyKind::SystemCall -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    let f_imp: |sifa|::ConstraintFamilyKind = |sifa|::foreign_entry_family(|sifa|::ForeignMechanismKind::Import);
-    match f_imp {
-        |sifa|::ConstraintFamilyKind::Call -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-
-    assert_true(|sifa|::validate_foreign_call_arity(true, false, true, 5u64, 2u64, 2u64, 1u64, 1u64));
-    assert_true(!|sifa|::validate_foreign_call_arity(true, false, true, 6u64, 2u64, 2u64, 1u64, 1u64));
-    assert_true(|sifa|::validate_foreign_call_arity(false, true, false, 2u64, 2u64, 0u64, 0u64, 0u64));
-    assert_true(!|sifa|::validate_foreign_call_arity(false, true, false, 3u64, 2u64, 1u64, 0u64, 0u64));
-    assert_true(!|sifa|::validate_foreign_call_arity(true, true, true, 2u64, 2u64, 0u64, 0u64, 0u64));
-    assert_true(!|sifa|::validate_foreign_call_arity(true, false, true, 3u64, 1u64, 0u64, 1u64, 2u64));
-
-    let scalars_ok: [u64; 3] = [0u64, 2u64, 4u64];
-    let priv_cb: [u64; 2] = [1u64, 3u64];
-    assert_true(|sifa|::validate_foreign_scalar_arguments(@scalars_ok[..], @priv_cb[..], 5u64));
-
-    let scalars_collision: [u64; 2] = [0u64, 3u64];
-    assert_true(!|sifa|::validate_foreign_scalar_arguments(@scalars_collision[..], @priv_cb[..], 5u64));
-
-    let scalars_unsorted: [u64; 2] = [2u64, 2u64];
-    assert_true(!|sifa|::validate_foreign_scalar_arguments(@scalars_unsorted[..], @priv_cb[..], 5u64));
-
-    // Unsorted or out-of-bounds private_ordinals fail closed.
-    let priv_unsorted: [u64; 2] = [3u64, 1u64];
-    assert_true(!|sifa|::validate_foreign_scalar_arguments(@scalars_ok[..], @priv_unsorted[..], 5u64));
-    let priv_oob: [u64; 1] = [5u64];
-    assert_true(!|sifa|::validate_foreign_scalar_arguments(@scalars_ok[..], @priv_oob[..], 5u64));
+machine is_custody_status(
+    status: |static_interrupts_and_installation_lowering|::SiStatus
+) -> bool8 {
+    transition status {
+        |static_interrupts_and_installation_lowering|::SiStatus::Ok -> false,
+        |static_interrupts_and_installation_lowering|::SiStatus::Custody -> true,
+        |static_interrupts_and_installation_lowering|::SiStatus::CapacityExceeded -> false
+    }
 }
 
-machine test_si_keys(
+machine terminator_kind_tag(
+    kind: |static_interrupts_and_installation_lowering|::SiTerminatorKind
+) -> u8 {
+    transition kind {
+        |static_interrupts_and_installation_lowering|::SiTerminatorKind::ConditionalBranch -> 0u8,
+        |static_interrupts_and_installation_lowering|::SiTerminatorKind::Jump -> 1u8,
+        |static_interrupts_and_installation_lowering|::SiTerminatorKind::NoNormalExit -> 2u8
+    }
+}
+
+machine plan_interrupt_operation(
+    operation_kind: |interrupts_abi|::StaticInterruptOpKind,
+    is_x86_64: bool8,
+    token_bytes: u64,
+    has_structural_result: bool8,
+    result_bytes: u64,
+    result_alignment: u64
+) -> |interrupts_abi|::StaticInterruptPlan {
+    |interrupts_abi|::plan_static_interrupt_op(
+        operation_kind,
+        is_x86_64,
+        false,
+        true,
+        token_bytes,
+        |interrupts_abi|::INTERRUPT_ALIGNMENT,
+        has_structural_result,
+        result_bytes,
+        result_alignment
+    )
+}
+
+machine sample_interrupt_keys(
 ) -> |static_interrupts_and_installation_lowering|::SiConstraintKeys {
     |static_interrupts_and_installation_lowering|::SiConstraintKeys {
         materialize_i64: 1u32,
@@ -169,94 +97,197 @@ machine test_si_keys(
     }
 }
 
+machine make_gate_fragment(
+    container_byte_offset: u64,
+    width_bits: u64,
+    source_lsb: u64
+) -> |static_interrupts_and_installation_lowering|::GateBitFragment {
+    |static_interrupts_and_installation_lowering|::GateBitFragment {
+        container_byte_offset: container_byte_offset,
+        container_width_bits: width_bits,
+        destination_lsb: 0u64,
+        source_lsb: source_lsb,
+        width_bits: width_bits
+    }
+}
+
+machine default_static_interrupt_spec(
+    operation_id: u32,
+    operation_kind: |interrupts_abi|::StaticInterruptOpKind
+) -> |static_interrupts_and_installation_lowering|::StaticInterruptSpec {
+    |static_interrupts_and_installation_lowering|::StaticInterruptSpec {
+        operation_id: operation_id,
+        op_kind: operation_kind,
+        is_x86_64: true,
+        has_scalar_result: false,
+        installation_admitted: true,
+        token_place: 1u32,
+        token_pointer_reg: 5u32,
+        token_offset: 0u32,
+        token_readable: true,
+        token_bytes: 40u64,
+        token_alignment: 8u64,
+        has_structural_result: true,
+        result_place: 0u32,
+        result_bytes: 8u64,
+        result_alignment: 8u64,
+        result_is_shared_borrow_ref: false,
+        result_referent_is_fixed_array: false,
+        result_array_literal_len: 0u64,
+        result_element_is_u64: false
+    }
+}
+
+machine make_installation_call_spec(
+    operation_id: u32,
+    role: |interrupts_abi|::InstallationCallRoleKind,
+    target_id: u32,
+    constraint_key: u32,
+    valid_no_normal_shape: bool8,
+    second_argument_register: u32
+) -> |static_interrupts_and_installation_lowering|::InstallationCallSpec {
+    |static_interrupts_and_installation_lowering|::InstallationCallSpec {
+        operation_id: operation_id,
+        role: role,
+        target_id: target_id,
+        has_constraint_key: true,
+        constraint_key: constraint_key,
+        abi_validated: true,
+        valid_no_normal_shape: valid_no_normal_shape,
+        arg0_reg: 10u32,
+        arg1_reg: second_argument_register,
+        arg_count: 2u8
+    }
+}
+
+public machine test_static_interrupts_and_installation_calls()
+    satisfies StaticInterruptsAndForeignAbiTests::run
+    crashes? Trap
+{
+    let context: |interrupts_abi|::StaticInterruptPlan = plan_interrupt_operation(
+        |interrupts_abi|::StaticInterruptOpKind::Context,
+        true,
+        40u64,
+        true,
+        8u64,
+        8u64
+    );
+    assert_true(context.valid && context.word_checks == 5u64 && !context.clears_debt_and_frame);
+
+    let finish_plan: |interrupts_abi|::StaticInterruptPlan = plan_interrupt_operation(
+        |interrupts_abi|::StaticInterruptOpKind::FinishCompletion,
+        true,
+        24u64,
+        false,
+        0u64,
+        0u64
+    );
+    assert_true(finish_plan.valid && finish_plan.word_checks == 3u64 && finish_plan.clears_debt_and_frame);
+
+    assert_true(!plan_interrupt_operation(|interrupts_abi|::StaticInterruptOpKind::Install, true, 40u64, false, 0u64, 0u64).valid);
+    assert_true(!plan_interrupt_operation(|interrupts_abi|::StaticInterruptOpKind::BeginCompletion, false, 40u64, true, 24u64, 8u64).valid);
+
+    let finish_bad_result: |interrupts_abi|::StaticInterruptPlan = plan_interrupt_operation(
+        |interrupts_abi|::StaticInterruptOpKind::FinishCompletion,
+        true,
+        24u64,
+        false,
+        8u64,
+        0u64
+    );
+    assert_true(!finish_bad_result.valid && finish_bad_result.expected_token_bytes == 0u64 && finish_bad_result.word_checks == 0u64 && !finish_bad_result.clears_debt_and_frame);
+
+    assert_true(|interrupts_abi|::is_shared_arrival_frame_reference(true, true, 21u64, true));
+    assert_true(!|interrupts_abi|::is_shared_arrival_frame_reference(true, true, 20u64, true));
+    assert_true(!|interrupts_abi|::is_shared_arrival_frame_reference(false, true, 21u64, true));
+
+    let validate_call_plan: |interrupts_abi|::InstallationCallPlan = |interrupts_abi|::plan_installation_call(|interrupts_abi|::InstallationCallRoleKind::Validate);
+    assert_true(validate_call_plan.appends_boolean_output && !validate_call_plan.finishes_installation_work && !validate_call_plan.is_no_normal);
+    let work_call_plan: |interrupts_abi|::InstallationCallPlan = |interrupts_abi|::plan_installation_call(|interrupts_abi|::InstallationCallRoleKind::Work);
+    assert_true(!work_call_plan.appends_boolean_output && work_call_plan.finishes_installation_work && work_call_plan.is_no_normal);
+}
+
+public machine test_normalized_foreign_abi_and_argument_order()
+    satisfies StaticInterruptsAndForeignAbiTests::run
+    crashes? Trap
+{
+    assert_true(constraint_family_is_system_call(|interrupts_abi|::foreign_entry_family(|interrupts_abi|::ForeignMechanismKind::SystemCall)));
+    assert_true(!constraint_family_is_system_call(|interrupts_abi|::foreign_entry_family(|interrupts_abi|::ForeignMechanismKind::Import)));
+
+    assert_true(|interrupts_abi|::validate_foreign_call_arity(true, false, true, 5u64, 2u64, 2u64, 1u64, 1u64));
+    assert_true(!|interrupts_abi|::validate_foreign_call_arity(true, false, true, 6u64, 2u64, 2u64, 1u64, 1u64));
+    assert_true(|interrupts_abi|::validate_foreign_call_arity(false, true, false, 2u64, 2u64, 0u64, 0u64, 0u64));
+    assert_true(!|interrupts_abi|::validate_foreign_call_arity(false, true, false, 3u64, 2u64, 1u64, 0u64, 0u64));
+    assert_true(!|interrupts_abi|::validate_foreign_call_arity(true, true, true, 2u64, 2u64, 0u64, 0u64, 0u64));
+    assert_true(!|interrupts_abi|::validate_foreign_call_arity(true, false, true, 3u64, 1u64, 0u64, 1u64, 2u64));
+
+    let scalars_ok: [u64; 3] = [0u64, 2u64, 4u64];
+    let private_callbacks: [u64; 2] = [1u64, 3u64];
+    assert_true(|interrupts_abi|::validate_foreign_scalar_arguments(@scalars_ok[..], @private_callbacks[..], 5u64));
+
+    let scalars_collision: [u64; 2] = [0u64, 3u64];
+    assert_true(!|interrupts_abi|::validate_foreign_scalar_arguments(@scalars_collision[..], @private_callbacks[..], 5u64));
+
+    let scalars_unsorted: [u64; 2] = [2u64, 2u64];
+    assert_true(!|interrupts_abi|::validate_foreign_scalar_arguments(@scalars_unsorted[..], @private_callbacks[..], 5u64));
+
+    // Unsorted or out-of-bounds private_ordinals fail closed.
+    let private_unsorted: [u64; 2] = [3u64, 1u64];
+    assert_true(!|interrupts_abi|::validate_foreign_scalar_arguments(@scalars_ok[..], @private_unsorted[..], 5u64));
+    let private_out_of_bounds: [u64; 1] = [5u64];
+    assert_true(!|interrupts_abi|::validate_foreign_scalar_arguments(@scalars_ok[..], @private_out_of_bounds[..], 5u64));
+}
+
 public machine test_interrupt_gate_address_preparation()
     satisfies StaticInterruptsAndForeignAbiTests::run
     crashes? Trap
 {
     // Vector 32 => gate byte offset 512: [512..514] bits 0..16, [518..520] bits 16..32, [520..524] bits 32..64.
     let valid_fragments: [|static_interrupts_and_installation_lowering|::GateBitFragment; 3] = [
-        |static_interrupts_and_installation_lowering|::GateBitFragment {
-            container_byte_offset: 512u64,
-            container_width_bits: 16u64,
-            destination_lsb: 0u64,
-            source_lsb: 0u64,
-            width_bits: 16u64
-        },
-        |static_interrupts_and_installation_lowering|::GateBitFragment {
-            container_byte_offset: 518u64,
-            container_width_bits: 16u64,
-            destination_lsb: 0u64,
-            source_lsb: 16u64,
-            width_bits: 16u64
-        },
-        |static_interrupts_and_installation_lowering|::GateBitFragment {
-            container_byte_offset: 520u64,
-            container_width_bits: 32u64,
-            destination_lsb: 0u64,
-            source_lsb: 32u64,
-            width_bits: 32u64
-        }
+        make_gate_fragment(512u64, 16u64, 0u64),
+        make_gate_fragment(518u64, 16u64, 16u64),
+        make_gate_fragment(520u64, 32u64, 32u64)
     ];
-    let ok: |static_interrupts_and_installation_lowering|::GateAddressResult = |static_interrupts_and_installation_lowering|::prepare_interrupt_gate_address(
+    let valid_gate_address: |static_interrupts_and_installation_lowering|::GateAddressResult = |static_interrupts_and_installation_lowering|::prepare_interrupt_gate_address(
         @valid_fragments[..],
         0u64,
         3u64,
         4096u32
     );
-    assert_true(|static_interrupts_and_installation_lowering|::si_status_is_ok(ok.status) && ok.gate_byte_offset == 512u32 && ok.envelope_offset == 512u32);
+    assert_true(|static_interrupts_and_installation_lowering|::si_status_is_ok(valid_gate_address.status) && valid_gate_address.gate_byte_offset == 512u32
+        && valid_gate_address.envelope_offset == 512u32);
 
     // Negative twin 1: incomplete coverage (only first 2 fragments = 32 bits) fails closed.
-    let inc: |static_interrupts_and_installation_lowering|::GateAddressResult = |static_interrupts_and_installation_lowering|::prepare_interrupt_gate_address(
+    let incomplete_gate_address: |static_interrupts_and_installation_lowering|::GateAddressResult = |static_interrupts_and_installation_lowering|::prepare_interrupt_gate_address(
         @valid_fragments[..],
         0u64,
         2u64,
         4096u32
     );
-    assert_true(
-        match inc.status {
-            |static_interrupts_and_installation_lowering|::SiStatus::Custody -> true,
-            _ -> false
-        }
-    );
+    assert_true(is_custody_status(incomplete_gate_address.status));
 
     // Negative twin 2: table too small to hold the full 16-byte gate (512 + 16 > 524).
-    let small_tbl: |static_interrupts_and_installation_lowering|::GateAddressResult = |static_interrupts_and_installation_lowering|::prepare_interrupt_gate_address(
+    let undersized_table_result: |static_interrupts_and_installation_lowering|::GateAddressResult = |static_interrupts_and_installation_lowering|::prepare_interrupt_gate_address(
         @valid_fragments[..],
         0u64,
         3u64,
         524u32
     );
-    assert_true(
-        match small_tbl.status {
-            |static_interrupts_and_installation_lowering|::SiStatus::Custody -> true,
-            _ -> false
-        }
-    );
+    assert_true(is_custody_status(undersized_table_result.status));
 
     // Negative twin 3: misaligned fragment offset (513 instead of 512).
-    let bad_align: [|static_interrupts_and_installation_lowering|::GateBitFragment; 3] = [
-        |static_interrupts_and_installation_lowering|::GateBitFragment {
-            container_byte_offset: 513u64,
-            container_width_bits: 16u64,
-            destination_lsb: 0u64,
-            source_lsb: 0u64,
-            width_bits: 16u64
-        },
+    let misaligned_fragments: [|static_interrupts_and_installation_lowering|::GateBitFragment; 3] = [
+        make_gate_fragment(513u64, 16u64, 0u64),
         valid_fragments[1u64],
         valid_fragments[2u64]
     ];
     let invalid_result: |static_interrupts_and_installation_lowering|::GateAddressResult = |static_interrupts_and_installation_lowering|::prepare_interrupt_gate_address(
-        @bad_align[..],
+        @misaligned_fragments[..],
         0u64,
         3u64,
         4096u32
     );
-    assert_true(
-        match invalid_result.status {
-            |static_interrupts_and_installation_lowering|::SiStatus::Custody -> true,
-            _ -> false
-        }
-    );
+    assert_true(is_custody_status(invalid_result.status));
 }
 
 public machine test_static_interrupt_operations_lowering()
@@ -264,7 +295,7 @@ public machine test_static_interrupt_operations_lowering()
     crashes? Trap
 {
     mutable lowering_state: |static_interrupts_and_installation_lowering|::SiState = |static_interrupts_and_installation_lowering|::new_si_state(
-        test_si_keys(),
+        sample_interrupt_keys(),
         10u32,
         0u32,
         1u32,
@@ -277,139 +308,81 @@ public machine test_static_interrupt_operations_lowering()
     mutable pointers: [|static_interrupts_and_installation_lowering|::SiPlacePointer; 16];
 
     // 1) Context: checks 5 words, loads ROOT_CONTEXT, stores to result slot, records pointer.
-    let s_ctx: |static_interrupts_and_installation_lowering|::SiStatus = |static_interrupts_and_installation_lowering|::emit_static_interrupt(
+    mutable context_spec: |static_interrupts_and_installation_lowering|::StaticInterruptSpec = default_static_interrupt_spec(
+        20u32,
+        |interrupts_abi|::StaticInterruptOpKind::Context
+    );
+    context_spec.result_place = 2u32;
+    context_spec.result_is_shared_borrow_ref = true;
+    assert_true(|static_interrupts_and_installation_lowering|::si_status_is_ok(|static_interrupts_and_installation_lowering|::emit_static_interrupt(
         @mutable lowering_state,
         @mutable instructions[..],
         @mutable blocks[..],
         @mutable footprints[..],
         @mutable slots[..],
         @mutable pointers[..],
-        |static_interrupts_and_installation_lowering|::StaticInterruptSpec {
-            operation_id: 20u32,
-            op_kind: |sifa|::StaticInterruptOpKind::Context,
-            is_x86_64: true,
-            has_scalar_result: false,
-            installation_admitted: true,
-            token_place: 1u32,
-            token_pointer_reg: 5u32,
-            token_offset: 0u32,
-            token_readable: true,
-            token_bytes: 40u64,
-            token_alignment: 8u64,
-            has_structural_result: true,
-            result_place: 2u32,
-            result_bytes: 8u64,
-            result_alignment: 8u64,
-            result_is_shared_borrow_ref: true,
-            result_referent_is_fixed_array: false,
-            result_array_literal_len: 0u64,
-            result_element_is_u64: false
-        }
-    );
-    assert_true(|static_interrupts_and_installation_lowering|::si_status_is_ok(s_ctx));
+        context_spec
+    )));
     assert_true(lowering_state.slot_len == 1u64 && lowering_state.pointer_len == 1u64 && pointers[0u64].place == 2u32);
     assert_true(lowering_state.block_len == 8u64);
 
     // 2) ArrivalFrame: requires &[u64; 21], rejects &[u64; 20].
-    let s_af_bad: |static_interrupts_and_installation_lowering|::SiStatus = |static_interrupts_and_installation_lowering|::emit_static_interrupt(
+    mutable arrival_frame_spec: |static_interrupts_and_installation_lowering|::StaticInterruptSpec = default_static_interrupt_spec(
+        21u32,
+        |interrupts_abi|::StaticInterruptOpKind::ArrivalFrame
+    );
+    arrival_frame_spec.result_place = 3u32;
+    arrival_frame_spec.result_is_shared_borrow_ref = true;
+    arrival_frame_spec.result_referent_is_fixed_array = true;
+    arrival_frame_spec.result_array_literal_len = 20u64;
+    arrival_frame_spec.result_element_is_u64 = true;
+    assert_true(is_custody_status(|static_interrupts_and_installation_lowering|::emit_static_interrupt(
         @mutable lowering_state,
         @mutable instructions[..],
         @mutable blocks[..],
         @mutable footprints[..],
         @mutable slots[..],
         @mutable pointers[..],
-        |static_interrupts_and_installation_lowering|::StaticInterruptSpec {
-            operation_id: 21u32,
-            op_kind: |sifa|::StaticInterruptOpKind::ArrivalFrame,
-            is_x86_64: true,
-            has_scalar_result: false,
-            installation_admitted: true,
-            token_place: 1u32,
-            token_pointer_reg: 5u32,
-            token_offset: 0u32,
-            token_readable: true,
-            token_bytes: 40u64,
-            token_alignment: 8u64,
-            has_structural_result: true,
-            result_place: 3u32,
-            result_bytes: 8u64,
-            result_alignment: 8u64,
-            result_is_shared_borrow_ref: true,
-            result_referent_is_fixed_array: true,
-            result_array_literal_len: 20u64,
-            result_element_is_u64: true
-        }
-    );
-    assert_true(
-        match s_af_bad {
-            |static_interrupts_and_installation_lowering|::SiStatus::Custody -> true,
-            _ -> false
-        }
-    );
+        arrival_frame_spec
+    )));
 
     // 3) BeginCompletion: writes 24B permit (ROOT, INVOCATION, DEBT).
-    let s_bc: |static_interrupts_and_installation_lowering|::SiStatus = |static_interrupts_and_installation_lowering|::emit_static_interrupt(
+    mutable begin_completion_spec: |static_interrupts_and_installation_lowering|::StaticInterruptSpec = default_static_interrupt_spec(
+        22u32,
+        |interrupts_abi|::StaticInterruptOpKind::BeginCompletion
+    );
+    begin_completion_spec.result_place = 4u32;
+    begin_completion_spec.result_bytes = 24u64;
+    assert_true(|static_interrupts_and_installation_lowering|::si_status_is_ok(|static_interrupts_and_installation_lowering|::emit_static_interrupt(
         @mutable lowering_state,
         @mutable instructions[..],
         @mutable blocks[..],
         @mutable footprints[..],
         @mutable slots[..],
         @mutable pointers[..],
-        |static_interrupts_and_installation_lowering|::StaticInterruptSpec {
-            operation_id: 22u32,
-            op_kind: |sifa|::StaticInterruptOpKind::BeginCompletion,
-            is_x86_64: true,
-            has_scalar_result: false,
-            installation_admitted: true,
-            token_place: 1u32,
-            token_pointer_reg: 5u32,
-            token_offset: 0u32,
-            token_readable: true,
-            token_bytes: 40u64,
-            token_alignment: 8u64,
-            has_structural_result: true,
-            result_place: 4u32,
-            result_bytes: 24u64,
-            result_alignment: 8u64,
-            result_is_shared_borrow_ref: false,
-            result_referent_is_fixed_array: false,
-            result_array_literal_len: 0u64,
-            result_element_is_u64: false
-        }
-    );
-    assert_true(|static_interrupts_and_installation_lowering|::si_status_is_ok(s_bc) && lowering_state.slot_len == 2u64 && lowering_state.pointer_len == 2u64);
+        begin_completion_spec
+    )) && lowering_state.slot_len == 2u64 && lowering_state.pointer_len == 2u64);
 
     // 4) FinishCompletion: clears ROOT_DEBT and ROOT_ARRIVAL_FRAME with WriteBacking, no new slot.
-    let s_fc: |static_interrupts_and_installation_lowering|::SiStatus = |static_interrupts_and_installation_lowering|::emit_static_interrupt(
+    mutable finish_completion_spec: |static_interrupts_and_installation_lowering|::StaticInterruptSpec = default_static_interrupt_spec(
+        23u32,
+        |interrupts_abi|::StaticInterruptOpKind::FinishCompletion
+    );
+    finish_completion_spec.token_place = 4u32;
+    finish_completion_spec.token_pointer_reg = 6u32;
+    finish_completion_spec.token_bytes = 24u64;
+    finish_completion_spec.has_structural_result = false;
+    finish_completion_spec.result_bytes = 0u64;
+    finish_completion_spec.result_alignment = 0u64;
+    assert_true(|static_interrupts_and_installation_lowering|::si_status_is_ok(|static_interrupts_and_installation_lowering|::emit_static_interrupt(
         @mutable lowering_state,
         @mutable instructions[..],
         @mutable blocks[..],
         @mutable footprints[..],
         @mutable slots[..],
         @mutable pointers[..],
-        |static_interrupts_and_installation_lowering|::StaticInterruptSpec {
-            operation_id: 23u32,
-            op_kind: |sifa|::StaticInterruptOpKind::FinishCompletion,
-            is_x86_64: true,
-            has_scalar_result: false,
-            installation_admitted: true,
-            token_place: 4u32,
-            token_pointer_reg: 6u32,
-            token_offset: 0u32,
-            token_readable: true,
-            token_bytes: 24u64,
-            token_alignment: 8u64,
-            has_structural_result: false,
-            result_place: 0u32,
-            result_bytes: 0u64,
-            result_alignment: 0u64,
-            result_is_shared_borrow_ref: false,
-            result_referent_is_fixed_array: false,
-            result_array_literal_len: 0u64,
-            result_element_is_u64: false
-        }
-    );
-    assert_true(|static_interrupts_and_installation_lowering|::si_status_is_ok(s_fc) && lowering_state.slot_len == 2u64 && lowering_state.pointer_len == 2u64);
+        finish_completion_spec
+    )) && lowering_state.slot_len == 2u64 && lowering_state.pointer_len == 2u64);
 }
 
 public machine test_interrupt_installation_prelude_calls_and_publish()
@@ -417,7 +390,7 @@ public machine test_interrupt_installation_prelude_calls_and_publish()
     crashes? Trap
 {
     mutable lowering_state: |static_interrupts_and_installation_lowering|::SiState = |static_interrupts_and_installation_lowering|::new_si_state(
-        test_si_keys(),
+        sample_interrupt_keys(),
         20u32,
         0u32,
         1u32,
@@ -431,48 +404,12 @@ public machine test_interrupt_installation_prelude_calls_and_publish()
 
     // Two entries: vector 32 (ack anchor, gate=512) and vector 14 (fatal, gate=224).
     let fragments: [|static_interrupts_and_installation_lowering|::GateBitFragment; 6] = [
-        |static_interrupts_and_installation_lowering|::GateBitFragment {
-            container_byte_offset: 512u64,
-            container_width_bits: 16u64,
-            destination_lsb: 0u64,
-            source_lsb: 0u64,
-            width_bits: 16u64
-        },
-        |static_interrupts_and_installation_lowering|::GateBitFragment {
-            container_byte_offset: 518u64,
-            container_width_bits: 16u64,
-            destination_lsb: 0u64,
-            source_lsb: 16u64,
-            width_bits: 16u64
-        },
-        |static_interrupts_and_installation_lowering|::GateBitFragment {
-            container_byte_offset: 520u64,
-            container_width_bits: 32u64,
-            destination_lsb: 0u64,
-            source_lsb: 32u64,
-            width_bits: 32u64
-        },
-        |static_interrupts_and_installation_lowering|::GateBitFragment {
-            container_byte_offset: 224u64,
-            container_width_bits: 16u64,
-            destination_lsb: 0u64,
-            source_lsb: 0u64,
-            width_bits: 16u64
-        },
-        |static_interrupts_and_installation_lowering|::GateBitFragment {
-            container_byte_offset: 230u64,
-            container_width_bits: 16u64,
-            destination_lsb: 0u64,
-            source_lsb: 16u64,
-            width_bits: 16u64
-        },
-        |static_interrupts_and_installation_lowering|::GateBitFragment {
-            container_byte_offset: 232u64,
-            container_width_bits: 32u64,
-            destination_lsb: 0u64,
-            source_lsb: 32u64,
-            width_bits: 32u64
-        }
+        make_gate_fragment(512u64, 16u64, 0u64),
+        make_gate_fragment(518u64, 16u64, 16u64),
+        make_gate_fragment(520u64, 32u64, 32u64),
+        make_gate_fragment(224u64, 16u64, 0u64),
+        make_gate_fragment(230u64, 16u64, 16u64),
+        make_gate_fragment(232u64, 32u64, 32u64)
     ];
     let entries: [|static_interrupts_and_installation_lowering|::InstallEntrySpec; 2] = [
         |static_interrupts_and_installation_lowering|::InstallEntrySpec {
@@ -522,18 +459,7 @@ public machine test_interrupt_installation_prelude_calls_and_publish()
             table_byte_size: 4096u32,
             table_place: 1u32,
             table_reg: 10u32,
-            validate_call: |static_interrupts_and_installation_lowering|::InstallationCallSpec {
-                operation_id: 50u32,
-                role: |sifa|::InstallationCallRoleKind::Validate,
-                target_id: 400u32,
-                has_constraint_key: true,
-                constraint_key: 80u32,
-                abi_validated: true,
-                valid_no_normal_shape: false,
-                arg0_reg: 10u32,
-                arg1_reg: 11u32,
-                arg_count: 2u8
-            }
+            validate_call: make_installation_call_spec(50u32, |interrupts_abi|::InstallationCallRoleKind::Validate, 400u32, 80u32, false, 11u32)
         },
         @entries[..],
         2u64,
@@ -546,15 +472,10 @@ public machine test_interrupt_installation_prelude_calls_and_publish()
     assert_true(prelude.ack_address_reg == admitted[0u64].address_reg);
     assert_true(lowering_state.slot_len == 1u64 && slots[0u64].is_boundary && slots[0u64].byte_size == 144u32);
     assert_true(lowering_state.block_len == 1u64);
-    assert_true(
-        match blocks[0u64].terminator {
-            |static_interrupts_and_installation_lowering|::SiTerminatorKind::ConditionalBranch -> blocks[0u64].when_zero_block == prelude.refusal_block_id,
-            _ -> false
-        }
-    );
+    assert_true(terminator_kind_tag(blocks[0u64].terminator) == 0u8 && blocks[0u64].when_zero_block == prelude.refusal_block_id);
 
     // Publish root control block + task commit + table publication + InvokeNoNormal work call.
-    let pub_s: |static_interrupts_and_installation_lowering|::SiStatus = |static_interrupts_and_installation_lowering|::emit_interrupt_installation_publish(
+    let publish_status: |static_interrupts_and_installation_lowering|::SiStatus = |static_interrupts_and_installation_lowering|::emit_interrupt_installation_publish(
         @mutable lowering_state,
         @mutable instructions[..],
         @mutable blocks[..],
@@ -577,96 +498,56 @@ public machine test_interrupt_installation_prelude_calls_and_publish()
             table_bytes: 4096u32,
             gdt_bytes: 64u32,
             refusal_block_id: prelude.refusal_block_id,
-            work_call: |static_interrupts_and_installation_lowering|::InstallationCallSpec {
-                operation_id: 50u32,
-                role: |sifa|::InstallationCallRoleKind::Work,
-                target_id: 401u32,
-                has_constraint_key: true,
-                constraint_key: 81u32,
-                abi_validated: true,
-                valid_no_normal_shape: true,
-                arg0_reg: 10u32,
-                arg1_reg: 13u32,
-                arg_count: 2u8
-            }
+            work_call: make_installation_call_spec(50u32, |interrupts_abi|::InstallationCallRoleKind::Work, 401u32, 81u32, true, 13u32)
         }
     );
-    assert_true(|static_interrupts_and_installation_lowering|::si_status_is_ok(pub_s));
+    assert_true(|static_interrupts_and_installation_lowering|::si_status_is_ok(publish_status));
     assert_true(lowering_state.block_len == 2u64);
-    assert_true(
-        match blocks[1u64].terminator {
-            |static_interrupts_and_installation_lowering|::SiTerminatorKind::NoNormalExit -> true,
-            _ -> false
-        }
-    );
+    assert_true(terminator_kind_tag(blocks[1u64].terminator) == 2u8);
     assert_true(lowering_state.open_block_id == prelude.refusal_block_id);
 
     // Negative twin: Work call without valid_no_normal_shape fails closed.
-    let bad_wk: |static_interrupts_and_installation_lowering|::SiRegResult = |static_interrupts_and_installation_lowering|::emit_installation_call(
+    let invalid_work_call: |static_interrupts_and_installation_lowering|::SiRegResult = |static_interrupts_and_installation_lowering|::emit_installation_call(
         @mutable lowering_state,
         @mutable instructions[..],
         @mutable blocks[..],
-        |static_interrupts_and_installation_lowering|::InstallationCallSpec {
-            operation_id: 51u32,
-            role: |sifa|::InstallationCallRoleKind::Work,
-            target_id: 401u32,
-            has_constraint_key: true,
-            constraint_key: 81u32,
-            abi_validated: true,
-            valid_no_normal_shape: false,
-            arg0_reg: 10u32,
-            arg1_reg: 13u32,
-            arg_count: 2u8
-        }
+        make_installation_call_spec(51u32, |interrupts_abi|::InstallationCallRoleKind::Work, 401u32, 81u32, false, 13u32)
     );
-    assert_true(
-        match bad_wk.status {
-            |static_interrupts_and_installation_lowering|::SiStatus::Custody -> true,
-            _ -> false
-        }
-    );
+    assert_true(is_custody_status(invalid_work_call.status));
 }
 
 public machine test_wired_static_interrupts_and_foreign_abi_entrypoints()
     satisfies StaticInterruptsAndForeignAbiTests::run
     crashes? Trap
 {
-    assert_true(|sifa|::is_shared_arrival_frame_reference(true, true, |sifa|::ARRIVAL_FRAME_WORDS, true));
-    assert_true(!|sifa|::is_shared_arrival_frame_reference(false, true, |sifa|::ARRIVAL_FRAME_WORDS, true));
+    assert_true(|interrupts_abi|::is_shared_arrival_frame_reference(true, true, |interrupts_abi|::ARRIVAL_FRAME_WORDS, true));
+    assert_true(!|interrupts_abi|::is_shared_arrival_frame_reference(false, true, |interrupts_abi|::ARRIVAL_FRAME_WORDS, true));
     assert_true(|static_interrupts_and_installation_lowering|::si_status_is_ok(|static_interrupts_and_installation_lowering|::SiStatus::Ok));
     assert_true(!|static_interrupts_and_installation_lowering|::si_status_is_ok(|static_interrupts_and_installation_lowering|::SiStatus::Custody));
 
-    let plan: |sifa|::StaticInterruptPlan = |sifa|::plan_static_interrupt_op(
-        |sifa|::StaticInterruptOpKind::FinishCompletion,
+    let plan: |interrupts_abi|::StaticInterruptPlan = plan_interrupt_operation(
+        |interrupts_abi|::StaticInterruptOpKind::FinishCompletion,
         true,
-        false,
-        true,
-        |sifa|::PERMIT_BYTES,
-        |sifa|::INTERRUPT_ALIGNMENT,
+        |interrupts_abi|::PERMIT_BYTES,
         false,
         0u64,
         0u64
     );
     assert_true(plan.valid && plan.clears_debt_and_frame && plan.word_checks == 3u64);
-    let install_plan: |sifa|::InstallationCallPlan = |sifa|::plan_installation_call(|sifa|::InstallationCallRoleKind::Work);
+    let install_plan: |interrupts_abi|::InstallationCallPlan = |interrupts_abi|::plan_installation_call(|interrupts_abi|::InstallationCallRoleKind::Work);
     assert_true(!install_plan.appends_boolean_output && install_plan.finishes_installation_work && install_plan.is_no_normal);
-    assert_true(
-        match |sifa|::foreign_entry_family(|sifa|::ForeignMechanismKind::SystemCall) {
-            |sifa|::ConstraintFamilyKind::SystemCall -> true,
-            _ -> false
-        }
-    );
+    assert_true(constraint_family_is_system_call(|interrupts_abi|::foreign_entry_family(|interrupts_abi|::ForeignMechanismKind::SystemCall)));
 
     // Unbounded arity check beyond old 1024 cap + full-u64 overflow-free negative twin.
-    assert_true(|sifa|::validate_foreign_call_arity(true, false, true, 10000000000u64, 5000000000u64, 3000000000u64, 2000000001u64, 2000000000u64));
-    assert_true(!|sifa|::validate_foreign_call_arity(true, false, true, 10u64, 18446744073709551610u64, 10u64, 10u64, 6u64));
+    assert_true(|interrupts_abi|::validate_foreign_call_arity(true, false, true, 10000000000u64, 5000000000u64, 3000000000u64, 2000000001u64, 2000000000u64));
+    assert_true(!|interrupts_abi|::validate_foreign_call_arity(true, false, true, 10u64, 18446744073709551610u64, 10u64, 10u64, 6u64));
 
     // O(S + P) two-pointer scalar vs private ordinal validation (positive + collision + unsorted negative twins).
     let scalars_ok: [u64; 4] = [0u64, 2u64, 5u64, 9u64];
-    let priv_ok: [u64; 3] = [1u64, 4u64, 8u64];
-    assert_true(|sifa|::validate_foreign_scalar_arguments(@scalars_ok[..], @priv_ok[..], 10u64));
-    let priv_collide: [u64; 3] = [1u64, 5u64, 8u64];
-    assert_true(!|sifa|::validate_foreign_scalar_arguments(@scalars_ok[..], @priv_collide[..], 10u64));
-    let priv_unsorted: [u64; 2] = [8u64, 4u64];
-    assert_true(!|sifa|::validate_foreign_scalar_arguments(@scalars_ok[..], @priv_unsorted[..], 10u64));
+    let private_ordinals: [u64; 3] = [1u64, 4u64, 8u64];
+    assert_true(|interrupts_abi|::validate_foreign_scalar_arguments(@scalars_ok[..], @private_ordinals[..], 10u64));
+    let private_colliding: [u64; 3] = [1u64, 5u64, 8u64];
+    assert_true(!|interrupts_abi|::validate_foreign_scalar_arguments(@scalars_ok[..], @private_colliding[..], 10u64));
+    let private_unsorted: [u64; 2] = [8u64, 4u64];
+    assert_true(!|interrupts_abi|::validate_foreign_scalar_arguments(@scalars_ok[..], @private_unsorted[..], 10u64));
 }
