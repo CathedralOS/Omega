@@ -525,9 +525,11 @@ pub(crate) use x86_forms::{
 };
 #[path = "scalar/scalar_immediates.rs"]
 mod scalar_immediates;
+pub use scalar_immediates::{OptScratch, promote_selected_slab};
 mod slot_analysis;
 #[path = "scalar/strength_reduce/strength_reduce.rs"]
 mod strength_reduce;
+#[cfg(test)]
 mod vec256_promotion {
     use super::SelectedInstructionKind;
 

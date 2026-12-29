@@ -445,6 +445,15 @@ impl SplitStoreScratch {
         let mut flags_live_on_entry: Option<Vec<bool>> = None;
         let obligation_read_insts = &mut scratch.obligation_read_insts;
         obligation_read_insts.clear();
+        // Structural payload observations are proof anchors even for plain
+        // reads. Keep their defining loads intact across split-store forwarding.
+        for register in &function.virtual_registers {
+            if let VirtualRegisterOrigin::StructuralObservation { instruction, .. } =
+                register.origin
+            {
+                obligation_read_insts.insert(instruction.0);
+            }
+        }
         for access in &function.memory_accesses {
             if super::licm::is_obligation_read_role(&access.role) {
                 obligation_read_insts.insert(access.instruction.0);

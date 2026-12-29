@@ -419,6 +419,12 @@ pub(super) fn promote_with_entries<'ranges>(
                    ranges: &mut Option<Arc<SelectedValueRanges>>,
                    (function, &entry): (&mut SelectedFunction, &target::X86FeatureSet)|
      -> Result<(), StructuralRewriteError> {
+        if !function
+            .opt_flags()
+            .contains(selected_instructions::FunctionOptFlags::HAS_X86_WIDE)
+        {
+            return Ok(());
+        }
         if is_checked_assembly_function(Some(contracts), function.machine) {
             return Ok(());
         }

@@ -1855,3 +1855,5 @@ mod tests {
         }
     }
 }
+
+pub use selected_rewrites::vector_promotion::{OptScratch, promote_selected_slab};

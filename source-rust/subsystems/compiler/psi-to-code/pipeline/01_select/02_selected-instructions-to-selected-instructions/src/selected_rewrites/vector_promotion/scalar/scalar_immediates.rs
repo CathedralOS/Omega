@@ -48,15 +48,6 @@ impl<V> VregStampMap<V> {
     fn remove(&mut self, key: &VirtualRegisterId) -> Option<V> {
         self.0.remove(key.0)
     }
-
-    #[inline]
-    fn get_or_insert_with(
-        &mut self,
-        key: VirtualRegisterId,
-        default: impl FnOnce() -> V,
-    ) -> &mut V {
-        self.0.get_or_insert_with(key.0, default)
-    }
 }
 
 #[inline]
@@ -350,9 +341,8 @@ fn commute_branch_for_swapped_compare(
 
 /// Grow-only per-worker scratch recycled across every `fold_scalar_immediates` call.
 pub(crate) struct ScalarImmScratch {
+    order: walk::Order,
     mem_access_insts: StampSet,
-    def_counts: VregStampMap<u8>,
-    block_entry_param_seen: StampSet,
     global_consts: VregStampMap<u64>,
     global_masked_mod64: VregStampMap<VirtualRegisterId>,
     mask6_defs: VregStampMap<(usize, usize)>,
@@ -369,9 +359,8 @@ pub(crate) struct ScalarImmScratch {
 impl Default for ScalarImmScratch {
     fn default() -> Self {
         Self {
+            order: walk::Order::default(),
             mem_access_insts: StampSet::new(),
-            def_counts: VregStampMap::new(),
-            block_entry_param_seen: StampSet::new(),
             global_consts: VregStampMap::new(),
             global_masked_mod64: VregStampMap::new(),
             mask6_defs: VregStampMap::new(),
@@ -401,7 +390,14 @@ pub(super) fn fold_scalar_immediates(
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
 ) -> bool {
     let mut scratch = ScalarImmScratch::default();
-    fold_scalar_immediates_with_scratch(function, environment, keys, is_multi_def, &mut scratch)
+    let multi = slot_analysis::collect_multi_def_vregs(function);
+    fold_scalar_immediates_with_scratch(
+        function,
+        environment,
+        keys,
+        |register| is_multi_def(register) || multi.contains(&register),
+        &mut scratch,
+    )
 }
 
 #[path = "scalar_immediates/fold.rs"]
@@ -411,3 +407,7 @@ mod fold;
 mod tests;
 
 pub(super) use fold::fold_scalar_immediates_with_scratch;
+
+#[path = "scalar_immediates/walk.rs"]
+mod walk;
+pub use walk::{OptScratch, promote_selected_slab};
