@@ -1886,6 +1886,7 @@ public machine test_stdlib_index_filtering_same_ledger_duplicates_and_reuse_acco
         |ledger|::MachineReuseState {
             has_prior: false,
             stdlib_candidate_rows: 1u32,
+            dependency_candidate_rows: 0u32,
             pass_reused: false,
             rechecked: false,
             certificate_hits: 0u32
@@ -1894,6 +1895,7 @@ public machine test_stdlib_index_filtering_same_ledger_duplicates_and_reuse_acco
         |ledger|::MachineReuseState {
             has_prior: false,
             stdlib_candidate_rows: 2u32,
+            dependency_candidate_rows: 0u32,
             pass_reused: false,
             rechecked: false,
             certificate_hits: 3u32
@@ -1902,6 +1904,7 @@ public machine test_stdlib_index_filtering_same_ledger_duplicates_and_reuse_acco
         |ledger|::MachineReuseState {
             has_prior: false,
             stdlib_candidate_rows: 1u32,
+            dependency_candidate_rows: 0u32,
             pass_reused: false,
             rechecked: true,
             certificate_hits: 1u32
@@ -1910,6 +1913,7 @@ public machine test_stdlib_index_filtering_same_ledger_duplicates_and_reuse_acco
         |ledger|::MachineReuseState {
             has_prior: true,
             stdlib_candidate_rows: 1u32,
+            dependency_candidate_rows: 0u32,
             pass_reused: false,
             rechecked: false,
             certificate_hits: 0u32
@@ -2070,4 +2074,719 @@ public machine test_premise_free_redundant_certificate_suppression_when_recordin
     // Read-only stdlib-only session sets `record_output == false`.
     let readonly_session: |ledger|::PassOneSession = |ledger|::prepare_pass_one_session_stdlib_only(|ledger|::CHECK_MODE_STANDARD, 1u32, 1u32, indexed);
     assert_true(readonly_session.active && !readonly_session.record_output);
+}
+
+// 11. Exact 1:1 mirror of Rust `#29866`
+//     `user_dependency_modular_ledger_reuses_by_identity_and_content_across_different_rosters`
+//     plus Pass 2 external Mode A fallback, cold-vs-warm bit-identical Mode A
+//     `PSIALN\0\0` rev 4 ledger output, and fail-closed tamper / stale broken-ensures
+//     / foreign-compiler / zero-hit accounting twins.
+public machine test_mode_a_dependency_reuse_across_rosters_pass1_pass2_and_fail_closed()
+    satisfies LedgerReuseTests::run
+    crashes? Trap
+{
+    let compiler_ok: [u8; 32] = fill_digest(0x42u8);
+    let compiler_foreign: [u8; 32] = fill_digest(0x99u8);
+    let spec_zero: [u8; 32] = |ledger|::zero_digest();
+
+    // Build live proposition arena modeling a bounded arithmetic `ensures` goal:
+    //   requires x <= y (assumption) && y <= z (axiom) => ensures x <= z (goal)
+    // and a strengthened/broken ensures twin:
+    //   ensures x < z (NOT entailed by x <= y && y <= z -> MUST fail closed!).
+    mutable live_cells: [|graph|::Cell; 16];
+    mutable live_goals: |goals|::Goals;
+    let term_x: |graph|::Endpoint = |bindings|::bind(
+        @mutable live_goals,
+        @mutable live_cells[..],
+        |graph|::TermKey { origin: |bindings|::PARAMETER, root: 1u32, .. },
+        64u32
+    );
+    let term_y: |graph|::Endpoint = |bindings|::bind(
+        @mutable live_goals,
+        @mutable live_cells[..],
+        |graph|::TermKey { origin: |bindings|::PARAMETER, root: 2u32, .. },
+        64u32
+    );
+    let term_z: |graph|::Endpoint = |bindings|::bind(
+        @mutable live_goals,
+        @mutable live_cells[..],
+        |graph|::TermKey { origin: |bindings|::PARAMETER, root: 3u32, .. },
+        64u32
+    );
+    let prop_le_xy: u32 = |goals|::relation(@mutable live_goals, @mutable live_cells[..], |tables|::PROP_LESS_OR_EQUAL, term_x, term_y);
+    let prop_le_yz: u32 = |goals|::relation(@mutable live_goals, @mutable live_cells[..], |tables|::PROP_LESS_OR_EQUAL, term_y, term_z);
+    let prop_ensures_ok: u32 = |goals|::relation(@mutable live_goals, @mutable live_cells[..], |tables|::PROP_LESS_OR_EQUAL, term_x, term_z);
+    let prop_ensures_broken: u32 = |goals|::relation(@mutable live_goals, @mutable live_cells[..], |tables|::PROP_LESS_THAN, term_x, term_z);
+
+    let doms: [|knowledge|::DominanceInterval; 2] = [
+        |knowledge|::DominanceInterval { start: 1u64, end: 4u64, .. },
+        |knowledge|::DominanceInterval { start: 2u64, end: 3u64, .. }
+    ];
+    let use_point: |knowledge|::UsePoint = |knowledge|::UsePoint { block: 1u32, position: 5u32, .. };
+    let live_rows: [|knowledge|::IndexedRow; 2] = [
+        |knowledge|::IndexedRow {
+            prop: prop_le_xy,
+            block: 0u32,
+            position: 1u32,
+            kind: |knowledge|::LOC_BLOCK,
+            flags: 0u8,
+            ..
+        },
+        |knowledge|::IndexedRow {
+            prop: prop_le_yz,
+            block: 1u32,
+            position: 3u32,
+            kind: |knowledge|::LOC_BLOCK,
+            flags: |knowledge|::ROW_AXIOM,
+            ..
+        }
+    ];
+    let empty_inv: [|verification|::BooleanInversionDef; 1] = [|verification|::BooleanInversionDef { .. }];
+    let empty_preds: [|verification|::PredicateDenotationBinding; 1] = [|verification|::PredicateDenotationBinding { .. }];
+
+    let cert_asms: [u32; 1] = [prop_le_xy];
+    let cert_axms: [u32; 1] = [prop_le_yz];
+    let dag: [|verification|::ProofDagNode; 3] = [
+        |verification|::ProofDagNode {
+            rule: |verification|::PROOF_RULE_ASSUMPTION,
+            conclusion_prop: prop_le_xy,
+            child_a: |graph|::INVALID,
+            child_b: |graph|::INVALID,
+            hypothesis_slot: 0u32
+        },
+        |verification|::ProofDagNode {
+            rule: |verification|::PROOF_RULE_AXIOM,
+            conclusion_prop: prop_le_yz,
+            child_a: |graph|::INVALID,
+            child_b: |graph|::INVALID,
+            hypothesis_slot: 1u32
+        },
+        |verification|::ProofDagNode {
+            rule: |verification|::PROOF_RULE_TRANSITIVITY,
+            conclusion_prop: prop_ensures_ok,
+            child_a: 0u32,
+            child_b: 1u32,
+            hypothesis_slot: 0u32
+        }
+    ];
+
+    // Dependency package `math_lib` proved `bounded_add` at shifted coordinates
+    // `(machine_id = 2, obligation_id = 9, evidence_identity = 9)`.
+    let shifted_dep_digest: [u8; 32] = |ledger|::compute_candidate_seal_digest(
+        2u32,
+        9u32,
+        9u32,
+        prop_ensures_ok,
+        @live_cells[..],
+        live_goals.count,
+        @cert_asms[..],
+        1u32,
+        @cert_axms[..],
+        1u32,
+        @dag[..],
+        3u32,
+        2u32
+    );
+    // Forged dependency seal with mismatched inner `evidence_identity = 17` for outer `obligation_id = 9`.
+    let forged_dep_digest: [u8; 32] = |ledger|::compute_candidate_seal_digest(
+        2u32,
+        9u32,
+        17u32,
+        prop_ensures_ok,
+        @live_cells[..],
+        live_goals.count,
+        @cert_asms[..],
+        1u32,
+        @cert_axms[..],
+        1u32,
+        @dag[..],
+        3u32,
+        2u32
+    );
+    // Cold canonical seal at consumer coordinates `(machine_id = 0, obligation_id = 17, evidence_identity = 17)`.
+    let expected_cold_digest: [u8; 32] = |ledger|::compute_candidate_seal_digest(
+        0u32,
+        17u32,
+        17u32,
+        prop_ensures_ok,
+        @live_cells[..],
+        live_goals.count,
+        @cert_asms[..],
+        1u32,
+        @cert_axms[..],
+        1u32,
+        @dag[..],
+        3u32,
+        2u32
+    );
+
+    mutable dep_seals: [|ledger|::SealIndexEntry; 1];
+    dep_seals[0u64] = |ledger|::SealIndexEntry {
+        ledger_slot: 0u32,
+        machine_id: 2u32,
+        obligation_id: 9u32,
+        evidence_identity: 9u32,
+        goal_digest: fill_digest(0x7Au8),
+        seal_digest: shifted_dep_digest,
+        dag_node_start: 0u32,
+        dag_node_count: 3u32,
+        dag_root_rel: 2u32,
+        prop_cell_start: 0u32,
+        prop_cell_count: live_goals.count,
+        goal_prop_rel: prop_ensures_ok,
+        assumption_start: 0u32,
+        assumption_count: 1u32,
+        axiom_start: 0u32,
+        axiom_count: 1u32,
+        origin_kind: |ledger|::SEAL_ORIGIN_DEPENDENCY_LEDGER
+    };
+
+    let identity: [u8; 32] = |ledger|::compute_machine_identity_hash("math_lib::bounded_add", "entry", false, @spec_zero);
+    let abi_hash: [u8; 32] = fill_digest(0x61u8);
+    let content_sha256: [u8; 32] = fill_digest(0x62u8);
+    let live_key: |ledger|::MachineKey = |ledger|::MachineKey {
+        abi_hash: abi_hash,
+        content_sha256: content_sha256,
+        identity_hash: identity
+    };
+
+    // 1. Foreign compiler Mode A ledger fails closed (`has_dependency_ledgers == false`).
+    let foreign_raw: [|ledger|::ExternalMachineEntry; 1] = [|ledger|::ExternalMachineEntry { identity_hash: identity, abi_hash: abi_hash, content_sha256: content_sha256, compiler_binary_identity: compiler_foreign, source_digest: |ledger|::zero_digest(), ledger_slot: 0u32, stdlib_machine_id: 2u32, seal_count: 1u32 }];
+    mutable foreign_id_idx: [|ledger|::ExternalMachineEntry; 2];
+    mutable foreign_cnt_idx: [|ledger|::ExternalMachineEntry; 2];
+    let foreign_counts: |ledger|::ExternalIndexCounts = |discharge|::discharge_build_external_indices(
+        @compiler_ok,
+        false,
+        @foreign_raw[..],
+        1u32,
+        @mutable foreign_id_idx[..],
+        @mutable foreign_cnt_idx[..]
+    );
+    assert_true(foreign_counts.identity_count == 0u32 && foreign_counts.content_count == 0u32 && !foreign_counts.has_dependency);
+    let foreign_session: |ledger|::ProofSession = |ledger|::proof_session_for_dependency_reuse(|ledger|::CHECK_MODE_STANDARD, compiler_ok, foreign_counts);
+    assert_true(!|ledger|::proof_session_has_dependency_ledgers(@foreign_session));
+    assert_true(!|ledger|::proof_session_has_external_ledgers(@foreign_session));
+
+    // 2. Zero `source_digest` Mode A ledger is strictly rejected by `build_stdlib_index`
+    //    and `proof_session_for_stdlib_reuse`.
+    let by_identity_raw: [|ledger|::ExternalMachineEntry; 2] = [
+        |ledger|::ExternalMachineEntry {
+            identity_hash: fill_digest(0xCCu8),
+            abi_hash: fill_digest(0xAAu8),
+            content_sha256: fill_digest(0xBBu8),
+            compiler_binary_identity: compiler_ok,
+            source_digest: |ledger|::zero_digest(),
+            ledger_slot: 0u32,
+            stdlib_machine_id: 1u32,
+            seal_count: 0u32
+        },
+        |ledger|::ExternalMachineEntry {
+            identity_hash: identity,
+            abi_hash: fill_digest(0x11u8),
+            content_sha256: fill_digest(0x22u8),
+            compiler_binary_identity: compiler_ok,
+            source_digest: |ledger|::zero_digest(),
+            ledger_slot: 0u32,
+            stdlib_machine_id: 2u32,
+            seal_count: 1u32
+        }
+    ];
+    mutable strict_stdlib_copy: [|ledger|::StdlibMachineEntry; 2];
+    strict_stdlib_copy[0u64] = by_identity_raw[0u64];
+    strict_stdlib_copy[1u64] = by_identity_raw[1u64];
+    assert_true(|discharge|::discharge_build_stdlib_index(@compiler_ok, @mutable strict_stdlib_copy[..], 2u32) == 0u32);
+
+    // Build Mode A identity index (different roster size = 2, machine_id = 2 -> live 0, obligation 9 -> live 17).
+    mutable id_index_a: [|ledger|::ExternalMachineEntry; 2];
+    mutable cnt_index_a: [|ledger|::ExternalMachineEntry; 2];
+    let counts_by_id: |ledger|::ExternalIndexCounts = |discharge|::discharge_build_external_indices(
+        @compiler_ok,
+        false,
+        @by_identity_raw[..],
+        2u32,
+        @mutable id_index_a[..],
+        @mutable cnt_index_a[..]
+    );
+    assert_true(counts_by_id.identity_count == 1u32 && counts_by_id.content_count == 1u32);
+    assert_true(counts_by_id.has_dependency && !counts_by_id.has_stdlib);
+    let stdlib_rejected: |ledger|::ProofSession = |ledger|::proof_session_for_stdlib_reuse(|ledger|::CHECK_MODE_STANDARD, compiler_ok, counts_by_id);
+    assert_true(!|ledger|::proof_session_has_stdlib_ledgers(@stdlib_rejected));
+
+    // 3. Also build Mode A content-fallback index where `identity_hash == [0; 32]`
+    //    (or differs across package roots) so `(abi_hash, content_sha256)` matches!
+    let by_content_raw: [|ledger|::ExternalMachineEntry; 2] = [
+        |ledger|::ExternalMachineEntry {
+            identity_hash: |ledger|::zero_digest(),
+            abi_hash: fill_digest(0xAAu8),
+            content_sha256: fill_digest(0xBBu8),
+            compiler_binary_identity: compiler_ok,
+            source_digest: |ledger|::zero_digest(),
+            ledger_slot: 0u32,
+            stdlib_machine_id: 1u32,
+            seal_count: 1u32
+        },
+        |ledger|::ExternalMachineEntry {
+            identity_hash: |ledger|::zero_digest(),
+            abi_hash: abi_hash,
+            content_sha256: content_sha256,
+            compiler_binary_identity: compiler_ok,
+            source_digest: |ledger|::zero_digest(),
+            ledger_slot: 0u32,
+            stdlib_machine_id: 2u32,
+            seal_count: 1u32
+        }
+    ];
+    mutable id_index_b: [|ledger|::ExternalMachineEntry; 2];
+    mutable cnt_index_b: [|ledger|::ExternalMachineEntry; 2];
+    let counts_by_cnt: |ledger|::ExternalIndexCounts = |discharge|::discharge_build_external_indices(
+        @compiler_ok,
+        false,
+        @by_content_raw[..],
+        2u32,
+        @mutable id_index_b[..],
+        @mutable cnt_index_b[..]
+    );
+    assert_true(counts_by_cnt.identity_count == 0u32 && counts_by_cnt.content_count == 2u32 && counts_by_cnt.has_dependency);
+
+    let ext_lookup_id: |ledger|::ExternalCandidateRange = |discharge|::discharge_lookup_external_candidates(
+        @id_index_a[..],
+        counts_by_id.identity_count,
+        @cnt_index_a[..],
+        counts_by_id.content_count,
+        @live_key
+    );
+    assert_true(ext_lookup_id.match_kind == |ledger|::EXTERNAL_CANDIDATE_IDENTITY && ext_lookup_id.count == 1u32);
+
+    let ext_lookup_cnt: |ledger|::ExternalCandidateRange = |discharge|::discharge_lookup_external_candidates(
+        @id_index_b[..],
+        counts_by_cnt.identity_count,
+        @cnt_index_b[..],
+        counts_by_cnt.content_count,
+        @live_key
+    );
+    assert_true(ext_lookup_cnt.match_kind == |ledger|::EXTERNAL_CANDIDATE_CONTENT && ext_lookup_cnt.count == 1u32);
+
+    let all_dirty: |ledger|::DirtyPropagationOutcome = |ledger|::DirtyPropagationOutcome {
+        full_recheck: true,
+        dirty_count: 1u32,
+        clean_count: 0u32,
+        status: |ledger|::LEDGER_STATUS_OK
+    };
+    mutable out_asm_rows: [u32; 2];
+    mutable out_axm_rows: [u32; 2];
+    mutable verified_props: [u32; 4];
+    mutable verified_count: u32 = 0u32;
+    mutable recorded_warm_id: [|ledger|::SealIndexEntry; 4];
+    mutable recorded_warm_id_count: u32 = 0u32;
+
+    // 4. Positive: Pass 1 recording session with Mode A identity match (`reused_machines > 0`,
+    //    rebound seal commitment matches cold canonical commitment BIT-FOR-BIT!).
+    mutable proof_sess_id: |ledger|::ProofSession = |ledger|::proof_session_with_dependency_index(
+        |ledger|::proof_session_new(|ledger|::CHECK_MODE_STANDARD, compiler_ok, false),
+        counts_by_id
+    );
+    assert_true(|ledger|::proof_session_has_dependency_ledgers(@proof_sess_id) && proof_sess_id.record_output);
+    mutable p1_id: |ledger|::PassOneSession = |ledger|::proof_session_prepare_pass_one(@proof_sess_id, 1u32, all_dirty, 1u32);
+    let hit_id: u8 = |ledger|::verify_pass_one_candidate_with_external(
+        @mutable p1_id,
+        0u32,
+        17u32,
+        true,
+        @live_key,
+        @dep_seals[..],
+        @id_index_a[..],
+        @cnt_index_a[..],
+        @live_cells[..],
+        @cert_asms[..],
+        @cert_axms[..],
+        @dag[..],
+        @live_cells[..],
+        live_goals.count,
+        @live_rows[..],
+        2u32,
+        use_point,
+        @doms[..],
+        prop_ensures_ok,
+        @empty_inv[..],
+        0u32,
+        |goals|::EVIDENCE_MODE_COLLECTION,
+        @mutable out_asm_rows[..],
+        @mutable out_axm_rows[..],
+        @mutable verified_props[..],
+        @mutable verified_count,
+        @mutable recorded_warm_id[..],
+        @mutable recorded_warm_id_count,
+        true
+    );
+    assert_true(hit_id == |ledger|::VERIFY_HIT_DEPENDENCY);
+    assert_true(p1_id.counters.dependency_reused == 1u64 && p1_id.counters.stdlib_reused == 0u64);
+    assert_true(out_asm_rows[0u64] == 0u32 && out_axm_rows[0u64] == 1u32);
+    assert_true(recorded_warm_id_count == 1u32);
+    let rec_entry: |ledger|::SealIndexEntry = recorded_warm_id[0u64];
+    assert_true(rec_entry.machine_id == 0u32 && rec_entry.obligation_id == 17u32 && rec_entry.evidence_identity == 17u32);
+    assert_true(|ledger|::digest_equal(@rec_entry.seal_digest, @expected_cold_digest));
+
+    // Accounting: Mode A dependency reuse counts `reused_machines == 1`, does NOT pollute `[stdlib]` candidates!
+    let dep_states: [|ledger|::MachineReuseState; 2] = [
+        |ledger|::MachineReuseState {
+            has_prior: false,
+            stdlib_candidate_rows: 0u32,
+            dependency_candidate_rows: 1u32,
+            pass_reused: false,
+            rechecked: false,
+            certificate_hits: 1u32
+        },
+        // Zero-hit dependency candidate MUST NOT count as reused!
+        |ledger|::MachineReuseState {
+            has_prior: false,
+            stdlib_candidate_rows: 0u32,
+            dependency_candidate_rows: 1u32,
+            pass_reused: false,
+            rechecked: false,
+            certificate_hits: 0u32
+        }
+    ];
+    assert_true(|discharge|::discharge_machine_counts_as_reused(dep_states[0u64]));
+    assert_true(!|discharge|::discharge_machine_counts_as_reused(dep_states[1u64]));
+    let dep_report: |ledger|::StdlibReuseReport = |discharge|::discharge_summarize_stdlib_reuse(@dep_states[..], 2u32);
+    assert_true(dep_report.candidates == 0u32 && dep_report.reused_machines == 1u32 && dep_report.verified_certificates == 1u64);
+    |ledger|::proof_session_record_pass_one_stats(@mutable proof_sess_id, dep_report.reused_machines, dep_report.verified_certificates);
+    let stats: |ledger|::PassOneReuseStats = |ledger|::proof_session_pass_one_reuse_stats(@proof_sess_id);
+    assert_true(stats.reused_machines == 1u32 && stats.verified_certificates == 1u64);
+
+    // 5. Cold vs warm emitted Mode A `PSIALN\0\0` rev 4 ledger bytes are BIT-FOR-BIT IDENTICAL
+    //    and preserve canonical `identity_hash` (`has_any_nonzero_identity_hash == true`).
+    let single_keys: [|ledger|::MachineKey; 1] = [live_key];
+    assert_true(|ledger|::has_any_nonzero_identity_hash(@single_keys[..], 1u32));
+    let decl_digest: [u8; 32] = fill_digest(0x31u8);
+    let prog_fp: [u8; 32] = fill_digest(0x32u8);
+    let one_off: [u32; 2] = [0u32, 0u32];
+    let empty_edges: [u32; 1] = [0u32];
+    let one_hdr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 1u32, item_count: 0u32 };
+    mutable cold_wire: [u8; 512];
+    mutable warm_wire: [u8; 512];
+    let cold_w: |ledger|::LedgerWriteOutcome = |ledger|::encode_psialn_v4_mode_a(
+        @compiler_ok,
+        @decl_digest,
+        143u16,
+        @prog_fp,
+        @single_keys[..],
+        1u32,
+        |ledger|::has_any_nonzero_identity_hash(@single_keys[..], 1u32),
+        one_hdr,
+        @one_off[..],
+        @empty_edges[..],
+        one_hdr,
+        @one_off[..],
+        @empty_edges[..],
+        @mutable cold_wire[..]
+    );
+    let warm_w: |ledger|::LedgerWriteOutcome = |ledger|::encode_psialn_v4_mode_a(
+        @compiler_ok,
+        @decl_digest,
+        143u16,
+        @prog_fp,
+        @single_keys[..],
+        1u32,
+        |ledger|::has_any_nonzero_identity_hash(@single_keys[..], 1u32),
+        one_hdr,
+        @one_off[..],
+        @empty_edges[..],
+        one_hdr,
+        @one_off[..],
+        @empty_edges[..],
+        @mutable warm_wire[..]
+    );
+    assert_true(cold_w.status == |ledger|::LEDGER_STATUS_OK && warm_w.status == |ledger|::LEDGER_STATUS_OK);
+    let cold_len: u64 = cold_w.written;
+    let warm_len: u64 = warm_w.written;
+    match cold_len == warm_len && cold_len >= |ledger|::PROOF_LEDGER_MIN_LEN && cold_len <= cold_wire.length && warm_len <= warm_wire.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            assert_true(bytes_slice_equal(@cold_wire[..cold_len], @warm_wire[..warm_len], 0u64));
+        }
+    };
+
+    // 6. Positive: Read-only `proof_session_for_dependency_reuse` with `(abi_hash, content_sha256)`
+    //    fallback (when `identity_hash == [0; 32]` in dependency ledger) verifies cleanly & records 0 output.
+    let ro_sess_cnt: |ledger|::ProofSession = |ledger|::proof_session_for_dependency_reuse(|ledger|::CHECK_MODE_STANDARD, compiler_ok, counts_by_cnt);
+    assert_true(|ledger|::proof_session_has_dependency_ledgers(@ro_sess_cnt) && !ro_sess_cnt.record_output);
+    mutable p1_cnt: |ledger|::PassOneSession = |ledger|::proof_session_prepare_pass_one(@ro_sess_cnt, 1u32, all_dirty, 1u32);
+    mutable recorded_ro: [|ledger|::SealIndexEntry; 2];
+    mutable recorded_ro_count: u32 = 0u32;
+    mutable verified_ro: [u32; 2];
+    mutable verified_ro_count: u32 = 0u32;
+    let hit_cnt: u8 = |ledger|::verify_pass_one_candidate_with_external(
+        @mutable p1_cnt,
+        0u32,
+        17u32,
+        true,
+        @live_key,
+        @dep_seals[..],
+        @id_index_b[..],
+        @cnt_index_b[..],
+        @live_cells[..],
+        @cert_asms[..],
+        @cert_axms[..],
+        @dag[..],
+        @live_cells[..],
+        live_goals.count,
+        @live_rows[..],
+        2u32,
+        use_point,
+        @doms[..],
+        prop_ensures_ok,
+        @empty_inv[..],
+        0u32,
+        |goals|::EVIDENCE_MODE_NONE,
+        @mutable out_asm_rows[..],
+        @mutable out_axm_rows[..],
+        @mutable verified_ro[..],
+        @mutable verified_ro_count,
+        @mutable recorded_ro[..],
+        @mutable recorded_ro_count,
+        true
+    );
+    assert_true(hit_cnt == |ledger|::VERIFY_HIT_DEPENDENCY && p1_cnt.counters.dependency_reused == 1u64 && recorded_ro_count == 0u32);
+
+    // 7. Positive: Pass 2 Mode A external reuse via BOTH `identity_hash` AND `(abi_hash, content_sha256)` fallback!
+    let empty_seals: [|ledger|::SealIndexEntry; 0] = [];
+    mutable graft_cells: [|graph|::Cell; 16];
+    mutable graft_nodes: [|verification|::ProofDagNode; 8];
+    mutable graft_memo: [u32; 8];
+    mutable p2_id: |ledger|::PassTwoSession = |ledger|::proof_session_prepare_pass_two(@proof_sess_id, 1u32, 0u32, 0u32, false, 1u32);
+    let p2_hit_id: u8 = |ledger|::verify_pass_two_candidate_with_external(
+        @mutable p2_id,
+        0u32,
+        17u32,
+        false,
+        @live_key,
+        @empty_seals[..],
+        @empty_seals[..],
+        @dep_seals[..],
+        @id_index_a[..],
+        @cnt_index_a[..],
+        @live_cells[..],
+        @cert_asms[..],
+        @cert_axms[..],
+        @dag[..],
+        @live_cells[..],
+        live_goals.count,
+        @live_rows[..],
+        2u32,
+        use_point,
+        @doms[..],
+        prop_ensures_ok,
+        @empty_inv[..],
+        0u32,
+        @empty_preds[..],
+        0u32,
+        |goals|::EVIDENCE_MODE_NONE,
+        @mutable out_asm_rows[..],
+        @mutable out_axm_rows[..],
+        @mutable graft_cells[..],
+        @mutable graft_nodes[..],
+        @mutable graft_memo[..]
+    );
+    assert_true(p2_hit_id == |ledger|::VERIFY_HIT_PASS2_EXTERNAL && p2_id.counters.replayed_pass2_external == 1u64 && p2_id.counters.dependency_reused == 1u64);
+
+    mutable p2_cnt: |ledger|::PassTwoSession = |ledger|::proof_session_prepare_pass_two(@ro_sess_cnt, 1u32, 0u32, 0u32, false, 1u32);
+    let p2_hit_cnt: u8 = |ledger|::verify_pass_two_candidate_with_external(
+        @mutable p2_cnt,
+        0u32,
+        17u32,
+        false,
+        @live_key,
+        @empty_seals[..],
+        @empty_seals[..],
+        @dep_seals[..],
+        @id_index_b[..],
+        @cnt_index_b[..],
+        @live_cells[..],
+        @cert_asms[..],
+        @cert_axms[..],
+        @dag[..],
+        @live_cells[..],
+        live_goals.count,
+        @live_rows[..],
+        2u32,
+        use_point,
+        @doms[..],
+        prop_ensures_ok,
+        @empty_inv[..],
+        0u32,
+        @empty_preds[..],
+        0u32,
+        |goals|::EVIDENCE_MODE_NONE,
+        @mutable out_asm_rows[..],
+        @mutable out_axm_rows[..],
+        @mutable graft_cells[..],
+        @mutable graft_nodes[..],
+        @mutable graft_memo[..]
+    );
+    assert_true(p2_hit_cnt == |ledger|::VERIFY_HIT_PASS2_EXTERNAL && p2_cnt.counters.dependency_reused == 1u64);
+
+    // 8. Negative twin: Stale valid Mode A dependency `.psi` with broken `ensures`
+    //    (`x < z` instead of `x <= z`) MUST fail closed in BOTH Pass 1 and Pass 2!
+    let stale_p1: u8 = |ledger|::verify_pass_one_candidate_with_external(
+        @mutable p1_id,
+        0u32,
+        17u32,
+        true,
+        @live_key,
+        @dep_seals[..],
+        @id_index_a[..],
+        @cnt_index_a[..],
+        @live_cells[..],
+        @cert_asms[..],
+        @cert_axms[..],
+        @dag[..],
+        @live_cells[..],
+        live_goals.count,
+        @live_rows[..],
+        2u32,
+        use_point,
+        @doms[..],
+        prop_ensures_broken,
+        @empty_inv[..],
+        0u32,
+        |goals|::EVIDENCE_MODE_RETAINED,
+        @mutable out_asm_rows[..],
+        @mutable out_axm_rows[..],
+        @mutable verified_props[..],
+        @mutable verified_count,
+        @mutable recorded_warm_id[..],
+        @mutable recorded_warm_id_count,
+        true
+    );
+    assert_true(stale_p1 == |ledger|::VERIFY_MISS && recorded_warm_id_count == 1u32);
+
+    let stale_p2: u8 = |ledger|::verify_pass_two_candidate_with_external(
+        @mutable p2_id,
+        0u32,
+        17u32,
+        false,
+        @live_key,
+        @empty_seals[..],
+        @empty_seals[..],
+        @dep_seals[..],
+        @id_index_a[..],
+        @cnt_index_a[..],
+        @live_cells[..],
+        @cert_asms[..],
+        @cert_axms[..],
+        @dag[..],
+        @live_cells[..],
+        live_goals.count,
+        @live_rows[..],
+        2u32,
+        use_point,
+        @doms[..],
+        prop_ensures_broken,
+        @empty_inv[..],
+        0u32,
+        @empty_preds[..],
+        0u32,
+        |goals|::EVIDENCE_MODE_NONE,
+        @mutable out_asm_rows[..],
+        @mutable out_axm_rows[..],
+        @mutable graft_cells[..],
+        @mutable graft_nodes[..],
+        @mutable graft_memo[..]
+    );
+    assert_true(stale_p2 == |ledger|::VERIFY_MISS);
+
+    // 9. Negative twin: Tampered Mode A seal commitment fails closed!
+    dep_seals[0u64].seal_digest[0u64] = dep_seals[0u64].seal_digest[0u64] ^ 0x01u8;
+    let tampered_p1: u8 = |ledger|::verify_pass_one_candidate_with_external(
+        @mutable p1_id,
+        0u32,
+        17u32,
+        true,
+        @live_key,
+        @dep_seals[..],
+        @id_index_a[..],
+        @cnt_index_a[..],
+        @live_cells[..],
+        @cert_asms[..],
+        @cert_axms[..],
+        @dag[..],
+        @live_cells[..],
+        live_goals.count,
+        @live_rows[..],
+        2u32,
+        use_point,
+        @doms[..],
+        prop_ensures_ok,
+        @empty_inv[..],
+        0u32,
+        |goals|::EVIDENCE_MODE_NONE,
+        @mutable out_asm_rows[..],
+        @mutable out_axm_rows[..],
+        @mutable verified_props[..],
+        @mutable verified_count,
+        @mutable recorded_warm_id[..],
+        @mutable recorded_warm_id_count,
+        true
+    );
+    assert_true(tampered_p1 == |ledger|::VERIFY_MISS);
+
+    // 10. Negative twin: Forged `evidence_identity != obligation_id` on shifted Mode A seal fails closed!
+    dep_seals[0u64].evidence_identity = 17u32;
+    dep_seals[0u64].seal_digest = forged_dep_digest;
+    let forged_p1: u8 = |ledger|::verify_pass_one_candidate_with_external(
+        @mutable p1_id,
+        0u32,
+        17u32,
+        true,
+        @live_key,
+        @dep_seals[..],
+        @id_index_a[..],
+        @cnt_index_a[..],
+        @live_cells[..],
+        @cert_asms[..],
+        @cert_axms[..],
+        @dag[..],
+        @live_cells[..],
+        live_goals.count,
+        @live_rows[..],
+        2u32,
+        use_point,
+        @doms[..],
+        prop_ensures_ok,
+        @empty_inv[..],
+        0u32,
+        |goals|::EVIDENCE_MODE_NONE,
+        @mutable out_asm_rows[..],
+        @mutable out_axm_rows[..],
+        @mutable verified_props[..],
+        @mutable verified_count,
+        @mutable recorded_warm_id[..],
+        @mutable recorded_warm_id_count,
+        true
+    );
+    assert_true(forged_p1 == |ledger|::VERIFY_MISS);
+
+    // 11. Negative twin: Floor-only mode unconditionally disables Mode A dependency reuse in Pass 1 & Pass 2!
+    let floor_sess: |ledger|::ProofSession = |ledger|::proof_session_for_dependency_reuse(|ledger|::CHECK_MODE_FLOOR_ONLY, compiler_ok, counts_by_id);
+    let floor_p1: |ledger|::PassOneSession = |ledger|::proof_session_prepare_pass_one(@floor_sess, 1u32, all_dirty, 1u32);
+    let floor_p2: |ledger|::PassTwoSession = |ledger|::proof_session_prepare_pass_two(@floor_sess, 1u32, 0u32, 0u32, false, 1u32);
+    assert_true(!floor_p1.active && !floor_p2.active);
+
+    machine bytes_slice_equal(
+        left: @[u8],
+        right: @[u8],
+        cursor: u64
+    ) -> bool8
+        requires left.length == right.length && cursor <= left.length
+        terminates by left.length - cursor
+    {
+        transition {
+            cursor == left.length -> true,
+            left[cursor] != right[cursor] -> false,
+            _ -> bytes_slice_equal(left, right, cursor + 1u64)
+        }
+    }
 }
