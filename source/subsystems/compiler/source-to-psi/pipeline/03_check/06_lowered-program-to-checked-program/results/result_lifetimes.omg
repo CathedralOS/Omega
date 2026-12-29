@@ -245,6 +245,28 @@ machine struct_init_dependencies(
     }
 }
 
+machine indirect_call_dependencies(
+    program: @|lowered_program|::LoweredProgram,
+    stack: @mutable [u32],
+    visited: @mutable [u32],
+    lens: @mutable BinderLens,
+    call: |lowered_program|::LoweredInst
+) -> bool8 {
+    let start: u64 = call.arg_b as u64;
+    let end: u64 = start +| call.imm_u64;
+    let outcome: bool8 = match start > end || end > program.args.length || end >(program.arg_count as u64) {
+        true -> false,
+        false -> {
+            let arguments: @[u32] = |lowered_program|::args_slice(program);
+            match all_args_reference_free(program, @arguments[start..end], 0u64) {
+                true -> false,
+                false -> push_reference_bearing_args(program, @arguments[start..end], stack, visited, lens, 0u64)
+            }
+        }
+    };
+    outcome
+}
+
 machine boundary_call_dependencies(
     program: @|lowered_program|::LoweredProgram,
     stack: @mutable [u32],
@@ -494,6 +516,7 @@ machine check_producer(
         instruction.op == |lowered_program|::OP_CONST_BYTES || instruction.op == |lowered_program|::OP_BORROW_AT -> true,
         instruction.op == |lowered_program|::OP_CALL -> call_dependencies(program, stack, visited, lens, instruction),
         instruction.op == |lowered_program|::OP_BOUNDARY_CALL -> boundary_call_dependencies(program, stack, visited, lens, instruction),
+        instruction.op == |lowered_program|::OP_INDIRECT_CALL -> indirect_call_dependencies(program, stack, visited, lens, instruction),
         instruction.op == |lowered_program|::OP_COLLECTION_WINDOW || instruction.op == |lowered_program|::OP_BORROW || instruction.op == |lowered_program|::OP_UPGRADE_MUTABILITY ->
             borrow_source_dependencies(program, stack, visited, lens, instruction.arg_a, 64u64),
         instruction.op == |lowered_program|::OP_FIELD_READ || instruction.op == |lowered_program|::OP_INDEX_READ || instruction.op == |lowered_program|::OP_CAST || instruction.op == |lowered_program|::OP_DEREF ->

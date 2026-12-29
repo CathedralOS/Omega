@@ -761,6 +761,7 @@ public machine retain_boolean(
     expected: bool8,
     program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8
+    reaches |virtual_memory|::OsPageMemory
     terminates by slot
 {
     let generation: u32 = tables.text.sources[0].generation;
@@ -784,7 +785,8 @@ public machine retain_boolean(
                     let applied: |predicate_summaries|::Application = |predicate_summaries|::lookup(tables, prepared, slot, value, program);
                     let summary: |lowered_program|::PredicateSummary = applied.summary;
                     match {
-                        applied.argument >= slot -> false,
+                        applied.callee == 0u32 || applied.argument >= slot ->
+                            retain_binary_predicate_neq(tables, resolved, typed, prepared, target, slot, value, expected, program),
                         summary.kind == |lowered_program|::PRED_KIND_BOOL_PARAM ->
                             retain_boolean(tables, resolved, typed, prepared, target, applied.argument, expected == summary.expected_bool, program),
                         summary.kind == |lowered_program|::PRED_KIND_SCALAR_COMPARISON && expected ->
@@ -875,6 +877,88 @@ public machine retain_boolean(
                 |exprs|::ExpressionNode::Unary { .. } if |typed_syntax_side_table|::call_targets_get(typed, slot) != 0 -> false,
                 _ -> retain_boolean_subject(tables, resolved, typed, prepared, target, slot, expected, program)
             }
+    };
+    outcome
+}
+
+machine retain_binary_predicate_neq(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    target: |pb_root|::Target,
+    call_slot: u64,
+    call: |exprs|::TableCallExpression,
+    expected: bool8,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let applied: |predicate_summaries|::BinaryApplication = |predicate_summaries|::lookup_binary(tables, prepared, call_slot, call, program);
+    let outcome: bool8 = match target {
+        |pb_root|::Target::Machine { machine_index, postcondition } ->
+            match !postcondition && applied.callee != 0u32 && applied.summary.kind == |lowered_program|::PRED_KIND_PARAM_NEQ && applied.summary.expected_bool == expected
+                    && machine_index < (program.machine_count as u64) && machine_index < program.machines.length && applied.first_argument < call_slot
+                    && applied.second_argument < call_slot && applied.first_argument < tables.expressions.nodes.length && applied.second_argument < tables.expressions.nodes.length
+                    && applied.first_argument < resolved.expr_syms.length && applied.second_argument < resolved.expr_syms.length && applied.first_argument < typed.expr_types.length
+                    && applied.second_argument < typed.expr_types.length && (|exprs|::expr_nodes_get(@tables.expressions, applied.first_argument) in |exprs|::ExpressionNode::Name)
+                    && (|exprs|::expr_nodes_get(@tables.expressions, applied.second_argument) in |exprs|::ExpressionNode::Name) {
+                false -> false,
+                true -> {
+                    let machine_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_index);
+                    let left_sym: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, applied.first_argument);
+                    let right_sym: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, applied.second_argument);
+                    let left_ty: u32 = |typed_syntax_side_table|::expr_types_get(typed, applied.first_argument);
+                    let right_ty: u32 = |typed_syntax_side_table|::expr_types_get(typed, applied.second_argument);
+                    let left_local: u32 = |lowered_program|::find_local_by_sym(program, machine_row.local_start, machine_row.param_count, left_sym);
+                    let right_local: u32 = |lowered_program|::find_local_by_sym(program, machine_row.local_start, machine_row.param_count, right_sym);
+                    match left_local != 0u32 && right_local != 0u32 && left_local != right_local && left_ty == right_ty && |typed_syntax_side_table|::type_kind(
+                            @typed.pool,
+                            left_ty
+                        ) == |typed_syntax_side_table|::TY_KIND_INT && machine_index < 4294967294u64 {
+                        false -> false,
+                        true -> {
+                            mutable terms: [|lowered_program|::EmbedMonomial; 6];
+                            terms[0] = |lowered_program|::EmbedMonomial {
+                                coeff: 1i64,
+                                first: |lowered_program|::EmbedAtom { kind: |lowered_program|::EMBED_ATOM_NONE, .. },
+                                second: |lowered_program|::EmbedAtom {
+                                    kind: |lowered_program|::EMBED_ATOM_PARAM,
+                                    local: left_local,
+                                    field: 0u32,
+                                    type_id: left_ty
+                                }
+                            };
+                            terms[1] = |lowered_program|::EmbedMonomial {
+                                coeff: -1i64,
+                                first: |lowered_program|::EmbedAtom { kind: |lowered_program|::EMBED_ATOM_NONE, .. },
+                                second: |lowered_program|::EmbedAtom {
+                                    kind: |lowered_program|::EMBED_ATOM_PARAM,
+                                    local: right_local,
+                                    field: 0u32,
+                                    type_id: right_ty
+                                }
+                            };
+                            |lowered_program|::append_embed_equation(
+                                program,
+                                |lowered_program|::EmbedEquation {
+                                    machine_id: (machine_index + 1u64) as u32,
+                                    record_sym: 0u32,
+                                    is_ensures: false,
+                                    relation: |lowered_program|::EMBED_REL_NEQ,
+                                    guard_kind: |lowered_program|::EMBED_GUARD_NONE,
+                                    guard_field: 0u32,
+                                    guard_atom: |lowered_program|::EmbedAtom { .. },
+                                    term_count: 2u8,
+                                    terms: terms
+                                },
+                                machine_row.sym_id
+                            )
+                        }
+                    }
+                }
+            },
+        _ -> false
     };
     outcome
 }

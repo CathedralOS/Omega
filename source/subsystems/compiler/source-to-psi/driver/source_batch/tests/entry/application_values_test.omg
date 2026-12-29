@@ -393,3 +393,25 @@ public machine test_embedded_weight_must_cover_the_recursive_increment()
     };
     |frontend|::stage06_workspace_release(move work);
 }
+
+public machine test_address_comparison_against_untyped_zero_twins()
+    satisfies ApplicationValueTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    let valid: @[u8] = "machine nonzero(address: Address) -> bool8 { address != 0 && 0 < address }";
+    let invalid: @[u8] = "machine wrong_type(address: Address, raw: u64) -> bool8 { address == raw }";
+    match |frontend|::parse_through_check_text(valid, @mutable work) {
+        |frontend|::ParseThroughCheckResult::Complete -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |frontend|::parse_through_check_text(invalid, @mutable work) {
+        |frontend|::ParseThroughCheckResult::Complete -> {
+            crash Trap;
+        },
+        _ -> {}
+    };
+    |frontend|::stage06_workspace_release(move work);
+}
