@@ -1,0 +1,16 @@
+# Audited `asm machine` leaf files reachable from `source/application/alpha_main.omg`.
+# Checked by `python3 tools/bootstrap/check_alpha_subset.py`.
+# Entries may only be removed or sealed in `Omega-in-Epsilon` (`bootstrap/omega/`).
+# Do not add new `asm machine` files to `source/application/` or `source/subsystems/compiler/`.
+source/library/core/cryptography/blake3.omg
+source/library/hardware/aarch64/aarch64.omg
+source/library/hardware/aarch64/dotprod.omg
+source/library/hardware/aarch64/neon.omg
+source/library/hardware/simd/i32x4.omg
+source/library/hardware/simd/mask.omg
+source/library/hardware/simd/raw_ops.omg
+source/library/hardware/simd/u16x8.omg
+source/library/hardware/simd/u32x4.omg
+source/library/hardware/simd/u64x2.omg
+source/library/hardware/simd/u8x16.omg
+source/library/hardware/simd/u8x32.omg
