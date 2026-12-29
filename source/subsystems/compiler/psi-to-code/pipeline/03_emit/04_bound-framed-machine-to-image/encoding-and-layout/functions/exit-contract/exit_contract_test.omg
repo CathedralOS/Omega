@@ -1,4 +1,5 @@
 use exit_contract.omg;
+use exit_contract_support_test.omg as test_support;
 
 public trait ExitContractTests {
     machine run()
@@ -13,19 +14,6 @@ public machine run_exit_contract_test<const Test: ExitContractTestFn>()
     Test();
 }
 
-machine require_ok(
-    condition: bool8
-)
-    crashes? Trap
-{
-    match condition {
-        true -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-}
-
 public machine test_x86_and_aarch64_framed_exit_contracts()
     satisfies ExitContractTests::run
     crashes? Trap
@@ -34,564 +22,295 @@ public machine test_x86_and_aarch64_framed_exit_contracts()
     // Inst 1: ordinary modifying unit 3 & 70.
     // Inst 2: direct internal call (CallReturnAddressLifecycleV1 + WriteReturnAddressBelowStackPointerV1).
     // Inst 3: x86-64 `ret` (0xc3, len 1, ends at block_end 16).
-    let cs: |exit_contract|::UnitMask = |exit_contract|::unit_mask_union(
+    let callee_saved_mask: |exit_contract|::UnitMask = |exit_contract|::unit_mask_union(
         |exit_contract|::unit_mask_singleton(3u16),
         |exit_contract|::unit_mask_singleton(70u16)
     );
-    let sp: |exit_contract|::UnitMask = |exit_contract|::unit_mask_singleton(4u16);
-    let empty: |exit_contract|::UnitMask = |exit_contract|::unit_mask_empty();
+    let stack_pointer_mask: |exit_contract|::UnitMask = |exit_contract|::unit_mask_singleton(4u16);
+    let empty_mask: |exit_contract|::UnitMask = |exit_contract|::unit_mask_empty();
     let x86_rows: [|exit_contract|::ExitInstRow; 3] = [
-        |exit_contract|::ExitInstRow {
-            instruction_id: 1u32,
-            control_kind: |exit_contract|::CTRL_ORDINARY,
-            eff_control: |exit_contract|::EFF_CTRL_NONE,
-            eff_stack: |exit_contract|::EFF_STACK_UNCHANGED,
-            eff_memory: |exit_contract|::EFF_MEM_NONE,
-            eff_trap: |exit_contract|::EFF_TRAP_NONE,
-            offset: 0u64,
-            byte_len: 10u64,
-            block_end: 16u64,
-            opcode_tag: 0u32,
-            has_branch: false,
-            has_callback_mem: false,
-            is_syscall: false,
-            has_selector_read: false,
-            writes: cs
-        },
-        |exit_contract|::ExitInstRow {
-            instruction_id: 2u32,
-            control_kind: |exit_contract|::CTRL_INTERNAL_CALL,
-            eff_control: |exit_contract|::EFF_CTRL_DIRECT_CALL,
-            eff_stack: |exit_contract|::EFF_STACK_CALL_LIFECYCLE_8,
-            eff_memory: |exit_contract|::EFF_MEM_WRITE_BELOW_SP_8,
-            eff_trap: |exit_contract|::EFF_TRAP_MAY_FAULT,
-            offset: 10u64,
-            byte_len: 5u64,
-            block_end: 16u64,
-            opcode_tag: 0u32,
-            has_branch: false,
-            has_callback_mem: false,
-            is_syscall: false,
-            has_selector_read: false,
-            writes: empty
-        },
-        |exit_contract|::ExitInstRow {
-            instruction_id: 3u32,
-            control_kind: |exit_contract|::CTRL_RETURN,
-            eff_control: |exit_contract|::EFF_CTRL_RET_STACK,
-            eff_stack: |exit_contract|::EFF_STACK_POP_8,
-            eff_memory: |exit_contract|::EFF_MEM_READ_STACK_8,
-            eff_trap: |exit_contract|::EFF_TRAP_MAY_FAULT,
-            offset: 15u64,
-            byte_len: 1u64,
-            block_end: 16u64,
-            opcode_tag: 195u32,
-            has_branch: false,
-            has_callback_mem: false,
-            is_syscall: false,
-            has_selector_read: false,
-            writes: empty
-        }
+        |test_support|::ordinary_exit_row(1u32, 0u64, 10u64, 16u64, callee_saved_mask),
+        |test_support|::control_exit_row(
+            2u32,
+            |exit_contract|::CTRL_INTERNAL_CALL,
+            |exit_contract|::EFF_CTRL_DIRECT_CALL,
+            |exit_contract|::EFF_STACK_CALL_LIFECYCLE_8,
+            |exit_contract|::EFF_MEM_WRITE_BELOW_SP_8,
+            |exit_contract|::EFF_TRAP_MAY_FAULT,
+            10u64,
+            5u64,
+            16u64,
+            0u32,
+            false,
+            false,
+            empty_mask
+        ),
+        |test_support|::control_exit_row(
+            3u32,
+            |exit_contract|::CTRL_RETURN,
+            |exit_contract|::EFF_CTRL_RET_STACK,
+            |exit_contract|::EFF_STACK_POP_8,
+            |exit_contract|::EFF_MEM_READ_STACK_8,
+            |exit_contract|::EFF_TRAP_MAY_FAULT,
+            15u64,
+            1u64,
+            16u64,
+            195u32,
+            false,
+            false,
+            empty_mask
+        )
     ];
     let x86_result: |exit_contract|::ExitCheckResult = |exit_contract|::verify_function_exit_contract(
         |exit_contract|::ARCH_X86_64,
         true,
         false,
-        cs,
-        cs,
-        empty,
+        callee_saved_mask,
+        callee_saved_mask,
+        empty_mask,
         false,
-        sp,
+        stack_pointer_mask,
         @x86_rows[..],
         3u64
     );
 
     // AArch64 framed function with saved link register (unit 30) and `ret` (0xd65f03c0, len 4).
-    let lr: |exit_contract|::UnitMask = |exit_contract|::unit_mask_singleton(30u16);
-    let arm_rows: [|exit_contract|::ExitInstRow; 2] = [
-        |exit_contract|::ExitInstRow {
-            instruction_id: 10u32,
-            control_kind: |exit_contract|::CTRL_FOREIGN_CALL,
-            eff_control: |exit_contract|::EFF_CTRL_DIRECT_CALL,
-            eff_stack: |exit_contract|::EFF_STACK_UNCHANGED,
-            eff_memory: |exit_contract|::EFF_MEM_PRIVATE_CALLBACK,
-            eff_trap: |exit_contract|::EFF_TRAP_MAY_FAULT,
-            offset: 0u64,
-            byte_len: 4u64,
-            block_end: 8u64,
-            opcode_tag: 0u32,
-            has_branch: false,
-            has_callback_mem: true,
-            is_syscall: false,
-            has_selector_read: false,
-            writes: lr
-        },
-        |exit_contract|::ExitInstRow {
-            instruction_id: 11u32,
-            control_kind: |exit_contract|::CTRL_RETURN,
-            eff_control: |exit_contract|::EFF_CTRL_RET_LINK,
-            eff_stack: |exit_contract|::EFF_STACK_UNCHANGED,
-            eff_memory: |exit_contract|::EFF_MEM_NONE,
-            eff_trap: |exit_contract|::EFF_TRAP_MAY_FAULT,
-            offset: 4u64,
-            byte_len: 4u64,
-            block_end: 8u64,
-            opcode_tag: 3596551104u32,
-            has_branch: false,
-            has_callback_mem: false,
-            is_syscall: false,
-            has_selector_read: false,
-            writes: empty
-        }
+    let link_register_mask: |exit_contract|::UnitMask = |exit_contract|::unit_mask_singleton(30u16);
+    let aarch64_rows: [|exit_contract|::ExitInstRow; 2] = [
+        |test_support|::control_exit_row(
+            10u32,
+            |exit_contract|::CTRL_FOREIGN_CALL,
+            |exit_contract|::EFF_CTRL_DIRECT_CALL,
+            |exit_contract|::EFF_STACK_UNCHANGED,
+            |exit_contract|::EFF_MEM_PRIVATE_CALLBACK,
+            |exit_contract|::EFF_TRAP_MAY_FAULT,
+            0u64,
+            4u64,
+            8u64,
+            0u32,
+            true,
+            false,
+            link_register_mask
+        ),
+        |test_support|::control_exit_row(
+            11u32,
+            |exit_contract|::CTRL_RETURN,
+            |exit_contract|::EFF_CTRL_RET_LINK,
+            |exit_contract|::EFF_STACK_UNCHANGED,
+            |exit_contract|::EFF_MEM_NONE,
+            |exit_contract|::EFF_TRAP_MAY_FAULT,
+            4u64,
+            4u64,
+            8u64,
+            3596551104u32,
+            false,
+            false,
+            empty_mask
+        )
     ];
-    let arm_result: |exit_contract|::ExitCheckResult = |exit_contract|::verify_function_exit_contract(
+    let aarch64_result: |exit_contract|::ExitCheckResult = |exit_contract|::verify_function_exit_contract(
         |exit_contract|::ARCH_AARCH64,
         true,
         false,
-        cs,
-        empty,
-        lr,
+        callee_saved_mask,
+        empty_mask,
+        link_register_mask,
         true,
-        sp,
-        @arm_rows[..],
+        stack_pointer_mask,
+        @aarch64_rows[..],
         2u64
     );
 
-    require_ok(x86_result.status == |exit_contract|::EXIT_OK && x86_result.return_count == 1u64 && |exit_contract|::unit_mask_eq(
+    |test_support|::assert_true(x86_result.status == |exit_contract|::EXIT_OK && x86_result.return_count == 1u64 && |exit_contract|::unit_mask_eq(
         x86_result.modified_callee_saved,
-        cs
-    ) && arm_result.status == |exit_contract|::EXIT_OK && arm_result.return_count == 1u64);
+        callee_saved_mask
+    ) && aarch64_result.status == |exit_contract|::EXIT_OK && aarch64_result.return_count == 1u64);
 }
 
 public machine test_illegal_callee_saved_and_link_writes_rejected()
     satisfies ExitContractTests::run
     crashes? Trap
 {
-    let cs: |exit_contract|::UnitMask = |exit_contract|::unit_mask_singleton(70u16);
-    let lr: |exit_contract|::UnitMask = |exit_contract|::unit_mask_singleton(30u16);
-    let sp: |exit_contract|::UnitMask = |exit_contract|::unit_mask_singleton(31u16);
-    let empty: |exit_contract|::UnitMask = |exit_contract|::unit_mask_empty();
+    let callee_saved_mask: |exit_contract|::UnitMask = |exit_contract|::unit_mask_singleton(70u16);
+    let link_register_mask: |exit_contract|::UnitMask = |exit_contract|::unit_mask_singleton(30u16);
+    let stack_pointer_mask: |exit_contract|::UnitMask = |exit_contract|::unit_mask_singleton(31u16);
 
-    let cs_write_rows: [|exit_contract|::ExitInstRow; 1] = [|exit_contract|::ExitInstRow { instruction_id: 5u32, control_kind: |exit_contract|::CTRL_ORDINARY, eff_control: |exit_contract|::EFF_CTRL_NONE, eff_stack: |exit_contract|::EFF_STACK_UNCHANGED, eff_memory: |exit_contract|::EFF_MEM_NONE, eff_trap: |exit_contract|::EFF_TRAP_NONE, offset: 0u64, byte_len: 4u64, block_end: 4u64, opcode_tag: 0u32, has_branch: false, has_callback_mem: false, is_syscall: false, has_selector_read: false, writes: cs }];
-    let second_exit_check_result: |exit_contract|::ExitCheckResult = |exit_contract|::verify_function_exit_contract(
-        |exit_contract|::ARCH_AARCH64,
+    let callee_saved_write_rows: [|exit_contract|::ExitInstRow; 1] = [|test_support|::ordinary_exit_row(5u32, 0u64, 4u64, 4u64, callee_saved_mask)];
+    let callee_saved_result: |exit_contract|::ExitCheckResult = |test_support|::verify_unframed_aarch64_exit(
         false,
-        false,
-        cs,
-        empty,
-        lr,
-        false,
-        sp,
-        @cs_write_rows[..],
+        callee_saved_mask,
+        link_register_mask,
+        stack_pointer_mask,
+        @callee_saved_write_rows[..],
         1u64
     );
 
-    let lr_write_rows: [|exit_contract|::ExitInstRow; 1] = [|exit_contract|::ExitInstRow { instruction_id: 6u32, control_kind: |exit_contract|::CTRL_ORDINARY, eff_control: |exit_contract|::EFF_CTRL_NONE, eff_stack: |exit_contract|::EFF_STACK_UNCHANGED, eff_memory: |exit_contract|::EFF_MEM_NONE, eff_trap: |exit_contract|::EFF_TRAP_NONE, offset: 0u64, byte_len: 4u64, block_end: 4u64, opcode_tag: 0u32, has_branch: false, has_callback_mem: false, is_syscall: false, has_selector_read: false, writes: lr }];
-    let function_exit_contract_verify_result_2: |exit_contract|::ExitCheckResult = |exit_contract|::verify_function_exit_contract(
-        |exit_contract|::ARCH_AARCH64,
+    let link_write_rows: [|exit_contract|::ExitInstRow; 1] = [|test_support|::ordinary_exit_row(6u32, 0u64, 4u64, 4u64, link_register_mask)];
+    let link_write_result: |exit_contract|::ExitCheckResult = |test_support|::verify_unframed_aarch64_exit(
         false,
-        false,
-        cs,
-        empty,
-        lr,
-        false,
-        sp,
-        @lr_write_rows[..],
+        callee_saved_mask,
+        link_register_mask,
+        stack_pointer_mask,
+        @link_write_rows[..],
         1u64
     );
 
     // Exact-control privileged-exit bypasses preservation checks.
-    let function_exit_contract_verify_result_3: |exit_contract|::ExitCheckResult = |exit_contract|::verify_function_exit_contract(
-        |exit_contract|::ARCH_AARCH64,
-        false,
+    let privileged_bypass_result: |exit_contract|::ExitCheckResult = |test_support|::verify_unframed_aarch64_exit(
         true,
-        cs,
-        empty,
-        lr,
-        false,
-        sp,
-        @cs_write_rows[..],
+        callee_saved_mask,
+        link_register_mask,
+        stack_pointer_mask,
+        @callee_saved_write_rows[..],
         1u64
     );
 
-    require_ok(second_exit_check_result.status == |exit_contract|::EXIT_ERR_CALLEE_SAVED_WRITE && second_exit_check_result.bad_instruction == 5u32
-        && second_exit_check_result.bad_unit == 70u16 && function_exit_contract_verify_result_2.status == |exit_contract|::EXIT_ERR_LINK_REGISTER_WRITE
-        && function_exit_contract_verify_result_2.bad_instruction == 6u32 && function_exit_contract_verify_result_3.status == |exit_contract|::EXIT_OK);
+    |test_support|::assert_true(callee_saved_result.status == |exit_contract|::EXIT_ERR_CALLEE_SAVED_WRITE && callee_saved_result.bad_instruction == 5u32
+        && callee_saved_result.bad_unit == 70u16 && link_write_result.status == |exit_contract|::EXIT_ERR_LINK_REGISTER_WRITE && link_write_result.bad_instruction == 6u32
+        && privileged_bypass_result.status == |exit_contract|::EXIT_OK);
 }
 
 public machine test_duplicate_instruction_and_stack_write_rejected()
     satisfies ExitContractTests::run
     crashes? Trap
 {
-    let empty: |exit_contract|::UnitMask = |exit_contract|::unit_mask_empty();
-    let sp: |exit_contract|::UnitMask = |exit_contract|::unit_mask_singleton(4u16);
-    let dup_rows: [|exit_contract|::ExitInstRow; 2] = [
-        |exit_contract|::ExitInstRow {
-            instruction_id: 9u32,
-            control_kind: |exit_contract|::CTRL_ORDINARY,
-            eff_control: |exit_contract|::EFF_CTRL_NONE,
-            eff_stack: |exit_contract|::EFF_STACK_UNCHANGED,
-            eff_memory: |exit_contract|::EFF_MEM_NONE,
-            eff_trap: |exit_contract|::EFF_TRAP_NONE,
-            offset: 0u64,
-            byte_len: 2u64,
-            block_end: 4u64,
-            opcode_tag: 0u32,
-            has_branch: false,
-            has_callback_mem: false,
-            is_syscall: false,
-            has_selector_read: false,
-            writes: empty
-        },
-        |exit_contract|::ExitInstRow {
-            instruction_id: 9u32,
-            control_kind: |exit_contract|::CTRL_ORDINARY,
-            eff_control: |exit_contract|::EFF_CTRL_NONE,
-            eff_stack: |exit_contract|::EFF_STACK_UNCHANGED,
-            eff_memory: |exit_contract|::EFF_MEM_NONE,
-            eff_trap: |exit_contract|::EFF_TRAP_NONE,
-            offset: 2u64,
-            byte_len: 2u64,
-            block_end: 4u64,
-            opcode_tag: 0u32,
-            has_branch: false,
-            has_callback_mem: false,
-            is_syscall: false,
-            has_selector_read: false,
-            writes: empty
-        }
+    let empty_mask: |exit_contract|::UnitMask = |exit_contract|::unit_mask_empty();
+    let stack_pointer_mask: |exit_contract|::UnitMask = |exit_contract|::unit_mask_singleton(4u16);
+    let duplicate_rows: [|exit_contract|::ExitInstRow; 2] = [
+        |test_support|::ordinary_exit_row(9u32, 0u64, 2u64, 4u64, empty_mask),
+        |test_support|::ordinary_exit_row(9u32, 2u64, 2u64, 4u64, empty_mask)
     ];
-    let r_dup: |exit_contract|::ExitCheckResult = |exit_contract|::verify_function_exit_contract(
-        |exit_contract|::ARCH_X86_64,
-        false,
-        false,
-        empty,
-        empty,
-        empty,
-        false,
-        sp,
-        @dup_rows[..],
-        2u64
-    );
+    let duplicate_result: |exit_contract|::ExitCheckResult = |test_support|::verify_unframed_x86_exit(false, stack_pointer_mask, @duplicate_rows[..], 2u64);
 
-    let sp_rows: [|exit_contract|::ExitInstRow; 1] = [|exit_contract|::ExitInstRow { instruction_id: 12u32, control_kind: |exit_contract|::CTRL_ORDINARY, eff_control: |exit_contract|::EFF_CTRL_NONE, eff_stack: |exit_contract|::EFF_STACK_UNCHANGED, eff_memory: |exit_contract|::EFF_MEM_NONE, eff_trap: |exit_contract|::EFF_TRAP_NONE, offset: 0u64, byte_len: 2u64, block_end: 2u64, opcode_tag: 0u32, has_branch: false, has_callback_mem: false, is_syscall: false, has_selector_read: false, writes: sp }];
-    let r_sp: |exit_contract|::ExitCheckResult = |exit_contract|::verify_function_exit_contract(
-        |exit_contract|::ARCH_X86_64,
-        false,
-        false,
-        empty,
-        empty,
-        empty,
-        false,
-        sp,
-        @sp_rows[..],
-        1u64
-    );
+    let stack_write_rows: [|exit_contract|::ExitInstRow; 1] = [|test_support|::ordinary_exit_row(12u32, 0u64, 2u64, 2u64, stack_pointer_mask)];
+    let stack_write_result: |exit_contract|::ExitCheckResult = |test_support|::verify_unframed_x86_exit(false, stack_pointer_mask, @stack_write_rows[..], 1u64);
 
     // Unsorted unique rows fall back cleanly and pass; non-adjacent duplicates are caught.
-    let unsorted_ok: [|exit_contract|::ExitInstRow; 3] = [
-        |exit_contract|::ExitInstRow {
-            instruction_id: 20u32,
-            control_kind: |exit_contract|::CTRL_ORDINARY,
-            eff_control: |exit_contract|::EFF_CTRL_NONE,
-            eff_stack: |exit_contract|::EFF_STACK_UNCHANGED,
-            eff_memory: |exit_contract|::EFF_MEM_NONE,
-            eff_trap: |exit_contract|::EFF_TRAP_NONE,
-            offset: 0u64,
-            byte_len: 2u64,
-            block_end: 6u64,
-            opcode_tag: 0u32,
-            has_branch: false,
-            has_callback_mem: false,
-            is_syscall: false,
-            has_selector_read: false,
-            writes: empty
-        },
-        |exit_contract|::ExitInstRow {
-            instruction_id: 10u32,
-            control_kind: |exit_contract|::CTRL_ORDINARY,
-            eff_control: |exit_contract|::EFF_CTRL_NONE,
-            eff_stack: |exit_contract|::EFF_STACK_UNCHANGED,
-            eff_memory: |exit_contract|::EFF_MEM_NONE,
-            eff_trap: |exit_contract|::EFF_TRAP_NONE,
-            offset: 2u64,
-            byte_len: 2u64,
-            block_end: 6u64,
-            opcode_tag: 0u32,
-            has_branch: false,
-            has_callback_mem: false,
-            is_syscall: false,
-            has_selector_read: false,
-            writes: empty
-        },
-        |exit_contract|::ExitInstRow {
-            instruction_id: 30u32,
-            control_kind: |exit_contract|::CTRL_ORDINARY,
-            eff_control: |exit_contract|::EFF_CTRL_NONE,
-            eff_stack: |exit_contract|::EFF_STACK_UNCHANGED,
-            eff_memory: |exit_contract|::EFF_MEM_NONE,
-            eff_trap: |exit_contract|::EFF_TRAP_NONE,
-            offset: 4u64,
-            byte_len: 2u64,
-            block_end: 6u64,
-            opcode_tag: 0u32,
-            has_branch: false,
-            has_callback_mem: false,
-            is_syscall: false,
-            has_selector_read: false,
-            writes: empty
-        }
+    let unsorted_unique_rows: [|exit_contract|::ExitInstRow; 3] = [
+        |test_support|::ordinary_exit_row(20u32, 0u64, 2u64, 6u64, empty_mask),
+        |test_support|::ordinary_exit_row(10u32, 2u64, 2u64, 6u64, empty_mask),
+        |test_support|::ordinary_exit_row(30u32, 4u64, 2u64, 6u64, empty_mask)
     ];
-    let non_adj_dup: [|exit_contract|::ExitInstRow; 3] = [
-        |exit_contract|::ExitInstRow {
-            instruction_id: 20u32,
-            control_kind: |exit_contract|::CTRL_ORDINARY,
-            eff_control: |exit_contract|::EFF_CTRL_NONE,
-            eff_stack: |exit_contract|::EFF_STACK_UNCHANGED,
-            eff_memory: |exit_contract|::EFF_MEM_NONE,
-            eff_trap: |exit_contract|::EFF_TRAP_NONE,
-            offset: 0u64,
-            byte_len: 2u64,
-            block_end: 6u64,
-            opcode_tag: 0u32,
-            has_branch: false,
-            has_callback_mem: false,
-            is_syscall: false,
-            has_selector_read: false,
-            writes: empty
-        },
-        |exit_contract|::ExitInstRow {
-            instruction_id: 10u32,
-            control_kind: |exit_contract|::CTRL_ORDINARY,
-            eff_control: |exit_contract|::EFF_CTRL_NONE,
-            eff_stack: |exit_contract|::EFF_STACK_UNCHANGED,
-            eff_memory: |exit_contract|::EFF_MEM_NONE,
-            eff_trap: |exit_contract|::EFF_TRAP_NONE,
-            offset: 2u64,
-            byte_len: 2u64,
-            block_end: 6u64,
-            opcode_tag: 0u32,
-            has_branch: false,
-            has_callback_mem: false,
-            is_syscall: false,
-            has_selector_read: false,
-            writes: empty
-        },
-        |exit_contract|::ExitInstRow {
-            instruction_id: 20u32,
-            control_kind: |exit_contract|::CTRL_ORDINARY,
-            eff_control: |exit_contract|::EFF_CTRL_NONE,
-            eff_stack: |exit_contract|::EFF_STACK_UNCHANGED,
-            eff_memory: |exit_contract|::EFF_MEM_NONE,
-            eff_trap: |exit_contract|::EFF_TRAP_NONE,
-            offset: 4u64,
-            byte_len: 2u64,
-            block_end: 6u64,
-            opcode_tag: 0u32,
-            has_branch: false,
-            has_callback_mem: false,
-            is_syscall: false,
-            has_selector_read: false,
-            writes: empty
-        }
+    let non_adjacent_duplicate_rows: [|exit_contract|::ExitInstRow; 3] = [
+        |test_support|::ordinary_exit_row(20u32, 0u64, 2u64, 6u64, empty_mask),
+        |test_support|::ordinary_exit_row(10u32, 2u64, 2u64, 6u64, empty_mask),
+        |test_support|::ordinary_exit_row(20u32, 4u64, 2u64, 6u64, empty_mask)
     ];
-    let r_unsorted: |exit_contract|::ExitCheckResult = |exit_contract|::verify_function_exit_contract(
-        |exit_contract|::ARCH_X86_64,
+    let unsorted_result: |exit_contract|::ExitCheckResult = |test_support|::verify_unframed_x86_exit(false, stack_pointer_mask, @unsorted_unique_rows[..], 3u64);
+    let non_adjacent_duplicate_result: |exit_contract|::ExitCheckResult = |test_support|::verify_unframed_x86_exit(
         false,
-        false,
-        empty,
-        empty,
-        empty,
-        false,
-        sp,
-        @unsorted_ok[..],
-        3u64
-    );
-    let r_non_adj: |exit_contract|::ExitCheckResult = |exit_contract|::verify_function_exit_contract(
-        |exit_contract|::ARCH_X86_64,
-        false,
-        false,
-        empty,
-        empty,
-        empty,
-        false,
-        sp,
-        @non_adj_dup[..],
+        stack_pointer_mask,
+        @non_adjacent_duplicate_rows[..],
         3u64
     );
 
-    require_ok(r_dup.status == |exit_contract|::EXIT_ERR_DUPLICATE_INSTRUCTION && r_dup.bad_instruction == 9u32 && r_sp.status == |exit_contract|::EXIT_ERR_NON_RETURN_STACK_EFFECT
-        && r_sp.bad_instruction == 12u32 && !|exit_contract|::rows_strictly_increasing_inst_ids(@unsorted_ok[..], 3u64) && r_unsorted.status == |exit_contract|::EXIT_OK
-        && r_non_adj.status == |exit_contract|::EXIT_ERR_DUPLICATE_INSTRUCTION && r_non_adj.bad_instruction == 20u32);
+    |test_support|::assert_true(duplicate_result.status == |exit_contract|::EXIT_ERR_DUPLICATE_INSTRUCTION && duplicate_result.bad_instruction == 9u32
+        && stack_write_result.status == |exit_contract|::EXIT_ERR_NON_RETURN_STACK_EFFECT && stack_write_result.bad_instruction == 12u32 && !|exit_contract|::rows_strictly_increasing_inst_ids(
+        @unsorted_unique_rows[..],
+        3u64
+    ) && unsorted_result.status == |exit_contract|::EXIT_OK && non_adjacent_duplicate_result.status == |exit_contract|::EXIT_ERR_DUPLICATE_INSTRUCTION
+        && non_adjacent_duplicate_result.bad_instruction == 20u32);
 
     // Unknown control_kind fails closed.
-    let unknown_ctrl: [|exit_contract|::ExitInstRow; 1] = [|exit_contract|::ExitInstRow { instruction_id: 40u32, control_kind: 99u8, eff_control: |exit_contract|::EFF_CTRL_NONE, eff_stack: |exit_contract|::EFF_STACK_UNCHANGED, eff_memory: |exit_contract|::EFF_MEM_NONE, eff_trap: |exit_contract|::EFF_TRAP_NONE, offset: 0u64, byte_len: 2u64, block_end: 2u64, opcode_tag: 0u32, has_branch: false, has_callback_mem: false, is_syscall: false, has_selector_read: false, writes: empty }];
-    let r_unknown_ctrl: |exit_contract|::ExitCheckResult = |exit_contract|::verify_function_exit_contract(
-        |exit_contract|::ARCH_X86_64,
+    let unknown_control_rows: [|exit_contract|::ExitInstRow; 1] = [|test_support|::control_exit_row(40u32, 99u8, |exit_contract|::EFF_CTRL_NONE, |exit_contract|::EFF_STACK_UNCHANGED, |exit_contract|::EFF_MEM_NONE, |exit_contract|::EFF_TRAP_NONE, 0u64, 2u64, 2u64, 0u32, false, false, empty_mask)];
+    let unknown_control_result: |exit_contract|::ExitCheckResult = |test_support|::verify_unframed_x86_exit(
         false,
-        false,
-        empty,
-        empty,
-        empty,
-        false,
-        sp,
-        @unknown_ctrl[..],
+        stack_pointer_mask,
+        @unknown_control_rows[..],
         1u64
     );
-    require_ok(r_unknown_ctrl.status == |exit_contract|::EXIT_ERR_NON_RETURN_CONTROL_EFFECT && r_unknown_ctrl.bad_instruction == 40u32);
+    |test_support|::assert_true(unknown_control_result.status == |exit_contract|::EXIT_ERR_NON_RETURN_CONTROL_EFFECT && unknown_control_result.bad_instruction == 40u32);
 
     // Ordinary row carrying EFF_CTRL_PRIV_STOP cannot bypass stack-write checking.
-    let forged_priv_sp: [|exit_contract|::ExitInstRow; 1] = [|exit_contract|::ExitInstRow { instruction_id: 41u32, control_kind: |exit_contract|::CTRL_ORDINARY, eff_control: |exit_contract|::EFF_CTRL_PRIV_STOP, eff_stack: |exit_contract|::EFF_STACK_UNCHANGED, eff_memory: |exit_contract|::EFF_MEM_NONE, eff_trap: |exit_contract|::EFF_TRAP_NONE, offset: 0u64, byte_len: 2u64, block_end: 2u64, opcode_tag: 0u32, has_branch: false, has_callback_mem: false, is_syscall: false, has_selector_read: false, writes: sp }];
-    let r_forged_priv: |exit_contract|::ExitCheckResult = |exit_contract|::verify_function_exit_contract(
-        |exit_contract|::ARCH_X86_64,
+    let forged_privileged_stack_rows: [|exit_contract|::ExitInstRow; 1] = [|test_support|::control_exit_row(41u32, |exit_contract|::CTRL_ORDINARY, |exit_contract|::EFF_CTRL_PRIV_STOP, |exit_contract|::EFF_STACK_UNCHANGED, |exit_contract|::EFF_MEM_NONE, |exit_contract|::EFF_TRAP_NONE, 0u64, 2u64, 2u64, 0u32, false, false, stack_pointer_mask)];
+    let forged_privileged_result: |exit_contract|::ExitCheckResult = |test_support|::verify_unframed_x86_exit(
         false,
-        false,
-        empty,
-        empty,
-        empty,
-        false,
-        sp,
-        @forged_priv_sp[..],
+        stack_pointer_mask,
+        @forged_privileged_stack_rows[..],
         1u64
     );
-    require_ok(r_forged_priv.status == |exit_contract|::EXIT_ERR_NON_RETURN_STACK_EFFECT && r_forged_priv.bad_instruction == 41u32);
+    |test_support|::assert_true(forged_privileged_result.status == |exit_contract|::EXIT_ERR_NON_RETURN_STACK_EFFECT && forged_privileged_result.bad_instruction == 41u32);
 
     // CTRL_PRIVILEGED_STOP requires exact_control_privileged_exit and EFF_CTRL_PRIV_STOP.
-    let priv_stop: [|exit_contract|::ExitInstRow; 1] = [|exit_contract|::ExitInstRow { instruction_id: 42u32, control_kind: |exit_contract|::CTRL_PRIVILEGED_STOP, eff_control: |exit_contract|::EFF_CTRL_PRIV_STOP, eff_stack: |exit_contract|::EFF_STACK_UNCHANGED, eff_memory: |exit_contract|::EFF_MEM_NONE, eff_trap: |exit_contract|::EFF_TRAP_NONE, offset: 0u64, byte_len: 2u64, block_end: 2u64, opcode_tag: 0u32, has_branch: false, has_callback_mem: false, is_syscall: false, has_selector_read: false, writes: sp }];
-    let r_priv_denied: |exit_contract|::ExitCheckResult = |exit_contract|::verify_function_exit_contract(
-        |exit_contract|::ARCH_X86_64,
+    let privileged_stop_rows: [|exit_contract|::ExitInstRow; 1] = [|test_support|::control_exit_row(42u32, |exit_contract|::CTRL_PRIVILEGED_STOP, |exit_contract|::EFF_CTRL_PRIV_STOP, |exit_contract|::EFF_STACK_UNCHANGED, |exit_contract|::EFF_MEM_NONE, |exit_contract|::EFF_TRAP_NONE, 0u64, 2u64, 2u64, 0u32, false, false, stack_pointer_mask)];
+    let privileged_denied_result: |exit_contract|::ExitCheckResult = |test_support|::verify_unframed_x86_exit(
         false,
-        false,
-        empty,
-        empty,
-        empty,
-        false,
-        sp,
-        @priv_stop[..],
+        stack_pointer_mask,
+        @privileged_stop_rows[..],
         1u64
     );
-    let r_priv_ok: |exit_contract|::ExitCheckResult = |exit_contract|::verify_function_exit_contract(
-        |exit_contract|::ARCH_X86_64,
-        false,
+    let privileged_allowed_result: |exit_contract|::ExitCheckResult = |test_support|::verify_unframed_x86_exit(
         true,
-        empty,
-        empty,
-        empty,
-        false,
-        sp,
-        @priv_stop[..],
+        stack_pointer_mask,
+        @privileged_stop_rows[..],
         1u64
     );
-    require_ok(r_priv_denied.status == |exit_contract|::EXIT_ERR_NON_RETURN_CONTROL_EFFECT && r_priv_ok.status == |exit_contract|::EXIT_OK);
+    |test_support|::assert_true(privileged_denied_result.status == |exit_contract|::EXIT_ERR_NON_RETURN_CONTROL_EFFECT && privileged_allowed_result.status == |exit_contract|::EXIT_OK);
 
     // Unsupported architecture fails closed up front.
-    let r_bad_arch: |exit_contract|::ExitCheckResult = |exit_contract|::verify_function_exit_contract(
+    let unsupported_architecture_result: |exit_contract|::ExitCheckResult = |exit_contract|::verify_function_exit_contract(
         |exit_contract|::ARCH_WASM,
         false,
         false,
-        empty,
-        empty,
-        empty,
+        empty_mask,
+        empty_mask,
+        empty_mask,
         false,
-        sp,
-        @unsorted_ok[..],
+        stack_pointer_mask,
+        @unsorted_unique_rows[..],
         3u64
     );
-    require_ok(r_bad_arch.status == |exit_contract|::EXIT_ERR_RETURN_EFFECTS_MISMATCH);
+    |test_support|::assert_true(unsupported_architecture_result.status == |exit_contract|::EXIT_ERR_RETURN_EFFECTS_MISMATCH);
 
     // Positive/negative twins for CTRL_PROCESS_EXIT, CTRL_INTERNAL_CALL, CTRL_FOREIGN_CALL, and CTRL_ORDINARY.
-    let proc_exit_ok: [|exit_contract|::ExitInstRow; 1] = [|exit_contract|::ExitInstRow { instruction_id: 50u32, control_kind: |exit_contract|::CTRL_PROCESS_EXIT, eff_control: |exit_contract|::EFF_CTRL_HOSTED_EXIT, eff_stack: |exit_contract|::EFF_STACK_UNCHANGED, eff_memory: |exit_contract|::EFF_MEM_NONE, eff_trap: |exit_contract|::EFF_TRAP_HOSTED_EXIT_RETURNED, offset: 0u64, byte_len: 2u64, block_end: 2u64, opcode_tag: 0u32, has_branch: false, has_callback_mem: false, is_syscall: false, has_selector_read: false, writes: empty }];
-    let proc_exit_bad: [|exit_contract|::ExitInstRow; 1] = [|exit_contract|::ExitInstRow { instruction_id: 51u32, control_kind: |exit_contract|::CTRL_PROCESS_EXIT, eff_control: |exit_contract|::EFF_CTRL_HOSTED_EXIT, eff_stack: |exit_contract|::EFF_STACK_UNCHANGED, eff_memory: |exit_contract|::EFF_MEM_NONE, eff_trap: |exit_contract|::EFF_TRAP_NONE, offset: 0u64, byte_len: 2u64, block_end: 2u64, opcode_tag: 0u32, has_branch: false, has_callback_mem: false, is_syscall: false, has_selector_read: false, writes: empty }];
-    require_ok(|exit_contract|::verify_function_exit_contract(
-        |exit_contract|::ARCH_X86_64,
-        false,
-        false,
-        empty,
-        empty,
-        empty,
-        false,
-        sp,
-        @proc_exit_ok[..],
-        1u64
-    ).status == |exit_contract|::EXIT_OK);
-    require_ok(|exit_contract|::verify_function_exit_contract(
-        |exit_contract|::ARCH_X86_64,
-        false,
-        false,
-        empty,
-        empty,
-        empty,
-        false,
-        sp,
-        @proc_exit_bad[..],
-        1u64
-    ).status == |exit_contract|::EXIT_ERR_NON_RETURN_CONTROL_EFFECT);
+    let process_exit_valid_rows: [|exit_contract|::ExitInstRow; 1] = [|test_support|::control_exit_row(50u32, |exit_contract|::CTRL_PROCESS_EXIT, |exit_contract|::EFF_CTRL_HOSTED_EXIT, |exit_contract|::EFF_STACK_UNCHANGED, |exit_contract|::EFF_MEM_NONE, |exit_contract|::EFF_TRAP_HOSTED_EXIT_RETURNED, 0u64, 2u64, 2u64, 0u32, false, false, empty_mask)];
+    let process_exit_invalid_rows: [|exit_contract|::ExitInstRow; 1] = [|test_support|::control_exit_row(51u32, |exit_contract|::CTRL_PROCESS_EXIT, |exit_contract|::EFF_CTRL_HOSTED_EXIT, |exit_contract|::EFF_STACK_UNCHANGED, |exit_contract|::EFF_MEM_NONE, |exit_contract|::EFF_TRAP_NONE, 0u64, 2u64, 2u64, 0u32, false, false, empty_mask)];
+    |test_support|::assert_true(|test_support|::verify_unframed_x86_exit(false, stack_pointer_mask, @process_exit_valid_rows[..], 1u64).status == |exit_contract|::EXIT_OK);
+    |test_support|::assert_true(|test_support|::verify_unframed_x86_exit(false, stack_pointer_mask, @process_exit_invalid_rows[..], 1u64).status == |exit_contract|::EXIT_ERR_NON_RETURN_CONTROL_EFFECT);
 
-    let integer_call_bad_stack: [|exit_contract|::ExitInstRow; 1] = [|exit_contract|::ExitInstRow { instruction_id: 52u32, control_kind: |exit_contract|::CTRL_INTERNAL_CALL, eff_control: |exit_contract|::EFF_CTRL_DIRECT_CALL, eff_stack: |exit_contract|::EFF_STACK_UNCHANGED, eff_memory: |exit_contract|::EFF_MEM_WRITE_BELOW_SP_8, eff_trap: |exit_contract|::EFF_TRAP_MAY_FAULT, offset: 0u64, byte_len: 5u64, block_end: 5u64, opcode_tag: 0u32, has_branch: false, has_callback_mem: false, is_syscall: false, has_selector_read: false, writes: empty }];
-    require_ok(|exit_contract|::verify_function_exit_contract(
+    let internal_call_bad_stack_rows: [|exit_contract|::ExitInstRow; 1] = [|test_support|::control_exit_row(52u32, |exit_contract|::CTRL_INTERNAL_CALL, |exit_contract|::EFF_CTRL_DIRECT_CALL, |exit_contract|::EFF_STACK_UNCHANGED, |exit_contract|::EFF_MEM_WRITE_BELOW_SP_8, |exit_contract|::EFF_TRAP_MAY_FAULT, 0u64, 5u64, 5u64, 0u32, false, false, empty_mask)];
+    |test_support|::assert_true(|exit_contract|::verify_function_exit_contract(
         |exit_contract|::ARCH_X86_64,
         true,
         false,
-        empty,
-        empty,
-        empty,
+        empty_mask,
+        empty_mask,
+        empty_mask,
         false,
-        sp,
-        @integer_call_bad_stack[..],
+        stack_pointer_mask,
+        @internal_call_bad_stack_rows[..],
         1u64
     ).status == |exit_contract|::EXIT_ERR_NON_RETURN_STACK_EFFECT);
 
-    let syscall_ok: [|exit_contract|::ExitInstRow; 1] = [|exit_contract|::ExitInstRow { instruction_id: 53u32, control_kind: |exit_contract|::CTRL_FOREIGN_CALL, eff_control: |exit_contract|::EFF_CTRL_SUPERVISOR_CALL, eff_stack: |exit_contract|::EFF_STACK_UNCHANGED, eff_memory: |exit_contract|::EFF_MEM_NONE, eff_trap: |exit_contract|::EFF_TRAP_MAY_FAULT, offset: 0u64, byte_len: 2u64, block_end: 2u64, opcode_tag: 0u32, has_branch: false, has_callback_mem: false, is_syscall: true, has_selector_read: false, writes: empty }];
-    let syscall_bad_memory: [|exit_contract|::ExitInstRow; 1] = [|exit_contract|::ExitInstRow { instruction_id: 54u32, control_kind: |exit_contract|::CTRL_FOREIGN_CALL, eff_control: |exit_contract|::EFF_CTRL_SUPERVISOR_CALL, eff_stack: |exit_contract|::EFF_STACK_UNCHANGED, eff_memory: |exit_contract|::EFF_MEM_READ_STACK_8, eff_trap: |exit_contract|::EFF_TRAP_MAY_FAULT, offset: 0u64, byte_len: 2u64, block_end: 2u64, opcode_tag: 0u32, has_branch: false, has_callback_mem: false, is_syscall: true, has_selector_read: false, writes: empty }];
-    require_ok(|exit_contract|::verify_function_exit_contract(|exit_contract|::ARCH_X86_64, false, false, empty, empty, empty, false, sp, @syscall_ok[..], 1u64).status == |exit_contract|::EXIT_OK);
-    require_ok(|exit_contract|::verify_function_exit_contract(
-        |exit_contract|::ARCH_X86_64,
-        false,
-        false,
-        empty,
-        empty,
-        empty,
-        false,
-        sp,
-        @syscall_bad_memory[..],
-        1u64
-    ).status == |exit_contract|::EXIT_ERR_NON_RETURN_STACK_EFFECT);
+    let syscall_valid_rows: [|exit_contract|::ExitInstRow; 1] = [|test_support|::control_exit_row(53u32, |exit_contract|::CTRL_FOREIGN_CALL, |exit_contract|::EFF_CTRL_SUPERVISOR_CALL, |exit_contract|::EFF_STACK_UNCHANGED, |exit_contract|::EFF_MEM_NONE, |exit_contract|::EFF_TRAP_MAY_FAULT, 0u64, 2u64, 2u64, 0u32, false, true, empty_mask)];
+    let syscall_bad_memory_rows: [|exit_contract|::ExitInstRow; 1] = [|test_support|::control_exit_row(54u32, |exit_contract|::CTRL_FOREIGN_CALL, |exit_contract|::EFF_CTRL_SUPERVISOR_CALL, |exit_contract|::EFF_STACK_UNCHANGED, |exit_contract|::EFF_MEM_READ_STACK_8, |exit_contract|::EFF_TRAP_MAY_FAULT, 0u64, 2u64, 2u64, 0u32, false, true, empty_mask)];
+    |test_support|::assert_true(|test_support|::verify_unframed_x86_exit(false, stack_pointer_mask, @syscall_valid_rows[..], 1u64).status == |exit_contract|::EXIT_OK);
+    |test_support|::assert_true(|test_support|::verify_unframed_x86_exit(false, stack_pointer_mask, @syscall_bad_memory_rows[..], 1u64).status == |exit_contract|::EXIT_ERR_NON_RETURN_STACK_EFFECT);
 
-    let ord_bad_ctrl: [|exit_contract|::ExitInstRow; 1] = [|exit_contract|::ExitInstRow { instruction_id: 55u32, control_kind: |exit_contract|::CTRL_ORDINARY, eff_control: |exit_contract|::EFF_CTRL_DIRECT_CALL, eff_stack: |exit_contract|::EFF_STACK_UNCHANGED, eff_memory: |exit_contract|::EFF_MEM_NONE, eff_trap: |exit_contract|::EFF_TRAP_NONE, offset: 0u64, byte_len: 2u64, block_end: 2u64, opcode_tag: 0u32, has_branch: false, has_callback_mem: false, is_syscall: false, has_selector_read: false, writes: empty }];
-    require_ok(|exit_contract|::verify_function_exit_contract(
-        |exit_contract|::ARCH_X86_64,
-        false,
-        false,
-        empty,
-        empty,
-        empty,
-        false,
-        sp,
-        @ord_bad_ctrl[..],
-        1u64
-    ).status == |exit_contract|::EXIT_ERR_NON_RETURN_CONTROL_EFFECT);
+    let ordinary_bad_control_rows: [|exit_contract|::ExitInstRow; 1] = [|test_support|::control_exit_row(55u32, |exit_contract|::CTRL_ORDINARY, |exit_contract|::EFF_CTRL_DIRECT_CALL, |exit_contract|::EFF_STACK_UNCHANGED, |exit_contract|::EFF_MEM_NONE, |exit_contract|::EFF_TRAP_NONE, 0u64, 2u64, 2u64, 0u32, false, false, empty_mask)];
+    |test_support|::assert_true(|test_support|::verify_unframed_x86_exit(false, stack_pointer_mask, @ordinary_bad_control_rows[..], 1u64).status == |exit_contract|::EXIT_ERR_NON_RETURN_CONTROL_EFFECT);
 }
 
 public machine test_exit_instruction_soa_positional_and_sorted_lookup()
     satisfies ExitContractTests::run
     crashes? Trap
 {
-    let strictly_inc: [u32; 6] = [2u32, 5u32, 9u32, 14u32, 22u32, 30u32];
-    require_ok(|exit_contract|::exit_instruction_ids_strictly_increasing(@strictly_inc[..]));
+    let strictly_increasing_ids: [u32; 6] = [2u32, 5u32, 9u32, 14u32, 22u32, 30u32];
+    |test_support|::assert_true(|exit_contract|::exit_instruction_ids_strictly_increasing(@strictly_increasing_ids[..]));
     // Positional hint hit (O(1)).
-    require_ok(|exit_contract|::find_exit_instruction_index(@strictly_inc[..], 3u64, 14u32, true) == 3u64);
+    |test_support|::assert_true(|exit_contract|::find_exit_instruction_index(@strictly_increasing_ids[..], 3u64, 14u32, true) == 3u64);
     // Hint miss -> O(log I) binary search hit and miss.
-    require_ok(|exit_contract|::find_exit_instruction_index(@strictly_inc[..], 0u64, 30u32, true) == 5u64);
-    require_ok(|exit_contract|::find_exit_instruction_index(@strictly_inc[..], 99u64, 2u32, true) == 0u64);
-    require_ok(|exit_contract|::find_exit_instruction_index(@strictly_inc[..], 1u64, 15u32, true) == 6u64);
+    |test_support|::assert_true(|exit_contract|::find_exit_instruction_index(@strictly_increasing_ids[..], 0u64, 30u32, true) == 5u64);
+    |test_support|::assert_true(|exit_contract|::find_exit_instruction_index(@strictly_increasing_ids[..], 99u64, 2u32, true) == 0u64);
+    |test_support|::assert_true(|exit_contract|::find_exit_instruction_index(@strictly_increasing_ids[..], 1u64, 15u32, true) == 6u64);
 
     // Duplicate or unsorted fails strict check and falls back to linear scan.
-    let dup: [u32; 3] = [1u32, 4u32, 4u32];
-    require_ok(!|exit_contract|::exit_instruction_ids_strictly_increasing(@dup[..]));
+    let duplicate_ids: [u32; 3] = [1u32, 4u32, 4u32];
+    |test_support|::assert_true(!|exit_contract|::exit_instruction_ids_strictly_increasing(@duplicate_ids[..]));
 
-    let unsorted: [u32; 5] = [20u32, 5u32, 15u32, 30u32, 10u32];
-    require_ok(!|exit_contract|::exit_instruction_ids_strictly_increasing(@unsorted[..]));
-    require_ok(|exit_contract|::find_exit_instruction_index(@unsorted[..], 2u64, 15u32, false) == 2u64);
-    require_ok(|exit_contract|::find_exit_instruction_index(@unsorted[..], 0u64, 10u32, false) == 4u64);
-    require_ok(|exit_contract|::find_exit_instruction_index(@unsorted[..], 0u64, 77u32, false) == 5u64);
+    let unsorted_ids: [u32; 5] = [20u32, 5u32, 15u32, 30u32, 10u32];
+    |test_support|::assert_true(!|exit_contract|::exit_instruction_ids_strictly_increasing(@unsorted_ids[..]));
+    |test_support|::assert_true(|exit_contract|::find_exit_instruction_index(@unsorted_ids[..], 2u64, 15u32, false) == 2u64);
+    |test_support|::assert_true(|exit_contract|::find_exit_instruction_index(@unsorted_ids[..], 0u64, 10u32, false) == 4u64);
+    |test_support|::assert_true(|exit_contract|::find_exit_instruction_index(@unsorted_ids[..], 0u64, 77u32, false) == 5u64);
 }

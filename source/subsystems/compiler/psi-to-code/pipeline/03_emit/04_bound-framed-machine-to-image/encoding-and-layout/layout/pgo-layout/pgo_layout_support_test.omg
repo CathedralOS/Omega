@@ -1,0 +1,386 @@
+use pgo_layout.omg;
+use branch_flip.omg;
+
+data PgoLayoutScratch {
+    summaries: [|pgo_layout|::BlockSummary; 6];
+    is_cold: [bool8; 6];
+    in_loop: [bool8; 6];
+    dfs_state: [u8; 6];
+    dfs_node: [u64; 6];
+    dfs_edge: [u8; 6];
+    back_tails: [u64; 6];
+    back_headers: [u64; 6];
+    loop_queue: [u64; 6];
+    following: [u64; 6];
+    preceding: [u64; 6];
+    flip_candidates: [|pgo_layout|::FlipCandidate; 6];
+    jump_candidates: [|pgo_layout|::JumpCandidate; 6];
+    flipped: [bool8; 6];
+    placed: [bool8; 6];
+    order: [u64; 6];
+}
+
+data KahnColdScratch {
+    is_cold: [bool8; 6];
+    remaining_warm: [u64; 6];
+    predecessor_counts: [u64; 6];
+    predecessor_offsets: [u64; 7];
+    predecessor_targets: [u64; 12];
+    worklist: [u64; 6];
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine block_summary(
+    block_id: u32,
+    directly_cold: bool8,
+    has_call: bool8,
+    has_return: bool8,
+    terminator_kind: u8,
+    taken_or_jump: u64,
+    fallthrough: u64,
+    can_flip: bool8
+) -> |pgo_layout|::BlockSummary {
+    |pgo_layout|::BlockSummary {
+        block_id: block_id,
+        directly_cold: directly_cold,
+        has_call: has_call,
+        has_return: has_return,
+        term_kind: terminator_kind,
+        taken_or_jump: taken_or_jump,
+        fallthrough: fallthrough,
+        can_flip: can_flip
+    }
+}
+
+machine conditional_block(
+    block_id: u32,
+    taken_target: u64,
+    fallthrough_target: u64,
+    can_flip: bool8
+) -> |pgo_layout|::BlockSummary {
+    block_summary(block_id, false, false, false, |pgo_layout|::TERM_COND, taken_target, fallthrough_target, can_flip)
+}
+
+machine jump_block(
+    block_id: u32,
+    target_block: u64,
+    has_call: bool8
+) -> |pgo_layout|::BlockSummary {
+    block_summary(block_id, false, has_call, false, |pgo_layout|::TERM_JUMP, target_block, 0u64, false)
+}
+
+machine fallthrough_block(
+    block_id: u32,
+    directly_cold: bool8,
+    fallthrough_target: u64
+) -> |pgo_layout|::BlockSummary {
+    block_summary(block_id, directly_cold, false, false, |pgo_layout|::TERM_FALLTHROUGH, 0u64, fallthrough_target, false)
+}
+
+machine return_block(
+    block_id: u32,
+    directly_cold: bool8
+) -> |pgo_layout|::BlockSummary {
+    block_summary(block_id, directly_cold, false, true, |pgo_layout|::TERM_NONE, 0u64, 0u64, false)
+}
+
+machine cold_trap_block(
+    block_id: u32
+) -> |pgo_layout|::BlockSummary {
+    block_summary(block_id, true, false, false, |pgo_layout|::TERM_NONE, 0u64, 0u64, false)
+}
+
+machine empirical_edge(
+    source_block_id: u32,
+    target_block_id: u32,
+    execution_count: u64
+) -> |pgo_layout|::EmpiricalEdge {
+    |pgo_layout|::EmpiricalEdge {
+        src_block_id: source_block_id,
+        dst_block_id: target_block_id,
+        count: execution_count
+    }
+}
+
+machine fragment_block_span(
+    block_id: u32,
+    instruction_start: u64,
+    instruction_count: u64
+) -> |pgo_layout|::FragmentBlockSpan {
+    |pgo_layout|::FragmentBlockSpan {
+        block_id: block_id,
+        instruction_start: instruction_start,
+        instruction_count: instruction_count
+    }
+}
+
+machine fragment_instruction_row(
+    control_kind: u8,
+    branch_kind: u8,
+    taken_or_jump: u64,
+    fallthrough: u64,
+    can_flip: bool8
+) -> |pgo_layout|::FragmentInstructionRow {
+    |pgo_layout|::FragmentInstructionRow {
+        control_kind: control_kind,
+        branch_kind: branch_kind,
+        taken_or_jump: taken_or_jump,
+        fallthrough: fallthrough,
+        can_flip: can_flip
+    }
+}
+
+machine run_pgo_block_layout(
+    blocks: @[|pgo_layout|::BlockSummary],
+    block_count: u64,
+    profile: @[|pgo_layout|::EmpiricalEdge],
+    profile_count: u64,
+    scratch: @mutable PgoLayoutScratch
+) -> |pgo_layout|::LayoutResult
+    requires block_count > 0u64 && block_count <= 6u64 && block_count <=
+    blocks.length && profile_count <= profile.length
+{
+    |pgo_layout|::compute_pgo_block_layout(
+        blocks,
+        block_count,
+        profile,
+        profile_count,
+        @mutable scratch.is_cold[..],
+        @mutable scratch.in_loop[..],
+        @mutable scratch.dfs_state[..],
+        @mutable scratch.dfs_node[..],
+        @mutable scratch.dfs_edge[..],
+        @mutable scratch.back_tails[..],
+        @mutable scratch.back_headers[..],
+        @mutable scratch.loop_queue[..],
+        @mutable scratch.following[..],
+        @mutable scratch.preceding[..],
+        @mutable scratch.flip_candidates[..],
+        @mutable scratch.jump_candidates[..],
+        @mutable scratch.flipped[..],
+        @mutable scratch.placed[..],
+        @mutable scratch.order[..]
+    )
+}
+
+machine run_pgo_fragment_layout(
+    block_spans: @[|pgo_layout|::FragmentBlockSpan],
+    instructions: @[|pgo_layout|::FragmentInstructionRow],
+    profile: @[|pgo_layout|::EmpiricalEdge],
+    profile_count: u64,
+    scratch: @mutable PgoLayoutScratch
+) -> |pgo_layout|::LayoutResult
+    requires block_spans.length > 0u64 && block_spans.length <= 6u64 && profile_count <= profile.length
+{
+    |pgo_layout|::compute_pgo_fragment_layout(
+        block_spans,
+        instructions,
+        profile,
+        profile_count,
+        @mutable scratch.summaries[..],
+        @mutable scratch.is_cold[..],
+        @mutable scratch.in_loop[..],
+        @mutable scratch.dfs_state[..],
+        @mutable scratch.dfs_node[..],
+        @mutable scratch.dfs_edge[..],
+        @mutable scratch.back_tails[..],
+        @mutable scratch.back_headers[..],
+        @mutable scratch.loop_queue[..],
+        @mutable scratch.following[..],
+        @mutable scratch.preceding[..],
+        @mutable scratch.flip_candidates[..],
+        @mutable scratch.jump_candidates[..],
+        @mutable scratch.flipped[..],
+        @mutable scratch.placed[..],
+        @mutable scratch.order[..]
+    )
+}
+
+machine run_kahn_cold_worklist(
+    blocks: @[|pgo_layout|::BlockSummary],
+    block_count: u64,
+    scratch: @mutable KahnColdScratch
+) -> u64
+    requires block_count <= 6u64 && block_count <=
+    blocks.length
+{
+    |pgo_layout|::propagate_cold_blocks_kahn_worklist(
+        blocks,
+        block_count,
+        @mutable scratch.is_cold[..],
+        @mutable scratch.remaining_warm[..],
+        @mutable scratch.predecessor_counts[..],
+        @mutable scratch.predecessor_offsets[..],
+        @mutable scratch.predecessor_targets[..],
+        @mutable scratch.worklist[..]
+    )
+}
+
+machine run_kahn_cold_in_place(
+    blocks: @[|pgo_layout|::BlockSummary],
+    block_count: u64,
+    scratch: @mutable KahnColdScratch
+) -> u64
+    requires block_count <= 6u64 && block_count <=
+    blocks.length
+{
+    |pgo_layout|::propagate_cold_blocks_kahn_in_place(
+        blocks,
+        block_count,
+        @mutable scratch.is_cold[0u64..block_count],
+        @mutable scratch.remaining_warm[0u64..block_count],
+        @mutable scratch.predecessor_offsets[0u64..block_count + 1u64],
+        @mutable scratch.predecessor_targets[0u64..block_count * 2u64],
+        @mutable scratch.worklist[0u64..block_count]
+    )
+}
+
+machine branch_alternative(
+    alternative_family: u8,
+    alternative_variant: u32,
+    field: u8,
+    byte_length: u8,
+    bytes: [u8; 8]
+) -> |branch_flip|::EncodedBranchAlternative {
+    |branch_flip|::EncodedBranchAlternative {
+        alternative_family: alternative_family,
+        alternative_variant: alternative_variant,
+        field: field,
+        byte_length: byte_length,
+        bytes: bytes
+    }
+}
+
+machine single_control_alternatives(
+    baseline: |branch_flip|::EncodedBranchAlternative
+) -> |branch_flip|::EncodedControlAlternatives {
+    |branch_flip|::EncodedControlAlternatives {
+        baseline: baseline,
+        has_widened: false,
+        widened: baseline,
+        has_shortened: false,
+        shortened: baseline
+    }
+}
+
+machine control_override_entry(
+    instruction_id: u32,
+    alternatives: |branch_flip|::EncodedControlAlternatives
+) -> |branch_flip|::ControlOverrideEntry {
+    |branch_flip|::ControlOverrideEntry { instruction_id: instruction_id, alternatives: alternatives }
+}
+
+machine simple_override_entry(
+    instruction_id: u32,
+    variant: u32
+) -> |branch_flip|::ControlOverrideEntry {
+    let base_alternative: |branch_flip|::EncodedBranchAlternative = branch_alternative(
+        |branch_flip|::FAMILY_CONDITIONAL_BRANCH_ZERO,
+        variant,
+        |branch_flip|::FIELD_RELATIVE8,
+        2u8,
+        [0x74u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    );
+    control_override_entry(instruction_id, single_control_alternatives(base_alternative))
+}
+
+machine fill_unsorted_overrides_48(
+    entries: @mutable [|branch_flip|::ControlOverrideEntry],
+    entry_index: u64
+)
+    requires entry_index <= entries.length && entries.length == 48u64
+    terminates by entries.length - entry_index
+{
+    match entry_index < entries.length {
+        true -> {
+            // Reverse-interleaved unique instruction IDs: 1000..1047.
+            let permuted_offset: u64 = ((47u64 - entry_index) * 7u64 + 13u64) % 48u64;
+            let instruction_id: u32 = (1000u64 + permuted_offset) as u32;
+            let variant: u32 = (500u64 + permuted_offset) as u32;
+            entries[entry_index] = simple_override_entry(instruction_id, variant);
+            fill_unsorted_overrides_48(entries, entry_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine verify_sorted_overrides_48(
+    base_entries: @[|branch_flip|::ControlOverrideEntry],
+    overrides: @[|branch_flip|::ControlOverrideEntry],
+    entry_index: u64
+)
+    requires entry_index <= overrides.length && overrides.length == 48u64
+    terminates by overrides.length - entry_index
+    crashes? Trap
+{
+    match entry_index < overrides.length {
+        true -> {
+            let expected_id: u32 = (1000u64 + entry_index) as u32;
+            let expected_variant: u32 = (500u64 + entry_index) as u32;
+            assert_true(overrides[entry_index].instruction_id == expected_id);
+            assert_true(overrides[entry_index].alternatives.baseline.alternative_variant == expected_variant);
+            let found: |branch_flip|::OptControlAlternatives = |branch_flip|::resolved_controls_get(
+                base_entries,
+                base_entries.length,
+                overrides,
+                48u64,
+                expected_id
+            );
+            assert_true(found.some && found.alternatives.baseline.alternative_variant == expected_variant);
+            verify_sorted_overrides_48(base_entries, overrides, entry_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine fill_descending_overrides(
+    entries: @mutable [|branch_flip|::ControlOverrideEntry],
+    template: |branch_flip|::EncodedControlAlternatives,
+    entry_count: u64,
+    entry_index: u64
+)
+    requires entry_count <= entries.length && entry_count <= 1000u64 && entry_index <= entry_count
+    terminates by entry_count - entry_index
+{
+    match entry_index < entry_count {
+        true -> {
+            let instruction_id: u32 = ((entry_count - entry_index) * 2u64) as u32;
+            entries[entry_index] = control_override_entry(instruction_id, template);
+            fill_descending_overrides(entries, template, entry_count, entry_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine verify_even_sorted_overrides(
+    entries: @[|branch_flip|::ControlOverrideEntry],
+    entry_count: u64,
+    entry_index: u64
+) -> bool8
+    requires entry_count <= entries.length && entry_count <= 1000u64 && entry_index <= entry_count
+    terminates by entry_count - entry_index
+{
+    let outcome: bool8 = match entry_index < entry_count {
+        true -> {
+            let expected_id: u32 = ((entry_index + 1u64) * 2u64) as u32;
+            match entries[entry_index].instruction_id == expected_id {
+                true -> verify_even_sorted_overrides(entries, entry_count, entry_index + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    };
+    outcome
+}
