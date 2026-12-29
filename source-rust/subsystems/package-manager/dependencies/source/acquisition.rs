@@ -288,6 +288,48 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
         self.retain_source(acquired)
     }
 
+    /// Freeze sibling local requests in authored order. The normal resolution
+    /// cursor still checks every edge and reports acquisition errors in order.
+    pub(crate) fn local_product_wave(
+        &mut self,
+        root: &AcquiredBuildSource,
+        declaration: &DeclaredBuildSource,
+    ) -> Vec<AcquiredBuildSource> {
+        use package_compilation::build_declarations::DependencyPurpose;
+        if self.is_locked()
+            || self.local_members.is_some()
+            || !declaration.backings_are_empty()
+            || !matches!(root.lineage(), SourceLineage::ExternalLocal(_))
+            || declaration
+                .custody
+                .dependency_projections()
+                .authored_request_count()
+                > PackageSourceClosureLimits::default().max_dependency_requests
+        {
+            return Vec::new();
+        }
+        let requests = declaration
+            .custody
+            .dependency_requests(DependencyPurpose::Product);
+        let mut ready: Vec<AcquiredBuildSource> = Vec::new();
+        if requests.len() > 1 {
+            for request in requests {
+                if !matches!(request.source, DependencySourceRequest::Path { .. }) {
+                    continue;
+                }
+                let Ok(AcquiredSourceSelection::Source(child)) =
+                    self.acquire_source(root.acquisition_origin(), &request.source)
+                else {
+                    break;
+                };
+                if !ready.iter().any(|prior| prior.same_source(&child)) {
+                    ready.push(child);
+                }
+            }
+        }
+        ready
+    }
+
     pub(crate) fn acquire_or_reuse(
         &mut self,
         pending: PendingBuildSource,

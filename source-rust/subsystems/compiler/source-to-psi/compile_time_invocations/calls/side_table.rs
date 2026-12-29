@@ -136,6 +136,15 @@ fn lower_invocation_with_providers(
 /// ready to be executed repeatedly with different arguments without re-running
 /// Stage 05 lowering, Stage 06 checking, or Stage 07 publication.
 pub struct CompiledSideTableInvocation {
+    runtime: std::sync::OnceLock<
+        Result<
+            (
+                TerminalProgram<'static>,
+                terminal_interpreter::TerminalRuntimeSupplies,
+            ),
+            Vec<Diagnostic>,
+        >,
+    >,
     produced: checked_program_to_psi::ProducedTerminalProgram,
 }
 
@@ -150,7 +159,10 @@ impl CompiledSideTableInvocation {
             terminal_codec::TerminalPublication::default(),
             &mut timings,
         )?;
-        Ok(Self { produced })
+        Ok(Self {
+            produced,
+            runtime: Default::default(),
+        })
     }
 
     pub fn require_crash_free(&self) -> Result<(), Vec<Diagnostic>> {
@@ -197,7 +209,12 @@ impl CompiledSideTableInvocation {
         scalar_arguments: &[TerminalScalarValue],
         structural_inputs: &[BuildTimeValue],
     ) -> Result<BuildTimeValue, Vec<Diagnostic>> {
-        execute_produced(&self.produced, scalar_arguments, structural_inputs)
+        let (program, supplies) = self
+            .runtime
+            .get_or_init(|| admit_invocation(&self.produced))
+            .as_ref()
+            .map_err(Clone::clone)?;
+        execute_produced(program, supplies, scalar_arguments, structural_inputs)
     }
 }
 
@@ -270,11 +287,15 @@ pub(crate) fn execute_initializer_with_providers(
     CompiledSideTableInvocation::from_elaboration(elaboration)?.execute(&[], &[])
 }
 
-fn execute_produced(
+fn admit_invocation(
     produced: &checked_program_to_psi::ProducedTerminalProgram,
-    scalar_arguments: &[TerminalScalarValue],
-    structural_inputs: &[BuildTimeValue],
-) -> Result<BuildTimeValue, Vec<Diagnostic>> {
+) -> Result<
+    (
+        TerminalProgram<'static>,
+        terminal_interpreter::TerminalRuntimeSupplies,
+    ),
+    Vec<Diagnostic>,
+> {
     let invocation_err = |reason: String| {
         vec![
             Diagnostic::error(reason)
@@ -283,8 +304,8 @@ fn execute_produced(
     };
 
     let view = produced.view();
-    let program =
-        TerminalProgram::borrow(view).map_err(|error| invocation_err(error.to_string()))?;
+    let program = TerminalProgram::retain(produced.retain_code())
+        .map_err(|error| invocation_err(error.to_string()))?;
     let layout_target_pair = view
         .module()
         .layouts
@@ -361,8 +382,24 @@ fn execute_produced(
             target_layouts: layout_target_pair.as_ref().map(|(_, layouts)| layouts),
         })
         .map_err(|error| invocation_err(format!("side-table invocation supplies: {error:?}")))?;
+    Ok((program, supplies))
+}
+
+fn execute_produced(
+    program: &TerminalProgram<'_>,
+    supplies: &terminal_interpreter::TerminalRuntimeSupplies,
+    scalar_arguments: &[TerminalScalarValue],
+    structural_inputs: &[BuildTimeValue],
+) -> Result<BuildTimeValue, Vec<Diagnostic>> {
+    let invocation_err = |reason: String| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
+        ]
+    };
+
     let entry = program
-        .entry_installed(&supplies)
+        .entry_installed(supplies)
         .map_err(|error| invocation_err(format!("side-table invocation entry: {error:?}")))?;
     // Layout policy entries take an extra trailing target parameter (either
     // opaque or an empty `LayoutTarget` record) that callers omit from
@@ -405,7 +442,7 @@ fn execute_produced(
         ));
         if let Some(value) = structural_inputs.get(position) {
             let content = build_time_evaluation::projection::input_contents(
-                &program,
+                program,
                 u32::try_from(position).map_err(|_| {
                     invocation_err("side-table structural input position exceeds u32".into())
                 })?,
@@ -429,7 +466,7 @@ fn execute_produced(
                 fields: Vec::new(),
             };
             let content = build_time_evaluation::projection::input_contents(
-                &program,
+                program,
                 u32::try_from(position).map_err(|_| {
                     invocation_err("side-table structural input position exceeds u32".into())
                 })?,
@@ -451,7 +488,7 @@ fn execute_produced(
     let account = meter.payment().invocation().cloned();
     let request = TerminalInstantiation {
         account: account.as_ref(),
-        installation: Some(&supplies),
+        installation: Some(supplies),
         scalar_arguments,
         structural_inputs: TerminalStructuralInputs {
             arguments: &structural_handles,

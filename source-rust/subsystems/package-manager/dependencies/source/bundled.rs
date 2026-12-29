@@ -97,8 +97,8 @@ impl BundledPackages {
 }
 
 impl BuildSourceAcquisitions<'_> {
-    /// The complete library snapshot that supplied this operation's catalogue
-    /// and bundled package contents. A new acquisition takes its own snapshot.
+    /// The verified release identity or development catalogue identity.
+    /// Each acquired member contributes its own immutable content digest.
     pub(crate) fn bundled_library_identity(&self) -> Option<&str> {
         Some(&self.bundled.as_ref()?.library_identity)
     }

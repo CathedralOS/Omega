@@ -182,10 +182,11 @@ pub(in super::super) fn close_and_check_target_dependency_reach(
             }
             normalized_demand_roots.dedup();
         }
+        let mut overlay = None;
         let psi_provider_selections::logical_reach::ProviderClosureOutcome {
             closed,
             selected_covered_by_entries,
-        } = provider_reach.close(
+        } = provider_reach.close_with_overlay(
             psi_provider_selections::logical_reach::ProviderClosureRequest {
                 target,
                 entry_roots: &demand_roots,
@@ -193,6 +194,7 @@ pub(in super::super) fn close_and_check_target_dependency_reach(
                 numeric_support,
                 analyses: None,
             },
+            &mut overlay,
         )?;
         let mut roots = demand_roots;
         if !selected.is_empty() {
@@ -224,18 +226,20 @@ pub(in super::super) fn close_and_check_target_dependency_reach(
             .into_iter()
             .map(semantic_vocabulary::TargetMachineCallable::Machine)
             .collect();
-        let admitted_paths = psi_provider_selections::dependency_reach::check_provider_reach_roots(
-            &provider_reach,
-            &entry_callables,
-            closed.bindings(),
-            Some(target),
-            source_reach,
-            if audit {
-                psi_provider_selections::dependency_reach::Findings::PackageAudit
-            } else {
-                psi_provider_selections::dependency_reach::Findings::Admission
-            },
-        )?;
+        let admitted_paths =
+            psi_provider_selections::dependency_reach::check_provider_reach_with_overlay(
+                overlay,
+                &provider_reach,
+                &entry_callables,
+                closed.bindings(),
+                Some(target),
+                source_reach,
+                if audit {
+                    psi_provider_selections::dependency_reach::Findings::PackageAudit
+                } else {
+                    psi_provider_selections::dependency_reach::Findings::Admission
+                },
+            )?;
         Ok(TargetDependencyReachOutcome {
             closed,
             admitted_paths: Arc::from(admitted_paths),

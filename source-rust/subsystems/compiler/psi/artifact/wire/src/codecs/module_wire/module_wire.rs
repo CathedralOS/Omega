@@ -650,7 +650,7 @@ impl StreamingFormat330Encoder {
         &mut self,
         machines: &[terminal_psi::TerminalMachine],
     ) -> Result<(), CodecError> {
-        const CHUNK: usize = 32;
+        const CHUNK: usize = 16;
         if self.emitted_machines + machines.len() > self.expected_machines {
             return Err(CodecError::NonCanonicalEncoding);
         }
@@ -766,14 +766,11 @@ impl StreamingFormat330Encoder {
 pub(crate) fn encode_raw_closed(
     module: &TerminalModule,
 ) -> Result<(Vec<u8>, crate::ClosedTypeCatalog), CodecError> {
-    const STREAM_WAVE_MACHINES: usize = 256;
+    const STREAM_WAVE_MACHINES: usize = 512;
     let total_machines = module.machines.len();
     let mut encoder = StreamingFormat330Encoder::new(total_machines)?;
-    for (wave_index, wave) in module.machines.chunks(STREAM_WAVE_MACHINES).enumerate() {
+    for wave in module.machines.chunks(STREAM_WAVE_MACHINES) {
         encoder.push_machines_slice(wave)?;
-        if total_machines >= 1024 && (wave_index + 1).is_multiple_of(4) {
-            terminal_semantics::ordered_work::purge_phase_memory();
-        }
     }
     let result = encoder.finish(module)?;
     if total_machines >= 512 {

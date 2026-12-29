@@ -1738,9 +1738,16 @@ pub fn settle_demanded_layout_storage_plans_from_side_tables(
 /// are lowered and checked once per process run instead of once per target.
 #[derive(Default)]
 pub struct CompiledLayoutPlans {
+    index: std::sync::OnceLock<(Box<[(u32, ItemHandle)]>, Box<[u32]>)>,
+    plans: PlanInvocations,
+}
+
+#[derive(Default)]
+struct PlanInvocations {
+    by_symbol: std::sync::OnceLock<Box<[(u32, prepared_source::side_table::SpecId)]>>,
     compiled_plans: arena::Arena<
         Option<(
-            prepared_source::side_table::SpecId,
+            PlanKey,
             crate::compile_time_invocations::calls::side_table::CompiledSideTableInvocation,
         )>,
     >,
@@ -1765,21 +1772,29 @@ pub fn settle_demanded_layout_storage_plans_for_target(
     if resolved.layout_storage_symbols.is_empty() || candidates.is_empty() {
         return Ok(());
     }
-    let mut root_items_by_symbol: Vec<(u32, syntax_trees::item::ItemHandle)> =
-        Vec::with_capacity(syntax.roots.items.len());
-    for &item_handle in &syntax.roots.items {
-        if let Some(symbol) = resolved.item_symbol(dense_index, item_handle) {
-            root_items_by_symbol.push((symbol.raw(), item_handle));
-        }
-    }
-    root_items_by_symbol.sort_unstable_by_key(|&(symbol, _)| symbol);
-    let mut layout_storage_symbols_sorted: Vec<u32> = resolved
-        .layout_storage_symbols
-        .iter()
-        .map(|symbol| symbol.raw())
-        .collect();
-    layout_storage_symbols_sorted.sort_unstable();
-    layout_storage_symbols_sorted.dedup();
+    let (root_items_by_symbol, layout_storage_symbols_sorted) =
+        compiled_plans.index.get_or_init(|| {
+            let mut root_items_by_symbol: Vec<(u32, syntax_trees::item::ItemHandle)> =
+                Vec::with_capacity(syntax.roots.items.len());
+            for &item_handle in &syntax.roots.items {
+                if let Some(symbol) = resolved.item_symbol(dense_index, item_handle) {
+                    root_items_by_symbol.push((symbol.raw(), item_handle));
+                }
+            }
+            root_items_by_symbol.sort_unstable_by_key(|&(symbol, _)| symbol);
+            let mut layout_storage_symbols_sorted: Vec<u32> = resolved
+                .layout_storage_symbols
+                .iter()
+                .map(|symbol| symbol.raw())
+                .collect();
+            layout_storage_symbols_sorted.sort_unstable();
+            layout_storage_symbols_sorted.dedup();
+            (
+                root_items_by_symbol.into_boxed_slice(),
+                layout_storage_symbols_sorted.into_boxed_slice(),
+            )
+        });
+    let plans = &mut compiled_plans.plans;
     let mut visiting = Vec::new();
     let settlement_context = LayoutSettlementContext {
         syntax,
@@ -1787,8 +1802,8 @@ pub fn settle_demanded_layout_storage_plans_for_target(
         resolved,
         typed,
         target,
-        root_items_by_symbol: &root_items_by_symbol,
-        layout_storage_symbols_sorted: &layout_storage_symbols_sorted,
+        root_items_by_symbol,
+        layout_storage_symbols_sorted,
     };
     for demand in candidates {
         settle_one_layout_storage_type(
@@ -1797,10 +1812,179 @@ pub fn settle_demanded_layout_storage_plans_for_target(
             demand.layout_type_id,
             &demand.policy_const_overrides,
             &mut visiting,
-            compiled_plans,
+            plans,
         )?;
     }
     Ok(())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct PlanKey {
+    symbol: u32,
+    arguments: Box<[(Option<u64>, u32)]>,
+}
+
+impl PlanKey {
+    fn new(symbol: u32, arguments: &[(Option<u64>, u32)], independent: bool) -> Self {
+        Self {
+            symbol,
+            arguments: arguments
+                .iter()
+                .filter_map(|&(constant, raw)| {
+                    if constant.is_some() {
+                        Some((constant, 0))
+                    } else if independent {
+                        None
+                    } else {
+                        Some((None, raw))
+                    }
+                })
+                .collect(),
+        }
+    }
+}
+
+// A closed forwarding body cannot pass a conformance parameter into its
+// transitive callees. Require concrete signature types and ordinary calls
+// to top-level, non-generic machines outside the conformance's lexical scope.
+// Any other form keeps the complete specialization key.
+fn plan_ignores_types(
+    context: &LayoutSettlementContext<'_>,
+    item: ItemHandle,
+    ordinal: usize,
+) -> bool {
+    use syntax_trees::expression::ExpressionNode;
+    use syntax_trees::item::ConformanceMember;
+    let syntax = context.syntax;
+    let Item::Conformance(policy) = syntax.items.item(item) else {
+        return false;
+    };
+    let Some(ConformanceMember::Machine(machine)) = syntax
+        .items
+        .conformance_members(policy.members)
+        .get(ordinal)
+    else {
+        return false;
+    };
+    if syntax
+        .items
+        .type_parameters(policy.type_parameters)
+        .iter()
+        .any(|parameter| {
+            !matches!(
+                parameter.kind,
+                syntax_trees::item::TypeParameterKind::Type
+                    | syntax_trees::item::TypeParameterKind::Const { .. }
+            )
+        })
+    {
+        return false;
+    }
+    if !machine.type_parameters.is_empty()
+        || !machine.nested_machines.is_empty()
+        || !machine.contracts.is_empty()
+        || !machine.satisfies.is_empty()
+        || !machine.service_reaches.is_empty()
+        || !machine.invokes.is_empty()
+        || !machine.ranking_subjects.is_empty()
+        || !machine.ranking_view.is_empty()
+        || machine.ranking_range.is_valid()
+    {
+        return false;
+    }
+    let concrete = |reference| {
+        context
+            .dense_index
+            .type_reference_slot(reference)
+            .and_then(|slot| context.typed.type_reference_type(slot))
+            .is_some_and(|ty| {
+                context.typed.type_pool.row(ty).is_some()
+                    && !type_has_unresolved_generic_param(context.typed, ty, 0)
+            })
+    };
+    let [state] = syntax.items.state_handles(machine.states) else {
+        return false;
+    };
+    let state = syntax.items.state(*state);
+    if !state.contracts.is_empty()
+        || !concrete(state.return_type)
+        || !syntax
+            .items
+            .state_parameters(state.parameters)
+            .iter()
+            .all(|&parameter| concrete(syntax.items.state_parameter(parameter).type_reference))
+        || !syntax
+            .items
+            .statements(state.statements)
+            .iter()
+            .all(|&statement| {
+                use syntax_trees::statement::{StatementNode, TransitionGuardNode};
+                let node = syntax.statements.statement(statement);
+                if let StatementNode::Transition(handle) = node {
+                    // The parser stores the final expression as a transition.
+                    // Its target is visited by visit_machine_expressions below.
+                    let transition = syntax.statements.transition(*handle);
+                    return transition.patterns.is_empty()
+                        && matches!(transition.guard, TransitionGuardNode::Always)
+                        && !transition.continuation.is_valid()
+                        && transition.proof_selectors.is_empty()
+                        && transition.target.is_valid()
+                        && syntax
+                            .statements
+                            .transition_target(transition.target)
+                            .expression()
+                            .is_some();
+                }
+                matches!(node, StatementNode::Expression(_) | StatementNode::Call(_))
+            })
+    {
+        return false;
+    }
+    let mut independent = true;
+    syntax_trees::visit::visit_machine_expressions(
+        syntax,
+        machine,
+        None,
+        &|_| None,
+        &mut |handle| {
+            if matches!(
+                syntax.expressions.expression(handle),
+                ExpressionNode::Boolean(_)
+                    | ExpressionNode::Integer(_)
+                    | ExpressionNode::Name {
+                        application: None,
+                        ..
+                    }
+            ) {
+                return;
+            }
+            if !matches!(
+                syntax.expressions.expression(handle),
+                ExpressionNode::Call(_)
+            ) {
+                independent = false;
+                return;
+            }
+            let call = syntax.expressions.call(handle);
+            let target = context
+                .dense_index
+                .expression_slot(handle)
+                .and_then(|slot| context.typed.call_target_for_expression(slot));
+            independent &= !call.is_runtime_invoke
+                && call.machine_arguments.is_empty()
+                && call.lifetime_arguments.is_empty()
+                && call.evidence_arguments.is_empty()
+                && target.is_some_and(|symbol| {
+                    let Ok(slot) = context.root_items_by_symbol
+                        .binary_search_by_key(&symbol, |&(raw, _)| raw) else {
+                        return false;
+                    };
+                    matches!(syntax.items.item(context.root_items_by_symbol[slot].1),
+                        Item::Machine(callee) if callee.type_parameters.is_empty() && !callee.boundary)
+                });
+        },
+    );
+    independent
 }
 
 struct LayoutSettlementContext<'a> {
@@ -1813,13 +1997,164 @@ struct LayoutSettlementContext<'a> {
     layout_storage_symbols_sorted: &'a [u32],
 }
 
+impl PlanInvocations {
+    fn compile(
+        &mut self,
+        context: &LayoutSettlementContext<'_>,
+        prepared: &mut PreparedSideTable,
+        conformance_item: ItemHandle,
+        plan_member_index: usize,
+        plan_symbol_id: u32,
+        expected_policy_arguments: &[(Option<u64>, u32)],
+    ) -> Result<
+        &crate::compile_time_invocations::calls::side_table::CompiledSideTableInvocation,
+        Vec<Diagnostic>,
+    > {
+        let LayoutSettlementContext {
+            syntax,
+            dense_index,
+            resolved,
+            typed,
+            ..
+        } = *context;
+        let independent = syntax
+            .items
+            .type_parameters(match syntax.items.item(conformance_item) {
+                Item::Conformance(policy) => policy.type_parameters,
+                _ => {
+                    return Err(vec![Diagnostic::error(
+                        "layout plan owner is not a conformance",
+                    )]);
+                }
+            })
+            .iter()
+            .map(|parameter| parameter.kind.is_const_or_value())
+            .eq(expected_policy_arguments
+                .iter()
+                .map(|(constant, _)| constant.is_some()))
+            && plan_ignores_types(context, conformance_item, plan_member_index);
+        let key = PlanKey::new(plan_symbol_id, expected_policy_arguments, independent);
+        let cached = self.compiled_plans.iter().find_map(|(handle, entry)| {
+            entry
+                .as_ref()
+                .is_some_and(|(recorded, _)| recorded == &key)
+                .then_some(handle)
+        });
+        let plan_handle = if let Some(handle) = cached {
+            handle
+        } else {
+            let plan_spec_id = if expected_policy_arguments.is_empty() {
+                prepared
+                    .find_monomorphic_specialization(plan_symbol_id)
+                    .or_else(|| {
+                        let decl_index = dense_index.item_slot(conformance_item).unwrap_or(0);
+                        prepared.register_specialization(
+                            plan_symbol_id,
+                            decl_index,
+                            false,
+                            &[],
+                            0,
+                            0,
+                        )
+                    })
+            } else {
+                // Match const u64 arguments by value because `push_const_value` does
+                // not deduplicate `PreparedConstValue::Uint`.
+                let specs = self.by_symbol.get_or_init(|| {
+                    let mut rows: Vec<_> = prepared
+                        .specs
+                        .iter()
+                        .enumerate()
+                        .map(|(slot, spec)| {
+                            (spec.declaration_symbol_id, SpecId::from_zero_based(slot))
+                        })
+                        .collect();
+                    rows.sort_by_key(|&(symbol, _)| symbol);
+                    rows.into_boxed_slice()
+                });
+                let first = specs.partition_point(|&(symbol, _)| symbol < plan_symbol_id);
+                specs[first..]
+                    .iter()
+                    .take_while(|&&(symbol, _)| symbol == plan_symbol_id)
+                    .find_map(|&(_, spec_id)| {
+                        let spec_arguments = prepared.specialization_type_args(spec_id);
+                        if spec_arguments.len() != expected_policy_arguments.len() {
+                            return None;
+                        }
+                        let matches = spec_arguments.iter().zip(expected_policy_arguments).all(
+                            |(&spec_arg, &(expected_const, raw_arg))| match expected_const {
+                                Some(expected_u64) => {
+                                    decode_spec_const_value(spec_arg)
+                                        .and_then(|cid| prepared.const_value(cid))
+                                        == Some(PreparedConstValue::Uint(expected_u64))
+                                }
+                                None => spec_arg == raw_arg,
+                            },
+                        );
+                        matches.then_some(spec_id)
+                    })
+                    .or_else(|| {
+                        let mut encoded_arguments =
+                            Vec::with_capacity(expected_policy_arguments.len());
+                        for &(expected_const, raw_arg) in expected_policy_arguments {
+                            if let Some(const_u64) = expected_const {
+                                let cid =
+                                    prepared.push_const_value(PreparedConstValue::Uint(const_u64));
+                                encoded_arguments.push(
+                                    prepared_source::side_table::encode_spec_const_value(cid),
+                                );
+                            } else {
+                                encoded_arguments.push(raw_arg);
+                            }
+                        }
+                        let decl_index = dense_index.item_slot(conformance_item).unwrap_or(0);
+                        prepared.register_specialization(
+                            plan_symbol_id,
+                            decl_index,
+                            false,
+                            &encoded_arguments,
+                            0,
+                            0,
+                        )
+                    })
+            };
+            let Some(plan_spec_id) = plan_spec_id else {
+                return Err(vec![
+                    Diagnostic::error("layout plan specialization could not be registered")
+                        .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+                ]);
+            };
+
+            let context = SideTableContext {
+                syntax,
+                dense_index,
+                resolved,
+                typed,
+                prepared,
+            };
+            let compiled =
+                crate::compile_time_invocations::calls::side_table::compile_side_table_invocation(
+                    &context,
+                    plan_spec_id,
+                )?;
+            self.compiled_plans.insert(Some((key, compiled)))
+        };
+        Ok(&self
+            .compiled_plans
+            .get(plan_handle)
+            .as_ref()
+            .expect("compiled layout plan retained")
+            .1)
+    }
+}
+
 fn settle_one_layout_storage_type(
     context: &LayoutSettlementContext<'_>,
     prepared: &mut PreparedSideTable,
     layout_type_id: TypeId,
     policy_const_overrides: &[(usize, u64)],
     visiting: &mut Vec<u32>,
-    compiled_plans: &mut CompiledLayoutPlans,
+    compiled_plans: &mut PlanInvocations,
 ) -> Result<(), Vec<Diagnostic>> {
     let LayoutSettlementContext {
         syntax,
@@ -1972,7 +2307,7 @@ fn settle_one_layout_storage_type(
         visiting.pop();
         return Ok(());
     };
-    let _ = conformance_item;
+
     let Some(plan_symbol_id) = resolved
         .conformance_member_symbol(policy_symbol_id, plan_member_index)
         .map(|sym| sym.raw())
@@ -2016,66 +2351,14 @@ fn settle_one_layout_storage_type(
         return Ok(());
     }
 
-    let plan_spec_id = if expected_policy_arguments.is_empty() {
-        prepared
-            .find_monomorphic_specialization(plan_symbol_id)
-            .or_else(|| {
-                let decl_index = dense_index.item_slot(conformance_item).unwrap_or(0);
-                prepared.register_specialization(plan_symbol_id, decl_index, false, &[], 0, 0)
-            })
-    } else {
-        // Match const u64 arguments by value because `push_const_value` does
-        // not deduplicate `PreparedConstValue::Uint`.
-        (0..prepared.specialization_count())
-            .find_map(|slot| {
-                let spec_id = SpecId::from_zero_based(slot);
-                let spec = prepared.specialization(spec_id)?;
-                if spec.declaration_symbol_id != plan_symbol_id {
-                    return None;
-                }
-                let spec_arguments = prepared.specialization_type_args(spec_id);
-                if spec_arguments.len() != expected_policy_arguments.len() {
-                    return None;
-                }
-                let matches = spec_arguments.iter().zip(&expected_policy_arguments).all(
-                    |(&spec_arg, &(expected_const, raw_arg))| match expected_const {
-                        Some(expected_u64) => {
-                            decode_spec_const_value(spec_arg)
-                                .and_then(|cid| prepared.const_value(cid))
-                                == Some(PreparedConstValue::Uint(expected_u64))
-                        }
-                        None => spec_arg == raw_arg,
-                    },
-                );
-                matches.then_some(spec_id)
-            })
-            .or_else(|| {
-                let mut encoded_arguments = Vec::with_capacity(expected_policy_arguments.len());
-                for &(expected_const, raw_arg) in &expected_policy_arguments {
-                    if let Some(const_u64) = expected_const {
-                        let cid = prepared.push_const_value(PreparedConstValue::Uint(const_u64));
-                        encoded_arguments
-                            .push(prepared_source::side_table::encode_spec_const_value(cid));
-                    } else {
-                        encoded_arguments.push(raw_arg);
-                    }
-                }
-                let decl_index = dense_index.item_slot(conformance_item).unwrap_or(0);
-                prepared.register_specialization(
-                    plan_symbol_id,
-                    decl_index,
-                    false,
-                    &encoded_arguments,
-                    0,
-                    0,
-                )
-            })
-    };
-    let Some(plan_spec_id) = plan_spec_id else {
-        visiting.pop();
-        return Ok(());
-    };
-
+    let plan = compiled_plans.compile(
+        context,
+        prepared,
+        conformance_item,
+        plan_member_index,
+        plan_symbol_id,
+        &expected_policy_arguments,
+    )?;
     let context = SideTableContext {
         syntax,
         dense_index,
@@ -2096,34 +2379,7 @@ fn settle_one_layout_storage_type(
             Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
         ]
     })?;
-    let plan_handle = if let Some(existing) =
-        compiled_plans
-            .compiled_plans
-            .iter()
-            .find_map(|(handle, entry)| {
-                entry
-                    .as_ref()
-                    .is_some_and(|(recorded_spec, _)| *recorded_spec == plan_spec_id)
-                    .then_some(handle)
-            }) {
-        existing
-    } else {
-        let compiled =
-            crate::compile_time_invocations::calls::side_table::compile_side_table_invocation(
-                &context,
-                plan_spec_id,
-            )?;
-        compiled_plans
-            .compiled_plans
-            .insert(Some((plan_spec_id, compiled)))
-    };
-    let returned = compiled_plans
-        .compiled_plans
-        .get_mut(plan_handle)
-        .as_mut()
-        .expect("inserted compiled layout plan exists")
-        .1
-        .execute(&[], &[schema_argument])?;
+    let returned = plan.execute(&[], &[schema_argument])?;
     let data_name = match syntax.items.item(data_item) {
         Item::Data(data) => data.name.as_str(syntax),
         _ => "",
@@ -2238,5 +2494,93 @@ fn reflects_fixed_width_fields_independently_of_pointer_size() {
             (geometry.byte_size, geometry.byte_alignment),
             (size, alignment)
         );
+    }
+}
+
+#[test]
+fn layout_policy_type_references_keep_distinct_compiled_plans() {
+    for (local, expected) in [("", 1), ("mutable payload: T;", 2)] {
+        let source = format!(
+            "trait Layout<T> {{ machine plan(value: u32) -> u32 reaches none; }}
+        machine forward(value: u32) -> u32 reaches none {{ value }}
+        Policy<T> satisfies Layout<T> {{
+            machine plan(value: u32) -> u32 reaches none {{ {local} forward(value) }}
+        }}"
+        );
+        let tokens = crate::test_support::frontend_fixture::Lexer::new(&source)
+            .tokenize()
+            .unwrap();
+        let mut syntax = SyntaxTrees::new(source_text::SourceId(99));
+        source_parser::parse_with_shared_source(
+            &mut syntax,
+            source_text::SourceId(99),
+            source_admission::SlabStr::from(source.as_str()),
+            &tokens,
+        )
+        .unwrap();
+        let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+            syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),
+        );
+        assert!(resolved.is_ok());
+        let mut program =
+            symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+        assert!(program.is_ok(), "{:?}", program.typing_diagnostics());
+        let args =
+            [8, 16].map(|width| program.typed.type_pool.intern_boolean(width).unwrap().raw());
+        let mut prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table(
+            &program.ast,
+            &program.dense_index,
+            &program.resolved,
+            &program.typed,
+        );
+        let mut roots: Vec<_> = program
+            .ast
+            .root_item_handles()
+            .iter()
+            .filter_map(|&handle| {
+                Some((
+                    program
+                        .resolved
+                        .item_symbol(&program.dense_index, handle)?
+                        .raw(),
+                    handle,
+                ))
+            })
+            .collect();
+        roots.sort_by_key(|row| row.0);
+        let &(owner, item) = roots
+            .iter()
+            .find(|&&(_, handle)| matches!(program.ast.root_item(handle), Item::Conformance(_)))
+            .unwrap();
+        let symbol = program
+            .resolved
+            .conformance_member_symbol(owner, 0)
+            .unwrap()
+            .raw();
+        let target = LayoutTargetFacts {
+            profile: "x86_64-unknown-linux".into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+        };
+        let context = LayoutSettlementContext {
+            syntax: &program.ast,
+            dense_index: &program.dense_index,
+            resolved: &program.resolved,
+            typed: &program.typed,
+            target: &target,
+            root_items_by_symbol: &roots,
+            layout_storage_symbols_sorted: &[],
+        };
+        assert_eq!(plan_ignores_types(&context, item, 0), expected == 1);
+        let mut plans = PlanInvocations::default();
+        for raw in args {
+            plans
+                .compile(&context, &mut prepared, item, 0, symbol, &[(None, raw)])
+                .unwrap();
+        }
+        assert_eq!(plans.compiled_plans.iter().count(), expected);
     }
 }

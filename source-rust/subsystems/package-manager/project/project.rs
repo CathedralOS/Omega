@@ -235,6 +235,8 @@ fn materialize_bundled_live_build(
         settled_by_identity: Vec::new(),
         target_profiles: vec![context.profile],
         toolchain_identity_slot: None,
+        bundled_timings: CompileTimings::default(),
+        ready_builds: Default::default(),
         project_core: Default::default(),
         active_bundled_children: Default::default(),
         deferred: Default::default(),
@@ -316,6 +318,8 @@ pub fn resolve_build_sources(
         settled_by_identity: Vec::new(),
         target_profiles: vec![profile],
         toolchain_identity_slot: None,
+        bundled_timings: CompileTimings::default(),
+        ready_builds: Default::default(),
         project_core: Default::default(),
         active_bundled_children: Default::default(),
         deferred: Default::default(),
@@ -515,6 +519,11 @@ struct SourceHost<'session, 'policy> {
     settled_by_source: dependency_executions::SettledSourceIndex, // O(1) open-addressed index into `settled` keyed by source lineage + navigation.
     settled_by_identity: Vec<(semantic_vocabulary::PackageKeyIdentity, usize)>, // Sorted by identity for O(log N) requester lookup.
     project_core: package_compilation::source_assembly::ProjectCore,
+    ready_builds: std::collections::VecDeque<(
+        AcquiredBuildSource,
+        Result<project_build::PreparedPlanningStage, PackageCommandError>,
+    )>,
+    bundled_timings: CompileTimings,
     toolchain_identity_slot: Option<(String, std::path::PathBuf)>, // Cached once per host so all store keys share one toolchain identity.
     active_bundled_children: bundled_store::BundledChildStack, // Tracks transitive bundled children for the currently executing Build frame.
     deferred: dependency_executions::DeferredSettlements,
@@ -570,10 +579,15 @@ impl SourceHost<'_, '_> {
         if owns_defer_scope {
             self.in_defer_scope = true;
         }
+        let before = self.settled.len();
         let result = self.join_sources(acquired, root, allow_pre_execute, owns_defer_scope);
         if owns_defer_scope {
             self.in_defer_scope = false;
             self.deferred.clear();
+            self.ready_builds.clear();
+            if self.settled.len() > before {
+                project_build::purge_phase_memory();
+            }
         }
         self.active.pop();
         result
@@ -586,19 +600,28 @@ impl SourceHost<'_, '_> {
         if self.deferred.is_empty() {
             return Ok(());
         }
-        // IDs in the joined graph are final. Consume each unpromoted stage in
-        // registration order without copying it through parallel staging tables.
-        for entry in self.deferred.take_all() {
-            if entry.promoted.is_some() {
-                continue;
-            }
-            let Some(stage) = entry.stage else {
-                return Err("deferred dependency Build lost its execution stage"
-                    .to_owned()
-                    .into());
-            };
-            let inputs = graph.compilation_inputs(entry.declaration.identity())?;
-            let settled = stage.settle_dependency(inputs)?;
+        // Source requests determine the graph serially. Once identities are final,
+        // independent returned Builds can settle together, with ordered commits.
+        let jobs = self
+            .deferred
+            .take_all()
+            .into_iter()
+            .filter(|entry| entry.promoted.is_none())
+            .map(|mut entry| {
+                let inputs = graph.compilation_inputs(entry.declaration.identity());
+                (entry.stage.take(), inputs, entry)
+            })
+            .collect();
+        for result in project_build::map_dependency_wave(
+            jobs,
+            |(stage, inputs, entry)| -> Result<_, PackageCommandError> {
+                let stage = stage.ok_or_else(|| {
+                    "deferred dependency Build lost its execution stage".to_owned()
+                })?;
+                Ok((entry, stage.settle_dependency(inputs?)?))
+            },
+        ) {
+            let (entry, settled) = result?;
             self.session
                 .record_source_completion(settled.evaluated().source_completion_accounting.clone());
             self.remember_settled(SettledSource {
@@ -619,7 +642,7 @@ impl SourceHost<'_, '_> {
         &mut self,
         acquired: AcquiredBuildSource,
         mut root: ReturnedPlanningStage,
-        _allow_pre_execute: bool,
+        allow_pre_execute: bool,
         owns_defer_scope: bool,
     ) -> Result<ResolvedProject, PackageCommandError> {
         let declaration = acquired.declare_build(root.returned())?;
@@ -627,6 +650,9 @@ impl SourceHost<'_, '_> {
             project_build::build_execution::DependencyBacking,
         > = std::sync::OnceLock::new();
         let empty_backing = EMPTY_BACKING.get_or_init(Default::default);
+        if owns_defer_scope && allow_pre_execute {
+            self.prepare_local_wave(&acquired, &declaration);
+        }
         let root_identity = declaration.identity();
         let mut settled_source_indexes = Vec::<usize>::new();
         #[derive(Clone, Copy)]
@@ -1455,6 +1481,8 @@ fn open_products_with_scoped(
             settled_by_identity: Vec::new(),
             target_profiles: canonical_targets,
             toolchain_identity_slot: None,
+            bundled_timings: CompileTimings::default(),
+            ready_builds: Default::default(),
             project_core: Default::default(),
             active_bundled_children: Default::default(),
             deferred: Default::default(),
@@ -1534,6 +1562,7 @@ fn open_products_with_scoped(
         let step = timings.then(std::time::Instant::now);
         let resolved = open_timings
             .record_result(OPEN_RESOLVE_JOIN, || host.join(acquired, returned, true))?;
+        open_timings.extend(&host.bundled_timings);
         host.ensure_live_before_lock(&resolved.root, profiles, preparation.has_accepted_lock())?;
         host.preparation.frontends.clear();
         let mut settled = host.settled;

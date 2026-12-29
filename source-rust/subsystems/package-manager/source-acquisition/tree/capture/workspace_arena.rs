@@ -2840,8 +2840,20 @@ impl WorkspaceTreeArena {
             })
             .map(str::to_owned);
 
-        if let Some(expected_identity) = already_verified_identity {
+        // In a development tree the catalogue names the library. Each selected
+        // member has its own immutable content digest, including members opened
+        // transitively. The lineage must be independent of request order.
+        if already_verified_identity.is_some() || initial_package_name.is_some() {
             let initial_member = if let Some(directory) = member_dir_rel {
+                if directory.contains(['\\', ':'])
+                    || self
+                        .resolve_discovery_subdir(lib_root_id, &directory)
+                        .is_none()
+                {
+                    return Err(format!(
+                        "invalid or symbolic link in toolchain member: {directory}"
+                    ));
+                }
                 let member_path = root_path.join(&directory);
                 let captured = self
                     .capture_entire_tree(&member_path, limits)
@@ -2861,17 +2873,29 @@ impl WorkspaceTreeArena {
             return Ok(BundledLibrarySnapshot {
                 normalized: ResolvedSourceTree {
                     root: root_path,
-                    file_count: 0,
-                    byte_count: 0,
-                    content_identity: expected_identity.to_owned(),
+                    file_count: usize::from(already_verified_identity.is_none()),
+                    byte_count: if already_verified_identity.is_some() {
+                        0
+                    } else {
+                        catalog_text.len() as u64
+                    },
+                    content_identity: match already_verified_identity {
+                        Some(identity) => identity.to_owned(),
+                        None => {
+                            let mut identity = SourceIdentityHasher::new(1);
+                            identity
+                                .add_file(b"packages.tsv", false, catalog_text.as_bytes())
+                                .map_err(|error| error.to_string())?;
+                            identity.finish().1
+                        }
+                    },
                 },
                 catalog_text,
                 initial_member,
             });
         }
 
-        // The catalog, whole-library identity and projected member share the same
-        // verified file slots. Later members reuse those payloads as well.
+        // An explicit full-library request still verifies all entries.
         let captured = self
             .capture_entire_tree(&root_path, limits)
             .map_err(|error| error.to_string())?
@@ -2881,26 +2905,10 @@ impl WorkspaceTreeArena {
                     root_path.display()
                 )
             })?;
-        let normalized = captured.normalized.clone();
-        let initial_member = if let Some(directory) = member_dir_rel {
-            let whole = build_local_source_from_tree(root_path, captured)
-                .map_err(|error| error.to_string())?;
-            let member = Path::new(&directory);
-            if whole.tree().is_dir(member) {
-                let source = whole
-                    .workspace_member(member, &SourceCaptureRequest::entire_tree())
-                    .map_err(|error| error.to_string())?;
-                Some((directory, source))
-            } else {
-                None
-            }
-        } else {
-            None
-        };
         Ok(BundledLibrarySnapshot {
-            normalized,
+            normalized: captured.normalized,
             catalog_text,
-            initial_member,
+            initial_member: None,
         })
     }
 }
@@ -3339,7 +3347,7 @@ mod tests {
     }
 
     #[test]
-    fn capture_bundled_library_matches_full_capture_and_rejects_symlinks() {
+    fn bundled_member_matches_full_projection_and_checks_only_selected_symlinks() {
         let fixture = Workspace::with_packages("arena-bundled", ["core", "system", "audio"]);
         let library = &fixture.0;
         std::fs::write(
@@ -3369,7 +3377,12 @@ mod tests {
             .unwrap();
         let snapshot =
             capture_bundled_library_for_member(library, Some("system"), limits, None).unwrap();
-        assert_eq!(snapshot.normalized, *full.normalized());
+        let whole = capture_bundled_library_for_member(library, None, limits, None).unwrap();
+        assert_eq!(whole.normalized, *full.normalized());
+        let other =
+            capture_bundled_library_for_member(library, Some("audio"), limits, None).unwrap();
+        assert_eq!(snapshot.normalized, other.normalized);
+        assert_eq!(snapshot.normalized.file_count, 1);
         let (dir_name, member) = snapshot.initial_member.expect("captured system member");
         assert_eq!(dir_name, "system");
         assert_eq!(member, expected_member);
@@ -3385,7 +3398,10 @@ mod tests {
                 library.join("audio/linked.omg"),
             )
             .unwrap();
-            let err = capture_bundled_library_for_member(library, Some("system"), limits, None)
+            let selected =
+                capture_bundled_library_for_member(library, Some("system"), limits, None).unwrap();
+            assert_eq!(selected.initial_member.unwrap().1, member);
+            let err = capture_bundled_library_for_member(library, Some("audio"), limits, None)
                 .unwrap_err();
             assert!(err.contains("symbolic link"), "{err}");
         }

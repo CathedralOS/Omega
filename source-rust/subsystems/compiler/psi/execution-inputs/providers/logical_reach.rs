@@ -334,6 +334,23 @@ pub struct ClosedLogicalProviderReach {
 }
 
 impl ClosedLogicalProviderReach {
+    /// Reconstruct the sealed selection from the final demand set. The
+    /// selection owner keeps its program field private.
+    pub fn seal_for_module(
+        mut self,
+        module: &TerminalModule,
+        identity: terminal_psi::TerminalPsiIdentity,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        self.selection = terminal_semantics::logical_providers::ClosedLogicalProviders::select(
+            module,
+            identity,
+            self.selection.target(),
+            self.selection.requirements(),
+        )
+        .map_err(|error| vec![defect(error.diagnostic(module))])?;
+        Ok(self)
+    }
+
     pub fn into_parts(
         self,
     ) -> (
@@ -491,6 +508,12 @@ pub fn close_providers(
     Ok(ProviderReach::new(module).close(request)?.closed)
 }
 
+pub struct BoundaryOverlay<'a> {
+    pub(crate) graph: terminal_semantics::synchronous_calls::SynchronousCallGraph<'a>,
+    pub(crate) module: &'a TerminalModule,
+    pub(crate) bindings: Box<[CallableBoundaryImplementation]>,
+}
+
 impl ProviderReach<'_> {
     /// Close reached logical providers under `request` and report whether every
     /// member of `selected_requirements` was already reached from `entry_roots`
@@ -499,6 +522,15 @@ impl ProviderReach<'_> {
         &self,
         request: ProviderClosureRequest<'_, '_>,
     ) -> Result<ProviderClosureOutcome, Vec<Diagnostic>> {
+        self.close_with_overlay(request, &mut None)
+    }
+
+    pub fn close_with_overlay<'a>(
+        &'a self,
+        request: ProviderClosureRequest<'_, '_>,
+        overlay: &mut Option<BoundaryOverlay<'a>>,
+    ) -> Result<ProviderClosureOutcome, Vec<Diagnostic>> {
+        *overlay = None;
         let module = self.module;
         let program = match self.identity {
             Some(identity) => identity,
@@ -511,12 +543,9 @@ impl ProviderReach<'_> {
                 ]
             })?,
         };
-        let analyses = match request.analyses {
-            Some(provided) if std::ptr::eq(provided.module(), module) => Ok(provided),
-            // A module that repeats a machine is refused only when a question needs
-            // the call graph, as before.
-            _ => self.analyses(),
-        };
+        let analyses = request
+            .analyses
+            .filter(|provided| std::ptr::eq(provided.module(), module));
         let (closed, selected_covered_by_entries) = close_roots_with_analyses(
             self,
             program,
@@ -525,6 +554,7 @@ impl ProviderReach<'_> {
             request.entry_roots,
             request.selected_requirements,
             request.numeric_support,
+            overlay,
         )?;
         Ok(ProviderClosureOutcome {
             closed,
@@ -546,16 +576,16 @@ impl ProviderReach<'_> {
 /// callback registrar, or selection error, it returns `None` and the caller
 /// executes the exact `BoundaryCallReach` loop unchanged (100% fail-closed,
 /// identical least fixpoint).
-struct DirectCloseContext<'a, 'm, 'analysis> {
+struct DirectCloseContext<'a, 'm, 'target> {
     provider_reach: &'a ProviderReach<'m>,
     program: terminal_psi::TerminalPsiIdentity,
-    analyses: &'a ModuleAnalyses<'analysis>,
-    target: &'a str,
+    target: &'target str,
     machine_id_bound: usize,
 }
 
-fn try_direct_close_roots(
-    context: DirectCloseContext<'_, '_, '_>,
+fn try_direct_close_roots<'a>(
+    context: DirectCloseContext<'a, '_, '_>,
+    overlay: &mut Option<BoundaryOverlay<'a>>,
     entry_roots: &[MachineId],
     selected_requirements: &[BoundaryMachineId],
     sorted_selected_requirements: &[BoundaryMachineId],
@@ -565,7 +595,6 @@ fn try_direct_close_roots(
     let DirectCloseContext {
         provider_reach,
         program,
-        analyses,
         target,
         machine_id_bound,
     } = context;
@@ -628,6 +657,36 @@ fn try_direct_close_roots(
             .saturating_add(64);
         let mut invoked_machines = InvokedMachineSet::with_dense_bound(machine_id_bound);
         let mut reached_boundaries = InvokedMachineSet::with_dense_bound(boundary_bound);
+        // A unique checked candidate for a selected provider can extend the
+        // current wave immediately. This is only a batching hint. The ordinary
+        // selection must confirm every such edge before we accept the closure.
+        let mut choices: Vec<_> = module
+            .interfaces
+            .provider_selections
+            .iter()
+            .filter(|choice| {
+                choice.target.as_ref() == target
+                    && choice.composition_mode
+                        != semantic_vocabulary::source_selections::CompositionMode::Independent
+            })
+            .map(|choice| (choice.provider_identity, choice.provider_declaration))
+            .collect();
+        choices.sort_unstable();
+        let mut candidates = Vec::new();
+        for row in &module.interfaces.provider_candidates {
+            if choices
+                .binary_search(&(row.provider_identity, row.provider_declaration.identity()))
+                .is_ok()
+            {
+                candidates.push(CallableBoundaryImplementation {
+                    boundary: row.boundary,
+                    machine: row.candidate,
+                });
+            }
+        }
+        candidates.sort_unstable();
+        candidates.dedup();
+        let mut predicted = Vec::new();
         let mut machine_queue: Vec<(MachineId, usize)> = Vec::new();
         let mut machine_cursor = 0usize;
         let mut walked_roots: Vec<MachineId> = Vec::new();
@@ -685,6 +744,24 @@ fn try_direct_close_roots(
                         }
                         if reached_boundaries.insert_raw(call.boundary_id.get()) {
                             reached.push(call.boundary_id);
+                            if call.callable_args.is_empty() && !candidates.is_empty() {
+                                let first = candidates
+                                    .partition_point(|row| row.boundary < call.boundary_id);
+                                if let Some(row) = candidates.get(first)
+                                    && row.boundary == call.boundary_id
+                                    && candidates
+                                        .get(first + 1)
+                                        .is_none_or(|next| next.boundary != call.boundary_id)
+                                    && invoked_machines.insert(row.machine)
+                                {
+                                    let position = crate::direct_reach::machine_position_in(
+                                        &module.machines,
+                                        row.machine,
+                                    )?;
+                                    machine_queue.push((row.machine, position));
+                                    predicted.push(*row);
+                                }
+                            }
                         }
                         if !call.callable_args.is_empty() {
                             reached_boundary_callable_args.push((
@@ -939,9 +1016,17 @@ fn try_direct_close_roots(
             {
                 return None;
             }
+            if predicted
+                .drain(..)
+                .any(|row| next_bindings.binary_search(&row).is_err())
+            {
+                return None;
+            }
             if next_bindings == bindings {
                 if has_scalar_apps && !walked_roots.is_empty() {
-                    let graph = analyses
+                    let graph = provider_reach
+                        .analyses()
+                        .ok()?
                         .calls()
                         .with_boundary_calls(bindings.iter().map(|row| (row.boundary, row.machine)))
                         .ok()?;
@@ -991,6 +1076,11 @@ fn try_direct_close_roots(
                     if discovered_scalar {
                         continue;
                     }
+                    *overlay = Some(BoundaryOverlay {
+                        graph,
+                        module,
+                        bindings: bindings.clone().into_boxed_slice(),
+                    });
                 }
                 return Some((
                     ClosedLogicalProviderReach {
@@ -1045,14 +1135,15 @@ fn try_direct_close_roots(
     })
 }
 
-fn close_roots_with_analyses(
-    provider_reach: &ProviderReach<'_>,
+fn close_roots_with_analyses<'a>(
+    provider_reach: &'a ProviderReach<'_>,
     program: terminal_psi::TerminalPsiIdentity,
-    analyses: Result<&ModuleAnalyses<'_>, &str>,
+    analyses: Option<&ModuleAnalyses<'_>>,
     target: &str,
     entry_roots: &[MachineId],
     selected_requirements: &[BoundaryMachineId],
     numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
+    overlay: &mut Option<BoundaryOverlay<'a>>,
 ) -> Result<(ClosedLogicalProviderReach, bool), Vec<Diagnostic>> {
     let module = provider_reach.module();
     let sorted_selected_requirements = normalize_sorted_boundaries(selected_requirements);
@@ -1066,25 +1157,31 @@ fn close_roots_with_analyses(
         .map_or(0, |max_id| max_id.saturating_add(1))
         .min(module.machines.len().saturating_mul(4).saturating_add(64));
     let mut invoked_machines = InvokedMachineSet::with_dense_bound(machine_id_bound);
-    let callbacks = analyses
-        .ok()
-        .and_then(|_| terminal_semantics::callable_values::callback_roots(module).ok());
-    if let Ok(analyses_ref) = analyses
-        && let Some(outcome) = try_direct_close_roots(
-            DirectCloseContext {
-                provider_reach,
-                program,
-                analyses: analyses_ref,
-                target,
-                machine_id_bound,
-            },
-            entry_roots,
-            selected_requirements,
-            &sorted_selected_requirements,
-            numeric_support,
-            callbacks.as_deref(),
-        )
+    let callbacks = if module
+        .interfaces
+        .callback_applications
+        .iter()
+        .any(|row| row.entry_admitted && row.boundary.is_some())
     {
+        terminal_semantics::callable_values::callback_roots(module).ok()
+    } else {
+        Some(Default::default())
+    };
+    if let Some(outcome) = try_direct_close_roots(
+        DirectCloseContext {
+            provider_reach,
+            program,
+
+            target,
+            machine_id_bound,
+        },
+        overlay,
+        entry_roots,
+        selected_requirements,
+        &sorted_selected_requirements,
+        numeric_support,
+        callbacks.as_deref(),
+    ) {
         return Ok(outcome);
     }
     // Defer whole-module `scalar_evaluation_roots` until the callable/provider
@@ -1097,6 +1194,7 @@ fn close_roots_with_analyses(
     let mut walked_roots: Vec<MachineId> = Vec::new();
     let mut needed_selected = false;
     loop {
+        let analyses = analyses.map_or_else(|| provider_reach.analyses(), Ok);
         let reach = analyses
             .map(|analyses| {
                 BoundaryCallReach::with_callbacks(analyses, &bindings, callbacks.as_ref())

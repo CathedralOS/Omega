@@ -782,6 +782,7 @@ fn collect_scalar_requesters(
 }
 
 struct DirectBodyServices {
+    has_native_authorities: bool,
     rows: FlatIdSlices<semantic_vocabulary::MachineId, semantic_vocabulary::ServiceId>,
     authorities:
         FlatIdSlices<semantic_vocabulary::MachineId, (&'static str, &'static [UnsafeAtom])>,
@@ -1222,12 +1223,33 @@ fn try_direct_collect_reach_and_services<'a>(
 
         // Body services include calls in unreachable blocks as well. Never
         // propagate an empty row for a callee outside the executable closure.
-        if service_only_callees.into_iter().any(|callee| !service_scanned[callee]) {
-            return None;
+        while let Some(position) = service_only_callees.pop() {
+            if std::mem::replace(&mut service_scanned[position], true) { continue; }
+            cache.ensure_machine(module, position)?;
+            let row = cache.row_if_ready(position)?;
+            let start = position * word_count;
+            bitsets[start..start + word_count].copy_from_slice(&row.local_service_bits);
+            for call in &row.machine_calls {
+                callers.record(position, call.callee_pos);
+                service_only_callees.push(call.callee_pos);
+            }
+            for call in &row.boundary_calls {
+                let boundary = &module.interfaces.boundary_machines[call.boundary_slot];
+                if boundary.service_reach_is_installation_bound && let Some(target) = lookup_installed_pos(call.boundary_id) {
+                    callers.record(position, target);
+                    service_only_callees.push(target);
+                } else {
+                    for &service in &boundary.published_service_ceiling {
+                        let slot = cache.service_position(service)?;
+                        bitsets[start + slot / 64] |= 1u64 << (slot % 64);
+                    }
+                }
+            }
         }
         callers.propagate_bitsets(&mut bitsets, word_count);
         let mut rows = FlatIdSlices::new();
         let mut authorities = FlatIdSlices::new();
+        let mut has_native_authorities = false;
         let mut machine_services = Vec::new();
         for (machine_index, machine) in module.machines.iter().enumerate() {
             if !service_scanned[machine_index] {
@@ -1247,10 +1269,19 @@ fn try_direct_collect_reach_and_services<'a>(
             }
             rows.insert(machine_id, machine_services.iter().copied());
             let direct_row = cache.row_if_ready(machine_index)?;
+            has_native_authorities |= !direct_row.native_authorities.is_empty();
             authorities.insert(machine_id, direct_row.native_authorities.iter().copied());
         }
-        Some((entry_results, DirectBodyServices { rows, authorities }))
+        Some((entry_results, DirectBodyServices { rows, authorities, has_native_authorities }))
     })
+}
+
+fn services_allowed(effective: &[u64], allowed: &[u64]) -> bool {
+    effective.len() == allowed.len()
+        && effective
+            .iter()
+            .zip(allowed)
+            .all(|(needed, permitted)| needed & !permitted == 0)
 }
 
 pub fn check_provider_reach(
@@ -1279,6 +1310,26 @@ pub fn check_provider_reach_roots(
     source: SourceReach<'_>,
     findings: Findings,
 ) -> Result<Vec<AdmittedUnsafeCall>, Vec<Diagnostic>> {
+    check_provider_reach_with_overlay(
+        None,
+        provider_reach,
+        entries,
+        implementations,
+        target,
+        source,
+        findings,
+    )
+}
+
+pub fn check_provider_reach_with_overlay(
+    overlay: Option<super::logical_reach::BoundaryOverlay<'_>>,
+    provider_reach: &super::logical_reach::ProviderReach<'_>,
+    entries: &[Callable],
+    implementations: &[CallableBoundaryImplementation],
+    target: Option<&str>,
+    source: SourceReach<'_>,
+    findings: Findings,
+) -> Result<Vec<AdmittedUnsafeCall>, Vec<Diagnostic>> {
     let module = provider_reach.module();
     let SourceReach {
         policy,
@@ -1289,26 +1340,18 @@ pub fn check_provider_reach_roots(
     if entries.is_empty() {
         return Ok(admitted_paths);
     }
-    let check_unsafe = !unsafe_services.is_empty()
-        || module.machines.iter().any(|machine| {
-            machine.operations().any(|operation| {
-                matches!(
-                    operation.kind,
-                    terminal_psi::OperationKind::BorrowAt { .. }
-                        | terminal_psi::OperationKind::UpgradeMutability { .. }
-                )
-            })
-        });
-    if policy.edges.is_empty() && !check_unsafe {
-        return Ok(admitted_paths);
-    }
+    let has_unsafe_services = unsafe_services.iter().any(|(_, atom)| atom.is_some());
     let implementations_sorted =
         implementations.len() > 16 && implementations.is_sorted_by_key(|row| row.boundary);
     // Build the synchronous call graph overlay lazily when scalar applications
     // are absent; the direct CSR path only consults `graph` for scalar roots.
     let has_scalar_apps = !module.scalars.scalar_applications.declarations().is_empty();
-    let mut graph_holder = None;
-    if has_scalar_apps {
+    let mut graph_holder = overlay
+        .filter(|overlay| {
+            std::ptr::eq(module, overlay.module) && overlay.bindings.as_ref() == implementations
+        })
+        .map(|overlay| overlay.graph);
+    if has_scalar_apps && graph_holder.is_none() {
         let analyses = provider_reach.analyses().map_err(error)?;
         graph_holder = Some(
             analyses
@@ -1330,6 +1373,25 @@ pub fn check_provider_reach_roots(
         implementations_sorted,
         target,
     );
+    // Every reached direct row has already checked its native authorities.
+    // A missing service forces full analysis, including the intrinsic scan.
+    let check_unsafe = has_unsafe_services
+        || direct_fast
+            .as_ref()
+            .is_some_and(|(_, rows)| rows.has_native_authorities)
+        || (direct_fast.is_none()
+            && module.machines.iter().any(|machine| {
+                machine.operations().any(|operation| {
+                    matches!(
+                        operation.kind,
+                        terminal_psi::OperationKind::BorrowAt { .. }
+                            | terminal_psi::OperationKind::UpgradeMutability { .. }
+                    )
+                })
+            }));
+    if policy.edges.is_empty() && !check_unsafe {
+        return Ok(admitted_paths);
+    }
     let (program, mut direct_entries, derived) = match direct_fast {
         Some((entry_results, direct_derived)) => (
             None,
@@ -1551,6 +1613,31 @@ pub fn check_provider_reach_roots(
             service_meta[index] = Some((atom, required));
         }
     }
+    // Encode each edge ceiling once for the entire target, even when many
+    // entry points share a dependency. Only refusals need textual identities.
+    let gates: Vec<_> = std::iter::once(None)
+        .filter(|_| check_unsafe)
+        .chain(policy.edges.iter().map(Some))
+        .collect();
+    let words = if matches!(findings, Findings::PackageAudit) {
+        0
+    } else {
+        service_meta.len().div_ceil(64)
+    };
+    let mut permissions = vec![0u64; gates.len() * words];
+    if words != 0 {
+        for (gate, allowed) in gates.iter().zip(permissions.chunks_exact_mut(words)) {
+            let enabled = policy.enabled_unsafe_for(gate.map(|edge| edge.package).or(policy.root));
+            for (index, metadata) in service_meta.iter().enumerate() {
+                if let Some((atom, required)) = metadata
+                    && required.is_none_or(|requirement| enabled.contains(requirement))
+                    && gate.is_none_or(|edge| edge.max_reach.admits(atom))
+                {
+                    allowed[index / 64] |= 1 << (index % 64);
+                }
+            }
+        }
+    }
     let mut service_table = CallableServiceTable::new();
     let atom_services: Vec<(UnsafeAtom, semantic_vocabulary::ServiceId)> = if check_unsafe {
         unsafe_services
@@ -1757,7 +1844,14 @@ pub fn check_provider_reach_roots(
         let graph_callables = calls.iter().flat_map(|(caller, targets)| {
             std::iter::once(caller).chain(targets.iter().map(|&(callee, _)| callee))
         });
+        let mut positions = CallableSlots::new();
+        let mut nodes = Vec::new();
         for callable in std::iter::once(entry).chain(graph_callables) {
+            let position = positions.get_or_grow(callable, || usize::MAX);
+            if *position == usize::MAX {
+                *position = nodes.len();
+                nodes.push(callable);
+            }
             if !headers.contains(callable) {
                 let header = scope_headers
                     .header(callable)
@@ -1765,20 +1859,59 @@ pub fn check_provider_reach_roots(
                 headers.insert(callable, header);
             }
         }
+        // Propagate exact service requirements over reverse edges to a fixed
+        // point, including mutually recursive components. Missing metadata or
+        // uncomputable services require the ordered diagnostic walk.
+        let mut effective = vec![0u64; nodes.len() * words];
+        let mut proven = !matches!(findings, Findings::PackageAudit);
+        if proven {
+            let mut callers = terminal_semantics::body_services::ServiceCallers::new(nodes.len());
+            for (caller, targets) in calls.iter() {
+                for &(callee, _) in targets {
+                    callers.record(
+                        positions.get(caller).copied().unwrap(),
+                        positions.get(callee).copied().unwrap(),
+                    );
+                }
+            }
+            'nodes: for (position, &node) in nodes.iter().enumerate() {
+                let Ok(info) = service_table.get_or_compute(
+                    node,
+                    module,
+                    &derived,
+                    implementations,
+                    implementations_sorted,
+                    &atom_services,
+                    unsafe_services,
+                ) else {
+                    proven = false;
+                    break;
+                };
+                for service in service_table
+                    .intrinsics(info)
+                    .iter()
+                    .map(|(id, _)| id)
+                    .chain(info.published.iter())
+                    .chain(info.body.iter())
+                {
+                    let index = service.get() as usize;
+                    if service_meta.get(index).is_none_or(Option::is_none) {
+                        proven = false;
+                        break 'nodes;
+                    }
+                    effective[position * words + index / 64] |= 1 << (index % 64);
+                }
+            }
+            if words != 0 {
+                callers.propagate_bitsets(&mut effective, words);
+            }
+        }
+
         let cross_index =
             CrossPackageEdgeIndex::build(&calls, &headers, &policy_packages, &registered);
         let entry_package = headers.get(entry).package;
         root_paths.clear();
-        if check_unsafe {
-            pending.clear();
-            root_paths.upsert(entry, Via::Import(None));
-            pending.push_back(entry);
-            complete_paths_into(&calls, &mut root_paths, &mut pending, &mut reached_nodes);
-        }
-        let gates = std::iter::once(None)
-            .filter(|_| check_unsafe)
-            .chain(policy.edges.iter().map(Some));
-        for gate in gates {
+        for (gate_index, &gate) in gates.iter().enumerate() {
             pending.clear();
             if let Some(edge) = gate {
                 if entry_package == Some(edge.package) {
@@ -1824,10 +1957,25 @@ pub fn check_provider_reach_roots(
                 paths.upsert(entry, Via::Import(None));
                 pending.push_back(entry);
             }
+            if proven {
+                let allowed = &permissions[gate_index * words..(gate_index + 1) * words];
+                if pending.iter().all(|&node| {
+                    let start = positions.get(node).copied().unwrap() * words;
+                    services_allowed(&effective[start..start + words], allowed)
+                }) {
+                    paths.clear_reached(pending.make_contiguous());
+                    continue;
+                }
+            }
+            if check_unsafe && root_paths.is_empty() {
+                let mut roots = std::collections::VecDeque::from([entry]);
+                root_paths.upsert(entry, Via::Import(None));
+                complete_paths_into(&calls, &mut root_paths, &mut roots, &mut reached_nodes);
+            }
             complete_paths_into(&calls, &mut paths, &mut pending, &mut reached_nodes);
+            let enabled_unsafe =
+                policy.enabled_unsafe_for(gate.map(|edge| edge.package).or(policy.root));
             let mut refusal: Option<UnmetService<'_>> = None;
-            let product = gate.map(|edge| edge.package).or(policy.root);
-            let enabled_unsafe = policy.enabled_unsafe_for(product);
             let audit_mode = matches!(findings, Findings::PackageAudit);
             'find_origin: for current in reached_nodes.iter().copied().rev() {
                 let info = service_table.get_or_compute(

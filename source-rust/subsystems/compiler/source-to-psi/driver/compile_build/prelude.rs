@@ -64,6 +64,21 @@ fn private_imports(
 }
 
 impl BuildStageSource {
+    /// External operands do not extend the installed prelude. A missing
+    /// binding used by executable code still fails append resolution and
+    /// is diagnosed by the ordinary deferred-import reach check.
+    pub fn can_share_build_prelude(&self) -> bool {
+        self.pending_imports.iter().all(|import| {
+            import.target.root.is_some()
+                && !import.declarations.is_empty()
+                && self
+                    .parsed
+                    .files
+                    .get(import.source)
+                    .is_some_and(|file| file.origin == source_admission::SourceOrigin::User)
+        })
+    }
+
     fn private_catalog(&self) -> Option<(Vec<SourceId>, Vec<bool>)> {
         let files = &self.parsed.files;
         let seed = files.selected_files().find(|file| {
@@ -115,7 +130,7 @@ impl BuildStageSource {
         let Some((private, membership)) = self.private_catalog() else {
             return;
         };
-        if checked.len() != private.len() || !self.pending_imports.is_empty() {
+        if checked.len() != private.len() || !self.can_share_build_prelude() {
             return;
         }
         if crate::driver::parse_source_batch::syntax_uses_floats(&self.parsed.syntax.trees) {
