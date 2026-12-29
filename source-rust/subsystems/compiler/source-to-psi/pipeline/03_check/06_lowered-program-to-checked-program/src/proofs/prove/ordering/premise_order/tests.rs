@@ -183,6 +183,17 @@ fn integer_parameters(
     (values, context)
 }
 
+fn find_order_counterexample(
+    context: &PropositionContext,
+    facts: &[Proposition],
+    values: &IdTable<ValueId, ValueRow>,
+    goal: &Proposition,
+) -> Option<super::OrderCounterexample> {
+    let mut activity = ProofSearchActivity::default();
+    let prover = Prover::new(context, facts, &[], values, &mut activity);
+    prover.order_counterexample(goal)
+}
+
 #[test]
 fn a_long_nondecreasing_chain_has_an_all_equal_counterexample_to_strict_order() {
     let count = 514;
@@ -229,8 +240,7 @@ fn weighted_order_counterexamples_still_satisfy_the_unprojected_premises() {
             le(literal(2), variable(2)),
             le(total.clone(), literal(limit)),
         ];
-        let mut activity = ProofSearchActivity::default();
-        Prover::new(&context, &facts, &[], &values, &mut activity).order_counterexample(goal)
+        find_order_counterexample(&context, &facts, &values, goal)
     };
     // With y = 2, x = 10 violates the goal. The weighted premise permits
     // that model at 16 and excludes it at 15.
@@ -322,10 +332,7 @@ fn order_counterexample_refutes_missing_link_and_strict_gap_but_skips_halves() {
         Proposition::LessThan(v(3), v(4)),
     ];
     let goal = Proposition::LessThan(v(1), v(4));
-    let mut activity = ProofSearchActivity::default();
-    let prover = Prover::new(&context, &facts, &[], &values, &mut activity);
-    let cx = prover
-        .order_counterexample(&goal)
+    let cx = find_order_counterexample(&context, &facts, &values, &goal)
         .expect("missing middle link has a counterexample");
     assert!(find(&cx, 1) < find(&cx, 2));
     assert!(find(&cx, 3) < find(&cx, 4));
@@ -334,22 +341,22 @@ fn order_counterexample_refutes_missing_link_and_strict_gap_but_skips_halves() {
     // Strict bound where only non-strict is proved: a <= b, goal a < b.
     let facts = [Proposition::LessOrEqual(v(1), v(2))];
     let goal = Proposition::LessThan(v(1), v(2));
-    let mut activity = ProofSearchActivity::default();
-    let prover = Prover::new(&context, &facts, &[], &values, &mut activity);
-    let cx = prover
-        .order_counterexample(&goal)
+    let cx = find_order_counterexample(&context, &facts, &values, &goal)
         .expect("strict gap has a counterexample");
     assert_eq!(find(&cx, 1), find(&cx, 2));
 
     // The non-strict bound holds, but equality still refutes the strict conjunct.
     let bounds = vec![facts[0].clone(), goal.clone()];
-    let cx = prover
-        .order_counterexample(&Proposition::Conjunction(bounds.clone()))
-        .expect("one failed bound refutes a conjunction");
+    let cx = find_order_counterexample(
+        &context,
+        &facts,
+        &values,
+        &Proposition::Conjunction(bounds.clone()),
+    )
+    .expect("one failed bound refutes a conjunction");
     assert_eq!(find(&cx, 1), find(&cx, 2));
     assert!(
-        prover
-            .order_counterexample(&Proposition::Disjunction(bounds))
+        find_order_counterexample(&context, &facts, &values, &Proposition::Disjunction(bounds))
             .is_none(),
         "the non-strict alternative holds for every allowed input"
     );
@@ -364,10 +371,8 @@ fn order_counterexample_refutes_missing_link_and_strict_gap_but_skips_halves() {
         Proposition::IntegerMathLessOrEqual(mv(3), Term::Multiply(Box::new(two), Box::new(mv(2)))),
     ];
     let goal = Proposition::LessOrEqual(v(1), v(2));
-    let mut activity = ProofSearchActivity::default();
-    let prover = Prover::new(&context, &facts, &[], &values, &mut activity);
     assert!(
-        prover.order_counterexample(&goal).is_none(),
+        find_order_counterexample(&context, &facts, &values, &goal).is_none(),
         "halves must not receive a false counterexample"
     );
 
@@ -380,9 +385,7 @@ fn order_counterexample_refutes_missing_link_and_strict_gap_but_skips_halves() {
         ),
     )];
     let goal = Proposition::LessThan(v(1), v(2));
-    let mut activity = ProofSearchActivity::default();
-    let prover = Prover::new(&context, &facts, &[], &values, &mut activity);
-    assert!(prover.order_counterexample(&goal).is_none());
+    assert!(find_order_counterexample(&context, &facts, &values, &goal).is_none());
 
     // A match-join disjunction over an open Boolean discriminant still yields a
     // validated counterexample when an arm violates the required bound, and none
@@ -440,10 +443,7 @@ fn order_counterexample_refutes_missing_link_and_strict_gap_but_skips_halves() {
         Proposition::LessOrEqual(lit(40), joined.clone()),
         Proposition::LessOrEqual(joined.clone(), lit(63)),
     ]);
-    let mut activity = ProofSearchActivity::default();
-    let prover = Prover::new(&join_context, &bad_facts, &[], &join_values, &mut activity);
-    let cx = prover
-        .order_counterexample(&goal)
+    let cx = find_order_counterexample(&join_context, &bad_facts, &join_values, &goal)
         .expect("open-discriminant match join reports counterexample 64");
     assert_eq!(find(&cx, 2), BigInt::from_u64(64));
 
@@ -452,10 +452,8 @@ fn order_counterexample_refutes_missing_link_and_strict_gap_but_skips_halves() {
         Proposition::LessOrEqual(m, lit(63)),
         join_disjunction,
     ];
-    let mut activity = ProofSearchActivity::default();
-    let prover = Prover::new(&join_context, &good_facts, &[], &join_values, &mut activity);
     assert!(
-        prover.order_counterexample(&goal).is_none(),
+        find_order_counterexample(&join_context, &good_facts, &join_values, &goal).is_none(),
         "valid match-join bound has no counterexample"
     );
 }
@@ -464,22 +462,7 @@ fn order_counterexample_refutes_missing_link_and_strict_gap_but_skips_halves() {
 fn cancel_addend_proves_in_default_mode_and_refuses_under_floor_only() {
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let scalar_type = ScalarType::Integer(u64_ty);
-    let values = IdTable::from_rows((1..=4).map(|position| {
-        (
-            ValueId::new(position).unwrap(),
-            ValueRow {
-                scalar_type,
-                origin: ValueOrigin::MachineParameter {
-                    position: (position - 1) as u32,
-                },
-                rigid: None,
-            },
-        )
-    }))
-    .unwrap();
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let (values, context) = integer_parameters(4, u64_ty);
     let var = |position: u64| {
         semantic_vocabulary::ScalarTerm::value(ValueId::new(position).unwrap(), scalar_type)
     };

@@ -409,6 +409,26 @@ struct StressCase {
     body: String,
 }
 
+impl StressCase {
+    fn valid(name: String, body: String) -> Self {
+        Self {
+            name,
+            expect_valid: true,
+            needs_terminates: false,
+            body,
+        }
+    }
+
+    fn invalid(name: String, body: String) -> Self {
+        Self {
+            name,
+            expect_valid: false,
+            needs_terminates: false,
+            body,
+        }
+    }
+}
+
 fn prelude_for_body(body: &str) -> String {
     let mut needed = vec![false; HELPER_CATALOG.len()];
     for (index, (name, _)) in HELPER_CATALOG.iter().enumerate() {
@@ -479,11 +499,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
                 &format!("bank.lanes[{lane_expr}].items[{item_expr}].second == 777u64"),
             ),
         ] {
-            cases.push(StressCase {
-                name: format!("a1_valid_{index_mode}_{disjoint_label}"),
-                expect_valid: true,
-                needs_terminates: false,
-                body: format!(
+            cases.push(StressCase::valid(format!("a1_valid_{index_mode}_{disjoint_label}"), format!(
                     r#"    mutable bank: Bank = make_bank(10u64);
     {guard_prefix}    let target: @mutable u64 = @mutable bank.lanes[{lane_expr}].items[{item_expr}].first;
     {disjoint_stmt}
@@ -492,8 +508,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         true -> ok(),
         false -> bad()
     }}"#
-                ),
-            });
+                )));
         }
 
         for (conflict_label, conflict_stmt) in [
@@ -506,11 +521,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
                 format!("let peek: u64 = bank.lanes[{lane_expr}].items[{item_expr}].first;"),
             ),
         ] {
-            cases.push(StressCase {
-                name: format!("a1_invalid_{index_mode}_{conflict_label}"),
-                expect_valid: false,
-                needs_terminates: false,
-                body: format!(
+            cases.push(StressCase::invalid(format!("a1_invalid_{index_mode}_{conflict_label}"), format!(
                     r#"    mutable bank: Bank = make_bank(10u64);
     {guard_prefix}    let target: @mutable u64 = @mutable bank.lanes[{lane_expr}].items[{item_expr}].first;
     {conflict_stmt}
@@ -519,8 +530,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         true -> ok(),
         false -> bad()
     }}"#
-                ),
-            });
+                )));
         }
     }
 
@@ -575,11 +585,9 @@ fn generate_stress_matrix() -> Vec<StressCase> {
                     &format!("bank.lanes[{other_lane}].bytes[0u64] == 61u8"),
                 ),
             ] {
-                cases.push(StressCase {
-                    name: format!("a2_valid_{kind}_lane{lane_index}_{disjoint_label}"),
-                    expect_valid: true,
-                    needs_terminates: false,
-                    body: format!(
+                cases.push(StressCase::valid(
+                    format!("a2_valid_{kind}_lane{lane_index}_{disjoint_label}"),
+                    format!(
                         r#"    mutable bank: Bank = make_bank(20u64);
     {derive}
     {disjoint_stmt}
@@ -589,7 +597,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         false -> bad()
     }}"#
                     ),
-                });
+                ));
             }
 
             for (conflict_label, conflict_stmt) in [
@@ -602,11 +610,9 @@ fn generate_stress_matrix() -> Vec<StressCase> {
                     format!("let peek: u8 = bank.lanes[{lane_index}].bytes[3u64];"),
                 ),
             ] {
-                cases.push(StressCase {
-                    name: format!("a2_invalid_{kind}_lane{lane_index}_{conflict_label}"),
-                    expect_valid: false,
-                    needs_terminates: false,
-                    body: format!(
+                cases.push(StressCase::invalid(
+                    format!("a2_invalid_{kind}_lane{lane_index}_{conflict_label}"),
+                    format!(
                         r#"    mutable bank: Bank = make_bank(20u64);
     {derive}
     {conflict_stmt}
@@ -616,16 +622,12 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         false -> bad()
     }}"#
                     ),
-                });
+                ));
             }
         }
 
         // Typed `[u32; 4]` slice + nested subslice positive & negative twins
-        cases.push(StressCase {
-            name: format!("a2_valid_u32_nested_subslice_lane{lane_index}"),
-            expect_valid: true,
-            needs_terminates: false,
-            body: format!(
+        cases.push(StressCase::valid(format!("a2_valid_u32_nested_subslice_lane{lane_index}"), format!(
                 r#"    mutable bank: Bank = make_bank(25u64);
     let outer: @mutable [u32] = @mutable bank.lanes[{lane_index}].words[..];
     let inner: @mutable [u32] = @mutable outer[1u64..3u64];
@@ -636,14 +638,11 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         true -> ok(),
         false -> bad()
     }}"#
-            ),
-        });
+            )));
 
-        cases.push(StressCase {
-            name: format!("a2_invalid_u32_nested_subslice_conflict_lane{lane_index}"),
-            expect_valid: false,
-            needs_terminates: false,
-            body: format!(
+        cases.push(StressCase::invalid(
+            format!("a2_invalid_u32_nested_subslice_conflict_lane{lane_index}"),
+            format!(
                 r#"    mutable bank: Bank = make_bank(25u64);
     let outer: @mutable [u32] = @mutable bank.lanes[{lane_index}].words[..];
     let inner: @mutable [u32] = @mutable outer[1u64..3u64];
@@ -654,7 +653,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         false -> bad()
     }}"#
             ),
-        });
+        ));
     }
 
     // Family B: `match` and `transition` branch joins (1-level & 2-level nested, single & two roots)
@@ -662,11 +661,9 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         let expected_lane = if flag_val == "true" { "0u64" } else { "1u64" };
         let expected_byte = if flag_val == "true" { "2u64" } else { "3u64" };
 
-        cases.push(StressCase {
-            name: format!("b1_valid_match_leaf_{flag_val}"),
-            expect_valid: true,
-            needs_terminates: false,
-            body: format!(
+        cases.push(StressCase::valid(
+            format!("b1_valid_match_leaf_{flag_val}"),
+            format!(
                 r#"    mutable bank: Bank = make_bank(40u64);
     let flag: bool8 = {flag_val};
     let item_index: u64 = 2u64;
@@ -681,17 +678,15 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         false -> bad()
     }}"#
             ),
-        });
+        ));
 
         for (arm, conflict) in [
             ("arm0", "bank.lanes[0u64].items[2u64].first = 1u64;"),
             ("arm1", "bank.lanes[1u64].items[2u64].first = 2u64;"),
         ] {
-            cases.push(StressCase {
-                name: format!("b1_invalid_match_leaf_{flag_val}_{arm}"),
-                expect_valid: false,
-                needs_terminates: false,
-                body: format!(
+            cases.push(StressCase::invalid(
+                format!("b1_invalid_match_leaf_{flag_val}_{arm}"),
+                format!(
                     r#"    mutable bank: Bank = make_bank(40u64);
     let flag: bool8 = {flag_val};
     let item_index: u64 = 2u64;
@@ -706,14 +701,12 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         false -> bad()
     }}"#
                 ),
-            });
+            ));
         }
 
-        cases.push(StressCase {
-            name: format!("b1_valid_match_subslice_nested_{flag_val}"),
-            expect_valid: true,
-            needs_terminates: false,
-            body: format!(
+        cases.push(StressCase::valid(
+            format!("b1_valid_match_subslice_nested_{flag_val}"),
+            format!(
                 r#"    mutable bank: Bank = make_bank(50u64);
     let flag: bool8 = {flag_val};
     let joined: @mutable [u8] = match flag {{
@@ -728,18 +721,16 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         false -> bad()
     }}"#
             ),
-        });
+        ));
 
         for (arm, conflict) in [
             ("arm0_w", "bank.lanes[0u64].bytes[2u64] = 5u8;"),
             ("arm1_w", "bank.lanes[1u64].bytes[3u64] = 6u8;"),
             ("arm0_r", "let peek: u8 = bank.lanes[0u64].bytes[2u64];"),
         ] {
-            cases.push(StressCase {
-                name: format!("b1_invalid_match_subslice_nested_{flag_val}_{arm}"),
-                expect_valid: false,
-                needs_terminates: false,
-                body: format!(
+            cases.push(StressCase::invalid(
+                format!("b1_invalid_match_subslice_nested_{flag_val}_{arm}"),
+                format!(
                     r#"    mutable bank: Bank = make_bank(50u64);
     let flag: bool8 = {flag_val};
     let joined: @mutable [u8] = match flag {{
@@ -754,14 +745,10 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         false -> bad()
     }}"#
                 ),
-            });
+            ));
         }
 
-        cases.push(StressCase {
-            name: format!("b1_valid_transition_leaf_{flag_val}"),
-            expect_valid: true,
-            needs_terminates: false,
-            body: format!(
+        cases.push(StressCase::valid(format!("b1_valid_transition_leaf_{flag_val}"), format!(
                 r#"    mutable bank: Bank = make_bank(56u64);
     let flag: bool8 = {flag_val};
     let chosen: @mutable u64 = forward_mut_u64(pick_transition_leaf_first(@mutable bank, flag, 1u64));
@@ -771,14 +758,9 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         true -> ok(),
         false -> bad()
     }}"#
-            ),
-        });
+            )));
 
-        cases.push(StressCase {
-            name: format!("b1_invalid_transition_leaf_{flag_val}"),
-            expect_valid: false,
-            needs_terminates: false,
-            body: format!(
+        cases.push(StressCase::invalid(format!("b1_invalid_transition_leaf_{flag_val}"), format!(
                 r#"    mutable bank: Bank = make_bank(56u64);
     let flag: bool8 = {flag_val};
     let chosen: @mutable u64 = forward_mut_u64(pick_transition_leaf_first(@mutable bank, flag, 1u64));
@@ -788,8 +770,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         true -> ok(),
         false -> bad()
     }}"#
-            ),
-        });
+            )));
     }
 
     // B2: 2-level nested `match` joins returning `@mutable u64` & `@mutable [u8]`
@@ -819,11 +800,9 @@ fn generate_stress_matrix() -> Vec<StressCase> {
             "bank.lanes[1u64].bytes[3u64] == 73u8",
         ),
     ] {
-        cases.push(StressCase {
-            name: format!("b2_valid_nested_match_u64_{outer_flag}_{inner_flag}"),
-            expect_valid: true,
-            needs_terminates: false,
-            body: format!(
+        cases.push(StressCase::valid(
+            format!("b2_valid_nested_match_u64_{outer_flag}_{inner_flag}"),
+            format!(
                 r#"    mutable bank: Bank = make_bank(80u64);
     let outer_flag: bool8 = {outer_flag};
     let inner_flag: bool8 = {inner_flag};
@@ -842,13 +821,11 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         false -> bad()
     }}"#
             ),
-        });
+        ));
 
-        cases.push(StressCase {
-            name: format!("b2_valid_nested_match_bytes_{outer_flag}_{inner_flag}"),
-            expect_valid: true,
-            needs_terminates: false,
-            body: format!(
+        cases.push(StressCase::valid(
+            format!("b2_valid_nested_match_bytes_{outer_flag}_{inner_flag}"),
+            format!(
                 r#"    mutable bank: Bank = make_bank(85u64);
     let outer_flag: bool8 = {outer_flag};
     let inner_flag: bool8 = {inner_flag};
@@ -867,7 +844,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         false -> bad()
     }}"#
             ),
-        });
+        ));
     }
 
     for (arm, conflict) in [
@@ -875,11 +852,9 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         ("u64_inner_f", "bank.lanes[0u64].items[1u64].second = 2u64;"),
         ("u64_outer_f", "bank.lanes[1u64].items[1u64].first = 3u64;"),
     ] {
-        cases.push(StressCase {
-            name: format!("b2_invalid_nested_match_{arm}"),
-            expect_valid: false,
-            needs_terminates: false,
-            body: format!(
+        cases.push(StressCase::invalid(
+            format!("b2_invalid_nested_match_{arm}"),
+            format!(
                 r#"    mutable bank: Bank = make_bank(80u64);
     let outer_flag: bool8 = true;
     let inner_flag: bool8 = false;
@@ -898,7 +873,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         false -> bad()
     }}"#
             ),
-        });
+        ));
     }
 
     // Family C: Helper calls returning borrowed refs/views + chained helpers + reborrows
@@ -988,11 +963,9 @@ fn generate_stress_matrix() -> Vec<StressCase> {
     for (label, derive, use_code, check_expr, conflict_stmt, same_bank_disjoint) in helper_scenarios
     {
         if *same_bank_disjoint {
-            cases.push(StressCase {
-                name: format!("c1_valid_{label}_disjoint_tag"),
-                expect_valid: true,
-                needs_terminates: false,
-                body: format!(
+            cases.push(StressCase::valid(
+                format!("c1_valid_{label}_disjoint_tag"),
+                format!(
                     r#"    mutable bank: Bank = make_bank(100u64);
     {derive}
     bank.tag = 71u64;
@@ -1002,13 +975,11 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         false -> bad()
     }}"#
                 ),
-            });
+            ));
         } else {
-            cases.push(StressCase {
-                name: format!("c1_valid_{label}_disjoint_other"),
-                expect_valid: true,
-                needs_terminates: false,
-                body: format!(
+            cases.push(StressCase::valid(
+                format!("c1_valid_{label}_disjoint_other"),
+                format!(
                     r#"    mutable bank: Bank = make_bank(100u64);
     mutable other_bank: Bank = make_bank(101u64);
     {derive}
@@ -1019,14 +990,12 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         false -> bad()
     }}"#
                 ),
-            });
+            ));
         }
 
-        cases.push(StressCase {
-            name: format!("c1_invalid_{label}_conflict"),
-            expect_valid: false,
-            needs_terminates: false,
-            body: format!(
+        cases.push(StressCase::invalid(
+            format!("c1_invalid_{label}_conflict"),
+            format!(
                 r#"    mutable bank: Bank = make_bank(100u64);
     {derive}
     {conflict_stmt}
@@ -1036,15 +1005,11 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         false -> bad()
     }}"#
             ),
-        });
+        ));
     }
 
     // C2: Sequential reborrows + 2-arg helpers + shared helper chains
-    cases.push(StressCase {
-        name: "c2_valid_seq_reborrow".to_owned(),
-        expect_valid: true,
-        needs_terminates: false,
-        body: r#"    mutable bank: Bank = make_bank(110u64);
+    cases.push(StressCase::valid("c2_valid_seq_reborrow".to_owned(), r#"    mutable bank: Bank = make_bank(110u64);
     let outer: @mutable [u8] = @mutable bank.lanes[0u64].bytes[..];
     let middle: @mutable [u8] = @mutable outer[1u64..6u64];
     let inner: @mutable [u8] = narrow_mut_slice(middle);
@@ -1055,13 +1020,10 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         true -> ok(),
         false -> bad()
     }"#
-        .to_owned(),
-    });
-    cases.push(StressCase {
-        name: "c2_invalid_seq_reborrow_outer_while_inner_live".to_owned(),
-        expect_valid: false,
-        needs_terminates: false,
-        body: r#"    mutable bank: Bank = make_bank(110u64);
+        .to_owned()));
+    cases.push(StressCase::invalid(
+        "c2_invalid_seq_reborrow_outer_while_inner_live".to_owned(),
+        r#"    mutable bank: Bank = make_bank(110u64);
     let outer: @mutable [u8] = @mutable bank.lanes[0u64].bytes[..];
     let middle: @mutable [u8] = @mutable outer[1u64..6u64];
     let inner: @mutable [u8] = narrow_mut_slice(middle);
@@ -1069,53 +1031,37 @@ fn generate_stress_matrix() -> Vec<StressCase> {
     inner[0u64] = 55u8;
     transition bank.lanes[0u64].bytes[2u64] == 55u8 { true -> ok(), false -> bad() }"#
             .to_owned(),
-    });
-    cases.push(StressCase {
-        name: "c2_valid_bump_two_u64_disjoint".to_owned(),
-        expect_valid: true,
-        needs_terminates: false,
-        body: r#"    mutable bank: Bank = make_bank(120u64);
+    ));
+    cases.push(StressCase::valid("c2_valid_bump_two_u64_disjoint".to_owned(), r#"    mutable bank: Bank = make_bank(120u64);
     let chosen: @mutable u64 = pick_lane1_leaf_first(@mutable bank, 2u64);
     bump_two_u64(chosen, @mutable bank.tag);
     transition bank.lanes[1u64].items[2u64].first == 146u64 && bank.tag == 422u64 { true -> ok(), false -> bad() }"#
-            .to_owned(),
-    });
-    cases.push(StressCase {
-        name: "c2_invalid_bump_two_u64_overlap".to_owned(),
-        expect_valid: false,
-        needs_terminates: false,
-        body: r#"    mutable bank: Bank = make_bank(120u64);
+            .to_owned()));
+    cases.push(StressCase::invalid(
+        "c2_invalid_bump_two_u64_overlap".to_owned(),
+        r#"    mutable bank: Bank = make_bank(120u64);
     let chosen: @mutable u64 = pick_lane1_leaf_first(@mutable bank, 2u64);
     bump_two_u64(chosen, @mutable bank.lanes[1u64].items[0u64].first);
     transition bank.tag > 0u64 { true -> ok(), false -> bad() }"#
             .to_owned(),
-    });
-    cases.push(StressCase {
-        name: "c2_valid_bump_two_slices_disjoint".to_owned(),
-        expect_valid: true,
-        needs_terminates: false,
-        body: r#"    mutable bank: Bank = make_bank(130u64);
+    ));
+    cases.push(StressCase::valid("c2_valid_bump_two_slices_disjoint".to_owned(), r#"    mutable bank: Bank = make_bank(130u64);
     mutable other_bank: Bank = make_bank(131u64);
     let view: @mutable [u8] = chained_pick_lane0_subslice(@mutable bank);
     bump_two_slices(view, @mutable other_bank.extra[1u64..4u64]);
     transition bank.lanes[0u64].bytes[3u64] == 14u8 && other_bank.extra[1u64] == 33u8 { true -> ok(), false -> bad() }"#
-            .to_owned(),
-    });
-    cases.push(StressCase {
-        name: "c2_invalid_bump_two_slices_overlap".to_owned(),
-        expect_valid: false,
-        needs_terminates: false,
-        body: r#"    mutable bank: Bank = make_bank(130u64);
+            .to_owned()));
+    cases.push(StressCase::invalid(
+        "c2_invalid_bump_two_slices_overlap".to_owned(),
+        r#"    mutable bank: Bank = make_bank(130u64);
     let view: @mutable [u8] = chained_pick_lane0_subslice(@mutable bank);
     bump_two_slices(view, @mutable bank.lanes[0u64].bytes[2u64..6u64]);
     transition bank.tag > 0u64 { true -> ok(), false -> bad() }"#
             .to_owned(),
-    });
-    cases.push(StressCase {
-        name: "c3_valid_shared_chain".to_owned(),
-        expect_valid: true,
-        needs_terminates: false,
-        body: r#"    mutable bank: Bank = make_bank(140u64);
+    ));
+    cases.push(StressCase::valid(
+        "c3_valid_shared_chain".to_owned(),
+        r#"    mutable bank: Bank = make_bank(140u64);
     mutable other_bank: Bank = make_bank(141u64);
     let first_view: @[u8] = pick_lane0_subslice_shared(@bank);
     let second_view: @[u8] = narrow_shared_slice(first_view);
@@ -1124,19 +1070,17 @@ fn generate_stress_matrix() -> Vec<StressCase> {
     let total: u64 = read_slice_pair(second_view) +% $leaf_ref;
     transition total > 0u64 && other_bank.tag == 999u64 { true -> ok(), false -> bad() }"#
             .to_owned(),
-    });
-    cases.push(StressCase {
-        name: "c3_invalid_shared_chain_write".to_owned(),
-        expect_valid: false,
-        needs_terminates: false,
-        body: r#"    mutable bank: Bank = make_bank(140u64);
+    ));
+    cases.push(StressCase::invalid(
+        "c3_invalid_shared_chain_write".to_owned(),
+        r#"    mutable bank: Bank = make_bank(140u64);
     let first_view: @[u8] = pick_lane0_subslice_shared(@bank);
     let second_view: @[u8] = narrow_shared_slice(first_view);
     bank.lanes[0u64].bytes[3u64] = 99u8;
     let total: u64 = read_slice_pair(second_view);
     transition total > 0u64 { true -> ok(), false -> bad() }"#
             .to_owned(),
-    });
+    ));
 
     // Family D: Trait provider dispatch with 4-5 layer derived views + negative twins
     for (label, derive, check_expr, overlap_expr, same_bank) in [
@@ -1196,17 +1140,13 @@ fn generate_stress_matrix() -> Vec<StressCase> {
     transition {check_expr} && other_bank.tag == sum && sum > 0u64 {{ true -> ok(), false -> bad() }}"#
             )
         };
-        cases.push(StressCase {
-            name: format!("d1_valid_provider_{label}"),
-            expect_valid: true,
-            needs_terminates: false,
-            body: valid_body,
-        });
-        cases.push(StressCase {
-            name: format!("d1_invalid_provider_{label}_overlap"),
-            expect_valid: false,
-            needs_terminates: false,
-            body: format!(
+        cases.push(StressCase::valid(
+            format!("d1_valid_provider_{label}"),
+            valid_body,
+        ));
+        cases.push(StressCase::invalid(
+            format!("d1_invalid_provider_{label}_overlap"),
+            format!(
                 r#"    mutable bank: Bank = make_bank(200u64);
     let held: @mutable u8 = @mutable {overlap_expr};
     {derive}
@@ -1214,7 +1154,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
     $held = 99u8;
     transition sum > 0u64 {{ true -> ok(), false -> bad() }}"#
             ),
-        });
+        ));
     }
 
     // Family E: Recursive `transition` view loops carrying 4-layer views
@@ -1314,11 +1254,9 @@ fn generate_stress_matrix() -> Vec<StressCase> {
                             "narrowed[0u64] = 89u8;\n    transition bank.lanes[{chosen_lane}u64].bytes[{target_backing_index}u64] == 89u8 && bank.tag == 912u64"
                         )
                     };
-                    cases.push(StressCase {
-                        name: format!("f_valid_param_5layer_{suffix}"),
-                        expect_valid: true,
-                        needs_terminates: false,
-                        body: format!(
+                    cases.push(StressCase::valid(
+                        format!("f_valid_param_5layer_{suffix}"),
+                        format!(
                             r#"    mutable bank: Bank = make_bank(400u64);
     let flag: bool8 = {flag_val};
     let joined: @mutable [u8] = match flag {{
@@ -1332,7 +1270,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         false -> bad()
     }}"#
                         ),
-                    });
+                    ));
 
                     // Overlapping negative twin: mutate the other arm's backing inside the window while narrowed is live
                     let conflict_lane = if flag_val { other_lane } else { lane_index };
@@ -1341,11 +1279,9 @@ fn generate_stress_matrix() -> Vec<StressCase> {
                     } else {
                         "narrowed[0u64] = 89u8;\n    transition bank.tag > 0u64"
                     };
-                    cases.push(StressCase {
-                        name: format!("f_invalid_param_5layer_{suffix}"),
-                        expect_valid: false,
-                        needs_terminates: false,
-                        body: format!(
+                    cases.push(StressCase::invalid(
+                        format!("f_invalid_param_5layer_{suffix}"),
+                        format!(
                             r#"    mutable bank: Bank = make_bank(400u64);
     let flag: bool8 = {flag_val};
     let joined: @mutable [u8] = match flag {{
@@ -1359,7 +1295,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         false -> bad()
     }}"#
                         ),
-                    });
+                    ));
                 }
             }
         }
@@ -1381,11 +1317,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
                     if flag_val { 1 } else { 0 },
                     if use_transition { 1 } else { 0 }
                 );
-                cases.push(StressCase {
-                    name: format!("g_valid_param_helper_leaf_{suffix}"),
-                    expect_valid: true,
-                    needs_terminates: false,
-                    body: format!(
+                cases.push(StressCase::valid(format!("g_valid_param_helper_leaf_{suffix}"), format!(
                         r#"    mutable bank: Bank = make_bank(500u64);
     let item_index: u64 = {item_index}u64;
     let target: @mutable u64 = forward_mut_u64({helper_call});
@@ -1396,13 +1328,10 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         true -> ok(),
         false -> bad()
     }}"#
-                    ),
-                });
-                cases.push(StressCase {
-                    name: format!("g_invalid_param_helper_leaf_{suffix}"),
-                    expect_valid: false,
-                    needs_terminates: false,
-                    body: format!(
+                    )));
+                cases.push(StressCase::invalid(
+                    format!("g_invalid_param_helper_leaf_{suffix}"),
+                    format!(
                         r#"    mutable bank: Bank = make_bank(500u64);
     let item_index: u64 = {item_index}u64;
     let target: @mutable u64 = forward_mut_u64({helper_call});
@@ -1413,7 +1342,7 @@ fn generate_stress_matrix() -> Vec<StressCase> {
         false -> bad()
     }}"#
                     ),
-                });
+                ));
             }
         }
     }

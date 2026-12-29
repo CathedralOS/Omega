@@ -43,6 +43,117 @@ fn proof_context(values: &IdTable<ValueId, ValueRow>) -> PropositionContext {
         .unwrap()
 }
 
+fn unsigned_integer_type(bit_width: u16) -> IntegerType {
+    IntegerType::new(IntegerSign::Unsigned, bit_width).unwrap()
+}
+
+fn signed_integer_type(bit_width: u16) -> IntegerType {
+    IntegerType::new(IntegerSign::Signed, bit_width).unwrap()
+}
+
+fn unsigned_literal(integer_type: IntegerType, value: u128) -> ScalarTerm {
+    ScalarTerm::integer(integer_type, IntegerValue::Unsigned(value)).unwrap()
+}
+
+fn signed_literal(integer_type: IntegerType, value: i128) -> ScalarTerm {
+    ScalarTerm::integer(integer_type, IntegerValue::Signed(value)).unwrap()
+}
+
+fn implication_proposition(premise: Proposition, conclusion: Proposition) -> Proposition {
+    Proposition::Implication {
+        premise: Box::new(premise),
+        conclusion: Box::new(conclusion),
+    }
+}
+
+fn parameter_fixture(
+    scalar_type: ScalarType,
+    count: u32,
+) -> (IdTable<ValueId, ValueRow>, PropositionContext) {
+    let values = parameter_values(scalar_type, 0..count);
+    let context = proof_context(&values);
+    (values, context)
+}
+
+fn parameter_terms<const COUNT: usize>(
+    scalar_type: ScalarType,
+) -> (
+    IdTable<ValueId, ValueRow>,
+    PropositionContext,
+    [ScalarTerm; COUNT],
+) {
+    let mut values = IdTable::default();
+    let terms = std::array::from_fn(|position| {
+        let identifier = values.push(parameter_row(scalar_type, position as u32));
+        ScalarTerm::value(identifier, scalar_type)
+    });
+    let context = proof_context(&values);
+    (values, context, terms)
+}
+
+fn admit_proof(
+    context: &PropositionContext,
+    goal: &Proposition,
+    assumptions: &[Proposition],
+    axioms: &[Proposition],
+    proof: &ProofNode,
+) -> proof_admission::ProofEvidenceAcceptance {
+    proof_admission::accept_proof_evidence(context, goal, assumptions, axioms, proof).unwrap()
+}
+
+fn prove_and_admit_with_activity(
+    context: &PropositionContext,
+    assumptions: &[Proposition],
+    axioms: &[Proposition],
+    values: &IdTable<ValueId, ValueRow>,
+    activity: &mut ProofSearchActivity,
+    goal: &Proposition,
+) -> (ProofNode, proof_admission::ProofEvidenceAcceptance) {
+    let proof = Prover::new(context, assumptions, axioms, values, activity)
+        .prove(goal)
+        .unwrap_or_else(|error| panic!("failed to prove {goal:?}: {error:?}"));
+    let acceptance = admit_proof(context, goal, assumptions, axioms, &proof);
+    (proof, acceptance)
+}
+
+fn prove_and_admit(
+    context: &PropositionContext,
+    assumptions: &[Proposition],
+    axioms: &[Proposition],
+    values: &IdTable<ValueId, ValueRow>,
+    goal: &Proposition,
+) -> (ProofNode, proof_admission::ProofEvidenceAcceptance) {
+    let mut activity = ProofSearchActivity::default();
+    prove_and_admit_with_activity(context, assumptions, axioms, values, &mut activity, goal)
+}
+
+fn assert_unproved_with_activity(
+    context: &PropositionContext,
+    assumptions: &[Proposition],
+    axioms: &[Proposition],
+    values: &IdTable<ValueId, ValueRow>,
+    activity: &mut ProofSearchActivity,
+    goal: &Proposition,
+) {
+    assert!(
+        Prover::new(context, assumptions, axioms, values, activity)
+            .prove(goal)
+            .is_err(),
+        "unexpectedly proved {goal:?}"
+    );
+}
+
+fn assert_unproved(
+    context: &PropositionContext,
+    assumptions: &[Proposition],
+    axioms: &[Proposition],
+    values: &IdTable<ValueId, ValueRow>,
+    goal: &Proposition,
+) {
+    let mut activity = ProofSearchActivity::default();
+    assert_unproved_with_activity(context, assumptions, axioms, values, &mut activity, goal);
+}
+
 // A later machine must keep the reduced proof limit after an earlier goal
 // exhausted the shared allowance, including across another result batch.
 #[test]
@@ -72,13 +183,13 @@ fn nested_contract_goals_use_their_counted_steps() {
     std::thread::Builder::new()
         .stack_size(2 * 1024 * 1024)
         .spawn(|| {
-            let integer = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+            let integer = signed_integer_type(64);
             let scalar_type = ScalarType::Integer(integer);
             let level = ValueId::new(1).unwrap();
             let values = IdTable::from_rows([(level, parameter_row(scalar_type, 0))]).unwrap();
             let context = PropositionContext::from_value_types([(level, scalar_type)]).unwrap();
             let term = ScalarTerm::value(level, scalar_type);
-            let literal = |n| ScalarTerm::integer(integer, IntegerValue::Signed(n)).unwrap();
+            let literal = |n| signed_literal(integer, n);
             let at_least = |n| Proposition::LessOrEqual(literal(n), term.clone());
             for pairs in [63, 64] {
                 let known = [at_least(pairs)];
@@ -98,8 +209,7 @@ fn nested_contract_goals_use_their_counted_steps() {
                 assert!(!prover.steps_exhausted());
                 assert!(prover.remaining_steps < PROOF_STEP_BUDGET);
                 assert!(prover.remaining_steps > 0);
-                proof_admission::accept_proof_evidence(&context, &goal, &known, &[], &proof)
-                    .unwrap();
+                admit_proof(&context, &goal, &known, &[], &proof);
             }
         })
         .unwrap()
@@ -159,7 +269,7 @@ mod exact_fact_index {
     }
 
     fn integer() -> IntegerType {
-        IntegerType::new(IntegerSign::Unsigned, 64).unwrap()
+        unsigned_integer_type(64)
     }
 
     fn literal(n: u128) -> ScalarTerm {
@@ -183,14 +293,8 @@ mod exact_fact_index {
         let other = Proposition::Equal(value(2), literal(9));
         let unrelated = Proposition::Equal(value(1), literal(8));
         let assumptions = [
-            Proposition::Implication {
-                premise: Box::new(condition.clone()),
-                conclusion: Box::new(Proposition::Falsehood),
-            },
-            Proposition::Implication {
-                premise: Box::new(other.clone()),
-                conclusion: Box::new(Proposition::LessThan(value(1), literal(2))),
-            },
+            implication_proposition(condition.clone(), Proposition::Falsehood),
+            implication_proposition(other.clone(), Proposition::LessThan(value(1), literal(2))),
         ];
         let known = crate::known::Known::new(&context, &assumptions, &[], &values);
         let facts = &known.facts;
@@ -243,9 +347,7 @@ mod exact_fact_index {
             .unwrap();
         let expected = node(goal.clone(), ProofRule::Assumption { index: 1 });
         assert_eq!(format!("{proof:?}"), format!("{expected:?}"));
-        let accepted =
-            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof)
-                .unwrap();
+        let accepted = admit_proof(&context, &goal, &assumptions, &axioms, &proof);
         assert_eq!(
             accepted
                 .assumptions
@@ -260,12 +362,12 @@ mod exact_fact_index {
     #[test]
     fn a_mixed_integer_bound_can_discharge_its_exact_carrier_bound() {
         let id = ValueId::new(1).unwrap();
-        let signed = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+        let signed = signed_integer_type(32);
         let scalar = ScalarType::Integer(signed);
         let values = IdTable::from_rows([(id, parameter_row(scalar, 0))]).unwrap();
         let context = proof_context(&values);
         let index = ScalarTerm::value(id, scalar);
-        let fixed_limit = ScalarTerm::integer(signed, IntegerValue::Signed(12)).unwrap();
+        let fixed_limit = signed_literal(signed, 12);
         let goal = Proposition::LessThan(index.clone(), fixed_limit);
         let mathematical = |limit| {
             Proposition::IntegerMathLessThan(
@@ -280,20 +382,11 @@ mod exact_fact_index {
         ] {
             let premises = [source];
             let mut activity = ProofSearchActivity::default();
-            let proof = Prover::new(&context, &premises, &[], &values, &mut activity)
-                .prove(&goal)
-                .unwrap();
-            proof_admission::accept_proof_evidence(&context, &goal, &premises, &[], &proof)
-                .unwrap();
+            prove_and_admit_with_activity(&context, &premises, &[], &values, &mut activity, &goal);
         }
         for limit in [13, u128::from(u64::MAX)] {
             let premises = [mathematical(limit)];
-            let mut activity = ProofSearchActivity::default();
-            assert!(
-                Prover::new(&context, &premises, &[], &values, &mut activity)
-                    .prove(&goal)
-                    .is_err()
-            );
+            assert_unproved(&context, &premises, &[], &values, &goal);
         }
     }
 
@@ -304,15 +397,8 @@ mod exact_fact_index {
         let goal = Proposition::LessOrEqual(value(1), literal(7));
         let assumptions = [Proposition::Falsehood];
         let mut activity = ProofSearchActivity::default();
-        let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
-            .prove(&goal)
-            .unwrap();
-        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
-        assert!(
-            Prover::new(&context, &[], &[], &values, &mut activity)
-                .prove(&goal)
-                .is_err()
-        );
+        prove_and_admit_with_activity(&context, &assumptions, &[], &values, &mut activity, &goal);
+        assert_unproved_with_activity(&context, &[], &[], &values, &mut activity, &goal);
     }
 
     #[test]
@@ -329,14 +415,7 @@ mod exact_fact_index {
         for index in [1, 0, 1] {
             let goal = &axioms[index];
             let proof = prover.by_transport(goal).unwrap();
-            let accepted = proof_admission::accept_proof_evidence(
-                &context,
-                goal,
-                &assumptions,
-                &axioms,
-                &proof,
-            )
-            .unwrap();
+            let accepted = admit_proof(&context, goal, &assumptions, &axioms, &proof);
             assert!(accepted.assumptions.is_empty());
             assert_eq!(accepted.semantic_axioms.len(), 1);
             assert_eq!(accepted.semantic_axioms[0].index, index);
@@ -361,9 +440,7 @@ mod exact_fact_index {
             premise.rule,
             ProofRule::Primitive(PrimitiveJudgment::Truth)
         ));
-        let accepted =
-            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
-                .unwrap();
+        let accepted = admit_proof(&context, &goal, &assumptions, &[], &proof);
         assert_eq!(
             accepted
                 .assumptions
@@ -416,7 +493,7 @@ mod bound_fact_index {
     use semantic_vocabulary::PlaceId;
 
     fn integer() -> IntegerType {
-        IntegerType::new(IntegerSign::Unsigned, 64).unwrap()
+        unsigned_integer_type(64)
     }
 
     fn literal(n: u128) -> ScalarTerm {
@@ -513,8 +590,7 @@ mod bound_fact_index {
         let mut prover = Prover::new(&context, &[], &[], &values, &mut activity);
         for direction in [Direction::Lower, Direction::Upper] {
             let proof = prover.arithmetic_image(&subject, direction).unwrap();
-            proof_admission::accept_proof_evidence(&context, &proof.conclusion, &[], &[], &proof)
-                .unwrap();
+            admit_proof(&context, &proof.conclusion, &[], &[], &proof);
         }
         let count = IntegerMathTerm::MathValue {
             source_type: integer(),
@@ -531,7 +607,7 @@ mod bound_fact_index {
             let proof = prover
                 .prove(&order)
                 .unwrap_or_else(|reason| panic!("{order:?}: {reason}"));
-            proof_admission::accept_proof_evidence(&context, &order, &[], &[], &proof).unwrap();
+            admit_proof(&context, &order, &[], &[], &proof);
         }
         let decreasing = IntegerMathTerm::Add(
             Box::new(subject.clone()),
@@ -629,8 +705,7 @@ mod bound_fact_index {
                 "strict extent={strict_extent}, strict count={strict_count}: {observed:?}"
             );
             if let Ok(proof) = observed {
-                proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
-                    .unwrap();
+                admit_proof(&context, &goal, &assumptions, &[], &proof);
             }
         }
         let assumptions = [
@@ -655,23 +730,22 @@ mod bound_fact_index {
             IntegerMathTerm::carrier_maximum(address).unwrap(),
         );
         let mut activity = ProofSearchActivity::default();
-        assert!(
-            Prover::new(&context, &assumptions, &[], &values, &mut activity)
-                .prove(&alias_goal)
-                .is_err(),
-            "a missing stored-value equality must not transfer the bound"
-        );
-        let proof = Prover::new(&context, &assumptions, &axioms, &values, &mut activity)
-            .prove(&alias_goal)
-            .unwrap();
-        proof_admission::accept_proof_evidence(
+        assert_unproved_with_activity(
             &context,
+            &assumptions,
+            &[],
+            &values,
+            &mut activity,
             &alias_goal,
+        );
+        prove_and_admit_with_activity(
+            &context,
             &assumptions,
             &axioms,
-            &proof,
-        )
-        .unwrap();
+            &values,
+            &mut activity,
+            &alias_goal,
+        );
     }
 
     #[test]
@@ -732,14 +806,13 @@ mod bound_fact_index {
                 bound.literal.compact(),
                 Some(IntegerValue::Unsigned(expected))
             );
-            proof_admission::accept_proof_evidence(
+            admit_proof(
                 &context,
                 &bound.proof.conclusion,
                 &assumptions,
                 &[],
                 &bound.proof,
-            )
-            .unwrap();
+            );
         }
     }
 
@@ -769,14 +842,13 @@ mod bound_fact_index {
         );
         assert_eq!(bound.proof, expected);
         assert_eq!(activity.literal_bound_fact_nodes, 1);
-        proof_admission::accept_proof_evidence(
+        admit_proof(
             &context,
             &expected.conclusion,
             &assumptions,
             &[],
             &bound.proof,
-        )
-        .unwrap();
+        );
 
         // A strict comparison can improve a bound with the same written number.
         let raw_tie = [
@@ -796,8 +868,7 @@ mod bound_fact_index {
             },
         );
         assert_eq!(bound.proof, expected);
-        proof_admission::accept_proof_evidence(&context, &goal, &raw_tie, &[], &bound.proof)
-            .unwrap();
+        admit_proof(&context, &goal, &raw_tie, &[], &bound.proof);
         assert!(
             prover
                 .prove(&Proposition::LessOrEqual(value(subject), literal(8)))
@@ -816,29 +887,13 @@ mod bound_fact_index {
             Proposition::LessOrEqual(literal(4), value(other)),
         ];
         let goal = Proposition::LessThan(value(subject), literal(0));
-        let mut activity = ProofSearchActivity::default();
-        let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
-            .prove(&goal)
-            .unwrap();
-        let accepted =
-            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
-                .unwrap();
+        let (_, accepted) = prove_and_admit(&context, &assumptions, &[], &values, &goal);
         let mut cited: Vec<_> = accepted.assumptions.iter().map(|used| used.index).collect();
         cited.sort_unstable();
         assert_eq!(cited, [0, 1]);
         for removed in [0, 1] {
             let remaining = [assumptions[1 - removed].clone()];
-            assert!(
-                Prover::new(
-                    &context,
-                    &remaining,
-                    &[],
-                    &values,
-                    &mut ProofSearchActivity::default(),
-                )
-                .prove(&goal)
-                .is_err()
-            );
+            assert_unproved(&context, &remaining, &[], &values, &goal);
         }
     }
 
@@ -862,8 +917,7 @@ mod bound_fact_index {
         let mut prover = Prover::new(&context, &assumptions, &axioms, &values, &mut activity);
         let initial_checks = prover.activity.normalization_checks;
         let proof = prover.split(&goal).unwrap();
-        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof)
-            .unwrap();
+        admit_proof(&context, &goal, &assumptions, &axioms, &proof);
         assert!(activity.normalization_checks <= initial_checks + 2);
 
         // Both choices satisfy the outer assumptions. Only input == 0
@@ -937,8 +991,7 @@ mod bound_fact_index {
                 Prover::new(&context, &assumptions, &[], &values, &mut activity).prove(&goal);
             assert_eq!(result.is_ok(), succeeds);
             if let Ok(proof) = result {
-                proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
-                    .unwrap();
+                admit_proof(&context, &goal, &assumptions, &[], &proof);
             }
         }
     }
@@ -960,14 +1013,13 @@ mod bound_fact_index {
                 .bound(subject, Direction::Upper)
                 .unwrap();
             assert_eq!(bound.literal.compact(), Some(IntegerValue::Unsigned(9)));
-            proof_admission::accept_proof_evidence(
+            admit_proof(
                 &context,
                 &bound.proof.conclusion,
                 &assumptions,
                 &[],
                 &bound.proof,
-            )
-            .unwrap();
+            );
             assert_eq!(activity.bound_value_searches, 1);
             assert!(activity.bound_fact_visits <= 4);
         }
@@ -976,13 +1028,13 @@ mod bound_fact_index {
 
 #[test]
 fn failed_opposite_searches_leave_candidate_fact_proofs_unbuilt() {
-    let integer = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+    let integer = signed_integer_type(32);
     let scalar = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let value = values.push(parameter_row(scalar, 0));
     let condition = values.push(parameter_row(ScalarType::Boolean, 1));
     let value = ScalarTerm::value(value, scalar);
-    let literal = ScalarTerm::integer(integer, IntegerValue::Signed(3)).unwrap();
+    let literal = signed_literal(integer, 3);
     let candidates = [
         Proposition::LessOrEqual(value.clone(), literal.clone()),
         Proposition::Equal(value, literal),
@@ -1045,10 +1097,7 @@ fn symbolic_ieee_bounds_exclude_their_exact_crash_complements() {
         ];
         let context = PropositionContext::from_value_types([(id, scalar)]).unwrap();
         for (index, failure) in failures.iter().enumerate() {
-            let goal = Proposition::Implication {
-                premise: Box::new(failure.clone()),
-                conclusion: Box::new(Proposition::Falsehood),
-            };
+            let goal = implication_proposition(failure.clone(), Proposition::Falsehood);
             // Equality alone is the Eq/Ne premise; the bounds are separate
             // cases, since their positive order already excludes NaN.
             let selected = if index == 0 {
@@ -1056,46 +1105,35 @@ fn symbolic_ieee_bounds_exclude_their_exact_crash_complements() {
             } else {
                 &assumptions[..]
             };
-            let proof = Prover::new(&context, selected, &[], &values, &mut activity)
-                .prove(&goal)
-                .unwrap();
-            let accepted =
-                proof_admission::accept_proof_evidence(&context, &goal, selected, &[], &proof)
-                    .unwrap();
+            let (_, accepted) = prove_and_admit_with_activity(
+                &context,
+                selected,
+                &[],
+                &values,
+                &mut activity,
+                &goal,
+            );
             assert!(accepted.semantic_axioms.is_empty());
             assert!(accepted.assumptions.iter().any(|used| used.index == index));
             let mut missing = selected.to_vec();
             missing.remove(index);
-            assert!(
-                Prover::new(&context, &missing, &[], &values, &mut activity)
-                    .prove(&goal)
-                    .is_err()
-            );
+            assert_unproved_with_activity(&context, &missing, &[], &values, &mut activity, &goal);
         }
         // An exact logical complement can refute its matching predicate,
         // but does not establish the reversed positive order for NaN.
         let unordered_lower = relation(Kind::NotLessThan, value.clone(), zero.clone());
-        let goal = Proposition::Implication {
-            premise: Box::new(relation(Kind::LessThan, value.clone(), zero.clone())),
-            conclusion: Box::new(Proposition::Falsehood),
-        };
-        let proof = Prover::new(
+        let goal = implication_proposition(
+            relation(Kind::LessThan, value.clone(), zero.clone()),
+            Proposition::Falsehood,
+        );
+        prove_and_admit_with_activity(
             &context,
             std::slice::from_ref(&unordered_lower),
             &[],
             &values,
             &mut activity,
-        )
-        .prove(&goal)
-        .unwrap();
-        proof_admission::accept_proof_evidence(
-            &context,
             &goal,
-            std::slice::from_ref(&unordered_lower),
-            &[],
-            &proof,
-        )
-        .unwrap();
+        );
         // Neither false edge can be reversed into a positive ordered bound.
         // An unordered operand can satisfy either negated comparison.
         for (negative, reverse) in [
@@ -1171,29 +1209,12 @@ fn float_result_meanings_decide_ieee_comparisons() {
                 right: x.clone(),
             };
             let opposite = tested(expected.negated());
-            let excludes_opposite = Proposition::Implication {
-                premise: Box::new(opposite.clone()),
-                conclusion: Box::new(Proposition::Falsehood),
-            };
+            let excludes_opposite =
+                implication_proposition(opposite.clone(), Proposition::Falsehood);
             for goal in [tested(expected), excludes_opposite] {
-                let mut activity = ProofSearchActivity::default();
-                let proof = Prover::new(&context, &[], &facts, &values, &mut activity)
-                    .prove(&goal)
-                    .unwrap();
-                proof_admission::accept_proof_evidence(&context, &goal, &[], &facts, &proof)
-                    .unwrap();
+                prove_and_admit(&context, &[], &facts, &values, &goal);
             }
-            assert!(
-                Prover::new(
-                    &context,
-                    &[],
-                    &facts,
-                    &values,
-                    &mut ProofSearchActivity::default()
-                )
-                .prove(&opposite)
-                .is_err()
-            );
+            assert_unproved(&context, &[], &facts, &values, &opposite);
         }
     }
 }
@@ -1231,10 +1252,7 @@ fn false_ieee_assumptions_use_checked_contradiction_with_the_actual_equation() {
             unordered.clone(),
             comparison(IeeeFloatComparisonKind::LessThan, value.clone(), zero),
         ]);
-        let excludes_invalid = Proposition::Implication {
-            premise: Box::new(invalid),
-            conclusion: Box::new(Proposition::Falsehood),
-        };
+        let excludes_invalid = implication_proposition(invalid, Proposition::Falsehood);
         let context = proof_context(&values);
         for (literal, excludes) in [(quarter, true), (nan, false)] {
             let axioms = [Proposition::Equal(value.clone(), literal)];
@@ -1242,14 +1260,7 @@ fn false_ieee_assumptions_use_checked_contradiction_with_the_actual_equation() {
                 .prove(&excludes_invalid);
             assert_eq!(result.is_ok(), excludes);
             if let Ok(proof) = result {
-                let accepted = proof_admission::accept_proof_evidence(
-                    &context,
-                    &excludes_invalid,
-                    &[],
-                    &axioms,
-                    &proof,
-                )
-                .unwrap();
+                let accepted = admit_proof(&context, &excludes_invalid, &[], &axioms, &proof);
                 assert!(accepted.assumptions.is_empty());
                 assert_eq!(accepted.semantic_axioms.len(), 1);
                 assert_eq!(accepted.semantic_axioms[0].index, 0);
@@ -1259,14 +1270,13 @@ fn false_ieee_assumptions_use_checked_contradiction_with_the_actual_equation() {
                 .prove(&Proposition::Falsehood);
             assert_eq!(result.is_ok(), excludes);
             if let Ok(proof) = result {
-                let accepted = proof_admission::accept_proof_evidence(
+                let accepted = admit_proof(
                     &context,
                     &Proposition::Falsehood,
                     &assumptions,
                     &axioms,
                     &proof,
-                )
-                .unwrap();
+                );
                 assert_eq!(accepted.assumptions.len(), 1);
                 assert_eq!(accepted.assumptions[0].index, 1);
                 assert_eq!(accepted.semantic_axioms.len(), 1);
@@ -1279,7 +1289,7 @@ fn false_ieee_assumptions_use_checked_contradiction_with_the_actual_equation() {
 #[test]
 fn a_later_named_result_can_bound_the_same_expression_more_tightly() {
     let mut activity = ProofSearchActivity::default();
-    let integer = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+    let integer = unsigned_integer_type(32);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let [dividend, divisor, first, second] = [
@@ -1316,18 +1326,17 @@ fn a_later_named_result_can_bound_the_same_expression_more_tightly() {
         .comparison_proof(&expression, Direction::Upper, side)
         .unwrap();
     let goal = Proposition::LessOrEqual(expression, limit);
-    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof.unwrap())
-        .unwrap();
+    admit_proof(&context, &goal, &assumptions, &axioms, &proof.unwrap());
 }
 
 #[test]
 fn an_unfolded_expression_keeps_its_known_range() {
-    let integer = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+    let integer = signed_integer_type(32);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let input = values.push(parameter_row(scalar_type, 0));
     let context = PropositionContext::from_value_types([(input, scalar_type)]).unwrap();
-    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Signed(n)).unwrap();
+    let literal = |n| signed_literal(integer, n);
     let tens = ScalarTerm::saturating_integer_divide(
         integer,
         ScalarTerm::value(input, scalar_type),
@@ -1342,7 +1351,7 @@ fn an_unfolded_expression_keeps_its_known_range() {
     let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
     for goal in [lower(47), upper(58)] {
         let proof = prover.prove(&goal).unwrap();
-        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+        admit_proof(&context, &goal, &assumptions, &[], &proof);
     }
     for goal in [lower(49), upper(56)] {
         assert!(prover.prove(&goal).is_err());
@@ -1351,7 +1360,7 @@ fn an_unfolded_expression_keeps_its_known_range() {
 
 #[test]
 fn wrapping_product_bounds_stop_at_the_first_overflowing_input() {
-    let integer = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+    let integer = signed_integer_type(8);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let [input, result] = [
@@ -1363,7 +1372,7 @@ fn wrapping_product_bounds_stop_at_the_first_overflowing_input() {
         ScalarTerm::value(id, scalar_type)
     });
     let context = proof_context(&values);
-    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Signed(n)).unwrap();
+    let literal = |n| signed_literal(integer, n);
     let product =
         ScalarTerm::wrapping_integer_multiply(integer, literal(3), input.clone()).unwrap();
     let axioms = [Proposition::Equal(result.clone(), product)];
@@ -1384,15 +1393,14 @@ fn wrapping_product_bounds_stop_at_the_first_overflowing_input() {
             Proposition::LessOrEqual(result.clone(), literal(126)),
         ] {
             let proof = prover.prove(&goal).unwrap();
-            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof)
-                .unwrap();
+            admit_proof(&context, &goal, &assumptions, &axioms, &proof);
         }
     }
 }
 
 #[test]
 fn wrapping_decimal_division_and_remainder_propagate_checked_bounds() {
-    let integer = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+    let integer = signed_integer_type(32);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let [input, result] = [
@@ -1403,7 +1411,7 @@ fn wrapping_decimal_division_and_remainder_propagate_checked_bounds() {
         let id = values.push(value_row(scalar_type, origin));
         ScalarTerm::value(id, scalar_type)
     });
-    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Signed(n)).unwrap();
+    let literal = |n| signed_literal(integer, n);
     let context = proof_context(&values);
     let quotient =
         ScalarTerm::wrapping_integer_divide(integer, input.clone(), literal(10)).unwrap();
@@ -1445,8 +1453,7 @@ fn wrapping_decimal_division_and_remainder_propagate_checked_bounds() {
             Prover::new(&context, &assumptions, &axioms, &values, &mut activity).prove(&goal);
         assert_eq!(proof.is_ok(), provable);
         if let Ok(proof) = proof {
-            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof)
-                .unwrap();
+            admit_proof(&context, &goal, &assumptions, &axioms, &proof);
         }
     }
 }
@@ -1454,7 +1461,7 @@ fn wrapping_decimal_division_and_remainder_propagate_checked_bounds() {
 #[test]
 fn policy_translation_maps_bounds_only_with_the_required_headroom() {
     let mut activity = ProofSearchActivity::default();
-    let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let integer = unsigned_integer_type(8);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let [input, result] = [
@@ -1465,7 +1472,7 @@ fn policy_translation_maps_bounds_only_with_the_required_headroom() {
         let id = values.push(value_row(scalar_type, origin));
         ScalarTerm::value(id, scalar_type)
     });
-    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
+    let literal = |n| unsigned_literal(integer, n);
     let context = proof_context(&values);
     let add = ScalarTerm::wrapping_integer_add(integer, input.clone(), literal(2)).unwrap();
     let subtract =
@@ -1489,20 +1496,22 @@ fn policy_translation_maps_bounds_only_with_the_required_headroom() {
         let mut prover = Prover::new(&context, &assumptions, &axioms, &values, &mut activity);
         for goal in [&dependent_bound, &ordinary_bound] {
             let proof = prover.prove(goal).unwrap();
-            proof_admission::accept_proof_evidence(&context, goal, &assumptions, &axioms, &proof)
-                .unwrap();
+            admit_proof(&context, goal, &assumptions, &axioms, &proof);
         }
-        assert!(
-            Prover::new(&context, &[], &axioms, &values, &mut activity)
-                .prove(&dependent_bound)
-                .is_err()
+        assert_unproved_with_activity(
+            &context,
+            &[],
+            &axioms,
+            &values,
+            &mut activity,
+            &dependent_bound,
         );
     }
 }
 
 #[test]
 fn wrapping_headroom_reuses_a_completed_bound_without_assuming_its_goal() {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let integer = unsigned_integer_type(8);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let [input, result] = [
@@ -1514,7 +1523,7 @@ fn wrapping_headroom_reuses_a_completed_bound_without_assuming_its_goal() {
         ScalarTerm::value(id, scalar_type)
     });
     let context = proof_context(&values);
-    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
+    let literal = |n| unsigned_literal(integer, n);
     let axioms = [Proposition::Equal(
         result.clone(),
         ScalarTerm::wrapping_integer_add(integer, input.clone(), literal(2)).unwrap(),
@@ -1533,26 +1542,21 @@ fn wrapping_headroom_reuses_a_completed_bound_without_assuming_its_goal() {
     };
     let bound = prover.bound(id, Direction::Upper).unwrap();
     assert_eq!(bound.literal.compact(), Some(IntegerValue::Unsigned(9)));
-    proof_admission::accept_proof_evidence(
+    admit_proof(
         &context,
         &bound.proof.conclusion,
         &assumptions,
         &axioms,
         &bound.proof,
-    )
-    .unwrap();
+    );
     let goal = Proposition::LessOrEqual(literal(2), result.clone());
     let proof = prover.prove(&goal).unwrap();
-    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof).unwrap();
+    admit_proof(&context, &goal, &assumptions, &axioms, &proof);
     assert!(prover.activity.in_progress_bound_reuses > 0);
 
     // With no headroom premise, 254 + 2 wraps to 0. A pending attempt to
     // bound that same operand must never serve as evidence for its own guard.
-    assert!(
-        Prover::new(&context, &[], &axioms, &values, &mut activity)
-            .prove(&goal)
-            .is_err()
-    );
+    assert_unproved_with_activity(&context, &[], &axioms, &values, &mut activity, &goal);
     // A headroom proof may genuinely require both alternatives. Keep that
     // search, and refuse it when one actual alternative permits wrapping.
     for (alternative, valid) in [
@@ -1573,8 +1577,7 @@ fn wrapping_headroom_reuses_a_completed_bound_without_assuming_its_goal() {
             Prover::new(&context, &assumptions, &axioms, &values, &mut activity).prove(&goal);
         if valid {
             let proof = proof.unwrap();
-            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof)
-                .unwrap();
+            admit_proof(&context, &goal, &assumptions, &axioms, &proof);
         } else {
             assert!(proof.is_err(), "254 + 2 may produce zero");
         }
@@ -1583,7 +1586,7 @@ fn wrapping_headroom_reuses_a_completed_bound_without_assuming_its_goal() {
 
 #[test]
 fn only_a_proved_nonzero_difference_refutes_a_wrapping_result() {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let integer = unsigned_integer_type(8);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let mut parameter = |position| {
@@ -1594,7 +1597,7 @@ fn only_a_proved_nonzero_difference_refutes_a_wrapping_result() {
     };
     let input = parameter(0);
     let result = parameter(1);
-    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
+    let literal = |n| unsigned_literal(integer, n);
     let add = |left, right| ScalarTerm::WrappingIntegerAdd {
         scalar_type: integer,
         left: Box::new(left),
@@ -1622,14 +1625,14 @@ fn only_a_proved_nonzero_difference_refutes_a_wrapping_result() {
 
 #[test]
 fn input_counterexamples_need_a_defined_result_and_all_the_input_bounds() {
-    let integer = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+    let integer = signed_integer_type(8);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let mut add_value = |origin| values.push(value_row(scalar_type, origin));
     let input = add_value(ValueOrigin::MachineParameter { position: 0 });
     let result = add_value(ValueOrigin::Operation(OperationId::new(1).unwrap()));
     let term = |id| ScalarTerm::value(id, scalar_type);
-    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Signed(n)).unwrap();
+    let literal = |n| signed_literal(integer, n);
     let assumptions = [
         Proposition::LessOrEqual(literal(8), term(input)),
         Proposition::LessOrEqual(term(input), literal(64)),
@@ -1657,11 +1660,11 @@ fn input_counterexamples_need_a_defined_result_and_all_the_input_bounds() {
 
 #[test]
 fn scalar_counterexamples_check_every_premise_and_semantic_axiom() {
-    let integer = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+    let integer = signed_integer_type(8);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let input = ScalarTerm::value(values.push(parameter_row(scalar_type, 0)), scalar_type);
-    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Signed(n)).unwrap();
+    let literal = |n| signed_literal(integer, n);
     let excluded = |key| {
         Proposition::Disjunction(vec![
             Proposition::LessThan(input.clone(), literal(key)),
@@ -1683,14 +1686,13 @@ fn scalar_counterexamples_check_every_premise_and_semantic_axiom() {
     let mut prover = Prover::new(&context, &assumptions, &conflicting, &values, &mut activity);
     assert!(!prover.has_scalar_counterexample(&Proposition::Falsehood));
     let proof = prover.prove(&Proposition::Falsehood).unwrap();
-    proof_admission::accept_proof_evidence(
+    admit_proof(
         &context,
         &Proposition::Falsehood,
         &assumptions,
         &conflicting,
         &proof,
-    )
-    .unwrap();
+    );
 
     let unknown = [Proposition::Equal(
         ScalarTerm::ViewExtent {
@@ -1706,7 +1708,7 @@ fn scalar_counterexamples_check_every_premise_and_semantic_axiom() {
 
 #[test]
 fn relaxed_variable_order_and_mixed_corner_counterexamples_stop_falsehood_splits() {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer = unsigned_integer_type(64);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let mut param =
@@ -1714,7 +1716,7 @@ fn relaxed_variable_order_and_mixed_corner_counterexamples_stop_falsehood_splits
     let start = param(0);
     let len = param(1);
     let source_length = param(2);
-    let literal = |n: u128| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
+    let literal = |n: u128| unsigned_literal(integer, n);
     let excluded = |v: &ScalarTerm, k: u128| {
         Proposition::Disjunction(vec![
             Proposition::LessThan(v.clone(), literal(k)),
@@ -1753,19 +1755,18 @@ fn relaxed_variable_order_and_mixed_corner_counterexamples_stop_falsehood_splits
     let mut prover = Prover::new(&context, &contradictory, &[], &values, &mut activity);
     assert!(!prover.has_scalar_counterexample(&Proposition::Falsehood));
     let proof = prover.prove(&Proposition::Falsehood).unwrap();
-    proof_admission::accept_proof_evidence(
+    admit_proof(
         &context,
         &Proposition::Falsehood,
         &contradictory,
         &[],
         &proof,
-    )
-    .unwrap();
+    );
 }
 
 #[test]
 fn a_taken_equality_can_supply_a_counterexample_between_both_extrema() {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let integer = unsigned_integer_type(8);
     let scalar = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let input = ScalarTerm::value(values.push(parameter_row(scalar, 0)), scalar);
@@ -1773,7 +1774,7 @@ fn a_taken_equality_can_supply_a_counterexample_between_both_extrema() {
         values.push(operation_row(ScalarType::Boolean, 1)),
         ScalarType::Boolean,
     );
-    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
+    let literal = |n| unsigned_literal(integer, n);
     let axioms = [Proposition::Equal(
         guard.clone(),
         ScalarTerm::IntegerEqual {
@@ -1808,14 +1809,13 @@ fn a_taken_equality_can_supply_a_counterexample_between_both_extrema() {
                 CASE_COMBINATION_BUDGET - 1
             );
         } else {
-            proof_admission::accept_proof_evidence(
+            admit_proof(
                 &context,
                 &Proposition::Falsehood,
                 &assumptions,
                 &axioms,
                 &proof.unwrap(),
-            )
-            .unwrap();
+            );
         }
     }
 }
@@ -1841,15 +1841,15 @@ fn a_counterexample_chooses_one_case_of_each_sum() {
         holds(3, true),
     ])];
     for chosen in 1..=3 {
-        names.push(Proposition::Implication {
-            premise: Box::new(holds(chosen, true)),
-            conclusion: Box::new(Proposition::Conjunction(
+        names.push(implication_proposition(
+            holds(chosen, true),
+            Proposition::Conjunction(
                 (1..=3)
                     .filter(|other| *other != chosen)
                     .map(|other| holds(other, false))
                     .collect(),
-            )),
-        });
+            ),
+        ));
     }
     let context = proof_context(&values);
     let mut possible = names.clone();
@@ -1868,19 +1868,12 @@ fn a_counterexample_chooses_one_case_of_each_sum() {
     let mut prover = Prover::new(&context, &impossible, &[], &values, &mut activity);
     assert!(!prover.has_scalar_counterexample(&Proposition::Falsehood));
     let proof = prover.prove(&Proposition::Falsehood).unwrap();
-    proof_admission::accept_proof_evidence(
-        &context,
-        &Proposition::Falsehood,
-        &impossible,
-        &[],
-        &proof,
-    )
-    .unwrap();
+    admit_proof(&context, &Proposition::Falsehood, &impossible, &[], &proof);
 }
 
 #[test]
 fn sibling_disjunctions_in_one_premise_remain_separate_cuts() {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer = unsigned_integer_type(64);
     let scalar = ScalarType::Integer(integer);
     let values = IdTable::from_rows((1..=2).map(|raw| {
         (
@@ -1901,10 +1894,7 @@ fn sibling_disjunctions_in_one_premise_remain_separate_cuts() {
                 [1, 2]
                     .into_iter()
                     .map(|limit| {
-                        Proposition::LessOrEqual(
-                            term.clone(),
-                            ScalarTerm::integer(integer, IntegerValue::Unsigned(limit)).unwrap(),
-                        )
+                        Proposition::LessOrEqual(term.clone(), unsigned_literal(integer, limit))
                     })
                     .collect(),
             )
@@ -1918,29 +1908,10 @@ fn sibling_disjunctions_in_one_premise_remain_separate_cuts() {
         IntegerMathTerm::literal(IntegerValue::Unsigned(4)),
     );
     let assumptions = [Proposition::Conjunction(cuts.clone())];
-    let proof = Prover::new(
-        &context,
-        &assumptions,
-        &[],
-        &values,
-        &mut ProofSearchActivity::default(),
-    )
-    .prove(&goal)
-    .unwrap();
-    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+    prove_and_admit(&context, &assumptions, &[], &values, &goal);
     for omitted in 0..cuts.len() {
         let assumptions = [cuts[1 - omitted].clone()];
-        assert!(
-            Prover::new(
-                &context,
-                &assumptions,
-                &[],
-                &values,
-                &mut ProofSearchActivity::default(),
-            )
-            .prove(&goal)
-            .is_err()
-        );
+        assert_unproved(&context, &assumptions, &[], &values, &goal);
     }
 }
 
@@ -1952,7 +1923,7 @@ fn sibling_disjunctions_in_one_premise_remain_separate_cuts() {
 #[test]
 fn each_case_branch_allocates_rows_only_for_the_values_it_names() {
     const NAMESPACE: usize = 200_000;
-    let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let integer = unsigned_integer_type(8);
     let scalar_type = ScalarType::Integer(integer);
     let values = IdTable::from_rows((0..NAMESPACE).map(|position| {
         (
@@ -1963,7 +1934,7 @@ fn each_case_branch_allocates_rows_only_for_the_values_it_names() {
     .unwrap();
     let id = values.identity_at(NAMESPACE - 1).unwrap();
     let input = ScalarTerm::value(id, scalar_type);
-    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
+    let literal = |n| unsigned_literal(integer, n);
     let goal = Proposition::LessOrEqual(input.clone(), literal(255));
     let cut = Proposition::Disjunction(vec![
         Proposition::LessThan(input.clone(), literal(10)),
@@ -1975,7 +1946,7 @@ fn each_case_branch_allocates_rows_only_for_the_values_it_names() {
     let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
     prover.remaining_case_combinations = 1;
     let proof = prover.split(&goal).unwrap();
-    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+    admit_proof(&context, &goal, &assumptions, &[], &proof);
     assert_eq!(prover.activity.started, 3, "the root and both branches");
     assert!(
         prover.activity.value_rows <= 3 * 4,
@@ -1987,12 +1958,12 @@ fn each_case_branch_allocates_rows_only_for_the_values_it_names() {
 
 #[test]
 fn case_search_does_not_materialize_exhausted_or_active_cuts() {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let integer = unsigned_integer_type(8);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let id = values.push(parameter_row(scalar_type, 0));
     let input = ScalarTerm::value(id, scalar_type);
-    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
+    let literal = |n| unsigned_literal(integer, n);
     let goal = Proposition::LessOrEqual(input.clone(), literal(255));
     let cut = Proposition::Disjunction(vec![
         Proposition::LessThan(input.clone(), literal(10)),
@@ -2005,7 +1976,7 @@ fn case_search_does_not_materialize_exhausted_or_active_cuts() {
     prover.remaining_case_combinations = 1;
     let proof = prover.split(&goal).unwrap();
     assert_eq!(prover.remaining_case_combinations, 0);
-    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+    admit_proof(&context, &goal, &assumptions, &[], &proof);
     assert_eq!(prover.activity.disjunction_materializations, 1);
     assert_eq!(prover.activity.started, 3);
 
@@ -2100,7 +2071,7 @@ fn case_search_does_not_materialize_exhausted_or_active_cuts() {
 #[test]
 fn remaining_capacity_bounds_the_exact_sum_and_its_use() {
     let mut activity = ProofSearchActivity::default();
-    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer = unsigned_integer_type(64);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let [position, count, length, capacity, next] = [
@@ -2168,34 +2139,26 @@ fn remaining_capacity_bounds_the_exact_sum_and_its_use() {
         (&sum_fits, arithmetic_axioms.as_slice()),
         (&next_in_bounds, evaluated_axioms.as_slice()),
     ] {
-        let proof = Prover::new(&context, &assumptions, axioms, &values, &mut activity)
-            .prove(goal)
-            .unwrap();
-        proof_admission::accept_proof_evidence(&context, goal, &assumptions, axioms, &proof)
-            .unwrap();
+        prove_and_admit_with_activity(&context, &assumptions, axioms, &values, &mut activity, goal);
         let reversed = [
             assumptions[0].clone(),
             Proposition::LessOrEqual(capacity.clone(), count.clone()),
         ];
-        assert!(
-            Prover::new(&context, &reversed, axioms, &values, &mut activity)
-                .prove(goal)
-                .is_err()
-        );
+        assert_unproved_with_activity(&context, &reversed, axioms, &values, &mut activity, goal);
     }
 }
 
 #[test]
 fn strict_index_inside_remaining_capacity() {
     let mut activity = ProofSearchActivity::default();
-    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer = unsigned_integer_type(64);
     let scalar = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let [start, count, index] = [0, 1, 2].map(|position| {
         let id = values.push(parameter_row(scalar, position));
         ScalarTerm::value(id, scalar)
     });
-    let limit = ScalarTerm::integer(integer, IntegerValue::Unsigned(8184)).unwrap();
+    let limit = unsigned_literal(integer, 8184);
     let remaining =
         ScalarTerm::exact_integer_subtract(integer, limit.clone(), start.clone()).unwrap();
     let sum = ScalarTerm::exact_integer_add(integer, start, index.clone()).unwrap();
@@ -2206,16 +2169,9 @@ fn strict_index_inside_remaining_capacity() {
         capacity.clone(),
         Proposition::LessThan(index.clone(), count.clone()),
     ];
-    let proof = Prover::new(&context, &strict, &[], &values, &mut activity)
-        .prove(&goal)
-        .unwrap();
-    proof_admission::accept_proof_evidence(&context, &goal, &strict, &[], &proof).unwrap();
+    prove_and_admit_with_activity(&context, &strict, &[], &values, &mut activity, &goal);
     let inclusive = [capacity, Proposition::LessOrEqual(index, count)];
-    assert!(
-        Prover::new(&context, &inclusive, &[], &values, &mut activity)
-            .prove(&goal)
-            .is_err()
-    );
+    assert_unproved_with_activity(&context, &inclusive, &[], &values, &mut activity, &goal);
 }
 
 #[test]
@@ -2246,44 +2202,32 @@ fn ieee_order_search_uses_only_connected_ordered_premises() {
     );
     let context = PropositionContext::from_value_types([(id, scalar)]).unwrap();
     let assumptions = [premise.clone()];
-    let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
-        .prove(&goal)
-        .unwrap();
-    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
-    assert!(
-        Prover::new(&context, &[], &[], &values, &mut activity)
-            .prove(&goal)
-            .is_err()
-    );
+    prove_and_admit_with_activity(&context, &assumptions, &[], &values, &mut activity, &goal);
+    assert_unproved_with_activity(&context, &[], &[], &values, &mut activity, &goal);
     let complement = relation(
         Kind::NotLessThan,
         literal(0x3fd0_0000_0000_0000),
         value.clone(),
     );
-    assert!(
-        Prover::new(&context, &[complement], &[], &values, &mut activity)
-            .prove(&goal)
-            .is_err()
-    );
+    assert_unproved_with_activity(&context, &[complement], &[], &values, &mut activity, &goal);
     let nan_bound = relation(
         Kind::LessOrEqual,
         value.clone(),
         literal(0x7ff8_0000_0000_0042),
     );
-    assert!(
-        Prover::new(&context, &[nan_bound], &[], &values, &mut activity)
-            .prove(&goal)
-            .is_err()
-    );
+    assert_unproved_with_activity(&context, &[nan_bound], &[], &values, &mut activity, &goal);
     let negative_zero = literal(0x8000_0000_0000_0000);
     let zero_bound = relation(Kind::LessOrEqual, value.clone(), literal(0));
     let zero_goal = relation(Kind::LessOrEqual, value, negative_zero);
     let assumptions = [zero_bound];
-    let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
-        .prove(&zero_goal)
-        .unwrap();
-    proof_admission::accept_proof_evidence(&context, &zero_goal, &assumptions, &[], &proof)
-        .unwrap();
+    prove_and_admit_with_activity(
+        &context,
+        &assumptions,
+        &[],
+        &values,
+        &mut activity,
+        &zero_goal,
+    );
 }
 
 #[test]
@@ -2310,27 +2254,24 @@ fn ieee_equality_chains_through_signed_zeros_and_refutes_its_complement() {
     let zero = literal(0);
     let assumptions = [relation(Kind::Equal, negative_zero.clone(), value.clone())];
     let equal = relation(Kind::Equal, zero.clone(), value.clone());
-    let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
-        .prove(&equal)
-        .unwrap();
-    proof_admission::accept_proof_evidence(&context, &equal, &assumptions, &[], &proof).unwrap();
-    let refuted = Proposition::Implication {
-        premise: Box::new(relation(Kind::NotEqual, zero.clone(), value.clone())),
-        conclusion: Box::new(Proposition::Falsehood),
-    };
-    let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
-        .prove(&refuted)
-        .unwrap();
-    proof_admission::accept_proof_evidence(&context, &refuted, &assumptions, &[], &proof).unwrap();
+    prove_and_admit_with_activity(&context, &assumptions, &[], &values, &mut activity, &equal);
+    let refuted = implication_proposition(
+        relation(Kind::NotEqual, zero.clone(), value.clone()),
+        Proposition::Falsehood,
+    );
+    prove_and_admit_with_activity(
+        &context,
+        &assumptions,
+        &[],
+        &values,
+        &mut activity,
+        &refuted,
+    );
     let ordered = [
         relation(Kind::LessOrEqual, value.clone(), zero.clone()),
         relation(Kind::LessOrEqual, zero.clone(), value.clone()),
     ];
-    assert!(
-        Prover::new(&context, &ordered, &[], &values, &mut activity)
-            .prove(&equal)
-            .is_err()
-    );
+    assert_unproved_with_activity(&context, &ordered, &[], &values, &mut activity, &equal);
     let nan = literal(0x7fc0_0000);
     let through_nan = [relation(Kind::Equal, nan.clone(), value.clone())];
     assert!(
@@ -2393,9 +2334,7 @@ fn ieee_literal_and_copy_equations_reach_the_closed_kernel_judgment() {
             let result = Prover::new(&context, &[], &axioms, &values, &mut activity).prove(&goal);
             assert_eq!(result.is_ok(), expected);
             if let Ok(proof) = result {
-                let accepted =
-                    proof_admission::accept_proof_evidence(&context, &goal, &[], &axioms, &proof)
-                        .unwrap();
+                let accepted = admit_proof(&context, &goal, &[], &axioms, &proof);
                 assert_eq!(accepted.semantic_axioms.len(), 2);
             }
         }
@@ -2404,8 +2343,8 @@ fn ieee_literal_and_copy_equations_reach_the_closed_kernel_judgment() {
 
 #[test]
 fn range_endpoint_survives_a_guard_on_the_unfolded_definition() {
-    let narrow = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
-    let wide = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let narrow = unsigned_integer_type(32);
+    let wide = unsigned_integer_type(64);
     let mut values = IdTable::default();
     let [read, other, alias, member] =
         [(0, narrow), (1, narrow), (2, narrow), (3, wide)].map(|(position, ty)| {
@@ -2416,7 +2355,7 @@ fn range_endpoint_survives_a_guard_on_the_unfolded_definition() {
     let term = |id| ScalarTerm::value(id, ScalarType::Integer(narrow));
     let widen = |id| ScalarTerm::integer_widen(narrow, wide, term(id)).unwrap();
     let value = ScalarTerm::value(member, ScalarType::Integer(wide));
-    let literal = |n| ScalarTerm::integer(wide, IntegerValue::Unsigned(n)).unwrap();
+    let literal = |n| unsigned_literal(wide, n);
     for guarded in [read, other] {
         let axioms = [
             Proposition::Equal(term(alias), term(read)),
@@ -2433,14 +2372,7 @@ fn range_endpoint_survives_a_guard_on_the_unfolded_definition() {
             let goal = Prover::oriented(&value, literal(endpoint), direction);
             if guarded == read {
                 assert_eq!(bound.proof.conclusion, goal);
-                proof_admission::accept_proof_evidence(
-                    &context,
-                    &goal,
-                    &premises,
-                    &axioms,
-                    &bound.proof,
-                )
-                .unwrap();
+                admit_proof(&context, &goal, &premises, &axioms, &bound.proof);
             } else {
                 assert_ne!(bound.proof.conclusion, goal);
                 assert!(prover.prove(&goal).is_err());
@@ -2451,8 +2383,8 @@ fn range_endpoint_survives_a_guard_on_the_unfolded_definition() {
 
 #[test]
 fn a_strict_comparison_proves_the_same_order_on_widened_results() {
-    let narrow = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
-    let wide = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let narrow = unsigned_integer_type(32);
+    let wide = unsigned_integer_type(64);
     let scalar_type = ScalarType::Integer(narrow);
     let mut values = IdTable::default();
     let [left, right] = [0, 1].map(|position| {
@@ -2466,7 +2398,7 @@ fn a_strict_comparison_proves_the_same_order_on_widened_results() {
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &premises, &[], &values, &mut activity);
     let proof = prover.prove(&goal).unwrap();
-    proof_admission::accept_proof_evidence(&context, &goal, &premises, &[], &proof).unwrap();
+    admit_proof(&context, &goal, &premises, &[], &proof);
     assert!(
         prover
             .prove(&Proposition::LessOrEqual(right, left))
@@ -2479,15 +2411,10 @@ fn compound_exact_orders_prove_value_relations_and_reject_unsound_variants() {
     use proof_admission::MathematicalCoreDecision;
     let mut activity = ProofSearchActivity::default();
 
-    let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let u64_type = unsigned_integer_type(64);
     let u64_scalar = ScalarType::Integer(u64_type);
-    let mut values = IdTable::default();
-    let [index, offset, length] = [0, 1, 2].map(|position| {
-        let id = values.push(parameter_row(u64_scalar, position));
-        ScalarTerm::value(id, u64_scalar)
-    });
-    let context = proof_context(&values);
-    let lit = |n| ScalarTerm::integer(u64_type, IntegerValue::Unsigned(n)).unwrap();
+    let (values, context, [index, offset, length]) = parameter_terms(u64_scalar);
+    let lit = |n| unsigned_literal(u64_type, n);
     let add = |a: &ScalarTerm, b: &ScalarTerm| {
         ScalarTerm::exact_integer_add(u64_type, a.clone(), b.clone()).unwrap()
     };
@@ -2537,12 +2464,14 @@ fn compound_exact_orders_prove_value_relations_and_reject_unsound_variants() {
         ),
     ] {
         let assumptions = [assumption];
-        let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
-            .prove(goal)
-            .unwrap_or_else(|err| panic!("failed on {assumptions:?} |- {goal:?}: {err}"));
-        let accepted =
-            proof_admission::accept_proof_evidence(&context, goal, &assumptions, &[], &proof)
-                .unwrap();
+        let (_, accepted) = prove_and_admit_with_activity(
+            &context,
+            &assumptions,
+            &[],
+            &values,
+            &mut activity,
+            goal,
+        );
         assert!(
             matches!(
                 accepted.mathematical_core,
@@ -2586,18 +2515,10 @@ fn compound_exact_orders_prove_value_relations_and_reject_unsound_variants() {
     }
 
     // Signed offsets may be negative unless proved `>= 0` or `> 0`.
-    let i64_type = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+    let i64_type = signed_integer_type(64);
     let i64_scalar = ScalarType::Integer(i64_type);
-    let mut signed_values = IdTable::default();
-    let [a, d, b] = [0, 1, 2].map(|position| {
-        let id = signed_values.push(parameter_row(i64_scalar, position));
-        ScalarTerm::value(id, i64_scalar)
-    });
-    let signed_context = PropositionContext::from_value_types(
-        signed_values.iter().map(|(id, row)| (id, row.scalar_type)),
-    )
-    .unwrap();
-    let signed_zero = ScalarTerm::integer(i64_type, IntegerValue::Signed(0)).unwrap();
+    let (signed_values, signed_context, [a, d, b]) = parameter_terms(i64_scalar);
+    let signed_zero = signed_literal(i64_type, 0);
     let signed_sum = ScalarTerm::exact_integer_add(i64_type, a.clone(), d.clone()).unwrap();
     let signed_diff = ScalarTerm::exact_integer_subtract(i64_type, b.clone(), d.clone()).unwrap();
     let signed_goal = Proposition::LessOrEqual(a.clone(), b.clone());
@@ -2606,39 +2527,27 @@ fn compound_exact_orders_prove_value_relations_and_reject_unsound_variants() {
         Proposition::LessThan(signed_sum.clone(), b.clone()),
         Proposition::LessOrEqual(a, signed_diff),
     ] {
-        assert!(
-            Prover::new(
-                &signed_context,
-                &[unguarded],
-                &[],
-                &signed_values,
-                &mut activity
-            )
-            .prove(&signed_goal)
-            .is_err()
+        assert_unproved_with_activity(
+            &signed_context,
+            &[unguarded],
+            &[],
+            &signed_values,
+            &mut activity,
+            &signed_goal,
         );
     }
     let guarded = [
         Proposition::LessThan(signed_sum, b),
         Proposition::LessOrEqual(signed_zero, d),
     ];
-    let proof = Prover::new(
+    let (_, accepted) = prove_and_admit_with_activity(
         &signed_context,
         &guarded,
         &[],
         &signed_values,
         &mut activity,
-    )
-    .prove(&signed_strict_goal)
-    .unwrap();
-    let accepted = proof_admission::accept_proof_evidence(
-        &signed_context,
         &signed_strict_goal,
-        &guarded,
-        &[],
-        &proof,
-    )
-    .unwrap();
+    );
     assert!(matches!(
         accepted.mathematical_core,
         MathematicalCoreDecision::Judged(_)
@@ -2648,7 +2557,7 @@ fn compound_exact_orders_prove_value_relations_and_reject_unsound_variants() {
 #[test]
 fn compound_constant_offsets_tighten_literal_and_chained_bounds_without_poisoning_ssa_results() {
     let mut activity = ProofSearchActivity::default();
-    let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let u8_type = unsigned_integer_type(8);
     let u8_scalar = ScalarType::Integer(u8_type);
     let mut values = IdTable::default();
     let [index_id, limit_id, count_id, next_id] = [
@@ -2661,7 +2570,7 @@ fn compound_constant_offsets_tighten_literal_and_chained_bounds_without_poisonin
     let [index, limit, count, next] =
         [index_id, limit_id, count_id, next_id].map(|id| ScalarTerm::value(id, u8_scalar));
     let context = proof_context(&values);
-    let lit = |n| ScalarTerm::integer(u8_type, IntegerValue::Unsigned(n)).unwrap();
+    let lit = |n| unsigned_literal(u8_type, n);
     let add = |a: &ScalarTerm, b: &ScalarTerm| {
         ScalarTerm::exact_integer_add(u8_type, a.clone(), b.clone()).unwrap()
     };
@@ -2736,18 +2645,10 @@ fn compound_constant_offsets_tighten_literal_and_chained_bounds_without_poisonin
                 },
             )
         );
-        proof_admission::accept_proof_evidence(
-            &context,
-            &exact_goal,
-            &assumptions,
-            &[],
-            &bound.proof,
-        )
-        .unwrap();
+        admit_proof(&context, &exact_goal, &assumptions, &[], &bound.proof);
     }
     let proof = prover.prove(&exact_goal).unwrap();
-    proof_admission::accept_proof_evidence(&context, &exact_goal, &assumptions, &[], &proof)
-        .unwrap();
+    admit_proof(&context, &exact_goal, &assumptions, &[], &proof);
     assert!(
         prover
             .prove(&Proposition::LessOrEqual(index.clone(), lit(1)))
@@ -2767,7 +2668,7 @@ fn compound_constant_offsets_tighten_literal_and_chained_bounds_without_poisonin
         Proposition::LessOrEqual(lit(2), count.clone()),
     ] {
         let proof = prover.prove(&goal).unwrap();
-        proof_admission::accept_proof_evidence(&context, &goal, &chained, &[], &proof).unwrap();
+        admit_proof(&context, &goal, &chained, &[], &proof);
     }
     assert!(
         prover
@@ -2796,19 +2697,12 @@ fn compound_constant_offsets_tighten_literal_and_chained_bounds_without_poisonin
     );
     let next_goal = Proposition::LessOrEqual(next, lit(6));
     let proof = prover.prove(&next_goal).unwrap();
-    proof_admission::accept_proof_evidence(
-        &context,
-        &next_goal,
-        &ssa_assumptions,
-        &ssa_axioms,
-        &proof,
-    )
-    .unwrap();
+    admit_proof(&context, &next_goal, &ssa_assumptions, &ssa_axioms, &proof);
 }
 
 #[test]
 fn numeric_conclusions_use_checked_implications_and_keep_their_premises() {
-    let byte = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let byte = unsigned_integer_type(8);
     let mut values = IdTable::default();
     let condition = values.push(parameter_row(ScalarType::Boolean, 0));
     let read = values.push(parameter_row(ScalarType::Integer(byte), 1));
@@ -2819,68 +2713,43 @@ fn numeric_conclusions_use_checked_implications_and_keep_their_premises() {
     );
     let goal = Proposition::LessOrEqual(
         ScalarTerm::value(read, ScalarType::Integer(byte)),
-        ScalarTerm::integer(byte, IntegerValue::Unsigned(127)).unwrap(),
+        unsigned_literal(byte, 127),
     );
-    let implication = Proposition::Implication {
-        premise: Box::new(premise.clone()),
-        conclusion: Box::new(goal.clone()),
-    };
+    let implication = implication_proposition(premise.clone(), goal.clone());
     let assumptions = [premise.clone(), implication.clone()];
     let mut activity = ProofSearchActivity::default();
-    let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
-        .prove(&goal)
-        .unwrap();
-    let accepted =
-        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+    let (_, accepted) =
+        prove_and_admit_with_activity(&context, &assumptions, &[], &values, &mut activity, &goal);
     assert_eq!(accepted.assumptions.len(), 2);
     let observed = ScalarTerm::value(read, ScalarType::Integer(byte));
-    let literal = ScalarTerm::integer(byte, IntegerValue::Unsigned(7)).unwrap();
+    let literal = unsigned_literal(byte, 7);
     let equality = Proposition::Equal(observed.clone(), literal.clone());
     let reversed = [
         premise.clone(),
-        Proposition::Implication {
-            premise: Box::new(premise.clone()),
-            conclusion: Box::new(Proposition::Equal(literal, observed)),
-        },
+        implication_proposition(premise.clone(), Proposition::Equal(literal, observed)),
     ];
-    let proof = Prover::new(&context, &reversed, &[], &values, &mut activity)
-        .prove(&equality)
-        .unwrap();
-    let accepted =
-        proof_admission::accept_proof_evidence(&context, &equality, &reversed, &[], &proof)
-            .unwrap();
+    let (_, accepted) =
+        prove_and_admit_with_activity(&context, &reversed, &[], &values, &mut activity, &equality);
     assert_eq!(accepted.assumptions.len(), 2);
 
     for missing in [
         vec![premise],
         vec![implication],
-        vec![Proposition::Implication {
-            premise: Box::new(goal.clone()),
-            conclusion: Box::new(goal.clone()),
-        }],
+        vec![implication_proposition(goal.clone(), goal.clone())],
     ] {
-        assert!(
-            Prover::new(&context, &missing, &[], &values, &mut activity)
-                .prove(&goal)
-                .is_err()
-        );
+        assert_unproved_with_activity(&context, &missing, &[], &values, &mut activity, &goal);
     }
 }
 
 #[test]
 fn irrelevant_subtraction_endpoints_do_not_start_sign_searches() {
-    let integer = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+    let integer = signed_integer_type(64);
     let scalar = ScalarType::Integer(integer);
-    let mut values = IdTable::default();
-    let [subject, other] = [0, 1].map(|position| {
-        let id = values.push(parameter_row(scalar, position));
-        ScalarTerm::value(id, scalar)
-    });
-    let context = proof_context(&values);
+    let (values, context, [subject, other]) = parameter_terms(scalar);
     let ScalarTerm::Value { id, .. } = subject else {
         unreachable!();
     };
-    let three = ScalarTerm::integer(integer, IntegerValue::Signed(3)).unwrap();
+    let three = signed_literal(integer, 3);
     let difference =
         ScalarTerm::exact_integer_subtract(integer, other.clone(), subject.clone()).unwrap();
     let assumptions = [Proposition::LessOrEqual(three, difference)];
@@ -2908,15 +2777,13 @@ fn irrelevant_subtraction_endpoints_do_not_start_sign_searches() {
 
 #[test]
 fn unsigned_carrier_endpoint_uses_the_existing_checked_primitive() {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer = unsigned_integer_type(64);
     let scalar = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let id = values.push(parameter_row(scalar, 0));
     let context = PropositionContext::from_value_types([(id, scalar)]).unwrap();
-    let goal = Proposition::LessOrEqual(
-        ScalarTerm::integer(integer, IntegerValue::Unsigned(0)).unwrap(),
-        ScalarTerm::value(id, scalar),
-    );
+    let goal =
+        Proposition::LessOrEqual(unsigned_literal(integer, 0), ScalarTerm::value(id, scalar));
     let mut activity = ProofSearchActivity::default();
     let proof = Prover::new(&context, &[], &[], &values, &mut activity)
         .prove(&goal)
@@ -2925,69 +2792,52 @@ fn unsigned_carrier_endpoint_uses_the_existing_checked_primitive() {
         proof.rule,
         ProofRule::Primitive(PrimitiveJudgment::IntegerCarrierBound)
     ));
-    let accepted =
-        proof_admission::accept_proof_evidence(&context, &goal, &[], &[], &proof).unwrap();
+    let accepted = admit_proof(&context, &goal, &[], &[], &proof);
     assert!(accepted.assumptions.is_empty());
     assert!(accepted.semantic_axioms.is_empty());
 
-    let signed = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+    let signed = signed_integer_type(64);
     let scalar = ScalarType::Integer(signed);
     let mut values = IdTable::default();
     let id = values.push(parameter_row(scalar, 0));
     let context = PropositionContext::from_value_types([(id, scalar)]).unwrap();
-    let goal = Proposition::LessOrEqual(
-        ScalarTerm::integer(signed, IntegerValue::Signed(0)).unwrap(),
-        ScalarTerm::value(id, scalar),
-    );
-    assert!(
-        Prover::new(&context, &[], &[], &values, &mut activity)
-            .prove(&goal)
-            .is_err()
-    );
+    let goal = Proposition::LessOrEqual(signed_literal(signed, 0), ScalarTerm::value(id, scalar));
+    assert_unproved_with_activity(&context, &[], &[], &values, &mut activity, &goal);
 }
 
 #[test]
 fn falsehood_implications_do_not_restart_the_same_contradiction_search() {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer = unsigned_integer_type(64);
     let scalar = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let id = values.push(parameter_row(scalar, 0));
     let context = PropositionContext::from_value_types([(id, scalar)]).unwrap();
     let value = ScalarTerm::value(id, scalar);
-    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
+    let literal = |n| unsigned_literal(integer, n);
     let premise = Proposition::LessOrEqual(value.clone(), literal(3));
-    let excludes = Proposition::Implication {
-        premise: Box::new(premise.clone()),
-        conclusion: Box::new(Proposition::Falsehood),
-    };
+    let excludes = implication_proposition(premise.clone(), Proposition::Falsehood);
     let mut activity = ProofSearchActivity::default();
-    assert!(
-        Prover::new(
-            &context,
-            std::slice::from_ref(&excludes),
-            &[],
-            &values,
-            &mut activity,
-        )
-        .prove(&Proposition::Falsehood)
-        .is_err()
+    assert_unproved_with_activity(
+        &context,
+        std::slice::from_ref(&excludes),
+        &[],
+        &values,
+        &mut activity,
+        &Proposition::Falsehood,
     );
     assert_eq!(activity.contradiction_searches, 1);
 
     // A proved antecedent still eliminates its implication, with both actual
     // assumptions cited in the proof evidence.
     let assumptions = [excludes.clone(), premise];
-    let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
-        .prove(&Proposition::Falsehood)
-        .unwrap();
-    let accepted = proof_admission::accept_proof_evidence(
+    let (_, accepted) = prove_and_admit_with_activity(
         &context,
-        &Proposition::Falsehood,
         &assumptions,
         &[],
-        &proof,
-    )
-    .unwrap();
+        &values,
+        &mut activity,
+        &Proposition::Falsehood,
+    );
     assert_eq!(accepted.assumptions.len(), 2);
 
     // The outer contradiction pass remains available when a different pair
@@ -2997,24 +2847,21 @@ fn falsehood_implications_do_not_restart_the_same_contradiction_search() {
         Proposition::LessOrEqual(value.clone(), literal(5)),
         Proposition::LessOrEqual(literal(8), value),
     ];
-    let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
-        .prove(&Proposition::Falsehood)
-        .unwrap();
-    proof_admission::accept_proof_evidence(
+    prove_and_admit_with_activity(
         &context,
-        &Proposition::Falsehood,
         &assumptions,
         &[],
-        &proof,
-    )
-    .unwrap();
+        &values,
+        &mut activity,
+        &Proposition::Falsehood,
+    );
 }
 
 #[test]
 fn contradictory_strict_orders_discharge_an_unrelated_goal_with_an_admitted_proof_evidence() {
-    use semantic_vocabulary::{IntegerType, IntegerValue};
+    use semantic_vocabulary::IntegerValue;
     let mut activity = ProofSearchActivity::default();
-    let signed = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+    let signed = signed_integer_type(32);
     let scalar = ScalarType::Integer(signed);
     let mut values = IdTable::default();
     let [x, y, z] = [1, 2, 3].map(|raw| {
@@ -3039,8 +2886,7 @@ fn contradictory_strict_orders_discharge_an_unrelated_goal_with_an_admitted_proo
         let result = Prover::new(&context, &assumptions, &[], &values, &mut activity).prove(&goal);
         assert_eq!(result.is_ok(), inconsistent);
         if let Ok(proof) = result {
-            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
-                .unwrap();
+            admit_proof(&context, &goal, &assumptions, &[], &proof);
         }
     }
 }
@@ -3050,7 +2896,7 @@ fn dense_order_arrivals_copy_only_the_bounds_the_proof_evidence_uses() {
     // The relations have quadratic size, but they all carry the same endpoint.
     // Replaying equal endpoints must not copy a growing proof evidence record per edge.
     for count in [4, 8, 16] {
-        let integer = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let integer = unsigned_integer_type(32);
         let scalar_type = ScalarType::Integer(integer);
         let mut values = IdTable::default();
         let inputs: Vec<_> = (0..count)
@@ -3060,7 +2906,7 @@ fn dense_order_arrivals_copy_only_the_bounds_the_proof_evidence_uses() {
             })
             .collect();
         let context = proof_context(&values);
-        let limit = ScalarTerm::integer(integer, IntegerValue::Unsigned(9)).unwrap();
+        let limit = unsigned_literal(integer, 9);
         let goal = Proposition::LessOrEqual(inputs[count - 1].clone(), limit.clone());
         let mut assumptions = vec![Proposition::LessOrEqual(inputs[0].clone(), limit)];
         for (left, input) in inputs.iter().enumerate() {
@@ -3073,9 +2919,7 @@ fn dense_order_arrivals_copy_only_the_bounds_the_proof_evidence_uses() {
         let mut activity = ProofSearchActivity::default();
         let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
         let proof = prover.prove(&goal).unwrap();
-        let accepted =
-            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
-                .unwrap();
+        let accepted = admit_proof(&context, &goal, &assumptions, &[], &proof);
         assert!(accepted.assumptions.iter().any(|used| used.index == 0));
         assert!(accepted.assumptions.iter().any(|used| used.index > 0));
         assert!(
@@ -3087,31 +2931,21 @@ fn dense_order_arrivals_copy_only_the_bounds_the_proof_evidence_uses() {
         // Without the literal arrival, all subjects can be 10. Keep this
         // semantic falsifier small; the growing cases above measure work.
         if count == 4 {
-            assert!(
-                Prover::new(
-                    &context,
-                    &assumptions[1..],
-                    &[],
-                    &values,
-                    &mut ProofSearchActivity::default(),
-                )
-                .prove(&goal)
-                .is_err()
-            );
+            assert_unproved(&context, &assumptions[1..], &[], &values, &goal);
         }
     }
 }
 
 #[test]
 fn an_undecided_comparison_does_not_copy_its_endpoint_proofs() {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let integer = unsigned_integer_type(8);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let [left_id, right_id] =
         [0, 1].map(|position| values.push(parameter_row(scalar_type, position)));
     let left = ScalarTerm::value(left_id, scalar_type);
     let right = ScalarTerm::value(right_id, scalar_type);
-    let limit = ScalarTerm::integer(integer, IntegerValue::Unsigned(8)).unwrap();
+    let limit = unsigned_literal(integer, 8);
     let assumptions = [
         Proposition::LessOrEqual(left.clone(), limit.clone()),
         Proposition::LessOrEqual(limit, right.clone()),
@@ -3130,8 +2964,7 @@ fn an_undecided_comparison_does_not_copy_its_endpoint_proofs() {
     assert_eq!(prover.activity.bound_value_searches, 2);
     assert_eq!(prover.activity.bound_proof_evidence_copies, 2);
     let goal = Proposition::LessOrEqual(left, right);
-    let accepted =
-        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+    let accepted = admit_proof(&context, &goal, &assumptions, &[], &proof);
     assert_eq!(
         accepted
             .assumptions
@@ -3144,7 +2977,7 @@ fn an_undecided_comparison_does_not_copy_its_endpoint_proofs() {
 
 #[test]
 fn discarded_compound_endpoints_keep_queries_without_copying_their_bound() {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let integer = unsigned_integer_type(8);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let [subject_id, limit_id, offset_id] =
@@ -3152,7 +2985,7 @@ fn discarded_compound_endpoints_keep_queries_without_copying_their_bound() {
     let [subject, limit, offset] =
         [subject_id, limit_id, offset_id].map(|id| ScalarTerm::value(id, scalar_type));
     let context = proof_context(&values);
-    let literal = |value| ScalarTerm::integer(integer, IntegerValue::Unsigned(value)).unwrap();
+    let literal = |value| unsigned_literal(integer, value);
     let difference =
         ScalarTerm::exact_integer_subtract(integer, limit.clone(), offset.clone()).unwrap();
     let assumptions = [
@@ -3189,8 +3022,7 @@ fn discarded_compound_endpoints_keep_queries_without_copying_their_bound() {
     assert!(prover.activity.bound_proof_evidence_copies - before_copies <= 1);
     let goal = Proposition::LessOrEqual(subject.clone(), literal(5));
     let proof = prover.prove(&goal).unwrap();
-    let accepted =
-        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+    let accepted = admit_proof(&context, &goal, &assumptions, &[], &proof);
     assert_eq!(
         accepted
             .assumptions
@@ -3208,7 +3040,7 @@ fn discarded_compound_endpoints_keep_queries_without_copying_their_bound() {
 
 #[test]
 fn selected_relation_bounds_keep_strict_steps_and_equality_direction() {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let integer = unsigned_integer_type(8);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let inputs: Vec<_> = (0..2)
@@ -3219,7 +3051,7 @@ fn selected_relation_bounds_keep_strict_steps_and_equality_direction() {
         .collect();
     let (left, right) = (&inputs[0], &inputs[1]);
     let context = proof_context(&values);
-    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
+    let literal = |n| unsigned_literal(integer, n);
     for direction in [Direction::Upper, Direction::Lower] {
         for relation in [
             Proposition::LessThan(left.clone(), right.clone()),
@@ -3242,12 +3074,14 @@ fn selected_relation_bounds_keep_strict_steps_and_equality_direction() {
             let assumptions = [relation, Prover::oriented(bounded, literal(9), direction)];
             let goal = Prover::oriented(subject, literal(endpoint), direction);
             let mut activity = ProofSearchActivity::default();
-            let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
-                .prove(&goal)
-                .unwrap();
-            let accepted =
-                proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
-                    .unwrap();
+            let (_, accepted) = prove_and_admit_with_activity(
+                &context,
+                &assumptions,
+                &[],
+                &values,
+                &mut activity,
+                &goal,
+            );
             assert!(accepted.assumptions.iter().any(|used| used.index == 0));
             assert!(accepted.assumptions.iter().any(|used| used.index == 1));
             let beyond = match direction {
@@ -3255,10 +3089,13 @@ fn selected_relation_bounds_keep_strict_steps_and_equality_direction() {
                 Direction::Lower => endpoint + 1,
             };
             let unproved = Prover::oriented(subject, literal(beyond), direction);
-            assert!(
-                Prover::new(&context, &assumptions, &[], &values, &mut activity)
-                    .prove(&unproved)
-                    .is_err()
+            assert_unproved_with_activity(
+                &context,
+                &assumptions,
+                &[],
+                &values,
+                &mut activity,
+                &unproved,
             );
         }
     }
@@ -3268,7 +3105,7 @@ fn selected_relation_bounds_keep_strict_steps_and_equality_direction() {
 /// chain. Refusing before the opposite search must copy no bound evidence.
 #[test]
 fn refutation_without_a_closed_endpoint_skips_bound_work() {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+    let integer = unsigned_integer_type(32);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let inputs: Vec<_> = (0..2)
@@ -3304,7 +3141,7 @@ fn refutation_without_a_closed_endpoint_skips_bound_work() {
 /// either conflicting premise leaves a consistent context and must refuse.
 #[test]
 fn literal_endpoint_refutation_keeps_the_actual_conflicting_premises() {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+    let integer = unsigned_integer_type(32);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let inputs: Vec<_> = (0..2)
@@ -3314,7 +3151,7 @@ fn literal_endpoint_refutation_keeps_the_actual_conflicting_premises() {
         })
         .collect();
     let context = proof_context(&values);
-    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
+    let literal = |n| unsigned_literal(integer, n);
     let upper = Proposition::LessOrEqual(inputs[0].clone(), literal(3));
     let lower = Proposition::LessOrEqual(literal(4), inputs[0].clone());
     for reversed in [false, true] {
@@ -3327,18 +3164,13 @@ fn literal_endpoint_refutation_keeps_the_actual_conflicting_premises() {
         } else {
             assumptions.extend([upper.clone(), lower.clone()]);
         }
-        let mut activity = ProofSearchActivity::default();
-        let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
-            .prove(&Proposition::Falsehood)
-            .unwrap();
-        let accepted = proof_admission::accept_proof_evidence(
+        let (_, accepted) = prove_and_admit(
             &context,
-            &Proposition::Falsehood,
             &assumptions,
             &[],
-            &proof,
-        )
-        .unwrap();
+            &values,
+            &Proposition::Falsehood,
+        );
         let mut cited: Vec<_> = accepted.assumptions.iter().map(|used| used.index).collect();
         cited.sort_unstable();
         assert_eq!(cited, [1, 2]);
@@ -3346,24 +3178,14 @@ fn literal_endpoint_refutation_keeps_the_actual_conflicting_premises() {
         for missing in [1, 2] {
             let mut remaining = assumptions.clone();
             remaining.remove(missing);
-            assert!(
-                Prover::new(
-                    &context,
-                    &remaining,
-                    &[],
-                    &values,
-                    &mut ProofSearchActivity::default(),
-                )
-                .prove(&Proposition::Falsehood)
-                .is_err()
-            );
+            assert_unproved(&context, &remaining, &[], &values, &Proposition::Falsehood);
         }
     }
 }
 
 #[test]
 fn a_compound_direct_endpoint_tightens_a_raw_tie_by_its_strict_step() {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let integer = unsigned_integer_type(8);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let [subject_id, limit_id, offset_id] =
@@ -3371,7 +3193,7 @@ fn a_compound_direct_endpoint_tightens_a_raw_tie_by_its_strict_step() {
     let [subject, limit, offset] =
         [subject_id, limit_id, offset_id].map(|id| ScalarTerm::value(id, scalar_type));
     let context = proof_context(&values);
-    let literal = |value| ScalarTerm::integer(integer, IntegerValue::Unsigned(value)).unwrap();
+    let literal = |value| unsigned_literal(integer, value);
     let difference =
         ScalarTerm::exact_integer_subtract(integer, limit.clone(), offset.clone()).unwrap();
     let assumptions = [
@@ -3390,8 +3212,7 @@ fn a_compound_direct_endpoint_tightens_a_raw_tie_by_its_strict_step() {
     );
     let goal = Proposition::LessOrEqual(subject.clone(), literal(4));
     let proof = prover.prove(&goal).unwrap();
-    let accepted =
-        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+    let accepted = admit_proof(&context, &goal, &assumptions, &[], &proof);
     for required in [1, 2, 3] {
         assert!(
             accepted
@@ -3409,7 +3230,7 @@ fn a_compound_direct_endpoint_tightens_a_raw_tie_by_its_strict_step() {
 
 #[test]
 fn discarded_compound_orders_preserve_queries_without_materializing_facts() {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let integer = unsigned_integer_type(8);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let [subject_id, limit_id, offset_id] =
@@ -3417,7 +3238,7 @@ fn discarded_compound_orders_preserve_queries_without_materializing_facts() {
     let [subject, limit, offset] =
         [subject_id, limit_id, offset_id].map(|id| ScalarTerm::value(id, scalar_type));
     let context = proof_context(&values);
-    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
+    let literal = |n| unsigned_literal(integer, n);
     let difference =
         ScalarTerm::exact_integer_subtract(integer, limit.clone(), offset.clone()).unwrap();
     let assumptions = [
@@ -3450,8 +3271,7 @@ fn discarded_compound_orders_preserve_queries_without_materializing_facts() {
     assert_eq!(prover.activity.compound_order_fact_nodes - before_nodes, 0);
     let goal = Proposition::LessOrEqual(subject.clone(), literal(5));
     let proof = prover.prove(&goal).unwrap();
-    let accepted =
-        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+    let accepted = admit_proof(&context, &goal, &assumptions, &[], &proof);
     assert_eq!(
         accepted
             .assumptions
@@ -3482,9 +3302,7 @@ fn discarded_compound_orders_preserve_queries_without_materializing_facts() {
             let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
             let goal = Prover::oriented(&subject, literal(8), direction);
             let proof = prover.prove(&goal).unwrap();
-            let accepted =
-                proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
-                    .unwrap();
+            let accepted = admit_proof(&context, &goal, &assumptions, &[], &proof);
             for index in [0, 1] {
                 assert!(accepted.assumptions.iter().any(|used| used.index == index));
             }
@@ -3515,12 +3333,12 @@ fn disequality_chain(
     Vec<Proposition>,
     Proposition,
 ) {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let integer = unsigned_integer_type(8);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let mut parameter = |position| values.push(parameter_row(scalar_type, position));
     let (x, y) = (parameter(0), parameter(1));
-    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
+    let literal = |n| unsigned_literal(integer, n);
     let x = ScalarTerm::value(x, scalar_type);
     let y = ScalarTerm::value(y, scalar_type);
     let unequal = |subject: &ScalarTerm, k| {
@@ -3551,7 +3369,7 @@ fn sixty_four_goal_relevant_combinations_prove_beside_unrelated_disjunctions() {
     assert_eq!(prover.remaining_case_combinations, 0);
     assert!(!prover.case_combinations_exhausted);
     assert_eq!(prover.activity.disjunction_materializations, 63);
-    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+    admit_proof(&context, &goal, &assumptions, &[], &proof);
 }
 
 #[test]
@@ -3573,14 +3391,12 @@ fn a_sixty_fifth_combination_is_reported_as_exhausted_search() {
 
 #[test]
 fn an_endpoint_counterexample_must_satisfy_all_correlated_choices() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let integer_type = unsigned_integer_type(8);
     let scalar = ScalarType::Integer(integer_type);
     let mut values = IdTable::default();
     let id = values.push(parameter_row(scalar, 0));
     let tag = values.push(parameter_row(ScalarType::Boolean, 1));
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(v, row)| (v, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let x = ScalarTerm::value(id, scalar);
     let b = |v| {
         Proposition::Equal(
@@ -3588,7 +3404,7 @@ fn an_endpoint_counterexample_must_satisfy_all_correlated_choices() {
             ScalarTerm::Boolean(v),
         )
     };
-    let lit = |n| ScalarTerm::integer(integer_type, IntegerValue::Unsigned(n)).unwrap();
+    let lit = |n| unsigned_literal(integer_type, n);
     let eq = |n| Proposition::Equal(x.clone(), lit(n));
     let upper = |n| Proposition::LessOrEqual(x.clone(), lit(n));
     let lower = |n| Proposition::LessOrEqual(lit(n), x.clone());
@@ -3638,7 +3454,7 @@ fn an_endpoint_counterexample_must_satisfy_all_correlated_choices() {
 
 #[test]
 fn equal_strides_prove_the_cross_product_only_with_both_footprints() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer_type = unsigned_integer_type(64);
     let values = parameter_values(ScalarType::Integer(integer_type), 0..6);
     let context = proof_context(&values);
     let scalar =
@@ -3651,10 +3467,7 @@ fn equal_strides_prove_the_cross_product_only_with_both_footprints() {
     let goal = Proposition::IntegerMathEqual(mul(term(1), term(4)), mul(term(3), term(2)));
     // Bytes/count of the first and second run, followed by two independent strides.
     let left = footprint(1, 2, 5);
-    let singleton = Proposition::Equal(
-        scalar(4),
-        ScalarTerm::integer(integer_type, IntegerValue::Unsigned(1)).unwrap(),
-    );
+    let singleton = Proposition::Equal(scalar(4), unsigned_literal(integer_type, 1));
     let cases = [
         (vec![left.clone(), footprint(3, 4, 5)], true),
         (
@@ -3689,14 +3502,14 @@ fn equal_strides_prove_the_cross_product_only_with_both_footprints() {
 
 #[test]
 fn equal_through_equations_cites_only_reachable_first_wins_equalities() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer_type = unsigned_integer_type(64);
     let values = parameter_values(ScalarType::Integer(integer_type), 0..8);
     let context = proof_context(&values);
     let scalar =
         |id| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(integer_type));
     let term = |id| IntegerMathTerm::embed(scalar(id)).unwrap();
     let add = |left, right| IntegerMathTerm::Add(Box::new(left), Box::new(right));
-    let lit = |value| ScalarTerm::integer(integer_type, IntegerValue::Unsigned(value)).unwrap();
+    let lit = |value| unsigned_literal(integer_type, value);
     let assumptions = [
         Proposition::IntegerMathEqual(term(1), add(term(3), term(4))),
         Proposition::IntegerMathEqual(term(2), add(term(3), term(5))),
@@ -3711,22 +3524,21 @@ fn equal_through_equations_cites_only_reachable_first_wins_equalities() {
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
     let proof = prover.equal_through_equations(&goal).unwrap();
-    let accepted =
-        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+    let accepted = admit_proof(&context, &goal, &assumptions, &[], &proof);
     let used: Vec<usize> = accepted.assumptions.iter().map(|used| used.index).collect();
     assert_eq!(used, vec![0, 1, 2]);
 }
 
 #[test]
 fn branch_refutation_offsets_assumption_index_for_restated_math_bound() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer_type = unsigned_integer_type(64);
     let values = parameter_values(ScalarType::Integer(integer_type), 0..3);
     let context = proof_context(&values);
     let scalar =
         |id| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(integer_type));
     let term = |id| IntegerMathTerm::embed(scalar(id)).unwrap();
     let add = |left, right| IntegerMathTerm::Add(Box::new(left), Box::new(right));
-    let lit = |value| ScalarTerm::integer(integer_type, IntegerValue::Unsigned(value)).unwrap();
+    let lit = |value| unsigned_literal(integer_type, value);
     let m_lit = |value| IntegerMathTerm::embed(lit(value)).unwrap();
     // `v1 == v2 + v3` with `v2 <= 10` and `v3 <= 15` lets mathematical bounds
     // prove `v1 <= 25` via `restate_integer_relation`. When `branch` refutes
@@ -3742,18 +3554,14 @@ fn branch_refutation_offsets_assumption_index_for_restated_math_bound() {
         ]),
     ];
     let goal = Proposition::LessOrEqual(scalar(1), lit(20));
-    let mut activity = ProofSearchActivity::default();
-    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
-    let proof = prover.prove(&goal).unwrap();
-    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+    prove_and_admit(&context, &assumptions, &[], &values, &goal);
 }
 
 #[test]
 fn unit_disjunction_pre_refutation_offsets_assumption_index_for_restated_order() {
-    let integer_type = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+    let integer_type = signed_integer_type(64);
     let scalar_type = ScalarType::Integer(integer_type);
-    let values = parameter_values(scalar_type, 0..2);
-    let context = proof_context(&values);
+    let (values, context) = parameter_fixture(scalar_type, 2);
     let scalar = |id| ScalarTerm::value(ValueId::new(id).unwrap(), scalar_type);
     let term = |id| IntegerMathTerm::embed(scalar(id)).unwrap();
     let lit = |value: i64| {
@@ -3781,7 +3589,7 @@ fn unit_disjunction_pre_refutation_offsets_assumption_index_for_restated_order()
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
     let proof = prover.prove(&goal).unwrap();
-    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+    admit_proof(&context, &goal, &assumptions, &[], &proof);
     assert!(prover.unit_disjunction_state.contains(&1));
 }
 
@@ -3793,24 +3601,20 @@ fn unit_disjunction_pre_refutation_offsets_assumption_index_for_restated_order()
 /// substring_search declare such storage).
 #[test]
 fn zeroed_utf8_byte_cases_follow_from_their_impossible_premises() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let integer_type = unsigned_integer_type(8);
     let values = IdTable::<ValueId, ValueRow>::default();
     let context = PropositionContext::default();
-    let byte = |value| ScalarTerm::integer(integer_type, IntegerValue::Unsigned(value)).unwrap();
+    let byte = |value| unsigned_literal(integer_type, value);
     let within = |low, high| {
         Proposition::Conjunction(vec![
             Proposition::LessOrEqual(byte(low), byte(0)),
             Proposition::LessOrEqual(byte(0), byte(high)),
         ])
     };
-    let case = |lead, conclusion| Proposition::Implication {
-        premise: Box::new(Proposition::Equal(byte(lead), byte(0))),
-        conclusion: Box::new(conclusion),
+    let case = |lead, conclusion| {
+        implication_proposition(Proposition::Equal(byte(lead), byte(0)), conclusion)
     };
-    let continuation = |premise, conclusion| Proposition::Implication {
-        premise: Box::new(premise),
-        conclusion: Box::new(conclusion),
-    };
+    let continuation = |premise, conclusion| implication_proposition(premise, conclusion);
     let goal = Proposition::Conjunction(vec![
         Proposition::Disjunction(vec![
             Proposition::LessOrEqual(byte(0), byte(191)),
@@ -3829,10 +3633,7 @@ fn zeroed_utf8_byte_cases_follow_from_their_impossible_premises() {
         continuation(within(194, 223), within(128, 191)),
         continuation(within(240, 244), Proposition::Falsehood),
     ]);
-    let mut activity = ProofSearchActivity::default();
-    let mut prover = Prover::new(&context, &[], &[], &values, &mut activity);
-    let proof = prover.prove(&goal).unwrap();
-    proof_admission::accept_proof_evidence(&context, &goal, &[], &[], &proof).unwrap();
+    prove_and_admit(&context, &[], &[], &values, &goal);
 }
 
 #[test]
@@ -3845,15 +3646,13 @@ fn deep_saturating_contract_equality_chain_proves_on_two_mib_stack() {
         .stack_size(2 * 1024 * 1024)
         .spawn(|| {
             let depth: u32 = 250;
-            let integer_type = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+            let integer_type = signed_integer_type(32);
             let scalar_type = ScalarType::Integer(integer_type);
             let values = parameter_values(scalar_type, 0..=depth + 1);
             let context = proof_context(&values);
             let vid = |index: u32| ValueId::new(u64::from(index) + 1).unwrap();
             let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
-            let lit = |value: i128| {
-                ScalarTerm::integer(integer_type, IntegerValue::Signed(value)).unwrap()
-            };
+            let lit = |value: i128| signed_literal(integer_type, value);
             let one_term = scalar(depth + 1);
             let mut assumptions = Vec::with_capacity(depth as usize + 3);
             assumptions.push(Proposition::Equal(one_term.clone(), lit(1)));
@@ -3880,8 +3679,7 @@ fn deep_saturating_contract_equality_chain_proves_on_two_mib_stack() {
             );
             let goal = Proposition::LessOrEqual(scalar(depth), lit(i128::from(depth) + 10));
             let proof = prover.prove(&goal).unwrap();
-            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
-                .unwrap();
+            admit_proof(&context, &goal, &assumptions, &[], &proof);
         })
         .unwrap();
     handle.join().unwrap();
@@ -3899,15 +3697,13 @@ fn deep_nested_cast_chain_prewarms_on_two_mib_stack() {
         .stack_size(2 * 1024 * 1024)
         .spawn(|| {
             let depth: u32 = 120;
-            let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+            let integer_type = unsigned_integer_type(64);
             let scalar_type = ScalarType::Integer(integer_type);
             let values = parameter_values(scalar_type, 0..=depth);
             let context = proof_context(&values);
             let vid = |index: u32| ValueId::new(u64::from(index) + 1).unwrap();
             let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
-            let lit = |value: u128| {
-                ScalarTerm::integer(integer_type, IntegerValue::Unsigned(value)).unwrap()
-            };
+            let lit = |value: u128| unsigned_literal(integer_type, value);
             let mut assumptions = Vec::with_capacity(depth as usize + 1);
             assumptions.push(Proposition::Equal(scalar(0), lit(0)));
             for step in 0..depth {
@@ -4059,7 +3855,7 @@ fn a_mask_or_an_or_with_a_literal_takes_both_bounds_of_its_operand() {
 
 #[test]
 fn open_self_containing_sum_image_fails_without_exhausting_steps() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer_type = unsigned_integer_type(64);
     let scalar_type = ScalarType::Integer(integer_type);
     // 1: base, 2: addend, 3: sum (= base + addend), 4: outer_limit, 5: guard_limit
     let values = parameter_values(scalar_type, 0..5);
@@ -4097,13 +3893,12 @@ fn open_self_containing_sum_image_fails_without_exhausting_steps() {
     let mut prover = Prover::new(&context, &positive_assumptions, &[], &values, &mut activity);
     let proof = prover.prove(&goal).unwrap();
     assert!(!prover.steps_exhausted());
-    proof_admission::accept_proof_evidence(&context, &goal, &positive_assumptions, &[], &proof)
-        .unwrap();
+    admit_proof(&context, &goal, &positive_assumptions, &[], &proof);
 }
 
 #[test]
 fn mutual_open_sum_cycle_terminates_cleanly_at_landing_limit() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer_type = unsigned_integer_type(64);
     let scalar_type = ScalarType::Integer(integer_type);
     // 1: x, 2: y, 3: step_one (= 1), 4: x_plus (= y + 1), 5: y_plus (= x + 1), 6: limit
     let values = parameter_values(scalar_type, 0..6);
@@ -4137,21 +3932,17 @@ fn mutual_open_sum_cycle_terminates_cleanly_at_landing_limit() {
     // An independent provable goal afterward must still succeed.
     let provable = Proposition::LessOrEqual(scalar(3), scalar(6));
     let proof = prover.prove(&provable).unwrap();
-    proof_admission::accept_proof_evidence(&context, &provable, &assumptions, &[], &proof).unwrap();
+    admit_proof(&context, &provable, &assumptions, &[], &proof);
 
     // Even when `x <= limit` becomes provable under a branch/different prover with `x <= 5`,
     // clean failure caching on truncated searches must not reject a direct fact.
     assumptions.push(Proposition::LessOrEqual(scalar(1), scalar(3)));
-    let mut activity = ProofSearchActivity::default();
-    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
-    let proof = prover.prove(&unprovable).unwrap();
-    proof_admission::accept_proof_evidence(&context, &unprovable, &assumptions, &[], &proof)
-        .unwrap();
+    prove_and_admit(&context, &assumptions, &[], &values, &unprovable);
 }
 
 #[test]
 fn nested_interior_sum_edges_do_not_recurse_reentrantly() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer_type = unsigned_integer_type(64);
     let scalar_type = ScalarType::Integer(integer_type);
     let mut values = IdTable::default();
     let mut next_param = |position: u32| {
@@ -4237,12 +4028,12 @@ fn nested_interior_sum_edges_do_not_recurse_reentrantly() {
     let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
     let provable = Proposition::LessThan(sums[0].clone(), sums[1].clone());
     let proof = prover.prove(&provable).unwrap();
-    proof_admission::accept_proof_evidence(&context, &provable, &assumptions, &[], &proof).unwrap();
+    admit_proof(&context, &provable, &assumptions, &[], &proof);
 }
 
 #[test]
 fn unanimous_disjunction_arm_bounds_discharge_sum_without_splitting() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer_type = unsigned_integer_type(64);
     let scalar_type = ScalarType::Integer(integer_type);
     // 1: x, 2: y, 3: base (24 | 54 | 84), 4: delta (0 | 62),
     // 5: x_low (x & 1), 6: scaled_x (40 * x_low), 7: base_plus (base + scaled_x),
@@ -4340,19 +4131,16 @@ fn unanimous_disjunction_arm_bounds_discharge_sum_without_splitting() {
     let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
     let proof = prover.prove(&valid_goal).unwrap();
     assert_eq!(prover.activity.disjunction_materializations, 0);
-    proof_admission::accept_proof_evidence(&context, &valid_goal, &assumptions, &[], &proof)
-        .unwrap();
+    admit_proof(&context, &valid_goal, &assumptions, &[], &proof);
 
     // Negative twin: 744 is 1 below the worst-case arm sum and must be rejected.
     let too_tight = Proposition::LessOrEqual(scalar(11), lit(744));
-    let mut activity = ProofSearchActivity::default();
-    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
-    assert!(prover.prove(&too_tight).is_err());
+    assert_unproved(&context, &assumptions, &[], &values, &too_tight);
 }
 
 #[test]
 fn disjunction_arm_bounds_compose_with_other_disjunctions() {
-    let integer = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+    let integer = signed_integer_type(8);
     let scalar_type = ScalarType::Integer(integer);
     let value_id = |position| ValueId::new(u64::from(position) + 1).unwrap();
     let values = IdTable::from_rows(
@@ -4361,7 +4149,7 @@ fn disjunction_arm_bounds_compose_with_other_disjunctions() {
     .unwrap();
     let context = proof_context(&values);
     let value = |position| ScalarTerm::value(value_id(position), scalar_type);
-    let literal = |number| ScalarTerm::integer(integer, IntegerValue::Signed(number)).unwrap();
+    let literal = |number| signed_literal(integer, number);
     let alternatives = |subject, first, second| {
         Proposition::Disjunction(vec![
             Proposition::Equal(first, value(subject)),
@@ -4387,8 +4175,7 @@ fn disjunction_arm_bounds_compose_with_other_disjunctions() {
     ] {
         let bound = prover.bound(value_id(2), direction).unwrap();
         assert_eq!(bound.proof.conclusion, goal);
-        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &bound.proof)
-            .unwrap();
+        admit_proof(&context, &goal, &assumptions, &[], &bound.proof);
     }
 
     let too_tight = Proposition::LessOrEqual(value(2), literal(17));
@@ -4397,10 +4184,9 @@ fn disjunction_arm_bounds_compose_with_other_disjunctions() {
 
 #[test]
 fn linear_equations_preserve_weighted_decimal_budget() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer_type = unsigned_integer_type(64);
     let scalar_type = ScalarType::Integer(integer_type);
-    let values = parameter_values(scalar_type, 0..4);
-    let context = proof_context(&values);
+    let (values, context) = parameter_fixture(scalar_type, 4);
     let term = |id| {
         IntegerMathTerm::embed(ScalarTerm::value(ValueId::new(id).unwrap(), scalar_type)).unwrap()
     };
@@ -4432,15 +4218,14 @@ fn linear_equations_preserve_weighted_decimal_budget() {
         let result = prover.prove(&goal);
         assert_eq!(result.is_ok(), valid, "decrement {decrement}: {result:?}");
         if let Ok(proof) = result {
-            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
-                .unwrap();
+            admit_proof(&context, &goal, &assumptions, &[], &proof);
         }
     }
 }
 
 #[test]
 fn linear_order_proves_multi_stride_sum_and_subtract_headroom() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer_type = unsigned_integer_type(64);
     let scalar_type = ScalarType::Integer(integer_type);
     // 1: stride, 2: len, 3: length, 4..=9: s2..=s7, 10: end2 (s2 + len), 11: end7 (s7 + len)
     let values = parameter_values(scalar_type, 0..11);
@@ -4487,10 +4272,8 @@ fn linear_order_proves_multi_stride_sum_and_subtract_headroom() {
     let mut prover = Prover::new(&context, &req_assumptions, &[], &values, &mut activity);
     let proof2 = prover.prove(&goal2).unwrap();
     let proof7 = prover.prove(&goal7).unwrap();
-    proof_admission::accept_proof_evidence(&context, &goal2, &req_assumptions, &[], &proof2)
-        .unwrap();
-    proof_admission::accept_proof_evidence(&context, &goal7, &req_assumptions, &[], &proof7)
-        .unwrap();
+    admit_proof(&context, &goal2, &req_assumptions, &[], &proof2);
+    admit_proof(&context, &goal7, &req_assumptions, &[], &proof7);
 
     // Negative twin 1: `6 * stride + len <= length` does NOT prove `s7 + len <= length`.
     let six_stride_plus_len = ScalarTerm::exact_integer_add(
@@ -4515,8 +4298,7 @@ fn linear_order_proves_multi_stride_sum_and_subtract_headroom() {
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &guard_assumptions, &[], &values, &mut activity);
     let proof_guard = prover.prove(&goal2).unwrap();
-    proof_admission::accept_proof_evidence(&context, &goal2, &guard_assumptions, &[], &proof_guard)
-        .unwrap();
+    admit_proof(&context, &goal2, &guard_assumptions, &[], &proof_guard);
 
     // Negative twin 2: `stride <= length - len` only covers `s1`, not `s2`.
     let mut short_guard = base_defs;
@@ -4524,20 +4306,18 @@ fn linear_order_proves_multi_stride_sum_and_subtract_headroom() {
         scalar(1),
         ScalarTerm::exact_integer_subtract(integer_type, scalar(3), scalar(2)).unwrap(),
     ));
-    let mut activity = ProofSearchActivity::default();
-    let mut prover = Prover::new(&context, &short_guard, &[], &values, &mut activity);
-    assert!(prover.prove(&goal2).is_err());
+    assert_unproved(&context, &short_guard, &[], &values, &goal2);
 }
 
 #[test]
 fn signed_multi_stride_requires_nonnegative_stride_proof() {
-    let integer_type = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+    let integer_type = signed_integer_type(64);
     let scalar_type = ScalarType::Integer(integer_type);
     // 1: stride (i64, possibly negative), 2: len, 3: length, 4: s2 (= stride + stride), 5: s2 + len
     let values = parameter_values(scalar_type, 0..5);
     let vid = |index: u32| ValueId::new(u64::from(index)).unwrap();
     let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
-    let lit = |value: i128| ScalarTerm::integer(integer_type, IntegerValue::Signed(value)).unwrap();
+    let lit = |value: i128| signed_literal(integer_type, value);
     let five_stride_plus_len = ScalarTerm::exact_integer_add(
         integer_type,
         ScalarTerm::exact_integer_multiply(integer_type, lit(5), scalar(1)).unwrap(),
@@ -4559,17 +4339,12 @@ fn signed_multi_stride_requires_nonnegative_stride_proof() {
     let goal = Proposition::LessOrEqual(scalar(5), scalar(3));
 
     // Negative twin: without `0 <= stride`, `5 * (-1) + len < 2 * (-1) + len`.
-    let mut activity = ProofSearchActivity::default();
-    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
-    assert!(prover.prove(&goal).is_err());
+    assert_unproved(&context, &assumptions, &[], &values, &goal);
 
     // Positive twin: once `0 <= stride` is known, `s2 + len <= 5 * stride + len <= length`.
     let mut positive = assumptions;
     positive.push(Proposition::LessOrEqual(lit(0), scalar(1)));
-    let mut activity = ProofSearchActivity::default();
-    let mut prover = Prover::new(&context, &positive, &[], &values, &mut activity);
-    let proof = prover.prove(&goal).unwrap();
-    proof_admission::accept_proof_evidence(&context, &goal, &positive, &[], &proof).unwrap();
+    prove_and_admit(&context, &positive, &[], &values, &goal);
 }
 
 // A fixed-array UTF-8 obligation expands to several implications per byte
@@ -4579,7 +4354,7 @@ fn signed_multi_stride_requires_nonnegative_stride_proof() {
 // bound still admits the antecedent must remain refused.
 #[test]
 fn vacuous_implication_premises_refute_in_place_without_exhausting_steps() {
-    let byte = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let byte = unsigned_integer_type(8);
     let scalar_type = ScalarType::Integer(byte);
     let count = 31u32;
     let extra = 40u32;
@@ -4602,19 +4377,19 @@ fn vacuous_implication_premises_refute_in_place_without_exhausting_steps() {
     for i in 0..count {
         let b = term(i);
         for (low, high) in [(0xC2, 0xDF), (0xE0, 0xEF), (0xF0, 0xF4), (0x80, 0xBF)] {
-            rules.push(Proposition::Implication {
-                premise: Box::new(Proposition::Conjunction(vec![
+            rules.push(implication_proposition(
+                Proposition::Conjunction(vec![
                     Proposition::LessOrEqual(lit(low), b.clone()),
                     Proposition::LessOrEqual(b.clone(), lit(high)),
-                ])),
-                conclusion: Box::new(Proposition::Falsehood),
-            });
+                ]),
+                Proposition::Falsehood,
+            ));
         }
         for exact in [0xE0, 0xED, 0xF0, 0xF4] {
-            rules.push(Proposition::Implication {
-                premise: Box::new(Proposition::Equal(b.clone(), lit(exact))),
-                conclusion: Box::new(Proposition::Falsehood),
-            });
+            rules.push(implication_proposition(
+                Proposition::Equal(b.clone(), lit(exact)),
+                Proposition::Falsehood,
+            ));
         }
     }
     let goal = Proposition::Conjunction(rules);
@@ -4624,14 +4399,12 @@ fn vacuous_implication_premises_refute_in_place_without_exhausting_steps() {
     let proof = prover.prove(&goal).unwrap();
     assert!(!prover.steps_exhausted());
     assert_eq!(activity.started, 1);
-    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+    admit_proof(&context, &goal, &assumptions, &[], &proof);
 
     // Negative twin: relaxing byte 0 to `<= 0xE0` leaves `b0 == 0xE0` possible.
     let mut negative = assumptions;
     negative[0] = Proposition::LessOrEqual(term(0), lit(0xE0));
-    let mut activity = ProofSearchActivity::default();
-    let mut prover = Prover::new(&context, &negative, &[], &values, &mut activity);
-    assert!(prover.prove(&goal).is_err());
+    assert_unproved(&context, &negative, &[], &values, &goal);
 }
 
 /// Unit-propagatable disjunctions (including an unsigned `stride < 0 || 0 < stride`
@@ -4639,12 +4412,11 @@ fn vacuous_implication_premises_refute_in_place_without_exhausting_steps() {
 /// branches on undecided disjunctions that appear earlier in `facts`.
 #[test]
 fn unit_disjunctions_propagate_before_exponential_branching() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer_type = unsigned_integer_type(64);
     let scalar_type = ScalarType::Integer(integer_type);
     // 0: stride, 1: storage_len, 2: merged_base, 3: expected_base, 4..16: distractors
     let total = 16u32;
-    let values = parameter_values(scalar_type, 0..total);
-    let context = proof_context(&values);
+    let (values, context) = parameter_fixture(scalar_type, total);
     let term =
         |index: u32| ScalarTerm::value(ValueId::new(u64::from(index) + 1).unwrap(), scalar_type);
     let lit = |value: u64| {
@@ -4683,23 +4455,20 @@ fn unit_disjunctions_propagate_before_exponential_branching() {
     let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
     let proof = prover.prove(&goal).unwrap();
     assert!(!prover.steps_exhausted());
-    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+    admit_proof(&context, &goal, &assumptions, &[], &proof);
 
     // Negative twin: without `stride != 0`, `storage_len == 0` stays possible
     // and `merged_base == expected_base` must not be proved.
     let mut negative = assumptions;
     negative.remove(negative.len() - 2);
-    let mut activity = ProofSearchActivity::default();
-    let mut prover = Prover::new(&context, &negative, &[], &values, &mut activity);
-    assert!(prover.prove(&goal).is_err());
+    assert_unproved(&context, &negative, &[], &values, &goal);
 }
 
 #[test]
 fn repeated_refutation_checks_preserve_scoped_bounds_and_unit_disjunction_state() {
-    let integer_type = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+    let integer_type = signed_integer_type(64);
     let scalar_type = ScalarType::Integer(integer_type);
-    let values = parameter_values(scalar_type, 0..4);
-    let context = proof_context(&values);
+    let (values, context) = parameter_fixture(scalar_type, 4);
     let term =
         |index: u32| ScalarTerm::value(ValueId::new(u64::from(index) + 1).unwrap(), scalar_type);
     let lit = |value: i64| {
@@ -4733,25 +4502,24 @@ fn repeated_refutation_checks_preserve_scoped_bounds_and_unit_disjunction_state(
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
 
-    let first = Proposition::Implication {
-        premise: Box::new(Proposition::LessOrEqual(y.clone(), lit(5))),
-        conclusion: Box::new(Proposition::LessOrEqual(lit(99), z.clone())),
-    };
+    let first = implication_proposition(
+        Proposition::LessOrEqual(y.clone(), lit(5)),
+        Proposition::LessOrEqual(lit(99), z.clone()),
+    );
     let proof1 = prover.prove(&first).unwrap();
-    proof_admission::accept_proof_evidence(&context, &first, &assumptions, &[], &proof1).unwrap();
+    admit_proof(&context, &first, &assumptions, &[], &proof1);
     assert!(!prover.scoped_bounds.is_empty());
 
-    let second = Proposition::Implication {
-        premise: Box::new(Proposition::LessOrEqual(y.clone(), lit(4))),
-        conclusion: Box::new(Proposition::LessOrEqual(lit(77), z.clone())),
-    };
+    let second = implication_proposition(
+        Proposition::LessOrEqual(y.clone(), lit(4)),
+        Proposition::LessOrEqual(lit(77), z.clone()),
+    );
     let proof2 = prover.prove(&second).unwrap();
-    proof_admission::accept_proof_evidence(&context, &second, &assumptions, &[], &proof2).unwrap();
+    admit_proof(&context, &second, &assumptions, &[], &proof2);
 
     let unit_goal = Proposition::LessOrEqual(lit(1), z.clone());
     let proof3 = prover.prove(&unit_goal).unwrap();
-    proof_admission::accept_proof_evidence(&context, &unit_goal, &assumptions, &[], &proof3)
-        .unwrap();
+    admit_proof(&context, &unit_goal, &assumptions, &[], &proof3);
     assert!(prover.unit_disjunction_state.contains(&1));
 
     // Negative twin: a satisfiable premise (`y <= 15`) must not refute, and
@@ -4779,7 +4547,7 @@ fn repeated_refutation_checks_preserve_scoped_bounds_and_unit_disjunction_state(
 
 #[test]
 fn interior_sum_edges_memoize_without_exhausting_step_budget() {
-    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let u64_ty = unsigned_integer_type(64);
     let u64_scalar = ScalarType::Integer(u64_ty);
     let mut values = IdTable::default();
     let mut next_param = |position: u32| {
@@ -4852,8 +4620,7 @@ fn interior_sum_edges_memoize_without_exhausting_step_budget() {
     let mut prover = Prover::new(&context, &positive, &pos_axioms, &values, &mut activity);
     let proof = prover.prove(&goal).unwrap();
     assert!(!prover.steps_exhausted());
-    proof_admission::accept_proof_evidence(&context, &goal, &positive, &pos_axioms, &proof)
-        .unwrap();
+    admit_proof(&context, &goal, &positive, &pos_axioms, &proof);
 
     // Negative twin: clamping at 65_536 instead of 65_535 must be refused cleanly
     // without exhausting the proof search step budget.
@@ -4866,10 +4633,9 @@ fn interior_sum_edges_memoize_without_exhausting_step_budget() {
 
 #[test]
 fn proved_constant_u64_resolves_pinned_and_linear_constants_and_skips_ranges() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer_type = unsigned_integer_type(64);
     let scalar_type = ScalarType::Integer(integer_type);
-    let values = parameter_values(scalar_type, 0..4);
-    let context = proof_context(&values);
+    let (values, context) = parameter_fixture(scalar_type, 4);
     let v0 = ValueId::new(1).unwrap();
     let v1 = ValueId::new(2).unwrap();
     let v2 = ValueId::new(3).unwrap();
@@ -4878,8 +4644,7 @@ fn proved_constant_u64_resolves_pinned_and_linear_constants_and_skips_ranges() {
     let t1 = ScalarTerm::value(v1, scalar_type);
     let t2 = ScalarTerm::value(v2, scalar_type);
     let t3 = ScalarTerm::value(v3, scalar_type);
-    let lit =
-        |value: u128| ScalarTerm::integer(integer_type, IntegerValue::Unsigned(value)).unwrap();
+    let lit = |value: u128| unsigned_literal(integer_type, value);
     let m1 = IntegerMathTerm::embed(t1.clone()).unwrap();
     let m3 = IntegerMathTerm::embed(t3.clone()).unwrap();
     let m_lit = |value: u128| {
@@ -4920,10 +4685,9 @@ fn proved_constant_u64_resolves_pinned_and_linear_constants_and_skips_ranges() {
 
 #[test]
 fn unit_disjunction_refutation_offsets_nested_binder_assumption_index() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer_type = unsigned_integer_type(64);
     let scalar_type = ScalarType::Integer(integer_type);
-    let values = parameter_values(scalar_type, 0..2);
-    let context = proof_context(&values);
+    let (values, context) = parameter_fixture(scalar_type, 2);
     let x = ScalarTerm::value(ValueId::new(1).unwrap(), scalar_type);
     let z = ScalarTerm::value(ValueId::new(2).unwrap(), scalar_type);
     let lit = |value: u64| {
@@ -4949,7 +4713,7 @@ fn unit_disjunction_refutation_offsets_nested_binder_assumption_index() {
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &positive, &[], &values, &mut activity);
     let proof = prover.prove(&goal).unwrap();
-    proof_admission::accept_proof_evidence(&context, &goal, &positive, &[], &proof).unwrap();
+    admit_proof(&context, &goal, &positive, &[], &proof);
 
     // Negative twin: relaxing the upper arm to `x <= 64` leaves `63 < x`
     // satisfiable (`x == 64`), so `1 <= z` must be refused.
@@ -4966,14 +4730,12 @@ fn unit_disjunction_refutation_offsets_nested_binder_assumption_index() {
             Proposition::LessOrEqual(lit(1), z),
         ]),
     ];
-    let mut activity = ProofSearchActivity::default();
-    let mut prover = Prover::new(&context, &negative, &[], &values, &mut activity);
-    assert!(prover.prove(&goal).is_err());
+    assert_unproved(&context, &negative, &[], &values, &goal);
 }
 
 #[test]
 fn integer_leaves_require_exact_evidence_before_search() {
-    let integer = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+    let integer = signed_integer_type(8);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let mut parameter = |position| values.push(parameter_row(scalar_type, position));
@@ -4984,7 +4746,7 @@ fn integer_leaves_require_exact_evidence_before_search() {
             .unwrap();
     let value = ScalarTerm::value(first, scalar_type);
     let other = ScalarTerm::value(second, scalar_type);
-    let literal = |number| ScalarTerm::integer(integer, IntegerValue::Signed(number)).unwrap();
+    let literal = |number| signed_literal(integer, number);
     let math = |value| IntegerMathTerm::MathValue {
         source_type: integer,
         value,
@@ -5002,7 +4764,7 @@ fn integer_leaves_require_exact_evidence_before_search() {
         Proposition::Equal(literal(-1), literal(-1)),
     ] {
         let proof = prover.prove(&goal).unwrap();
-        proof_admission::accept_proof_evidence(&context, &goal, &[], &[], &proof).unwrap();
+        admit_proof(&context, &goal, &[], &[], &proof);
         assert_eq!(prover.active_goals.capacity(), 0, "{goal:?}");
         assert!(prover.order_graph.get().is_none());
     }
@@ -5023,7 +4785,7 @@ fn integer_leaves_require_exact_evidence_before_search() {
 
 #[test]
 fn direct_bound_extraction_on_exact_subtract_avoids_nested_case_splits() {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer = unsigned_integer_type(64);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let flag_id = values.push(parameter_row(ScalarType::Boolean, 0));
@@ -5042,7 +4804,7 @@ fn direct_bound_extraction_on_exact_subtract_avoids_nested_case_splits() {
     let upper = ScalarTerm::value(upper_id, scalar_type);
     let lower = ScalarTerm::value(lower_id, scalar_type);
     let diff = ScalarTerm::value(diff_id, scalar_type);
-    let lit = |value| ScalarTerm::integer(integer, IntegerValue::Unsigned(value)).unwrap();
+    let lit = |value| unsigned_literal(integer, value);
     let subtract_axiom = Proposition::Equal(
         diff.clone(),
         ScalarTerm::ExactIntegerSubtract {
@@ -5090,20 +4852,11 @@ fn direct_bound_extraction_on_exact_subtract_avoids_nested_case_splits() {
     assert_eq!(positive.remaining_case_combinations, budget_before);
     assert_eq!(positive.activity.disjunction_materializations, 0);
     let proof = positive.prove(&goal).unwrap();
-    proof_admission::accept_proof_evidence(&context, &goal, &positive_assumptions, &axioms, &proof)
-        .unwrap();
+    admit_proof(&context, &goal, &positive_assumptions, &axioms, &proof);
 
     // Negative twin: arm 2 allows `lower == upper`, so `0 < diff` must be refused.
     let negative_assumptions = [negative_split];
-    let mut negative_activity = ProofSearchActivity::default();
-    let mut negative = Prover::new(
-        &context,
-        &negative_assumptions,
-        &axioms,
-        &values,
-        &mut negative_activity,
-    );
-    assert!(negative.prove(&goal).is_err());
+    assert_unproved(&context, &negative_assumptions, &axioms, &values, &goal);
 }
 
 #[test]
@@ -5123,18 +4876,9 @@ fn guided_boolean_choice_with_ruled_out_branch_literal_finds_open_model() {
     let is_true = |id| Proposition::Equal(term(id), ScalarTerm::Boolean(true));
     let is_false = |id| Proposition::Equal(term(id), ScalarTerm::Boolean(false));
     let choice = Proposition::Disjunction(vec![is_true(case_a), is_true(case_b), is_true(case_c)]);
-    let mutex_ab = Proposition::Implication {
-        premise: Box::new(is_true(case_a)),
-        conclusion: Box::new(is_false(case_b)),
-    };
-    let mutex_ac = Proposition::Implication {
-        premise: Box::new(is_true(case_a)),
-        conclusion: Box::new(is_false(case_c)),
-    };
-    let mutex_bc = Proposition::Implication {
-        premise: Box::new(is_true(case_b)),
-        conclusion: Box::new(is_false(case_c)),
-    };
+    let mutex_ab = implication_proposition(is_true(case_a), is_false(case_b));
+    let mutex_ac = implication_proposition(is_true(case_a), is_false(case_c));
+    let mutex_bc = implication_proposition(is_true(case_b), is_false(case_c));
 
     // Open twin: `case_a == false` rules out one variant, leaving `case_b` and
     // `case_c` satisfiable; guided search finds a model and `Falsehood` is refused.
@@ -5166,28 +4910,18 @@ fn guided_boolean_choice_with_ruled_out_branch_literal_finds_open_model() {
         is_false(case_b),
         is_false(case_c),
     ];
-    let mut closed_activity = ProofSearchActivity::default();
-    let mut closed_prover = Prover::new(
+    prove_and_admit(
         &context,
         &closed_assumptions,
         &[],
         &values,
-        &mut closed_activity,
-    );
-    let proof = closed_prover.prove(&Proposition::Falsehood).unwrap();
-    proof_admission::accept_proof_evidence(
-        &context,
         &Proposition::Falsehood,
-        &closed_assumptions,
-        &[],
-        &proof,
-    )
-    .unwrap();
+    );
 }
 
 #[test]
 fn matching_literal_definitions_close_a_later_arm_without_recursive_search() {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer = unsigned_integer_type(64);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let mut operation = |index| {
@@ -5197,7 +4931,7 @@ fn matching_literal_definitions_close_a_later_arm_without_recursive_search() {
     let left = operation(1);
     let right = operation(2);
     let context = proof_context(&values);
-    let literal = |number| ScalarTerm::integer(integer, IntegerValue::Unsigned(number)).unwrap();
+    let literal = |number| unsigned_literal(integer, number);
     let goal = Proposition::Disjunction(vec![
         Proposition::Equal(left.clone(), literal(9)),
         Proposition::Conjunction(vec![
@@ -5216,7 +4950,7 @@ fn matching_literal_definitions_close_a_later_arm_without_recursive_search() {
     let mut prover = Prover::new(&context, &matching, &[], &values, &mut activity);
     prover.speculative_step_limit = Some(1);
     let proof = prover.prove(&goal).unwrap();
-    proof_admission::accept_proof_evidence(&context, &goal, &matching, &[], &proof).unwrap();
+    admit_proof(&context, &goal, &matching, &[], &proof);
 
     // A distinct definition must still fail with the full search budget.
     let different = premises(1);
@@ -5228,7 +4962,7 @@ fn matching_literal_definitions_close_a_later_arm_without_recursive_search() {
 
 #[test]
 fn fast_transport_exact_preserves_kernel_soundness_on_disjunctions_with_dead_arms() {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer = unsigned_integer_type(64);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let flag_id = values.push(parameter_row(ScalarType::Boolean, 0));
@@ -5243,7 +4977,7 @@ fn fast_transport_exact_preserves_kernel_soundness_on_disjunctions_with_dead_arm
     let flag = ScalarTerm::value(flag_id, ScalarType::Boolean);
     let input = ScalarTerm::value(input_id, scalar_type);
     let alias = ScalarTerm::value(alias_id, scalar_type);
-    let lit = |value| ScalarTerm::integer(integer, IntegerValue::Unsigned(value)).unwrap();
+    let lit = |value| unsigned_literal(integer, value);
 
     // Case 1: renamed carried disjunction transports directly to the exact premise.
     let carried = Proposition::Disjunction(vec![
@@ -5255,17 +4989,7 @@ fn fast_transport_exact_preserves_kernel_soundness_on_disjunctions_with_dead_arm
         Proposition::Equal(alias.clone(), lit(2)),
     ]);
     let assumptions_carried = [carried, Proposition::Equal(alias.clone(), input.clone())];
-    let mut activity = ProofSearchActivity::default();
-    let mut prover = Prover::new(&context, &assumptions_carried, &[], &values, &mut activity);
-    let proof = prover.prove(&goal_carried).unwrap();
-    proof_admission::accept_proof_evidence(
-        &context,
-        &goal_carried,
-        &assumptions_carried,
-        &[],
-        &proof,
-    )
-    .unwrap();
+    prove_and_admit(&context, &assumptions_carried, &[], &values, &goal_carried);
 
     // Case 2: a disjunction whose live arm holds (`flag == true`) while its dead
     // arm has a guarded exact subtraction must NOT transport to `Truth` (which
@@ -5286,28 +5010,12 @@ fn fast_transport_exact_preserves_kernel_soundness_on_disjunctions_with_dead_arm
         ]),
     ]);
     let assumptions_live = [Proposition::Equal(flag, ScalarTerm::Boolean(true))];
-    let mut live_activity = ProofSearchActivity::default();
-    let mut live_prover = Prover::new(
-        &context,
-        &assumptions_live,
-        &[],
-        &values,
-        &mut live_activity,
-    );
-    let live_proof = live_prover.prove(&dead_sub_goal).unwrap();
-    proof_admission::accept_proof_evidence(
-        &context,
-        &dead_sub_goal,
-        &assumptions_live,
-        &[],
-        &live_proof,
-    )
-    .unwrap();
+    prove_and_admit(&context, &assumptions_live, &[], &values, &dead_sub_goal);
 }
 
 #[test]
 fn unit_disjunction_refute_guard_and_min_integer_fast_paths_preserve_verdicts() {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let integer = unsigned_integer_type(8);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let flag_id = values.push(parameter_row(ScalarType::Boolean, 0));
@@ -5322,7 +5030,7 @@ fn unit_disjunction_refute_guard_and_min_integer_fast_paths_preserve_verdicts() 
     let flag = ScalarTerm::value(flag_id, ScalarType::Boolean);
     let tag = ScalarTerm::value(tag_id, scalar_type);
     let result = ScalarTerm::value(result_id, scalar_type);
-    let lit = |value| ScalarTerm::integer(integer, IntegerValue::Unsigned(value)).unwrap();
+    let lit = |value| unsigned_literal(integer, value);
 
     let guard_disj = Proposition::Disjunction(vec![
         Proposition::Conjunction(vec![
@@ -5353,34 +5061,16 @@ fn unit_disjunction_refute_guard_and_min_integer_fast_paths_preserve_verdicts() 
         Proposition::Equal(flag, ScalarTerm::Boolean(false)),
         Proposition::Equal(tag.clone(), lit(1)),
     ];
-    let mut pos_activity = ProofSearchActivity::default();
-    let mut pos = Prover::new(
-        &context,
-        &positive_assumptions,
-        &[],
-        &values,
-        &mut pos_activity,
-    );
-    let proof = pos.prove(&goal).unwrap();
-    proof_admission::accept_proof_evidence(&context, &goal, &positive_assumptions, &[], &proof)
-        .unwrap();
+    prove_and_admit(&context, &positive_assumptions, &[], &values, &goal);
 
     // Negative twin: `tag == 0` leaves `result == 4` unproved.
     let negative_assumptions = [guard_disj, tag_disj, Proposition::Equal(tag, lit(0))];
-    let mut neg_activity = ProofSearchActivity::default();
-    let mut neg = Prover::new(
-        &context,
-        &negative_assumptions,
-        &[],
-        &values,
-        &mut neg_activity,
-    );
-    assert!(neg.prove(&goal).is_err());
+    assert_unproved(&context, &negative_assumptions, &[], &values, &goal);
 }
 
 #[test]
 fn open_order_disjunction_unit_propagates_strict_order_from_le() {
-    let integer = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+    let integer = signed_integer_type(64);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let x_id = values.push(parameter_row(scalar_type, 0));
@@ -5398,20 +5088,13 @@ fn open_order_disjunction_unit_propagates_strict_order_from_le() {
         ]),
     ];
     let goal = Proposition::LessThan(tx.clone(), value_type.clone());
-    let mut activity = ProofSearchActivity::default();
-    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
-    let proof = prover
-        .prove(&goal)
-        .expect("x <= y && (x < y || y < x) proves x < y");
-    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+    prove_and_admit(&context, &assumptions, &[], &values, &goal);
 
     let neg_assumptions = [Proposition::Disjunction(vec![
         Proposition::LessThan(tx.clone(), value_type.clone()),
         Proposition::LessThan(value_type, tx),
     ])];
-    let mut neg_activity = ProofSearchActivity::default();
-    let mut neg_prover = Prover::new(&context, &neg_assumptions, &[], &values, &mut neg_activity);
-    assert!(neg_prover.prove(&goal).is_err());
+    assert_unproved(&context, &neg_assumptions, &[], &values, &goal);
 }
 
 #[test]
@@ -5459,12 +5142,7 @@ fn batch_unit_propagation_unwraps_multiple_disjunctions_with_kernel_accepted_evi
         Proposition::LessOrEqual(lit(15), vs.clone()),
         Proposition::LessOrEqual(vs.clone(), lit(20)),
     ]);
-    let mut activity = ProofSearchActivity::default();
-    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
-    let proof = prover
-        .prove(&goal)
-        .expect("simultaneously unit-propagatable disjunctions prove combined bounds");
-    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+    prove_and_admit(&context, &assumptions, &[], &values, &goal);
 
     // Negative twin: dropping `tag_c == 3` leaves the third disjunction ambiguous.
     let mut neg_activity = ProofSearchActivity::default();
@@ -5475,8 +5153,14 @@ fn batch_unit_propagation_unwraps_multiple_disjunctions_with_kernel_accepted_evi
         assumptions[4].clone(),
         assumptions[5].clone(),
     ];
-    let mut neg_prover = Prover::new(&context, &neg_assumptions, &[], &values, &mut neg_activity);
-    assert!(neg_prover.prove(&goal).is_err());
+    assert_unproved_with_activity(
+        &context,
+        &neg_assumptions,
+        &[],
+        &values,
+        &mut neg_activity,
+        &goal,
+    );
 }
 
 #[test]
@@ -5496,14 +5180,14 @@ fn wide_disjunction_skips_explicitly_negated_arms_and_still_proves_live_arm() {
         value: IntegerValue::Unsigned(value),
     };
     let assumptions = [
-        Proposition::Implication {
-            premise: Box::new(Proposition::Equal(tag.clone(), lit(0))),
-            conclusion: Box::new(Proposition::Falsehood),
-        },
-        Proposition::Implication {
-            premise: Box::new(Proposition::Equal(tag.clone(), lit(1))),
-            conclusion: Box::new(Proposition::Falsehood),
-        },
+        implication_proposition(
+            Proposition::Equal(tag.clone(), lit(0)),
+            Proposition::Falsehood,
+        ),
+        implication_proposition(
+            Proposition::Equal(tag.clone(), lit(1)),
+            Proposition::Falsehood,
+        ),
         Proposition::Equal(tag.clone(), lit(2)),
         Proposition::LessOrEqual(payload.clone(), lit(42)),
     ];
@@ -5521,12 +5205,7 @@ fn wide_disjunction_skips_explicitly_negated_arms_and_still_proves_live_arm() {
             Proposition::LessOrEqual(payload.clone(), lit(100)),
         ]),
     ]);
-    let mut activity = ProofSearchActivity::default();
-    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
-    let proof = prover
-        .prove(&goal)
-        .expect("live third arm proves wide disjunction after skipping negated arms");
-    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+    prove_and_admit(&context, &assumptions, &[], &values, &goal);
 
     // Negative twin: when the live arm's payload bound fails, the disjunction is unprovable.
     let tighter_goal = Proposition::Disjunction(vec![
@@ -5543,9 +5222,7 @@ fn wide_disjunction_skips_explicitly_negated_arms_and_still_proves_live_arm() {
             Proposition::LessOrEqual(payload, lit(30)),
         ]),
     ]);
-    let mut neg_activity = ProofSearchActivity::default();
-    let mut neg_prover = Prover::new(&context, &assumptions, &[], &values, &mut neg_activity);
-    assert!(neg_prover.prove(&tighter_goal).is_err());
+    assert_unproved(&context, &assumptions, &[], &values, &tighter_goal);
 }
 
 /// Regression test for #29259: a guarded middle bound (`!enabled || middle <= upper`,
@@ -5555,7 +5232,7 @@ fn wide_disjunction_skips_explicitly_negated_arms_and_still_proves_live_arm() {
 /// by refuting its negated-implication arm across all clause orders and strict positions.
 #[test]
 fn guarded_middle_bound_unit_propagates_across_all_permutations_and_strict_positions() {
-    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let u64_ty = unsigned_integer_type(64);
     let u64_scalar = ScalarType::Integer(u64_ty);
     let mut values = IdTable::default();
     let enabled_id = values.push(parameter_row(ScalarType::Boolean, 0));
@@ -5571,13 +5248,10 @@ fn guarded_middle_bound_unit_propagates_across_all_permutations_and_strict_posit
     let upper = ScalarTerm::value(upper_id, u64_scalar);
     let len = ScalarTerm::value(len_id, u64_scalar);
 
-    let not_enabled = Proposition::Implication {
-        premise: Box::new(Proposition::Equal(
-            enabled.clone(),
-            ScalarTerm::Boolean(true),
-        )),
-        conclusion: Box::new(Proposition::Falsehood),
-    };
+    let not_enabled = implication_proposition(
+        Proposition::Equal(enabled.clone(), ScalarTerm::Boolean(true)),
+        Proposition::Falsehood,
+    );
     let goal = Proposition::LessThan(pos.clone(), len.clone());
 
     let permutations: [[usize; 3]; 6] = [
@@ -5622,8 +5296,7 @@ fn guarded_middle_bound_unit_propagates_across_all_permutations_and_strict_posit
             let proof = prover
                 .prove(&goal)
                 .unwrap_or_else(|err| panic!("strict={strict_pos} perm={perm:?} failed: {err}"));
-            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
-                .unwrap();
+            admit_proof(&context, &goal, &assumptions, &[], &proof);
         }
     }
 
@@ -5652,8 +5325,7 @@ fn guarded_middle_bound_unit_propagates_across_all_permutations_and_strict_posit
         Proposition::Equal(enabled.clone(), ScalarTerm::Boolean(false)),
     ];
     let mut activity = ProofSearchActivity::default();
-    let mut prover = Prover::new(&context, &opposite, &[], &values, &mut activity);
-    assert!(prover.prove(&goal).is_err());
+    assert_unproved_with_activity(&context, &opposite, &[], &values, &mut activity, &goal);
 
     // Negative twin 3: missing edge (`upper <= len` omitted) must stay refused.
     let missing_edge = vec![
@@ -5661,14 +5333,12 @@ fn guarded_middle_bound_unit_propagates_across_all_permutations_and_strict_posit
         Proposition::Disjunction(vec![not_enabled, Proposition::LessOrEqual(mid, upper)]),
         Proposition::Equal(enabled, ScalarTerm::Boolean(true)),
     ];
-    let mut activity = ProofSearchActivity::default();
-    let mut prover = Prover::new(&context, &missing_edge, &[], &values, &mut activity);
-    assert!(prover.prove(&goal).is_err());
+    assert_unproved(&context, &missing_edge, &[], &values, &goal);
 }
 
 #[test]
 fn equal_term_order_bfs_handles_dense_equality_clique_and_refuses_tight_twin() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer_type = unsigned_integer_type(64);
     let scalar_type = ScalarType::Integer(integer_type);
     let mut values = IdTable::default();
     let mut terms = Vec::new();
@@ -5697,19 +5367,19 @@ fn equal_term_order_bfs_handles_dense_equality_clique_and_refuses_tight_twin() {
 
     // Positive twin: BFS reaches `terms[7] <= 10` in linear passes and produces kernel-accepted evidence.
     let goal = Proposition::IntegerMathLessOrEqual(terms[0].clone(), ten);
-    let mut activity = ProofSearchActivity::default();
-    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
-    let proof = prover
-        .prove(&goal)
-        .expect("dense equality clique must prove upper bound via BFS");
-    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+    prove_and_admit(&context, &assumptions, &[], &values, &goal);
 
     // Negative twin: `terms[0] <= 9` is not entailed and must fail closed without exponential DFS blowup.
     let too_tight = Proposition::IntegerMathLessOrEqual(terms[0].clone(), nine);
     let mut negative_activity = ProofSearchActivity::default();
-    let mut negative_prover =
-        Prover::new(&context, &assumptions, &[], &values, &mut negative_activity);
-    assert!(negative_prover.prove(&too_tight).is_err());
+    assert_unproved_with_activity(
+        &context,
+        &assumptions,
+        &[],
+        &values,
+        &mut negative_activity,
+        &too_tight,
+    );
     assert_eq!(negative_activity.exhausted_steps, 0);
     assert!(
         negative_activity.started < 500,
@@ -5720,7 +5390,7 @@ fn equal_term_order_bfs_handles_dense_equality_clique_and_refuses_tight_twin() {
 
 #[test]
 fn translated_equality_order_index_proves_both_orientations_and_refuses_twin() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer_type = unsigned_integer_type(64);
     let scalar_type = ScalarType::Integer(integer_type);
     let mut values = IdTable::default();
     let base = IntegerMathTerm::embed(ScalarTerm::value(
@@ -5780,23 +5450,15 @@ fn translated_equality_order_index_proves_both_orientations_and_refuses_twin() {
         ),
     ] {
         let assumptions = vec![equality.clone(), known_bound];
-        let mut activity = ProofSearchActivity::default();
-        let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
-        let proof = prover
-            .prove(&goal)
-            .expect("translated equality index must prove composed upper bound");
-        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+        prove_and_admit(&context, &assumptions, &[], &values, &goal);
 
-        let mut negative_activity = ProofSearchActivity::default();
-        let mut negative_prover =
-            Prover::new(&context, &assumptions, &[], &values, &mut negative_activity);
-        assert!(negative_prover.prove(&too_tight).is_err());
+        assert_unproved(&context, &assumptions, &[], &values, &too_tight);
     }
 }
 
 #[test]
 fn carrier_order_checked_proves_lifted_relation_and_refuses_invalid_twin() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let integer_type = unsigned_integer_type(64);
     let scalar_type = ScalarType::Integer(integer_type);
     let mut values = IdTable::default();
     let left_id = values.push(parameter_row(scalar_type, 0));
@@ -5810,17 +5472,9 @@ fn carrier_order_checked_proves_lifted_relation_and_refuses_invalid_twin() {
     // Positive twin: scalar `left <= right` lifts cleanly to `IntegerMathLessOrEqual`.
     let assumptions = [Proposition::LessOrEqual(left_scalar, right_scalar)];
     let goal = Proposition::IntegerMathLessOrEqual(left_math.clone(), right_math.clone());
-    let mut activity = ProofSearchActivity::default();
-    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
-    let proof = prover
-        .prove(&goal)
-        .expect("lifted scalar order must prove mathematical order");
-    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+    prove_and_admit(&context, &assumptions, &[], &values, &goal);
 
     // Negative twin: reversed relation `right <= left` must remain refused.
     let reversed = Proposition::IntegerMathLessOrEqual(right_math, left_math);
-    let mut negative_activity = ProofSearchActivity::default();
-    let mut negative_prover =
-        Prover::new(&context, &assumptions, &[], &values, &mut negative_activity);
-    assert!(negative_prover.prove(&reversed).is_err());
+    assert_unproved(&context, &assumptions, &[], &values, &reversed);
 }
