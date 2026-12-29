@@ -8094,3 +8094,90 @@ fn split_05a_and_05b_produces_identical_module_after_dropping_frontend_tables() 
 
     assert_eq!(combined.elaboration.module, split.elaboration.module);
 }
+
+#[test]
+fn split_05a_release_body_arenas_preserves_module_and_retains_declaration_tables() {
+    let mut syntax = SyntaxTrees::new(SourceId(0));
+    let return_type = make_named_type(&mut syntax, "u64");
+    let literal_42 = integer(&mut syntax, 42);
+    let body = expression_body(&mut syntax, literal_42);
+    let machine = push_machine(
+        &mut syntax,
+        non_crashing_machine(make_identifier("main", 1)),
+        HandleSpan::empty(),
+        return_type,
+        body,
+    );
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 4);
+    let main_symbol = SymbolId::new(1).unwrap();
+    resolved.bind_item_symbol(&dense_index, machine, main_symbol);
+    let param_span = SourceSpan::new(SourceId(0), source_text::Span::new(0, 1));
+    resolved.bind_parameter_symbol(param_span, main_symbol);
+    bind_type(&mut typed, &dense_index, return_type, TypeId::U64);
+    bind_expression_type(&mut typed, &dense_index, literal_42, TypeId::U64);
+    let spec_id =
+        register_monomorphic_specialization(&mut prepared, &dense_index, main_symbol).unwrap();
+    let syntax_arg = prepared
+        .syntax_argument(
+            prepared_source::side_table::StaticSyntaxArgument::RequirementBinding {
+                trait_symbol: 1,
+                requirement_ordinal: 0,
+                machine_symbol: main_symbol.raw(),
+            },
+        )
+        .expect("register syntax argument");
+    let const_id =
+        prepared.push_const_value(prepared_source::side_table::PreparedConstValue::Uint(7));
+    prepared.record_visitors.push((spec_id, spec_id));
+
+    let request = SideTableLoweringRequest {
+        entry_scope: super::SideTableEntryScope::PrimaryFile,
+        ..Default::default()
+    };
+    let extracted = super::extract_side_table_bodies(
+        SideTableLoweringInput {
+            syntax: &syntax,
+            dense_index: &dense_index,
+            resolved: &resolved,
+            typed: &typed,
+            prepared: &prepared,
+            entry_specialization: Some(spec_id),
+        },
+        &request,
+    )
+    .expect("extract stage 05a succeeds");
+
+    syntax.release_body_arenas();
+    resolved.release_body_tables();
+    typed.release_body_tables();
+    prepared.release_body_tables();
+
+    assert_eq!(resolved.parameter_symbol(param_span), Some(main_symbol));
+    assert!(prepared.decode_syntax_argument(syntax_arg).is_some());
+    assert_eq!(
+        prepared.const_value(const_id),
+        Some(prepared_source::side_table::PreparedConstValue::Uint(7))
+    );
+    assert_eq!(prepared.record_visitors.as_slice(), &[(spec_id, spec_id)]);
+
+    let finished = super::finish_extracted_side_table_bodies(
+        extracted,
+        SideTableLoweringInput {
+            syntax: &syntax,
+            dense_index: &dense_index,
+            resolved: &resolved,
+            typed: &typed,
+            prepared: &prepared,
+            entry_specialization: Some(spec_id),
+        },
+        &request,
+    )
+    .expect("finish extracted stage 05a succeeds after body release");
+    drop((prepared, typed, resolved, dense_index, syntax));
+    let output = super::finish_lowered_side_table_compilation(
+        finished,
+        super::SideTableFinishRequest::default(),
+    )
+    .expect("stage 05b succeeds after body release");
+    assert!(!output.elaboration.module.machines.is_empty());
+}

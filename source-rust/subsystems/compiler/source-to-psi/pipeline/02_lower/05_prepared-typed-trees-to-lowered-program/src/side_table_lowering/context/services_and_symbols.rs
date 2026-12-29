@@ -1765,6 +1765,42 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
+    pub(super) fn pre_evaluate_trait_parent_const_args(&mut self) {
+        let mut worklist = Vec::new();
+        for &item_handle in self.syntax.root_item_handles() {
+            if let syntax_trees::item::Item::Trait(trait_def) = self.syntax.items.item(item_handle)
+                && !trait_def.parents.is_empty()
+            {
+                worklist.extend_from_slice(
+                    self.syntax
+                        .type_references
+                        .type_reference_handles(trait_def.parents),
+                );
+            }
+        }
+        let mut results = Vec::new();
+        let mut depth_budget = worklist.len().saturating_mul(16).max(64);
+        while let Some(reference) = worklist.pop() {
+            if depth_budget == 0 {
+                break;
+            }
+            depth_budget -= 1;
+            if let syntax_trees::types::TypeReferenceNode::ConstExpression(expression) =
+                self.syntax.type_references.type_reference(reference)
+            {
+                if !results.iter().any(|(handle, _)| *handle == *expression)
+                    && let Some(evaluated) =
+                        self.evaluate_const_arg_expression(*expression, false, 0, None)
+                {
+                    results.push((*expression, evaluated));
+                }
+            } else {
+                worklist.extend(self.type_reference_arg_handles(reference));
+            }
+        }
+        self.pre_evaluated_parent_const_args = results;
+    }
+
     fn canonical_service_arg_from_ref(
         &self,
         argument_ref: TypeReferenceHandle,
@@ -1790,7 +1826,12 @@ impl<'a> SideTableContext<'a> {
         if let syntax_trees::types::TypeReferenceNode::ConstExpression(expression) =
             self.syntax.type_references.type_reference(argument_ref)
         {
-            return match self.evaluate_const_arg_expression(*expression, false, 0, None) {
+            let evaluated = self
+                .pre_evaluated_parent_const_args
+                .iter()
+                .find_map(|&(handle, value)| (handle == *expression).then_some(value))
+                .or_else(|| self.evaluate_const_arg_expression(*expression, false, 0, None));
+            return match evaluated {
                 Some(EvaluatedConstArg::U64(value)) => ServiceArgKey::Integer(value),
                 Some(EvaluatedConstArg::Bool(value)) => ServiceArgKey::Boolean(value),
                 Some(EvaluatedConstArg::Machine(_)) | None => {

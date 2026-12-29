@@ -1249,6 +1249,12 @@ pub(crate) struct SideTableContext<'a> {
     pub(crate) theorem_parameters: Vec<terminal_psi::TheoremParameter>,
     /// Mapping `(machine_id, type_param_index, param_name, proof_position)` for theorem parameters.
     pub(crate) theorem_param_bindings: Vec<(MachineId, usize, std::sync::Arc<str>, u32)>,
+    /// Pre-evaluated `TypeReferenceNode::ConstExpression` arguments appearing inside
+    /// trait parent clauses, extracted before frontend body arenas are released.
+    pre_evaluated_parent_const_args: Vec<(
+        syntax_trees::expression::ExpressionHandle,
+        services_and_symbols::EvaluatedConstArg,
+    )>,
     /// Prepared Build-selected provider entries for matching applied generic schemas and
     /// supplying extra conformance type parameters not present on the boundary trait.
     pub(crate) prepared_provider_selections: &'a [super::PreparedProviderSelection],
@@ -1417,13 +1423,18 @@ pub(in crate::side_table_lowering) struct DetachedSideTableContext {
     pub(crate) pending_cleanups: Vec<PendingRecordCleanup>,
     pub(crate) theorem_parameters: Vec<terminal_psi::TheoremParameter>,
     pub(crate) theorem_param_bindings: Vec<(MachineId, usize, std::sync::Arc<str>, u32)>,
+    pre_evaluated_parent_const_args: Vec<(
+        syntax_trees::expression::ExpressionHandle,
+        services_and_symbols::EvaluatedConstArg,
+    )>,
 }
 
 impl<'a> SideTableContext<'a> {
     /// Drops all borrowed frontend references and body-lowering-only scratch
     /// caches, returning the owned state needed by program elaboration and
     /// post-lowering publication.
-    pub(in crate::side_table_lowering) fn into_detached(self) -> DetachedSideTableContext {
+    pub(in crate::side_table_lowering) fn into_detached(mut self) -> DetachedSideTableContext {
+        self.pre_evaluate_trait_parent_const_args();
         let Self {
             checked_numeric,
             structural_laws: _,
@@ -1558,6 +1569,7 @@ impl<'a> SideTableContext<'a> {
             pending_cleanups,
             theorem_parameters,
             theorem_param_bindings,
+            pre_evaluated_parent_const_args,
             prepared_provider_selections: _,
         } = self;
         let member_parameters = match member_parameters {
@@ -1663,6 +1675,7 @@ impl<'a> SideTableContext<'a> {
             pending_cleanups,
             theorem_parameters,
             theorem_param_bindings,
+            pre_evaluated_parent_const_args,
         }
     }
 
@@ -1779,6 +1792,7 @@ impl<'a> SideTableContext<'a> {
             pending_cleanups,
             theorem_parameters,
             theorem_param_bindings,
+            pre_evaluated_parent_const_args,
         } = detached;
         let (
             defaults,
@@ -1943,6 +1957,7 @@ impl<'a> SideTableContext<'a> {
             pending_cleanups,
             theorem_parameters,
             theorem_param_bindings,
+            pre_evaluated_parent_const_args,
             prepared_provider_selections,
         };
         context.bind_contract_sources(sources);
@@ -2274,6 +2289,7 @@ impl<'a> SideTableContext<'a> {
             pending_cleanups: Vec::new(),
             theorem_parameters: Vec::new(),
             theorem_param_bindings: Vec::new(),
+            pre_evaluated_parent_const_args: Vec::new(),
             prepared_provider_selections: &[],
         }
     }

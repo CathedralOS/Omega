@@ -1168,7 +1168,6 @@ impl ResolvedSideTable {
         self.machine_overloads = Vec::new();
         self.cast_domains = Vec::new();
         self.proof_memberships = Vec::new();
-        self.parameter_symbols = Vec::new();
     }
 
     /// Pre-sizes all dense sentinel tables in O(1) from frozen syntax arena counts.
