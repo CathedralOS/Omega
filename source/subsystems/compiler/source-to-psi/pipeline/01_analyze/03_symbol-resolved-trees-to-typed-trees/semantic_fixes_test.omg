@@ -36,6 +36,12 @@ public trait SemanticFixesTests {
         crashes? Trap;
 }
 
+public trait ConstTraitRequirementTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
 machine assert_ok(
     condition: bool8
 )
@@ -1509,6 +1515,259 @@ public machine test_layout_storage_domain_carrier_matches_and_refuses_unauthenti
     assert_ok(!|domain_casts|::domain_carrier_matches(@resolved, @typed.pool, inner_type, fake_storage_inner));
     assert_ok(!|domain_casts|::domain_carrier_matches(@resolved, @typed.pool, inner_type, ref_fake_storage_inner));
     assert_ok(|domain_membership|::unwrap_domain_carrier(@resolved, @typed.pool, ref_fake_storage_inner) == fake_storage_inner);
+
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_const_trait_requirement_callable_twins()
+    satisfies ConstTraitRequirementTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = make_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = make_typed();
+
+    let fn_ty_primary: u32 = |typed_syntax_side_table|::finish_signature(@mutable typed.pool, 0u32, 0u32, |typed_syntax_side_table|::TYPE_U64);
+    let fn_ty_other: u32 = |typed_syntax_side_table|::finish_signature(@mutable typed.pool, 0u32, 0u32, |typed_syntax_side_table|::TYPE_I32);
+    assert_ok(fn_ty_primary != |typed_syntax_side_table|::TYPE_NONE);
+    assert_ok(fn_ty_other != |typed_syntax_side_table|::TYPE_NONE);
+    assert_ok(fn_ty_primary != fn_ty_other);
+
+    // Symbols:
+    // - trait_sym (KIND_TRAIT) -> req_sym (KIND_STATE, parent = trait_sym)
+    // - alias_sym (KIND_TYPE_ALIAS, non-generic callable alias)
+    // - generic_alias_sym (KIND_TYPE_ALIAS, generic callable alias with 1 type param)
+    // - machine_sym (KIND_MACHINE) -> machine_state_sym (KIND_STATE, parent = machine_sym)
+    // - binder_trait, binder_alias, binder_generic_alias, binder_neg (KIND_GENERIC_PARAM)
+    let trait_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "OutputCallback");
+    let req_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "ready");
+    let alias_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "PlainCallback");
+    let generic_alias_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "CountedCallback");
+    let machine_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "helper");
+    let state_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "entry");
+    let binder_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Entry");
+
+    let trait_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TRAIT,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        trait_name,
+        true,
+        0u32,
+        0u64,
+        0u64
+    );
+    let req_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_STATE,
+        trait_sym,
+        req_name,
+        true,
+        1u32,
+        0u64,
+        0u64
+    );
+    let alias_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        alias_name,
+        true,
+        2u32,
+        0u64,
+        0u64
+    );
+    let generic_alias_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        generic_alias_name,
+        true,
+        3u32,
+        0u64,
+        0u64
+    );
+    let machine_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        machine_name,
+        true,
+        4u32,
+        0u64,
+        0u64
+    );
+    let machine_state_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_STATE,
+        machine_sym,
+        state_name,
+        false,
+        5u32,
+        0u64,
+        0u64
+    );
+    let binder_trait: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_GENERIC_PARAM,
+        machine_sym,
+        binder_name,
+        false,
+        6u32,
+        0u64,
+        0u64
+    );
+    let binder_alias: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_GENERIC_PARAM,
+        machine_sym,
+        binder_name,
+        false,
+        7u32,
+        0u64,
+        0u64
+    );
+    let binder_generic_alias: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_GENERIC_PARAM,
+        machine_sym,
+        binder_name,
+        false,
+        8u32,
+        0u64,
+        0u64
+    );
+    let binder_neg: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_GENERIC_PARAM,
+        machine_sym,
+        binder_name,
+        false,
+        9u32,
+        0u64,
+        0u64
+    );
+
+    assert_ok(req_sym > 0u32 && (req_sym as u64) <= typed.sym_types.length);
+    assert_ok(alias_sym > 0u32 && (alias_sym as u64) <= typed.sym_types.length);
+    assert_ok(generic_alias_sym > 0u32 && (generic_alias_sym as u64) <= typed.sym_types.length);
+    assert_ok((generic_alias_sym as u64) <= resolved.type_parameters.length);
+    assert_ok(machine_sym > 0u32 && (machine_sym as u64) <= typed.sym_types.length);
+    assert_ok(machine_state_sym > 0u32 && (machine_state_sym as u64) <= typed.sym_types.length);
+    assert_ok(binder_trait > 0u32 && (binder_trait as u64) <= typed.callable_contracts.length && (binder_trait as u64) <= typed.waiting.length);
+    assert_ok(binder_alias > 0u32 && (binder_alias as u64) <= typed.callable_contracts.length);
+    assert_ok(binder_generic_alias > 0u32 && (binder_generic_alias as u64) <= typed.callable_contracts.length);
+    assert_ok(binder_neg > 0u32 && (binder_neg as u64) <= typed.callable_contracts.length);
+    assert_ok(resolved.type_syms.length >= 16u64);
+
+    // Populate trait requirement signature + waiting + may_diverge (signature stays 0).
+    let req_slot: u64 = (req_sym - 1u32) as u64;
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, req_slot, fn_ty_primary);
+    |typed_syntax_side_table|::callable_contracts_set(@mutable typed, req_slot, |typed_syntax_side_table|::CallableContract { may_diverge: true,.. });
+    |typed_syntax_side_table|::waiting_set(@mutable typed, req_slot, |typed_syntax_side_table|::WaitingContract { block_modality: 1u8,.. });
+
+    // Populate plain and generic callable aliases with callable_contracts.signature != 0.
+    let alias_slot: u64 = (alias_sym - 1u32) as u64;
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, alias_slot, fn_ty_primary);
+    |typed_syntax_side_table|::callable_contracts_set(
+        @mutable typed,
+        alias_slot,
+        |typed_syntax_side_table|::CallableContract {
+            signature: alias_sym,
+            service_reach_is_explicit: true,
+            plain_closed: true,
+            ..
+        }
+    );
+
+    let generic_alias_slot: u64 = (generic_alias_sym - 1u32) as u64;
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, generic_alias_slot, fn_ty_primary);
+    |typed_syntax_side_table|::callable_contracts_set(
+        @mutable typed,
+        generic_alias_slot,
+        |typed_syntax_side_table|::CallableContract {
+            signature: generic_alias_sym,
+            service_reach_is_explicit: true,
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::type_parameters_set(
+        @mutable resolved,
+        generic_alias_slot,
+        |relocation|::PageHandleSpan {
+            start: |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 },
+            count: 1u32
+        }
+    );
+
+    // Non-trait machine and machine-owned state have TY_KIND_MACHINE but no callable alias contract.
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (machine_sym - 1u32) as u64, fn_ty_primary);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (machine_state_sym - 1u32) as u64, fn_ty_primary);
+
+    // Wire type_syms entries: 0 -> req_sym, 1 -> alias_sym, 2 -> generic_alias_sym, 3 -> machine_sym, 4 -> machine_state_sym.
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 0u64, req_sym);
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 1u64, alias_sym);
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 2u64, generic_alias_sym);
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 3u64, machine_sym);
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 4u64, machine_state_sym);
+
+    let ref_req: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 };
+    let ref_alias: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2u32, generation: 1u32 };
+    let ref_generic_alias: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3u32, generation: 1u32 };
+    let ref_machine: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 4u32, generation: 1u32 };
+    let ref_machine_state: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 5u32, generation: 1u32 };
+    let span: |relocation|::SyntaxSpan = |relocation|::SyntaxSpan { start: 10u32, end: 20u32 };
+
+    // Positive twin 1: const parameter typed by trait requirement (OutputCallback::ready) succeeds
+    // and propagates waiting + may_diverge without fabricating a runtime alias signature.
+    |type_declarations|::bind_const_callable(@resolved, ref_req, fn_ty_primary, binder_trait, span, @mutable typed);
+    assert_ok(|typed_syntax_side_table|::is_ok(@typed));
+    let copied_req_contract: |typed_syntax_side_table|::CallableContract = |typed_syntax_side_table|::callable_contracts_get(
+        @typed,
+        (binder_trait - 1u32) as u64
+    );
+    let copied_req_waiting: |typed_syntax_side_table|::WaitingContract = |typed_syntax_side_table|::waiting_get(@typed, (binder_trait - 1u32) as u64);
+    assert_ok(copied_req_contract.may_diverge && copied_req_contract.signature == 0u32);
+    assert_ok(copied_req_waiting.block_modality == 1u8);
+
+    // Positive twin 2: const parameter typed by a plain callable alias delegates to bind_callable.
+    |type_declarations|::bind_const_callable(@resolved, ref_alias, fn_ty_primary, binder_alias, span, @mutable typed);
+    assert_ok(|typed_syntax_side_table|::is_ok(@typed));
+    let copied_alias_contract: |typed_syntax_side_table|::CallableContract = |typed_syntax_side_table|::callable_contracts_get(
+        @typed,
+        (binder_alias - 1u32) as u64
+    );
+    assert_ok(copied_alias_contract.signature == alias_sym && copied_alias_contract.plain_closed);
+
+    // Positive twin 3: const parameter typed by an instantiated generic callable alias delegates
+    // to bind_callable and preserves the callable alias signature contract.
+    |type_declarations|::bind_const_callable(@resolved, ref_generic_alias, fn_ty_other, binder_generic_alias, span, @mutable typed);
+    assert_ok(|typed_syntax_side_table|::is_ok(@typed));
+    let copied_generic_contract: |typed_syntax_side_table|::CallableContract = |typed_syntax_side_table|::callable_contracts_get(
+        @typed,
+        (binder_generic_alias - 1u32) as u64
+    );
+    assert_ok(copied_generic_contract.signature == generic_alias_sym);
+
+    // Negative twin 1 (fail-closed): runtime bind_callable still refuses trait machine requirements.
+    |type_declarations|::bind_callable(@resolved, ref_req, fn_ty_primary, binder_neg, false, span, @mutable typed);
+    assert_ok(typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE);
+    reset_refusal(@mutable typed);
+
+    // Negative twin 2 (fail-closed): bind_const_callable refuses a plain non-trait machine.
+    |type_declarations|::bind_const_callable(@resolved, ref_machine, fn_ty_primary, binder_neg, span, @mutable typed);
+    assert_ok(typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE);
+    reset_refusal(@mutable typed);
+
+    // Negative twin 3 (fail-closed): bind_const_callable refuses a KIND_STATE whose parent is KIND_MACHINE (not KIND_TRAIT).
+    |type_declarations|::bind_const_callable(@resolved, ref_machine_state, fn_ty_primary, binder_neg, span, @mutable typed);
+    assert_ok(typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE);
+    reset_refusal(@mutable typed);
+
+    // Negative twin 4 (fail-closed): bind_const_callable refuses a trait requirement whose declared_type != ty.
+    |type_declarations|::bind_const_callable(@resolved, ref_req, fn_ty_other, binder_neg, span, @mutable typed);
+    assert_ok(typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE);
 
     |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
     |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
