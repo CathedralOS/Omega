@@ -567,7 +567,14 @@ pub fn lower_side_table_declaration_forms_for_sources(
             {
                 primary_generic_machines.push((idx, handle));
             }
-            _ => {}
+            Item::Capability(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => {}
         }
     }
 

@@ -120,7 +120,14 @@ fn delta_closure_scratch_and_carrier_sort_fast_path_match_reference_and_fail_clo
     )
     .expect("valid carrier-sort delta extension must verify");
 
-    let reference_count = declaration_assumption_closure_count_beyond_prefix_delta(
+    let mut all_declarations = prefix_declarations.to_vec();
+    all_declarations.extend_from_slice(&extra_decls);
+    let reference_count = crate::signature::declaration_assumption_closure_count(
+        &arena,
+        &all_declarations,
+        [def_handle],
+    );
+    let pooled_count = declaration_assumption_closure_count_beyond_prefix_delta(
         &arena,
         &extra_decls,
         [def_handle],
@@ -136,6 +143,7 @@ fn delta_closure_scratch_and_carrier_sort_fast_path_match_reference_and_fail_clo
         &mut scratch,
     );
     assert_eq!(reference_count, 1);
+    assert_eq!(pooled_count, reference_count);
     assert_eq!(scratch_count, reference_count);
 
     // Negative twin: a non-sort constant (`TwoZero`) as a declaration type must fail closed.

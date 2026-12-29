@@ -175,7 +175,62 @@ fn forwarded_inputs_into(
                 };
                 slot
             }
-            _ => continue,
+            ExpressionKind::CpuSupports(_)
+            | ExpressionKind::Atomic(_)
+            | ExpressionKind::RegisterAccess { .. }
+            | ExpressionKind::DescriptorControl(_)
+            | ExpressionKind::Applied { .. }
+            | ExpressionKind::TheoremApplication { .. }
+            | ExpressionKind::SavedSubject(_)
+            | ExpressionKind::TestMembership { .. }
+            | ExpressionKind::Integer(_)
+            | ExpressionKind::WideInteger(_)
+            | ExpressionKind::Float(_)
+            | ExpressionKind::Boolean(_)
+            | ExpressionKind::Zero
+            | ExpressionKind::MachineValue { .. }
+            | ExpressionKind::ByteLiteral(_)
+            | ExpressionKind::StorageLocation { .. }
+            | ExpressionKind::CollectionMeasure { .. }
+            | ExpressionKind::PackedInteger { .. }
+            | ExpressionKind::ByteSequencePredicate { .. }
+            | ExpressionKind::ErasedApplication(_)
+            | ExpressionKind::ScalarApplication { .. }
+            | ExpressionKind::ByteElement { .. }
+            | ExpressionKind::ByteWordLoad { .. }
+            | ExpressionKind::CpuHint { .. }
+            | ExpressionKind::ByteWordStore { .. }
+            | ExpressionKind::CollectionSubslice { .. }
+            | ExpressionKind::CollectionFixedArray { .. }
+            | ExpressionKind::CollectionView { .. }
+            | ExpressionKind::Array { .. }
+            | ExpressionKind::Index { .. }
+            | ExpressionKind::OwnedTemporary { .. }
+            | ExpressionKind::Record { .. }
+            | ExpressionKind::Field { .. }
+            | ExpressionKind::Case { .. }
+            | ExpressionKind::Payload { .. }
+            | ExpressionKind::IsCase { .. }
+            | ExpressionKind::Match { .. }
+            | ExpressionKind::Block { .. }
+            | ExpressionKind::Strict { .. }
+            | ExpressionKind::Not(_)
+            | ExpressionKind::BitwiseNot(_)
+            | ExpressionKind::IntegerBitOp { .. }
+            | ExpressionKind::Cast(_)
+            | ExpressionKind::Requalify(_)
+            | ExpressionKind::Establish { .. }
+            | ExpressionKind::RequireValueIndices { .. }
+            | ExpressionKind::ShortCircuit { .. }
+            | ExpressionKind::Borrow { .. }
+            | ExpressionKind::EstablishAccessReference { .. }
+            | ExpressionKind::Referent(_)
+            | ExpressionKind::NativeBorrow { .. }
+            | ExpressionKind::EstablishActivationClaim { .. }
+            | ExpressionKind::ReleaseActivationClaim { .. }
+            | ExpressionKind::NativeCodeLayout { .. }
+            | ExpressionKind::MachineAddress { .. }
+            | ExpressionKind::Call { .. } => continue,
         };
         let Some(parameter) = source.parameters.get(slot) else {
             continue;

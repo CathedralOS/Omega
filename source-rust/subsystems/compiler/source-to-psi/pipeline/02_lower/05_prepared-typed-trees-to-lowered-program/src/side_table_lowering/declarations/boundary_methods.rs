@@ -564,7 +564,13 @@ pub(in crate::side_table_lowering) fn written_lifetimes(
         | TypeReferenceNode::Slice { element_type } => {
             written_lifetimes(syntax, *element_type, lifetimes);
         }
-        _ => {}
+        TypeReferenceNode::StaticSelection(_)
+        | TypeReferenceNode::ConstructorCarrier(_)
+        | TypeReferenceNode::Callable { .. }
+        | TypeReferenceNode::ConstExpression(_)
+        | TypeReferenceNode::Named(_)
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Unit => {}
     }
 }
 
@@ -1669,7 +1675,24 @@ pub(super) fn register_specialized_generic_boundary_methods(
                             }
                         }
                     }
-                    _ => {}
+                    typed_trees::side_table::TypeKind::Unit
+                    | typed_trees::side_table::TypeKind::Bool
+                    | typed_trees::side_table::TypeKind::Never
+                    | typed_trees::side_table::TypeKind::Str
+                    | typed_trees::side_table::TypeKind::Int
+                    | typed_trees::side_table::TypeKind::Float
+                    | typed_trees::side_table::TypeKind::UntypedInt
+                    | typed_trees::side_table::TypeKind::UntypedFloat
+                    | typed_trees::side_table::TypeKind::Data
+                    | typed_trees::side_table::TypeKind::Reference
+                    | typed_trees::side_table::TypeKind::Slice
+                    | typed_trees::side_table::TypeKind::Tuple
+                    | typed_trees::side_table::TypeKind::GenericInstance
+                    | typed_trees::side_table::TypeKind::Machine
+                    | typed_trees::side_table::TypeKind::MathematicalSort
+                    | typed_trees::side_table::TypeKind::MathematicalInteger
+                    | typed_trees::side_table::TypeKind::PolicyInteger
+                    | typed_trees::side_table::TypeKind::ConstInteger => {}
                 }
             }
 

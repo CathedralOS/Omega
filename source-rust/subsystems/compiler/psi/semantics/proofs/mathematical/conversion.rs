@@ -343,7 +343,60 @@ pub fn weak_head_normalize_retaining(
                     current = arena.insert(row!(Apply => body.handle() => value.handle()));
                     continue 'normalize;
                 }
-                _ => {}
+                (
+                    KernelTerm::Dummy
+                    | KernelTerm::Variable(..)
+                    | KernelTerm::Sort(..)
+                    | KernelTerm::Pi { .. }
+                    | KernelTerm::Lambda { .. }
+                    | KernelTerm::Apply { .. }
+                    | KernelTerm::Sigma { .. }
+                    | KernelTerm::Pair { .. }
+                    | KernelTerm::Fst { .. }
+                    | KernelTerm::Snd { .. }
+                    | KernelTerm::Two
+                    | KernelTerm::TwoZero
+                    | KernelTerm::TwoOne
+                    | KernelTerm::CaseTwo { .. }
+                    | KernelTerm::Id { .. }
+                    | KernelTerm::Refl { .. }
+                    | KernelTerm::IdElim { .. }
+                    | KernelTerm::Empty
+                    | KernelTerm::EmptyElim { .. }
+                    | KernelTerm::Squash { .. }
+                    | KernelTerm::SquashIntro { .. }
+                    | KernelTerm::SquashElim { .. }
+                    | KernelTerm::Box { .. }
+                    | KernelTerm::BoxIntro { .. }
+                    | KernelTerm::BoxElim { .. }
+                    | KernelTerm::Constant { .. },
+                    KernelTerm::Dummy
+                    | KernelTerm::Variable(..)
+                    | KernelTerm::Sort(..)
+                    | KernelTerm::Pi { .. }
+                    | KernelTerm::Lambda { .. }
+                    | KernelTerm::Apply { .. }
+                    | KernelTerm::Sigma { .. }
+                    | KernelTerm::Pair { .. }
+                    | KernelTerm::Fst { .. }
+                    | KernelTerm::Snd { .. }
+                    | KernelTerm::Two
+                    | KernelTerm::TwoZero
+                    | KernelTerm::TwoOne
+                    | KernelTerm::CaseTwo { .. }
+                    | KernelTerm::Id { .. }
+                    | KernelTerm::Refl { .. }
+                    | KernelTerm::IdElim { .. }
+                    | KernelTerm::Empty
+                    | KernelTerm::EmptyElim { .. }
+                    | KernelTerm::Squash { .. }
+                    | KernelTerm::SquashIntro { .. }
+                    | KernelTerm::SquashElim { .. }
+                    | KernelTerm::Box { .. }
+                    | KernelTerm::BoxIntro { .. }
+                    | KernelTerm::BoxElim { .. }
+                    | KernelTerm::Constant { .. },
+                ) => {}
             }
             current = replace_head_focus(arena, parent, slot, current);
         }

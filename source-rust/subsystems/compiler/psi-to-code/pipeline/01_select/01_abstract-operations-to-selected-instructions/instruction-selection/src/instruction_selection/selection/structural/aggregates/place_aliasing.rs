@@ -1050,14 +1050,115 @@ impl PlaceAliasingFacts {
             let mut walk_stamp: u32 = 0;
             for (start_block, block) in source.blocks.iter().enumerate() {
                 for (inst_index, row) in block.instructions.iter().enumerate() {
-                    #[allow(
-                        clippy::wildcard_enum_match_arm,
-                        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-                    )]
                     let (result, dest_shape) = match &row.kind {
                         Kind::EstablishStructuralLocal { result, shape }
                         | Kind::EstablishZeroedStructural { result, shape } => (result, *shape),
-                        _ => continue,
+                        Kind::InstallStaticInterrupt { .. }
+                        | Kind::StaticInterrupt { .. }
+                        | Kind::AccessLifecycle { .. }
+                        | Kind::EstablishActivationClaim { .. }
+                        | Kind::ReleaseActivationClaim { .. }
+                        | Kind::SplitActivationClaim { .. }
+                        | Kind::MergeActivationClaim { .. }
+                        | Kind::CoreResidentStore { .. }
+                        | Kind::CoreResidentLoad { .. }
+                        | Kind::CoreResidentProject { .. }
+                        | Kind::EstablishNativeCodeLayout { .. }
+                        | Kind::ProgramImageAddress { .. }
+                        | Kind::MachineAddress { .. }
+                        | Kind::ObserveStorageLocation { .. }
+                        | Kind::ActivateTaskRegister { .. }
+                        | Kind::ReloadSegmentDescriptors { .. }
+                        | Kind::ReadSegmentSelector { .. }
+                        | Kind::ReadTaskRegister { .. }
+                        | Kind::GlobalDescriptorTable { .. }
+                        | Kind::FxState { .. }
+                        | Kind::RegisterAccess { .. }
+                        | Kind::PortWrite { .. }
+                        | Kind::AccessorScalarAccess { .. }
+                        | Kind::AtomicFence { .. }
+                        | Kind::SelectMachine { .. }
+                        | Kind::FloatResultPolicy { .. }
+                        | Kind::AtomicAccess { .. }
+                        | Kind::IeeeFloatCompare { .. }
+                        | Kind::IeeeFloatClassify { .. }
+                        | Kind::NearestIeeeFloatArithmetic { .. }
+                        | Kind::EstablishByteSequenceConcatenation { .. }
+                        | Kind::PackedIntegerUnary { .. }
+                        | Kind::PackedIntegerBinary { .. }
+                        | Kind::PackedFloatUnary { .. }
+                        | Kind::PackedFloatBinary { .. }
+                        | Kind::PackedIntegerTernary { .. }
+                        | Kind::PackedFloatTernary { .. }
+                        | Kind::EstablishStructuralArray { .. }
+                        | Kind::EstablishScalarArray { .. }
+                        | Kind::EstablishRecord { .. }
+                        | Kind::EstablishCase { .. }
+                        | Kind::EstablishAccessReference { .. }
+                        | Kind::ElementViewFixedArray { .. }
+                        | Kind::BorrowAt { .. }
+                        | Kind::UpgradeMutability { .. }
+                        | Kind::EstablishReference { .. }
+                        | Kind::ReleaseReference { .. }
+                        | Kind::EstablishPrimitiveLocal { .. }
+                        | Kind::PrimitiveLocalStore { .. }
+                        | Kind::PrimitiveScalarRead { .. }
+                        | Kind::StructuralScalarFieldRead { .. }
+                        | Kind::StructuralByteSequenceFieldRead { .. }
+                        | Kind::StructuralByteSequenceFieldLength { .. }
+                        | Kind::ByteSequenceStore { .. }
+                        | Kind::StructuralByteSequenceFieldStore { .. }
+                        | Kind::StructuralByteViewFieldStore { .. }
+                        | Kind::StructuralByteSequenceFieldByteStore { .. }
+                        | Kind::StructuralCaseMembership { .. }
+                        | Kind::StructuralLeafCopy { .. }
+                        | Kind::StoreStructuralField { .. }
+                        | Kind::DecomposeStructuralValue { .. }
+                        | Kind::EstablishTrivialAffineLocal { .. }
+                        | Kind::WriteOnlyPrimitiveStore { .. }
+                        | Kind::HostedWriteByteI32 { .. }
+                        | Kind::AlphaConsoleReadByte { .. }
+                        | Kind::AlphaConsoleWriteByte { .. }
+                        | Kind::StructuralScalarFieldStore { .. }
+                        | Kind::EstablishByteSequenceLiteral { .. }
+                        | Kind::ByteSequenceSubslice { .. }
+                        | Kind::ByteSequenceWrite { .. }
+                        | Kind::ByteSequenceRead { .. }
+                        | Kind::ByteSequenceLength { .. }
+                        | Kind::ByteSequencePredicate { .. }
+                        | Kind::ByteSequenceEqual { .. }
+                        | Kind::EstablishElementView { .. }
+                        | Kind::ElementViewWrite { .. }
+                        | Kind::ElementViewSubslice { .. }
+                        | Kind::ElementViewRead { .. }
+                        | Kind::ElementViewLength { .. }
+                        | Kind::Constant(_)
+                        | Kind::BooleanNot { .. }
+                        | Kind::IntegerWiden { .. }
+                        | Kind::ScalarRepresentationView { .. }
+                        | Kind::IntegerExactCast { .. }
+                        | Kind::Call(_)
+                        | Kind::BoundarySettlement(_)
+                        | Kind::NormalizedForeignCall(_)
+                        | Kind::SaturatingBinary { .. }
+                        | Kind::TrappingBinary { .. }
+                        | Kind::TrappingConvert { .. }
+                        | Kind::WrappingRemainder { .. }
+                        | Kind::WrappingDivide { .. }
+                        | Kind::WrappingAdd { .. }
+                        | Kind::WrappingSubtract { .. }
+                        | Kind::WrappingMultiply { .. }
+                        | Kind::WrappingShiftLeft { .. }
+                        | Kind::WrappingShiftRight { .. }
+                        | Kind::ExactShiftLeft { .. }
+                        | Kind::ExactShiftRight { .. }
+                        | Kind::ExactBinary { .. }
+                        | Kind::BitwiseAnd { .. }
+                        | Kind::BitwiseOr { .. }
+                        | Kind::BitwiseXor { .. }
+                        | Kind::BitwiseNot { .. }
+                        | Kind::BitOp { .. }
+                        | Kind::Compare { .. } => continue,
                     };
                     let dest = result.place;
                     if dest_shape.byte_size == 0 || stored_places.binary_search(&dest).is_err() {

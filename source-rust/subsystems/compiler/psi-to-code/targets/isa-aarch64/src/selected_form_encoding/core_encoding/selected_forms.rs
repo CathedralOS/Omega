@@ -643,7 +643,6 @@ fn encode_words(kind: Kind, registers: &[u8]) -> Result<Vec<u8>, Error> {
         return Ok(words.into_bytes());
     }
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-    #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         Kind::AccessorScalarAccess { .. } => return Err(Error::EncodedFormMismatch),
         Kind::AtomicAccess { form } => return super::super::atomic::encode(form, registers),
@@ -677,11 +676,50 @@ fn encode_words(kind: Kind, registers: &[u8]) -> Result<Vec<u8>, Error> {
         Kind::RegisterAccess { operation } => {
             return super::super::register_access::encode(operation, registers);
         }
-        _ => {}
+        Kind::InstalledInterruptCpuCheck { .. }
+        | Kind::InstalledInterruptTaskCommit { .. }
+        | Kind::InstalledInterruptTablePublication { .. }
+        | Kind::PortWrite { .. }
+        | Kind::AtomicFence
+        | Kind::ScalarFloatBinaryReg { .. }
+        | Kind::ScalarFloatUnaryReg { .. }
+        | Kind::ScalarFloatCompareReg { .. }
+        | Kind::CopyFloat64
+        | Kind::ScalarFloatCompareFlags { .. }
+        | Kind::Crash
+        | Kind::PrivilegedCrash
+        | Kind::MaterializeScalarFloatImmediate { .. }
+        | Kind::MaterializeI64 { .. }
+        | Kind::CopyI64
+        | Kind::Float32ToBits
+        | Kind::Float64ToBits
+        | Kind::BitsToFloat32
+        | Kind::BitsToFloat64
+        | Kind::SaveFloatingControl { .. }
+        | Kind::RestoreFloatingControl { .. }
+        | selected_instructions::selected_instruction_family!(packed_memory)
+        | selected_instructions::selected_instruction_family!(packed_float)
+        | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+        | selected_instructions::selected_instruction_family!(packed_shifts)
+        | selected_instructions::selected_instruction_family!(packed_width_changes)
+        | selected_instructions::selected_instruction_family!(packed_permutation)
+        | selected_instructions::selected_instruction_family!(packed_bitwise)
+        | selected_instructions::selected_instruction_family!(packed_register)
+        | selected_instructions::selected_instruction_family!(byte_sequence)
+        | selected_instructions::selected_instruction_family!(frame_access)
+        | selected_instructions::selected_instruction_family!(memory)
+        | selected_instructions::selected_instruction_family!(branch)
+        | selected_instructions::selected_instruction_family!(call_return)
+        | selected_instructions::selected_instruction_family!(comparison)
+        | selected_instructions::selected_instruction_family!(bit_count)
+        | selected_instructions::selected_instruction_family!(shift)
+        | selected_instructions::selected_instruction_family!(extension)
+        | selected_instructions::selected_instruction_family!(bitwise)
+        | selected_instructions::selected_instruction_family!(division)
+        | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
     }
     let mut words = enc::WordBuf::<16>::new();
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-    #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         Kind::TrappingInteger { form } => {
             let source_count = form.source_count();
@@ -731,7 +769,75 @@ fn encode_words(kind: Kind, registers: &[u8]) -> Result<Vec<u8>, Error> {
         Kind::ReturnScalar | Kind::ReturnAggregate { .. } | Kind::ReturnUnit => {
             words.push(u32::from_le_bytes(crate::ORDINARY_RETURN_BYTES));
         }
-        _ => return Err(Error::LayoutDependentForm),
+        Kind::InvokeNoNormal { .. }
+        | Kind::TailCall { .. }
+        | Kind::LoadPacked { .. }
+        | Kind::StorePacked { .. }
+        | Kind::HostedExitProcessI32
+        | Kind::HostedWriteByteI32 { .. }
+        | Kind::Store { .. }
+        | Kind::AddressOffset { .. }
+        | Kind::ByteViewAddress
+        | Kind::MultiplyAddI64
+        | Kind::Load8Indexed
+        | Kind::Load16Indexed
+        | Kind::Load32Indexed
+        | Kind::Load64Indexed
+        | Kind::LoadIndexed { .. }
+        | Kind::StoreIndexed { .. }
+        | Kind::CompareMemI64 { .. }
+        | Kind::CompareMemI64Immediate { .. }
+        | Kind::AddMemI64 { .. }
+        | Kind::Load64 { .. }
+        | Kind::Load8 { .. }
+        | Kind::Load16 { .. }
+        | Kind::Load32 { .. }
+        | Kind::Store64 { .. }
+        | Kind::CallUnit { .. }
+        | Kind::ExactDivideU64 { .. }
+        | Kind::ExactRemainderU64 { .. }
+        | Kind::WrappingRemainderI64 { .. }
+        | Kind::WrappingDivideI64 { .. }
+        | Kind::ExactDivideI64 { .. }
+        | Kind::ExactRemainderI64 { .. }
+        | Kind::MultiplyHighU64
+        | Kind::MultiplyHighI64
+        | Kind::WrappingAddI64
+        | Kind::WrappingSubtractI64
+        | Kind::WrappingMultiplyI64
+        | Kind::CopyI64
+        | Kind::ExactAddI64 { .. }
+        | Kind::ExactSubtractI64 { .. }
+        | Kind::ExactMultiplyI64 { .. }
+        | Kind::ExactAddI64Immediate { .. }
+        | Kind::ExactMultiplyI64Immediate { .. }
+        | Kind::WrappingMultiplyI64Immediate { .. }
+        | Kind::ExactSubtractI64Immediate { .. }
+        | Kind::WrappingSubtractI64Immediate { .. }
+        | Kind::WrappingAddI64Immediate { .. }
+        | Kind::CallScalar { .. }
+        | Kind::NormalizedForeignCall { .. }
+        | Kind::CallAggregate { .. }
+        | selected_instructions::selected_instruction_family!(packed_memory)
+        | selected_instructions::selected_instruction_family!(packed_float)
+        | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+        | selected_instructions::selected_instruction_family!(packed_shifts)
+        | selected_instructions::selected_instruction_family!(packed_width_changes)
+        | selected_instructions::selected_instruction_family!(packed_permutation)
+        | selected_instructions::selected_instruction_family!(packed_bitwise)
+        | selected_instructions::selected_instruction_family!(packed_register)
+        | selected_instructions::selected_instruction_family!(scalar_float)
+        | selected_instructions::selected_instruction_family!(system)
+        | selected_instructions::selected_instruction_family!(byte_sequence)
+        | selected_instructions::selected_instruction_family!(frame_access)
+        | selected_instructions::selected_instruction_family!(branch)
+        | selected_instructions::selected_instruction_family!(comparison)
+        | selected_instructions::selected_instruction_family!(bit_count)
+        | selected_instructions::selected_instruction_family!(shift)
+        | selected_instructions::selected_instruction_family!(extension)
+        | selected_instructions::selected_instruction_family!(bitwise) => {
+            return Err(Error::LayoutDependentForm);
+        }
     }
     Ok(words.into_bytes())
 }
@@ -876,7 +982,6 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
 
 fn try_footprint(kind: Kind, operands: &[RegisterViewId]) -> Option<Footprint> {
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-    #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         Kind::AtomicAccess { form } => {
             return Some(super::super::atomic::footprint(form, operands));
@@ -889,7 +994,49 @@ fn try_footprint(kind: Kind, operands: &[RegisterViewId]) -> Option<Footprint> {
         Kind::FloatResultPolicy { form } => {
             return Some(super::super::float_result_policy::footprint(form, operands));
         }
-        _ => {}
+        Kind::RegisterAccess { .. }
+        | Kind::InstalledInterruptCpuCheck { .. }
+        | Kind::InstalledInterruptTaskCommit { .. }
+        | Kind::InstalledInterruptTablePublication { .. }
+        | Kind::PortWrite { .. }
+        | Kind::AccessorScalarAccess { .. }
+        | Kind::AtomicFence
+        | Kind::ScalarFloatBinaryReg { .. }
+        | Kind::ScalarFloatUnaryReg { .. }
+        | Kind::ScalarFloatCompareReg { .. }
+        | Kind::CopyFloat64
+        | Kind::ScalarFloatCompareFlags { .. }
+        | Kind::Crash
+        | Kind::PrivilegedCrash
+        | Kind::MaterializeScalarFloatImmediate { .. }
+        | Kind::MaterializeI64 { .. }
+        | Kind::CopyI64
+        | Kind::Float32ToBits
+        | Kind::Float64ToBits
+        | Kind::BitsToFloat32
+        | Kind::BitsToFloat64
+        | Kind::SaveFloatingControl { .. }
+        | Kind::RestoreFloatingControl { .. }
+        | selected_instructions::selected_instruction_family!(packed_memory)
+        | selected_instructions::selected_instruction_family!(packed_float)
+        | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+        | selected_instructions::selected_instruction_family!(packed_shifts)
+        | selected_instructions::selected_instruction_family!(packed_width_changes)
+        | selected_instructions::selected_instruction_family!(packed_permutation)
+        | selected_instructions::selected_instruction_family!(packed_bitwise)
+        | selected_instructions::selected_instruction_family!(packed_register)
+        | selected_instructions::selected_instruction_family!(byte_sequence)
+        | selected_instructions::selected_instruction_family!(frame_access)
+        | selected_instructions::selected_instruction_family!(memory)
+        | selected_instructions::selected_instruction_family!(branch)
+        | selected_instructions::selected_instruction_family!(call_return)
+        | selected_instructions::selected_instruction_family!(comparison)
+        | selected_instructions::selected_instruction_family!(bit_count)
+        | selected_instructions::selected_instruction_family!(shift)
+        | selected_instructions::selected_instruction_family!(extension)
+        | selected_instructions::selected_instruction_family!(bitwise)
+        | selected_instructions::selected_instruction_family!(division)
+        | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
     }
     let (read_idx, write_idx, writes_nzcv, reads_nzcv) = if let Some((_, form)) = simple_form(kind)
     {
@@ -898,7 +1045,6 @@ fn try_footprint(kind: Kind, operands: &[RegisterViewId]) -> Option<Footprint> {
         (vec![], vec![], false, false)
     } else {
         // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-        #[allow(clippy::wildcard_enum_match_arm)]
         let (read_indices, write_indices, writes_nzcv) = match kind {
             Kind::AccessorScalarAccess { form, .. } => {
                 if form.write {
@@ -944,7 +1090,80 @@ fn try_footprint(kind: Kind, operands: &[RegisterViewId]) -> Option<Footprint> {
                     realization.defines_nzcv(),
                 )
             }
-            _ => return None,
+            Kind::InvokeNoNormal { .. }
+            | Kind::TailCall { .. }
+            | Kind::InstalledInterruptCpuCheck { .. }
+            | Kind::InstalledInterruptTaskCommit { .. }
+            | Kind::InstalledInterruptTablePublication { .. }
+            | Kind::PortWrite { .. }
+            | Kind::AtomicFence
+            | Kind::AtomicAccess { .. }
+            | Kind::Crash
+            | Kind::PrivilegedCrash
+            | Kind::LoadPacked { .. }
+            | Kind::StorePacked { .. }
+            | Kind::HostedExitProcessI32
+            | Kind::HostedWriteByteI32 { .. }
+            | Kind::Store { .. }
+            | Kind::AddressOffset { .. }
+            | Kind::ByteViewAddress
+            | Kind::MultiplyAddI64
+            | Kind::Load8Indexed
+            | Kind::Load16Indexed
+            | Kind::Load32Indexed
+            | Kind::Load64Indexed
+            | Kind::LoadIndexed { .. }
+            | Kind::StoreIndexed { .. }
+            | Kind::CompareMemI64 { .. }
+            | Kind::CompareMemI64Immediate { .. }
+            | Kind::AddMemI64 { .. }
+            | Kind::Load64 { .. }
+            | Kind::Load8 { .. }
+            | Kind::Load16 { .. }
+            | Kind::Load32 { .. }
+            | Kind::Store64 { .. }
+            | Kind::CallUnit { .. }
+            | Kind::ExactDivideU64 { .. }
+            | Kind::ExactRemainderU64 { .. }
+            | Kind::WrappingRemainderI64 { .. }
+            | Kind::WrappingDivideI64 { .. }
+            | Kind::ExactDivideI64 { .. }
+            | Kind::ExactRemainderI64 { .. }
+            | Kind::MultiplyHighU64
+            | Kind::MultiplyHighI64
+            | Kind::WrappingAddI64
+            | Kind::WrappingSubtractI64
+            | Kind::WrappingMultiplyI64
+            | Kind::CopyI64
+            | Kind::ExactAddI64 { .. }
+            | Kind::ExactSubtractI64 { .. }
+            | Kind::ExactMultiplyI64 { .. }
+            | Kind::ExactAddI64Immediate { .. }
+            | Kind::ExactMultiplyI64Immediate { .. }
+            | Kind::WrappingMultiplyI64Immediate { .. }
+            | Kind::ExactSubtractI64Immediate { .. }
+            | Kind::WrappingSubtractI64Immediate { .. }
+            | Kind::WrappingAddI64Immediate { .. }
+            | Kind::CallScalar { .. }
+            | Kind::NormalizedForeignCall { .. }
+            | Kind::CallAggregate { .. }
+            | selected_instructions::selected_instruction_family!(packed_memory)
+            | selected_instructions::selected_instruction_family!(packed_float)
+            | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+            | selected_instructions::selected_instruction_family!(packed_shifts)
+            | selected_instructions::selected_instruction_family!(packed_width_changes)
+            | selected_instructions::selected_instruction_family!(packed_permutation)
+            | selected_instructions::selected_instruction_family!(packed_bitwise)
+            | selected_instructions::selected_instruction_family!(packed_register)
+            | selected_instructions::selected_instruction_family!(scalar_float)
+            | selected_instructions::selected_instruction_family!(byte_sequence)
+            | selected_instructions::selected_instruction_family!(frame_access)
+            | selected_instructions::selected_instruction_family!(branch)
+            | selected_instructions::selected_instruction_family!(comparison)
+            | selected_instructions::selected_instruction_family!(bit_count)
+            | selected_instructions::selected_instruction_family!(shift)
+            | selected_instructions::selected_instruction_family!(extension)
+            | selected_instructions::selected_instruction_family!(bitwise) => return None,
         };
         (read_indices, write_indices, writes_nzcv, false)
     };
@@ -980,7 +1199,6 @@ fn try_footprint(kind: Kind, operands: &[RegisterViewId]) -> Option<Footprint> {
         }
     });
     // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog.
-    #[allow(clippy::wildcard_enum_match_arm)]
     let encoded = if is_conditional_branch(kind) {
         MachineEncodedEffects {
             external_operand_reads: vec![],
@@ -1047,7 +1265,79 @@ fn try_footprint(kind: Kind, operands: &[RegisterViewId]) -> Option<Footprint> {
                 eff.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
                 eff
             }
-            _ => {
+            Kind::InvokeNoNormal { .. }
+            | Kind::TailCall { .. }
+            | Kind::InstalledInterruptCpuCheck { .. }
+            | Kind::InstalledInterruptTaskCommit { .. }
+            | Kind::InstalledInterruptTablePublication { .. }
+            | Kind::PortWrite { .. }
+            | Kind::AccessorScalarAccess { .. }
+            | Kind::AtomicAccess { .. }
+            | Kind::PrivilegedCrash
+            | Kind::LoadPacked { .. }
+            | Kind::StorePacked { .. }
+            | Kind::HostedExitProcessI32
+            | Kind::HostedWriteByteI32 { .. }
+            | Kind::Store { .. }
+            | Kind::AddressOffset { .. }
+            | Kind::ByteViewAddress
+            | Kind::MultiplyAddI64
+            | Kind::Load8Indexed
+            | Kind::Load16Indexed
+            | Kind::Load32Indexed
+            | Kind::Load64Indexed
+            | Kind::LoadIndexed { .. }
+            | Kind::StoreIndexed { .. }
+            | Kind::CompareMemI64 { .. }
+            | Kind::CompareMemI64Immediate { .. }
+            | Kind::AddMemI64 { .. }
+            | Kind::Load64 { .. }
+            | Kind::Load8 { .. }
+            | Kind::Load16 { .. }
+            | Kind::Load32 { .. }
+            | Kind::Store64 { .. }
+            | Kind::ImageAddress { .. }
+            | Kind::CallUnit { .. }
+            | Kind::MaterializeI64 { .. }
+            | Kind::MultiplyHighU64
+            | Kind::MultiplyHighI64
+            | Kind::SaturatingAdd { .. }
+            | Kind::SaturatingSubtract { .. }
+            | Kind::SaturatingMultiply { .. }
+            | Kind::WrappingAddI64
+            | Kind::WrappingSubtractI64
+            | Kind::WrappingMultiplyI64
+            | Kind::CopyI64
+            | Kind::ExactAddI64 { .. }
+            | Kind::ExactSubtractI64 { .. }
+            | Kind::ExactMultiplyI64 { .. }
+            | Kind::ExactAddI64Immediate { .. }
+            | Kind::ExactMultiplyI64Immediate { .. }
+            | Kind::WrappingMultiplyI64Immediate { .. }
+            | Kind::ExactSubtractI64Immediate { .. }
+            | Kind::WrappingSubtractI64Immediate { .. }
+            | Kind::WrappingAddI64Immediate { .. }
+            | Kind::CallScalar { .. }
+            | Kind::NormalizedForeignCall { .. }
+            | Kind::CallAggregate { .. }
+            | selected_instructions::selected_instruction_family!(packed_memory)
+            | selected_instructions::selected_instruction_family!(packed_float)
+            | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+            | selected_instructions::selected_instruction_family!(packed_shifts)
+            | selected_instructions::selected_instruction_family!(packed_width_changes)
+            | selected_instructions::selected_instruction_family!(packed_permutation)
+            | selected_instructions::selected_instruction_family!(packed_bitwise)
+            | selected_instructions::selected_instruction_family!(packed_register)
+            | selected_instructions::selected_instruction_family!(scalar_float)
+            | selected_instructions::selected_instruction_family!(byte_sequence)
+            | selected_instructions::selected_instruction_family!(frame_access)
+            | selected_instructions::selected_instruction_family!(branch)
+            | selected_instructions::selected_instruction_family!(comparison)
+            | selected_instructions::selected_instruction_family!(bit_count)
+            | selected_instructions::selected_instruction_family!(shift)
+            | selected_instructions::selected_instruction_family!(extension)
+            | selected_instructions::selected_instruction_family!(bitwise)
+            | selected_instructions::selected_instruction_family!(division) => {
                 let mut eff = MachineEncodedEffects::fallthrough_v1(read_idx, write_idx);
                 if writes_nzcv {
                     eff.implicit_unit_defs = static_units.nzcv.clone();

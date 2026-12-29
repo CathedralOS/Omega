@@ -155,14 +155,66 @@ pub(crate) fn should_defer_tiny_unroll_to_loop_optimization(
     let mut has_128_store = false;
     let mut step_index = None;
     for (index, instruction) in body.instructions.iter().enumerate() {
-        #[allow(clippy::wildcard_enum_match_arm)]
         match instruction.kind {
             SelectedInstructionKind::PackedLoad128Indexed { .. } => has_128_load = true,
             SelectedInstructionKind::PackedStore128Indexed { .. } => has_128_store = true,
             SelectedInstructionKind::WrappingAddI64Immediate { offset } if offset > 0 => {
                 step_index = Some(index);
             }
-            _ => {}
+            SelectedInstructionKind::PackedLoadI16x4ZeroExtend
+            | SelectedInstructionKind::PackedLoad128 { .. }
+            | SelectedInstructionKind::PackedStore128 { .. }
+            | SelectedInstructionKind::PackedStore128Streaming { .. }
+            | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+            | SelectedInstructionKind::PackedStore64 { .. }
+            | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
+            | SelectedInstructionKind::PackedStore32 { .. }
+            | SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
+            | SelectedInstructionKind::PackedLoad32ScaledIndexed { .. }
+            | SelectedInstructionKind::PackedStore32Indexed
+            | SelectedInstructionKind::PackedLoad64ZeroExtendIndexed { .. }
+            | SelectedInstructionKind::PackedLoad256Indexed { .. }
+            | SelectedInstructionKind::PackedStore256Indexed { .. }
+            | SelectedInstructionKind::PackedStore64Indexed { .. }
+            | SelectedInstructionKind::PackedLoad128Pair { .. }
+            | SelectedInstructionKind::PackedStore128Pair { .. }
+            | SelectedInstructionKind::PackedLoadInteger512 { .. }
+            | SelectedInstructionKind::PackedStoreInteger512 { .. }
+            | SelectedInstructionKind::PackedLoad512 { .. }
+            | SelectedInstructionKind::PackedLoad256 { .. }
+            | SelectedInstructionKind::PackedStore512 { .. }
+            | SelectedInstructionKind::PackedStore256 { .. }
+            | SelectedInstructionKind::PackedLoad256Frame { .. }
+            | SelectedInstructionKind::PackedLoad512Frame { .. }
+            | SelectedInstructionKind::PackedLoad128Frame { .. }
+            | SelectedInstructionKind::PackedStore256Frame { .. }
+            | SelectedInstructionKind::PackedStore512Frame { .. }
+            | SelectedInstructionKind::PackedStore128Frame { .. }
+            | SelectedInstructionKind::PackedLoad128FramePair { .. }
+            | SelectedInstructionKind::PackedStore128FramePair { .. }
+            | SelectedInstructionKind::MaterializeI64 { .. }
+            | SelectedInstructionKind::CopyI64
+            | selected_instructions::selected_instruction_family!(packed_float)
+            | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+            | selected_instructions::selected_instruction_family!(packed_shifts)
+            | selected_instructions::selected_instruction_family!(packed_width_changes)
+            | selected_instructions::selected_instruction_family!(packed_permutation)
+            | selected_instructions::selected_instruction_family!(packed_bitwise)
+            | selected_instructions::selected_instruction_family!(packed_register)
+            | selected_instructions::selected_instruction_family!(scalar_float)
+            | selected_instructions::selected_instruction_family!(system)
+            | selected_instructions::selected_instruction_family!(byte_sequence)
+            | selected_instructions::selected_instruction_family!(frame_access)
+            | selected_instructions::selected_instruction_family!(memory)
+            | selected_instructions::selected_instruction_family!(branch)
+            | selected_instructions::selected_instruction_family!(call_return)
+            | selected_instructions::selected_instruction_family!(comparison)
+            | selected_instructions::selected_instruction_family!(bit_count)
+            | selected_instructions::selected_instruction_family!(shift)
+            | selected_instructions::selected_instruction_family!(extension)
+            | selected_instructions::selected_instruction_family!(bitwise)
+            | selected_instructions::selected_instruction_family!(division)
+            | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
         }
     }
     if !has_128_load || !has_128_store {
@@ -398,7 +450,6 @@ fn analyze_scalar_body(
         }
 
         // Check memory access stride and structural place provenance.
-        #[allow(clippy::wildcard_enum_match_arm)]
         match instruction.kind {
             SelectedInstructionKind::LoadIndexed {
                 byte_size, scale, ..
@@ -441,15 +492,80 @@ fn analyze_scalar_body(
                     }
                 }
             }
-            kind if matches!(
-                kind.effect().memory,
-                MemoryEffect::Write | MemoryEffect::CallOrBarrier
-            ) =>
+            kind @ (selected_instructions::selected_instruction_family!(packed_memory)
+            | selected_instructions::selected_instruction_family!(packed_float)
+            | selected_instructions::selected_instruction_family!(
+                packed_integer_arithmetic
+            )
+            | selected_instructions::selected_instruction_family!(packed_shifts)
+            | selected_instructions::selected_instruction_family!(packed_width_changes)
+            | selected_instructions::selected_instruction_family!(packed_permutation)
+            | selected_instructions::selected_instruction_family!(packed_bitwise)
+            | selected_instructions::selected_instruction_family!(packed_register)
+            | selected_instructions::selected_instruction_family!(scalar_float)
+            | selected_instructions::selected_instruction_family!(system)
+            | selected_instructions::selected_instruction_family!(byte_sequence)
+            | selected_instructions::selected_instruction_family!(frame_access)
+            | selected_instructions::selected_instruction_family!(branch)
+            | selected_instructions::selected_instruction_family!(call_return)
+            | selected_instructions::selected_instruction_family!(comparison)
+            | selected_instructions::selected_instruction_family!(bit_count)
+            | selected_instructions::selected_instruction_family!(shift)
+            | selected_instructions::selected_instruction_family!(extension)
+            | selected_instructions::selected_instruction_family!(bitwise)
+            | selected_instructions::selected_instruction_family!(division)
+            | selected_instructions::selected_instruction_family!(integer_arithmetic))
+                if matches!(
+                    kind.effect().memory,
+                    MemoryEffect::Write | MemoryEffect::CallOrBarrier
+                ) =>
             {
                 // Unknown store form: fail closed.
                 return None;
             }
-            _ => {}
+            SelectedInstructionKind::LoadPacked { .. }
+            | SelectedInstructionKind::StorePacked { .. }
+            | SelectedInstructionKind::Store { .. }
+            | SelectedInstructionKind::AddressOffset { .. }
+            | SelectedInstructionKind::ByteViewAddress
+            | SelectedInstructionKind::Load8Indexed
+            | SelectedInstructionKind::Load16Indexed
+            | SelectedInstructionKind::Load32Indexed
+            | SelectedInstructionKind::Load64Indexed
+            | SelectedInstructionKind::CompareMemI64 { .. }
+            | SelectedInstructionKind::CompareMemI64Immediate { .. }
+            | SelectedInstructionKind::AddMemI64 { .. }
+            | SelectedInstructionKind::Load64 { .. }
+            | SelectedInstructionKind::Load64Pair { .. }
+            | SelectedInstructionKind::Store64Pair { .. }
+            | SelectedInstructionKind::Load8 { .. }
+            | SelectedInstructionKind::Load16 { .. }
+            | SelectedInstructionKind::Load32 { .. }
+            | SelectedInstructionKind::Store64 { .. }
+            | SelectedInstructionKind::ImageAddress { .. }
+            | SelectedInstructionKind::MaterializeI64 { .. }
+            | SelectedInstructionKind::CopyI64
+            | selected_instructions::selected_instruction_family!(packed_memory)
+            | selected_instructions::selected_instruction_family!(packed_float)
+            | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+            | selected_instructions::selected_instruction_family!(packed_shifts)
+            | selected_instructions::selected_instruction_family!(packed_width_changes)
+            | selected_instructions::selected_instruction_family!(packed_permutation)
+            | selected_instructions::selected_instruction_family!(packed_bitwise)
+            | selected_instructions::selected_instruction_family!(packed_register)
+            | selected_instructions::selected_instruction_family!(scalar_float)
+            | selected_instructions::selected_instruction_family!(system)
+            | selected_instructions::selected_instruction_family!(byte_sequence)
+            | selected_instructions::selected_instruction_family!(frame_access)
+            | selected_instructions::selected_instruction_family!(branch)
+            | selected_instructions::selected_instruction_family!(call_return)
+            | selected_instructions::selected_instruction_family!(comparison)
+            | selected_instructions::selected_instruction_family!(bit_count)
+            | selected_instructions::selected_instruction_family!(shift)
+            | selected_instructions::selected_instruction_family!(extension)
+            | selected_instructions::selected_instruction_family!(bitwise)
+            | selected_instructions::selected_instruction_family!(division)
+            | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
         }
 
         // Identify writes to vregs that are also read before being defined in the

@@ -496,7 +496,16 @@ fn adapt_atomic_result_type(
         (true, ValType::I32) => {
             crate::wasm::memory64::emit_checked_u64_to_i32(tmp_i64, output_instructions)
         }
-        _ => {}
+        (
+            _,
+            ValType::I32
+            | ValType::I64
+            | ValType::F32
+            | ValType::F64
+            | ValType::V128
+            | ValType::FuncRef
+            | ValType::ExternRef,
+        ) => {}
     }
 }
 
@@ -1169,7 +1178,10 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
                     out.push(Instruction::End);
                     out.push(Instruction::LocalGet(value_local));
                 }
-                _ => {}
+                (
+                    Domain::Exact | Domain::Saturating | Domain::Trapping,
+                    Carrier::I32 | Carrier::I64 | Carrier::U32 | Carrier::U64,
+                ) => {}
             }
             store_scalar(context, out);
         }

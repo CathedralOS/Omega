@@ -52,7 +52,7 @@ pub(super) fn result_shape(
             Some("toolchain::ActivationPreparation::Rejected") if rejected.is_none() => {
                 rejected = Some(case);
             }
-            _ => {}
+            Some(_) | None => {}
         }
     }
     let (Some(ready), Some(rejected)) = (ready, rejected) else {
@@ -102,7 +102,7 @@ pub(super) fn result_shape(
             Some("toolchain::ActivationPreparation::Rejected::retained") if retained.is_none() => {
                 retained = Some(field);
             }
-            _ => {}
+            Some(_) | None => {}
         }
     }
     let (Some(arguments), Some(retained)) = (arguments, retained) else {

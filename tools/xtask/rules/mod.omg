@@ -1009,6 +1009,7 @@ machine run_diff_and_metadata_checks(
                     |text_list|::string_map_release(move renames);
                     let status_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@statuses);
                     |hygiene|::diff_hygiene_violations(status_slice, @paths, violations);
+                    blocks? check_silent_rust_arms(repository_root, base_revision, status_slice, @paths, 0u64, violations);
                     blocks? |hygiene|::measurement_violations(repository_root, status_slice, @paths, violations);
                     match blocks? scan_rust_anticheat(repository_root, base_revision, violations) {
                         AnticheatOutcome::Failed { error_message } -> move error_message,
@@ -1046,6 +1047,78 @@ machine run_diff_and_metadata_checks(
             true -> {},
             false -> index_changed_paths(paths, entry_index + 1u64, destination)
         }
+    }
+}
+
+// Compare complete files so split arms, comments and test modules are treated
+// consistently. Numeric and string cases cannot buy room for fail-open returns.
+machine check_silent_rust_arms(
+    repository_root: @[u8],
+    base_revision: @[u8],
+    statuses: @[u8],
+    paths: @|text_list|::TextList,
+    index: u64,
+    violations: @mutable |text_list|::TextList
+)
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    match index < statuses.length {
+        false -> {},
+        true -> {
+            let path: @[u8] = |text_list|::text_list_at(paths, index);
+            let check: bool8 = statuses[index] != 68u8 && |byte_buffer|::bytes_starts_with(path, "source-rust/subsystems/compiler/") && |byte_buffer|::bytes_ends_with(
+                path,
+                ".rs"
+            ) && |hygiene|::is_product_rel_path(path);
+            match check {
+                false -> {},
+                true ->
+                    match blocks? read_repository_utf8(repository_root, path) {
+                        GitTextOutcome::Failed { error_message } -> {
+                            |text_list|::text_list_append(violations, |byte_buffer|::buffer_as_bytes(@error_message));
+                            |byte_buffer|::buffer_release(move error_message);
+                        },
+                        GitTextOutcome::Ok { buffer } -> {
+                            let current: u64 = |ratchet|::count_fail_open_patterns_rust(|byte_buffer|::buffer_as_bytes(@buffer), true);
+                            |byte_buffer|::buffer_release(move buffer);
+                            let allowed: u64 = match current == 0u64 || statuses[index] == 65u8 {
+                                true -> 0u64,
+                                false ->
+                                    match blocks? show_git_file(repository_root, base_revision, path) {
+                                        GitTextOutcome::Failed { error_message } -> {
+                                            |byte_buffer|::buffer_release(move error_message);
+                                            0u64
+                                        },
+                                        GitTextOutcome::Ok { buffer as original } -> {
+                                            let previous: u64 = |ratchet|::count_fail_open_patterns_rust(|byte_buffer|::buffer_as_bytes(@original), true);
+                                            |byte_buffer|::buffer_release(move original);
+                                            previous
+                                        }
+                                    }
+                            };
+                            match current > allowed {
+                                false -> {},
+                                true -> {
+                                    let message: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join2(
+                                        path,
+                                        ": new silent Rust wildcard arm; match compiler variants exhaustively"
+                                    );
+                                    |text_list|::text_list_append(violations, |byte_buffer|::buffer_as_bytes(@message));
+                                    |byte_buffer|::buffer_release(move message);
+                                }
+                            };
+                        }
+                    }
+            };
+        }
+    };
+    transition index < statuses.length {
+        false -> {},
+        true -> blocks? check_silent_rust_arms(repository_root, base_revision, statuses, paths, index + 1u64, violations)
     }
 }
 

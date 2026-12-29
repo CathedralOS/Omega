@@ -78,10 +78,6 @@ impl<'a> TargetInterruptAuthorization<'a> {
                 reason,
             }
         };
-        #[allow(
-            clippy::wildcard_enum_match_arm,
-            reason = "subset dispatch over full 85+ variant TargetUnitOperation catalog"
-        )]
         match row {
             TargetUnitOperation::StaticInterrupt {
                 psi_operation,
@@ -129,7 +125,87 @@ impl<'a> TargetInterruptAuthorization<'a> {
                     ));
                 }
             }
-            _ => {}
+            TargetUnitOperation::AccessLifecycle { .. }
+            | TargetUnitOperation::EstablishActivationClaim { .. }
+            | TargetUnitOperation::ReleaseActivationClaim { .. }
+            | TargetUnitOperation::SplitActivationClaim { .. }
+            | TargetUnitOperation::MergeActivationClaim { .. }
+            | TargetUnitOperation::CoreResidentStore { .. }
+            | TargetUnitOperation::CoreResidentLoad { .. }
+            | TargetUnitOperation::CoreResidentProject { .. }
+            | TargetUnitOperation::EstablishNativeCodeLayout { .. }
+            | TargetUnitOperation::AccessorScalarAccess { .. }
+            | TargetUnitOperation::AtomicFence { .. }
+            | TargetUnitOperation::SelectMachine { .. }
+            | TargetUnitOperation::FloatResultPolicy { .. }
+            | TargetUnitOperation::AtomicAccess { .. }
+            | TargetUnitOperation::IeeeFloatCompare { .. }
+            | TargetUnitOperation::ScalarRepresentationView { .. }
+            | TargetUnitOperation::IeeeFloatClassify { .. }
+            | TargetUnitOperation::ProgramImageAddress { .. }
+            | TargetUnitOperation::MachineAddress { .. }
+            | TargetUnitOperation::NearestIeeeFloatArithmetic { .. }
+            | TargetUnitOperation::EstablishPrimitiveLocal { .. }
+            | TargetUnitOperation::PrimitiveLocalStore { .. }
+            | TargetUnitOperation::ObserveStorageLocation { .. }
+            | TargetUnitOperation::PrimitiveScalarRead { .. }
+            | TargetUnitOperation::StructuralCaseMembership { .. }
+            | TargetUnitOperation::StructuralScalarFieldRead { .. }
+            | TargetUnitOperation::StructuralLeafCopy { .. }
+            | TargetUnitOperation::StoreStructuralField { .. }
+            | TargetUnitOperation::StructuralByteSequenceFieldRead { .. }
+            | TargetUnitOperation::StructuralByteSequenceFieldLength { .. }
+            | TargetUnitOperation::ScalarDefinition { .. }
+            | TargetUnitOperation::ByteSequenceStore { .. }
+            | TargetUnitOperation::StructuralByteSequenceFieldStore { .. }
+            | TargetUnitOperation::StructuralByteViewFieldStore { .. }
+            | TargetUnitOperation::StructuralByteSequenceFieldByteStore { .. }
+            | TargetUnitOperation::ByteSequenceSubslice { .. }
+            | TargetUnitOperation::EstablishElementView { .. }
+            | TargetUnitOperation::ElementViewSubslice { .. }
+            | TargetUnitOperation::ByteSequenceWrite { .. }
+            | TargetUnitOperation::ElementViewWrite { .. }
+            | TargetUnitOperation::EstablishByteSequenceConcatenation { .. }
+            | TargetUnitOperation::EstablishByteSequenceLiteral { .. }
+            | TargetUnitOperation::IntegerConstant { .. }
+            | TargetUnitOperation::BooleanConstant { .. }
+            | TargetUnitOperation::WriteOnlyPrimitiveStore { .. }
+            | TargetUnitOperation::StructuralScalarFieldStore { .. }
+            | TargetUnitOperation::IeeeFloatConstant { .. }
+            | TargetUnitOperation::DecomposeStructuralValue { .. }
+            | TargetUnitOperation::EstablishTrivialAffineLocal { .. }
+            | TargetUnitOperation::EstablishZeroedStructural { .. }
+            | TargetUnitOperation::EstablishStructuralLocal { .. }
+            | TargetUnitOperation::EstablishRecord { .. }
+            | TargetUnitOperation::EstablishAccessReference { .. }
+            | TargetUnitOperation::BorrowAt { .. }
+            | TargetUnitOperation::UpgradeMutability { .. }
+            | TargetUnitOperation::EstablishReference { .. }
+            | TargetUnitOperation::ElementViewFixedArray { .. }
+            | TargetUnitOperation::ReleaseReference { .. }
+            | TargetUnitOperation::CleanupCall { .. }
+            | TargetUnitOperation::Call { .. }
+            | TargetUnitOperation::PackedIntegerUnary { .. }
+            | TargetUnitOperation::PackedIntegerBinary { .. }
+            | TargetUnitOperation::PackedFloatUnary { .. }
+            | TargetUnitOperation::PackedFloatBinary { .. }
+            | TargetUnitOperation::PackedIntegerTernary { .. }
+            | TargetUnitOperation::PackedFloatTernary { .. }
+            | TargetUnitOperation::EstablishScalarArray { .. }
+            | TargetUnitOperation::EstablishStructuralArray { .. }
+            | TargetUnitOperation::EstablishCase { .. }
+            | TargetUnitOperation::NormalizedForeignCall { .. }
+            | TargetUnitOperation::PortWrite { .. }
+            | TargetUnitOperation::ActivateTaskRegister { .. }
+            | TargetUnitOperation::ReloadSegmentDescriptors { .. }
+            | TargetUnitOperation::ReadSegmentSelector { .. }
+            | TargetUnitOperation::ReadTaskRegister { .. }
+            | TargetUnitOperation::GlobalDescriptorTable { .. }
+            | TargetUnitOperation::FxState { .. }
+            | TargetUnitOperation::RegisterAccess { .. }
+            | TargetUnitOperation::BoundarySettlement { .. }
+            | TargetUnitOperation::Continue { .. }
+            | TargetUnitOperation::Return { .. } => {}
         }
         Ok(())
     }

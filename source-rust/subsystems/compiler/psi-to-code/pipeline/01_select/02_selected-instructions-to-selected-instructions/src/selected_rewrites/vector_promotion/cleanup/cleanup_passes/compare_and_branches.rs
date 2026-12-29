@@ -272,10 +272,6 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
             {
                 continue;
             }
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "only ConditionalBranch/ConditionalBranchZero terminators can fuse with cmp0+cset"
-            )]
             let (term_register, term_is_nonzero) = match &block.terminator {
                 SelectedTerminator::ConditionalBranch { instruction, .. }
                     if instruction.kind == SelectedInstructionKind::BranchIfNonZeroI64
@@ -293,19 +289,71 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
                 {
                     (instruction.operands[0].virtual_register, false)
                 }
-                _ => continue,
+                SelectedTerminator::EliminateEmpty { .. }
+                | SelectedTerminator::InvokeNoNormal { .. }
+                | SelectedTerminator::OperationInvokeNoNormal { .. }
+                | SelectedTerminator::OperationTrap { .. }
+                | SelectedTerminator::Crash { .. }
+                | SelectedTerminator::PrivilegeExit { .. }
+                | SelectedTerminator::HostedExitProcess { .. }
+                | SelectedTerminator::Jump { .. }
+                | SelectedTerminator::ConditionalBranch { .. }
+                | SelectedTerminator::ConditionalBranchZero { .. }
+                | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+                | SelectedTerminator::Return { .. }
+                | SelectedTerminator::TailCall { .. } => continue,
             };
             let instruction_count = block.instructions.len();
             let cmp = &block.instructions[instruction_count - 2];
             let mat = &block.instructions[instruction_count - 1];
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "only MaterializeBooleanEqual/NotEqual invert or preserve zero-test polarity"
-            )]
             let invert = match mat.kind {
                 SelectedInstructionKind::MaterializeBooleanNotEqual => false,
                 SelectedInstructionKind::MaterializeBooleanEqual => true,
-                _ => continue,
+                SelectedInstructionKind::CompareI64Zero
+                | SelectedInstructionKind::CompareI64
+                | SelectedInstructionKind::CompareShiftedI64 { .. }
+                | SelectedInstructionKind::CompareShiftedI32 { .. }
+                | SelectedInstructionKind::TestShiftedI64 { .. }
+                | SelectedInstructionKind::TestShiftedI32 { .. }
+                | SelectedInstructionKind::CompareI64Immediate { .. }
+                | SelectedInstructionKind::ConditionalCompareI64 { .. }
+                | SelectedInstructionKind::ConditionalCompareI64Immediate { .. }
+                | SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | SelectedInstructionKind::MaterializeBooleanU64LessThan
+                | SelectedInstructionKind::MaterializeBooleanI64LessThan
+                | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
+                | SelectedInstructionKind::MaterializeBooleanI64LessOrEqual
+                | SelectedInstructionKind::SelectTransformedI64 { .. }
+                | SelectedInstructionKind::SelectI64 { .. }
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(frame_access)
+                | selected_instructions::selected_instruction_family!(memory)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
+                    continue;
+                }
             };
             if mat.operands.len() != 1
                 || mat.operands[0].access != RegisterOperandAccess::Def
@@ -398,10 +446,6 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
             let mat = block.instructions.pop().expect("checked len >= 2");
             let cmp = block.instructions.pop().expect("checked len >= 2");
             if invert {
-                #[allow(
-                    clippy::wildcard_enum_match_arm,
-                    reason = "only ConditionalBranch/ConditionalBranchZero reach this invert branch"
-                )]
                 let inverted = match block.terminator.clone() {
                     SelectedTerminator::ConditionalBranch {
                         mut instruction,
@@ -435,7 +479,22 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
                             when_zero: when_nonzero,
                         }
                     }
-                    other => other,
+                    other @ (SelectedTerminator::EliminateEmpty { .. }
+                    | SelectedTerminator::InvokeNoNormal { .. }
+                    | SelectedTerminator::OperationInvokeNoNormal { .. }
+                    | SelectedTerminator::OperationTrap { .. }
+                    | SelectedTerminator::Crash { .. }
+                    | SelectedTerminator::PrivilegeExit { .. }
+                    | SelectedTerminator::HostedExitProcess { .. }
+                    | SelectedTerminator::Jump { .. }
+                    | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                    | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                    | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                    | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                    | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                    | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+                    | SelectedTerminator::Return { .. }
+                    | SelectedTerminator::TailCall { .. }) => other,
                 };
                 block.terminator = inverted;
             } else {
@@ -754,7 +813,6 @@ pub(crate) fn fold_constant_branches_with_scratch(
                 block_has_local_mat = true;
                 continue;
             }
-            #[allow(clippy::wildcard_enum_match_arm)]
             // Subset pre-filter over the full ISA catalog for constant-compare candidates.
             match inst.kind {
                 SelectedInstructionKind::CompareI64 if inst.operands.len() == 2 => {
@@ -776,7 +834,30 @@ pub(crate) fn fold_constant_branches_with_scratch(
                     block_has_const_candidate = true;
                     break;
                 }
-                _ => {}
+                SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(frame_access)
+                | selected_instructions::selected_instruction_family!(memory)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(comparison)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
             }
         }
         if !block_has_const_candidate {
@@ -901,7 +982,6 @@ pub(crate) fn fold_constant_branches_with_scratch(
                 if let Some((_, lhs, rhs)) = last_const_cmp
                     && !inst.implicit_uses.is_empty()
                 {
-                    #[allow(clippy::wildcard_enum_match_arm)]
                     // Any flag reader other than foldable SelectI64/MaterializeBoolean keeps the compare live.
                     match inst.kind {
                         SelectedInstructionKind::SelectI64 { condition }
@@ -938,7 +1018,54 @@ pub(crate) fn fold_constant_branches_with_scratch(
                             changed = true;
                             continue;
                         }
-                        kind if selected_instructions::SelectI64Condition::from_materialize_boolean(
+                        kind @ (selected_instructions::selected_instruction_family!(
+                            packed_memory
+                        )
+                        | selected_instructions::selected_instruction_family!(
+                            packed_float
+                        )
+                        | selected_instructions::selected_instruction_family!(
+                            packed_integer_arithmetic
+                        )
+                        | selected_instructions::selected_instruction_family!(
+                            packed_shifts
+                        )
+                        | selected_instructions::selected_instruction_family!(
+                            packed_width_changes
+                        )
+                        | selected_instructions::selected_instruction_family!(
+                            packed_permutation
+                        )
+                        | selected_instructions::selected_instruction_family!(
+                            packed_bitwise
+                        )
+                        | selected_instructions::selected_instruction_family!(
+                            packed_register
+                        )
+                        | selected_instructions::selected_instruction_family!(
+                            scalar_float
+                        )
+                        | selected_instructions::selected_instruction_family!(system)
+                        | selected_instructions::selected_instruction_family!(
+                            byte_sequence
+                        )
+                        | selected_instructions::selected_instruction_family!(
+                            frame_access
+                        )
+                        | selected_instructions::selected_instruction_family!(memory)
+                        | selected_instructions::selected_instruction_family!(branch)
+                        | selected_instructions::selected_instruction_family!(
+                            call_return
+                        )
+                        | selected_instructions::selected_instruction_family!(comparison)
+                        | selected_instructions::selected_instruction_family!(bit_count)
+                        | selected_instructions::selected_instruction_family!(shift)
+                        | selected_instructions::selected_instruction_family!(extension)
+                        | selected_instructions::selected_instruction_family!(bitwise)
+                        | selected_instructions::selected_instruction_family!(division)
+                        | selected_instructions::selected_instruction_family!(
+                            integer_arithmetic
+                        )) if selected_instructions::SelectI64Condition::from_materialize_boolean(
                             kind,
                         )
                         .is_some()
@@ -971,14 +1098,41 @@ pub(crate) fn fold_constant_branches_with_scratch(
                             changed = true;
                             continue;
                         }
-                        _ => {
+                        SelectedInstructionKind::MaterializeI64 { .. }
+                        | SelectedInstructionKind::CopyI64
+                        | selected_instructions::selected_instruction_family!(packed_memory)
+                        | selected_instructions::selected_instruction_family!(packed_float)
+                        | selected_instructions::selected_instruction_family!(
+                            packed_integer_arithmetic
+                        )
+                        | selected_instructions::selected_instruction_family!(packed_shifts)
+                        | selected_instructions::selected_instruction_family!(
+                            packed_width_changes
+                        )
+                        | selected_instructions::selected_instruction_family!(packed_permutation)
+                        | selected_instructions::selected_instruction_family!(packed_bitwise)
+                        | selected_instructions::selected_instruction_family!(packed_register)
+                        | selected_instructions::selected_instruction_family!(scalar_float)
+                        | selected_instructions::selected_instruction_family!(system)
+                        | selected_instructions::selected_instruction_family!(byte_sequence)
+                        | selected_instructions::selected_instruction_family!(frame_access)
+                        | selected_instructions::selected_instruction_family!(memory)
+                        | selected_instructions::selected_instruction_family!(branch)
+                        | selected_instructions::selected_instruction_family!(call_return)
+                        | selected_instructions::selected_instruction_family!(comparison)
+                        | selected_instructions::selected_instruction_family!(bit_count)
+                        | selected_instructions::selected_instruction_family!(shift)
+                        | selected_instructions::selected_instruction_family!(extension)
+                        | selected_instructions::selected_instruction_family!(bitwise)
+                        | selected_instructions::selected_instruction_family!(division)
+                        | selected_instructions::selected_instruction_family!(integer_arithmetic) =>
+                        {
                             cmp_has_remaining_reader = true;
                         }
                     }
                 }
 
                 // Track constant comparisons and flag clobbers.
-                #[allow(clippy::wildcard_enum_match_arm)]
                 // Any non-compare instruction invalidates last_const_cmp if it writes flags or clobbers units.
                 match inst.kind {
                     SelectedInstructionKind::CompareI64 if inst.operands.len() == 2 => {
@@ -1013,7 +1167,32 @@ pub(crate) fn fold_constant_branches_with_scratch(
                             last_const_cmp = None;
                         }
                     }
-                    _ => {
+                    SelectedInstructionKind::MaterializeI64 { .. }
+                    | SelectedInstructionKind::CopyI64
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(frame_access)
+                    | selected_instructions::selected_instruction_family!(memory)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
                         if !inst.implicit_defs.is_empty() || !inst.clobbers.is_empty() {
                             last_const_cmp = None;
                         }
@@ -1021,7 +1200,6 @@ pub(crate) fn fold_constant_branches_with_scratch(
                 }
 
                 // Track local constant definitions / invalidations.
-                #[allow(clippy::wildcard_enum_match_arm)]
                 // Non-constant-producing instructions conservatively invalidate all defined operands in local_consts.
                 match inst.kind {
                     SelectedInstructionKind::MaterializeI64 { value }
@@ -1043,7 +1221,32 @@ pub(crate) fn fold_constant_branches_with_scratch(
                             local_consts.remove(destination.0);
                         }
                     }
-                    _ => {
+                    SelectedInstructionKind::MaterializeI64 { .. }
+                    | SelectedInstructionKind::CopyI64
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(frame_access)
+                    | selected_instructions::selected_instruction_family!(memory)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
                         for operand in &inst.operands {
                             if matches!(
                                 operand.access,

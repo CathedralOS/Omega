@@ -178,7 +178,7 @@ pub fn callable_display_signature(identity: &str) -> String {
                         applied_parameters.push(display_type(parameter));
                     }
                 }
-                _ => {}
+                Some(_) | None => {}
             }
         }
         let generic = if local_arguments.is_empty() {
@@ -213,7 +213,7 @@ fn unwrap_nested_machine(path: Cow<'_, str>) -> String {
         match parse_call(part) {
             Some(("owner", inner)) => owner = Some(display_type(inner)),
             Some(("name", inner)) => leaf = Some(unescape_atom(inner).into_owned()),
-            _ => {}
+            Some(_) | None => {}
         }
     }
     if let (Some(owner), Some(leaf)) = (owner, leaf) {

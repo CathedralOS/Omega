@@ -1032,7 +1032,51 @@ fn visit_expression_calls_mut(
             visit_expression_calls_mut(Arc::make_mut(left), visitor);
             visit_expression_calls_mut(Arc::make_mut(right), visitor);
         }
-        _ => {}
+        ExpressionKind::CpuSupports(_)
+        | ExpressionKind::Atomic(_)
+        | ExpressionKind::RegisterAccess { .. }
+        | ExpressionKind::DescriptorControl(_)
+        | ExpressionKind::Applied { .. }
+        | ExpressionKind::TheoremApplication { .. }
+        | ExpressionKind::SavedSubject(_)
+        | ExpressionKind::TestMembership { .. }
+        | ExpressionKind::Integer(_)
+        | ExpressionKind::WideInteger(_)
+        | ExpressionKind::Float(_)
+        | ExpressionKind::Boolean(_)
+        | ExpressionKind::Zero
+        | ExpressionKind::MachineValue { .. }
+        | ExpressionKind::ByteLiteral(_)
+        | ExpressionKind::StorageLocation { .. }
+        | ExpressionKind::PackedInteger { .. }
+        | ExpressionKind::ByteSequencePredicate { .. }
+        | ExpressionKind::ErasedApplication(_)
+        | ExpressionKind::ScalarApplication { .. }
+        | ExpressionKind::ByteElement { .. }
+        | ExpressionKind::ByteWordLoad { .. }
+        | ExpressionKind::CpuHint { .. }
+        | ExpressionKind::ByteWordStore { .. }
+        | ExpressionKind::CollectionSubslice { .. }
+        | ExpressionKind::CollectionFixedArray { .. }
+        | ExpressionKind::CollectionView { .. }
+        | ExpressionKind::Array { .. }
+        | ExpressionKind::Index { .. }
+        | ExpressionKind::Slot(_)
+        | ExpressionKind::Payload { .. }
+        | ExpressionKind::IsCase { .. }
+        | ExpressionKind::Match { .. }
+        | ExpressionKind::Block { .. }
+        | ExpressionKind::Not(_)
+        | ExpressionKind::BitwiseNot(_)
+        | ExpressionKind::IntegerBitOp { .. }
+        | ExpressionKind::ShortCircuit { .. }
+        | ExpressionKind::EstablishAccessReference { .. }
+        | ExpressionKind::Referent(_)
+        | ExpressionKind::NativeBorrow { .. }
+        | ExpressionKind::EstablishActivationClaim { .. }
+        | ExpressionKind::ReleaseActivationClaim { .. }
+        | ExpressionKind::NativeCodeLayout { .. }
+        | ExpressionKind::MachineAddress { .. } => {}
     }
 }
 
@@ -1983,7 +2027,21 @@ fn partition_common_transfers(context: &SideTableContext<'_>, statements: &mut V
             | Statement::Evaluate {
                 expression: value, ..
             } => value,
-            _ => continue,
+            Statement::AssemblyRegister { .. }
+            | Statement::RegisterAccess { .. }
+            | Statement::GlobalDescriptorTable { .. }
+            | Statement::FxState { .. }
+            | Statement::PrivilegeExit { .. }
+            | Statement::AssemblyAdjacent { .. }
+            | Statement::AssemblyGraph { .. }
+            | Statement::Observe { .. }
+            | Statement::CaptureReference { .. }
+            | Statement::Witness { .. }
+            | Statement::Declare { .. }
+            | Statement::Decompose { .. }
+            | Statement::ProveCase { .. }
+            | Statement::Dispatch { .. }
+            | Statement::Arm { .. } => continue,
         };
         for (slot, _) in transferred_owners(context, value) {
             if let Some(owner) = common.iter().position(|(candidate, _)| *candidate == slot) {
@@ -2031,7 +2089,59 @@ fn transferred_owners(
                     moved.push((slot, base.as_ref().clone()));
                 }
             }
-            _ => {}
+            ExpressionKind::CpuSupports(_)
+            | ExpressionKind::Atomic(_)
+            | ExpressionKind::RegisterAccess { .. }
+            | ExpressionKind::DescriptorControl(_)
+            | ExpressionKind::Applied { .. }
+            | ExpressionKind::TheoremApplication { .. }
+            | ExpressionKind::SavedSubject(_)
+            | ExpressionKind::TestMembership { .. }
+            | ExpressionKind::Integer(_)
+            | ExpressionKind::WideInteger(_)
+            | ExpressionKind::Float(_)
+            | ExpressionKind::Boolean(_)
+            | ExpressionKind::Zero
+            | ExpressionKind::MachineValue { .. }
+            | ExpressionKind::ByteLiteral(_)
+            | ExpressionKind::StorageLocation { .. }
+            | ExpressionKind::CollectionMeasure { .. }
+            | ExpressionKind::PackedInteger { .. }
+            | ExpressionKind::ByteSequencePredicate { .. }
+            | ExpressionKind::ErasedApplication(_)
+            | ExpressionKind::ScalarApplication { .. }
+            | ExpressionKind::ByteElement { .. }
+            | ExpressionKind::ByteWordLoad { .. }
+            | ExpressionKind::CpuHint { .. }
+            | ExpressionKind::ByteWordStore { .. }
+            | ExpressionKind::CollectionSubslice { .. }
+            | ExpressionKind::CollectionFixedArray { .. }
+            | ExpressionKind::CollectionView { .. }
+            | ExpressionKind::Array { .. }
+            | ExpressionKind::Index { .. }
+            | ExpressionKind::Slot(_)
+            | ExpressionKind::OwnedTemporary { .. }
+            | ExpressionKind::Payload { .. }
+            | ExpressionKind::IsCase { .. }
+            | ExpressionKind::Match { .. }
+            | ExpressionKind::Block { .. }
+            | ExpressionKind::Strict { .. }
+            | ExpressionKind::Not(_)
+            | ExpressionKind::BitwiseNot(_)
+            | ExpressionKind::IntegerBitOp { .. }
+            | ExpressionKind::Cast(_)
+            | ExpressionKind::Requalify(_)
+            | ExpressionKind::Establish { .. }
+            | ExpressionKind::RequireValueIndices { .. }
+            | ExpressionKind::ShortCircuit { .. }
+            | ExpressionKind::Borrow { .. }
+            | ExpressionKind::EstablishAccessReference { .. }
+            | ExpressionKind::Referent(_)
+            | ExpressionKind::NativeBorrow { .. }
+            | ExpressionKind::EstablishActivationClaim { .. }
+            | ExpressionKind::ReleaseActivationClaim { .. }
+            | ExpressionKind::NativeCodeLayout { .. }
+            | ExpressionKind::MachineAddress { .. } => {}
         }
     }
     moved
@@ -2218,7 +2328,50 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 *Arc::make_mut(base) = self.shared_borrow_place(target, inner);
                 return place;
             }
-            _ => {}
+            ExpressionKind::CpuSupports(_)
+            | ExpressionKind::Atomic(_)
+            | ExpressionKind::RegisterAccess { .. }
+            | ExpressionKind::DescriptorControl(_)
+            | ExpressionKind::Applied { .. }
+            | ExpressionKind::TheoremApplication { .. }
+            | ExpressionKind::TestMembership { .. }
+            | ExpressionKind::Integer(_)
+            | ExpressionKind::WideInteger(_)
+            | ExpressionKind::Float(_)
+            | ExpressionKind::Boolean(_)
+            | ExpressionKind::Zero
+            | ExpressionKind::MachineValue { .. }
+            | ExpressionKind::ByteLiteral(_)
+            | ExpressionKind::StorageLocation { .. }
+            | ExpressionKind::CollectionMeasure { .. }
+            | ExpressionKind::PackedInteger { .. }
+            | ExpressionKind::ByteSequencePredicate { .. }
+            | ExpressionKind::ErasedApplication(_)
+            | ExpressionKind::ScalarApplication { .. }
+            | ExpressionKind::ByteWordLoad { .. }
+            | ExpressionKind::CpuHint { .. }
+            | ExpressionKind::ByteWordStore { .. }
+            | ExpressionKind::CollectionFixedArray { .. }
+            | ExpressionKind::Array { .. }
+            | ExpressionKind::Record { .. }
+            | ExpressionKind::Case { .. }
+            | ExpressionKind::IsCase { .. }
+            | ExpressionKind::Match { .. }
+            | ExpressionKind::Block { .. }
+            | ExpressionKind::Strict { .. }
+            | ExpressionKind::Not(_)
+            | ExpressionKind::BitwiseNot(_)
+            | ExpressionKind::IntegerBitOp { .. }
+            | ExpressionKind::Cast(_)
+            | ExpressionKind::ShortCircuit { .. }
+            | ExpressionKind::Borrow { .. }
+            | ExpressionKind::EstablishAccessReference { .. }
+            | ExpressionKind::NativeBorrow { .. }
+            | ExpressionKind::EstablishActivationClaim { .. }
+            | ExpressionKind::ReleaseActivationClaim { .. }
+            | ExpressionKind::NativeCodeLayout { .. }
+            | ExpressionKind::MachineAddress { .. }
+            | ExpressionKind::Call { .. } => {}
         }
         if let ExpressionKind::Borrow { access, .. } = place.kind
             && let Some(referent_type) = place.result

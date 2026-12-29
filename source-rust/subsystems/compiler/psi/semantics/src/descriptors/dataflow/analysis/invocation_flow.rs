@@ -231,7 +231,15 @@ impl<'a> DescriptorAnalysis<'a> {
                                         None,
                                     ))
                                 }
-                                _ => {}
+                                DescriptorStoredOrigin::Invocation { .. }
+                                | DescriptorStoredOrigin::Provider(_)
+                                | DescriptorStoredOrigin::AccessFormation { .. }
+                                | DescriptorStoredOrigin::NativeAddress { .. }
+                                | DescriptorStoredOrigin::Empty
+                                | DescriptorStoredOrigin::ProducedContents(_)
+                                | DescriptorStoredOrigin::OwnerBacking(_)
+                                | DescriptorStoredOrigin::Literal { .. }
+                                | DescriptorStoredOrigin::Carried { .. } => {}
                             }
                         }
                     }

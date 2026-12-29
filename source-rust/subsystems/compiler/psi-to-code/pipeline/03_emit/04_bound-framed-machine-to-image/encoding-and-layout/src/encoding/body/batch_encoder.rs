@@ -1685,10 +1685,6 @@ impl WorkerBatchState {
         let key = machine.alternative.key;
         let ops = machine.operands;
 
-        #[allow(
-            clippy::wildcard_enum_match_arm,
-            reason = "homogeneous SIMD bucketing over 595+ variant ISA catalog; cold forms route to row_encoding"
-        )]
         match selected.kind {
             // --- Deferred control flow (130k ops) ---
             Kind::Jump
@@ -2042,10 +2038,6 @@ impl WorkerBatchState {
             | Kind::Store32Frame { slot, byte_offset }
             | Kind::Store16Frame { slot, byte_offset }
             | Kind::Store8Frame { slot, byte_offset } => {
-                #[allow(
-                    clippy::wildcard_enum_match_arm,
-                    reason = "narrow frame subset matched by outer arm"
-                )]
                 let (form, width, is_load, family, template) = match selected.kind {
                     Kind::Load32Frame { .. } => (
                         FrameNarrowForm::Load32,
@@ -2089,7 +2081,37 @@ impl WorkerBatchState {
                         Family::Store8Frame,
                         BatchEffectsTemplate::Store8Frame,
                     ),
-                    _ => unreachable!(),
+                    Kind::Load64Frame { .. }
+                    | Kind::LoadFloat64Frame { .. }
+                    | Kind::StoreFloat64Frame { .. }
+                    | Kind::FrameAddress { .. }
+                    | Kind::MaterializeI64 { .. }
+                    | Kind::CopyI64
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(memory)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
+                        unreachable!()
+                    }
                 };
                 if matches!(slot, FrameStorageSlotId::ActivationBase)
                     || (!is_load && matches!(slot, FrameStorageSlotId::Incoming { .. }))
@@ -2294,10 +2316,6 @@ impl WorkerBatchState {
                 ) else {
                     return Ok(false);
                 };
-                #[allow(
-                    clippy::wildcard_enum_match_arm,
-                    reason = "ordinary pointer memory subset matched by outer arm"
-                )]
                 let (expected_symbolic, family, template, access_mode) = match selected.kind {
                     Kind::Load64 { .. } => (
                         PhysicalAddressOperation::Load {
@@ -2358,7 +2376,49 @@ impl WorkerBatchState {
                         BatchEffectsTemplate::AddressOffset,
                         TwoRegAccessMode::Read0Write1,
                     ),
-                    _ => unreachable!(),
+                    Kind::LoadPacked { .. }
+                    | Kind::StorePacked { .. }
+                    | Kind::ByteViewAddress
+                    | Kind::Load8Indexed
+                    | Kind::Load16Indexed
+                    | Kind::Load32Indexed
+                    | Kind::Load64Indexed
+                    | Kind::LoadIndexed { .. }
+                    | Kind::StoreIndexed { .. }
+                    | Kind::CompareMemI64 { .. }
+                    | Kind::CompareMemI64Immediate { .. }
+                    | Kind::AddMemI64 { .. }
+                    | Kind::Load64Pair { .. }
+                    | Kind::Store64Pair { .. }
+                    | Kind::Store64 { .. }
+                    | Kind::ImageAddress { .. }
+                    | Kind::MaterializeI64 { .. }
+                    | Kind::CopyI64
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(frame_access)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
+                        unreachable!()
+                    }
                 };
                 if resolved.symbolic != expected_symbolic
                     || key != (MachineAlternativeKey { family, variant: 0 })
@@ -2386,10 +2446,6 @@ impl WorkerBatchState {
                     SelectedFormEncodingState::Encoded,
                     address,
                 )?;
-                #[allow(
-                    clippy::wildcard_enum_match_arm,
-                    reason = "ordinary pointer memory subset matched by outer arm"
-                )]
                 match selected.kind {
                     Kind::Load64 { .. } => {
                         self.load64_mem.push(
@@ -2496,7 +2552,50 @@ impl WorkerBatchState {
                             self.flush_mem_narrow(form)?;
                         }
                     }
-                    _ => unreachable!(),
+                    Kind::LoadPacked { .. }
+                    | Kind::StorePacked { .. }
+                    | Kind::Store { .. }
+                    | Kind::ByteViewAddress
+                    | Kind::Load8Indexed
+                    | Kind::Load16Indexed
+                    | Kind::Load32Indexed
+                    | Kind::Load64Indexed
+                    | Kind::LoadIndexed { .. }
+                    | Kind::StoreIndexed { .. }
+                    | Kind::CompareMemI64 { .. }
+                    | Kind::CompareMemI64Immediate { .. }
+                    | Kind::AddMemI64 { .. }
+                    | Kind::Load64Pair { .. }
+                    | Kind::Store64Pair { .. }
+                    | Kind::Store64 { .. }
+                    | Kind::ImageAddress { .. }
+                    | Kind::MaterializeI64 { .. }
+                    | Kind::CopyI64
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(frame_access)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
+                        unreachable!()
+                    }
                 }
                 return Ok(true);
             }
@@ -2730,7 +2829,41 @@ impl WorkerBatchState {
                             _ => false,
                         }
                     }
-                    _ => unreachable!(),
+                    Kind::InvokeNoNormal { .. }
+                    | Kind::TailCall { .. }
+                    | Kind::HostedExitProcessI32
+                    | Kind::HostedWriteByteI32 { .. }
+                    | Kind::CallUnit { .. }
+                    | Kind::MaterializeI64 { .. }
+                    | Kind::CopyI64
+                    | Kind::CallScalar { .. }
+                    | Kind::NormalizedForeignCall { .. }
+                    | Kind::CallAggregate { .. }
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(frame_access)
+                    | selected_instructions::selected_instruction_family!(memory)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
+                        unreachable!()
+                    }
                 };
                 if !valid {
                     return Ok(false);
@@ -2850,7 +2983,442 @@ impl WorkerBatchState {
                 return Ok(true);
             }
 
-            _ => {}
+            Kind::InvokeNoNormal { .. }
+            | Kind::TailCall { .. }
+            | Kind::RegisterAccess { .. }
+            | Kind::InstalledInterruptCpuCheck { .. }
+            | Kind::InstalledInterruptTaskCommit { .. }
+            | Kind::InstalledInterruptTablePublication { .. }
+            | Kind::PortWrite { .. }
+            | Kind::AccessorScalarAccess { .. }
+            | Kind::AtomicFence
+            | Kind::AtomicAccess { .. }
+            | Kind::NearestIeeeFloatArithmetic { .. }
+            | Kind::ScalarFloatBinaryReg { .. }
+            | Kind::ScalarFloatUnaryReg { .. }
+            | Kind::ScalarFloatCompareReg { .. }
+            | Kind::CopyFloat64
+            | Kind::ScalarFloatCompareFlags { .. }
+            | Kind::FloatResultPolicy { .. }
+            | Kind::Crash
+            | Kind::PrivilegedCrash
+            | Kind::PackedLoadI16x4ZeroExtend
+            | Kind::PackedAesEncryptRound
+            | Kind::PackedAesEncryptLastRound
+            | Kind::PackedAesDecryptRound
+            | Kind::PackedAesDecryptLastRound
+            | Kind::PackedSha256Message1
+            | Kind::PackedSha256Message2
+            | Kind::PackedIntegerBinary512 { .. }
+            | Kind::PackedIntegerUnary512 { .. }
+            | Kind::PackedInsertHigh256Of512Reg
+            | Kind::PackedExtract256Of512Reg { .. }
+            | Kind::PackedWidenU8x32ToI16x32Reg
+            | Kind::PackedBroadcastGpr512 { .. }
+            | Kind::PackedAddF32x16
+            | Kind::PackedMulF32x16
+            | Kind::PackedUsdotAddU8I8x64ToI32x16
+            | Kind::Vpternlogd128 { .. }
+            | Kind::Vpternlogd256 { .. }
+            | Kind::Vpternlogd512 { .. }
+            | Kind::PackedFmaF32x16
+            | Kind::PackedSha256Rounds2
+            | Kind::PackedDeinterleave3U8x16
+            | Kind::PackedInterleave3U8x16
+            | Kind::PackedDeinterleave4U8x16
+            | Kind::PackedInterleave4U8x16
+            | Kind::PackedInterleave4U8x8
+            | Kind::PackedCmpEqU8x16
+            | Kind::PackedMovemaskU8x16
+            | Kind::PackedLoad128 { .. }
+            | Kind::PackedStore128 { .. }
+            | Kind::PackedStore128Streaming { .. }
+            | Kind::PackedUsdotAddU8I8x16ToI32x4
+            | Kind::PackedLoad64ZeroExtend { .. }
+            | Kind::PackedStore64 { .. }
+            | Kind::PackedLoad32ZeroExtend { .. }
+            | Kind::PackedStore32 { .. }
+            | Kind::PackedLoad32ZeroExtendIndexed
+            | Kind::PackedLoad32ScaledIndexed { .. }
+            | Kind::PackedStore32Indexed
+            | Kind::PackedLoad64ZeroExtendIndexed { .. }
+            | Kind::PackedLoad128Indexed { .. }
+            | Kind::PackedStore128Indexed { .. }
+            | Kind::PackedLoad256Indexed { .. }
+            | Kind::PackedStore256Indexed { .. }
+            | Kind::PackedStore64Indexed { .. }
+            | Kind::PackedLoad128Pair { .. }
+            | Kind::PackedStore128Pair { .. }
+            | Kind::PackedMaterializeZero
+            | Kind::PackedFromGpr64ZeroExtend
+            | Kind::PackedBroadcastGpr { .. }
+            | Kind::PackedToGpr64
+            | Kind::PackedHighToGpr64
+            | Kind::PackedLaneToGpr { .. }
+            | Kind::PackedMovemaskU8x16Reg
+            | Kind::PackedMovemaskU8x32Reg
+            | Kind::PackedMovemaskU32x4Reg
+            | Kind::PackedMovemaskU64x2Reg
+            | Kind::Float64ToVector128
+            | Kind::Vector128ToFloat64
+            | Kind::MaterializeScalarFloatImmediate { .. }
+            | Kind::PackedFromGpr64Pair
+            | Kind::PackedAddI16x8Reg
+            | Kind::PackedSubI16x8Reg
+            | Kind::PackedShiftRightArithmeticI16x8Reg { .. }
+            | Kind::PackedShuffleI16x8Reg { .. }
+            | Kind::PackedWidenU8x8ToI16x8Reg
+            | Kind::PackedWidenHighU8x16ToI16x8Reg
+            | Kind::PackedNarrowI16x8ToU8x8SaturatingReg
+            | Kind::PackedAddU8x16Reg
+            | Kind::PackedMinI16x8Reg
+            | Kind::PackedCmpGtI16x8Reg
+            | Kind::PackedBitAndI16x8Reg
+            | Kind::PackedBitAndNotI16x8Reg
+            | Kind::PackedAddU32x4Reg
+            | Kind::PackedUdotU8x16ToU32x4Reg
+            | Kind::PackedBitXorU64x2Reg
+            | Kind::PackedClmulStepU64x2Reg
+            | Kind::PackedClmulXorU64x2Reg
+            | Kind::PackedAddF32x4Reg
+            | Kind::PackedSubF32x4Reg
+            | Kind::PackedMulF32x4Reg
+            | Kind::PackedFmaF32x4Reg
+            | Kind::PackedFmaF64x2Reg
+            | Kind::PackedTableLookup2U8x16Reg
+            | Kind::PackedAbsDiffI16x8Reg
+            | Kind::PackedDifferenceReg { .. }
+            | Kind::PackedBitSelectI16x8Reg
+            | Kind::PackedMulI16x8Reg
+            | Kind::PackedTblU8x16Reg
+            | Kind::PackedSanitizeTblIndicesU8x16Reg
+            | Kind::PackedTblU8x16RawReg
+            | Kind::PackedBitOrU8x16Reg
+            | Kind::PackedMulI32x4Reg
+            | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
+            | Kind::PackedWidenI16x4ToI32x4Reg
+            | Kind::PackedNarrowI32x4ToI16x4SaturatingReg
+            | Kind::PackedNarrowI32x4ToI16x4WrappingReg
+            | Kind::PackedSubI32x4Reg
+            | Kind::PackedPackI32x4PairToI16x8SaturatingReg
+            | Kind::PackedNarrowPairI16x8ToU8x16SaturatingReg
+            | Kind::PackedWidenDupU8x4ToI16x8Reg
+            | Kind::PackedRoundingShiftRightArithmeticI32x4Reg { .. }
+            | Kind::PackedWidenLowI16x8ToI32x4Reg
+            | Kind::PackedWidenHighI16x8ToI32x4Reg
+            | Kind::PackedCmpEqU8x16Reg
+            | Kind::PackedCmpGtI8x16Reg
+            | Kind::PackedBitAndU8x16Reg
+            | Kind::PackedVexShiftLeftU32x4Reg { .. }
+            | Kind::PackedVexShiftRightArithmeticI32x4Reg { .. }
+            | Kind::PackedShiftLeftU32x4Reg { .. }
+            | Kind::PackedShiftRightLogicalU32x4Reg { .. }
+            | Kind::PackedShiftLeftI16x8Reg { .. }
+            | Kind::PackedShiftRightLogicalI16x8Reg { .. }
+            | Kind::PackedShiftLeftU64x2Reg { .. }
+            | Kind::PackedShiftRightLogicalU64x2Reg { .. }
+            | Kind::PackedShiftLeftBytesU8x16Reg { .. }
+            | Kind::PackedShiftRightBytesU8x16Reg { .. }
+            | Kind::PackedAlignRightBytesU8x16Reg { .. }
+            | Kind::PackedShuffleU32x4Reg { .. }
+            | Kind::PackedBitAndU32x4Reg
+            | Kind::PackedBitAndNotU32x4Reg
+            | Kind::PackedBitXorU32x4Reg
+            | Kind::PackedBitOrU32x4Reg
+            | Kind::PackedSubU8x16Reg
+            | Kind::PackedMinU8x16Reg
+            | Kind::PackedMaxU8x16Reg
+            | Kind::PackedCmpEqU32x4Reg
+            | Kind::PackedCmpGtI32x4Reg
+            | Kind::PackedDivF32x4Reg
+            | Kind::PackedAddF64x2Reg
+            | Kind::PackedSubF64x2Reg
+            | Kind::PackedMulF64x2Reg
+            | Kind::PackedDivF64x2Reg
+            | Kind::PackedMinF32x4Reg
+            | Kind::PackedMaxF32x4Reg
+            | Kind::PackedMinF64x2Reg
+            | Kind::PackedMaxF64x2Reg
+            | Kind::PackedNegF32x4Reg
+            | Kind::PackedBitSelectF32x4Reg
+            | Kind::PackedCmpEqF32x4Reg
+            | Kind::PackedCmpLtF32x4Reg
+            | Kind::PackedCmpLeF32x4Reg
+            | Kind::PackedCmpEqF64x2Reg
+            | Kind::PackedCmpLtF64x2Reg
+            | Kind::PackedCmpLeF64x2Reg
+            | Kind::PackedMulHighI16x8Reg
+            | Kind::PackedMulHighRoundScaleI16x8Reg
+            | Kind::PackedMulHighRoundScaleI16x8RawReg
+            | Kind::PackedAddU64x2Reg
+            | Kind::PackedSubU64x2Reg
+            | Kind::PackedMaxI16x8Reg
+            | Kind::PackedCmpEqI16x8Reg
+            | Kind::PackedSaturatingAddU8x16Reg
+            | Kind::PackedSaturatingSubU8x16Reg
+            | Kind::PackedSaturatingAddI8x16Reg
+            | Kind::PackedSaturatingSubI8x16Reg
+            | Kind::PackedSaturatingAddI16x8Reg
+            | Kind::PackedSaturatingSubI16x8Reg
+            | Kind::PackedSaturatingAddU16x8Reg
+            | Kind::PackedSaturatingSubU16x8Reg
+            | Kind::PackedMinI8x16Reg
+            | Kind::PackedMaxI8x16Reg
+            | Kind::PackedMinU16x8Reg
+            | Kind::PackedMaxU16x8Reg
+            | Kind::PackedMinI32x4Reg
+            | Kind::PackedMaxI32x4Reg
+            | Kind::PackedMinU32x4Reg
+            | Kind::PackedMaxU32x4Reg
+            | Kind::PackedAvgU8x16Reg
+            | Kind::PackedAvgU16x8Reg
+            | Kind::PackedMulHighU16x8Reg
+            | Kind::PackedMulAddWordsToI32x4Reg
+            | Kind::PackedMulAddBytesU8I8SatToI16x8Reg
+            | Kind::PackedCmpEqU64x2Reg
+            | Kind::PackedCmpGtI64x2Reg
+            | Kind::PackedAbsI16x8Reg
+            | Kind::PackedAbsI8x16Reg
+            | Kind::PackedAbsI32x4Reg
+            | Kind::PackedSqrtF32x4Reg
+            | Kind::PackedSqrtF64x2Reg
+            | Kind::PackedConvertI32x4ToF32x4Reg
+            | Kind::PackedConvertF16x4ToF32x4Reg
+            | Kind::PackedConvertF32x4ToF16x4Reg
+            | Kind::PackedConvertF32x4ToI32x4SaturatingReg
+            | Kind::PackedMulAddI32x4Reg
+            | Kind::PackedMulSubI32x4Reg
+            | Kind::PackedMulAddI16x8Reg
+            | Kind::PackedMulSubI16x8Reg
+            | Kind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
+            | Kind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. }
+            | Kind::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg {
+                ..
+            }
+            | Kind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
+            | Kind::PackedCopy128Reg
+            | Kind::VZeroUpper
+            | Kind::PackedLoadInteger512 { .. }
+            | Kind::PackedStoreInteger512 { .. }
+            | Kind::PackedLoad512 { .. }
+            | Kind::PackedLoad256 { .. }
+            | Kind::PackedStore512 { .. }
+            | Kind::PackedStore256 { .. }
+            | Kind::PackedMaterializeZero256
+            | Kind::PackedMaterializeZero512
+            | Kind::PackedBroadcastGpr256 { .. }
+            | Kind::PackedBroadcastLoad64To256 { .. }
+            | Kind::PackedBroadcastLoad128To256 { .. }
+            | Kind::PackedCopy512Reg
+            | Kind::PackedCopy256Reg
+            | Kind::PackedSplatF32x8Reg
+            | Kind::PackedAddF32x8Reg
+            | Kind::PackedSubF32x8Reg
+            | Kind::PackedMulF32x8Reg
+            | Kind::PackedFmaF32x8Reg
+            | Kind::PackedSdotAddI8x32ToI32x8Reg { .. }
+            | Kind::PackedUsdotAddU8I8x32ToI32x8Reg
+            | Kind::PackedAvxVnniDotAddU8I8x32Reg { .. }
+            | Kind::PackedConvertF16x8ToF32x8Reg
+            | Kind::PackedConvertF32x8ToF16x8Reg
+            | Kind::PackedHsumF32x8ToF32Reg
+            | Kind::PackedAddI16x16Reg
+            | Kind::PackedSubI16x16Reg
+            | Kind::PackedMaddI16x16ToI32x8Reg
+            | Kind::PackedAddI32x8Reg
+            | Kind::PackedSubI32x8Reg
+            | Kind::PackedMulI32x8Reg
+            | Kind::PackedPackI32x8ToI16x16Reg
+            | Kind::PackedNarrowI16x16ToU8x32Reg
+            | Kind::PackedSraI16x16Reg { .. }
+            | Kind::PackedSraI32x8Reg { .. }
+            | Kind::PackedSllI32x8Reg { .. }
+            | Kind::PackedMinI32x8Reg
+            | Kind::PackedMaxI32x8Reg
+            | Kind::PackedSrlI32x8Reg { .. }
+            | Kind::PackedPermuteVarI32x8Reg
+            | Kind::PackedMinI16x16Reg
+            | Kind::PackedMaxI16x16Reg
+            | Kind::PackedSllI16x16Reg { .. }
+            | Kind::PackedSrlI16x16Reg { .. }
+            | Kind::PackedMinF32x8Reg
+            | Kind::PackedMaxF32x8Reg
+            | Kind::PackedConvertF32x8ToI32x8SaturatingReg
+            | Kind::PackedConvertI32x8ToF32x8Reg
+            | Kind::PackedCmpGtI16x16Reg
+            | Kind::PackedCmpF32x8Reg { .. }
+            | Kind::PackedAndNotU8x32Reg
+            | Kind::PackedAbsDiffI16x16Reg
+            | Kind::PackedWidenU8x16ToI16x16Reg
+            | Kind::PackedWidenI16x8ToI32x8Reg
+            | Kind::PackedAddU8x32Reg
+            | Kind::PackedSubU8x32Reg
+            | Kind::PackedSaturatingAddU8x32Reg
+            | Kind::PackedSaturatingSubU8x32Reg
+            | Kind::PackedSaturatingAddI16x16Reg
+            | Kind::PackedSaturatingSubI16x16Reg
+            | Kind::PackedXorU8x32Reg
+            | Kind::PackedAndU8x32Reg
+            | Kind::PackedOrU8x32Reg
+            | Kind::PackedSaturatingAddI8x32Reg
+            | Kind::PackedSaturatingAddU16x16Reg
+            | Kind::PackedSaturatingSubU16x16Reg
+            | Kind::PackedCmpEqI16x16Reg
+            | Kind::PackedAddI64x4Reg
+            | Kind::PackedSubI64x4Reg
+            | Kind::PackedCmpEqI64x4Reg
+            | Kind::PackedCmpGtI64x4Reg
+            | Kind::PackedSaturatingSubI8x32Reg
+            | Kind::PackedMinI8x32Reg
+            | Kind::PackedMaxI8x32Reg
+            | Kind::PackedCmpGtI8x32Reg
+            | Kind::PackedMinU8x32Reg
+            | Kind::PackedShuffleBytesU8x32Reg
+            | Kind::PackedMaxU8x32Reg
+            | Kind::PackedEqualU8x32Reg
+            | Kind::PackedUnpackLowWordsI16x16Reg
+            | Kind::PackedUnpackHighWordsI16x16Reg
+            | Kind::PackedPackInLanesI32x8ToI16x16Reg
+            | Kind::PackedUnpackLowDoublewordsI16x16Reg
+            | Kind::PackedUnpackHighDoublewordsI16x16Reg
+            | Kind::PackedUnpackLowQuadwordsI16x16Reg
+            | Kind::PackedUnpackHighQuadwordsI16x16Reg
+            | Kind::PackedNarrowPairInLanesI16x16ToU8x32Reg
+            | Kind::PackedBlendHalvesI256Reg
+            | Kind::PackedInsertHigh128Of256Reg
+            | Kind::PackedExtractLow128Of256Reg
+            | Kind::PackedExtractHigh128Of256Reg
+            | Kind::PackedWidenLowInLanesU8x32Reg
+            | Kind::PackedWidenHighInLanesU8x32Reg
+            | Kind::PackedMulI16x16Reg
+            | Kind::PackedMulHighI16x16Reg
+            | Kind::PackedMulHighRoundScaleI16x16Reg
+            | Kind::PackedMulHighRoundScaleI16x16RawReg
+            | Kind::PackedMulAddBytesU8I8SatToI16x16Reg
+            | Kind::PackedAlignRightBytesU8x32Reg { .. }
+            | Kind::PackedPermute2x128I16x16Reg { .. }
+            | Kind::PackedWidenU8x8ToI32x8Reg
+            | Kind::PackedUnpackLowBytesU8x32Reg
+            | Kind::PackedUnpackHighBytesU8x32Reg
+            | Kind::PackedUnpackLowBytesU8x16Reg
+            | Kind::PackedUnpackHighBytesU8x16Reg
+            | Kind::PackedConcatU8x8Reg
+            | Kind::PackedWidenAddU8x8ToI16x8Reg
+            | Kind::PackedWidenAddHighU8x16ToI16x8Reg
+            | Kind::PackedWidenMulU8x8ToU16x8Reg
+            | Kind::PackedWidenMulHighU8x16ToU16x8Reg
+            | Kind::PackedWidenMulAddU8x8ToU16x8Reg
+            | Kind::PackedWidenMulAddHighU8x16ToU16x8Reg
+            | Kind::PackedWidenMulI16x4ToI32x4Reg
+            | Kind::PackedWidenMulHighI16x8ToI32x4Reg
+            | Kind::PackedWidenMulAddI16x4ToI32x4Reg
+            | Kind::PackedWidenMulAddHighI16x8ToI32x4Reg
+            | Kind::PackedWidenMulI32x2ToI64x2Reg
+            | Kind::PackedWidenMulHighI32x4ToI64x2Reg
+            | Kind::PackedWidenMulU32x2ToU64x2Reg
+            | Kind::PackedWidenMulHighU32x4ToU64x2Reg
+            | Kind::PackedWidenMulAddI32x2ToI64x2Reg
+            | Kind::PackedWidenMulAddHighI32x4ToI64x2Reg
+            | Kind::PackedWidenMulAddU32x2ToU64x2Reg
+            | Kind::PackedWidenMulAddHighU32x4ToU64x2Reg
+            | Kind::PackedUdotAddU8x16ToU32x4Reg
+            | Kind::PackedSdotAddI8x16ToI32x4Reg
+            | Kind::PackedUsdotAddU8I8x16ToI32x4Reg
+            | Kind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
+            | Kind::PackedCmpGeU16x8Reg
+            | Kind::PackedCmpGtU16x8Reg
+            | Kind::PackedSubHalvingU16x8Reg
+            | Kind::PackedShiftLanesI16x8Reg
+            | Kind::PackedShiftLanesU16x8Reg
+            | Kind::PackedShiftLeftUniformI16x8Reg
+            | Kind::PackedVexShiftLeftUniformI16x8Reg
+            | Kind::PackedSseBinary128Reg { .. }
+            | Kind::PackedSseUnary128Reg { .. }
+            | Kind::PackedSseMaterializeZero
+            | Kind::PackedSadU8x32Reg
+            | Kind::PackedAbsI8x32Reg
+            | Kind::PackedAbsI16x16Reg
+            | Kind::PackedAbsI32x8Reg
+            | Kind::PackedMinU16x16Reg
+            | Kind::PackedMaxU16x16Reg
+            | Kind::PackedMinU32x8Reg
+            | Kind::PackedMaxU32x8Reg
+            | Kind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
+            | Kind::PackedAbsF32x4Reg
+            | Kind::PackedAbsF64x2Reg
+            | Kind::PackedNegF64x2Reg
+            | Kind::PackedReduceIntReg { .. }
+            | Kind::PackedReduceFloatReg { .. }
+            | Kind::PackedShuffleGeneralI16x8Reg { .. }
+            | Kind::PackedDeinterleave3U8x16MemToRegs
+            | Kind::PackedInterleave3U8x16RegsToMem
+            | Kind::PackedDeinterleave4U8x16MemToRegs
+            | Kind::PackedInterleave4U8x16RegsToMem
+            | Kind::PackedInterleave4U8x8RegsToMem
+            | Kind::StreamingCopy
+            | Kind::ZeroBytes
+            | Kind::VectorZeroBytes
+            | Kind::LoadEncodedScalar
+            | Kind::StoreEncodedScalar
+            | Kind::ScanByteSequence { .. }
+            | Kind::CompareByteSequences
+            | Kind::LoadPacked { .. }
+            | Kind::StorePacked { .. }
+            | Kind::HostedExitProcessI32
+            | Kind::HostedWriteByteI32 { .. }
+            | Kind::Store { .. }
+            | Kind::ByteViewAddress
+            | Kind::Load8Indexed
+            | Kind::Load16Indexed
+            | Kind::Load32Indexed
+            | Kind::Load64Indexed
+            | Kind::LoadIndexed { .. }
+            | Kind::StoreIndexed { .. }
+            | Kind::CompareMemI64 { .. }
+            | Kind::CompareMemI64Immediate { .. }
+            | Kind::AddMemI64 { .. }
+            | Kind::Load64Pair { .. }
+            | Kind::Store64Pair { .. }
+            | Kind::PackedLoad256Frame { .. }
+            | Kind::PackedLoad512Frame { .. }
+            | Kind::PackedStore256Frame { .. }
+            | Kind::PackedStore512Frame { .. }
+            | Kind::PackedLoad128FramePair { .. }
+            | Kind::PackedStore128FramePair { .. }
+            | Kind::LoadFloat64Frame { .. }
+            | Kind::StoreFloat64Frame { .. }
+            | Kind::CallUnit { .. }
+            | Kind::CompareShiftedI64 { .. }
+            | Kind::CompareShiftedI32 { .. }
+            | Kind::TestShiftedI64 { .. }
+            | Kind::TestShiftedI32 { .. }
+            | Kind::ConditionalCompareI64 { .. }
+            | Kind::ConditionalCompareI64Immediate { .. }
+            | Kind::Float32ToBits
+            | Kind::Float64ToBits
+            | Kind::BitsToFloat32
+            | Kind::BitsToFloat64
+            | Kind::BranchIfNonZeroI64
+            | Kind::BranchIfZeroI64
+            | Kind::CallScalar { .. }
+            | Kind::NormalizedForeignCall { .. }
+            | Kind::CallAggregate { .. }
+            | Kind::MaterializeBooleanEqual
+            | Kind::MaterializeBooleanNotEqual
+            | Kind::MaterializeBooleanU64LessThan
+            | Kind::MaterializeBooleanI64LessThan
+            | Kind::MaterializeBooleanU64LessOrEqual
+            | Kind::MaterializeBooleanI64LessOrEqual
+            | Kind::SelectTransformedI64 { .. }
+            | Kind::SelectI64 { .. }
+            | Kind::SaveFloatingControl { .. }
+            | Kind::RestoreFloatingControl { .. }
+            | selected_instructions::selected_instruction_family!(bit_count)
+            | selected_instructions::selected_instruction_family!(shift)
+            | selected_instructions::selected_instruction_family!(extension)
+            | selected_instructions::selected_instruction_family!(bitwise)
+            | selected_instructions::selected_instruction_family!(division)
+            | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
         }
         Ok(false)
     }
@@ -2926,10 +3494,6 @@ impl WorkerBatchState {
             }};
         }
 
-        #[allow(
-            clippy::wildcard_enum_match_arm,
-            reason = "hot-form fast path over 595+ variant ISA catalog; cold forms route to row_encoding"
-        )]
         match selected.kind {
             // --- Deferred control flow ---
             Kind::Jump
@@ -3205,7 +3769,71 @@ impl WorkerBatchState {
                     Kind::BitwiseXorI64 => (Family::BitwiseXorI64, 0xca00_0000),
                     Kind::WrappingMultiplyI64 => (Family::WrappingMultiplyI64, 0x9b00_7c00),
                     Kind::ExactMultiplyI64 { .. } => (Family::ExactMultiplyI64, 0x9b00_7c00),
-                    _ => return None,
+                    Kind::LoadPacked { .. }
+                    | Kind::StorePacked { .. }
+                    | Kind::Store { .. }
+                    | Kind::AddressOffset { .. }
+                    | Kind::MultiplyAddI64
+                    | Kind::Load8Indexed
+                    | Kind::Load16Indexed
+                    | Kind::Load32Indexed
+                    | Kind::Load64Indexed
+                    | Kind::LoadIndexed { .. }
+                    | Kind::StoreIndexed { .. }
+                    | Kind::CompareMemI64 { .. }
+                    | Kind::CompareMemI64Immediate { .. }
+                    | Kind::AddMemI64 { .. }
+                    | Kind::Load64 { .. }
+                    | Kind::Load64Pair { .. }
+                    | Kind::Store64Pair { .. }
+                    | Kind::Load8 { .. }
+                    | Kind::Load16 { .. }
+                    | Kind::Load32 { .. }
+                    | Kind::Store64 { .. }
+                    | Kind::ImageAddress { .. }
+                    | Kind::MaterializeI64 { .. }
+                    | Kind::MultiplyHighU64
+                    | Kind::MultiplyHighI64
+                    | Kind::SaturatingAdd { .. }
+                    | Kind::SaturatingSubtract { .. }
+                    | Kind::SaturatingMultiply { .. }
+                    | Kind::TrappingInteger { .. }
+                    | Kind::CopyI64
+                    | Kind::Bmi1AndnI64
+                    | Kind::Bmi1BlsrI64
+                    | Kind::Bmi2BzhiU64
+                    | Kind::BitwiseNotI64
+                    | Kind::ExactAddI64Immediate { .. }
+                    | Kind::ExactMultiplyI64Immediate { .. }
+                    | Kind::WrappingMultiplyI64Immediate { .. }
+                    | Kind::ExactSubtractI64Immediate { .. }
+                    | Kind::WrappingSubtractI64Immediate { .. }
+                    | Kind::BitwiseAndI64Mask { .. }
+                    | Kind::WrappingAddI64Immediate { .. }
+                    | Kind::BitwiseAndI64Immediate { .. }
+                    | Kind::BitwiseOrI64Immediate { .. }
+                    | Kind::BitwiseXorI64Immediate { .. }
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(frame_access)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(division) => return None,
                 };
                 if key != (MachineAlternativeKey { family, variant: 0 }) {
                     return None;
@@ -3355,7 +3983,46 @@ impl WorkerBatchState {
                             | (u32::from(r0) << 5)
                             | u32::from(r1),
                     ),
-                    _ => return None,
+                    Kind::MultiplyAddI64
+                    | Kind::MaterializeI64 { .. }
+                    | Kind::MultiplyHighU64
+                    | Kind::MultiplyHighI64
+                    | Kind::SaturatingAdd { .. }
+                    | Kind::SaturatingSubtract { .. }
+                    | Kind::SaturatingMultiply { .. }
+                    | Kind::TrappingInteger { .. }
+                    | Kind::WrappingAddI64
+                    | Kind::WrappingSubtractI64
+                    | Kind::WrappingMultiplyI64
+                    | Kind::CopyI64
+                    | Kind::ExtendIntegerWord(_)
+                    | Kind::ExactAddI64 { .. }
+                    | Kind::ExactSubtractI64 { .. }
+                    | Kind::ExactMultiplyI64 { .. }
+                    | Kind::ExactMultiplyI64Immediate { .. }
+                    | Kind::WrappingMultiplyI64Immediate { .. }
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(frame_access)
+                    | selected_instructions::selected_instruction_family!(memory)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division) => return None,
                 };
                 if key != (MachineAlternativeKey { family, variant: 0 }) {
                     return None;
@@ -3387,7 +4054,48 @@ impl WorkerBatchState {
                         let f = aarch64_add_sub_field(immediate)?;
                         (Family::CompareI64Immediate, f)
                     }
-                    _ => return None,
+                    Kind::CompareI64
+                    | Kind::CompareShiftedI64 { .. }
+                    | Kind::CompareShiftedI32 { .. }
+                    | Kind::TestShiftedI64 { .. }
+                    | Kind::TestShiftedI32 { .. }
+                    | Kind::ConditionalCompareI64 { .. }
+                    | Kind::ConditionalCompareI64Immediate { .. }
+                    | Kind::MaterializeI64 { .. }
+                    | Kind::CopyI64
+                    | Kind::MaterializeBooleanEqual
+                    | Kind::MaterializeBooleanNotEqual
+                    | Kind::MaterializeBooleanU64LessThan
+                    | Kind::MaterializeBooleanI64LessThan
+                    | Kind::MaterializeBooleanU64LessOrEqual
+                    | Kind::MaterializeBooleanI64LessOrEqual
+                    | Kind::SelectTransformedI64 { .. }
+                    | Kind::SelectI64 { .. }
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(frame_access)
+                    | selected_instructions::selected_instruction_family!(memory)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
+                        return None;
+                    }
                 };
                 if key != (MachineAlternativeKey { family, variant: 0 }) {
                     return None;
@@ -3485,7 +4193,51 @@ impl WorkerBatchState {
                         0xf940_0000,
                         Aarch64FastTemplate::MemLoad64,
                     ),
-                    _ => return None,
+                    Kind::LoadPacked { .. }
+                    | Kind::StorePacked { .. }
+                    | Kind::Store { .. }
+                    | Kind::AddressOffset { .. }
+                    | Kind::ByteViewAddress
+                    | Kind::Load8Indexed
+                    | Kind::Load16Indexed
+                    | Kind::Load32Indexed
+                    | Kind::Load64Indexed
+                    | Kind::LoadIndexed { .. }
+                    | Kind::StoreIndexed { .. }
+                    | Kind::CompareMemI64 { .. }
+                    | Kind::CompareMemI64Immediate { .. }
+                    | Kind::AddMemI64 { .. }
+                    | Kind::Load64Pair { .. }
+                    | Kind::Store64Pair { .. }
+                    | Kind::Store64 { .. }
+                    | Kind::ImageAddress { .. }
+                    | Kind::MaterializeI64 { .. }
+                    | Kind::CopyI64
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(frame_access)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
+                        return None;
+                    }
                 };
                 if byte_offset != disp
                     || !disp.is_multiple_of(width)
@@ -3625,7 +4377,39 @@ impl WorkerBatchState {
                         0xf940_0000,
                         Aarch64FastTemplate::FrameLoad64,
                     ),
-                    _ => return None,
+                    Kind::Store8Frame { .. }
+                    | Kind::Store16Frame { .. }
+                    | Kind::Store32Frame { .. }
+                    | Kind::LoadFloat64Frame { .. }
+                    | Kind::StoreFloat64Frame { .. }
+                    | Kind::FrameAddress { .. }
+                    | Kind::MaterializeI64 { .. }
+                    | Kind::CopyI64
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(memory)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
+                        return None;
+                    }
                 };
                 if !disp.is_multiple_of(scale)
                     || disp / scale > 4095
@@ -3678,7 +4462,40 @@ impl WorkerBatchState {
                     Kind::Store8Frame { .. } => (Family::Store8Frame, 1u32, 0x3900_0000u32),
                     Kind::Store16Frame { .. } => (Family::Store16Frame, 2, 0x7900_0000),
                     Kind::Store32Frame { .. } => (Family::Store32Frame, 4, 0xb900_0000),
-                    _ => return None,
+                    Kind::Load8Frame { .. }
+                    | Kind::Load16Frame { .. }
+                    | Kind::Load32Frame { .. }
+                    | Kind::Load64Frame { .. }
+                    | Kind::LoadFloat64Frame { .. }
+                    | Kind::StoreFloat64Frame { .. }
+                    | Kind::FrameAddress { .. }
+                    | Kind::MaterializeI64 { .. }
+                    | Kind::CopyI64
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(memory)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
+                        return None;
+                    }
                 };
                 if !disp.is_multiple_of(scale)
                     || disp / scale > 4095
@@ -3831,7 +4648,44 @@ impl WorkerBatchState {
                     Kind::MaterializeBooleanI64LessOrEqual => {
                         (Family::MaterializeBooleanI64LessOrEqual, 0xd)
                     }
-                    _ => return None,
+                    Kind::CompareI64Zero
+                    | Kind::CompareI64
+                    | Kind::CompareShiftedI64 { .. }
+                    | Kind::CompareShiftedI32 { .. }
+                    | Kind::TestShiftedI64 { .. }
+                    | Kind::TestShiftedI32 { .. }
+                    | Kind::CompareI64Immediate { .. }
+                    | Kind::ConditionalCompareI64 { .. }
+                    | Kind::ConditionalCompareI64Immediate { .. }
+                    | Kind::MaterializeI64 { .. }
+                    | Kind::CopyI64
+                    | Kind::SelectTransformedI64 { .. }
+                    | Kind::SelectI64 { .. }
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(frame_access)
+                    | selected_instructions::selected_instruction_family!(memory)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
+                        return None;
+                    }
                 };
                 if key != (MachineAlternativeKey { family, variant: 0 }) {
                     return None;
@@ -3890,7 +4744,48 @@ impl WorkerBatchState {
                         };
                         (aarch64_select_cond(condition), b)
                     }
-                    _ => return None,
+                    Kind::CompareI64Zero
+                    | Kind::CompareI64
+                    | Kind::CompareShiftedI64 { .. }
+                    | Kind::CompareShiftedI32 { .. }
+                    | Kind::TestShiftedI64 { .. }
+                    | Kind::TestShiftedI32 { .. }
+                    | Kind::CompareI64Immediate { .. }
+                    | Kind::ConditionalCompareI64 { .. }
+                    | Kind::ConditionalCompareI64Immediate { .. }
+                    | Kind::MaterializeI64 { .. }
+                    | Kind::CopyI64
+                    | Kind::MaterializeBooleanEqual
+                    | Kind::MaterializeBooleanNotEqual
+                    | Kind::MaterializeBooleanU64LessThan
+                    | Kind::MaterializeBooleanI64LessThan
+                    | Kind::MaterializeBooleanU64LessOrEqual
+                    | Kind::MaterializeBooleanI64LessOrEqual
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(frame_access)
+                    | selected_instructions::selected_instruction_family!(memory)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
+                        return None;
+                    }
                 };
                 let words = [0x9a80_0000
                     | (u32::from(r1) << 16)
@@ -3986,14 +4881,92 @@ impl WorkerBatchState {
                             Kind::BitwiseXorI64Immediate { .. } => {
                                 (Family::BitwiseXorI64Immediate, 0xd200_0000)
                             }
-                            _ => return None,
+                            Kind::MaterializeI64 { .. }
+                            | Kind::CopyI64
+                            | Kind::Bmi1AndnI64
+                            | Kind::Bmi1BlsrI64
+                            | Kind::Bmi2BzhiU64
+                            | Kind::BitwiseAndI64
+                            | Kind::BitwiseOrI64
+                            | Kind::BitwiseXorI64
+                            | Kind::BitwiseNotI64
+                            | Kind::BitwiseAndI64Mask { .. }
+                            | selected_instructions::selected_instruction_family!(packed_memory)
+                            | selected_instructions::selected_instruction_family!(packed_float)
+                            | selected_instructions::selected_instruction_family!(
+                                packed_integer_arithmetic
+                            )
+                            | selected_instructions::selected_instruction_family!(packed_shifts)
+                            | selected_instructions::selected_instruction_family!(
+                                packed_width_changes
+                            )
+                            | selected_instructions::selected_instruction_family!(
+                                packed_permutation
+                            )
+                            | selected_instructions::selected_instruction_family!(packed_bitwise)
+                            | selected_instructions::selected_instruction_family!(
+                                packed_register
+                            )
+                            | selected_instructions::selected_instruction_family!(scalar_float)
+                            | selected_instructions::selected_instruction_family!(system)
+                            | selected_instructions::selected_instruction_family!(byte_sequence)
+                            | selected_instructions::selected_instruction_family!(frame_access)
+                            | selected_instructions::selected_instruction_family!(memory)
+                            | selected_instructions::selected_instruction_family!(branch)
+                            | selected_instructions::selected_instruction_family!(call_return)
+                            | selected_instructions::selected_instruction_family!(comparison)
+                            | selected_instructions::selected_instruction_family!(bit_count)
+                            | selected_instructions::selected_instruction_family!(shift)
+                            | selected_instructions::selected_instruction_family!(extension)
+                            | selected_instructions::selected_instruction_family!(division)
+                            | selected_instructions::selected_instruction_family!(
+                                integer_arithmetic
+                            ) => return None,
                         };
                         (
                             fam,
                             base | (imm13 << 10) | (u32::from(r0) << 5) | u32::from(r1),
                         )
                     }
-                    _ => return None,
+                    Kind::MaterializeI64 { .. }
+                    | Kind::CopyI64
+                    | Kind::Bmi1AndnI64
+                    | Kind::Bmi1BlsrI64
+                    | Kind::Bmi2BzhiU64
+                    | Kind::BitwiseAndI64
+                    | Kind::BitwiseOrI64
+                    | Kind::BitwiseXorI64
+                    | Kind::ZeroExtendU8
+                    | Kind::ZeroExtendU32
+                    | Kind::ZeroExtendU16
+                    | Kind::SignExtendI8
+                    | Kind::SignExtendI16
+                    | Kind::SignExtendI32
+                    | Kind::BitwiseAndI64Mask { .. }
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(frame_access)
+                    | selected_instructions::selected_instruction_family!(memory)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
+                        return None;
+                    }
                 };
                 if key != (MachineAlternativeKey { family, variant: 0 }) {
                     return None;
@@ -4063,7 +5036,48 @@ impl WorkerBatchState {
                             op_bits,
                         )
                     }
-                    _ => return None,
+                    Kind::AddShiftedLeftI64 { .. }
+                    | Kind::MaterializeI64 { .. }
+                    | Kind::CopyI64
+                    | Kind::WrappingShiftLeftI64
+                    | Kind::WrappingShiftRightI64
+                    | Kind::WrappingShiftRightU64
+                    | Kind::Bmi2WrappingShiftI64 { .. }
+                    | Kind::Bmi2ExactShiftI64 { .. }
+                    | Kind::ExactShiftLeftI64 { .. }
+                    | Kind::ExactShiftRightI64 { .. }
+                    | Kind::ExactShiftRightU64 { .. }
+                    | Kind::ShiftLeftI64Immediate { .. }
+                    | Kind::ShiftRightU64Immediate { .. }
+                    | Kind::ShiftRightI64Immediate { .. }
+                    | Kind::RotateRightI64Immediate { .. }
+                    | Kind::RotateRightI32Immediate { .. }
+                    | Kind::ExtractBitsU64 { .. }
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(frame_access)
+                    | selected_instructions::selected_instruction_family!(memory)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
+                        return None;
+                    }
                 };
                 if key != (MachineAlternativeKey { family, variant: 0 }) {
                     return None;
@@ -4117,7 +5131,34 @@ impl WorkerBatchState {
                         Family::TestShiftedI32,
                         0x6a00_001f | aarch64_shifted_register_bits(shift_kind, shift),
                     ),
-                    _ => return None,
+                    Kind::MaterializeI64 { .. }
+                    | Kind::CopyI64
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(frame_access)
+                    | selected_instructions::selected_instruction_family!(memory)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
+                        return None;
+                    }
                 };
                 if key != (MachineAlternativeKey { family, variant: 0 }) {
                     return None;
@@ -4210,7 +5251,440 @@ impl WorkerBatchState {
                 }
             }
 
-            _ => {}
+            Kind::InvokeNoNormal { .. }
+            | Kind::TailCall { .. }
+            | Kind::RegisterAccess { .. }
+            | Kind::InstalledInterruptCpuCheck { .. }
+            | Kind::InstalledInterruptTaskCommit { .. }
+            | Kind::InstalledInterruptTablePublication { .. }
+            | Kind::PortWrite { .. }
+            | Kind::AccessorScalarAccess { .. }
+            | Kind::AtomicFence
+            | Kind::AtomicAccess { .. }
+            | Kind::NearestIeeeFloatArithmetic { .. }
+            | Kind::ScalarFloatBinaryReg { .. }
+            | Kind::ScalarFloatUnaryReg { .. }
+            | Kind::ScalarFloatCompareReg { .. }
+            | Kind::CopyFloat64
+            | Kind::ScalarFloatCompareFlags { .. }
+            | Kind::FloatResultPolicy { .. }
+            | Kind::Crash
+            | Kind::PrivilegedCrash
+            | Kind::PackedLoadI16x4ZeroExtend
+            | Kind::PackedAesEncryptRound
+            | Kind::PackedAesEncryptLastRound
+            | Kind::PackedAesDecryptRound
+            | Kind::PackedAesDecryptLastRound
+            | Kind::PackedSha256Message1
+            | Kind::PackedSha256Message2
+            | Kind::PackedIntegerBinary512 { .. }
+            | Kind::PackedIntegerUnary512 { .. }
+            | Kind::PackedInsertHigh256Of512Reg
+            | Kind::PackedExtract256Of512Reg { .. }
+            | Kind::PackedWidenU8x32ToI16x32Reg
+            | Kind::PackedBroadcastGpr512 { .. }
+            | Kind::PackedAddF32x16
+            | Kind::PackedMulF32x16
+            | Kind::PackedUsdotAddU8I8x64ToI32x16
+            | Kind::Vpternlogd128 { .. }
+            | Kind::Vpternlogd256 { .. }
+            | Kind::Vpternlogd512 { .. }
+            | Kind::PackedFmaF32x16
+            | Kind::PackedSha256Rounds2
+            | Kind::PackedDeinterleave3U8x16
+            | Kind::PackedInterleave3U8x16
+            | Kind::PackedDeinterleave4U8x16
+            | Kind::PackedInterleave4U8x16
+            | Kind::PackedInterleave4U8x8
+            | Kind::PackedCmpEqU8x16
+            | Kind::PackedMovemaskU8x16
+            | Kind::PackedLoad128 { .. }
+            | Kind::PackedStore128 { .. }
+            | Kind::PackedStore128Streaming { .. }
+            | Kind::PackedUsdotAddU8I8x16ToI32x4
+            | Kind::PackedLoad64ZeroExtend { .. }
+            | Kind::PackedStore64 { .. }
+            | Kind::PackedLoad32ZeroExtend { .. }
+            | Kind::PackedStore32 { .. }
+            | Kind::PackedLoad32ZeroExtendIndexed
+            | Kind::PackedLoad32ScaledIndexed { .. }
+            | Kind::PackedStore32Indexed
+            | Kind::PackedLoad64ZeroExtendIndexed { .. }
+            | Kind::PackedLoad128Indexed { .. }
+            | Kind::PackedStore128Indexed { .. }
+            | Kind::PackedLoad256Indexed { .. }
+            | Kind::PackedStore256Indexed { .. }
+            | Kind::PackedStore64Indexed { .. }
+            | Kind::PackedLoad128Pair { .. }
+            | Kind::PackedStore128Pair { .. }
+            | Kind::PackedMaterializeZero
+            | Kind::PackedFromGpr64ZeroExtend
+            | Kind::PackedBroadcastGpr { .. }
+            | Kind::PackedToGpr64
+            | Kind::PackedHighToGpr64
+            | Kind::PackedLaneToGpr { .. }
+            | Kind::PackedMovemaskU8x16Reg
+            | Kind::PackedMovemaskU8x32Reg
+            | Kind::PackedMovemaskU32x4Reg
+            | Kind::PackedMovemaskU64x2Reg
+            | Kind::Float64ToVector128
+            | Kind::Vector128ToFloat64
+            | Kind::MaterializeScalarFloatImmediate { .. }
+            | Kind::PackedFromGpr64Pair
+            | Kind::PackedAddI16x8Reg
+            | Kind::PackedSubI16x8Reg
+            | Kind::PackedShiftRightArithmeticI16x8Reg { .. }
+            | Kind::PackedShuffleI16x8Reg { .. }
+            | Kind::PackedWidenU8x8ToI16x8Reg
+            | Kind::PackedWidenHighU8x16ToI16x8Reg
+            | Kind::PackedNarrowI16x8ToU8x8SaturatingReg
+            | Kind::PackedAddU8x16Reg
+            | Kind::PackedMinI16x8Reg
+            | Kind::PackedCmpGtI16x8Reg
+            | Kind::PackedBitAndI16x8Reg
+            | Kind::PackedBitAndNotI16x8Reg
+            | Kind::PackedAddU32x4Reg
+            | Kind::PackedUdotU8x16ToU32x4Reg
+            | Kind::PackedBitXorU64x2Reg
+            | Kind::PackedClmulStepU64x2Reg
+            | Kind::PackedClmulXorU64x2Reg
+            | Kind::PackedAddF32x4Reg
+            | Kind::PackedSubF32x4Reg
+            | Kind::PackedMulF32x4Reg
+            | Kind::PackedFmaF32x4Reg
+            | Kind::PackedFmaF64x2Reg
+            | Kind::PackedTableLookup2U8x16Reg
+            | Kind::PackedAbsDiffI16x8Reg
+            | Kind::PackedDifferenceReg { .. }
+            | Kind::PackedBitSelectI16x8Reg
+            | Kind::PackedMulI16x8Reg
+            | Kind::PackedTblU8x16Reg
+            | Kind::PackedSanitizeTblIndicesU8x16Reg
+            | Kind::PackedTblU8x16RawReg
+            | Kind::PackedBitOrU8x16Reg
+            | Kind::PackedMulI32x4Reg
+            | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
+            | Kind::PackedWidenI16x4ToI32x4Reg
+            | Kind::PackedNarrowI32x4ToI16x4SaturatingReg
+            | Kind::PackedNarrowI32x4ToI16x4WrappingReg
+            | Kind::PackedSubI32x4Reg
+            | Kind::PackedPackI32x4PairToI16x8SaturatingReg
+            | Kind::PackedNarrowPairI16x8ToU8x16SaturatingReg
+            | Kind::PackedWidenDupU8x4ToI16x8Reg
+            | Kind::PackedRoundingShiftRightArithmeticI32x4Reg { .. }
+            | Kind::PackedWidenLowI16x8ToI32x4Reg
+            | Kind::PackedWidenHighI16x8ToI32x4Reg
+            | Kind::PackedCmpEqU8x16Reg
+            | Kind::PackedCmpGtI8x16Reg
+            | Kind::PackedBitAndU8x16Reg
+            | Kind::PackedVexShiftLeftU32x4Reg { .. }
+            | Kind::PackedVexShiftRightArithmeticI32x4Reg { .. }
+            | Kind::PackedShiftLeftU32x4Reg { .. }
+            | Kind::PackedShiftRightLogicalU32x4Reg { .. }
+            | Kind::PackedShiftLeftI16x8Reg { .. }
+            | Kind::PackedShiftRightLogicalI16x8Reg { .. }
+            | Kind::PackedShiftLeftU64x2Reg { .. }
+            | Kind::PackedShiftRightLogicalU64x2Reg { .. }
+            | Kind::PackedShiftLeftBytesU8x16Reg { .. }
+            | Kind::PackedShiftRightBytesU8x16Reg { .. }
+            | Kind::PackedAlignRightBytesU8x16Reg { .. }
+            | Kind::PackedShuffleU32x4Reg { .. }
+            | Kind::PackedBitAndU32x4Reg
+            | Kind::PackedBitAndNotU32x4Reg
+            | Kind::PackedBitXorU32x4Reg
+            | Kind::PackedBitOrU32x4Reg
+            | Kind::PackedSubU8x16Reg
+            | Kind::PackedMinU8x16Reg
+            | Kind::PackedMaxU8x16Reg
+            | Kind::PackedCmpEqU32x4Reg
+            | Kind::PackedCmpGtI32x4Reg
+            | Kind::PackedDivF32x4Reg
+            | Kind::PackedAddF64x2Reg
+            | Kind::PackedSubF64x2Reg
+            | Kind::PackedMulF64x2Reg
+            | Kind::PackedDivF64x2Reg
+            | Kind::PackedMinF32x4Reg
+            | Kind::PackedMaxF32x4Reg
+            | Kind::PackedMinF64x2Reg
+            | Kind::PackedMaxF64x2Reg
+            | Kind::PackedNegF32x4Reg
+            | Kind::PackedBitSelectF32x4Reg
+            | Kind::PackedCmpEqF32x4Reg
+            | Kind::PackedCmpLtF32x4Reg
+            | Kind::PackedCmpLeF32x4Reg
+            | Kind::PackedCmpEqF64x2Reg
+            | Kind::PackedCmpLtF64x2Reg
+            | Kind::PackedCmpLeF64x2Reg
+            | Kind::PackedMulHighI16x8Reg
+            | Kind::PackedMulHighRoundScaleI16x8Reg
+            | Kind::PackedMulHighRoundScaleI16x8RawReg
+            | Kind::PackedAddU64x2Reg
+            | Kind::PackedSubU64x2Reg
+            | Kind::PackedMaxI16x8Reg
+            | Kind::PackedCmpEqI16x8Reg
+            | Kind::PackedSaturatingAddU8x16Reg
+            | Kind::PackedSaturatingSubU8x16Reg
+            | Kind::PackedSaturatingAddI8x16Reg
+            | Kind::PackedSaturatingSubI8x16Reg
+            | Kind::PackedSaturatingAddI16x8Reg
+            | Kind::PackedSaturatingSubI16x8Reg
+            | Kind::PackedSaturatingAddU16x8Reg
+            | Kind::PackedSaturatingSubU16x8Reg
+            | Kind::PackedMinI8x16Reg
+            | Kind::PackedMaxI8x16Reg
+            | Kind::PackedMinU16x8Reg
+            | Kind::PackedMaxU16x8Reg
+            | Kind::PackedMinI32x4Reg
+            | Kind::PackedMaxI32x4Reg
+            | Kind::PackedMinU32x4Reg
+            | Kind::PackedMaxU32x4Reg
+            | Kind::PackedAvgU8x16Reg
+            | Kind::PackedAvgU16x8Reg
+            | Kind::PackedMulHighU16x8Reg
+            | Kind::PackedMulAddWordsToI32x4Reg
+            | Kind::PackedMulAddBytesU8I8SatToI16x8Reg
+            | Kind::PackedCmpEqU64x2Reg
+            | Kind::PackedCmpGtI64x2Reg
+            | Kind::PackedAbsI16x8Reg
+            | Kind::PackedAbsI8x16Reg
+            | Kind::PackedAbsI32x4Reg
+            | Kind::PackedSqrtF32x4Reg
+            | Kind::PackedSqrtF64x2Reg
+            | Kind::PackedConvertI32x4ToF32x4Reg
+            | Kind::PackedConvertF16x4ToF32x4Reg
+            | Kind::PackedConvertF32x4ToF16x4Reg
+            | Kind::PackedConvertF32x4ToI32x4SaturatingReg
+            | Kind::PackedMulAddI32x4Reg
+            | Kind::PackedMulSubI32x4Reg
+            | Kind::PackedMulAddI16x8Reg
+            | Kind::PackedMulSubI16x8Reg
+            | Kind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
+            | Kind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. }
+            | Kind::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg {
+                ..
+            }
+            | Kind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
+            | Kind::PackedCopy128Reg
+            | Kind::VZeroUpper
+            | Kind::PackedLoadInteger512 { .. }
+            | Kind::PackedStoreInteger512 { .. }
+            | Kind::PackedLoad512 { .. }
+            | Kind::PackedLoad256 { .. }
+            | Kind::PackedStore512 { .. }
+            | Kind::PackedStore256 { .. }
+            | Kind::PackedMaterializeZero256
+            | Kind::PackedMaterializeZero512
+            | Kind::PackedBroadcastGpr256 { .. }
+            | Kind::PackedBroadcastLoad64To256 { .. }
+            | Kind::PackedBroadcastLoad128To256 { .. }
+            | Kind::PackedCopy512Reg
+            | Kind::PackedCopy256Reg
+            | Kind::PackedSplatF32x8Reg
+            | Kind::PackedAddF32x8Reg
+            | Kind::PackedSubF32x8Reg
+            | Kind::PackedMulF32x8Reg
+            | Kind::PackedFmaF32x8Reg
+            | Kind::PackedSdotAddI8x32ToI32x8Reg { .. }
+            | Kind::PackedUsdotAddU8I8x32ToI32x8Reg
+            | Kind::PackedAvxVnniDotAddU8I8x32Reg { .. }
+            | Kind::PackedConvertF16x8ToF32x8Reg
+            | Kind::PackedConvertF32x8ToF16x8Reg
+            | Kind::PackedHsumF32x8ToF32Reg
+            | Kind::PackedAddI16x16Reg
+            | Kind::PackedSubI16x16Reg
+            | Kind::PackedMaddI16x16ToI32x8Reg
+            | Kind::PackedAddI32x8Reg
+            | Kind::PackedSubI32x8Reg
+            | Kind::PackedMulI32x8Reg
+            | Kind::PackedPackI32x8ToI16x16Reg
+            | Kind::PackedNarrowI16x16ToU8x32Reg
+            | Kind::PackedSraI16x16Reg { .. }
+            | Kind::PackedSraI32x8Reg { .. }
+            | Kind::PackedSllI32x8Reg { .. }
+            | Kind::PackedMinI32x8Reg
+            | Kind::PackedMaxI32x8Reg
+            | Kind::PackedSrlI32x8Reg { .. }
+            | Kind::PackedPermuteVarI32x8Reg
+            | Kind::PackedMinI16x16Reg
+            | Kind::PackedMaxI16x16Reg
+            | Kind::PackedSllI16x16Reg { .. }
+            | Kind::PackedSrlI16x16Reg { .. }
+            | Kind::PackedMinF32x8Reg
+            | Kind::PackedMaxF32x8Reg
+            | Kind::PackedConvertF32x8ToI32x8SaturatingReg
+            | Kind::PackedConvertI32x8ToF32x8Reg
+            | Kind::PackedCmpGtI16x16Reg
+            | Kind::PackedCmpF32x8Reg { .. }
+            | Kind::PackedAndNotU8x32Reg
+            | Kind::PackedAbsDiffI16x16Reg
+            | Kind::PackedWidenU8x16ToI16x16Reg
+            | Kind::PackedWidenI16x8ToI32x8Reg
+            | Kind::PackedAddU8x32Reg
+            | Kind::PackedSubU8x32Reg
+            | Kind::PackedSaturatingAddU8x32Reg
+            | Kind::PackedSaturatingSubU8x32Reg
+            | Kind::PackedSaturatingAddI16x16Reg
+            | Kind::PackedSaturatingSubI16x16Reg
+            | Kind::PackedXorU8x32Reg
+            | Kind::PackedAndU8x32Reg
+            | Kind::PackedOrU8x32Reg
+            | Kind::PackedSaturatingAddI8x32Reg
+            | Kind::PackedSaturatingAddU16x16Reg
+            | Kind::PackedSaturatingSubU16x16Reg
+            | Kind::PackedCmpEqI16x16Reg
+            | Kind::PackedAddI64x4Reg
+            | Kind::PackedSubI64x4Reg
+            | Kind::PackedCmpEqI64x4Reg
+            | Kind::PackedCmpGtI64x4Reg
+            | Kind::PackedSaturatingSubI8x32Reg
+            | Kind::PackedMinI8x32Reg
+            | Kind::PackedMaxI8x32Reg
+            | Kind::PackedCmpGtI8x32Reg
+            | Kind::PackedMinU8x32Reg
+            | Kind::PackedShuffleBytesU8x32Reg
+            | Kind::PackedMaxU8x32Reg
+            | Kind::PackedEqualU8x32Reg
+            | Kind::PackedUnpackLowWordsI16x16Reg
+            | Kind::PackedUnpackHighWordsI16x16Reg
+            | Kind::PackedPackInLanesI32x8ToI16x16Reg
+            | Kind::PackedUnpackLowDoublewordsI16x16Reg
+            | Kind::PackedUnpackHighDoublewordsI16x16Reg
+            | Kind::PackedUnpackLowQuadwordsI16x16Reg
+            | Kind::PackedUnpackHighQuadwordsI16x16Reg
+            | Kind::PackedNarrowPairInLanesI16x16ToU8x32Reg
+            | Kind::PackedBlendHalvesI256Reg
+            | Kind::PackedInsertHigh128Of256Reg
+            | Kind::PackedExtractLow128Of256Reg
+            | Kind::PackedExtractHigh128Of256Reg
+            | Kind::PackedWidenLowInLanesU8x32Reg
+            | Kind::PackedWidenHighInLanesU8x32Reg
+            | Kind::PackedMulI16x16Reg
+            | Kind::PackedMulHighI16x16Reg
+            | Kind::PackedMulHighRoundScaleI16x16Reg
+            | Kind::PackedMulHighRoundScaleI16x16RawReg
+            | Kind::PackedMulAddBytesU8I8SatToI16x16Reg
+            | Kind::PackedAlignRightBytesU8x32Reg { .. }
+            | Kind::PackedPermute2x128I16x16Reg { .. }
+            | Kind::PackedWidenU8x8ToI32x8Reg
+            | Kind::PackedUnpackLowBytesU8x32Reg
+            | Kind::PackedUnpackHighBytesU8x32Reg
+            | Kind::PackedUnpackLowBytesU8x16Reg
+            | Kind::PackedUnpackHighBytesU8x16Reg
+            | Kind::PackedConcatU8x8Reg
+            | Kind::PackedWidenAddU8x8ToI16x8Reg
+            | Kind::PackedWidenAddHighU8x16ToI16x8Reg
+            | Kind::PackedWidenMulU8x8ToU16x8Reg
+            | Kind::PackedWidenMulHighU8x16ToU16x8Reg
+            | Kind::PackedWidenMulAddU8x8ToU16x8Reg
+            | Kind::PackedWidenMulAddHighU8x16ToU16x8Reg
+            | Kind::PackedWidenMulI16x4ToI32x4Reg
+            | Kind::PackedWidenMulHighI16x8ToI32x4Reg
+            | Kind::PackedWidenMulAddI16x4ToI32x4Reg
+            | Kind::PackedWidenMulAddHighI16x8ToI32x4Reg
+            | Kind::PackedWidenMulI32x2ToI64x2Reg
+            | Kind::PackedWidenMulHighI32x4ToI64x2Reg
+            | Kind::PackedWidenMulU32x2ToU64x2Reg
+            | Kind::PackedWidenMulHighU32x4ToU64x2Reg
+            | Kind::PackedWidenMulAddI32x2ToI64x2Reg
+            | Kind::PackedWidenMulAddHighI32x4ToI64x2Reg
+            | Kind::PackedWidenMulAddU32x2ToU64x2Reg
+            | Kind::PackedWidenMulAddHighU32x4ToU64x2Reg
+            | Kind::PackedUdotAddU8x16ToU32x4Reg
+            | Kind::PackedSdotAddI8x16ToI32x4Reg
+            | Kind::PackedUsdotAddU8I8x16ToI32x4Reg
+            | Kind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
+            | Kind::PackedCmpGeU16x8Reg
+            | Kind::PackedCmpGtU16x8Reg
+            | Kind::PackedSubHalvingU16x8Reg
+            | Kind::PackedShiftLanesI16x8Reg
+            | Kind::PackedShiftLanesU16x8Reg
+            | Kind::PackedShiftLeftUniformI16x8Reg
+            | Kind::PackedVexShiftLeftUniformI16x8Reg
+            | Kind::PackedSseBinary128Reg { .. }
+            | Kind::PackedSseUnary128Reg { .. }
+            | Kind::PackedSseMaterializeZero
+            | Kind::PackedSadU8x32Reg
+            | Kind::PackedAbsI8x32Reg
+            | Kind::PackedAbsI16x16Reg
+            | Kind::PackedAbsI32x8Reg
+            | Kind::PackedMinU16x16Reg
+            | Kind::PackedMaxU16x16Reg
+            | Kind::PackedMinU32x8Reg
+            | Kind::PackedMaxU32x8Reg
+            | Kind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
+            | Kind::PackedAbsF32x4Reg
+            | Kind::PackedAbsF64x2Reg
+            | Kind::PackedNegF64x2Reg
+            | Kind::PackedReduceIntReg { .. }
+            | Kind::PackedReduceFloatReg { .. }
+            | Kind::PackedShuffleGeneralI16x8Reg { .. }
+            | Kind::PackedDeinterleave3U8x16MemToRegs
+            | Kind::PackedInterleave3U8x16RegsToMem
+            | Kind::PackedDeinterleave4U8x16MemToRegs
+            | Kind::PackedInterleave4U8x16RegsToMem
+            | Kind::PackedInterleave4U8x8RegsToMem
+            | Kind::LoadPacked { .. }
+            | Kind::StorePacked { .. }
+            | Kind::HostedExitProcessI32
+            | Kind::HostedWriteByteI32 { .. }
+            | Kind::MultiplyAddI64
+            | Kind::Load8Indexed
+            | Kind::Load16Indexed
+            | Kind::Load32Indexed
+            | Kind::Load64Indexed
+            | Kind::LoadIndexed { .. }
+            | Kind::StoreIndexed { .. }
+            | Kind::CompareMemI64 { .. }
+            | Kind::CompareMemI64Immediate { .. }
+            | Kind::AddMemI64 { .. }
+            | Kind::PackedLoad256Frame { .. }
+            | Kind::PackedLoad512Frame { .. }
+            | Kind::PackedLoad128Frame { .. }
+            | Kind::PackedStore256Frame { .. }
+            | Kind::PackedStore512Frame { .. }
+            | Kind::PackedStore128Frame { .. }
+            | Kind::PackedLoad128FramePair { .. }
+            | Kind::PackedStore128FramePair { .. }
+            | Kind::LoadFloat64Frame { .. }
+            | Kind::StoreFloat64Frame { .. }
+            | Kind::ImageAddress { .. }
+            | Kind::CallUnit { .. }
+            | Kind::ConditionalCompareI64 { .. }
+            | Kind::ConditionalCompareI64Immediate { .. }
+            | Kind::MultiplyHighU64
+            | Kind::MultiplyHighI64
+            | Kind::SaturatingAdd { .. }
+            | Kind::SaturatingSubtract { .. }
+            | Kind::SaturatingMultiply { .. }
+            | Kind::TrappingInteger { .. }
+            | Kind::Bmi1AndnI64
+            | Kind::Bmi1BlsrI64
+            | Kind::Bmi2BzhiU64
+            | Kind::WrappingShiftLeftI64
+            | Kind::WrappingShiftRightI64
+            | Kind::WrappingShiftRightU64
+            | Kind::Bmi2WrappingShiftI64 { .. }
+            | Kind::Bmi2ExactShiftI64 { .. }
+            | Kind::ExactShiftLeftI64 { .. }
+            | Kind::ExactShiftRightI64 { .. }
+            | Kind::ExactShiftRightU64 { .. }
+            | Kind::Float32ToBits
+            | Kind::Float64ToBits
+            | Kind::BitsToFloat32
+            | Kind::BitsToFloat64
+            | Kind::ExactMultiplyI64Immediate { .. }
+            | Kind::WrappingMultiplyI64Immediate { .. }
+            | Kind::RotateRightI64Immediate { .. }
+            | Kind::RotateRightI32Immediate { .. }
+            | Kind::ReturnAggregate { .. }
+            | Kind::CallScalar { .. }
+            | Kind::NormalizedForeignCall { .. }
+            | Kind::CallAggregate { .. }
+            | Kind::SaveFloatingControl { .. }
+            | Kind::RestoreFloatingControl { .. }
+            | selected_instructions::selected_instruction_family!(byte_sequence)
+            | selected_instructions::selected_instruction_family!(bit_count)
+            | selected_instructions::selected_instruction_family!(division) => {}
         }
         None
     }

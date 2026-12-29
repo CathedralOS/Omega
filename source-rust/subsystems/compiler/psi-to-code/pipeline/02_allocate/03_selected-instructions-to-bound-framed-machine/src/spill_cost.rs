@@ -14,10 +14,6 @@ pub(crate) fn candidate_bytes(function: &SelectedFunction) -> Option<usize> {
             .chain(std::iter::once(terminator_instruction(&block.terminator)))
             .peekable();
         while let Some(instruction) = stream.next() {
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
-            )]
             let bytes = match instruction.kind {
                 Kind::FrameAddress {
                     slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
@@ -28,15 +24,66 @@ pub(crate) fn candidate_bytes(function: &SelectedFunction) -> Option<usize> {
                     }
                     indirect_transfer(instruction, stream.peek()?)?.1
                 }
-                kind => match kind.direct_frame_access() {
-                    Some((
-                        FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
-                        _,
-                        _,
-                        bytes,
-                    )) => bytes,
-                    _ => continue,
-                },
+                kind @ (Kind::MaterializeI64 { .. }
+                | Kind::CopyI64
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(
+                    packed_integer_arithmetic
+                )
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(
+                    packed_width_changes
+                )
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(frame_access)
+                | selected_instructions::selected_instruction_family!(memory)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(comparison)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic)) => {
+                    match kind.direct_frame_access() {
+                        Some((
+                            FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
+                            _,
+                            _,
+                            bytes,
+                        )) => bytes,
+                        Some((
+                            FrameStorageSlotId::ActivationBase
+                            | FrameStorageSlotId::Incoming { .. }
+                            | FrameStorageSlotId::Outgoing(..)
+                            | FrameStorageSlotId::Local(
+                                LocalStorageSlotId::InvocationResult { .. }
+                                | LocalStorageSlotId::InvocationArgument { .. }
+                                | LocalStorageSlotId::StructuralParameter { .. }
+                                | LocalStorageSlotId::StructuralBlockParameter { .. }
+                                | LocalStorageSlotId::Structural { .. }
+                                | LocalStorageSlotId::StructuralCallArgument { .. }
+                                | LocalStorageSlotId::EdgeSnapshot { .. }
+                                | LocalStorageSlotId::Boundary { .. }
+                                | LocalStorageSlotId::BoundaryResult { .. }
+                                | LocalStorageSlotId::Inlined { .. }
+                                | LocalStorageSlotId::WideScalar { .. }
+                                | LocalStorageSlotId::WideScratch { .. },
+                            ),
+                            _,
+                            _,
+                            _,
+                        ))
+                        | None => continue,
+                    }
+                }
             };
             total = total.checked_add(bytes)?;
         }

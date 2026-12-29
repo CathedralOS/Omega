@@ -291,7 +291,6 @@ pub(super) fn analyze_function_with_scratch(
     let outgoing_addr_taken = &mut scratch.outgoing_addr_taken;
     for block in &function.blocks {
         for inst in &block.instructions {
-            #[allow(clippy::wildcard_enum_match_arm)]
             match inst.kind {
                 SelectedInstructionKind::MaterializeI64 { value } if inst.operands.len() == 1 => {
                     let destination = inst.operands[0].virtual_register;
@@ -366,7 +365,30 @@ pub(super) fn analyze_function_with_scratch(
                         prop_edges.push((source, destination, Some(byte_offset)));
                     }
                 }
-                _ => {}
+                SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(frame_access)
+                | selected_instructions::selected_instruction_family!(memory)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(comparison)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
             }
         }
     }
@@ -452,7 +474,6 @@ pub(super) fn analyze_function_with_scratch(
     let mut any_incoming_deref = false;
     for block in &function.blocks {
         for inst in &block.instructions {
-            #[allow(clippy::wildcard_enum_match_arm)]
             match inst.kind {
                 SelectedInstructionKind::Load64 { byte_offset } if inst.operands.len() == 2 => {
                     let pointer_register = inst.operands[0].virtual_register;
@@ -507,7 +528,9 @@ pub(super) fn analyze_function_with_scratch(
                                         QwordSource::IncomingDeref8(parameter_index),
                                     );
                                 }
-                                _ => {}
+                                PtrOriginKind::EntryView { .. }
+                                | PtrOriginKind::Incoming { .. }
+                                | PtrOriginKind::IncomingDeref { .. } => {}
                             }
                         }
                     }
@@ -554,7 +577,30 @@ pub(super) fn analyze_function_with_scratch(
                         vreg_qword.insert(destination, qw);
                     }
                 }
-                _ => {}
+                SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(frame_access)
+                | selected_instructions::selected_instruction_family!(memory)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(comparison)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
             }
         }
     }
@@ -879,7 +925,6 @@ pub(super) fn analyze_function_with_scratch(
                 continue;
             }
 
-            #[allow(clippy::wildcard_enum_match_arm)]
             match inst.kind {
                 SelectedInstructionKind::Store64 { slot, byte_offset }
                     if !inst.operands.is_empty() =>
@@ -1138,7 +1183,55 @@ pub(super) fn analyze_function_with_scratch(
                 | SelectedInstructionKind::Load16Frame { .. }
                 | SelectedInstructionKind::Load32Frame { .. }
                 | SelectedInstructionKind::MaterializeI64 { .. } => {}
-                _ => {
+                SelectedInstructionKind::CopyBytes
+                | SelectedInstructionKind::VectorCopyBytes
+                | SelectedInstructionKind::StreamingCopy
+                | SelectedInstructionKind::ZeroBytes
+                | SelectedInstructionKind::VectorZeroBytes
+                | SelectedInstructionKind::LoadEncodedScalar
+                | SelectedInstructionKind::ScanByteSequence { .. }
+                | SelectedInstructionKind::CompareByteSequences
+                | SelectedInstructionKind::LoadPacked { .. }
+                | SelectedInstructionKind::StorePacked { .. }
+                | SelectedInstructionKind::Store { .. }
+                | SelectedInstructionKind::ByteViewAddress
+                | SelectedInstructionKind::Load8Indexed
+                | SelectedInstructionKind::Load16Indexed
+                | SelectedInstructionKind::Load32Indexed
+                | SelectedInstructionKind::Load64Indexed
+                | SelectedInstructionKind::LoadIndexed { .. }
+                | SelectedInstructionKind::StoreIndexed { .. }
+                | SelectedInstructionKind::CompareMemI64 { .. }
+                | SelectedInstructionKind::CompareMemI64Immediate { .. }
+                | SelectedInstructionKind::AddMemI64 { .. }
+                | SelectedInstructionKind::Load64Pair { .. }
+                | SelectedInstructionKind::Store64Pair { .. }
+                | SelectedInstructionKind::Store64 { .. }
+                | SelectedInstructionKind::Store8Frame { .. }
+                | SelectedInstructionKind::Store16Frame { .. }
+                | SelectedInstructionKind::Store32Frame { .. }
+                | SelectedInstructionKind::LoadFloat64Frame { .. }
+                | SelectedInstructionKind::StoreFloat64Frame { .. }
+                | SelectedInstructionKind::ImageAddress { .. }
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(comparison)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
                     // Direct frame writes on local, incoming, or outgoing slots invalidate/escape them.
                     if let Some((slot, true, byte_offset, width)) = direct_frame_access(&inst.kind)
                     {

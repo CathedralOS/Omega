@@ -916,7 +916,35 @@ impl<'a> Prover<'a> {
                                     Proposition::IntegerMathLessOrEqual(limit, actual),
                                     Direction::Lower,
                                 ) => (actual, limit, 1),
-                                _ => continue,
+                                (
+                                    Proposition::Truth
+                                    | Proposition::Falsehood
+                                    | Proposition::Atom(..)
+                                    | Proposition::CpuSupports(..)
+                                    | Proposition::Equal(..)
+                                    | Proposition::LessThan(..)
+                                    | Proposition::LessOrEqual(..)
+                                    | Proposition::IntegerMathEqual(..)
+                                    | Proposition::IntegerMathLessThan(..)
+                                    | Proposition::IeeeFloatComparison { .. }
+                                    | Proposition::ScalarIeeeFloatComparison { .. }
+                                    | Proposition::StructuralCaseMembership { .. }
+                                    | Proposition::Conjunction(..)
+                                    | Proposition::Disjunction(..)
+                                    | Proposition::Implication { .. }
+                                    | Proposition::ContentConservation(..)
+                                    | Proposition::FloatIntegerConversion(..)
+                                    | Proposition::IeeeFloatIntegerExact { .. }
+                                    | Proposition::IntegerIeeeFloatExact { .. }
+                                    | Proposition::DeclarationIdentity(..)
+                                    | Proposition::IsMere(..)
+                                    | Proposition::Squash(..)
+                                    | Proposition::Boxed(..)
+                                    | Proposition::Universal { .. }
+                                    | Proposition::PortWritten { .. }
+                                    | Proposition::ModelSpecificWritten { .. },
+                                    Direction::Lower | Direction::Upper,
+                                ) => continue,
                             };
                             let goal = match direction {
                                 Direction::Upper => {

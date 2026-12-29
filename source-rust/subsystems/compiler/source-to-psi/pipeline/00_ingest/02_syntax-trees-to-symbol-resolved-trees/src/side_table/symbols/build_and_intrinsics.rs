@@ -309,7 +309,7 @@ impl SideTableSymbolIndex {
                             | "is_normal" | "is_subnormal",
                         ) => Intrinsic::FloatComparison,
                         (Some("FloatSemantics"), _) => Intrinsic::FloatSemantics,
-                        _ => continue,
+                        (Some(_) | None, _) => continue,
                     }
                 }
                 SideTableSymbolKind::Data if resolved.layout_storage_symbols.contains(&symbol) => {

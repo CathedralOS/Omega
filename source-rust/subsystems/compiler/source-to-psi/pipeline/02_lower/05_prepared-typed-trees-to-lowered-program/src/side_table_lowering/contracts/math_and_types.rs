@@ -898,7 +898,10 @@ pub(super) fn lower_integer_math_term(
                             int_value,
                         ))));
                     }
-                    _ => {}
+                    prepared_source::side_table::PreparedConstValue::Bool(_)
+                    | prepared_source::side_table::PreparedConstValue::FloatBits(_)
+                    | prepared_source::side_table::PreparedConstValue::NullaryCase { .. }
+                    | prepared_source::side_table::PreparedConstValue::EvaluatedRef { .. } => {}
                 }
             }
             // Fail closed: runtime integers must cross into unbounded math via `embed(...)`
@@ -2418,7 +2421,16 @@ fn resolve_static_arg_u64(
                     }
                 }
             }
-            _ => {}
+            syntax_trees::types::TypeReferenceNode::Reference { .. }
+            | syntax_trees::types::TypeReferenceNode::Constrained { .. }
+            | syntax_trees::types::TypeReferenceNode::FixedArray { .. }
+            | syntax_trees::types::TypeReferenceNode::Slice { .. }
+            | syntax_trees::types::TypeReferenceNode::Generic { .. }
+            | syntax_trees::types::TypeReferenceNode::StaticSelection(_)
+            | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(_)
+            | syntax_trees::types::TypeReferenceNode::Callable { .. }
+            | syntax_trees::types::TypeReferenceNode::SomeOpening(_)
+            | syntax_trees::types::TypeReferenceNode::Unit => {}
         }
         if let Some(sym) = context
             .resolved

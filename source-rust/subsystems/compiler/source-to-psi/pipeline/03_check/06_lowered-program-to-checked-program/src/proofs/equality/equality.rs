@@ -516,7 +516,18 @@ pub(crate) fn discharge(
                 (invocation, None, false)
             }
             Some(Justification::CallCongruence { invocation }) => (invocation, None, true),
-            _ => continue,
+            Some(
+                Justification::OperationSemantics(..)
+                | Justification::EntryRequirement { .. }
+                | Justification::FormalType
+                | Justification::TheoremGuarantee { .. }
+                | Justification::BranchCondition { .. }
+                | Justification::DispatchBinding { .. }
+                | Justification::ExcludedDispatchCase { .. }
+                | Justification::BlockInvariant { .. }
+                | Justification::Derived { .. },
+            )
+            | None => continue,
         };
         let call = tables
             .invocations

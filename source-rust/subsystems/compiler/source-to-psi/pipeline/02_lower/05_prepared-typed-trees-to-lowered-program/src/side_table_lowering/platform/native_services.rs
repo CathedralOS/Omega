@@ -881,7 +881,9 @@ fn collect_method_domain_memberships(
         let ensures = match contract.kind {
             CapabilityContractKind::Requires => false,
             CapabilityContractKind::Ensures => true,
-            _ => continue,
+            CapabilityContractKind::EnsuresForResultCase { .. }
+            | CapabilityContractKind::Crashes { .. }
+            | CapabilityContractKind::CallbackDelegation { .. } => continue,
         };
         for fact in syntax.items.proof_facts(contract.facts) {
             let (value_expression, domain_members, expression_handle) = match fact {
@@ -901,7 +903,29 @@ fn collect_method_domain_memberships(
                             Some(*handle),
                         )
                     }
-                    _ => continue,
+                    ExpressionNode::Match(_)
+                    | ExpressionNode::Block(_)
+                    | ExpressionNode::SavedSubject(_)
+                    | ExpressionNode::ArrayLiteral(_)
+                    | ExpressionNode::Atomic(_)
+                    | ExpressionNode::Binary(_)
+                    | ExpressionNode::Boolean(_)
+                    | ExpressionNode::Cast(_)
+                    | ExpressionNode::Call(_)
+                    | ExpressionNode::Float(_)
+                    | ExpressionNode::UndeterminedNaN(_)
+                    | ExpressionNode::Indexed(_)
+                    | ExpressionNode::Integer(_)
+                    | ExpressionNode::Member(_)
+                    | ExpressionNode::Borrow(_)
+                    | ExpressionNode::Name { .. }
+                    | ExpressionNode::Range(_)
+                    | ExpressionNode::RequirementBinding(_)
+                    | ExpressionNode::StructLiteral(_)
+                    | ExpressionNode::String(_)
+                    | ExpressionNode::Unary(_)
+                    | ExpressionNode::TypeExpression(_)
+                    | ExpressionNode::ZeroValue(_) => continue,
                 },
             };
             let Some((domain_symbol, domain_definition)) = resolve_domain_definition(

@@ -403,7 +403,12 @@ fn substitute_structural_places<'input>(
                             *subject = semantic_vocabulary::StructuralCaseSubject::new(*next, path);
                         }
                     }
-                    _ => {}
+                    semantic_vocabulary::ClauseOperand::Formal(_)
+                    | semantic_vocabulary::ClauseOperand::Application { .. }
+                    | semantic_vocabulary::ClauseOperand::MathematicalApplication { .. }
+                    | semantic_vocabulary::ClauseOperand::FloatMeaning(_)
+                    | semantic_vocabulary::ClauseOperand::Construction { .. }
+                    | semantic_vocabulary::ClauseOperand::CaseTest { .. } => {}
                 }
             }
             Proposition::DeclarationIdentity(mapped)
@@ -549,7 +554,12 @@ fn substitute_integer_math_term_places<'input>(
                 substitutions,
             )));
         }
-        _ => {}
+        IntegerMathTerm::Add(..)
+        | IntegerMathTerm::Subtract(..)
+        | IntegerMathTerm::Multiply(..)
+        | IntegerMathTerm::ShiftLeft { .. }
+        | IntegerMathTerm::Quotient(..)
+        | IntegerMathTerm::Remainder(..) => {}
     }
     let mut term = term.clone();
     let mut pending = vec![&mut term];
@@ -689,7 +699,40 @@ pub fn substitute_bound_scalar_term(
         | semantic_vocabulary::scalar_integer_literal!()
         | ScalarTerm::IeeeFloatLiteral(_)
         | ScalarTerm::Application { .. } => return Some(term.clone()),
-        _ => {}
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::Value { .. }
+        | ScalarTerm::BooleanNot { .. }
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => {}
     }
     let argument = |id| {
         let position = arguments

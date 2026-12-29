@@ -1211,7 +1211,7 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
                         Ok(crate::CaseAnswer::Named(id)) => {
                             named.push((id, sum.terms.tests[position]))
                         }
-                        _ => {}
+                        Ok(crate::CaseAnswer::Holds(_)) | Err(_) => {}
                     }
                 }
             }

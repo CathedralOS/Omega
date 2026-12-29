@@ -499,7 +499,6 @@ impl SaturateScratch {
                     if !caps.has_add_imm || caps.architecture != target::Architecture::X86_64 {
                         // Read-only fast path (e.g. AArch64): no `graph.add` mutation, zero copy.
                         for &child_node_id in graph.class_nodes(operand) {
-                            #[allow(clippy::wildcard_enum_match_arm)]
                             // Targeted fusion patterns for Add operands; other nodes do not fuse here.
                             match graph.node(child_node_id) {
                                 ENode::ShlImm(index_class, shift)
@@ -552,7 +551,67 @@ impl SaturateScratch {
                                         },
                                     ));
                                 }
-                                _ => {}
+                                ENode::External(_)
+                                | ENode::Const(_)
+                                | ENode::Add(..)
+                                | ENode::Sub(..)
+                                | ENode::Mul(..)
+                                | ENode::MulImm(..)
+                                | ENode::AddImm(..)
+                                | ENode::SubImm(..)
+                                | ENode::AddShiftedLeft { .. }
+                                | ENode::ShiftedAlu { .. }
+                                | ENode::Madd { .. }
+                                | ENode::ShlImm(..)
+                                | ENode::ShrUImm(..)
+                                | ENode::ShrSImm(..)
+                                | ENode::And(..)
+                                | ENode::Or(..)
+                                | ENode::Xor(..)
+                                | ENode::Not(_)
+                                | ENode::AndMask(..)
+                                | ENode::ExtractBits(..)
+                                | ENode::Zext(..)
+                                | ENode::Sext(..)
+                                | ENode::Select { .. }
+                                | ENode::MaterializeBool(_)
+                                | ENode::ExternalVec(_)
+                                | ENode::ExternalBank(..)
+                                | ENode::PureOp(..)
+                                | ENode::VecZero
+                                | ENode::VecAddI16x8(..)
+                                | ENode::VecSubI16x8(..)
+                                | ENode::VecMulI16x8(..)
+                                | ENode::VecMulAddI16x8 { .. }
+                                | ENode::VecMulSubI16x8 { .. }
+                                | ENode::VecSraI16x8(..)
+                                | ENode::VecNarrowI16x8ToU8x8Sat(_)
+                                | ENode::VecSraNarrowI16x8ToU8x8Sat(..)
+                                | ENode::VecAddU32x4(..)
+                                | ENode::VecSubI32x4(..)
+                                | ENode::VecMulI32x4(..)
+                                | ENode::VecMulAddI32x4 { .. }
+                                | ENode::VecMulSubI32x4 { .. }
+                                | ENode::VecAddF32x4(..)
+                                | ENode::VecSubF32x4(..)
+                                | ENode::VecMulF32x4(..)
+                                | ENode::VecFmaF32x4 { .. }
+                                | ENode::VecAddF64x2(..)
+                                | ENode::VecSubF64x2(..)
+                                | ENode::VecMulF64x2(..)
+                                | ENode::VecFmaF64x2 { .. }
+                                | ENode::VecXorU64x2(..)
+                                | ENode::VecXorU32x4(..)
+                                | ENode::VecAndU32x4(..)
+                                | ENode::VecOrU32x4(..)
+                                | ENode::VecAndI16x8(..)
+                                | ENode::VecWidenU8x8ToI16x8(_)
+                                | ENode::VecWidenLowI16x8ToI32x4(_)
+                                | ENode::VecWidenHighI16x8ToI32x4(_)
+                                | ENode::VecPackI32x4PairToI16x8Sat(..)
+                                | ENode::VecSraI32x4(..)
+                                | ENode::VecSatAddI16x8(..)
+                                | ENode::VecSatSubI16x8(..) => {}
                             }
                         }
                         continue;
@@ -562,7 +621,6 @@ impl SaturateScratch {
                     let operand_end = node_scratch.len();
                     for op_idx in scratch_base..operand_end {
                         let child_node_id = node_scratch[op_idx];
-                        #[allow(clippy::wildcard_enum_match_arm)]
                         // Targeted fusion patterns for Add operands; other nodes do not fuse here.
                         match graph.node(child_node_id) {
                             ENode::ShlImm(index_class, shift)
@@ -652,7 +710,66 @@ impl SaturateScratch {
                                     },
                                 ));
                             }
-                            _ => {}
+                            ENode::External(_)
+                            | ENode::Const(_)
+                            | ENode::Add(..)
+                            | ENode::Sub(..)
+                            | ENode::Mul(..)
+                            | ENode::MulImm(..)
+                            | ENode::SubImm(..)
+                            | ENode::AddShiftedLeft { .. }
+                            | ENode::ShiftedAlu { .. }
+                            | ENode::Madd { .. }
+                            | ENode::ShlImm(..)
+                            | ENode::ShrUImm(..)
+                            | ENode::ShrSImm(..)
+                            | ENode::And(..)
+                            | ENode::Or(..)
+                            | ENode::Xor(..)
+                            | ENode::Not(_)
+                            | ENode::AndMask(..)
+                            | ENode::ExtractBits(..)
+                            | ENode::Zext(..)
+                            | ENode::Sext(..)
+                            | ENode::Select { .. }
+                            | ENode::MaterializeBool(_)
+                            | ENode::ExternalVec(_)
+                            | ENode::ExternalBank(..)
+                            | ENode::PureOp(..)
+                            | ENode::VecZero
+                            | ENode::VecAddI16x8(..)
+                            | ENode::VecSubI16x8(..)
+                            | ENode::VecMulI16x8(..)
+                            | ENode::VecMulAddI16x8 { .. }
+                            | ENode::VecMulSubI16x8 { .. }
+                            | ENode::VecSraI16x8(..)
+                            | ENode::VecNarrowI16x8ToU8x8Sat(_)
+                            | ENode::VecSraNarrowI16x8ToU8x8Sat(..)
+                            | ENode::VecAddU32x4(..)
+                            | ENode::VecSubI32x4(..)
+                            | ENode::VecMulI32x4(..)
+                            | ENode::VecMulAddI32x4 { .. }
+                            | ENode::VecMulSubI32x4 { .. }
+                            | ENode::VecAddF32x4(..)
+                            | ENode::VecSubF32x4(..)
+                            | ENode::VecMulF32x4(..)
+                            | ENode::VecFmaF32x4 { .. }
+                            | ENode::VecAddF64x2(..)
+                            | ENode::VecSubF64x2(..)
+                            | ENode::VecMulF64x2(..)
+                            | ENode::VecFmaF64x2 { .. }
+                            | ENode::VecXorU64x2(..)
+                            | ENode::VecXorU32x4(..)
+                            | ENode::VecAndU32x4(..)
+                            | ENode::VecOrU32x4(..)
+                            | ENode::VecAndI16x8(..)
+                            | ENode::VecWidenU8x8ToI16x8(_)
+                            | ENode::VecWidenLowI16x8ToI32x4(_)
+                            | ENode::VecWidenHighI16x8ToI32x4(_)
+                            | ENode::VecPackI32x4PairToI16x8Sat(..)
+                            | ENode::VecSraI32x4(..)
+                            | ENode::VecSatAddI16x8(..)
+                            | ENode::VecSatSubI16x8(..) => {}
                         }
                     }
                 }
@@ -718,7 +835,6 @@ impl SaturateScratch {
                 }
                 if caps.has_shifted_alu {
                     for &child_node_id in graph.class_nodes(right) {
-                        #[allow(clippy::wildcard_enum_match_arm)]
                         // Only immediate shifts fuse into AArch64 ShiftedAluI64.
                         let shifted = match graph.node(child_node_id) {
                             ENode::ShlImm(rhs, shift) => Some((ShiftDirection::Left, rhs, shift)),
@@ -728,7 +844,64 @@ impl SaturateScratch {
                             ENode::ShrSImm(rhs, shift) => {
                                 Some((ShiftDirection::RightSigned, rhs, shift))
                             }
-                            _ => None,
+                            ENode::External(_)
+                            | ENode::Const(_)
+                            | ENode::Add(..)
+                            | ENode::Sub(..)
+                            | ENode::Mul(..)
+                            | ENode::MulImm(..)
+                            | ENode::AddImm(..)
+                            | ENode::SubImm(..)
+                            | ENode::AddShiftedLeft { .. }
+                            | ENode::ShiftedAlu { .. }
+                            | ENode::Madd { .. }
+                            | ENode::And(..)
+                            | ENode::Or(..)
+                            | ENode::Xor(..)
+                            | ENode::Not(_)
+                            | ENode::AndMask(..)
+                            | ENode::ExtractBits(..)
+                            | ENode::Zext(..)
+                            | ENode::Sext(..)
+                            | ENode::Select { .. }
+                            | ENode::MaterializeBool(_)
+                            | ENode::ExternalVec(_)
+                            | ENode::ExternalBank(..)
+                            | ENode::PureOp(..)
+                            | ENode::VecZero
+                            | ENode::VecAddI16x8(..)
+                            | ENode::VecSubI16x8(..)
+                            | ENode::VecMulI16x8(..)
+                            | ENode::VecMulAddI16x8 { .. }
+                            | ENode::VecMulSubI16x8 { .. }
+                            | ENode::VecSraI16x8(..)
+                            | ENode::VecNarrowI16x8ToU8x8Sat(_)
+                            | ENode::VecSraNarrowI16x8ToU8x8Sat(..)
+                            | ENode::VecAddU32x4(..)
+                            | ENode::VecSubI32x4(..)
+                            | ENode::VecMulI32x4(..)
+                            | ENode::VecMulAddI32x4 { .. }
+                            | ENode::VecMulSubI32x4 { .. }
+                            | ENode::VecAddF32x4(..)
+                            | ENode::VecSubF32x4(..)
+                            | ENode::VecMulF32x4(..)
+                            | ENode::VecFmaF32x4 { .. }
+                            | ENode::VecAddF64x2(..)
+                            | ENode::VecSubF64x2(..)
+                            | ENode::VecMulF64x2(..)
+                            | ENode::VecFmaF64x2 { .. }
+                            | ENode::VecXorU64x2(..)
+                            | ENode::VecXorU32x4(..)
+                            | ENode::VecAndU32x4(..)
+                            | ENode::VecOrU32x4(..)
+                            | ENode::VecAndI16x8(..)
+                            | ENode::VecWidenU8x8ToI16x8(_)
+                            | ENode::VecWidenLowI16x8ToI32x4(_)
+                            | ENode::VecWidenHighI16x8ToI32x4(_)
+                            | ENode::VecPackI32x4PairToI16x8Sat(..)
+                            | ENode::VecSraI32x4(..)
+                            | ENode::VecSatAddI16x8(..)
+                            | ENode::VecSatSubI16x8(..) => None,
                         };
                         if let Some((direction, rhs, shift)) = shifted
                             && (1..=63).contains(&shift)
@@ -898,7 +1071,6 @@ impl SaturateScratch {
                     ));
                 } else if caps.has_add_imm {
                     for &child_node_id in graph.class_nodes(operand) {
-                        #[allow(clippy::wildcard_enum_match_arm)]
                         // Fold nested immediate add/sub chains; other operands stay unchanged.
                         match graph.node(child_node_id) {
                             ENode::AddImm(inner, inner_offset) => {
@@ -916,7 +1088,65 @@ impl SaturateScratch {
                                     equivs.push((class, ENode::AddImm(inner, diff)));
                                 }
                             }
-                            _ => {}
+                            ENode::External(_)
+                            | ENode::Const(_)
+                            | ENode::Add(..)
+                            | ENode::Sub(..)
+                            | ENode::Mul(..)
+                            | ENode::MulImm(..)
+                            | ENode::AddShiftedLeft { .. }
+                            | ENode::ShiftedAlu { .. }
+                            | ENode::Madd { .. }
+                            | ENode::ShlImm(..)
+                            | ENode::ShrUImm(..)
+                            | ENode::ShrSImm(..)
+                            | ENode::And(..)
+                            | ENode::Or(..)
+                            | ENode::Xor(..)
+                            | ENode::Not(_)
+                            | ENode::AndMask(..)
+                            | ENode::ExtractBits(..)
+                            | ENode::Zext(..)
+                            | ENode::Sext(..)
+                            | ENode::Select { .. }
+                            | ENode::MaterializeBool(_)
+                            | ENode::ExternalVec(_)
+                            | ENode::ExternalBank(..)
+                            | ENode::PureOp(..)
+                            | ENode::VecZero
+                            | ENode::VecAddI16x8(..)
+                            | ENode::VecSubI16x8(..)
+                            | ENode::VecMulI16x8(..)
+                            | ENode::VecMulAddI16x8 { .. }
+                            | ENode::VecMulSubI16x8 { .. }
+                            | ENode::VecSraI16x8(..)
+                            | ENode::VecNarrowI16x8ToU8x8Sat(_)
+                            | ENode::VecSraNarrowI16x8ToU8x8Sat(..)
+                            | ENode::VecAddU32x4(..)
+                            | ENode::VecSubI32x4(..)
+                            | ENode::VecMulI32x4(..)
+                            | ENode::VecMulAddI32x4 { .. }
+                            | ENode::VecMulSubI32x4 { .. }
+                            | ENode::VecAddF32x4(..)
+                            | ENode::VecSubF32x4(..)
+                            | ENode::VecMulF32x4(..)
+                            | ENode::VecFmaF32x4 { .. }
+                            | ENode::VecAddF64x2(..)
+                            | ENode::VecSubF64x2(..)
+                            | ENode::VecMulF64x2(..)
+                            | ENode::VecFmaF64x2 { .. }
+                            | ENode::VecXorU64x2(..)
+                            | ENode::VecXorU32x4(..)
+                            | ENode::VecAndU32x4(..)
+                            | ENode::VecOrU32x4(..)
+                            | ENode::VecAndI16x8(..)
+                            | ENode::VecWidenU8x8ToI16x8(_)
+                            | ENode::VecWidenLowI16x8ToI32x4(_)
+                            | ENode::VecWidenHighI16x8ToI32x4(_)
+                            | ENode::VecPackI32x4PairToI16x8Sat(..)
+                            | ENode::VecSraI32x4(..)
+                            | ENode::VecSatAddI16x8(..)
+                            | ENode::VecSatSubI16x8(..) => {}
                         }
                     }
                 }
@@ -932,7 +1162,6 @@ impl SaturateScratch {
                     ));
                 } else {
                     for &child_node_id in graph.class_nodes(operand) {
-                        #[allow(clippy::wildcard_enum_match_arm)]
                         // Fold nested immediate sub/add chains; other operands stay unchanged.
                         match graph.node(child_node_id) {
                             ENode::SubImm(inner, inner_immediate) => {
@@ -953,7 +1182,66 @@ impl SaturateScratch {
                                     equivs.push((class, ENode::AddImm(inner, diff)));
                                 }
                             }
-                            _ => {}
+                            ENode::External(_)
+                            | ENode::Const(_)
+                            | ENode::Add(..)
+                            | ENode::Sub(..)
+                            | ENode::Mul(..)
+                            | ENode::MulImm(..)
+                            | ENode::AddImm(..)
+                            | ENode::AddShiftedLeft { .. }
+                            | ENode::ShiftedAlu { .. }
+                            | ENode::Madd { .. }
+                            | ENode::ShlImm(..)
+                            | ENode::ShrUImm(..)
+                            | ENode::ShrSImm(..)
+                            | ENode::And(..)
+                            | ENode::Or(..)
+                            | ENode::Xor(..)
+                            | ENode::Not(_)
+                            | ENode::AndMask(..)
+                            | ENode::ExtractBits(..)
+                            | ENode::Zext(..)
+                            | ENode::Sext(..)
+                            | ENode::Select { .. }
+                            | ENode::MaterializeBool(_)
+                            | ENode::ExternalVec(_)
+                            | ENode::ExternalBank(..)
+                            | ENode::PureOp(..)
+                            | ENode::VecZero
+                            | ENode::VecAddI16x8(..)
+                            | ENode::VecSubI16x8(..)
+                            | ENode::VecMulI16x8(..)
+                            | ENode::VecMulAddI16x8 { .. }
+                            | ENode::VecMulSubI16x8 { .. }
+                            | ENode::VecSraI16x8(..)
+                            | ENode::VecNarrowI16x8ToU8x8Sat(_)
+                            | ENode::VecSraNarrowI16x8ToU8x8Sat(..)
+                            | ENode::VecAddU32x4(..)
+                            | ENode::VecSubI32x4(..)
+                            | ENode::VecMulI32x4(..)
+                            | ENode::VecMulAddI32x4 { .. }
+                            | ENode::VecMulSubI32x4 { .. }
+                            | ENode::VecAddF32x4(..)
+                            | ENode::VecSubF32x4(..)
+                            | ENode::VecMulF32x4(..)
+                            | ENode::VecFmaF32x4 { .. }
+                            | ENode::VecAddF64x2(..)
+                            | ENode::VecSubF64x2(..)
+                            | ENode::VecMulF64x2(..)
+                            | ENode::VecFmaF64x2 { .. }
+                            | ENode::VecXorU64x2(..)
+                            | ENode::VecXorU32x4(..)
+                            | ENode::VecAndU32x4(..)
+                            | ENode::VecOrU32x4(..)
+                            | ENode::VecAndI16x8(..)
+                            | ENode::VecWidenU8x8ToI16x8(_)
+                            | ENode::VecWidenLowI16x8ToI32x4(_)
+                            | ENode::VecWidenHighI16x8ToI32x4(_)
+                            | ENode::VecPackI32x4PairToI16x8Sat(..)
+                            | ENode::VecSraI32x4(..)
+                            | ENode::VecSatAddI16x8(..)
+                            | ENode::VecSatSubI16x8(..) => {}
                         }
                     }
                 }
@@ -1537,7 +1825,7 @@ impl SaturateScratch {
                                 equivs.push((class, ENode::MaterializeBool(inverted)));
                             }
                         }
-                        _ => {}
+                        (Some(_) | None, Some(_) | None) => {}
                     }
                 }
                 if caps.has_select_transform {
@@ -1548,7 +1836,6 @@ impl SaturateScratch {
                     ] {
                         for &id in graph.class_nodes(arm) {
                             // Only these scalar producers fit the transformed arm.
-                            #[allow(clippy::wildcard_enum_match_arm)]
                             let (transform, input) = match graph.node(id) {
                                 ENode::AddImm(operand, 1) => {
                                     (SelectArmTransform::Increment, operand)
@@ -1563,7 +1850,66 @@ impl SaturateScratch {
                                 ENode::Sub(zero, operand) if graph.const_val(zero) == Some(0) => {
                                     (SelectArmTransform::Negate, operand)
                                 }
-                                _ => continue,
+                                ENode::External(_)
+                                | ENode::Const(_)
+                                | ENode::Add(..)
+                                | ENode::Sub(..)
+                                | ENode::Mul(..)
+                                | ENode::MulImm(..)
+                                | ENode::AddImm(..)
+                                | ENode::SubImm(..)
+                                | ENode::AddShiftedLeft { .. }
+                                | ENode::ShiftedAlu { .. }
+                                | ENode::Madd { .. }
+                                | ENode::ShlImm(..)
+                                | ENode::ShrUImm(..)
+                                | ENode::ShrSImm(..)
+                                | ENode::And(..)
+                                | ENode::Or(..)
+                                | ENode::Xor(..)
+                                | ENode::AndMask(..)
+                                | ENode::ExtractBits(..)
+                                | ENode::Zext(..)
+                                | ENode::Sext(..)
+                                | ENode::Select { .. }
+                                | ENode::MaterializeBool(_)
+                                | ENode::ExternalVec(_)
+                                | ENode::ExternalBank(..)
+                                | ENode::PureOp(..)
+                                | ENode::VecZero
+                                | ENode::VecAddI16x8(..)
+                                | ENode::VecSubI16x8(..)
+                                | ENode::VecMulI16x8(..)
+                                | ENode::VecMulAddI16x8 { .. }
+                                | ENode::VecMulSubI16x8 { .. }
+                                | ENode::VecSraI16x8(..)
+                                | ENode::VecNarrowI16x8ToU8x8Sat(_)
+                                | ENode::VecSraNarrowI16x8ToU8x8Sat(..)
+                                | ENode::VecAddU32x4(..)
+                                | ENode::VecSubI32x4(..)
+                                | ENode::VecMulI32x4(..)
+                                | ENode::VecMulAddI32x4 { .. }
+                                | ENode::VecMulSubI32x4 { .. }
+                                | ENode::VecAddF32x4(..)
+                                | ENode::VecSubF32x4(..)
+                                | ENode::VecMulF32x4(..)
+                                | ENode::VecFmaF32x4 { .. }
+                                | ENode::VecAddF64x2(..)
+                                | ENode::VecSubF64x2(..)
+                                | ENode::VecMulF64x2(..)
+                                | ENode::VecFmaF64x2 { .. }
+                                | ENode::VecXorU64x2(..)
+                                | ENode::VecXorU32x4(..)
+                                | ENode::VecAndU32x4(..)
+                                | ENode::VecOrU32x4(..)
+                                | ENode::VecAndI16x8(..)
+                                | ENode::VecWidenU8x8ToI16x8(_)
+                                | ENode::VecWidenLowI16x8ToI32x4(_)
+                                | ENode::VecWidenHighI16x8ToI32x4(_)
+                                | ENode::VecPackI32x4PairToI16x8Sat(..)
+                                | ENode::VecSraI32x4(..)
+                                | ENode::VecSatAddI16x8(..)
+                                | ENode::VecSatSubI16x8(..) => continue,
                             };
                             equivs.push((
                                 class,
@@ -1931,7 +2277,130 @@ impl SaturateScratch {
                                     ));
                                 }
                             }
-                            _ => {}
+                            (
+                                ENode::External(..)
+                                | ENode::Const(..)
+                                | ENode::Add(..)
+                                | ENode::Sub(..)
+                                | ENode::Mul(..)
+                                | ENode::MulImm(..)
+                                | ENode::AddImm(..)
+                                | ENode::SubImm(..)
+                                | ENode::AddShiftedLeft { .. }
+                                | ENode::ShiftedAlu { .. }
+                                | ENode::Madd { .. }
+                                | ENode::ShlImm(..)
+                                | ENode::ShrUImm(..)
+                                | ENode::ShrSImm(..)
+                                | ENode::And(..)
+                                | ENode::Or(..)
+                                | ENode::Xor(..)
+                                | ENode::Not(..)
+                                | ENode::AndMask(..)
+                                | ENode::ExtractBits(..)
+                                | ENode::Zext(..)
+                                | ENode::Sext(..)
+                                | ENode::Select { .. }
+                                | ENode::MaterializeBool(..)
+                                | ENode::ExternalVec(..)
+                                | ENode::ExternalBank(..)
+                                | ENode::PureOp(..)
+                                | ENode::VecZero
+                                | ENode::VecAddI16x8(..)
+                                | ENode::VecSubI16x8(..)
+                                | ENode::VecMulI16x8(..)
+                                | ENode::VecMulAddI16x8 { .. }
+                                | ENode::VecMulSubI16x8 { .. }
+                                | ENode::VecSraI16x8(..)
+                                | ENode::VecNarrowI16x8ToU8x8Sat(..)
+                                | ENode::VecSraNarrowI16x8ToU8x8Sat(..)
+                                | ENode::VecAddU32x4(..)
+                                | ENode::VecSubI32x4(..)
+                                | ENode::VecMulI32x4(..)
+                                | ENode::VecMulAddI32x4 { .. }
+                                | ENode::VecMulSubI32x4 { .. }
+                                | ENode::VecAddF32x4(..)
+                                | ENode::VecSubF32x4(..)
+                                | ENode::VecMulF32x4(..)
+                                | ENode::VecFmaF32x4 { .. }
+                                | ENode::VecAddF64x2(..)
+                                | ENode::VecSubF64x2(..)
+                                | ENode::VecMulF64x2(..)
+                                | ENode::VecFmaF64x2 { .. }
+                                | ENode::VecXorU64x2(..)
+                                | ENode::VecXorU32x4(..)
+                                | ENode::VecAndU32x4(..)
+                                | ENode::VecOrU32x4(..)
+                                | ENode::VecAndI16x8(..)
+                                | ENode::VecWidenU8x8ToI16x8(..)
+                                | ENode::VecWidenLowI16x8ToI32x4(..)
+                                | ENode::VecWidenHighI16x8ToI32x4(..)
+                                | ENode::VecPackI32x4PairToI16x8Sat(..)
+                                | ENode::VecSraI32x4(..)
+                                | ENode::VecSatAddI16x8(..)
+                                | ENode::VecSatSubI16x8(..),
+                                ENode::External(..)
+                                | ENode::Const(..)
+                                | ENode::Add(..)
+                                | ENode::Sub(..)
+                                | ENode::Mul(..)
+                                | ENode::MulImm(..)
+                                | ENode::AddImm(..)
+                                | ENode::SubImm(..)
+                                | ENode::AddShiftedLeft { .. }
+                                | ENode::ShiftedAlu { .. }
+                                | ENode::Madd { .. }
+                                | ENode::ShlImm(..)
+                                | ENode::ShrUImm(..)
+                                | ENode::ShrSImm(..)
+                                | ENode::And(..)
+                                | ENode::Or(..)
+                                | ENode::Xor(..)
+                                | ENode::Not(..)
+                                | ENode::AndMask(..)
+                                | ENode::ExtractBits(..)
+                                | ENode::Zext(..)
+                                | ENode::Sext(..)
+                                | ENode::Select { .. }
+                                | ENode::MaterializeBool(..)
+                                | ENode::ExternalVec(..)
+                                | ENode::ExternalBank(..)
+                                | ENode::PureOp(..)
+                                | ENode::VecZero
+                                | ENode::VecAddI16x8(..)
+                                | ENode::VecSubI16x8(..)
+                                | ENode::VecMulI16x8(..)
+                                | ENode::VecMulAddI16x8 { .. }
+                                | ENode::VecMulSubI16x8 { .. }
+                                | ENode::VecSraI16x8(..)
+                                | ENode::VecNarrowI16x8ToU8x8Sat(..)
+                                | ENode::VecSraNarrowI16x8ToU8x8Sat(..)
+                                | ENode::VecAddU32x4(..)
+                                | ENode::VecSubI32x4(..)
+                                | ENode::VecMulI32x4(..)
+                                | ENode::VecMulAddI32x4 { .. }
+                                | ENode::VecMulSubI32x4 { .. }
+                                | ENode::VecAddF32x4(..)
+                                | ENode::VecSubF32x4(..)
+                                | ENode::VecMulF32x4(..)
+                                | ENode::VecFmaF32x4 { .. }
+                                | ENode::VecAddF64x2(..)
+                                | ENode::VecSubF64x2(..)
+                                | ENode::VecMulF64x2(..)
+                                | ENode::VecFmaF64x2 { .. }
+                                | ENode::VecXorU64x2(..)
+                                | ENode::VecXorU32x4(..)
+                                | ENode::VecAndU32x4(..)
+                                | ENode::VecOrU32x4(..)
+                                | ENode::VecAndI16x8(..)
+                                | ENode::VecWidenU8x8ToI16x8(..)
+                                | ENode::VecWidenLowI16x8ToI32x4(..)
+                                | ENode::VecWidenHighI16x8ToI32x4(..)
+                                | ENode::VecPackI32x4PairToI16x8Sat(..)
+                                | ENode::VecSraI32x4(..)
+                                | ENode::VecSatAddI16x8(..)
+                                | ENode::VecSatSubI16x8(..),
+                            ) => {}
                         }
                     }
                 }

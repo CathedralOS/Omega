@@ -376,7 +376,12 @@ fn canonical_enters_package(
                 Some(id) => id,
                 None => return false,
             },
-            _ => continue,
+            Some(
+                Segment::Field(..)
+                | Segment::FixedIndex(..)
+                | Segment::Case(..)
+                | Segment::Referent,
+            ) => continue,
         };
         let Some(row) =
             crate::canonical_structural_path_tip(type_index, owner, &path[start..position])

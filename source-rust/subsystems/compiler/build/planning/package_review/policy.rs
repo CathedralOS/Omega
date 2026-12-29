@@ -1162,7 +1162,11 @@ pub(super) fn project(
                                 }
                             }
                         }
-                        _ => {}
+                        Some(
+                            terminal_psi::ExternalReach::InstructionService(..)
+                            | terminal_psi::ExternalReach::ComputedCall,
+                        )
+                        | None => {}
                     }
                 }
                 if let Some((_, terminal_psi::ExternalReach::Machine(callee))) =
@@ -2027,7 +2031,12 @@ fn shortest_callable_path(
                 Some((_, terminal_psi::ExternalReach::Boundary(callee))) => {
                     next_nodes.push(TargetMachineCallable::Boundary(callee));
                 }
-                _ => {}
+                Some((
+                    _,
+                    terminal_psi::ExternalReach::InstructionService(..)
+                    | terminal_psi::ExternalReach::ComputedCall,
+                ))
+                | None => {}
             }
         }
         for node in next_nodes {

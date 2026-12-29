@@ -383,7 +383,18 @@ impl<'p> CallableValueView<'p> {
                             }
                         }
                     }
-                    _ => {}
+                    terminal_psi::StructuralTypeShape::Opaque
+                    | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+                    | terminal_psi::StructuralTypeShape::Reference { .. }
+                    | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+                    | terminal_psi::StructuralTypeShape::ByteSequence(_)
+                    | terminal_psi::StructuralTypeShape::ElementView { .. }
+                    | terminal_psi::StructuralTypeShape::Record { .. }
+                    | terminal_psi::StructuralTypeShape::Sum { .. }
+                    | terminal_psi::StructuralTypeShape::Mixed { .. }
+                    | terminal_psi::StructuralTypeShape::TargetSum { .. }
+                    | terminal_psi::StructuralTypeShape::AtomicCell(_)
+                    | terminal_psi::StructuralTypeShape::TypeParameter => {}
                 }
             }
         }
@@ -624,7 +635,7 @@ impl<'p> CallableValueView<'p> {
             Some(_) if body.structural_result.is_none() => {
                 return Err("callable result projection has no selected structural result");
             }
-            _ => {}
+            Some(_) | None => {}
         }
         let result = match projection {
             None => body

@@ -405,10 +405,6 @@ fn observe_cell_writers(
     };
     let plain_store = instruction.operands.len() == 2
         && instruction.operands.iter().all(operand_is_unconstrained);
-    #[allow(
-        clippy::wildcard_enum_match_arm,
-        reason = "only plain 128-bit vector and 64-bit GPR stores record forwardable cells"
-    )]
     match instruction.kind {
         SelectedInstructionKind::PackedStore128 { byte_offset } if plain_store => {
             if let Some((slot, base_offset)) = local_at_operand(0) {
@@ -462,7 +458,30 @@ fn observe_cell_writers(
                 return;
             }
         }
-        _ => {}
+        SelectedInstructionKind::MaterializeI64 { .. }
+        | SelectedInstructionKind::CopyI64
+        | selected_instructions::selected_instruction_family!(packed_memory)
+        | selected_instructions::selected_instruction_family!(packed_float)
+        | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+        | selected_instructions::selected_instruction_family!(packed_shifts)
+        | selected_instructions::selected_instruction_family!(packed_width_changes)
+        | selected_instructions::selected_instruction_family!(packed_permutation)
+        | selected_instructions::selected_instruction_family!(packed_bitwise)
+        | selected_instructions::selected_instruction_family!(packed_register)
+        | selected_instructions::selected_instruction_family!(scalar_float)
+        | selected_instructions::selected_instruction_family!(system)
+        | selected_instructions::selected_instruction_family!(byte_sequence)
+        | selected_instructions::selected_instruction_family!(frame_access)
+        | selected_instructions::selected_instruction_family!(memory)
+        | selected_instructions::selected_instruction_family!(branch)
+        | selected_instructions::selected_instruction_family!(call_return)
+        | selected_instructions::selected_instruction_family!(comparison)
+        | selected_instructions::selected_instruction_family!(bit_count)
+        | selected_instructions::selected_instruction_family!(shift)
+        | selected_instructions::selected_instruction_family!(extension)
+        | selected_instructions::selected_instruction_family!(bitwise)
+        | selected_instructions::selected_instruction_family!(division)
+        | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
     }
     if let Some((frame_slot, is_write, byte_offset, byte_count)) =
         direct_frame_access(&instruction.kind)

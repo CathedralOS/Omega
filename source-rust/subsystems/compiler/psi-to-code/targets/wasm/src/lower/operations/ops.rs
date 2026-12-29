@@ -1448,7 +1448,22 @@ pub(in crate::wasm::lower) fn lower_operation(
                     output_instructions.push(Instruction::I64ExtendI32U)
                 }
                 (ValType::I64, ValType::I32) => output_instructions.push(Instruction::I32WrapI64),
-                _ => {}
+                (
+                    ValType::I32
+                    | ValType::I64
+                    | ValType::F32
+                    | ValType::F64
+                    | ValType::V128
+                    | ValType::FuncRef
+                    | ValType::ExternRef,
+                    ValType::I32
+                    | ValType::I64
+                    | ValType::F32
+                    | ValType::F64
+                    | ValType::V128
+                    | ValType::FuncRef
+                    | ValType::ExternRef,
+                ) => {}
             }
             output_instructions.push(Instruction::LocalSet(destination));
         }

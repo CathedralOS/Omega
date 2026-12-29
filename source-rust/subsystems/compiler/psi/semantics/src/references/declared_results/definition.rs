@@ -327,7 +327,17 @@ impl TypeIdentityPackageOwnerVisitor for DeclaredTypeWalk<'_, '_> {
                 TypeForm::Slice | TypeForm::Array => {
                     self.path.push(StructuralPathSegment::AllElements);
                 }
-                _ => {}
+                TypeForm::Unit
+                | TypeForm::Nominal
+                | TypeForm::CompilerType
+                | TypeForm::Reference
+                | TypeForm::MutableReference
+                | TypeForm::WriteOnlyReference
+                | TypeForm::Constrained
+                | TypeForm::Generic
+                | TypeForm::Named
+                | TypeForm::IndexExpression
+                | TypeForm::Callable => {}
             }
         }
         if self.metadata_depth == 0

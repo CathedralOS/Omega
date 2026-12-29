@@ -149,7 +149,17 @@ impl<'types, F: Fn(StructuralTypeId) -> Result<&'types StructuralTypeDeclaration
                 };
                 return self.push(path, access, BorrowedResultLeafKind::View);
             }
-            _ => {}
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => {}
         }
         if declaration.has_erased_lifetimes {
             self.push(
@@ -203,7 +213,16 @@ impl<'types, F: Fn(StructuralTypeId) -> Result<&'types StructuralTypeDeclaration
             StructuralTypeShape::Record { fields, .. }
             | StructuralTypeShape::Mixed { fields, .. }
             | StructuralTypeShape::TargetSum { fields, .. } => self.fields(fields, path)?,
-            _ => {}
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => {}
         }
         if let terminal_psi::sum_or_mixed_shape_pattern!(cases) = &declaration.shape {
             for case in cases {

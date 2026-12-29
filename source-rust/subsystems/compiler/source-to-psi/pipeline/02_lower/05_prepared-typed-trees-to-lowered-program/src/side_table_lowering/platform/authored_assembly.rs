@@ -179,7 +179,37 @@ pub(super) fn lower_authored_assembly(
                     AsmInstructionShape::JumpZeroFlag { .. } => has_zero_branch = true,
                     AsmInstructionShape::FlagsSnapshot => has_flags_snapshot = true,
                     AsmInstructionShape::FlagsRestore => has_flags_restore = true,
-                    _ => {}
+                    AsmInstructionShape::CheckedReturn
+                    | AsmInstructionShape::JumpState
+                    | AsmInstructionShape::Halt
+                    | AsmInstructionShape::SwapGsBase
+                    | AsmInstructionShape::SoftwareInterrupt
+                    | AsmInstructionShape::PortOut
+                    | AsmInstructionShape::PortIn
+                    | AsmInstructionShape::PortOut16
+                    | AsmInstructionShape::PortIn16
+                    | AsmInstructionShape::PortOut32
+                    | AsmInstructionShape::PortIn32
+                    | AsmInstructionShape::RegisterMove
+                    | AsmInstructionShape::MemoryTransfer(_)
+                    | AsmInstructionShape::MemoryFence(_)
+                    | AsmInstructionShape::InterruptControl(_)
+                    | AsmInstructionShape::MsrRead
+                    | AsmInstructionShape::MsrWrite
+                    | AsmInstructionShape::TimeStampCounterRead
+                    | AsmInstructionShape::ControlRegisterRead(_)
+                    | AsmInstructionShape::ControlRegisterWrite(_)
+                    | AsmInstructionShape::SystemRegisterRead(_)
+                    | AsmInstructionShape::SystemRegisterWrite(_)
+                    | AsmInstructionShape::InstructionSerialization(_)
+                    | AsmInstructionShape::SchedulingHint(_)
+                    | AsmInstructionShape::CacheOperation(_)
+                    | AsmInstructionShape::DescriptorTableLoad
+                    | AsmInstructionShape::GlobalDescriptorTable(_)
+                    | AsmInstructionShape::FxState(_)
+                    | AsmInstructionShape::PrivilegeExit(_)
+                    | AsmInstructionShape::PackedInteger(_)
+                    | AsmInstructionShape::DerivedExit => {}
                 }
             }
         }
@@ -2699,7 +2729,25 @@ fn collect_scratch_register_names(
             collect_scratch_register_names(syntax, indexed.collection, scratch_register_names);
             collect_scratch_register_names(syntax, indexed.index, scratch_register_names);
         }
-        _ => {}
+        ExpressionNode::Match(_)
+        | ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Call(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => {}
     }
 }
 

@@ -51,7 +51,7 @@ pub(in super::super) fn lower_monomorphic_data_topological(
                     );
                 }
             }
-            _ => {}
+            syntax_trees::item::DataMember::Retired { .. } => {}
         }
     }
     for dep_sym in dep_symbols {
@@ -140,7 +140,21 @@ pub(super) fn collect_data_dep_symbols_in_type_id(
                 }
             }
         }
-        _ => {}
+        typed_trees::side_table::TypeKind::Unit
+        | typed_trees::side_table::TypeKind::Bool
+        | typed_trees::side_table::TypeKind::Never
+        | typed_trees::side_table::TypeKind::Str
+        | typed_trees::side_table::TypeKind::Int
+        | typed_trees::side_table::TypeKind::Float
+        | typed_trees::side_table::TypeKind::UntypedInt
+        | typed_trees::side_table::TypeKind::UntypedFloat
+        | typed_trees::side_table::TypeKind::GenericParam
+        | typed_trees::side_table::TypeKind::GenericInstance
+        | typed_trees::side_table::TypeKind::Machine
+        | typed_trees::side_table::TypeKind::MathematicalSort
+        | typed_trees::side_table::TypeKind::MathematicalInteger
+        | typed_trees::side_table::TypeKind::PolicyInteger
+        | typed_trees::side_table::TypeKind::ConstInteger => {}
     }
 }
 
@@ -301,7 +315,7 @@ pub(in super::super) fn index_item_tree(
                 }
             }
         }
-        _ => {}
+        Item::Capability(_) | Item::Measure(_) | Item::Package(_) | Item::Use(_) => {}
     }
 }
 

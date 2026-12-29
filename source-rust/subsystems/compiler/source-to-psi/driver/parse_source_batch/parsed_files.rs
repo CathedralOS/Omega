@@ -805,7 +805,17 @@ impl ParsedSourceSummary {
                 Item::Data(data) if data.name.as_str(syntax) == "BuildPlan" => {
                     root_items.build_data = true
                 }
-                _ => {}
+                Item::Capability(_)
+                | Item::Conformance(_)
+                | Item::Const(_)
+                | Item::Data(_)
+                | Item::Domain(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Use(_)
+                | Item::Machine(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_) => {}
             }
         }
         Self {

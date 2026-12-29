@@ -222,7 +222,24 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
                         ));
                     }
                 }
-                _ => {}
+                Ok(
+                    Reached::Cycle
+                    | Reached::Value(..)
+                    | Reached::ErasedTerm(..)
+                    | Reached::Zero(..)
+                    | Reached::Extent(..)
+                    | Reached::BytePredicate(..)
+                    | Reached::Case(..)
+                    | Reached::ExcludedCase
+                    | Reached::Established(..)
+                    | Reached::NamedCase { .. }
+                    | Reached::Unknown
+                    | Reached::Unestablished
+                    | Reached::Open
+                    | Reached::PossiblyOpen
+                    | Reached::Closed,
+                )
+                | Err(_) => {}
             }
             return Ok(semantic_vocabulary::StructuralCaseSubject::new(
                 self.whole_input(subject.root())?,

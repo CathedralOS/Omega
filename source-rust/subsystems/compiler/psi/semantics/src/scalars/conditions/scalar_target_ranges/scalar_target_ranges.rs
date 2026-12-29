@@ -157,7 +157,7 @@ fn target_scalar_ranges_from(
                                 maximum: mathematical_integer(maximum),
                             },
                             _ if integer_type.is_address() => ScalarRangeRequirement::AddressModel,
-                            _ => continue,
+                            (None, Some(_) | None) | (Some(_), None) => continue,
                         };
                     (expression, requirement, true)
                 }
@@ -173,7 +173,7 @@ fn target_scalar_ranges_from(
                                 maximum: mathematical_integer(maximum),
                             },
                             _ if target_type.is_address() => ScalarRangeRequirement::AddressModel,
-                            _ => continue,
+                            (None, Some(_) | None) | (Some(_), None) => continue,
                         };
                     (operand, requirement, true)
                 }
@@ -618,14 +618,14 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
                     (guards::Comparison::Equal, true) => (test.right, false, false, true),
                     (guards::Comparison::Less, true) => (test.right, true, true, false),
                     (guards::Comparison::Less, false) => (test.right, false, false, false),
-                    _ => continue,
+                    (guards::Comparison::Equal, false) => continue,
                 }
             } else if test.right == id && test.left != id {
                 match (test.comparison, test.positive) {
                     (guards::Comparison::Equal, true) => (test.left, false, false, true),
                     (guards::Comparison::Less, true) => (test.left, false, true, false),
                     (guards::Comparison::Less, false) => (test.left, true, false, false),
-                    _ => continue,
+                    (guards::Comparison::Equal, false) => continue,
                 }
             } else {
                 continue;
@@ -767,7 +767,30 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
                     }
                 }
             }
-            _ => {}
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => {}
         }
     }
 

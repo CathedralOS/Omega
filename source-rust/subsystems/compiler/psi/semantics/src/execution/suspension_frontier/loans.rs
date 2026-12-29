@@ -899,7 +899,14 @@ impl LoanGraph {
                 {
                     (arg.place, arg.access, ty)
                 }
-                _ => continue,
+                (
+                    TerminalSuspensionStorage::Parameter
+                    | TerminalSuspensionStorage::Local
+                    | TerminalSuspensionStorage::CallArgument,
+                    TerminalSuspensionPlace::Scalar(..) | TerminalSuspensionPlace::Structural(..),
+                    TerminalSuspensionValueType::Scalar(..)
+                    | TerminalSuspensionValueType::Structural(..),
+                ) => continue,
             };
             let mut links = Vec::new();
             if let Some(birth_idx) = self.incoming_whole_birth(param_place)
@@ -940,7 +947,11 @@ impl LoanGraph {
                     TerminalSuspensionPlace::Structural(arg),
                     TerminalSuspensionValueType::Structural(ty),
                 ) if arg.path.is_empty() => (arg.place, ty),
-                _ => continue,
+                (
+                    TerminalSuspensionPlace::Scalar(..) | TerminalSuspensionPlace::Structural(..),
+                    TerminalSuspensionValueType::Scalar(..)
+                    | TerminalSuspensionValueType::Structural(..),
+                ) => continue,
             };
             if self.byte_literals.binary_search(&place).is_ok() {
                 continue;
@@ -969,7 +980,11 @@ impl LoanGraph {
                     TerminalSuspensionPlace::Structural(arg),
                     TerminalSuspensionValueType::Structural(ty),
                 ) => (arg.clone(), ty),
-                _ => continue,
+                (
+                    TerminalSuspensionPlace::Scalar(..) | TerminalSuspensionPlace::Structural(..),
+                    TerminalSuspensionValueType::Scalar(..)
+                    | TerminalSuspensionValueType::Structural(..),
+                ) => continue,
             };
             let mut links = Vec::new();
             if argument.access != StructuralAccess::Owned

@@ -312,7 +312,7 @@ impl Boolean {
                 bounds.order(left.clone(), right.clone());
                 bounds.order(right.clone(), left.clone());
             }
-            _ => {}
+            (Self::Literal(..) | Self::Equal(..), _) => {}
         }
     }
 }

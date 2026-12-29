@@ -1013,7 +1013,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     Default::default(),
                                 );
                             }
-                            _ => {}
+                            ValueType::Record(..) | ValueType::Rigid(_) => {}
                         }
                     }
                     let enclosing_type_params = self

@@ -291,7 +291,26 @@ pub(in crate::side_table_lowering) fn pre_extract_written_callback_binders(
                 }
                 collect_callback_calls(syntax, parameters, block.tail, out);
             }
-            _ => {}
+            ExpressionNode::Match(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => {}
         }
     }
     fn collect_callback_calls_stmt(
@@ -344,7 +363,11 @@ pub(in crate::side_table_lowering) fn pre_extract_written_callback_binders(
                     }
                 }
             }
-            _ => {}
+            StatementNode::Assembly(_)
+            | StatementNode::RootBinding(_)
+            | StatementNode::AssemblyFact(_)
+            | StatementNode::ProofOutputBindingStatement(_)
+            | StatementNode::AuthoredAssembly(_) => {}
         }
     }
 

@@ -162,7 +162,13 @@ fn read_manifest(directory: &Path) -> Option<Manifest> {
                         .local_symbol(&program.dense_index, statement),
                 ),
                 StatementNode::Expression(value) => (*value, None),
-                _ => continue,
+                StatementNode::Assembly(_)
+                | StatementNode::RootBinding(_)
+                | StatementNode::AssemblyFact(_)
+                | StatementNode::ProofOutputBindingStatement(_)
+                | StatementNode::Transition(_)
+                | StatementNode::Dispatch(_)
+                | StatementNode::AuthoredAssembly(_) => continue,
             };
             if !expression.is_valid() {
                 continue;
@@ -208,7 +214,12 @@ fn read_manifest(directory: &Path) -> Option<Manifest> {
                             .push((None, Arc::from(directory.join(location))));
                     }
                 }
-                _ => {}
+                (
+                    DependencyOperation::Add
+                    | DependencyOperation::FromSource
+                    | DependencyOperation::WithAlias,
+                    _,
+                ) => {}
             }
         }
     }

@@ -51,7 +51,7 @@ impl PlanLaidSchemaField {
                     Err("layout mixes or repeats whole-field placements")
                 };
             }
-            _ => {}
+            Some(LayoutPlacementReport::Bits { .. }) => {}
         }
         let fragments = placements
             .map(|placement| match placement {

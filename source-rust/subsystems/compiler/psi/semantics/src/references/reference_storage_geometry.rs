@@ -604,7 +604,28 @@ where
                     return Some(StorageRegionStep::ByteElement);
                 }
                 (_, StructuralPathSegment::Referent) => return None,
-                _ => continue,
+                (
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::PrimitiveScalar(..)
+                    | StructuralTypeShape::ByteSequence(..)
+                    | StructuralTypeShape::ElementView { .. }
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::FixedArray { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::AtomicCell(..)
+                    | StructuralTypeShape::TypeParameter,
+                    StructuralPathSegment::AllElements
+                    | StructuralPathSegment::Case(..)
+                    | StructuralPathSegment::Field(..)
+                    | StructuralPathSegment::FixedIndex(..)
+                    | StructuralPathSegment::FixedRange { .. }
+                    | StructuralPathSegment::RuntimeIndex { .. }
+                    | StructuralPathSegment::RepresentationView { .. },
+                ) => continue,
             }
             start = position + 1;
         }
@@ -2231,7 +2252,16 @@ fn symbolic_layout_by(
                         StructuralFieldType::Structural(child) if !enqueue(&mut pending, child) => {
                             return true;
                         }
-                        _ => {}
+                        StructuralFieldType::Scalar(_)
+                        | StructuralFieldType::Atomic(_)
+                        | StructuralFieldType::AtomicBoundedInteger(_)
+                        | StructuralFieldType::BoundedInteger(_)
+                        | StructuralFieldType::RefinedScalar(_)
+                        | StructuralFieldType::IeeeFloat(_)
+                        | StructuralFieldType::ByteSequence(_)
+                        | StructuralFieldType::PredicateByteSequence { .. }
+                        | StructuralFieldType::Structural(_)
+                        | StructuralFieldType::Erased { .. } => {}
                     }
                 }
             }

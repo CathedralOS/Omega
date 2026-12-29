@@ -1032,7 +1032,24 @@ impl<'a> Prover<'a> {
                     }
                 }
             }
-            _ => {}
+            (
+                IntegerMathTerm::IntegerLiteral(..)
+                | IntegerMathTerm::MathValue { .. }
+                | IntegerMathTerm::Embed(..)
+                | IntegerMathTerm::Add(..)
+                | IntegerMathTerm::Subtract(..)
+                | IntegerMathTerm::ShiftLeft { .. }
+                | IntegerMathTerm::Quotient(..)
+                | IntegerMathTerm::Remainder(..),
+                IntegerMathTerm::IntegerLiteral(..)
+                | IntegerMathTerm::MathValue { .. }
+                | IntegerMathTerm::Embed(..)
+                | IntegerMathTerm::Add(..)
+                | IntegerMathTerm::Subtract(..)
+                | IntegerMathTerm::ShiftLeft { .. }
+                | IntegerMathTerm::Quotient(..)
+                | IntegerMathTerm::Remainder(..),
+            ) => {}
         }
         None
     }

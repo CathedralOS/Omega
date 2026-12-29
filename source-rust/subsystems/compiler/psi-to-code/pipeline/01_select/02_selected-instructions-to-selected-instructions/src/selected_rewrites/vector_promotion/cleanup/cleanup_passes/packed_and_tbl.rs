@@ -330,7 +330,6 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                     && !is_multi_def(destination)
                     && use_counts.get(destination.0).copied() == Some(1)
             };
-            #[allow(clippy::wildcard_enum_match_arm)]
             // Targeted fused-shift/mask peephole match; unmatched instructions are left unchanged.
             match kind {
                 SelectedInstructionKind::PackedMulI32x4Reg if is_aarch64 && op_len == 3 => {
@@ -949,7 +948,30 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                         }
                     }
                 }
-                _ => {}
+                SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(frame_access)
+                | selected_instructions::selected_instruction_family!(memory)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(comparison)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
             }
         }
     }
@@ -1186,7 +1208,6 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
                     });
                 }
             }
-            #[allow(clippy::wildcard_enum_match_arm)]
             // Only definitions with known selector bytes can seed these sets.
             match inst.kind {
                 SelectedInstructionKind::PackedLoad128 { byte_offset } => {
@@ -1257,7 +1278,61 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
                         any_seeded = true;
                     }
                 }
-                _ => {}
+                SelectedInstructionKind::PackedLoadI16x4ZeroExtend
+                | SelectedInstructionKind::PackedStore128 { .. }
+                | SelectedInstructionKind::PackedStore128Streaming { .. }
+                | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+                | SelectedInstructionKind::PackedStore64 { .. }
+                | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
+                | SelectedInstructionKind::PackedStore32 { .. }
+                | SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
+                | SelectedInstructionKind::PackedLoad32ScaledIndexed { .. }
+                | SelectedInstructionKind::PackedStore32Indexed
+                | SelectedInstructionKind::PackedLoad64ZeroExtendIndexed { .. }
+                | SelectedInstructionKind::PackedLoad128Indexed { .. }
+                | SelectedInstructionKind::PackedStore128Indexed { .. }
+                | SelectedInstructionKind::PackedLoad256Indexed { .. }
+                | SelectedInstructionKind::PackedStore256Indexed { .. }
+                | SelectedInstructionKind::PackedStore64Indexed { .. }
+                | SelectedInstructionKind::PackedLoad128Pair { .. }
+                | SelectedInstructionKind::PackedStore128Pair { .. }
+                | SelectedInstructionKind::PackedLoadInteger512 { .. }
+                | SelectedInstructionKind::PackedStoreInteger512 { .. }
+                | SelectedInstructionKind::PackedLoad512 { .. }
+                | SelectedInstructionKind::PackedLoad256 { .. }
+                | SelectedInstructionKind::PackedStore512 { .. }
+                | SelectedInstructionKind::PackedStore256 { .. }
+                | SelectedInstructionKind::PackedLoad256Frame { .. }
+                | SelectedInstructionKind::PackedLoad512Frame { .. }
+                | SelectedInstructionKind::PackedLoad128Frame { .. }
+                | SelectedInstructionKind::PackedStore256Frame { .. }
+                | SelectedInstructionKind::PackedStore512Frame { .. }
+                | SelectedInstructionKind::PackedStore128Frame { .. }
+                | SelectedInstructionKind::PackedLoad128FramePair { .. }
+                | SelectedInstructionKind::PackedStore128FramePair { .. }
+                | SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(frame_access)
+                | selected_instructions::selected_instruction_family!(memory)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(comparison)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
             }
         }
     }
@@ -1528,7 +1603,6 @@ pub(in crate::selected_rewrites::vector_promotion) fn elide_x86_mul_high_round_s
     let mut literal_ptrs: StampMap<(&[u8], usize)> = StampMap::new();
     for block in &function.blocks {
         for inst in &block.instructions {
-            #[allow(clippy::wildcard_enum_match_arm)]
             match inst.kind {
                 SelectedInstructionKind::ImageAddress { reference } if inst.operands.len() == 1 => {
                     let destination = inst.operands[0].virtual_register;
@@ -1601,7 +1675,30 @@ pub(in crate::selected_rewrites::vector_promotion) fn elide_x86_mul_high_round_s
                         }
                     }
                 }
-                _ => {}
+                SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(frame_access)
+                | selected_instructions::selected_instruction_family!(memory)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(comparison)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
             }
         }
     }
@@ -1612,7 +1709,6 @@ pub(in crate::selected_rewrites::vector_promotion) fn elide_x86_mul_high_round_s
         progress = false;
         for block in &function.blocks {
             for inst in &block.instructions {
-                #[allow(clippy::wildcard_enum_match_arm)]
                 let maybe_safe_dst = match inst.kind {
                     SelectedInstructionKind::PackedMaterializeZero
                     | SelectedInstructionKind::PackedMaterializeZero256
@@ -1636,7 +1732,38 @@ pub(in crate::selected_rewrites::vector_promotion) fn elide_x86_mul_high_round_s
                         };
                         safe.then_some(destination)
                     }
-                    kind if inst.operands.len() == 2
+                    kind @ (selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_width_changes
+                    )
+                    | selected_instructions::selected_instruction_family!(
+                        packed_permutation
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_register
+                    )
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(frame_access)
+                    | selected_instructions::selected_instruction_family!(memory)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(
+                        integer_arithmetic
+                    )) if inst.operands.len() == 2
                         && kind.vector_metadata().is_some_and(|metadata| {
                             metadata.memory_role == selected_instructions::VectorMemoryRole::Load
                         }) =>
@@ -1669,7 +1796,34 @@ pub(in crate::selected_rewrites::vector_promotion) fn elide_x86_mul_high_round_s
                         (no_i16_min_vregs.contains(low.0) && no_i16_min_vregs.contains(high.0))
                             .then_some(destination)
                     }
-                    _ => None,
+                    SelectedInstructionKind::MaterializeI64 { .. }
+                    | SelectedInstructionKind::CopyI64
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(frame_access)
+                    | selected_instructions::selected_instruction_family!(memory)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
+                        None
+                    }
                 };
                 if let Some(destination) = maybe_safe_dst
                     && !is_multi_def(destination)
@@ -1685,7 +1839,6 @@ pub(in crate::selected_rewrites::vector_promotion) fn elide_x86_mul_high_round_s
     let mut changed = false;
     for block in &mut function.blocks {
         for inst in &mut block.instructions {
-            #[allow(clippy::wildcard_enum_match_arm)]
             let replacement = match inst.kind {
                 SelectedInstructionKind::PackedMulHighRoundScaleI16x8Reg
                     if inst.operands.len() == 3 =>
@@ -1725,7 +1878,30 @@ pub(in crate::selected_rewrites::vector_promotion) fn elide_x86_mul_high_round_s
                         None
                     }
                 }
-                _ => None,
+                SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(frame_access)
+                | selected_instructions::selected_instruction_family!(memory)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(comparison)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => None,
             };
             if let Some((new_kind, new_key, new_row)) = replacement
                 && new_row.operands.len() == 3
@@ -1883,7 +2059,6 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
             {
                 continue;
             }
-            #[allow(clippy::wildcard_enum_match_arm)]
             // Read-only peephole recognizer for adjacent PackedLoad128Frame/PackedStore128Frame pairs.
             match block.instructions[first_index].kind {
                 SelectedInstructionKind::PackedLoad128Frame {
@@ -2098,7 +2273,30 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
                         }
                     }
                 }
-                _ => {}
+                SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(frame_access)
+                | selected_instructions::selected_instruction_family!(memory)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(comparison)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
             }
         }
 

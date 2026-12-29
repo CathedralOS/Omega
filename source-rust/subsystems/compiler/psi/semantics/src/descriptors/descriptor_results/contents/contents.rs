@@ -562,7 +562,7 @@ impl DescriptorContentsQuery {
                     selector: Some(_), ..
                 } => saw_selector = true,
                 DescriptorContentsStep::Element { selector: None, .. } => return false,
-                _ => {}
+                DescriptorContentsStep::Address(_) => {}
             }
         }
         saw_selector
@@ -2562,7 +2562,23 @@ fn rewrite_subject_as_refinement_value(
                 rewrite_proposition(premise, subject, carrier);
                 rewrite_proposition(conclusion, subject, carrier);
             }
-            _ => {}
+            semantic_vocabulary::Proposition::Truth
+            | semantic_vocabulary::Proposition::Falsehood
+            | semantic_vocabulary::Proposition::Atom(_)
+            | semantic_vocabulary::Proposition::CpuSupports(_)
+            | semantic_vocabulary::Proposition::IeeeFloatComparison { .. }
+            | semantic_vocabulary::Proposition::StructuralCaseMembership { .. }
+            | semantic_vocabulary::Proposition::ContentConservation(_)
+            | semantic_vocabulary::Proposition::FloatIntegerConversion(_)
+            | semantic_vocabulary::Proposition::IeeeFloatIntegerExact { .. }
+            | semantic_vocabulary::Proposition::IntegerIeeeFloatExact { .. }
+            | semantic_vocabulary::Proposition::DeclarationIdentity(_)
+            | semantic_vocabulary::Proposition::IsMere(_)
+            | semantic_vocabulary::Proposition::Squash(_)
+            | semantic_vocabulary::Proposition::Boxed(_)
+            | semantic_vocabulary::Proposition::Universal { .. }
+            | semantic_vocabulary::Proposition::PortWritten { .. }
+            | semantic_vocabulary::Proposition::ModelSpecificWritten { .. } => {}
         }
     }
     rewrite_proposition(proposition, subject, carrier);
@@ -2607,7 +2623,29 @@ fn normalize_boolean_comparison(proposition: &mut semantic_vocabulary::Propositi
             normalize_boolean_comparison(premise);
             normalize_boolean_comparison(conclusion);
         }
-        _ => {}
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => {}
     }
 }
 

@@ -1088,7 +1088,9 @@ pub(crate) fn collect_theorem_parameters(context: &mut SideTableContext<'_>) -> 
                             lower_proof_fact(context, &ensures_scope, fact, &mut ensures_clauses)?;
                         }
                     }
-                    _ => {}
+                    CapabilityContractKind::EnsuresForResultCase { .. }
+                    | CapabilityContractKind::Crashes { .. }
+                    | CapabilityContractKind::CallbackDelegation { .. } => {}
                 }
             }
             let contract = terminal_psi::TheoremContract {
@@ -1520,7 +1522,24 @@ pub(super) fn collect_contract_layout_queries(
                 }
             }
         }
-        _ => {}
+        ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Member(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => {}
     }
     Ok(())
 }

@@ -495,7 +495,16 @@ fn extract_service_argument_path(
             syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
                 return Some(base_name.as_str(syntax).to_owned());
             }
-            _ => {}
+            syntax_trees::types::TypeReferenceNode::Reference { .. }
+            | syntax_trees::types::TypeReferenceNode::Constrained { .. }
+            | syntax_trees::types::TypeReferenceNode::FixedArray { .. }
+            | syntax_trees::types::TypeReferenceNode::Slice { .. }
+            | syntax_trees::types::TypeReferenceNode::StaticSelection(_)
+            | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(_)
+            | syntax_trees::types::TypeReferenceNode::Callable { .. }
+            | syntax_trees::types::TypeReferenceNode::ConstExpression(_)
+            | syntax_trees::types::TypeReferenceNode::SomeOpening(_)
+            | syntax_trees::types::TypeReferenceNode::Unit => {}
         }
     }
     None
@@ -977,7 +986,12 @@ fn resolve_build_const_arg(lowerer: &BodyLowerer<'_, '_>, name: &str) -> Option<
                         );
                     }
                 }
-                _ => {}
+                syntax_trees::item::TypeParameterKind::Implementation
+                | syntax_trees::item::TypeParameterKind::Value { .. }
+                | syntax_trees::item::TypeParameterKind::Proof { .. }
+                | syntax_trees::item::TypeParameterKind::Machine { .. }
+                | syntax_trees::item::TypeParameterKind::Proposition { .. }
+                | syntax_trees::item::TypeParameterKind::SomeType => {}
             }
         }
     }

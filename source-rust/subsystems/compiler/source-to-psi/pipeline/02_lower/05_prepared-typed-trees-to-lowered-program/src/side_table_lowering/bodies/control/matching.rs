@@ -1438,7 +1438,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         expression_stack.push(range.start);
                         expression_stack.push(range.end);
                     }
-                    _ => {}
+                    ExpressionNode::SavedSubject(_)
+                    | ExpressionNode::Atomic(_)
+                    | ExpressionNode::Boolean(_)
+                    | ExpressionNode::Float(_)
+                    | ExpressionNode::UndeterminedNaN(_)
+                    | ExpressionNode::Integer(_)
+                    | ExpressionNode::RequirementBinding(_)
+                    | ExpressionNode::String(_)
+                    | ExpressionNode::TypeExpression(_)
+                    | ExpressionNode::ZeroValue(_) => {}
                 }
             } else if let Some(stmt) = stmt_stack.pop() {
                 if !stmt.is_valid() {
@@ -1487,7 +1496,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             }
                         }
                     }
-                    _ => {}
+                    StatementNode::Assembly(_)
+                    | StatementNode::RootBinding(_)
+                    | StatementNode::AssemblyFact(_)
+                    | StatementNode::AuthoredAssembly(_) => {}
                 }
             }
         }

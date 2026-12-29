@@ -82,7 +82,12 @@ pub(super) fn lower_width_and_layout_forms(
                 }
                 collect_width_parameters(context, sig.return_type, const_params, used);
             }
-            _ => {}
+            TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::Named(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => {}
         }
     }
 
@@ -349,7 +354,15 @@ pub(super) fn lower_width_and_layout_forms(
                         collect_width_parameters_in_expr(context, range.start, const_params, used);
                         collect_width_parameters_in_expr(context, range.end, const_params, used);
                     }
-                    _ => {}
+                    ExpressionNode::SavedSubject(_)
+                    | ExpressionNode::Atomic(_)
+                    | ExpressionNode::Boolean(_)
+                    | ExpressionNode::Float(_)
+                    | ExpressionNode::UndeterminedNaN(_)
+                    | ExpressionNode::Integer(_)
+                    | ExpressionNode::Name { .. }
+                    | ExpressionNode::RequirementBinding(_)
+                    | ExpressionNode::String(_) => {}
                 }
             }
 
@@ -434,7 +447,10 @@ pub(super) fn lower_width_and_layout_forms(
                             }
                         }
                     }
-                    _ => {}
+                    StatementNode::Assembly(_)
+                    | StatementNode::RootBinding(_)
+                    | StatementNode::AssemblyFact(_)
+                    | StatementNode::AuthoredAssembly(_) => {}
                 }
             }
 
@@ -803,7 +819,24 @@ pub(super) fn lower_width_and_layout_forms(
                         );
                     }
                 }
-                _ => {}
+                ExpressionNode::SavedSubject(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Integer(_)
+                | ExpressionNode::Membership(_)
+                | ExpressionNode::Member(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::Name { .. }
+                | ExpressionNode::Range(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::ZeroValue(_) => {}
             }
         }
 
@@ -863,7 +896,12 @@ pub(super) fn lower_width_and_layout_forms(
                         collect_type_param_layout_queries_in_expr(context, expr, type_params, out);
                     }
                 }
-                _ => {}
+                StatementNode::Assembly(_)
+                | StatementNode::RootBinding(_)
+                | StatementNode::AssemblyFact(_)
+                | StatementNode::ProofOutputBindingStatement(_)
+                | StatementNode::Dispatch(_)
+                | StatementNode::AuthoredAssembly(_) => {}
             }
         }
 
@@ -1146,7 +1184,9 @@ pub(super) fn lower_width_and_layout_forms(
                         ensures_facts
                             .extend_from_slice(input.syntax.items.proof_facts(contract.facts));
                     }
-                    _ => {}
+                    CapabilityContractKind::EnsuresForResultCase { .. }
+                    | CapabilityContractKind::Crashes { .. }
+                    | CapabilityContractKind::CallbackDelegation { .. } => {}
                 }
             }
             let stmts = input.syntax.items.statements(entry_state.statements);

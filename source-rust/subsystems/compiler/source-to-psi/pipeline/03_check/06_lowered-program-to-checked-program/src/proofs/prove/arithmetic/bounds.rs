@@ -435,7 +435,10 @@ impl<'a> Prover<'a> {
                 let lower = self.bound_endpoint(value, Direction::Lower)?;
                 return (lower.compare(integer, &upper) == Some(Ordering::Equal)).then_some(lower);
             }
-            _ => {}
+            (
+                Slot::Unknown | Slot::InProgress(..) | Slot::Done(..),
+                Slot::Unknown | Slot::InProgress(..) | Slot::Done(..),
+            ) => {}
         }
         let lower = self.bound_endpoint(value, Direction::Lower)?;
         let upper = self.bound_endpoint(value, Direction::Upper)?;
@@ -1560,7 +1563,36 @@ impl<'a> Prover<'a> {
                             Proposition::LessOrEqual(near, far) | Proposition::LessThan(near, far),
                             Direction::Lower,
                         ) if far == &expression && near.integer_value().is_none() => near.clone(),
-                        _ => continue,
+                        (
+                            Proposition::LessThan(..)
+                            | Proposition::LessOrEqual(..)
+                            | Proposition::Truth
+                            | Proposition::Falsehood
+                            | Proposition::Atom(..)
+                            | Proposition::CpuSupports(..)
+                            | Proposition::Equal(..)
+                            | Proposition::IntegerMathEqual(..)
+                            | Proposition::IntegerMathLessThan(..)
+                            | Proposition::IntegerMathLessOrEqual(..)
+                            | Proposition::IeeeFloatComparison { .. }
+                            | Proposition::ScalarIeeeFloatComparison { .. }
+                            | Proposition::StructuralCaseMembership { .. }
+                            | Proposition::Conjunction(..)
+                            | Proposition::Disjunction(..)
+                            | Proposition::Implication { .. }
+                            | Proposition::ContentConservation(..)
+                            | Proposition::FloatIntegerConversion(..)
+                            | Proposition::IeeeFloatIntegerExact { .. }
+                            | Proposition::IntegerIeeeFloatExact { .. }
+                            | Proposition::DeclarationIdentity(..)
+                            | Proposition::IsMere(..)
+                            | Proposition::Squash(..)
+                            | Proposition::Boxed(..)
+                            | Proposition::Universal { .. }
+                            | Proposition::PortWritten { .. }
+                            | Proposition::ModelSpecificWritten { .. },
+                            Direction::Lower | Direction::Upper,
+                        ) => continue,
                     };
                     let other_bound = match &other {
                         ScalarTerm::Value { id, .. } => self.bound(*id, direction),

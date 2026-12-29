@@ -630,7 +630,6 @@ impl BlockEntry {
                         });
                     }
                 };
-                #[allow(clippy::wildcard_enum_match_arm)]
                 match instruction.kind {
                     crate::SelectedInstructionKind::CopyI64
                     | crate::SelectedInstructionKind::CopyFloat64
@@ -678,7 +677,275 @@ impl BlockEntry {
                             push_affinity(source.virtual_register, destination.virtual_register);
                         }
                     }
-                    _ => {}
+                    crate::SelectedInstructionKind::NearestIeeeFloatArithmetic { .. }
+                    | crate::SelectedInstructionKind::ScalarFloatBinaryReg { .. }
+                    | crate::SelectedInstructionKind::ScalarFloatUnaryReg { .. }
+                    | crate::SelectedInstructionKind::ScalarFloatCompareReg { .. }
+                    | crate::SelectedInstructionKind::ScalarFloatCompareFlags { .. }
+                    | crate::SelectedInstructionKind::FloatResultPolicy { .. }
+                    | crate::SelectedInstructionKind::PackedAesEncryptRound
+                    | crate::SelectedInstructionKind::PackedAesEncryptLastRound
+                    | crate::SelectedInstructionKind::PackedAesDecryptRound
+                    | crate::SelectedInstructionKind::PackedAesDecryptLastRound
+                    | crate::SelectedInstructionKind::PackedSha256Message1
+                    | crate::SelectedInstructionKind::PackedSha256Message2
+                    | crate::SelectedInstructionKind::PackedIntegerBinary512 { .. }
+                    | crate::SelectedInstructionKind::PackedIntegerUnary512 { .. }
+                    | crate::SelectedInstructionKind::PackedWidenU8x32ToI16x32Reg
+                    | crate::SelectedInstructionKind::PackedBroadcastGpr512 { .. }
+                    | crate::SelectedInstructionKind::PackedAddF32x16
+                    | crate::SelectedInstructionKind::PackedMulF32x16
+                    | crate::SelectedInstructionKind::PackedSha256Rounds2
+                    | crate::SelectedInstructionKind::PackedCmpEqU8x16
+                    | crate::SelectedInstructionKind::PackedMovemaskU8x16
+                    | crate::SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4
+                    | crate::SelectedInstructionKind::PackedMaterializeZero
+                    | crate::SelectedInstructionKind::PackedFromGpr64ZeroExtend
+                    | crate::SelectedInstructionKind::PackedBroadcastGpr { .. }
+                    | crate::SelectedInstructionKind::PackedToGpr64
+                    | crate::SelectedInstructionKind::PackedHighToGpr64
+                    | crate::SelectedInstructionKind::PackedLaneToGpr { .. }
+                    | crate::SelectedInstructionKind::PackedMovemaskU8x16Reg
+                    | crate::SelectedInstructionKind::PackedMovemaskU8x32Reg
+                    | crate::SelectedInstructionKind::PackedMovemaskU32x4Reg
+                    | crate::SelectedInstructionKind::PackedMovemaskU64x2Reg
+                    | crate::SelectedInstructionKind::MaterializeScalarFloatImmediate { .. }
+                    | crate::SelectedInstructionKind::PackedFromGpr64Pair
+                    | crate::SelectedInstructionKind::PackedAddI16x8Reg
+                    | crate::SelectedInstructionKind::PackedSubI16x8Reg
+                    | crate::SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg
+                    | crate::SelectedInstructionKind::PackedWidenHighU8x16ToI16x8Reg
+                    | crate::SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg
+                    | crate::SelectedInstructionKind::PackedAddU8x16Reg
+                    | crate::SelectedInstructionKind::PackedMinI16x8Reg
+                    | crate::SelectedInstructionKind::PackedCmpGtI16x8Reg
+                    | crate::SelectedInstructionKind::PackedBitAndI16x8Reg
+                    | crate::SelectedInstructionKind::PackedBitAndNotI16x8Reg
+                    | crate::SelectedInstructionKind::PackedAddU32x4Reg
+                    | crate::SelectedInstructionKind::PackedUdotU8x16ToU32x4Reg
+                    | crate::SelectedInstructionKind::PackedBitXorU64x2Reg
+                    | crate::SelectedInstructionKind::PackedClmulStepU64x2Reg
+                    | crate::SelectedInstructionKind::PackedClmulXorU64x2Reg
+                    | crate::SelectedInstructionKind::PackedAddF32x4Reg
+                    | crate::SelectedInstructionKind::PackedSubF32x4Reg
+                    | crate::SelectedInstructionKind::PackedMulF32x4Reg
+                    | crate::SelectedInstructionKind::PackedAbsDiffI16x8Reg
+                    | crate::SelectedInstructionKind::PackedDifferenceReg { .. }
+                    | crate::SelectedInstructionKind::PackedMulI16x8Reg
+                    | crate::SelectedInstructionKind::PackedSanitizeTblIndicesU8x16Reg
+                    | crate::SelectedInstructionKind::PackedBitOrU8x16Reg
+                    | crate::SelectedInstructionKind::PackedMulI32x4Reg
+                    | crate::SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg
+                    | crate::SelectedInstructionKind::PackedNarrowI32x4ToI16x4SaturatingReg
+                    | crate::SelectedInstructionKind::PackedNarrowI32x4ToI16x4WrappingReg
+                    | crate::SelectedInstructionKind::PackedSubI32x4Reg
+                    | crate::SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg
+                    | crate::SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16SaturatingReg
+                    | crate::SelectedInstructionKind::PackedWidenDupU8x4ToI16x8Reg
+                    | crate::SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg
+                    | crate::SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg
+                    | crate::SelectedInstructionKind::PackedCmpEqU8x16Reg
+                    | crate::SelectedInstructionKind::PackedCmpGtI8x16Reg
+                    | crate::SelectedInstructionKind::PackedBitAndU8x16Reg
+                    | crate::SelectedInstructionKind::PackedBitAndU32x4Reg
+                    | crate::SelectedInstructionKind::PackedBitAndNotU32x4Reg
+                    | crate::SelectedInstructionKind::PackedBitXorU32x4Reg
+                    | crate::SelectedInstructionKind::PackedBitOrU32x4Reg
+                    | crate::SelectedInstructionKind::PackedSubU8x16Reg
+                    | crate::SelectedInstructionKind::PackedMinU8x16Reg
+                    | crate::SelectedInstructionKind::PackedMaxU8x16Reg
+                    | crate::SelectedInstructionKind::PackedCmpEqU32x4Reg
+                    | crate::SelectedInstructionKind::PackedCmpGtI32x4Reg
+                    | crate::SelectedInstructionKind::PackedDivF32x4Reg
+                    | crate::SelectedInstructionKind::PackedAddF64x2Reg
+                    | crate::SelectedInstructionKind::PackedSubF64x2Reg
+                    | crate::SelectedInstructionKind::PackedMulF64x2Reg
+                    | crate::SelectedInstructionKind::PackedDivF64x2Reg
+                    | crate::SelectedInstructionKind::PackedMinF32x4Reg
+                    | crate::SelectedInstructionKind::PackedMaxF32x4Reg
+                    | crate::SelectedInstructionKind::PackedMinF64x2Reg
+                    | crate::SelectedInstructionKind::PackedMaxF64x2Reg
+                    | crate::SelectedInstructionKind::PackedNegF32x4Reg
+                    | crate::SelectedInstructionKind::PackedCmpEqF32x4Reg
+                    | crate::SelectedInstructionKind::PackedCmpLtF32x4Reg
+                    | crate::SelectedInstructionKind::PackedCmpLeF32x4Reg
+                    | crate::SelectedInstructionKind::PackedCmpEqF64x2Reg
+                    | crate::SelectedInstructionKind::PackedCmpLtF64x2Reg
+                    | crate::SelectedInstructionKind::PackedCmpLeF64x2Reg
+                    | crate::SelectedInstructionKind::PackedMulHighI16x8Reg
+                    | crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x8Reg
+                    | crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x8RawReg
+                    | crate::SelectedInstructionKind::PackedAddU64x2Reg
+                    | crate::SelectedInstructionKind::PackedSubU64x2Reg
+                    | crate::SelectedInstructionKind::PackedMaxI16x8Reg
+                    | crate::SelectedInstructionKind::PackedCmpEqI16x8Reg
+                    | crate::SelectedInstructionKind::PackedSaturatingAddU8x16Reg
+                    | crate::SelectedInstructionKind::PackedSaturatingSubU8x16Reg
+                    | crate::SelectedInstructionKind::PackedSaturatingAddI8x16Reg
+                    | crate::SelectedInstructionKind::PackedSaturatingSubI8x16Reg
+                    | crate::SelectedInstructionKind::PackedSaturatingAddI16x8Reg
+                    | crate::SelectedInstructionKind::PackedSaturatingSubI16x8Reg
+                    | crate::SelectedInstructionKind::PackedSaturatingAddU16x8Reg
+                    | crate::SelectedInstructionKind::PackedSaturatingSubU16x8Reg
+                    | crate::SelectedInstructionKind::PackedMinI8x16Reg
+                    | crate::SelectedInstructionKind::PackedMaxI8x16Reg
+                    | crate::SelectedInstructionKind::PackedMinU16x8Reg
+                    | crate::SelectedInstructionKind::PackedMaxU16x8Reg
+                    | crate::SelectedInstructionKind::PackedMinI32x4Reg
+                    | crate::SelectedInstructionKind::PackedMaxI32x4Reg
+                    | crate::SelectedInstructionKind::PackedMinU32x4Reg
+                    | crate::SelectedInstructionKind::PackedMaxU32x4Reg
+                    | crate::SelectedInstructionKind::PackedAvgU8x16Reg
+                    | crate::SelectedInstructionKind::PackedAvgU16x8Reg
+                    | crate::SelectedInstructionKind::PackedMulHighU16x8Reg
+                    | crate::SelectedInstructionKind::PackedMulAddWordsToI32x4Reg
+                    | crate::SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x8Reg
+                    | crate::SelectedInstructionKind::PackedCmpEqU64x2Reg
+                    | crate::SelectedInstructionKind::PackedCmpGtI64x2Reg
+                    | crate::SelectedInstructionKind::PackedAbsI16x8Reg
+                    | crate::SelectedInstructionKind::PackedAbsI8x16Reg
+                    | crate::SelectedInstructionKind::PackedAbsI32x4Reg
+                    | crate::SelectedInstructionKind::PackedSqrtF32x4Reg
+                    | crate::SelectedInstructionKind::PackedSqrtF64x2Reg
+                    | crate::SelectedInstructionKind::PackedConvertI32x4ToF32x4Reg
+                    | crate::SelectedInstructionKind::PackedConvertF16x4ToF32x4Reg
+                    | crate::SelectedInstructionKind::PackedConvertF32x4ToF16x4Reg
+                    | crate::SelectedInstructionKind::PackedConvertF32x4ToI32x4SaturatingReg
+                    | crate::SelectedInstructionKind::VZeroUpper
+                    | crate::SelectedInstructionKind::PackedMaterializeZero256
+                    | crate::SelectedInstructionKind::PackedMaterializeZero512
+                    | crate::SelectedInstructionKind::PackedBroadcastGpr256 { .. }
+                    | crate::SelectedInstructionKind::PackedBroadcastLoad64To256 { .. }
+                    | crate::SelectedInstructionKind::PackedBroadcastLoad128To256 { .. }
+                    | crate::SelectedInstructionKind::PackedSplatF32x8Reg
+                    | crate::SelectedInstructionKind::PackedAddF32x8Reg
+                    | crate::SelectedInstructionKind::PackedSubF32x8Reg
+                    | crate::SelectedInstructionKind::PackedMulF32x8Reg
+                    | crate::SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg { .. }
+                    | crate::SelectedInstructionKind::PackedUsdotAddU8I8x32ToI32x8Reg
+                    | crate::SelectedInstructionKind::PackedAvxVnniDotAddU8I8x32Reg { .. }
+                    | crate::SelectedInstructionKind::PackedConvertF16x8ToF32x8Reg
+                    | crate::SelectedInstructionKind::PackedConvertF32x8ToF16x8Reg
+                    | crate::SelectedInstructionKind::PackedHsumF32x8ToF32Reg
+                    | crate::SelectedInstructionKind::PackedAddI16x16Reg
+                    | crate::SelectedInstructionKind::PackedSubI16x16Reg
+                    | crate::SelectedInstructionKind::PackedMaddI16x16ToI32x8Reg
+                    | crate::SelectedInstructionKind::PackedAddI32x8Reg
+                    | crate::SelectedInstructionKind::PackedSubI32x8Reg
+                    | crate::SelectedInstructionKind::PackedMulI32x8Reg
+                    | crate::SelectedInstructionKind::PackedPackI32x8ToI16x16Reg
+                    | crate::SelectedInstructionKind::PackedNarrowI16x16ToU8x32Reg
+                    | crate::SelectedInstructionKind::PackedMinI32x8Reg
+                    | crate::SelectedInstructionKind::PackedMaxI32x8Reg
+                    | crate::SelectedInstructionKind::PackedMinI16x16Reg
+                    | crate::SelectedInstructionKind::PackedMaxI16x16Reg
+                    | crate::SelectedInstructionKind::PackedMinF32x8Reg
+                    | crate::SelectedInstructionKind::PackedMaxF32x8Reg
+                    | crate::SelectedInstructionKind::PackedConvertF32x8ToI32x8SaturatingReg
+                    | crate::SelectedInstructionKind::PackedConvertI32x8ToF32x8Reg
+                    | crate::SelectedInstructionKind::PackedCmpGtI16x16Reg
+                    | crate::SelectedInstructionKind::PackedCmpF32x8Reg { .. }
+                    | crate::SelectedInstructionKind::PackedAndNotU8x32Reg
+                    | crate::SelectedInstructionKind::PackedAbsDiffI16x16Reg
+                    | crate::SelectedInstructionKind::PackedWidenU8x16ToI16x16Reg
+                    | crate::SelectedInstructionKind::PackedWidenI16x8ToI32x8Reg
+                    | crate::SelectedInstructionKind::PackedAddU8x32Reg
+                    | crate::SelectedInstructionKind::PackedSubU8x32Reg
+                    | crate::SelectedInstructionKind::PackedSaturatingAddU8x32Reg
+                    | crate::SelectedInstructionKind::PackedSaturatingSubU8x32Reg
+                    | crate::SelectedInstructionKind::PackedSaturatingAddI16x16Reg
+                    | crate::SelectedInstructionKind::PackedSaturatingSubI16x16Reg
+                    | crate::SelectedInstructionKind::PackedXorU8x32Reg
+                    | crate::SelectedInstructionKind::PackedAndU8x32Reg
+                    | crate::SelectedInstructionKind::PackedOrU8x32Reg
+                    | crate::SelectedInstructionKind::PackedSaturatingAddI8x32Reg
+                    | crate::SelectedInstructionKind::PackedSaturatingAddU16x16Reg
+                    | crate::SelectedInstructionKind::PackedSaturatingSubU16x16Reg
+                    | crate::SelectedInstructionKind::PackedCmpEqI16x16Reg
+                    | crate::SelectedInstructionKind::PackedAddI64x4Reg
+                    | crate::SelectedInstructionKind::PackedSubI64x4Reg
+                    | crate::SelectedInstructionKind::PackedCmpEqI64x4Reg
+                    | crate::SelectedInstructionKind::PackedCmpGtI64x4Reg
+                    | crate::SelectedInstructionKind::PackedSaturatingSubI8x32Reg
+                    | crate::SelectedInstructionKind::PackedMinI8x32Reg
+                    | crate::SelectedInstructionKind::PackedMaxI8x32Reg
+                    | crate::SelectedInstructionKind::PackedCmpGtI8x32Reg
+                    | crate::SelectedInstructionKind::PackedMinU8x32Reg
+                    | crate::SelectedInstructionKind::PackedMaxU8x32Reg
+                    | crate::SelectedInstructionKind::PackedEqualU8x32Reg
+                    | crate::SelectedInstructionKind::PackedUnpackLowWordsI16x16Reg
+                    | crate::SelectedInstructionKind::PackedUnpackHighWordsI16x16Reg
+                    | crate::SelectedInstructionKind::PackedPackInLanesI32x8ToI16x16Reg
+                    | crate::SelectedInstructionKind::PackedUnpackLowDoublewordsI16x16Reg
+                    | crate::SelectedInstructionKind::PackedUnpackHighDoublewordsI16x16Reg
+                    | crate::SelectedInstructionKind::PackedUnpackLowQuadwordsI16x16Reg
+                    | crate::SelectedInstructionKind::PackedUnpackHighQuadwordsI16x16Reg
+                    | crate::SelectedInstructionKind::PackedNarrowPairInLanesI16x16ToU8x32Reg
+                    | crate::SelectedInstructionKind::PackedWidenLowInLanesU8x32Reg
+                    | crate::SelectedInstructionKind::PackedWidenHighInLanesU8x32Reg
+                    | crate::SelectedInstructionKind::PackedMulI16x16Reg
+                    | crate::SelectedInstructionKind::PackedMulHighI16x16Reg
+                    | crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x16Reg
+                    | crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x16RawReg
+                    | crate::SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x16Reg
+                    | crate::SelectedInstructionKind::PackedWidenU8x8ToI32x8Reg
+                    | crate::SelectedInstructionKind::PackedUnpackLowBytesU8x32Reg
+                    | crate::SelectedInstructionKind::PackedUnpackHighBytesU8x32Reg
+                    | crate::SelectedInstructionKind::PackedUnpackLowBytesU8x16Reg
+                    | crate::SelectedInstructionKind::PackedUnpackHighBytesU8x16Reg
+                    | crate::SelectedInstructionKind::PackedConcatU8x8Reg
+                    | crate::SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg
+                    | crate::SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg
+                    | crate::SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg
+                    | crate::SelectedInstructionKind::PackedWidenMulHighU8x16ToU16x8Reg
+                    | crate::SelectedInstructionKind::PackedWidenMulI16x4ToI32x4Reg
+                    | crate::SelectedInstructionKind::PackedWidenMulHighI16x8ToI32x4Reg
+                    | crate::SelectedInstructionKind::PackedWidenMulI32x2ToI64x2Reg
+                    | crate::SelectedInstructionKind::PackedWidenMulHighI32x4ToI64x2Reg
+                    | crate::SelectedInstructionKind::PackedWidenMulU32x2ToU64x2Reg
+                    | crate::SelectedInstructionKind::PackedWidenMulHighU32x4ToU64x2Reg
+                    | crate::SelectedInstructionKind::PackedCmpGeU16x8Reg
+                    | crate::SelectedInstructionKind::PackedCmpGtU16x8Reg
+                    | crate::SelectedInstructionKind::PackedSubHalvingU16x8Reg
+                    | crate::SelectedInstructionKind::PackedSseBinary128Reg { .. }
+                    | crate::SelectedInstructionKind::PackedSseUnary128Reg { .. }
+                    | crate::SelectedInstructionKind::PackedSseMaterializeZero
+                    | crate::SelectedInstructionKind::PackedSadU8x32Reg
+                    | crate::SelectedInstructionKind::PackedAbsI8x32Reg
+                    | crate::SelectedInstructionKind::PackedAbsI16x16Reg
+                    | crate::SelectedInstructionKind::PackedAbsI32x8Reg
+                    | crate::SelectedInstructionKind::PackedMinU16x16Reg
+                    | crate::SelectedInstructionKind::PackedMaxU16x16Reg
+                    | crate::SelectedInstructionKind::PackedMinU32x8Reg
+                    | crate::SelectedInstructionKind::PackedMaxU32x8Reg
+                    | crate::SelectedInstructionKind::PackedAbsF32x4Reg
+                    | crate::SelectedInstructionKind::PackedAbsF64x2Reg
+                    | crate::SelectedInstructionKind::PackedNegF64x2Reg
+                    | crate::SelectedInstructionKind::PackedReduceIntReg { .. }
+                    | crate::SelectedInstructionKind::PackedReduceFloatReg { .. }
+                    | crate::SelectedInstructionKind::MaterializeI64 { .. }
+                    | crate::SelectedInstructionKind::Float32ToBits
+                    | crate::SelectedInstructionKind::Float64ToBits
+                    | crate::SelectedInstructionKind::BitsToFloat32
+                    | crate::SelectedInstructionKind::BitsToFloat64
+                    | crate::SelectedInstructionKind::SaveFloatingControl { .. }
+                    | crate::SelectedInstructionKind::RestoreFloatingControl { .. }
+                    | crate::selected_instruction_family!(packed_memory)
+                    | crate::selected_instruction_family!(packed_shifts)
+                    | crate::selected_instruction_family!(packed_permutation)
+                    | crate::selected_instruction_family!(system)
+                    | crate::selected_instruction_family!(byte_sequence)
+                    | crate::selected_instruction_family!(frame_access)
+                    | crate::selected_instruction_family!(memory)
+                    | crate::selected_instruction_family!(branch)
+                    | crate::selected_instruction_family!(call_return)
+                    | crate::selected_instruction_family!(comparison)
+                    | crate::selected_instruction_family!(bit_count)
+                    | crate::selected_instruction_family!(shift)
+                    | crate::selected_instruction_family!(extension)
+                    | crate::selected_instruction_family!(bitwise)
+                    | crate::selected_instruction_family!(division)
+                    | crate::selected_instruction_family!(integer_arithmetic) => {}
                 }
                 if instruction.kind.is_pure_constant_rematerialization()
                     && let [operand] = instruction.operands.as_slice()

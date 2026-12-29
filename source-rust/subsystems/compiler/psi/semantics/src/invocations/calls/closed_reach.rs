@@ -691,7 +691,9 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                         }
                     }
                 }
-                _ => {}
+                ClosedReachParameter::Type { .. }
+                | ClosedReachParameter::Const { .. }
+                | ClosedReachParameter::Proposition { .. } => {}
             }
         }
         if application

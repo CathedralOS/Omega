@@ -112,7 +112,25 @@ impl<'a> SideTableContext<'a> {
                         return Some(flag);
                     }
                 }
-                _ => {}
+                TypeKind::Unit
+                | TypeKind::Bool
+                | TypeKind::Never
+                | TypeKind::Str
+                | TypeKind::Int
+                | TypeKind::Float
+                | TypeKind::UntypedInt
+                | TypeKind::UntypedFloat
+                | TypeKind::GenericParam
+                | TypeKind::Reference
+                | TypeKind::Slice
+                | TypeKind::Array
+                | TypeKind::Tuple
+                | TypeKind::GenericInstance
+                | TypeKind::Machine
+                | TypeKind::MathematicalSort
+                | TypeKind::MathematicalInteger
+                | TypeKind::PolicyInteger
+                | TypeKind::ConstInteger => {}
             }
         }
         None
@@ -492,7 +510,21 @@ impl<'a> SideTableContext<'a> {
                         substituted,
                     );
                 }
-                _ => {}
+                TypeKind::Unit
+                | TypeKind::Bool
+                | TypeKind::Never
+                | TypeKind::Str
+                | TypeKind::Int
+                | TypeKind::Float
+                | TypeKind::UntypedInt
+                | TypeKind::UntypedFloat
+                | TypeKind::Array
+                | TypeKind::Tuple
+                | TypeKind::Machine
+                | TypeKind::MathematicalSort
+                | TypeKind::MathematicalInteger
+                | TypeKind::PolicyInteger
+                | TypeKind::ConstInteger => {}
             }
         }
         (CanonicalGenericArg::Raw(raw_argument), false)
@@ -836,7 +868,15 @@ impl<'a> SideTableContext<'a> {
                             );
                         }
                         Item::Machine(_) => return Some(EvaluatedConstArg::Machine(symbol.raw())),
-                        _ => {}
+                        Item::Capability(_)
+                        | Item::Conformance(_)
+                        | Item::Data(_)
+                        | Item::Domain(_)
+                        | Item::Measure(_)
+                        | Item::Package(_)
+                        | Item::Use(_)
+                        | Item::Trait(_)
+                        | Item::TypeAlias(_) => {}
                     }
                 }
                 if use_alias_const_parameters

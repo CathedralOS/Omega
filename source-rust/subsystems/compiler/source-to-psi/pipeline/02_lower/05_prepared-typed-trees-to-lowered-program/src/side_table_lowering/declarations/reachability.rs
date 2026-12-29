@@ -1126,7 +1126,9 @@ fn collect_refs_in_stmt(
                 }
             }
         }
-        _ => {}
+        StatementNode::Assembly(_)
+        | StatementNode::RootBinding(_)
+        | StatementNode::AssemblyFact(_) => {}
     }
 }
 
@@ -1502,7 +1504,17 @@ fn collect_refs_in_expr(
         ExpressionNode::RequirementBinding(binding) if binding.machine.is_valid() => {
             collect_refs_in_expr(context, binding.machine, symbols, call_sites, None);
         }
-        _ => {}
+        ExpressionNode::SavedSubject(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => {}
     }
 }
 
@@ -1654,7 +1666,76 @@ pub(super) fn preregister_builtin_atomic_records(context: &mut SideTableContext<
             Intrinsic::Atomic => context.register_builtin_atomic_generic_symbol(owner.raw()),
             Intrinsic::Unsigned => context.register_builtin_unsigned_width_symbol(owner.raw()),
             Intrinsic::Signed => context.register_builtin_signed_width_symbol(owner.raw()),
-            _ => {}
+            Intrinsic::BuildFacet(_)
+            | Intrinsic::BuildFacetMethod(_)
+            | Intrinsic::CompositionMode
+            | Intrinsic::TypeWitness
+            | Intrinsic::Strict
+            | Intrinsic::Binary32
+            | Intrinsic::Binary64
+            | Intrinsic::Old
+            | Intrinsic::IntegerBounds
+            | Intrinsic::IntegerCarrier
+            | Intrinsic::FixedWidthInteger
+            | Intrinsic::IntegerQuotient
+            | Intrinsic::IntegerRemainder
+            | Intrinsic::Wrapping
+            | Intrinsic::Saturating
+            | Intrinsic::Trapping
+            | Intrinsic::MathematicalInteger
+            | Intrinsic::Natural
+            | Intrinsic::NaturalZero
+            | Intrinsic::NaturalSuccessor
+            | Intrinsic::FloatMeaning
+            | Intrinsic::FloatClass
+            | Intrinsic::FloatProjection32
+            | Intrinsic::FloatProjection64
+            | Intrinsic::FloatSemantics
+            | Intrinsic::FloatComparison
+            | Intrinsic::Proposition
+            | Intrinsic::Identity
+            | Intrinsic::Boolean
+            | Intrinsic::Accessor
+            | Intrinsic::LayoutStorage
+            | Intrinsic::CodeLayout
+            | Intrinsic::CodeLayoutRecord
+            | Intrinsic::Predicate
+            | Intrinsic::Snapshot
+            | Intrinsic::Remainder
+            | Intrinsic::Embed
+            | Intrinsic::AddressBound
+            | Intrinsic::Extent
+            | Intrinsic::Address
+            | Intrinsic::Reflection
+            | Intrinsic::InspectRecordFields
+            | Intrinsic::VisitRuntimeFields
+            | Intrinsic::VisitRuntimeFieldsMut
+            | Intrinsic::VisitActiveFields
+            | Intrinsic::VisitActiveFieldsMut
+            | Intrinsic::FieldInfo
+            | Intrinsic::CaseInfo
+            | Intrinsic::AtomicFence
+            | Intrinsic::AtomicOutcome(_)
+            | Intrinsic::Quantity
+            | Intrinsic::IntervalSet
+            | Intrinsic::MachineControl
+            | Intrinsic::Resident
+            | Intrinsic::EachQuantity
+            | Intrinsic::Each
+            | Intrinsic::EachAt
+            | Intrinsic::SparseEach
+            | Intrinsic::SparseEachAt
+            | Intrinsic::ActivationClaim
+            | Intrinsic::BorrowingOpaqueActivation
+            | Intrinsic::IsMere
+            | Intrinsic::MereEquivalence
+            | Intrinsic::QuotientLift
+            | Intrinsic::UnsafeAtom(_)
+            | Intrinsic::BuildPlan
+            | Intrinsic::AssemblyMachineControl
+            | Intrinsic::AssemblyPortIo
+            | Intrinsic::AssemblyInterruptControl
+            | Intrinsic::CryptoRound(_) => {}
         }
     }
 }

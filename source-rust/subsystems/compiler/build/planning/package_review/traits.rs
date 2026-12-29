@@ -534,7 +534,7 @@ pub(super) fn resolved_service_reach_in_scope(
         Some(args) if args.is_empty() || args.len() != target_type_parameters.len() => {
             return Err(incomplete());
         }
-        _ => {}
+        Some(_) | None => {}
     }
     let file = selected_file_at(files, target.name.source_span()).ok_or_else(incomplete)?;
     if require_public && !target.is_public && !file.origin.is_toolchain() {

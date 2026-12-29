@@ -782,10 +782,6 @@ fn compute_known_zero_extended_bytes_into(
     copy_edges.clear();
     for block in &function.blocks {
         for inst in &block.instructions {
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
-            )]
             match inst.kind {
                 SelectedInstructionKind::MaterializeI64 { value }
                     if inst.operands.len() == 1
@@ -819,14 +815,62 @@ fn compute_known_zero_extended_bytes_into(
                     if usage.is_ssa_value(destination_register)
                         && (destination_register.0 as usize) < vreg_count
                     {
-                        #[allow(
-                            clippy::wildcard_enum_match_arm,
-                            reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
-                        )]
                         let w = match inst.kind {
                             SelectedInstructionKind::Load8 { .. } => 1,
                             SelectedInstructionKind::Load16 { .. } => 2,
-                            _ => 4,
+                            SelectedInstructionKind::LoadPacked { .. }
+                            | SelectedInstructionKind::StorePacked { .. }
+                            | SelectedInstructionKind::Store { .. }
+                            | SelectedInstructionKind::AddressOffset { .. }
+                            | SelectedInstructionKind::ByteViewAddress
+                            | SelectedInstructionKind::Load8Indexed
+                            | SelectedInstructionKind::Load16Indexed
+                            | SelectedInstructionKind::Load32Indexed
+                            | SelectedInstructionKind::Load64Indexed
+                            | SelectedInstructionKind::LoadIndexed { .. }
+                            | SelectedInstructionKind::StoreIndexed { .. }
+                            | SelectedInstructionKind::CompareMemI64 { .. }
+                            | SelectedInstructionKind::CompareMemI64Immediate { .. }
+                            | SelectedInstructionKind::AddMemI64 { .. }
+                            | SelectedInstructionKind::Load64 { .. }
+                            | SelectedInstructionKind::Load64Pair { .. }
+                            | SelectedInstructionKind::Store64Pair { .. }
+                            | SelectedInstructionKind::Load32 { .. }
+                            | SelectedInstructionKind::Store64 { .. }
+                            | SelectedInstructionKind::ImageAddress { .. }
+                            | SelectedInstructionKind::MaterializeI64 { .. }
+                            | SelectedInstructionKind::CopyI64
+                            | selected_instructions::selected_instruction_family!(packed_memory)
+                            | selected_instructions::selected_instruction_family!(packed_float)
+                            | selected_instructions::selected_instruction_family!(
+                                packed_integer_arithmetic
+                            )
+                            | selected_instructions::selected_instruction_family!(packed_shifts)
+                            | selected_instructions::selected_instruction_family!(
+                                packed_width_changes
+                            )
+                            | selected_instructions::selected_instruction_family!(
+                                packed_permutation
+                            )
+                            | selected_instructions::selected_instruction_family!(packed_bitwise)
+                            | selected_instructions::selected_instruction_family!(
+                                packed_register
+                            )
+                            | selected_instructions::selected_instruction_family!(scalar_float)
+                            | selected_instructions::selected_instruction_family!(system)
+                            | selected_instructions::selected_instruction_family!(byte_sequence)
+                            | selected_instructions::selected_instruction_family!(frame_access)
+                            | selected_instructions::selected_instruction_family!(branch)
+                            | selected_instructions::selected_instruction_family!(call_return)
+                            | selected_instructions::selected_instruction_family!(comparison)
+                            | selected_instructions::selected_instruction_family!(bit_count)
+                            | selected_instructions::selected_instruction_family!(shift)
+                            | selected_instructions::selected_instruction_family!(extension)
+                            | selected_instructions::selected_instruction_family!(bitwise)
+                            | selected_instructions::selected_instruction_family!(division)
+                            | selected_instructions::selected_instruction_family!(
+                                integer_arithmetic
+                            ) => 4,
                         };
                         width[destination_register.0 as usize] =
                             width[destination_register.0 as usize].min(w);
@@ -854,7 +898,30 @@ fn compute_known_zero_extended_bytes_into(
                         copy_edges.push((source_register, destination_register));
                     }
                 }
-                _ => {}
+                SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(frame_access)
+                | selected_instructions::selected_instruction_family!(memory)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(comparison)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
             }
         }
     }
@@ -1026,10 +1093,6 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
     let mut has_narrow_load = false;
     for block in &function.blocks {
         for inst in &block.instructions {
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
-            )]
             match inst.kind {
                 SelectedInstructionKind::FrameAddress {
                     slot: FrameStorageSlotId::Local(_),
@@ -1054,7 +1117,47 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                 SelectedInstructionKind::Load64 { .. } => {
                     local_load_count = local_load_count.saturating_add(1);
                 }
-                _ => {}
+                SelectedInstructionKind::LoadPacked { .. }
+                | SelectedInstructionKind::StorePacked { .. }
+                | SelectedInstructionKind::Store { .. }
+                | SelectedInstructionKind::AddressOffset { .. }
+                | SelectedInstructionKind::ByteViewAddress
+                | SelectedInstructionKind::Load8Indexed
+                | SelectedInstructionKind::Load16Indexed
+                | SelectedInstructionKind::Load32Indexed
+                | SelectedInstructionKind::Load64Indexed
+                | SelectedInstructionKind::LoadIndexed { .. }
+                | SelectedInstructionKind::StoreIndexed { .. }
+                | SelectedInstructionKind::CompareMemI64 { .. }
+                | SelectedInstructionKind::CompareMemI64Immediate { .. }
+                | SelectedInstructionKind::AddMemI64 { .. }
+                | SelectedInstructionKind::Load64Pair { .. }
+                | SelectedInstructionKind::Store64Pair { .. }
+                | SelectedInstructionKind::Store64 { .. }
+                | SelectedInstructionKind::ImageAddress { .. }
+                | SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(frame_access)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(comparison)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
             }
             if has_local_addr && has_narrow_load && (has_store || local_load_count >= 2) {
                 break;
@@ -1100,10 +1203,6 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
     let mut has_local_addr_root = false;
     for block in &function.blocks {
         for inst in &block.instructions {
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
-            )]
             match inst.kind {
                 SelectedInstructionKind::FrameAddress {
                     slot: FrameStorageSlotId::Local(slot),
@@ -1213,7 +1312,30 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                         param_edges.push((src, dst));
                     }
                 }
-                _ => {}
+                SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(frame_access)
+                | selected_instructions::selected_instruction_family!(memory)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(comparison)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
             }
         }
     }
@@ -1456,10 +1578,6 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
         }
         ctx.provenance_prefix.reset_block();
         for (pos, inst) in block.instructions.iter().enumerate() {
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
-            )]
             match inst.kind {
                 SelectedInstructionKind::Store64 {
                     slot: FrameStorageSlotId::Local(slot),
@@ -1549,7 +1667,30 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                         continue;
                     }
                 }
-                _ => {}
+                SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(frame_access)
+                | selected_instructions::selected_instruction_family!(memory)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(comparison)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
             }
 
             if let Some((load_size, load_off)) = load_byte_size_and_offset(inst.kind)
@@ -1897,7 +2038,7 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                                 | SelectedCasePayloadTransport::Unmaterialized { parameter } => {
                                     next.retain(|entry| entry.register != parameter);
                                 }
-                                _ => {}
+                                SelectedCasePayloadTransport::Unused => {}
                             }
                         }
                     }

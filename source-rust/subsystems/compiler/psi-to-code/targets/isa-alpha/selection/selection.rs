@@ -668,7 +668,7 @@ pub(crate) fn select_with_descriptors(
                             .ok_or("Alpha wide scalar call copy scratch overflow")?;
                     }
                 }
-                _ => {}
+                Argument::Structural { .. } => {}
             }
         }
         Ok(total)

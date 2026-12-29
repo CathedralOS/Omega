@@ -401,7 +401,22 @@ impl Lowering<'_> {
                                 block_gen[base + bit / 64] &= !mask;
                             }
                         }
-                        _ => {}
+                        Statement::RegisterAccess { .. }
+                        | Statement::GlobalDescriptorTable { .. }
+                        | Statement::FxState { .. }
+                        | Statement::PrivilegeExit { .. }
+                        | Statement::AssemblyAdjacent { .. }
+                        | Statement::AssemblyGraph { .. }
+                        | Statement::Observe { .. }
+                        | Statement::CaptureReference { .. }
+                        | Statement::Witness { .. }
+                        | Statement::Declare { .. }
+                        | Statement::Decompose { .. }
+                        | Statement::ProveCase { .. }
+                        | Statement::Store { .. }
+                        | Statement::Evaluate { .. }
+                        | Statement::Dispatch { .. }
+                        | Statement::Arm { .. } => {}
                     }
                 }
             }

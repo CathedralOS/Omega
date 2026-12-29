@@ -325,7 +325,13 @@ impl<'a> DescriptorDataflow<'a> {
                             Origin::IncomingContents(_, address) if address.window.is_some() => {
                                 *address = address.then(projection);
                             }
-                            _ => {}
+                            Origin::Provider(_)
+                            | Origin::Incoming(_)
+                            | Origin::IncomingContents(..)
+                            | Origin::ProducedContents(_)
+                            | Origin::OwnerBacking(_)
+                            | Origin::Storage(_)
+                            | Origin::CapturedStorage(_) => {}
                         }
                         origin
                     })

@@ -443,7 +443,7 @@ pub(crate) fn forward_fixed_views(
                         SelectedCasePayloadTransport::Unmaterialized { parameter } => {
                             mark_edge_def(vregs, parameter);
                         }
-                        _ => {}
+                        SelectedCasePayloadTransport::Unused => {}
                     }
                 }
             }

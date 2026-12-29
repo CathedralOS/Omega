@@ -479,7 +479,25 @@ impl IndexBounds {
                     self.add_not_equal(left, right);
                 }
             }
-            _ => {}
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => {}
         }
     }
 
@@ -515,7 +533,27 @@ impl IndexBounds {
             Proposition::IntegerMathLessOrEqual(left, right) => {
                 self.add_strict(right.clone(), left.clone())
             }
-            _ => {}
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => {}
         }
     }
 
@@ -1044,7 +1082,27 @@ fn collect_call_ensures_facts(
                     out.push((BoolFact::AtMost(substituted_left, substituted_right), false));
                 }
             }
-            _ => {}
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => {}
         },
         Proposition::Disjunction(parts) => {
             if let Some((left, right)) = disequality_from_disjunction(parts)
@@ -1054,7 +1112,25 @@ fn collect_call_ensures_facts(
                 out.push((BoolFact::Equal(substituted_left, substituted_right), false));
             }
         }
-        _ => {}
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => {}
     }
 }
 
@@ -1208,7 +1284,116 @@ impl IndexRelations {
                                 booleans.set(result.id, BoolFact::AtMost(left_term, right_term));
                             }
                         }
-                        _ => {}
+                        Op::CpuSupports { .. }
+                        | Op::ActivateTaskRegister { .. }
+                        | Op::PackedIntegerUnary { .. }
+                        | Op::PackedIntegerBinary { .. }
+                        | Op::PackedIntegerTernary { .. }
+                        | Op::PackedFloatUnary { .. }
+                        | Op::PackedFloatBinary { .. }
+                        | Op::PackedFloatTernary { .. }
+                        | Op::ReadTaskRegister { .. }
+                        | Op::ReloadSegmentDescriptors { .. }
+                        | Op::ReadSegmentSelector { .. }
+                        | Op::ReadScalarApplication { .. }
+                        | Op::EstablishNativeCodeLayout { .. }
+                        | Op::MachineAddress { .. }
+                        | Op::BorrowAt { .. }
+                        | Op::UpgradeMutability { .. }
+                        | Op::StorageAddress { .. }
+                        | Op::StorageAlignment { .. }
+                        | Op::FixedArrayLength { .. }
+                        | Op::GlobalDescriptorTable { .. }
+                        | Op::FxState { .. }
+                        | Op::EstablishAccessReference { .. }
+                        | Op::EstablishReference { .. }
+                        | Op::ReleaseReference { .. }
+                        | Op::EstablishScalarArray { .. }
+                        | Op::EstablishActivationClaim { .. }
+                        | Op::ReleaseActivationClaim { .. }
+                        | Op::SplitActivationClaim { .. }
+                        | Op::MergeActivationClaim { .. }
+                        | Op::EstablishStructuralArray { .. }
+                        | Op::EstablishZeroedStructural { .. }
+                        | Op::EstablishStructuralLocal { .. }
+                        | Op::EstablishPrimitiveLocal { .. }
+                        | Op::PrimitiveScalarRead { .. }
+                        | Op::StructuralByteSequenceFieldLength { .. }
+                        | Op::StructuralByteSequenceFieldByteStore { .. }
+                        | Op::WriteOnlyPrimitiveStore { .. }
+                        | Op::ByteSequenceStore { .. }
+                        | Op::StructuralByteSequenceFieldStore { .. }
+                        | Op::StructuralByteViewFieldStore { .. }
+                        | Op::StructuralByteSequenceFieldRead { .. }
+                        | Op::StructuralScalarFieldStore { .. }
+                        | Op::MoveStructuralField { .. }
+                        | Op::StoreStructuralField { .. }
+                        | Op::EstablishScalarCase { .. }
+                        | Op::EstablishStructuralCase { .. }
+                        | Op::StructuralCaseMembership { .. }
+                        | Op::MoveStructuralValue { .. }
+                        | Op::DecomposeStructuralValue { .. }
+                        | Op::TransformContent { .. }
+                        | Op::StructuralLeafCopy { .. }
+                        | Op::StructuralCaseLeafCopy { .. }
+                        | Op::EstablishByteSequenceConcatenation { .. }
+                        | Op::EstablishByteSequenceLiteral { .. }
+                        | Op::ByteSequenceLength { .. }
+                        | Op::ByteSequenceRead { .. }
+                        | Op::ByteSequenceWrite { .. }
+                        | Op::ByteSequenceSubslice { .. }
+                        | Op::ByteSequencePredicate { .. }
+                        | Op::ByteSequenceEqual { .. }
+                        | Op::EstablishElementView { .. }
+                        | Op::EstablishMutableElementView { .. }
+                        | Op::ElementViewLength { .. }
+                        | Op::ElementViewRead { .. }
+                        | Op::ElementViewSubslice { .. }
+                        | Op::ElementViewFixedArray { .. }
+                        | Op::ElementViewWrite { .. }
+                        | Op::EstablishTrivialAffineLocal { .. }
+                        | Op::EstablishRecord { .. }
+                        | Op::SelectMachine { .. }
+                        | Op::CallMachine { .. }
+                        | Op::Call { .. }
+                        | Op::CallUnit { .. }
+                        | Op::CallStructuralScalar { .. }
+                        | Op::CallStructural { .. }
+                        | Op::CallStructuralWithScalarArguments { .. }
+                        | Op::BoundaryCall { .. }
+                        | Op::PortWrite { .. }
+                        | Op::RegisterAccess { .. }
+                        | Op::IeeeFloatConstant { .. }
+                        | Op::FloatResultPolicy { .. }
+                        | Op::IeeeFloatCompare { .. }
+                        | Op::ScalarRepresentationView { .. }
+                        | Op::NearestIeeeFloatFusedMultiplyAdd { .. }
+                        | Op::BooleanStructuralField { .. }
+                        | Op::ScalarStructuralField { .. }
+                        | Op::IntegerBitwiseNot { .. }
+                        | Op::IntegerBitOp { .. }
+                        | Op::IntegerBitwiseAnd { .. }
+                        | Op::IntegerBitwiseOr { .. }
+                        | Op::IntegerBitwiseXor { .. }
+                        | Op::WrappingIntegerShiftLeft { .. }
+                        | Op::WrappingIntegerShiftRight { .. }
+                        | Op::ExactIntegerShiftLeft { .. }
+                        | Op::ExactIntegerShiftRight { .. }
+                        | Op::ExactIntegerDivide { .. }
+                        | Op::ExactIntegerRemainder { .. }
+                        | Op::WrappingIntegerDivide { .. }
+                        | Op::WrappingIntegerRemainder { .. }
+                        | Op::SaturatingIntegerDivide { .. }
+                        | Op::SaturatingIntegerRemainder { .. }
+                        | Op::WrappingIntegerAdd { .. }
+                        | Op::SaturatingIntegerAdd { .. }
+                        | Op::WrappingIntegerSubtract { .. }
+                        | Op::SaturatingIntegerSubtract { .. }
+                        | Op::WrappingIntegerMultiply { .. }
+                        | Op::SaturatingIntegerMultiply { .. }
+                        | Op::TrappingInteger { .. }
+                        | Op::AtomicAccess { .. }
+                        | Op::AtomicFence { .. } => {}
                     }
                 }
             }
@@ -1249,7 +1434,126 @@ impl IndexRelations {
                         | Op::CallStructuralScalar {
                             callee, arguments, ..
                         } => (*callee, arguments),
-                        _ => continue,
+                        Op::CpuSupports { .. }
+                        | Op::ActivateTaskRegister { .. }
+                        | Op::PackedIntegerUnary { .. }
+                        | Op::PackedIntegerBinary { .. }
+                        | Op::PackedIntegerTernary { .. }
+                        | Op::PackedFloatUnary { .. }
+                        | Op::PackedFloatBinary { .. }
+                        | Op::PackedFloatTernary { .. }
+                        | Op::ReadTaskRegister { .. }
+                        | Op::ReloadSegmentDescriptors { .. }
+                        | Op::ReadSegmentSelector { .. }
+                        | Op::ReadScalarApplication { .. }
+                        | Op::EstablishNativeCodeLayout { .. }
+                        | Op::MachineAddress { .. }
+                        | Op::BorrowAt { .. }
+                        | Op::UpgradeMutability { .. }
+                        | Op::StorageAddress { .. }
+                        | Op::StorageAlignment { .. }
+                        | Op::FixedArrayLength { .. }
+                        | Op::GlobalDescriptorTable { .. }
+                        | Op::FxState { .. }
+                        | Op::EstablishAccessReference { .. }
+                        | Op::EstablishReference { .. }
+                        | Op::ReleaseReference { .. }
+                        | Op::EstablishScalarArray { .. }
+                        | Op::EstablishActivationClaim { .. }
+                        | Op::ReleaseActivationClaim { .. }
+                        | Op::SplitActivationClaim { .. }
+                        | Op::MergeActivationClaim { .. }
+                        | Op::EstablishStructuralArray { .. }
+                        | Op::EstablishZeroedStructural { .. }
+                        | Op::EstablishStructuralLocal { .. }
+                        | Op::EstablishPrimitiveLocal { .. }
+                        | Op::PrimitiveScalarRead { .. }
+                        | Op::StructuralByteSequenceFieldLength { .. }
+                        | Op::StructuralByteSequenceFieldByteStore { .. }
+                        | Op::WriteOnlyPrimitiveStore { .. }
+                        | Op::ByteSequenceStore { .. }
+                        | Op::StructuralByteSequenceFieldStore { .. }
+                        | Op::StructuralByteViewFieldStore { .. }
+                        | Op::StructuralByteSequenceFieldRead { .. }
+                        | Op::StructuralScalarFieldStore { .. }
+                        | Op::MoveStructuralField { .. }
+                        | Op::StoreStructuralField { .. }
+                        | Op::EstablishScalarCase { .. }
+                        | Op::EstablishStructuralCase { .. }
+                        | Op::StructuralCaseMembership { .. }
+                        | Op::MoveStructuralValue { .. }
+                        | Op::DecomposeStructuralValue { .. }
+                        | Op::TransformContent { .. }
+                        | Op::StructuralLeafCopy { .. }
+                        | Op::StructuralCaseLeafCopy { .. }
+                        | Op::EstablishByteSequenceConcatenation { .. }
+                        | Op::EstablishByteSequenceLiteral { .. }
+                        | Op::ByteSequenceLength { .. }
+                        | Op::ByteSequenceRead { .. }
+                        | Op::ByteSequenceWrite { .. }
+                        | Op::ByteSequenceSubslice { .. }
+                        | Op::ByteSequencePredicate { .. }
+                        | Op::ByteSequenceEqual { .. }
+                        | Op::EstablishElementView { .. }
+                        | Op::EstablishMutableElementView { .. }
+                        | Op::ElementViewLength { .. }
+                        | Op::ElementViewRead { .. }
+                        | Op::ElementViewSubslice { .. }
+                        | Op::ElementViewFixedArray { .. }
+                        | Op::ElementViewWrite { .. }
+                        | Op::EstablishTrivialAffineLocal { .. }
+                        | Op::EstablishRecord { .. }
+                        | Op::SelectMachine { .. }
+                        | Op::CallMachine { .. }
+                        | Op::CallUnit { .. }
+                        | Op::CallStructural { .. }
+                        | Op::CallStructuralWithScalarArguments { .. }
+                        | Op::BoundaryCall { .. }
+                        | Op::PortWrite { .. }
+                        | Op::RegisterAccess { .. }
+                        | Op::IntegerConstant { .. }
+                        | Op::BooleanConstant { .. }
+                        | Op::IeeeFloatConstant { .. }
+                        | Op::FloatResultPolicy { .. }
+                        | Op::IeeeFloatCompare { .. }
+                        | Op::ScalarRepresentationView { .. }
+                        | Op::NearestIeeeFloatFusedMultiplyAdd { .. }
+                        | Op::BooleanStructuralField { .. }
+                        | Op::ScalarStructuralField { .. }
+                        | Op::BooleanNot { .. }
+                        | Op::BooleanEqual { .. }
+                        | Op::IntegerEqual { .. }
+                        | Op::IntegerLessThan { .. }
+                        | Op::IntegerLessOrEqual { .. }
+                        | Op::IntegerBitwiseNot { .. }
+                        | Op::IntegerBitOp { .. }
+                        | Op::IntegerWiden { .. }
+                        | Op::IntegerExactCast { .. }
+                        | Op::IntegerBitwiseAnd { .. }
+                        | Op::IntegerBitwiseOr { .. }
+                        | Op::IntegerBitwiseXor { .. }
+                        | Op::WrappingIntegerShiftLeft { .. }
+                        | Op::WrappingIntegerShiftRight { .. }
+                        | Op::ExactIntegerShiftLeft { .. }
+                        | Op::ExactIntegerShiftRight { .. }
+                        | Op::ExactIntegerAdd { .. }
+                        | Op::ExactIntegerSubtract { .. }
+                        | Op::ExactIntegerMultiply { .. }
+                        | Op::ExactIntegerDivide { .. }
+                        | Op::ExactIntegerRemainder { .. }
+                        | Op::WrappingIntegerDivide { .. }
+                        | Op::WrappingIntegerRemainder { .. }
+                        | Op::SaturatingIntegerDivide { .. }
+                        | Op::SaturatingIntegerRemainder { .. }
+                        | Op::WrappingIntegerAdd { .. }
+                        | Op::SaturatingIntegerAdd { .. }
+                        | Op::WrappingIntegerSubtract { .. }
+                        | Op::SaturatingIntegerSubtract { .. }
+                        | Op::WrappingIntegerMultiply { .. }
+                        | Op::SaturatingIntegerMultiply { .. }
+                        | Op::TrappingInteger { .. }
+                        | Op::AtomicAccess { .. }
+                        | Op::AtomicFence { .. } => continue,
                     };
                     let sorted_machines = machines_by_id.get_or_insert_with(|| {
                         let mut list: Vec<_> = module
@@ -1370,7 +1674,15 @@ impl IndexRelations {
                         }
                     }
                 }
-                _ => {}
+                Terminator::EliminateEmpty { .. }
+                | Terminator::InvokeNoNormal { .. }
+                | Terminator::ExternalCompletion { .. }
+                | Terminator::StructuralCase { .. }
+                | Terminator::Return { .. }
+                | Terminator::ReturnUnit { .. }
+                | Terminator::ReturnStructural { .. }
+                | Terminator::Crash { .. }
+                | Terminator::PrivilegeExit { .. } => {}
             }
         }
         let mut block_fact_spans: Vec<(BlockId, usize, usize)> = Vec::new();

@@ -332,7 +332,14 @@ impl FixedIndexSymmetry {
                     }
                     self.refine_mask(mask);
                 }
-                _ => {}
+                DescriptorPathSegment::Field(_)
+                | DescriptorPathSegment::Case(_)
+                | DescriptorPathSegment::RuntimeIndex { .. }
+                | DescriptorPathSegment::Extent
+                | DescriptorPathSegment::RepresentationView { .. }
+                | DescriptorPathSegment::Referent
+                | DescriptorPathSegment::AnyElement
+                | DescriptorPathSegment::UnknownContents => {}
             }
         }
 
@@ -370,7 +377,14 @@ impl FixedIndexSymmetry {
                     }
                     self.refine_mask(mask);
                 }
-                _ => {}
+                DescriptorPathSegment::Field(_)
+                | DescriptorPathSegment::Case(_)
+                | DescriptorPathSegment::RuntimeIndex { .. }
+                | DescriptorPathSegment::Extent
+                | DescriptorPathSegment::RepresentationView { .. }
+                | DescriptorPathSegment::Referent
+                | DescriptorPathSegment::AnyElement
+                | DescriptorPathSegment::UnknownContents => {}
             }
         }
         self.split_singletons(small_mask);
@@ -527,7 +541,14 @@ impl FixedIndexSymmetry {
                     }
                     self.refine_mask(mask);
                 }
-                _ => {}
+                DescriptorPathSegment::Field(_)
+                | DescriptorPathSegment::Case(_)
+                | DescriptorPathSegment::RuntimeIndex { .. }
+                | DescriptorPathSegment::Extent
+                | DescriptorPathSegment::RepresentationView { .. }
+                | DescriptorPathSegment::Referent
+                | DescriptorPathSegment::AnyElement
+                | DescriptorPathSegment::UnknownContents => {}
             }
         }
         self.split_singletons(small_mask);

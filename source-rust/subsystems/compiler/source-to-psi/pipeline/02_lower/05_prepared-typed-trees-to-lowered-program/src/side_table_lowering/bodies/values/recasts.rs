@@ -468,7 +468,36 @@ impl BodyLowerer<'_, '_> {
                         source,
                     ));
                 }
-                _ => {}
+                (
+                    Some(
+                        StorageShape::Opaque
+                        | StorageShape::BorrowingOpaque { .. }
+                        | StorageShape::TypeParameter(..)
+                        | StorageShape::Record(..)
+                        | StorageShape::Sum(..)
+                        | StorageShape::ByteSequence(..)
+                        | StorageShape::Reference { .. }
+                        | StorageShape::ElementView { .. }
+                        | StorageShape::FixedArray { .. }
+                        | StorageShape::AtomicCell(..)
+                        | StorageShape::PrimitiveScalar { .. },
+                    )
+                    | None,
+                    Some(
+                        StorageShape::Opaque
+                        | StorageShape::BorrowingOpaque { .. }
+                        | StorageShape::TypeParameter(..)
+                        | StorageShape::Record(..)
+                        | StorageShape::Sum(..)
+                        | StorageShape::ByteSequence(..)
+                        | StorageShape::Reference { .. }
+                        | StorageShape::ElementView { .. }
+                        | StorageShape::FixedArray { .. }
+                        | StorageShape::AtomicCell(..)
+                        | StorageShape::PrimitiveScalar { .. },
+                    )
+                    | None,
+                ) => {}
             }
         }
         if window.is_none()

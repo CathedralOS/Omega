@@ -1950,7 +1950,10 @@ impl<'a> SideTableContext<'a> {
                         member_index: index,
                     });
                 }
-                _ => {}
+                ConformanceMember::Machine(_)
+                | ConformanceMember::TraitDefault { .. }
+                | ConformanceMember::Synthesized(_)
+                | ConformanceMember::Selection { .. } => {}
             }
         }
         let index = self.defaults.iter().position(|entry| {

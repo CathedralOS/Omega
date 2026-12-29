@@ -432,7 +432,9 @@ fn validate_subject_rosters(
                 {
                     return Err("an evidence Requires lane cannot depend on its future result");
                 }
-                _ => {}
+                EvidenceArgumentSubject::Result { .. }
+                | EvidenceArgumentSubject::Closed { .. }
+                | EvidenceArgumentSubject::Unknown { .. } => {}
             }
         }
     }

@@ -2420,7 +2420,16 @@ impl crate::InterpretedProviderSelections {
                             Some(alias) => alias,
                             None => continue,
                         },
-                        _ => continue,
+                        Item::Capability(_)
+                        | Item::Const(_)
+                        | Item::Data(_)
+                        | Item::Domain(_)
+                        | Item::Measure(_)
+                        | Item::Package(_)
+                        | Item::Use(_)
+                        | Item::Machine(_)
+                        | Item::Trait(_)
+                        | Item::TypeAlias(_) => continue,
                     };
                     if files.source_is_selected(identifier.source_span().source_id) {
                         index.insert(identifier.as_str(syntax), handle);

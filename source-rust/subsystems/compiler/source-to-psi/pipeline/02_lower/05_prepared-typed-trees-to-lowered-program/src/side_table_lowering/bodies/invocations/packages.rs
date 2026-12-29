@@ -264,7 +264,15 @@ impl BodyLowerer<'_, '_> {
                 }
                 *cases = std::sync::Arc::from(updated_cases);
             }
-            _ => {}
+            StorageShape::Opaque
+            | StorageShape::BorrowingOpaque { .. }
+            | StorageShape::TypeParameter(_)
+            | StorageShape::ByteSequence(_)
+            | StorageShape::Reference { .. }
+            | StorageShape::ElementView { .. }
+            | StorageShape::FixedArray { .. }
+            | StorageShape::AtomicCell(..)
+            | StorageShape::PrimitiveScalar { .. } => {}
         }
         crate::body::expressions::mutate_arc_slice(&mut cloned.erased, |erased_list| {
             for erased in erased_list {
@@ -934,11 +942,77 @@ impl BodyLowerer<'_, '_> {
                                         .push((binder_index, ValueType::Scalar(*scalar, *qual)));
                                 }
                             }
-                            _ => {}
+                            (
+                                ValueType::Scalar(..)
+                                | ValueType::Record(..)
+                                | ValueType::Rigid(..),
+                                ValueType::Scalar(..)
+                                | ValueType::Record(..)
+                                | ValueType::Rigid(..),
+                            ) => {}
                         }
                     }
                 }
-                _ => {}
+                (
+                    ValueType::Scalar(..) | ValueType::Rigid(..),
+                    ExpressionKind::CpuSupports(..)
+                    | ExpressionKind::Atomic(..)
+                    | ExpressionKind::RegisterAccess { .. }
+                    | ExpressionKind::DescriptorControl(..)
+                    | ExpressionKind::Applied { .. }
+                    | ExpressionKind::TheoremApplication { .. }
+                    | ExpressionKind::SavedSubject(..)
+                    | ExpressionKind::TestMembership { .. }
+                    | ExpressionKind::Integer(..)
+                    | ExpressionKind::WideInteger(..)
+                    | ExpressionKind::Float(..)
+                    | ExpressionKind::Boolean(..)
+                    | ExpressionKind::Zero
+                    | ExpressionKind::MachineValue { .. }
+                    | ExpressionKind::ByteLiteral(..)
+                    | ExpressionKind::StorageLocation { .. }
+                    | ExpressionKind::CollectionMeasure { .. }
+                    | ExpressionKind::PackedInteger { .. }
+                    | ExpressionKind::ByteSequencePredicate { .. }
+                    | ExpressionKind::ErasedApplication(..)
+                    | ExpressionKind::ScalarApplication { .. }
+                    | ExpressionKind::ByteElement { .. }
+                    | ExpressionKind::ByteWordLoad { .. }
+                    | ExpressionKind::CpuHint { .. }
+                    | ExpressionKind::ByteWordStore { .. }
+                    | ExpressionKind::CollectionSubslice { .. }
+                    | ExpressionKind::CollectionFixedArray { .. }
+                    | ExpressionKind::CollectionView { .. }
+                    | ExpressionKind::Array { .. }
+                    | ExpressionKind::Index { .. }
+                    | ExpressionKind::Slot(..)
+                    | ExpressionKind::OwnedTemporary { .. }
+                    | ExpressionKind::Record { .. }
+                    | ExpressionKind::Field { .. }
+                    | ExpressionKind::Case { .. }
+                    | ExpressionKind::Payload { .. }
+                    | ExpressionKind::IsCase { .. }
+                    | ExpressionKind::Match { .. }
+                    | ExpressionKind::Block { .. }
+                    | ExpressionKind::Strict { .. }
+                    | ExpressionKind::Not(..)
+                    | ExpressionKind::BitwiseNot(..)
+                    | ExpressionKind::IntegerBitOp { .. }
+                    | ExpressionKind::Cast(..)
+                    | ExpressionKind::Requalify(..)
+                    | ExpressionKind::Establish { .. }
+                    | ExpressionKind::RequireValueIndices { .. }
+                    | ExpressionKind::ShortCircuit { .. }
+                    | ExpressionKind::Borrow { .. }
+                    | ExpressionKind::EstablishAccessReference { .. }
+                    | ExpressionKind::Referent(..)
+                    | ExpressionKind::NativeBorrow { .. }
+                    | ExpressionKind::EstablishActivationClaim { .. }
+                    | ExpressionKind::ReleaseActivationClaim { .. }
+                    | ExpressionKind::NativeCodeLayout { .. }
+                    | ExpressionKind::MachineAddress { .. }
+                    | ExpressionKind::Call { .. },
+                ) => {}
             }
         }
         for (index, actual) in supplied_witnesses {

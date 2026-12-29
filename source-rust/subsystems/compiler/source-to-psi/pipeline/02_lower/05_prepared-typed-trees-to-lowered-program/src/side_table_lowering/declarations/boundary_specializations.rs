@@ -157,7 +157,21 @@ pub(super) fn infer_generic_boundary_type_args(
                 }
             }
         }
-        _ => {}
+        typed_trees::side_table::TypeKind::Unit
+        | typed_trees::side_table::TypeKind::Bool
+        | typed_trees::side_table::TypeKind::Never
+        | typed_trees::side_table::TypeKind::Str
+        | typed_trees::side_table::TypeKind::Int
+        | typed_trees::side_table::TypeKind::Float
+        | typed_trees::side_table::TypeKind::UntypedInt
+        | typed_trees::side_table::TypeKind::UntypedFloat
+        | typed_trees::side_table::TypeKind::Data
+        | typed_trees::side_table::TypeKind::Reference
+        | typed_trees::side_table::TypeKind::Machine
+        | typed_trees::side_table::TypeKind::MathematicalSort
+        | typed_trees::side_table::TypeKind::MathematicalInteger
+        | typed_trees::side_table::TypeKind::PolicyInteger
+        | typed_trees::side_table::TypeKind::ConstInteger => {}
     }
 }
 
@@ -1666,7 +1680,48 @@ pub(super) fn register_specialized_generic_boundary_machines(
                                 &type_args,
                             )?;
                         }
-                        _ => {}
+                        Intrinsic::ActivationPrepare
+                        | Intrinsic::ActivationStepFixed
+                        | Intrinsic::ActivationStepFixedProgress
+                        | Intrinsic::ActivationStepSplit
+                        | Intrinsic::ActivationStepSplitProgress
+                        | Intrinsic::ActivationPark
+                        | Intrinsic::ActivationResume
+                        | Intrinsic::ActivationParkShared
+                        | Intrinsic::ActivationParkMutable
+                        | Intrinsic::ActivationOpenLease
+                        | Intrinsic::ActivationLeaseGet
+                        | Intrinsic::ActivationLeaseGetMutable
+                        | Intrinsic::ActivationResumeLease
+                        | Intrinsic::LayoutTargetFacts
+                        | Intrinsic::StaticInterruptInstall
+                        | Intrinsic::StaticInterruptContext
+                        | Intrinsic::StaticInterruptBeginCompletion
+                        | Intrinsic::StaticInterruptFinishCompletion
+                        | Intrinsic::StaticInterruptArrivalFrame
+                        | Intrinsic::AccessView
+                        | Intrinsic::AlphaConsoleReadByte
+                        | Intrinsic::AlphaConsoleWriteByte
+                        | Intrinsic::NumericPrimitive
+                        | Intrinsic::ActivationTryClaim
+                        | Intrinsic::ActivationClaimBytes
+                        | Intrinsic::ActivationClaimRelease
+                        | Intrinsic::NativeBorrowSharedAt
+                        | Intrinsic::NativeBorrowMutableAt
+                        | Intrinsic::NativeBorrowSharedSliceAt
+                        | Intrinsic::NativeBorrowMutableSliceAt
+                        | Intrinsic::NativeBorrowUpgrade
+                        | Intrinsic::CoreResidentInitialize
+                        | Intrinsic::CoreResidentInitializePinned
+                        | Intrinsic::CoreResidentMoveOut
+                        | Intrinsic::CoreResidentBorrowMut
+                        | Intrinsic::CoreResidentBorrowPinnedMut
+                        | Intrinsic::CoreResidentPinnedAsRef
+                        | Intrinsic::CoreResidentPinnedFieldMut
+                        | Intrinsic::CoreResidentStackBackingOpen
+                        | Intrinsic::CoreResidentStackBackingClose
+                        | Intrinsic::CoreResidentBorrowSliceMut
+                        | Intrinsic::CoreEach(_) => {}
                     }
                 }
 

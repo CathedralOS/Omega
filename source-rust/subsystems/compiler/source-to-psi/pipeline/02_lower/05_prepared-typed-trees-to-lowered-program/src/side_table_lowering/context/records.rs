@@ -866,7 +866,26 @@ impl<'a> SideTableContext<'a> {
                         "type mismatch: the parameter it is passed for requires `{name}` with `{parameter} = {required}` but this value supplies {supplied}"
                     ));
                 }
-                _ => {}
+                (
+                    CanonicalGenericArg::Witness(..)
+                    | CanonicalGenericArg::ValueIndex
+                    | CanonicalGenericArg::Raw(..)
+                    | CanonicalGenericArg::ConstU64(..)
+                    | CanonicalGenericArg::ConstBool(..)
+                    | CanonicalGenericArg::GenericInstance { .. }
+                    | CanonicalGenericArg::ConformanceValue { .. }
+                    | CanonicalGenericArg::Reference { .. }
+                    | CanonicalGenericArg::Slice(..),
+                    CanonicalGenericArg::Witness(..)
+                    | CanonicalGenericArg::ValueIndex
+                    | CanonicalGenericArg::Raw(..)
+                    | CanonicalGenericArg::ConstU64(..)
+                    | CanonicalGenericArg::ConstBool(..)
+                    | CanonicalGenericArg::GenericInstance { .. }
+                    | CanonicalGenericArg::ConformanceValue { .. }
+                    | CanonicalGenericArg::Reference { .. }
+                    | CanonicalGenericArg::Slice(..),
+                ) => {}
             }
         }
         None
@@ -1202,7 +1221,24 @@ impl<'a> SideTableContext<'a> {
                             .collect();
                         (parent_row.data_first, substituted_arguments)
                     }
-                    _ => continue,
+                    TypeKind::Unit
+                    | TypeKind::Bool
+                    | TypeKind::Never
+                    | TypeKind::Str
+                    | TypeKind::Int
+                    | TypeKind::Float
+                    | TypeKind::UntypedInt
+                    | TypeKind::UntypedFloat
+                    | TypeKind::GenericParam
+                    | TypeKind::Reference
+                    | TypeKind::Slice
+                    | TypeKind::Array
+                    | TypeKind::Tuple
+                    | TypeKind::Machine
+                    | TypeKind::MathematicalSort
+                    | TypeKind::MathematicalInteger
+                    | TypeKind::PolicyInteger
+                    | TypeKind::ConstInteger => continue,
                 };
                 if visited_traits
                     .iter()
@@ -1573,7 +1609,11 @@ impl<'a> SideTableContext<'a> {
                     }
                 }
             }
-            _ => {}
+            syntax_trees::types::TypeReferenceNode::Callable { .. }
+            | syntax_trees::types::TypeReferenceNode::ConstExpression(_)
+            | syntax_trees::types::TypeReferenceNode::Named(_)
+            | syntax_trees::types::TypeReferenceNode::SomeOpening(_)
+            | syntax_trees::types::TypeReferenceNode::Unit => {}
         }
     }
 
@@ -1683,7 +1723,7 @@ impl<'a> SideTableContext<'a> {
                         }
                     }
                 }
-                _ => {}
+                syntax_trees::item::DataMember::Retired { .. } => {}
             }
         }
         definition.lifetime_parameters.iter().any(|param| {

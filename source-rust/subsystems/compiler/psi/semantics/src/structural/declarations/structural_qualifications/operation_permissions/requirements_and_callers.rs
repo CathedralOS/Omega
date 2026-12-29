@@ -132,7 +132,17 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
                 _ if include_contents => {
                     collect_governed_scalar_requirements(self.module, types, tip.id, requirements);
                 }
-                _ => {}
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::TypeParameter => {}
             }
         }
         if requirements.len() > 1 {
@@ -1198,7 +1208,11 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
                                     "atomic access requires an atomic observation rule",
                                 )?;
                             }
-                            _ => {}
+                            AccessOperation::Read
+                            | AccessOperation::Take
+                            | AccessOperation::Write
+                            | AccessOperation::CompoundMutation
+                            | AccessOperation::Swap => {}
                         }
                     }
                     Some((
@@ -1250,7 +1264,9 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
                                         "this external field observation does not permit this operation",
                                     )?;
                                 }
-                                _ => {}
+                                AccessOperation::Read
+                                | AccessOperation::Take
+                                | AccessOperation::Write => {}
                             }
                         }
                     }

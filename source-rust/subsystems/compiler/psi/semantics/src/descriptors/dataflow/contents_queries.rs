@@ -791,7 +791,11 @@ fn collapse_fixed_ranges(path: &mut [StructuralPathSegment]) -> Option<&[Structu
                 }
             }
             _ if active.is_some() => return None,
-            _ => {}
+            StructuralPathSegment::AllElements
+            | StructuralPathSegment::Case(_)
+            | StructuralPathSegment::Field(_)
+            | StructuralPathSegment::RepresentationView { .. }
+            | StructuralPathSegment::Referent => {}
         }
         if written != read {
             path.swap(written, read);

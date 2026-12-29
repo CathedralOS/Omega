@@ -416,7 +416,28 @@ pub(super) fn storage_projection_regions(
                     borrowed,
                 ) if borrowed.is_borrowed_byte_carrier() => (carrier, position, false, None),
                 (StructuralPathSegment::Referent, _) => return None,
-                _ => continue,
+                (
+                    StructuralPathSegment::AllElements
+                    | StructuralPathSegment::Case(..)
+                    | StructuralPathSegment::Field(..)
+                    | StructuralPathSegment::FixedIndex(..)
+                    | StructuralPathSegment::FixedRange { .. }
+                    | StructuralPathSegment::RuntimeIndex { .. }
+                    | StructuralPathSegment::RepresentationView { .. },
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::PrimitiveScalar(..)
+                    | StructuralTypeShape::ByteSequence(..)
+                    | StructuralTypeShape::ElementView { .. }
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::FixedArray { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::AtomicCell(..)
+                    | StructuralTypeShape::TypeParameter,
+                ) => continue,
             };
         let carrier_layout = shape(carrier, declarations)?;
         let descriptor_size = descriptor_size.unwrap_or(carrier_layout.byte_size);

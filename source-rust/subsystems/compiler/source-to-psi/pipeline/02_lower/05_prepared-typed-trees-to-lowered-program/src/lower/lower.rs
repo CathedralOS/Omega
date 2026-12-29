@@ -1658,7 +1658,18 @@ impl<'a> Lowering<'a> {
                     record(when_true.target, &when_true.arguments);
                     record(when_false.target, &when_false.arguments);
                 }
-                _ => {}
+                Some(
+                    Terminator::EliminateEmpty { .. }
+                    | Terminator::InvokeNoNormal { .. }
+                    | Terminator::ExternalCompletion { .. }
+                    | Terminator::StructuralCase { .. }
+                    | Terminator::Return { .. }
+                    | Terminator::ReturnUnit { .. }
+                    | Terminator::ReturnStructural { .. }
+                    | Terminator::Crash { .. }
+                    | Terminator::PrivilegeExit { .. },
+                )
+                | None => {}
             }
         }
         if incoming_pairs.len() > 1 && !incoming_pairs.is_sorted_by_key(|&(parameter, _)| parameter)

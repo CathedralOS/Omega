@@ -297,7 +297,14 @@ pub fn partition_root_and_callback_bindings_from_side_tables(
                     traits_by_symbol.insert(symbol.raw(), handle);
                 }
             }
-            _ => {}
+            Item::Capability(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Use(_)
+            | Item::TypeAlias(_) => {}
         }
     }
     let mut bindings: Vec<SideTablePrivateCallbackSlotBinding> =

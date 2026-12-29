@@ -316,7 +316,26 @@ fn mathematical_integer_carrier_bound(left: &IntegerMathTerm, right: &IntegerMat
         {
             return true;
         }
-        _ => {}
+        (
+            IntegerMathTerm::IntegerLiteral(..)
+            | IntegerMathTerm::MathValue { .. }
+            | IntegerMathTerm::Embed(..)
+            | IntegerMathTerm::Add(..)
+            | IntegerMathTerm::Subtract(..)
+            | IntegerMathTerm::Multiply(..)
+            | IntegerMathTerm::ShiftLeft { .. }
+            | IntegerMathTerm::Quotient(..)
+            | IntegerMathTerm::Remainder(..),
+            IntegerMathTerm::IntegerLiteral(..)
+            | IntegerMathTerm::MathValue { .. }
+            | IntegerMathTerm::Embed(..)
+            | IntegerMathTerm::Add(..)
+            | IntegerMathTerm::Subtract(..)
+            | IntegerMathTerm::Multiply(..)
+            | IntegerMathTerm::ShiftLeft { .. }
+            | IntegerMathTerm::Quotient(..)
+            | IntegerMathTerm::Remainder(..),
+        ) => {}
     }
     let (literal, source_type, lower) = match (left, right) {
         (

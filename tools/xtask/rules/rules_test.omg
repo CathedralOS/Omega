@@ -934,7 +934,9 @@ public machine test_fail_open_pattern_ratchet_counts_rust_and_omega_violations()
     reaches |virtual_memory|::OsPageMemory
 {
     let rust_sample: @[u8] = "fn check(x: Option<u32>, tag: u8) -> Result<bool8, ()> {\n    let a = x.unwrap_or(true);\n    let b = match x {\n        Some(_) => false,\n        None => true,\n    };\n    let c = match tag {\n        0 => Ok(false),\n        _ => Ok(true),\n    };\n    // Commented out: None => true, _ => true, .unwrap_or(true)\n    let s = \"string literal: None => true _ => Ok(())\";\n    let safe = match tag {\n        0 => true,\n        _ => false,\n    };\n    c\n}\n#[cfg(test)]\nmod tests {\n    fn helper(x: Option<u32>) -> bool8 {\n        x.unwrap_or(true)\n    }\n}\n";
-    require_equal_u64(|ratchet|::count_fail_open_patterns_rust(rust_sample), 3u64);
+    let silent_arms: @[u8] = "match kind { Known => {}, _ => { /* ignored */ } }\nmatch kind { None => continue, _\n => continue, }\n// _ => {}\nlet text = \"_ => continue\";\nmatch kind { value_ => {}, _ => continue_work(), }";
+    require_equal_u64(|ratchet|::count_fail_open_patterns_rust(silent_arms, true), 2u64);
+    require_equal_u64(|ratchet|::count_fail_open_patterns_rust(rust_sample, false), 3u64);
 
     let omega_sample: @[u8] = "machine check(tag: u8) -> bool8 {\n    // comment: _ -> true\n    let s = \"_ -> true\";\n    match tag {\n        0u8 -> false,\n        _ -> true\n    }\n}\nmachine safe(tag: u8) -> bool8 {\n    match tag {\n        0u8 -> true,\n        _ -> false\n    }\n}\n";
     require_equal_u64(|ratchet|::count_fail_open_patterns_omega(omega_sample), 1u64);

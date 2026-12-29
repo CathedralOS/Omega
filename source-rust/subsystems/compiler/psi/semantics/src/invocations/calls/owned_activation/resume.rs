@@ -179,7 +179,7 @@ pub fn resume_shape(
             Some("toolchain::ResumeAttempt::Mismatch") if mismatch.is_none() => {
                 mismatch = Some(row);
             }
-            _ => {}
+            Some(_) | None => {}
         }
     }
     let (Some(ready), Some(mismatch)) = (ready, mismatch) else {
@@ -204,7 +204,7 @@ pub fn resume_shape(
             Some("toolchain::ResumeAttempt::Mismatch::value") if value_field.is_none() => {
                 value_field = Some(candidate);
             }
-            _ => {}
+            Some(_) | None => {}
         }
     }
     let (Some(owner_field), Some(permit_field), Some(value_field)) =

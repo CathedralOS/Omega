@@ -87,7 +87,14 @@ pub(super) fn sources_into(
                 add(&when_true.erased_arguments)?;
                 add(&when_false.erased_arguments)?;
             }
-            _ => {}
+            terminal_psi::Terminator::EliminateEmpty { .. }
+            | terminal_psi::Terminator::ExternalCompletion { .. }
+            | terminal_psi::Terminator::StructuralCase { .. }
+            | terminal_psi::Terminator::Return { .. }
+            | terminal_psi::Terminator::ReturnUnit { .. }
+            | terminal_psi::Terminator::ReturnStructural { .. }
+            | terminal_psi::Terminator::Crash { .. }
+            | terminal_psi::Terminator::PrivilegeExit { .. } => {}
         }
     }
     Ok(())

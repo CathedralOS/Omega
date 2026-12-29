@@ -259,7 +259,6 @@ pub(super) fn fold_rows(
                 && !inst.operands[0].early_clobber
                 && !inst.operands[1].early_clobber;
             if !has_fixed_or_tied {
-                #[allow(clippy::wildcard_enum_match_arm)]
                 // Targeted immediate-folding peephole match; unmatched instructions are left unchanged.
                 match inst.kind {
                     SelectedInstructionKind::MaterializeI64 { value }
@@ -2367,7 +2366,53 @@ pub(super) fn fold_rows(
                             }
                         }
                     }
-                    _ => {}
+                    SelectedInstructionKind::LoadPacked { .. }
+                    | SelectedInstructionKind::StorePacked { .. }
+                    | SelectedInstructionKind::Store { .. }
+                    | SelectedInstructionKind::AddressOffset { .. }
+                    | SelectedInstructionKind::ByteViewAddress
+                    | SelectedInstructionKind::Load64Indexed
+                    | SelectedInstructionKind::LoadIndexed { .. }
+                    | SelectedInstructionKind::StoreIndexed { .. }
+                    | SelectedInstructionKind::CompareMemI64 { .. }
+                    | SelectedInstructionKind::CompareMemI64Immediate { .. }
+                    | SelectedInstructionKind::AddMemI64 { .. }
+                    | SelectedInstructionKind::Load64 { .. }
+                    | SelectedInstructionKind::Load64Pair { .. }
+                    | SelectedInstructionKind::Store64Pair { .. }
+                    | SelectedInstructionKind::Store64 { .. }
+                    | SelectedInstructionKind::Load64Frame { .. }
+                    | SelectedInstructionKind::Store8Frame { .. }
+                    | SelectedInstructionKind::Store16Frame { .. }
+                    | SelectedInstructionKind::Store32Frame { .. }
+                    | SelectedInstructionKind::LoadFloat64Frame { .. }
+                    | SelectedInstructionKind::StoreFloat64Frame { .. }
+                    | SelectedInstructionKind::FrameAddress { .. }
+                    | SelectedInstructionKind::ImageAddress { .. }
+                    | SelectedInstructionKind::MaterializeI64 { .. }
+                    | SelectedInstructionKind::CopyI64
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
                 }
             } else if is_fixed_count_shift {
                 let left_register = inst.operands[0].virtual_register;
@@ -2398,10 +2443,6 @@ pub(super) fn fold_rows(
                         && let Some(erow) = ext_row
                         && can_rewrite(erow, 2, inst)
                     {
-                        #[allow(
-                            clippy::wildcard_enum_match_arm,
-                            reason = "guarded by is_fixed_count_shift matching only the six 64-bit shift kinds"
-                        )]
                         let immediate_kind = match inst.kind {
                             SelectedInstructionKind::WrappingShiftLeftI64
                             | SelectedInstructionKind::ExactShiftLeftI64 { .. } => {
@@ -2421,7 +2462,50 @@ pub(super) fn fold_rows(
                                     shift: constant as u8,
                                 })
                             }
-                            _ => None,
+                            SelectedInstructionKind::AddShiftedLeftI64 { .. }
+                            | SelectedInstructionKind::ShiftedAluI64 { .. }
+                            | SelectedInstructionKind::ShiftedAluI32 { .. }
+                            | SelectedInstructionKind::MaterializeI64 { .. }
+                            | SelectedInstructionKind::CopyI64
+                            | SelectedInstructionKind::Bmi2WrappingShiftI64 { .. }
+                            | SelectedInstructionKind::Bmi2ExactShiftI64 { .. }
+                            | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
+                            | SelectedInstructionKind::ShiftRightU64Immediate { .. }
+                            | SelectedInstructionKind::ShiftRightI64Immediate { .. }
+                            | SelectedInstructionKind::RotateRightI64Immediate { .. }
+                            | SelectedInstructionKind::RotateRightI32Immediate { .. }
+                            | SelectedInstructionKind::ExtractBitsU64 { .. }
+                            | selected_instructions::selected_instruction_family!(packed_memory)
+                            | selected_instructions::selected_instruction_family!(packed_float)
+                            | selected_instructions::selected_instruction_family!(
+                                packed_integer_arithmetic
+                            )
+                            | selected_instructions::selected_instruction_family!(packed_shifts)
+                            | selected_instructions::selected_instruction_family!(
+                                packed_width_changes
+                            )
+                            | selected_instructions::selected_instruction_family!(
+                                packed_permutation
+                            )
+                            | selected_instructions::selected_instruction_family!(packed_bitwise)
+                            | selected_instructions::selected_instruction_family!(
+                                packed_register
+                            )
+                            | selected_instructions::selected_instruction_family!(scalar_float)
+                            | selected_instructions::selected_instruction_family!(system)
+                            | selected_instructions::selected_instruction_family!(byte_sequence)
+                            | selected_instructions::selected_instruction_family!(frame_access)
+                            | selected_instructions::selected_instruction_family!(memory)
+                            | selected_instructions::selected_instruction_family!(branch)
+                            | selected_instructions::selected_instruction_family!(call_return)
+                            | selected_instructions::selected_instruction_family!(comparison)
+                            | selected_instructions::selected_instruction_family!(bit_count)
+                            | selected_instructions::selected_instruction_family!(extension)
+                            | selected_instructions::selected_instruction_family!(bitwise)
+                            | selected_instructions::selected_instruction_family!(division)
+                            | selected_instructions::selected_instruction_family!(
+                                integer_arithmetic
+                            ) => None,
                         };
                         if let Some(new_kind) = immediate_kind {
                             let is_shr_u = matches!(
