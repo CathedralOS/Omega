@@ -9,6 +9,7 @@ use driver/source_batch/stages/type_source_batch.omg as type_batch;
 use driver/source_batch/stages/prepare_source_batch.omg as prepare_batch;
 use driver/source_batch/stages/lower_source_batch.omg as lower_batch;
 use driver/source_batch/stages/stream_source_batch.omg as streaming;
+use driver/source_batch/tests/stages/wc_s4a3_batch_test.omg as wc_s4a3;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
@@ -120,4 +121,18 @@ public machine test_streaming_retains_generic_machine_bodies()
             |streaming|::streaming_scratch_arena_release(move stream_scratch);
         }
     };
+}
+
+public machine test_standalone_boundary_requires_and_crashes_twins()
+    satisfies StreamSourceBatchTests::run
+    crashes? Trap
+{
+    |wc_s4a3|::test_standalone_boundary_requires_and_crashes_twins();
+}
+
+public machine test_streaming_reset_clears_all_body_symbol_columns_twins()
+    satisfies StreamSourceBatchTests::run
+    crashes? Trap
+{
+    |wc_s4a3|::test_streaming_reset_clears_all_body_symbol_columns_twins();
 }

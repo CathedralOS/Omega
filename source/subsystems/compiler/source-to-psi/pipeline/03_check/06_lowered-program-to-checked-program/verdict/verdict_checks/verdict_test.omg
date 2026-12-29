@@ -459,3 +459,100 @@ public machine test_each_custody_remainder_zero_and_core_boundary_verdicts()
     assert_true(!|verdict_checks|::verdict_boundary_execution_admitted(|verdict|::VERDICT_BOUNDARY_EXEC_CORE_EACH, 25u8));
     assert_true(!|verdict_checks|::verdict_boundary_execution_admitted(99u8, 0u8));
 }
+
+public machine test_witness_unsupported_dedup_identity_lookup_and_carry_twins()
+    satisfies VerdictTests::run
+    crashes? Trap
+{
+    // 1. Unsupported per-machine deduplication & Program->Machine site lifting.
+    mutable notes: [|witnesses|::UnsupportedRefusalRow; 3];
+    let n1: |witnesses|::UnsupportedNoteOutcome = |witnesses|::note_unsupported_machine(
+        @mutable notes[..],
+        0u64,
+        |witnesses|::UnsupportedRefusalRow {
+            machine_id: 7u64,
+            refusal_code: 10u8,
+            site_kind: |witnesses|::UNSUPPORTED_SITE_PROGRAM,
+            site_block: 0u32,
+            site_inst: 0u32
+        }
+    );
+    assert_true(n1.ok && n1.inserted && n1.count == 1u64);
+    // Duplicate machine 7 is ignored (first refusal wins).
+    let n2: |witnesses|::UnsupportedNoteOutcome = |witnesses|::note_unsupported_machine(
+        @mutable notes[..],
+        n1.count,
+        |witnesses|::UnsupportedRefusalRow {
+            machine_id: 7u64,
+            refusal_code: 99u8,
+            site_kind: |witnesses|::UNSUPPORTED_SITE_MACHINE,
+            site_block: 2u32,
+            site_inst: 3u32
+        }
+    );
+    assert_true(n2.ok && !n2.inserted && n2.count == 1u64);
+    let n3: |witnesses|::UnsupportedNoteOutcome = |witnesses|::note_unsupported_machine(
+        @mutable notes[..],
+        n2.count,
+        |witnesses|::UnsupportedRefusalRow {
+            machine_id: 12u64,
+            refusal_code: 14u8,
+            site_kind: |witnesses|::UNSUPPORTED_SITE_MACHINE,
+            site_block: 1u32,
+            site_inst: 4u32
+        }
+    );
+    assert_true(n3.ok && n3.inserted && n3.count == 2u64);
+
+    mutable further: [|witnesses|::UnsupportedRefusalRow; 2];
+    let v_out: |witnesses|::UnsupportedVerdictOutcome = |witnesses|::finalize_unsupported_verdict(@notes[..], n3.count, @mutable further[..]);
+    assert_true(v_out.has_primary && v_out.primary.machine_id == 7u64 && v_out.primary.refusal_code == 10u8);
+    assert_true(v_out.primary.site_kind == |witnesses|::UNSUPPORTED_SITE_MACHINE);
+    assert_true(v_out.further_count == 1u64 && further[0u64].machine_id == 12u64 && further[0u64].refusal_code == 14u8);
+
+    // 2. FormIdentityTableLookup classification & search (linear, strictly sorted, unsorted, unknown fail closed).
+    let sorted_rows: [|witnesses|::FormIdentityRow; 5] = [
+        |witnesses|::FormIdentityRow { declaration: 1u32, position: 0u32, table_index: 10u64 },
+        |witnesses|::FormIdentityRow { declaration: 1u32, position: 2u32, table_index: 11u64 },
+        |witnesses|::FormIdentityRow { declaration: 2u32, position: 0u32, table_index: 12u64 },
+        |witnesses|::FormIdentityRow { declaration: 4u32, position: 1u32, table_index: 13u64 },
+        |witnesses|::FormIdentityRow { declaration: 9u32, position: 0u32, table_index: 14u64 }
+    ];
+    let mode: u8 = |witnesses|::classify_form_identity_lookup_mode(@sorted_rows[..]);
+    assert_true(mode == |witnesses|::IDENTITY_LOOKUP_STRICTLY_SORTED);
+    let hit: |witnesses|::FormIdentityLookupResult = |witnesses|::find_form_identity_table(@sorted_rows[..], mode, 4u32, 1u32);
+    assert_true(hit.found && hit.table_index == 13u64);
+    let miss: |witnesses|::FormIdentityLookupResult = |witnesses|::find_form_identity_table(@sorted_rows[..], mode, 3u32, 0u32);
+    assert_true(!miss.found);
+    let bad_mode: |witnesses|::FormIdentityLookupResult = |witnesses|::find_form_identity_table(@sorted_rows[..], 99u8, 4u32, 1u32);
+    assert_true(!bad_mode.found);
+
+    // 3. Carried-form compatibility positive + fail-closed negative twins.
+    let spec_ok: |witnesses|::CarriedFormShape = |witnesses|::CarriedFormShape {
+        template_id: 5u64,
+        block_count: 3u64,
+        param_count: 2u64,
+        examined_ok: true
+    };
+    let form_ok: |witnesses|::CarriedFormShape = |witnesses|::CarriedFormShape {
+        template_id: 5u64,
+        block_count: 3u64,
+        param_count: 2u64,
+        examined_ok: true
+    };
+    let form_unexamined: |witnesses|::CarriedFormShape = |witnesses|::CarriedFormShape {
+        template_id: 5u64,
+        block_count: 3u64,
+        param_count: 2u64,
+        examined_ok: false
+    };
+    let form_mismatch: |witnesses|::CarriedFormShape = |witnesses|::CarriedFormShape {
+        template_id: 5u64,
+        block_count: 4u64,
+        param_count: 2u64,
+        examined_ok: true
+    };
+    assert_true(|witnesses|::verify_carried_form_compatibility(spec_ok, form_ok));
+    assert_true(!|witnesses|::verify_carried_form_compatibility(spec_ok, form_unexamined));
+    assert_true(!|witnesses|::verify_carried_form_compatibility(spec_ok, form_mismatch));
+}

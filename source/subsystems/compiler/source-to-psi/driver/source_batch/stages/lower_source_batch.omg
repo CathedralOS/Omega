@@ -23,7 +23,10 @@ use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {prepared_typed_trees_to_lowered_program}/lower/boundary_calls.omg;
+use {prepared_typed_trees_to_lowered_program}/lower/data_cleanup_policies.omg;
 use {prepared_typed_trees_to_lowered_program}/lower/lower_syntax.omg as stage05;
+use {prepared_typed_trees_to_lowered_program}/lower/membership_policy_checks.omg;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use source-syntax/scalar_syntax.omg as syntax;
 use {psi_tokens}/compact.omg as tokens;
@@ -396,25 +399,40 @@ machine emit(
                         |parser|::Root::Machine { declaration } -> {
                             let member: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_MACHINE);
                             let member_id: u64 = member as u64;
-                            match declaration.bodyless && declaration.clauses.count > 0u32 && member != |resolved_syntax_side_table|::SYMBOL_NONE
-                                    && member_id > 0u64 && member_id <= typed.sym_types.length && |typed_syntax_side_table|::boundary_signature(typed, member) != |typed_syntax_side_table|::TYPE_NONE {
+                            match declaration.bodyless && member != |resolved_syntax_side_table|::SYMBOL_NONE && member_id > 0u64 && member_id <= typed.sym_types.length
+                                    && |typed_syntax_side_table|::boundary_signature(typed, member) != |typed_syntax_side_table|::TYPE_NONE {
                                 true -> {
-                                    let return_type: u32 = |typed_syntax_side_table|::type_data_c(
-                                        @typed.pool,
-                                        |typed_syntax_side_table|::sym_types_get(typed, member_id - 1u64)
-                                    );
-                                    lower_standalone_boundary_clauses(
-                                        roots,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        member,
-                                        return_type,
-                                        declaration.parameters,
-                                        declaration.clauses,
-                                        0u32,
-                                        program
-                                    );
+                                    match declaration.clauses.count > 0u32 {
+                                        true -> {
+                                            let return_type: u32 = |typed_syntax_side_table|::type_data_c(
+                                                @typed.pool,
+                                                |typed_syntax_side_table|::sym_types_get(typed, member_id - 1u64)
+                                            );
+                                            lower_standalone_boundary_clauses(
+                                                roots,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                member,
+                                                return_type,
+                                                declaration.parameters,
+                                                declaration.clauses,
+                                                0u32,
+                                                program
+                                            );
+                                            |parameter_bounds|::lower_boundary_requirement_clauses(
+                                                @roots.tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                @roots.clauses,
+                                                declaration,
+                                                member,
+                                                program
+                                            );
+                                        },
+                                        false -> {}
+                                    };
                                 },
                                 false -> {}
                             };
@@ -1018,22 +1036,91 @@ machine emit(
             first == 0u64 || clauses.start.generation != roots.tables.text.sources[0].generation || cslot >= (roots.clauses.used as u64) || cslot >= roots.clauses.items.length ->
                 |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
             _ -> {
-                match |machine_decl|::clause_items_get(@roots.clauses, cslot).kind in |machine_decl|::ClauseKind::Ensures && |machine_decl|::clause_items_get(
-                        @roots.clauses,
-                        cslot
-                    ).facts.count > 0u32 {
-                    true ->
-                        |parameter_bounds|::lower(
+                let clause: |machine_decl|::OperationalClause = |machine_decl|::clause_items_get(@roots.clauses, cslot);
+                match clause.kind {
+                    |machine_decl|::ClauseKind::Crashes { cause, modality } -> {
+                        let condition: |lowered_program|::CrashCondition = |parameter_bounds|::crash_condition(
                             @roots.tables,
                             resolved,
                             typed,
                             prepared,
                             @roots.clauses,
-                            |machine_decl|::clause_items_get(@roots.clauses, cslot).facts,
-                            |parameter_bounds|::Target::Boundary { member: member, return_type: ret_ty, parameters: parameters },
-                            program
-                        ),
-                    false -> {}
+                            clause.facts,
+                            member,
+                            parameters
+                        );
+                        let cause_bit: u8 = match cause == |lowered_program|::CRASH_TRAP {
+                            true -> |lowered_types|::BOUNDARY_CRASH_TRAP,
+                            false ->
+                                match cause == |lowered_program|::CRASH_ABORT {
+                                    true -> |lowered_types|::BOUNDARY_CRASH_ABORT,
+                                    false -> 0u8
+                                }
+                        };
+                        let crash_mask: u8 = match cause_bit == 0u8 {
+                            true -> 255u8,
+                            false ->
+                                match modality == 1u8 {
+                                    true -> cause_bit,
+                                    false ->
+                                        match modality == 2u8 && clause.facts.count == 0u32 {
+                                            true -> cause_bit | |lowered_types|::BOUNDARY_CRASH_GUARANTEED,
+                                            false -> 255u8
+                                        }
+                                }
+                        };
+                        match crash_mask == 255u8 || member == 0u32 {
+                            true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
+                            false -> {
+                                let position: u64 = program.boundary_crash_count;
+                                match |lowered_program|::set_boundary_crashes_at(
+                                        program,
+                                        position,
+                                        |lowered_program|::BoundaryCrash { member: member, cause: cause, condition: condition }
+                                    ) {
+                                    true -> {
+                                        program.boundary_crash_count = position +| 1u64;
+                                        let member_slot: u64 = (member - 1u32) as u64;
+                                        let existing_mask: u8 = |lowered_types|::boundary_crash_at(@program.types, member_slot);
+                                        match |lowered_types|::set_boundary_crash(@mutable program.types, member_slot, existing_mask | crash_mask) {
+                                            true -> {},
+                                            false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, member)
+                                        };
+                                    },
+                                    false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, member)
+                                };
+                            }
+                        };
+                    },
+                    |machine_decl|::ClauseKind::Ensures -> {
+                        match clause.facts.count > 0u32 {
+                            true ->
+                                |parameter_bounds|::lower(
+                                    @roots.tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    @roots.clauses,
+                                    clause.facts,
+                                    |parameter_bounds|::Target::Boundary { member: member, return_type: ret_ty, parameters: parameters },
+                                    program
+                                ),
+                            false -> {}
+                        };
+                    },
+                    // `ClauseKind::Requires` is lowered by `parameter_bounds::lower_boundary_requirement_clauses`
+                    // immediately after this pass so every fact is either lowered or fails closed as unproved.
+                    |machine_decl|::ClauseKind::Requires -> {},
+                    |machine_decl|::ClauseKind::Stack -> {},
+                    |machine_decl|::ClauseKind::TerminatesQuestion -> {},
+                    |machine_decl|::ClauseKind::TerminatesBy -> {},
+                    |machine_decl|::ClauseKind::ReachesNone -> {},
+                    |machine_decl|::ClauseKind::Reaches -> {},
+                    |machine_decl|::ClauseKind::Invokes -> {},
+                    |machine_decl|::ClauseKind::Suspends -> {},
+                    |machine_decl|::ClauseKind::Blocks -> {},
+                    |machine_decl|::ClauseKind::Verbatim -> {},
+                    |machine_decl|::ClauseKind::CallbackDelegation { .. } -> {}
                 };
                 lower_standalone_boundary_clauses(roots, resolved, typed, prepared, member, ret_ty, parameters, clauses, index + 1u32, program)
             }
@@ -1825,6 +1912,87 @@ public machine lower_file_records(
                 }
             }
     };
+}
+
+// Re-freeze the lowered type catalog after per-machine streaming when retained
+// generic/bodyless machines grew `resolved.symbol_count` or body typing added
+// boundary applications past the Phase 1 header snapshot.
+public machine refresh_streaming_type_catalog(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    match |lowered_program|::is_ok(program) && program.type_catalog_ready && (program.types.symbol_count != (resolved.symbol_count as u64) || program.typed_boundary_count != typed.boundary_count) {
+        false -> {},
+        true -> {
+            program.type_catalog_ready = false;
+            match !|boundary_calls|::freeze_catalog(resolved, typed, program) {
+                true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+                false ->
+                    match |prepared_syntax_side_table|::is_ok(prepared) && !|membership_policy_checks|::freeze_domain_access_states(
+                            resolved,
+                            typed,
+                            prepared,
+                            @mutable program.types
+                        ) {
+                        true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+                        false ->
+                            match |prepared_syntax_side_table|::is_ok(prepared) && !|data_cleanup_policies|::freeze_data_cleanup_policies(
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    @mutable program.types
+                                ) {
+                                true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+                                false -> {
+                                    let crash_count: u64 = program.boundary_crash_count;
+                                    match crash_count <= program.boundary_crashes.length {
+                                        true -> replay_boundary_crash_masks(program, 0u64, crash_count),
+                                        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    };
+
+    machine replay_boundary_crash_masks(
+        program: @mutable |lowered_program|::LoweredProgram,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit
+        terminates by limit - index
+    {
+        match index < limit && |lowered_program|::is_ok(program) {
+            false -> {},
+            true -> {
+                let row: |lowered_program|::BoundaryCrash = |lowered_program|::boundary_crashes_at(program, index);
+                let cause_bit: u8 = match row.cause == |lowered_program|::CRASH_TRAP {
+                    true -> |lowered_types|::BOUNDARY_CRASH_TRAP,
+                    false ->
+                        match row.cause == |lowered_program|::CRASH_ABORT {
+                            true -> |lowered_types|::BOUNDARY_CRASH_ABORT,
+                            false -> 0u8
+                        }
+                };
+                match row.member > 0u32 && cause_bit != 0u8 {
+                    true -> {
+                        let member_slot: u64 = (row.member - 1u32) as u64;
+                        let existing: u8 = |lowered_types|::boundary_crash_at(@program.types, member_slot);
+                        match |lowered_types|::set_boundary_crash(@mutable program.types, member_slot, existing | cause_bit) {
+                            true -> {},
+                            false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, row.member)
+                        };
+                    },
+                    false -> {}
+                };
+                replay_boundary_crash_masks(program, index + 1u64, limit)
+            }
+        };
+    }
 }
 
 // Lower one machine body into `program` using the active per-machine scratch.

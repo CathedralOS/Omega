@@ -1,5 +1,6 @@
 use {lowered_program_names}/reference_storage.omg as value_storage;
 use invocations/call_progress.omg as s6_call_progress;
+use invocations/callback_contracts_test.omg as cb_tests;
 use fixture_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg;
@@ -119,4 +120,20 @@ public machine test_sparse_call_tables_grow_past_initial_limits()
     require_ok(|s6_call_progress|::block_call_callee_at(@graph, 2u64) == 2u32 && |s6_call_progress|::block_call_head_at(@graph, 131072u64) == 3u32);
     require_ok(|s6_call_progress|::tail_caller_at(@graph, 131072u64) == 1u32 && |s6_call_progress|::tail_caller_at(@graph, 131071u64) == 0u32);
     |s6_call_progress|::call_graph_release(move graph);
+}
+
+public machine test_indirect_call_contracts_and_borrow_aliasing_twins()
+    satisfies StorageScaleTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |cb_tests|::test_indirect_call_contracts_and_borrow_aliasing_twins();
+}
+
+public machine test_callback_delegations_enforcement_twins()
+    satisfies StorageScaleTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |cb_tests|::test_callback_delegations_enforcement_twins();
 }

@@ -1,0 +1,369 @@
+// Positive and fail-closed negative twin tests for Stage 06
+// `invocations/callback_contracts.omg` (SG-01 `OP_INDIRECT_CALL` contract & borrow
+// verification + HO-02 `callback_delegations` enforcement).
+
+use invocations/callback_contracts.omg;
+use fixture_types.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {lowered_program_names}/lowered_types.omg;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+
+machine cb_require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine cb_make_program(
+) -> |lowered_program|::LoweredProgram
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |lowered_program|::LoweredProgram = match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program } -> move program
+    };
+    outcome
+}
+
+machine cb_make_verdict(
+) -> |cverdict|::CheckedProgramVerdict
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |cverdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict
+    };
+    outcome
+}
+
+machine cb_append_inst(
+    program: @mutable |lowered_program|::LoweredProgram,
+    inst: |lowered_program|::LoweredInst
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let count: u32 = program.inst_count;
+    cb_require_ok(count < 1000000u32);
+    let slot: u64 = count as u64;
+    cb_require_ok(|lowered_program|::set_insts_at(program, slot, inst));
+    program.inst_count = count + 1u32;
+    count + 1u32
+}
+
+machine cb_append_local(
+    program: @mutable |lowered_program|::LoweredProgram,
+    sym_id: u32,
+    type_id: u32,
+    is_mutable: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let count: u32 = program.local_count;
+    cb_require_ok(count < 1000000u32);
+    let slot: u64 = count as u64;
+    cb_require_ok(|lowered_program|::set_locals_at(
+        program,
+        slot,
+        |lowered_program|::LoweredLocal {
+            sym_id: sym_id,
+            type_id: type_id,
+            is_mutable: is_mutable,
+            is_param: true,
+            ..
+        }
+    ));
+    program.local_count = count + 1u32;
+    count + 1u32
+}
+
+machine cb_push_arg(
+    program: @mutable |lowered_program|::LoweredProgram,
+    ssa_id: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let count: u32 = program.arg_count;
+    cb_require_ok(count < 1000000u32);
+    cb_require_ok(|lowered_program|::set_args_at(program, count as u64, ssa_id));
+    program.arg_count = count + 1u32;
+}
+
+// SG-01: OP_INDIRECT_CALL contract, precondition, ceiling, and mutable-borrow aliasing twins.
+public machine test_indirect_call_contracts_and_borrow_aliasing_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered_program|::LoweredProgram = cb_make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = cb_make_verdict();
+    |fixture_types|::seed(@mutable program.types);
+    |lowered_program|::init_lowered_program(@mutable program);
+
+    // Intern reference types: shared @u64 and @mutable u64, plus 3-param machine signature.
+    let shared_u64: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_REFERENCE,
+        |lowered_types|::REF_ACCESS_SHARED,
+        0u32,
+        |lowered_types|::TYPE_U64
+    );
+    let mut_u64: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_REFERENCE,
+        |lowered_types|::REF_ACCESS_MUTABLE,
+        0u32,
+        |lowered_types|::TYPE_U64
+    );
+    let arg_base: u64 = program.types.pool.args_count as u64;
+    cb_require_ok(arg_base < 1000000u64);
+    cb_require_ok(|lowered_types|::ensure_type_args_capacity(@mutable program.types.pool, arg_base + 3u64));
+    cb_require_ok(|lowered_types|::set_pool_arg_at(@mutable program.types.pool, arg_base, |lowered_types|::TYPE_U64));
+    cb_require_ok(|lowered_types|::set_pool_arg_at(@mutable program.types.pool, arg_base + 1u64, mut_u64));
+    cb_require_ok(|lowered_types|::set_pool_arg_at(@mutable program.types.pool, arg_base + 2u64, shared_u64));
+    program.types.pool.args_count = (arg_base + 3u64) as u32;
+    let fn_type: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_MACHINE,
+        arg_base as u32,
+        3u32,
+        |lowered_types|::TYPE_U64
+    );
+
+    // Locals: 1=cb (sym 20), 2=slot_a (u64), 3=slot_b (u64)
+    let cb_local: u32 = cb_append_local(@mutable program, 20u32, fn_type, false);
+    let slot_a: u32 = cb_append_local(@mutable program, 21u32, |lowered_types|::TYPE_U64, true);
+    let slot_b: u32 = cb_append_local(@mutable program, 22u32, |lowered_types|::TYPE_U64, true);
+
+    let cb_ssa: u32 = cb_append_inst(@mutable program, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, arg_a: cb_local, type_id: fn_type,.. });
+    let val_15: u32 = cb_append_inst(
+        @mutable program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_CONST_UINT,
+            imm_u64: 15u64,
+            type_id: |lowered_types|::TYPE_U64,
+            ..
+        }
+    );
+    let val_5: u32 = cb_append_inst(
+        @mutable program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_CONST_UINT,
+            imm_u64: 5u64,
+            type_id: |lowered_types|::TYPE_U64,
+            ..
+        }
+    );
+    let mut_a: u32 = cb_append_inst(@mutable program, |lowered_program|::LoweredInst { op: |lowered_program|::OP_BORROW, arg_a: slot_a, type_id: mut_u64,.. });
+    let sh_b: u32 = cb_append_inst(@mutable program, |lowered_program|::LoweredInst { op: |lowered_program|::OP_BORROW, arg_a: slot_b, type_id: shared_u64,.. });
+    let sh_a: u32 = cb_append_inst(@mutable program, |lowered_program|::LoweredInst { op: |lowered_program|::OP_BORROW, arg_a: slot_a, type_id: shared_u64,.. });
+
+    // Args[0..3]: (15, &mut a, &b) -> valid non-aliasing call satisfying `param[0] >= 10`
+    cb_push_arg(@mutable program, val_15);
+    cb_push_arg(@mutable program, mut_a);
+    cb_push_arg(@mutable program, sh_b);
+    let ok_call: u32 = cb_append_inst(
+        @mutable program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_INDIRECT_CALL,
+            arg_a: cb_ssa,
+            arg_b: 0u32,
+            imm_u64: 3u64,
+            type_id: |lowered_types|::TYPE_U64,
+            ..
+        }
+    );
+
+    // Args[3..6]: (15, &mut a, &a) -> aliased mutable borrow conflict!
+    cb_push_arg(@mutable program, val_15);
+    cb_push_arg(@mutable program, mut_a);
+    cb_push_arg(@mutable program, sh_a);
+    let alias_call: u32 = cb_append_inst(
+        @mutable program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_INDIRECT_CALL,
+            arg_a: cb_ssa,
+            arg_b: 3u32,
+            imm_u64: 3u64,
+            type_id: |lowered_types|::TYPE_U64,
+            ..
+        }
+    );
+
+    // Args[6..9]: (5, &mut a, &b) -> violates callback `requires param[0] >= 10`!
+    cb_push_arg(@mutable program, val_5);
+    cb_push_arg(@mutable program, mut_a);
+    cb_push_arg(@mutable program, sh_b);
+    let bad_req_call: u32 = cb_append_inst(
+        @mutable program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_INDIRECT_CALL,
+            arg_a: cb_ssa,
+            arg_b: 6u32,
+            imm_u64: 3u64,
+            type_id: |lowered_types|::TYPE_U64,
+            ..
+        }
+    );
+
+    // Register callback `requires param[0] >= 10` on binding sym 20.
+    cb_require_ok(|lowered_program|::append_boundary_requires(
+        @mutable program,
+        |lowered_program|::BoundaryRequirementPrecondition {
+            member: 20u32,
+            kind: |lowered_program|::BOUNDARY_REQ_SCALAR_BOUND,
+            param_index: 0u32,
+            lower: true,
+            endpoint: 10i128,
+            ..
+        }
+    ));
+
+    let generous_caller: |callback_contracts|::CallerCeilingSummary = |callback_contracts|::CallerCeilingSummary {
+        may_diverge: true,
+        suspend_modality: |callback_contracts|::WAITING_MODALITY_POSSIBLE,
+        block_modality: |callback_contracts|::WAITING_MODALITY_POSSIBLE,
+        allowed_crashes: |lowered_types|::BOUNDARY_CRASH_TRAP,
+        has_explicit_service_ceiling: true,
+        service_mask: 0x3u64
+    };
+    let clean_callee: |callback_contracts|::IndirectCalleeContract = |callback_contracts|::IndirectCalleeContract {
+        has_explicit_service_reach: true,
+        required_service_mask: 0x1u64,
+        crash_mask: |lowered_types|::BOUNDARY_CRASH_TRAP,
+        suspend_modality: |callback_contracts|::WAITING_MODALITY_POSSIBLE,
+        block_modality: |callback_contracts|::WAITING_MODALITY_NEVER,
+        may_diverge: false
+    };
+
+    // Positive twin: valid indirect call passes all contract/borrow/precondition checks.
+    verdict.refusal = |cverdict|::CheckRefusal { .. };
+    |callback_contracts|::check_indirect_call_contract(@program, @program.types, 1u32, 1u32, ok_call, generous_caller, clean_callee, @mutable verdict);
+    cb_require_ok(|cverdict|::is_ok(@verdict));
+
+    // Negative twin 1: aliased `&mut a` + `&a` fails closed with CHECK_REFUSAL_LOAN_CONFLICT.
+    verdict.refusal = |cverdict|::CheckRefusal { .. };
+    |callback_contracts|::check_indirect_call_contract(@program, @program.types, 1u32, 1u32, alias_call, generous_caller, clean_callee, @mutable verdict);
+    cb_require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+
+    // Negative twin 2: violated `requires param[0] >= 10` (arg = 5) fails closed with CHECK_REFUSAL_PRECONDITION.
+    verdict.refusal = |cverdict|::CheckRefusal { .. };
+    |callback_contracts|::check_indirect_call_contract(@program, @program.types, 1u32, 1u32, bad_req_call, generous_caller, clean_callee, @mutable verdict);
+    cb_require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // Negative twin 3: uncovered crash (`BOUNDARY_CRASH_ABORT`) fails closed with CHECK_REFUSAL_UNCOVERED_CRASH.
+    let abort_callee: |callback_contracts|::IndirectCalleeContract = |callback_contracts|::IndirectCalleeContract {
+        crash_mask: |lowered_types|::BOUNDARY_CRASH_ABORT,
+        ..
+    };
+    verdict.refusal = |cverdict|::CheckRefusal { .. };
+    |callback_contracts|::check_indirect_call_contract(@program, @program.types, 1u32, 1u32, ok_call, generous_caller, abort_callee, @mutable verdict);
+    cb_require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+
+    // Negative twin 4: exceeded service reach fails closed with CHECK_REFUSAL_INVALID_POLICY.
+    let wide_reach_callee: |callback_contracts|::IndirectCalleeContract = |callback_contracts|::IndirectCalleeContract {
+        has_explicit_service_reach: true,
+        required_service_mask: 0x4u64,
+        ..
+    };
+    verdict.refusal = |cverdict|::CheckRefusal { .. };
+    |callback_contracts|::check_indirect_call_contract(@program, @program.types, 1u32, 1u32, ok_call, generous_caller, wide_reach_callee, @mutable verdict);
+    cb_require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
+
+    // Negative twin 5: callback may suspend when caller cannot suspend -> CHECK_REFUSAL_MUST_SUSPEND.
+    let strict_caller: |callback_contracts|::CallerCeilingSummary = |callback_contracts|::CallerCeilingSummary {
+        may_diverge: false,
+        suspend_modality: |callback_contracts|::WAITING_MODALITY_NEVER,
+        block_modality: |callback_contracts|::WAITING_MODALITY_NEVER,
+        allowed_crashes: |lowered_types|::BOUNDARY_CRASH_TRAP,
+        has_explicit_service_ceiling: true,
+        service_mask: 0x3u64
+    };
+    verdict.refusal = |cverdict|::CheckRefusal { .. };
+    |callback_contracts|::check_indirect_call_contract(@program, @program.types, 1u32, 1u32, ok_call, strict_caller, clean_callee, @mutable verdict);
+    cb_require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_MUST_SUSPEND);
+
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+}
+
+// HO-02: `callback_delegations` enforcement across valid axes, uncovered effects, and invalid axes.
+public machine test_callback_delegations_enforcement_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered_program|::LoweredProgram = cb_make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = cb_make_verdict();
+    |fixture_types|::seed(@mutable program.types);
+    |lowered_program|::init_lowered_program(@mutable program);
+
+    // Machine 1 (sym 10) delegates `CALLBACK_AXIS_TERMINATES` to selected callback sym 30.
+    cb_require_ok(|lowered_program|::set_machines_at(@mutable program, 0u64, |lowered_program|::LoweredMachine { sym_id: 10u32,.. }));
+    program.machine_count = 1u32;
+    cb_require_ok(|dynamic_buffer|::push_in_place::<|lowered_program|::CallbackEdge>(
+        @mutable program.callback_edges,
+        |lowered_program|::CallbackEdge { target: 10u32, formal: 20u32, selected: 30u32 }
+    ));
+    _ = |lowered_types|::set_callable_contract(@mutable program.types, 29u64, |lowered_types|::CallableContract { may_diverge: true,.. });
+    _ = |lowered_program|::append_callback_delegation(
+        @mutable program,
+        |lowered_program|::LoweredCallbackDelegation {
+            machine_id: 1u32,
+            binding_start: 0u32,
+            binding_len: 1u32,
+            fact_count: 1u16,
+            axis: |callback_contracts|::CALLBACK_AXIS_TERMINATES,
+            mapped: true
+        },
+        10u32
+    );
+
+    // Positive twin: caller permits divergence -> admitted.
+    let div_caller: |callback_contracts|::CallerCeilingSummary = |callback_contracts|::CallerCeilingSummary { may_diverge: true, .. };
+    verdict.refusal = |cverdict|::CheckRefusal { .. };
+    |callback_contracts|::check_callback_delegations(@program, @program.types, 1u32, div_caller, @mutable verdict);
+    cb_require_ok(|cverdict|::is_ok(@verdict));
+
+    // Negative twin 1: caller forbids divergence -> refused CHECK_REFUSAL_TERMINATION_CEILING.
+    let term_caller: |callback_contracts|::CallerCeilingSummary = |callback_contracts|::CallerCeilingSummary { may_diverge: false, .. };
+    verdict.refusal = |cverdict|::CheckRefusal { .. };
+    |callback_contracts|::check_callback_delegations(@program, @program.types, 1u32, term_caller, @mutable verdict);
+    cb_require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_TERMINATION_CEILING);
+
+    // Negative twin 2: unknown delegation axis (99) fails closed with CHECK_REFUSAL_INVALID_POLICY.
+    cb_require_ok(|lowered_program|::set_callback_delegations_at(
+        @mutable program,
+        0u64,
+        |lowered_program|::LoweredCallbackDelegation {
+            machine_id: 1u32,
+            binding_start: 0u32,
+            binding_len: 1u32,
+            fact_count: 1u16,
+            axis: 99u8,
+            mapped: false
+        }
+    ));
+    verdict.refusal = |cverdict|::CheckRefusal { .. };
+    |callback_contracts|::check_callback_delegations(@program, @program.types, 1u32, div_caller, @mutable verdict);
+    cb_require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
+
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+}
