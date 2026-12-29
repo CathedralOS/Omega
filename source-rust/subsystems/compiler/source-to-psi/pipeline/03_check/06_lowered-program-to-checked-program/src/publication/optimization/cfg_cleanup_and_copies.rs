@@ -22,7 +22,11 @@ pub(super) fn protected_values(
         }
     }
     for (_, row) in tables.knowledge.iter() {
-        if let Some(proposition) = tables.propositions.get(row.proposition) {
+        if let Some((values, true)) = tables.propositions.value_inputs(row.proposition) {
+            for &value in values {
+                protected.insert(value);
+            }
+        } else if let Some(proposition) = tables.propositions.get(row.proposition) {
             proposition.visit_value_ids(|id| {
                 protected.insert(id);
             });

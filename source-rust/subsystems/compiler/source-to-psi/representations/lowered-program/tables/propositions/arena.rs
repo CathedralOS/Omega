@@ -157,6 +157,25 @@ impl<T: Eq + Hash> Rows<T> {
         block.index.shrink_to_fit();
         self.body = Some(std::sync::Arc::new(block));
     }
+    pub fn find(&self, value: &T) -> Option<u32> {
+        let hash = arena::BuildIndexHasher.hash_one(value);
+        let offset = if let Some(body) = &self.body {
+            if let Some(id) = body
+                .index
+                .find(hash, |id| &body.values[id as usize] == value)
+            {
+                return Some(id);
+            }
+            body.values.len()
+        } else {
+            0
+        };
+        self.phase
+            .index
+            .find(hash, |id| &self.phase.values[id as usize] == value)
+            .map(|local| u32::try_from(offset + local as usize).expect("valid row"))
+    }
+
     pub fn intern(&mut self, value: T) -> u32 {
         let hash = arena::BuildIndexHasher.hash_one(&value);
         let offset = if let Some(body) = &self.body {
@@ -377,11 +396,53 @@ impl<T: Eq + Hash + Clone> Slices<T> {
             None => self.phase.get(span, 0),
         }
     }
+    fn sequence_hash(elements: impl Iterator<Item = Option<T>>) -> Option<(u64, usize)> {
+        use std::hash::Hasher;
+        let mut hash = arena::BuildIndexHasher.build_hasher();
+        let mut len = 0usize;
+        for element in elements {
+            element?.hash(&mut hash);
+            len += 1;
+        }
+        len.hash(&mut hash);
+        Some((hash.finish(), len))
+    }
+
+    pub fn find(&self, elements: &[T]) -> Option<Span> {
+        self.find_mapped(elements.iter().cloned().map(Some))
+    }
+
+    // Project borrowed operands twice, first for hashing and then for full
+    // collision checks. A missing projection cannot match a stored element.
+    pub fn find_mapped(&self, elements: impl Iterator<Item = Option<T>> + Clone) -> Option<Span> {
+        let (hash, len) = Self::sequence_hash(elements.clone())?;
+        if len == 0 {
+            return Some(Span::EMPTY);
+        }
+        let probe = |block: &OperandBlock<T>| {
+            block
+                .index
+                .find(hash, |id| {
+                    self.get(block.spans[id as usize])
+                        .iter()
+                        .cloned()
+                        .map(Some)
+                        .eq(elements.clone())
+                })
+                .map(|id| block.spans[id as usize])
+        };
+        self.body
+            .as_deref()
+            .and_then(probe)
+            .or_else(|| probe(&self.phase))
+    }
+
     pub fn intern(&mut self, elements: &[T]) -> Span {
         if elements.is_empty() {
             return Span { start: 0, len: 0 };
         }
-        let hash = arena::BuildIndexHasher.hash_one(elements);
+        let (hash, _) =
+            Self::sequence_hash(elements.iter().cloned().map(Some)).expect("complete slice");
         let offset = if let Some(body) = &self.body {
             if let Some(id) = body
                 .index

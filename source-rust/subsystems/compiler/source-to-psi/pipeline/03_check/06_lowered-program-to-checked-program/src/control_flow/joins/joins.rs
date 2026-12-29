@@ -123,14 +123,14 @@ impl CheckedJoinFacts {
                 .zip(&self.premises)
                 .all(|(row, (prior, proposition))| {
                     row == prior
-                        && tables.propositions.get(row.proposition).as_ref() == Some(proposition)
+                        && tables.propositions.lookup_existing(proposition) == Some(row.proposition)
                 })
         {
             return false;
         }
         for (row, proposition) in &self.additions {
             let mut row = row.clone();
-            row.proposition = tables.propositions.intern(proposition.clone());
+            row.proposition = tables.propositions.intern_ref(proposition);
             let justification = row.justification;
             let id = tables.knowledge.push(row);
             predicates.record_row(id, justification);

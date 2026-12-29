@@ -9,7 +9,44 @@ use semantic_vocabulary::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) struct TermId(u32);
+pub struct TermId(u32);
+impl TermId {
+    pub fn offset(self) -> usize {
+        self.0 as usize
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScalarTermView {
+    Value(ValueId, ScalarType),
+    Integer(IntegerType, IntegerValue),
+    Boolean(bool),
+    ExactAdd(IntegerType, TermId, TermId),
+    ExactSub(IntegerType, TermId, TermId),
+    IntegerLessThan(IntegerType, TermId, TermId),
+    IntegerLessOrEqual(IntegerType, TermId, TermId),
+    IntegerEqual(IntegerType, TermId, TermId),
+    BooleanNot(TermId),
+    BooleanEqual(TermId, TermId),
+    Other,
+}
+impl ScalarTermView {
+    pub fn leaf(self) -> Option<ScalarTerm> {
+        match self {
+            Self::Value(id, scalar_type) => Some(ScalarTerm::Value { id, scalar_type }),
+            Self::Integer(scalar_type, value) => Some(ScalarTerm::Integer { scalar_type, value }),
+            Self::Boolean(value) => Some(ScalarTerm::Boolean(value)),
+            Self::ExactAdd(..)
+            | Self::ExactSub(..)
+            | Self::IntegerLessThan(..)
+            | Self::IntegerLessOrEqual(..)
+            | Self::IntegerEqual(..)
+            | Self::BooleanNot(..)
+            | Self::BooleanEqual(..)
+            | Self::Other => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum ReadStep {
@@ -21,120 +58,167 @@ enum ReadStep {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct Node {
-    kind: Kind,
+struct IntTypeId(u32);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct ScalarTypeId(u32);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct IntValId(u32);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Node {
+    Value(ValueId, ScalarTypeId),
+    IntLit(IntTypeId, IntValId),
+    BoolLit(bool),
+    Unary(u32, Span),
+    Binary(u32, Span),
+    Cold(u32),
+}
+const _: () = assert!(std::mem::size_of::<Node>() <= 16 && !std::mem::needs_drop::<Node>());
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct FieldReadMeta {
+    kind: ColdKind,
     children: Span,
 }
 
 #[derive(Debug, Default, Clone, Hash)]
 pub(super) struct Terms {
     rows: Rows<Node>,
+    int_types: Rows<IntegerType>,
+    scalar_types: Rows<ScalarType>,
+    int_values: Rows<IntegerValue>,
+    field_reads: Rows<FieldReadMeta>,
+    operators: Rows<Operator>,
+
     children: Slices<TermId>, // Child `TermId`s in operand order (for `StructuralRead`, only the dynamic `Index` operands).
     paths: Slices<Segment>, // Static field/case/index path segments shared by field and extent terms.
     reads: Slices<ReadStep>, // Structural read step templates whose `ReadStep::Index` entries consume `children` in order.
     wide_integers: Rows<bignum::BigInt>,
 }
 
-// These forms store only copied scalar metadata and a fixed number of children.
-// The same field list drives construction in either direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ColdKind {
+    Application(ScalarApplicationId, ScalarType),
+    IeeeFloatLiteral(IeeeFloatValue),
+    DeclarationApplication(ClauseDeclaration, ScalarType),
+    StructuralRead(PlaceId, Span, ScalarType),
+    BooleanField(ContentPlaceVersion, PlaceId, Span),
+    IntegerField(ContentPlaceVersion, PlaceId, Span, IntegerType),
+    IeeeFloatField(ContentPlaceVersion, PlaceId, Span, IeeeFloatFormat),
+    ViewExtent(PlaceId, Span, IntegerType),
+    ByteSequencePredicate(ByteSequencePredicate, PlaceId, Span),
+    WideInteger(IntegerType, u32),
+}
+
+fn read_step(step: &ScalarReadProjection) -> ReadStep {
+    match step {
+        ScalarReadProjection::Referent => ReadStep::Referent,
+        ScalarReadProjection::Extent => ReadStep::Extent,
+        ScalarReadProjection::Alignment => ReadStep::Alignment,
+        ScalarReadProjection::Static(segment) => ReadStep::Static(*segment),
+        ScalarReadProjection::Index(_) => ReadStep::Index,
+    }
+}
+
+// Insertion and read-only probes must encode exactly the same key.
+macro_rules! row {
+    (insert,$rows:expr,$value:expr) => {
+        $rows.intern($value)
+    };
+    (probe,$rows:expr,$value:expr) => {
+        $rows.find(&$value)?
+    };
+}
+macro_rules! slice {
+    (insert,$rows:expr,$value:expr) => {
+        $rows.intern($value)
+    };
+    (probe,$rows:expr,$value:expr) => {
+        $rows.find($value)?
+    };
+}
+macro_rules! wide {
+    (insert,$rows:expr,$value:expr) => {
+        $rows.intern_ref($value)
+    };
+    (probe,$rows:expr,$value:expr) => {
+        $rows.find($value)?
+    };
+}
 macro_rules! term_forms {
-    ($( $variant:ident { $( $field:ident : $ty:ty ),* ; $( $child:ident ),* } ),* $(,)?) => {
+    ($( $variant:ident { $( $field:ident : $ty:ident ),* ; $( $child:ident ),* } ),* $(,)?) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-        enum Kind {
+        enum Operator {
             $( $variant { $( $field: $ty, )* }, )*
-            Boolean(bool), IeeeFloatLiteral(IeeeFloatValue),
-            DeclarationApplication(ClauseDeclaration, ScalarType),
-            StructuralRead(PlaceId, Span, ScalarType),
-            BooleanField(ContentPlaceVersion, PlaceId, Span),
-            IntegerField(ContentPlaceVersion, PlaceId, Span, IntegerType),
-            IeeeFloatField(ContentPlaceVersion, PlaceId, Span, IeeeFloatFormat),
-            ViewExtent(PlaceId, Span, IntegerType),
-            ByteSequencePredicate(ByteSequencePredicate, PlaceId, Span),
-            WideInteger(IntegerType, u32),
         }
-
-        impl Terms {
-            fn kind(&mut self, term: &ScalarTerm, steps: &mut Vec<ReadStep>) -> Kind {
-                match term {
-                    $( ScalarTerm::$variant { $( $field, )* $( $child: _, )* } =>
-                        Kind::$variant { $( $field: *$field, )* }, )*
-                    ScalarTerm::Boolean(value) => Kind::Boolean(*value),
-                    ScalarTerm::IeeeFloatLiteral(value) => Kind::IeeeFloatLiteral(*value),
-                    ScalarTerm::DeclarationApplication { declaration, scalar_type, .. } =>
-                        Kind::DeclarationApplication(*declaration, *scalar_type),
-                    ScalarTerm::StructuralRead { root, path, scalar_type } => {
-                        steps.clear();
-                        steps.extend(path.iter().map(|step| match step {
-                            ScalarReadProjection::Referent => ReadStep::Referent,
-                            ScalarReadProjection::Extent => ReadStep::Extent,
-                            ScalarReadProjection::Alignment => ReadStep::Alignment,
-                            ScalarReadProjection::Static(segment) => ReadStep::Static(*segment),
-                            ScalarReadProjection::Index(_) => ReadStep::Index,
-                        }));
-                        Kind::StructuralRead(*root, self.reads.intern(steps), *scalar_type)
-                    }
-                    ScalarTerm::BooleanField { version, root, path } =>
-                        Kind::BooleanField(*version, *root, self.paths.intern(path)),
-                    ScalarTerm::IntegerField { version, root, path, scalar_type } =>
-                        Kind::IntegerField(*version, *root, self.paths.intern(path), *scalar_type),
-                    ScalarTerm::IeeeFloatField { version, root, path, format } =>
-                        Kind::IeeeFloatField(*version, *root, self.paths.intern(path), *format),
-                    ScalarTerm::ViewExtent { root, path, scalar_type } =>
-                        Kind::ViewExtent(*root, self.paths.intern(path), *scalar_type),
-                    ScalarTerm::ByteSequencePredicate { predicate, root, path } =>
-                        Kind::ByteSequencePredicate(*predicate, *root, self.paths.intern(path)),
-                    ScalarTerm::WideInteger { scalar_type, value } =>
-                        Kind::WideInteger(*scalar_type, self.wide_integers.intern_ref(value)),
+        macro_rules! encode {
+            ($mode:ident,$tables:ident,$term:ident,$children:ident,$path:expr) => {{
+                'encoded: {
+                    let kind = match $term {
+                        $( ScalarTerm::$variant { $( $field, )* $( $child: _, )* } => {
+                            let operator = Operator::$variant { $( $field: *$field, )* };
+                            let id = row!($mode, $tables.operators, operator);
+                            break 'encoded if $tables.children.get($children).len() == 1 {
+                                Node::Unary(id, $children)
+                            } else {
+                                Node::Binary(id, $children)
+                            };
+                        }, )*
+                        ScalarTerm::Value { id, scalar_type } => break 'encoded Node::Value(
+                            *id, ScalarTypeId(row!($mode, $tables.scalar_types, *scalar_type)),
+                        ),
+                        ScalarTerm::Integer { scalar_type, value } => break 'encoded Node::IntLit(
+                            IntTypeId(row!($mode, $tables.int_types, *scalar_type)),
+                            IntValId(row!($mode, $tables.int_values, *value)),
+                        ),
+                        ScalarTerm::Boolean(value) => break 'encoded Node::BoolLit(*value),
+                        ScalarTerm::Application { application, scalar_type } =>
+                            ColdKind::Application(*application, *scalar_type),
+                        ScalarTerm::IeeeFloatLiteral(value) => ColdKind::IeeeFloatLiteral(*value),
+                        ScalarTerm::DeclarationApplication { declaration, scalar_type, .. } =>
+                            ColdKind::DeclarationApplication(*declaration, *scalar_type),
+                        ScalarTerm::StructuralRead { root, path: _, scalar_type } => {
+                            ColdKind::StructuralRead(*root, $path, *scalar_type)
+                        }
+                        ScalarTerm::BooleanField { version, root, path } =>
+                            ColdKind::BooleanField(*version, *root, slice!($mode, $tables.paths, path)),
+                        ScalarTerm::IntegerField { version, root, path, scalar_type } =>
+                            ColdKind::IntegerField(*version, *root, slice!($mode, $tables.paths, path), *scalar_type),
+                        ScalarTerm::IeeeFloatField { version, root, path, format } =>
+                            ColdKind::IeeeFloatField(*version, *root, slice!($mode, $tables.paths, path), *format),
+                        ScalarTerm::ViewExtent { root, path, scalar_type } =>
+                            ColdKind::ViewExtent(*root, slice!($mode, $tables.paths, path), *scalar_type),
+                        ScalarTerm::ByteSequencePredicate { predicate, root, path } =>
+                            ColdKind::ByteSequencePredicate(*predicate, *root, slice!($mode, $tables.paths, path)),
+                        ScalarTerm::WideInteger { scalar_type, value } =>
+                            ColdKind::WideInteger(*scalar_type, wide!($mode, $tables.wide_integers, value)),
+                    };
+                    let payload = FieldReadMeta { kind, children: $children };
+                    Node::Cold(row!($mode, $tables.field_reads, payload))
                 }
-            }
-
-            fn expand(&self, kind: Kind, mut children: impl Iterator<Item=ScalarTerm>) -> ScalarTerm {
-                match kind {
-                    $( Kind::$variant { $( $field, )* } => ScalarTerm::$variant {
+            }};
+        }
+        impl Terms {
+            fn expand(&self, node: Node, mut children: impl Iterator<Item = ScalarTerm>) -> ScalarTerm {
+                match node {
+                    Node::Value(id, ty) => ScalarTerm::Value {
+                        id, scalar_type: *self.scalar_types.get(ty.0),
+                    },
+                    Node::IntLit(ty, id) => ScalarTerm::Integer {
+                        scalar_type: *self.int_types.get(ty.0), value: *self.int_values.get(id.0),
+                    },
+                    Node::BoolLit(value) => ScalarTerm::Boolean(value),
+                    Node::Unary(operator, _) | Node::Binary(operator, _) => match *self.operators.get(operator) {
+                    $( Operator::$variant { $( $field, )* } => ScalarTerm::$variant {
                         $( $field, )* $( $child: Box::new(children.next().expect("scalar operand")), )*
                     }, )*
-                    Kind::Boolean(value) => ScalarTerm::Boolean(value),
-                    Kind::IeeeFloatLiteral(value) => ScalarTerm::IeeeFloatLiteral(value),
-                    Kind::DeclarationApplication(declaration, scalar_type) => ScalarTerm::DeclarationApplication {
-                        declaration, scalar_type, arguments: children.collect()
-                    },
-                    Kind::StructuralRead(root, path, scalar_type) => ScalarTerm::StructuralRead {
-                        root, scalar_type, path: self.reads.get(path).iter().map(|step| match *step {
-                            ReadStep::Referent => ScalarReadProjection::Referent,
-                            ReadStep::Extent => ScalarReadProjection::Extent,
-                            ReadStep::Alignment => ScalarReadProjection::Alignment,
-                            ReadStep::Static(segment) => ScalarReadProjection::Static(segment),
-                            ReadStep::Index => ScalarReadProjection::Index(Box::new(children.next().expect("index operand"))),
-                        }).collect()
-                    },
-                    Kind::BooleanField(version, root, span) => ScalarTerm::BooleanField {
-                        version, root, path: self.paths.get(span).to_vec()
-                    },
-                    Kind::IntegerField(version, root, span, scalar_type) => ScalarTerm::IntegerField {
-                        version, root, path: self.paths.get(span).to_vec(), scalar_type
-                    },
-                    Kind::IeeeFloatField(version, root, span, format) => ScalarTerm::IeeeFloatField {
-                        version, root, path: self.paths.get(span).to_vec(), format
-                    },
-                    Kind::ViewExtent(root, span, scalar_type) => ScalarTerm::ViewExtent {
-                        root, path: self.paths.get(span).to_vec(), scalar_type
-                    },
-                    Kind::ByteSequencePredicate(predicate, root, span) => ScalarTerm::ByteSequencePredicate {
-                        predicate, root, path: self.paths.get(span).to_vec()
-                    },
-                    Kind::WideInteger(scalar_type, value) => ScalarTerm::WideInteger {
-                        scalar_type, value: Box::new(self.wide_integers.get(value).clone())
-                    },
+                  },
+                    Node::Cold(id) => self.expand_cold(id, children),
                 }
             }
         }
     }
 }
-
 term_forms! {
-    Application { application: ScalarApplicationId, scalar_type: ScalarType; },
-    Value { id: ValueId, scalar_type: ScalarType; },
-    Integer { scalar_type: IntegerType, value: IntegerValue; },
     BooleanNot { ; operand }, BooleanEqual { ; left, right },
     IntegerEqual { scalar_type: IntegerType; left, right },
     IntegerLessThan { scalar_type: IntegerType; left, right },
@@ -168,8 +252,253 @@ term_forms! {
 }
 
 impl Terms {
+    fn expand_cold(&self, id: u32, mut children: impl Iterator<Item = ScalarTerm>) -> ScalarTerm {
+        match self.field_reads.get(id).kind {
+            ColdKind::Application(application, scalar_type) => ScalarTerm::Application {
+                application,
+                scalar_type,
+            },
+            ColdKind::IeeeFloatLiteral(value) => ScalarTerm::IeeeFloatLiteral(value),
+            ColdKind::DeclarationApplication(declaration, scalar_type) => {
+                ScalarTerm::DeclarationApplication {
+                    declaration,
+                    scalar_type,
+                    arguments: children.collect(),
+                }
+            }
+            ColdKind::StructuralRead(root, path, scalar_type) => ScalarTerm::StructuralRead {
+                root,
+                scalar_type,
+                path: self
+                    .reads
+                    .get(path)
+                    .iter()
+                    .map(|step| match *step {
+                        ReadStep::Referent => ScalarReadProjection::Referent,
+                        ReadStep::Extent => ScalarReadProjection::Extent,
+                        ReadStep::Alignment => ScalarReadProjection::Alignment,
+                        ReadStep::Static(segment) => ScalarReadProjection::Static(segment),
+                        ReadStep::Index => ScalarReadProjection::Index(Box::new(
+                            children.next().expect("index operand"),
+                        )),
+                    })
+                    .collect(),
+            },
+            ColdKind::BooleanField(version, root, span) => ScalarTerm::BooleanField {
+                version,
+                root,
+                path: self.paths.get(span).to_vec(),
+            },
+            ColdKind::IntegerField(version, root, span, scalar_type) => ScalarTerm::IntegerField {
+                version,
+                root,
+                path: self.paths.get(span).to_vec(),
+                scalar_type,
+            },
+            ColdKind::IeeeFloatField(version, root, span, format) => ScalarTerm::IeeeFloatField {
+                version,
+                root,
+                path: self.paths.get(span).to_vec(),
+                format,
+            },
+            ColdKind::ViewExtent(root, span, scalar_type) => ScalarTerm::ViewExtent {
+                root,
+                path: self.paths.get(span).to_vec(),
+                scalar_type,
+            },
+            ColdKind::ByteSequencePredicate(predicate, root, span) => {
+                ScalarTerm::ByteSequencePredicate {
+                    predicate,
+                    root,
+                    path: self.paths.get(span).to_vec(),
+                }
+            }
+            ColdKind::WideInteger(scalar_type, value) => ScalarTerm::WideInteger {
+                scalar_type,
+                value: Box::new(self.wide_integers.get(value).clone()),
+            },
+        }
+    }
+
+    fn encode_node(
+        &mut self,
+        term: &ScalarTerm,
+        children: Span,
+        steps: &mut Vec<ReadStep>,
+    ) -> Node {
+        encode!(insert, self, term, children, {
+            let ScalarTerm::StructuralRead { path, .. } = term else {
+                unreachable!()
+            };
+            steps.clear();
+            steps.extend(path.iter().map(read_step));
+            self.reads.intern(steps)
+        })
+    }
+    fn probe(&self, term: &ScalarTerm, children: Span) -> Option<TermId> {
+        let node = encode!(probe, self, term, children, {
+            let ScalarTerm::StructuralRead { path, .. } = term else {
+                unreachable!()
+            };
+            self.reads
+                .find_mapped(path.iter().map(|step| Some(read_step(step))))?
+        });
+        self.rows.find(&node).map(TermId)
+    }
+
+    fn operands(&self, node: Node) -> &[TermId] {
+        match node {
+            Node::Unary(_, span) | Node::Binary(_, span) => self.children.get(span),
+            Node::Cold(id) => self.children.get(self.field_reads.get(id).children),
+            Node::Value(..) | Node::IntLit(..) | Node::BoolLit(_) => &[],
+        }
+    }
+
+    pub fn as_value_id(&self, id: TermId) -> Option<ValueId> {
+        if let Node::Value(value, _) = *self.rows.get(id.0) {
+            Some(value)
+        } else {
+            None
+        }
+    }
+    pub fn view(&self, id: TermId) -> Option<ScalarTermView> {
+        use ScalarTermView as View;
+        if id.offset() >= self.rows.len() {
+            return None;
+        }
+        Some(match *self.rows.get(id.0) {
+            Node::Value(value, ty) => View::Value(value, *self.scalar_types.get(ty.0)),
+            Node::IntLit(ty, value) => {
+                View::Integer(*self.int_types.get(ty.0), *self.int_values.get(value.0))
+            }
+            Node::BoolLit(value) => View::Boolean(value),
+            Node::Cold(_) => View::Other,
+            Node::Unary(operator, span) | Node::Binary(operator, span) => {
+                let children = self.children.get(span);
+                match *self.operators.get(operator) {
+                    Operator::BooleanNot {} => View::BooleanNot(children[0]),
+                    Operator::BooleanEqual {} => View::BooleanEqual(children[0], children[1]),
+                    Operator::ExactIntegerAdd { scalar_type } => {
+                        View::ExactAdd(scalar_type, children[0], children[1])
+                    }
+                    Operator::ExactIntegerSubtract { scalar_type } => {
+                        View::ExactSub(scalar_type, children[0], children[1])
+                    }
+                    Operator::IntegerLessThan { scalar_type } => {
+                        View::IntegerLessThan(scalar_type, children[0], children[1])
+                    }
+                    Operator::IntegerLessOrEqual { scalar_type } => {
+                        View::IntegerLessOrEqual(scalar_type, children[0], children[1])
+                    }
+                    Operator::IntegerEqual { scalar_type } => {
+                        View::IntegerEqual(scalar_type, children[0], children[1])
+                    }
+                    Operator::IntegerBitwiseAnd { .. }
+                    | Operator::IntegerBitwiseNot { .. }
+                    | Operator::IeeeFloatBits { .. }
+                    | Operator::IntegerWiden { .. }
+                    | Operator::IntegerExactCast { .. }
+                    | Operator::IntegerBitwiseOr { .. }
+                    | Operator::IntegerBitwiseXor { .. }
+                    | Operator::WrappingIntegerShiftLeft { .. }
+                    | Operator::WrappingIntegerShiftRight { .. }
+                    | Operator::ExactIntegerShiftLeft { .. }
+                    | Operator::ExactIntegerShiftRight { .. }
+                    | Operator::ExactIntegerMultiply { .. }
+                    | Operator::ExactIntegerDivide { .. }
+                    | Operator::ExactIntegerRemainder { .. }
+                    | Operator::WrappingIntegerDivide { .. }
+                    | Operator::WrappingIntegerRemainder { .. }
+                    | Operator::SaturatingIntegerDivide { .. }
+                    | Operator::SaturatingIntegerRemainder { .. }
+                    | Operator::WrappingIntegerAdd { .. }
+                    | Operator::SaturatingIntegerAdd { .. }
+                    | Operator::WrappingIntegerSubtract { .. }
+                    | Operator::SaturatingIntegerSubtract { .. }
+                    | Operator::WrappingIntegerMultiply { .. }
+                    | Operator::SaturatingIntegerMultiply { .. } => View::Other,
+                }
+            }
+        })
+    }
+
+    pub fn find(&self, term: &ScalarTerm) -> Option<TermId> {
+        self.find_bounded(term, INLINE_RECURSION_DEPTH)
+    }
+    // Cache short argument lists on the stack. Wider projections are
+    // evaluated twice for collision checks, so halve the remaining recursion
+    // budget to bound repeated work on nested applications.
+    fn find_arguments<'a>(
+        &self,
+        arguments: impl Iterator<Item = &'a ScalarTerm> + Clone,
+        depth: u8,
+    ) -> Option<Span> {
+        let mut inline = [TermId(0); 8];
+        if arguments.clone().nth(inline.len()).is_some() {
+            return self
+                .children
+                .find_mapped(arguments.map(|term| self.find_bounded(term, depth / 2)));
+        }
+        let mut count = 0;
+        for argument in arguments {
+            inline[count] = self.find_bounded(argument, depth - 1)?;
+            count += 1;
+        }
+        self.children.find(&inline[..count])
+    }
+
+    fn find_bounded(&self, term: &ScalarTerm, depth: u8) -> Option<TermId> {
+        if depth == 0 {
+            return postorder(term, ScalarTerm::append_operands, |term, output, count| {
+                let start = output.len() - count;
+                let children = self.children.find_mapped(output[start..].iter().copied());
+                output.truncate(start);
+                self.probe(term, children?)
+            });
+        }
+        let child = |term: &ScalarTerm| self.find_bounded(term, depth - 1);
+        let children = match term {
+            semantic_vocabulary::scalar_term_unary_operand!(operand) => {
+                self.children.find(&[child(operand)?])?
+            }
+            semantic_vocabulary::scalar_term_binary_operands!(left, right) => {
+                self.children.find(&[child(left)?, child(right)?])?
+            }
+            ScalarTerm::DeclarationApplication { arguments, .. } => {
+                self.find_arguments(arguments.iter(), depth)?
+            }
+            ScalarTerm::StructuralRead { path, .. } => self.find_arguments(
+                path.iter().filter_map(|step| {
+                    if let ScalarReadProjection::Index(index) = step {
+                        Some(index.as_ref())
+                    } else {
+                        None
+                    }
+                }),
+                depth,
+            )?,
+            ScalarTerm::Application { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::Value { .. }
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::Integer { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. } => Span::EMPTY,
+        };
+        self.probe(term, children)
+    }
     pub fn share_body(&mut self) {
         self.rows.share_body();
+        self.int_types.share_body();
+        self.scalar_types.share_body();
+        self.int_values.share_body();
+        self.field_reads.share_body();
+        self.operators.share_body();
+
         self.children.share_body();
         self.paths.share_body();
         self.reads.share_body();
@@ -256,8 +585,8 @@ impl Terms {
             | semantic_vocabulary::ScalarTerm::ByteSequencePredicate { .. }
             | semantic_vocabulary::ScalarTerm::WideInteger { .. } => Span::EMPTY,
         };
-        let kind = self.kind(term, steps);
-        TermId(self.rows.intern(Node { kind, children }))
+        let node = self.encode_node(term, children, steps);
+        TermId(self.rows.intern(node))
     }
 
     #[cold]
@@ -266,8 +595,8 @@ impl Terms {
             let start = output.len() - count;
             let children = self.children.intern(&output[start..]);
             output.truncate(start);
-            let kind = self.kind(term, steps);
-            TermId(self.rows.intern(Node { kind, children }))
+            let node = self.encode_node(term, children, steps);
+            TermId(self.rows.intern(node))
         })
     }
 
@@ -281,9 +610,9 @@ impl Terms {
         }
         let next = depth - 1;
         let node = *self.rows.get(id.0);
-        let children = self.children.get(node.children);
+        let children = self.operands(node);
         self.expand(
-            node.kind,
+            node,
             children.iter().map(|&child| self.term_bounded(child, next)),
         )
     }
@@ -292,10 +621,10 @@ impl Terms {
     fn term_iterative(&self, id: TermId) -> ScalarTerm {
         postorder(
             id,
-            |id, work| work.extend(self.children.get(self.rows.get(id.0).children)),
+            |id, work| work.extend(self.operands(*self.rows.get(id.0))),
             |id, output, count| {
                 let start = output.len() - count;
-                self.expand(self.rows.get(id.0).kind, output.drain(start..))
+                self.expand(*self.rows.get(id.0), output.drain(start..))
             },
         )
     }

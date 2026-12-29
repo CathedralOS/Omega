@@ -662,13 +662,9 @@ impl KnowledgeIndex {
                     let row = &shared.rows[row_slot];
                     if row.is_axiom()
                         && !row.is_incomplete()
-                        && let Proposition::Equal(
-                            semantic_vocabulary::ScalarTerm::Value { id, .. },
-                            rhs,
-                        ) = shared.row_proposition(tables, row_idx)
-                        && let Some(dense_lhs) = shared.lookup_val(*id)
+                        && let Some(id) = tables.propositions.equal_lhs_value_not_in_rhs(row.fact)
+                        && let Some(dense_lhs) = shared.lookup_val(id)
                         && (dense_lhs as usize) < dense_value_count
-                        && !rhs.any_value_id(|other| other == *id)
                     {
                         row_defined_dense[pos] = dense_lhs;
                         let lhs_slot = dense_lhs as usize;
@@ -778,19 +774,6 @@ impl SharedKnowledgeIndex {
         self.rows[row_idx as usize].id
     }
 
-    #[inline]
-    fn row_prop_hash_by_slot(&self, row_slot: usize, proposition: &Proposition) -> u64 {
-        let row = &self.rows[row_slot];
-        let cached = row.prop_hash.load(std::sync::atomic::Ordering::Relaxed);
-        if cached != 0 {
-            return cached;
-        }
-        let hash = arena::BuildIndexHasher.hash_one(proposition) | 1;
-        row.prop_hash
-            .store(hash, std::sync::atomic::Ordering::Relaxed);
-        hash
-    }
-
     /// Finds a dominating row in this index whose proposition equals `needed`
     /// and matches `want_axiom`. Returns `None` when no dominating row matches.
     pub(in crate::discharge) fn find_dominating_row_for_proposition(
@@ -802,43 +785,32 @@ impl SharedKnowledgeIndex {
         used_pos: usize,
         used_dom: &terminal_semantics::control_graph::DominanceInterval,
         needed: &Proposition,
-        needed_hash: u64,
+        _needed_hash: u64,
         want_axiom: bool,
     ) -> Checked<Option<u32>> {
-        let mut inline_vals = [ValueId::new(1).expect("nonzero ValueId"); 8];
-        let mut inline_len = 0usize;
-        let mut overflow_vals: Vec<ValueId> = Vec::new();
-        let complete = needed.visit_value_ids(|value| {
-            if overflow_vals.is_empty() && inline_len < inline_vals.len() {
-                inline_vals[inline_len] = value;
-                inline_len += 1;
-            } else {
-                overflow_vals.push(value);
-            }
-        });
+        let Some(needed_id) = tables.propositions.lookup_existing(needed) else {
+            return Ok(None);
+        };
+        let Some((values, complete)) = tables.propositions.value_inputs(needed_id) else {
+            return Ok(None);
+        };
         let check_row = |row_idx: u32| -> Checked<Option<u32>> {
             let row_slot = row_idx as usize;
             let row = &self.rows[row_slot];
             if row.is_axiom() != want_axiom {
                 return Ok(None);
             }
-            let cached = row.prop_hash.load(std::sync::atomic::Ordering::Relaxed);
-            if cached != 0 && cached != needed_hash {
-                return Ok(None);
-            }
-            if !self.dominates_row(graph, row_slot, point, used_block, used_pos, used_dom)? {
-                return Ok(None);
-            }
-            let prop = self.expanded.resolve(tables, row.fact);
-            if self.row_prop_hash_by_slot(row_slot, prop) != needed_hash || prop != needed {
+            if row.fact != needed_id
+                || !self.dominates_row(graph, row_slot, point, used_block, used_pos, used_dom)?
+            {
                 return Ok(None);
             }
             Ok(Some(row_idx))
         };
-        if complete && inline_len > 0 {
+        if complete && !values.is_empty() {
             let mut best_range: Option<(u32, u32)> = None;
             let mut all_present = true;
-            for &value in inline_vals[..inline_len].iter().chain(overflow_vals.iter()) {
+            for &value in values {
                 let Some(dense) = self.lookup_val(value) else {
                     all_present = false;
                     break;
@@ -899,7 +871,7 @@ impl SharedKnowledgeIndex {
         used_pos: usize,
         used_dom: &terminal_semantics::control_graph::DominanceInterval,
         needed: &Proposition,
-        needed_hash: u64,
+        _needed_hash: u64,
     ) -> Checked<Option<DirectDominatingMatch>> {
         let mut inline_vals = [ValueId::new(1).expect("nonzero ValueId"); 8];
         let mut inline_len = 0usize;
@@ -931,146 +903,87 @@ impl SharedKnowledgeIndex {
             None
         };
 
-        fn match_leaf(
-            candidate: &Proposition,
-            needed: &Proposition,
-            want_sym_eq: Option<(&ScalarTerm, &ScalarTerm)>,
-            want_weaken_int: Option<(&ScalarTerm, &ScalarTerm)>,
-        ) -> Option<DirectMatchKind> {
-            if candidate == needed {
+        let facts = &tables.propositions;
+        let needed_id = facts.lookup_existing(needed);
+        let operands = |(left, right): (&ScalarTerm, &ScalarTerm)| {
+            Some((facts.lookup_scalar(left)?, facts.lookup_scalar(right)?))
+        };
+        let symmetric = want_sym_eq
+            .and_then(operands)
+            .map(|(left, right)| (right, left));
+        let weakened = want_weaken_int.and_then(operands);
+        let match_leaf = |candidate| {
+            if Some(candidate) == needed_id {
                 return Some(DirectMatchKind::Exact);
             }
-            if let Some((left, right)) = want_sym_eq
-                && let Proposition::Equal(cand_left, cand_right) = candidate
-                && cand_left == right
-                && cand_right == left
-            {
+            let view = facts.view(candidate)?;
+            if symmetric.is_some() && view.equality() == symmetric {
                 return Some(DirectMatchKind::Symmetric);
             }
-            if let Some((left, right)) = want_weaken_int
-                && let Proposition::LessThan(cand_left, cand_right)
-                | Proposition::Equal(cand_left, cand_right) = candidate
-                && cand_left == left
-                && cand_right == right
+            if weakened.is_some()
+                && (view.strict_order() == weakened || view.equality() == weakened)
             {
                 return Some(DirectMatchKind::Weakened);
             }
             None
-        }
+        };
 
         fn match_conjunct_path(
-            candidate: &Proposition,
-            needed: &Proposition,
-            want_sym_eq: Option<(&ScalarTerm, &ScalarTerm)>,
-            want_weaken_int: Option<(&ScalarTerm, &ScalarTerm)>,
+            tables: &MachineTables,
+            candidate: terminal_check_tables::PropId,
+            match_leaf: &impl Fn(terminal_check_tables::PropId) -> Option<DirectMatchKind>,
             path: &mut [u16; 6],
             depth: usize,
             budget: &mut usize,
         ) -> Option<(DirectMatchKind, u8)> {
-            if *budget == 0 {
-                return None;
-            }
-            *budget -= 1;
-            if let Some(kind) = match_leaf(candidate, needed, want_sym_eq, want_weaken_int) {
+            *budget = budget.checked_sub(1)?;
+            if let Some(kind) = match_leaf(candidate) {
                 return Some((kind, depth as u8));
             }
             if depth < path.len()
-                && let Proposition::Conjunction(parts) = candidate
+                && let Some(parts) = tables.propositions.view(candidate)?.conjunction()
                 && parts.len() <= u16::MAX as usize
             {
-                for (index, part) in parts.iter().enumerate() {
+                for (index, &part) in parts.iter().enumerate() {
                     if *budget == 0 {
                         break;
                     }
                     path[depth] = index as u16;
-                    if let Some(found) = match_conjunct_path(
-                        part,
-                        needed,
-                        want_sym_eq,
-                        want_weaken_int,
-                        path,
-                        depth + 1,
-                        budget,
-                    ) {
+                    if let Some(found) =
+                        match_conjunct_path(tables, part, match_leaf, path, depth + 1, budget)
+                    {
                         return Some(found);
                     }
                 }
             }
             None
         }
-
         let mut best_derived: Option<DirectDominatingMatch> = None;
         let mut inspect_row = |row_idx: u32| -> Checked<Option<DirectDominatingMatch>> {
             let row_slot = row_idx as usize;
             let row = &self.rows[row_slot];
-            let is_axiom = row.is_axiom();
-            // Fast whole-row exact match when hash is already cached and matches.
-            let cached = row.prop_hash.load(std::sync::atomic::Ordering::Relaxed);
-            if cached == needed_hash {
-                if !self.dominates_row(graph, row_slot, point, used_block, used_pos, used_dom)? {
-                    return Ok(None);
+            let exact = Some(row.fact) == needed_id;
+            if (!exact && best_derived.is_some())
+                || !self.dominates_row(graph, row_slot, point, used_block, used_pos, used_dom)?
+            {
+                return Ok(None);
+            }
+            let mut path = [0; 6];
+            let mut budget = 96;
+            if let Some((kind, path_len)) =
+                match_conjunct_path(tables, row.fact, &match_leaf, &mut path, 0, &mut budget)
+            {
+                let found = DirectDominatingMatch {
+                    row_idx,
+                    is_axiom: row.is_axiom(),
+                    kind,
+                    path_len,
+                    path,
+                };
+                if exact {
+                    return Ok(Some(found));
                 }
-                let prop = self.expanded.resolve(tables, row.fact);
-                if prop == needed {
-                    return Ok(Some(DirectDominatingMatch {
-                        row_idx,
-                        is_axiom,
-                        kind: DirectMatchKind::Exact,
-                        path_len: 0,
-                        path: [0; 6],
-                    }));
-                }
-            } else {
-                if !self.dominates_row(graph, row_slot, point, used_block, used_pos, used_dom)? {
-                    return Ok(None);
-                }
-                let prop = self.expanded.resolve(tables, row.fact);
-                if cached == 0
-                    && self.row_prop_hash_by_slot(row_slot, prop) == needed_hash
-                    && prop == needed
-                {
-                    return Ok(Some(DirectDominatingMatch {
-                        row_idx,
-                        is_axiom,
-                        kind: DirectMatchKind::Exact,
-                        path_len: 0,
-                        path: [0; 6],
-                    }));
-                }
-                if best_derived.is_some() {
-                    return Ok(None);
-                }
-                if let Some(kind) = match_leaf(prop, needed, want_sym_eq, want_weaken_int) {
-                    best_derived = Some(DirectDominatingMatch {
-                        row_idx,
-                        is_axiom,
-                        kind,
-                        path_len: 0,
-                        path: [0; 6],
-                    });
-                    return Ok(None);
-                }
-                if matches!(prop, Proposition::Conjunction(_)) {
-                    let mut path = [0u16; 6];
-                    let mut budget = 96usize;
-                    if let Some((kind, path_len)) = match_conjunct_path(
-                        prop,
-                        needed,
-                        want_sym_eq,
-                        want_weaken_int,
-                        &mut path,
-                        0,
-                        &mut budget,
-                    ) {
-                        best_derived = Some(DirectDominatingMatch {
-                            row_idx,
-                            is_axiom,
-                            kind,
-                            path_len,
-                            path,
-                        });
-                    }
-                }
+                best_derived = Some(found);
             }
             Ok(None)
         };
@@ -1139,88 +1052,18 @@ impl SharedKnowledgeIndex {
         needed_hash: u64,
         want_axiom: bool,
     ) -> Checked<Option<KnowledgeId>> {
-        let mut inline_vals = [ValueId::new(1).expect("nonzero ValueId"); 8];
-        let mut inline_len = 0usize;
-        let mut overflow_vals: Vec<ValueId> = Vec::new();
-        let complete = needed.visit_value_ids(|value| {
-            if overflow_vals.is_empty() && inline_len < inline_vals.len() {
-                inline_vals[inline_len] = value;
-                inline_len += 1;
-            } else {
-                overflow_vals.push(value);
-            }
-        });
-        let inspect_row = |row_idx: u32| -> Checked<Option<KnowledgeId>> {
-            let row_slot = row_idx as usize;
-            let row = &self.rows[row_slot];
-            if row.is_axiom() != want_axiom {
-                return Ok(None);
-            }
-            let cached = row.prop_hash.load(std::sync::atomic::Ordering::Relaxed);
-            if cached != 0 && cached != needed_hash {
-                return Ok(None);
-            }
-            if !self.dominates_row(graph, row_slot, point, used_block, used_pos, used_dom)? {
-                return Ok(None);
-            }
-            let prop = self.expanded.resolve(tables, row.fact);
-            if cached == 0 && self.row_prop_hash_by_slot(row_slot, prop) != needed_hash {
-                return Ok(None);
-            }
-            if prop == needed {
-                return Ok(Some(row.id));
-            }
-            Ok(None)
-        };
-        if complete && inline_len > 0 {
-            let mut best_range: Option<(u32, u32)> = None;
-            let mut all_present = true;
-            for &value in inline_vals[..inline_len].iter().chain(overflow_vals.iter()) {
-                let Some(dense) = self.lookup_val(value) else {
-                    all_present = false;
-                    break;
-                };
-                let range = self.values[dense as usize].direct_rows;
-                let len = range.1 - range.0;
-                if !matches!(best_range, Some((start, end)) if len >= end - start) {
-                    best_range = Some(range);
-                }
-            }
-            if all_present {
-                if let Some((start, end)) = best_range {
-                    for entry in &self.val_rows[start as usize..end as usize] {
-                        if let Some(found) = inspect_row(entry.row_idx)? {
-                            return Ok(Some(found));
-                        }
-                    }
-                }
-                for &row_idx in &self.extra_rows {
-                    if let Some(found) = inspect_row(row_idx)? {
-                        return Ok(Some(found));
-                    }
-                }
-            }
-            if self.has_incomplete_rows {
-                for &row_idx in &self.always_kept {
-                    if let Some(found) = inspect_row(row_idx)? {
-                        return Ok(Some(found));
-                    }
-                }
-            }
-            Ok(None)
-        } else {
-            for &row_idx in &self.always_kept {
-                if let Some(found) = inspect_row(row_idx)? {
-                    return Ok(Some(found));
-                }
-            }
-            for &row_idx in &self.extra_rows {
-                if let Some(found) = inspect_row(row_idx)? {
-                    return Ok(Some(found));
-                }
-            }
-            Ok(None)
-        }
+        let index = self.find_dominating_row_for_proposition(
+            graph,
+            tables,
+            point,
+            used_block,
+            used_pos,
+            used_dom,
+            needed,
+            needed_hash,
+            want_axiom,
+        )?;
+        Ok(index.map(|row| self.row_knowledge_id(row)))
     }
 
     /// Resolves Pass 1's exact compacted `(assumptions, axioms)` against Pass 2's
