@@ -70,14 +70,23 @@ data OmegaRetainedFile {
     case Parsed(syntax: OmegaParser);
     case Deferred(syntax: OmegaParser);
     case DeferredParsed(syntax: OmegaParser);
+    case EvictedDeferred;
+    case EvictedParsed;
 }
 
 // The source directory maps captured ordinals to this dense prefix of retained
 // syntax. Every Product descriptor can be demanded. Skipped dependency
-// files need only their descriptors.
+// files need only their descriptors. At most 128 full OmegaParser trees remain
+// resident at once under a second-chance CLOCK cache (`cache_state`: 0 absent,
+// 1 cold, 2 hot); evicted entries become zero-payload markers and re-parse
+// deterministically on reload so multi-thousand-unit closures stay bounded.
 data OmegaConstructionSyntax {
     entries: [OmegaRetainedFile; 16384];
     count: i32;
+    cache_slots: [i32; 128];
+    cache_state: [i32; 16384];
+    cache_head: i32;
+    cache_count: i32;
 }
 
 data OmegaConstructionDirectory {
@@ -669,12 +678,12 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
         }
     }
     machine store_deferred(unit: i32, slot: i32) {
-        self.construction.syntax.entries[slot] = OmegaRetainedFile::Deferred(self.parser);
+        self.retain_unit_syntax(slot, OmegaRetainedFile::Deferred(self.parser));
         self.construction.deferred_count = self.construction.deferred_count + 1;
         transition true { true -> advance_totals(unit, slot) }
     }
     machine store_indexed(unit: i32, slot: i32) {
-        self.construction.syntax.entries[slot] = OmegaRetainedFile::Indexed(self.parser);
+        self.retain_unit_syntax(slot, OmegaRetainedFile::Indexed(self.parser));
         transition true { true -> advance_totals(unit, slot) }
     }
     machine advance_totals(unit: i32, slot: i32) {
@@ -774,8 +783,38 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
             OmegaRetainedFile::Parsed{syntax} -> restore(syntax)
             OmegaRetainedFile::Deferred{syntax} -> deferred_file(syntax)
             OmegaRetainedFile::DeferredParsed{syntax} -> deferred_parsed_file(syntax)
+            OmegaRetainedFile::EvictedDeferred -> evicted_deferred_file()
+            OmegaRetainedFile::EvictedParsed -> expand_deferred()
             OmegaRetainedFile::Vacant -> missing()
         }
+    }
+    machine evicted_deferred_file() {
+        transition need_bodies {
+            1 -> expand_deferred()
+            _ -> reparse_deferred()
+        }
+    }
+    machine reparse_deferred() {
+        let headers: OmegaParser = self.parser;
+        self.parser = self.parser.fresh_unit_parser(self.construction.empty_parser);
+        self.parser.unit_index = unit;
+        self.parser.retain_unit_namespace(source, unit, self.parser.sources.units[unit].path);
+        transition self.parser.status {
+            OmegaParserStatus::Complete -> reparse_deferred_parse(headers)
+            _ -> {}
+        }
+    }
+    machine reparse_deferred_parse(headers: OmegaParser) {
+        self.parse_construction_file_deferred(source, unit, OmegaUnitPreflight::DemandedUnitsAccepted);
+        transition self.parser.status {
+            OmegaParserStatus::Complete -> reparse_deferred_collect(headers)
+            _ -> {}
+        }
+    }
+    machine reparse_deferred_collect(headers: OmegaParser) {
+        let first: OmegaConstructionUnit = self.construction.units[unit];
+        self.collect_inline_members(source, first.machine_count, first.implementation_count, 0, 0, 0);
+        transition true { true -> link_with_headers(headers, self.parser, 1) }
     }
     machine deferred_file(syntax: OmegaParser) {
         transition need_bodies {
@@ -870,7 +909,9 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
     }
     machine missing() { self.parser.status = OmegaParserStatus::InternalFailure; }
     machine link(syntax: OmegaParser, keep_deferred: i32) {
-        let headers: OmegaParser = self.parser;
+        transition true { true -> link_with_headers(self.parser, syntax, keep_deferred) }
+    }
+    machine link_with_headers(headers: OmegaParser, syntax: OmegaParser, keep_deferred: i32) {
         let first: OmegaConstructionUnit = self.construction.units[unit];
         first.parameter_count = self.parameter_row_base(first.parameter_count);
         let active: OmegaParser = syntax;
@@ -891,16 +932,17 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
     machine store_deferred_parsed() {
         let retained: OmegaParser = self.parser;
         retained.strip_construction_headers(self.construction.empty_parser, self.construction.compact_parameters);
-        self.construction.syntax.entries[self.construction.units[unit].syntax_slot] = OmegaRetainedFile::DeferredParsed(retained);
+        self.retain_unit_syntax(self.construction.units[unit].syntax_slot, OmegaRetainedFile::DeferredParsed(retained));
     }
     machine store_parsed() {
         let retained: OmegaParser = self.parser;
         retained.strip_construction_headers(self.construction.empty_parser, self.construction.compact_parameters);
-        self.construction.syntax.entries[self.construction.units[unit].syntax_slot] = OmegaRetainedFile::Parsed(retained);
+        self.retain_unit_syntax(self.construction.units[unit].syntax_slot, OmegaRetainedFile::Parsed(retained));
     }
     machine restore(syntax: OmegaParser) {
         // These arrays hold declarations at their program-wide ordinals.
         // Later files may have installed headers since we retained this one.
+        self.construction.syntax.cache_state[self.construction.units[unit].syntax_slot] = 2;
         let active: OmegaParser = syntax;
         active.restore_construction_headers(self.parser);
         self.parser = active;
@@ -939,13 +981,85 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
     }
 }
 
+machine OmegaScalarCompiler::retain_unit_syntax(@mutable self, slot: i32, entry: OmegaRetainedFile) {
+    transition self.construction.syntax.cache_state[slot] != 0 {
+        true -> overwrite()
+        _ -> insert()
+    }
+    machine overwrite() {
+        self.construction.syntax.cache_state[slot] = 2;
+        self.construction.syntax.entries[slot] = entry;
+    }
+    machine insert() {
+        transition self.construction.syntax.cache_count < 128 {
+            true -> append(self.construction.syntax.cache_count)
+            _ -> sweep(self.construction.syntax.cache_head)
+        }
+    }
+    machine append(pos: i32) {
+        self.construction.syntax.cache_slots[pos] = slot;
+        self.construction.syntax.cache_state[slot] = 2;
+        self.construction.syntax.cache_count = pos + 1;
+        self.construction.syntax.entries[slot] = entry;
+    }
+    machine sweep(head: i32) {
+        let victim: i32 = self.construction.syntax.cache_slots[head];
+        transition self.construction.syntax.cache_state[victim] == 2 {
+            true -> cool(head, victim)
+            _ -> evict(head, victim)
+        }
+    }
+    machine cool(head: i32, victim: i32) {
+        self.construction.syntax.cache_state[victim] = 1;
+        transition head + 1 < 128 {
+            true -> sweep(head + 1)
+            _ -> sweep(0)
+        }
+    }
+    machine evict(head: i32, victim: i32) {
+        self.construction.syntax.cache_state[victim] = 0;
+        self.evict_unit_syntax(victim);
+        self.construction.syntax.cache_slots[head] = slot;
+        self.construction.syntax.cache_state[slot] = 2;
+        transition head + 1 < 128 {
+            true -> advance(head + 1)
+            _ -> advance(0)
+        }
+    }
+    machine advance(next_head: i32) {
+        self.construction.syntax.cache_head = next_head;
+        self.construction.syntax.entries[slot] = entry;
+    }
+}
+
+machine OmegaScalarCompiler::evict_unit_syntax(@mutable self, slot: i32) {
+    transition self.construction.syntax.entries[slot] {
+        OmegaRetainedFile::Indexed{syntax} -> mark_parsed()
+        OmegaRetainedFile::Parsed{syntax} -> mark_parsed()
+        OmegaRetainedFile::Deferred{syntax} -> mark_deferred()
+        OmegaRetainedFile::DeferredParsed{syntax} -> mark_deferred()
+        OmegaRetainedFile::EvictedDeferred -> {}
+        OmegaRetainedFile::EvictedParsed -> {}
+        OmegaRetainedFile::Vacant -> {}
+    }
+    machine mark_parsed() {
+        self.construction.syntax.entries[slot] = OmegaRetainedFile::EvictedParsed;
+    }
+    machine mark_deferred() {
+        self.construction.syntax.entries[slot] = OmegaRetainedFile::EvictedDeferred;
+    }
+}
+
 machine OmegaScalarCompiler::release_unit_syntax(@mutable self) {
+    self.construction.syntax.cache_head = 0;
+    self.construction.syntax.cache_count = 0;
     transition true { true -> release(self.construction.syntax.count) }
     machine release(count: i32) {
         transition count > 0 { true -> clear(count - 1) _ -> {} }
     }
     machine clear(slot: i32) {
         self.construction.syntax.entries[slot] = OmegaRetainedFile::Vacant;
+        self.construction.syntax.cache_state[slot] = 0;
         self.construction.syntax.count = slot;
         transition true { true -> release(slot) }
     }
