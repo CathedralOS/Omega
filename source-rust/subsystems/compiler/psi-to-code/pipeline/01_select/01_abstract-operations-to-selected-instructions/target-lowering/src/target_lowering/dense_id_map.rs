@@ -76,11 +76,9 @@ impl<Id: NumericId, T> DenseIdMap<Id, T> {
             let new_len = shift
                 .checked_add(self.slots.len())
                 .expect("dense ID map span overflows");
-            let mut grown = Vec::with_capacity(new_len);
-            grown.push(Some(value));
-            grown.resize_with(shift, || None);
-            grown.append(&mut self.slots);
-            self.slots = grown;
+            self.slots.resize_with(new_len, || None);
+            self.slots.rotate_right(shift);
+            self.slots[0] = Some(value);
             self.first = raw;
             self.len += 1;
             return None;

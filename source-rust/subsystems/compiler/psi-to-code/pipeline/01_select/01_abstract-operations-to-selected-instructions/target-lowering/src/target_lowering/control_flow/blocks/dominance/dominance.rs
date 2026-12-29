@@ -12,6 +12,7 @@
 // Provenance: differential tests comparing `schedule` against a reference iterative
 // bitset solver live in `tests.rs`, alongside the inline asymmetric-DAG test below.
 
+use crate::graph_scratch::Slab;
 #[cfg(test)]
 use std::collections::VecDeque;
 use terminal_semantics::control_graph::dominance_forest_csr;
@@ -42,6 +43,29 @@ impl Default for DomNode {
 /// In any acyclic CFG, preorder DFS of this tree visits every predecessor of a
 /// block before that block while keeping dominating definitions active on a
 /// single scoped stack instead of cloning per-block exit tables.
+#[derive(Default)]
+pub(crate) struct DominatorScratch {
+    rpo: Slab<usize>,
+    flags: Slab<bool>,
+    rpo_rank: Slab<u32>,
+    stack: Slab<(u32, bool)>,
+}
+
+impl DominatorScratch {
+    pub(crate) fn reset(&mut self) {
+        self.rpo.reset();
+        self.flags.reset();
+        self.rpo_rank.reset();
+        self.stack.reset();
+        let bytes =
+            self.rpo.bytes() + self.flags.bytes() + self.rpo_rank.bytes() + self.stack.bytes();
+        if bytes > crate::graph_scratch::SCRATCH_BYTES {
+            *self = Self::default();
+        }
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct DominatorTree {
     pub(crate) entry: u32,
     nodes: Vec<DomNode>,     // Per-block CSR child range and Euler timestamps.
@@ -52,23 +76,36 @@ pub(crate) struct DominatorTree {
 }
 
 impl DominatorTree {
-    #[inline]
-    pub(crate) fn single_block() -> Self {
-        Self {
-            entry: 0,
-            nodes: vec![DomNode {
-                child_start: 0,
-                child_end: 0,
-                tin: 0,
-                tout: 1,
-            }],
-            child_targets: Vec::new(),
-            reachable_count: 1,
-            has_backedge: false,
-            preorder: vec![(0, NO_DOMINATOR)],
+    pub(crate) fn reset(&mut self) {
+        self.nodes.clear();
+        self.child_targets.clear();
+        self.preorder.clear();
+        let bytes = self.nodes.capacity() * size_of::<DomNode>()
+            + self.child_targets.capacity() * size_of::<u32>()
+            + self.preorder.capacity() * size_of::<(u32, u32)>();
+        if bytes > crate::graph_scratch::SCRATCH_BYTES {
+            *self = Self::default();
         }
     }
 
+    #[inline]
+    pub(crate) fn set_single_block(&mut self) {
+        self.entry = 0;
+        self.nodes.clear();
+        self.nodes.push(DomNode {
+            child_start: 0,
+            child_end: 0,
+            tin: 0,
+            tout: 1,
+        });
+        self.child_targets.clear();
+        self.reachable_count = 1;
+        self.has_backedge = false;
+        self.preorder.clear();
+        self.preorder.push((0, NO_DOMINATOR));
+    }
+
+    #[cfg(test)]
     pub(crate) fn compute(
         incoming_offsets: &[usize],
         incoming_targets: &[usize],
@@ -76,6 +113,28 @@ impl DominatorTree {
         outgoing_targets: &[u32],
         entry: usize,
     ) -> Option<Self> {
+        let mut tree = Self::default();
+        let mut scratch = DominatorScratch::default();
+        tree.compute_into(
+            &mut scratch,
+            incoming_offsets,
+            incoming_targets,
+            outgoing_offsets,
+            outgoing_targets,
+            entry,
+        )?;
+        Some(tree)
+    }
+
+    pub(crate) fn compute_into(
+        &mut self,
+        scratch: &mut DominatorScratch,
+        incoming_offsets: &[usize],
+        incoming_targets: &[usize],
+        outgoing_offsets: &[u32],
+        outgoing_targets: &[u32],
+        entry: usize,
+    ) -> Option<()> {
         let block_count = incoming_offsets.len().checked_sub(1)?;
         if block_count >= NO_DOMINATOR as usize
             || outgoing_offsets.len() != block_count + 1
@@ -89,12 +148,23 @@ impl DominatorTree {
             return None;
         }
         let entry_u32 = u32::try_from(entry).ok()?;
-        let rpo = reverse_postorder(block_count, outgoing_offsets, outgoing_targets, entry)?;
-        let mut roots = vec![false; block_count];
+        reverse_postorder_into(
+            block_count,
+            outgoing_offsets,
+            outgoing_targets,
+            entry,
+            &mut scratch.flags,
+            &mut scratch.stack,
+            &mut scratch.rpo,
+        )?;
+        let rpo: &[usize] = &scratch.rpo;
+        let roots = scratch.flags.zeroed(block_count);
         *roots.get_mut(entry)? = true;
-        let forest = dominance_forest_csr(incoming_offsets, incoming_targets, &rpo, &roots)?;
+        let forest = dominance_forest_csr(incoming_offsets, incoming_targets, rpo, roots)?;
 
-        let mut rpo_rank = vec![NO_DOMINATOR; block_count];
+        scratch.rpo_rank.reset();
+        scratch.rpo_rank.resize(block_count, NO_DOMINATOR);
+        let rpo_rank: &mut [u32] = &mut scratch.rpo_rank;
         for (rank, &block) in rpo.iter().enumerate() {
             rpo_rank[block] = rank as u32;
         }
@@ -107,63 +177,61 @@ impl DominatorTree {
                 .any(|&target| rpo_rank[target as usize] <= from_rank)
         });
 
-        let mut nodes = vec![DomNode::default(); block_count];
-        for &block in &rpo {
+        self.nodes.clear();
+        self.nodes.resize(block_count, DomNode::default());
+        for &block in rpo {
             if let Some(parent) = forest[block].immediate_dominator() {
-                nodes[parent].child_end += 1;
+                self.nodes[parent].child_end += 1;
             }
         }
         let mut running = 0u32;
-        for node in &mut nodes {
+        for node in &mut self.nodes {
             let count = node.child_end;
             node.child_start = running;
             node.child_end = running;
             running = running.checked_add(count)?;
         }
-        let mut child_targets = vec![0u32; running as usize];
+        self.child_targets.clear();
+        self.child_targets.resize(running as usize, 0u32);
         // Appending in ascending RPO order guarantees each parent's children
         // are sorted by ascending RPO rank without an extra sort pass.
-        for &block in &rpo {
+        for &block in rpo {
             if let Some(parent) = forest[block].immediate_dominator() {
-                let node = &mut nodes[parent];
+                let node = &mut self.nodes[parent];
                 let slot = node.child_end as usize;
-                child_targets[slot] = block as u32;
+                self.child_targets[slot] = block as u32;
                 node.child_end += 1;
             }
         }
 
-        let mut preorder = Vec::with_capacity(rpo.len());
+        self.preorder.clear();
         let mut timer = 0u32;
-        let mut stack = Vec::with_capacity(rpo.len().saturating_mul(2));
-        stack.push((entry_u32, false));
-        while let Some((block, exiting)) = stack.pop() {
+        scratch.stack.reset();
+        scratch.stack.push((entry_u32, false));
+        while let Some((block, exiting)) = scratch.stack.pop() {
             let block_index = block as usize;
             if exiting {
-                nodes[block_index].tout = timer;
+                self.nodes[block_index].tout = timer;
                 continue;
             }
-            nodes[block_index].tin = timer;
+            self.nodes[block_index].tin = timer;
             timer += 1;
             let dom = forest[block_index]
                 .immediate_dominator()
                 .map_or(NO_DOMINATOR, |parent| parent as u32);
-            preorder.push((block, dom));
-            stack.push((block, true));
-            let node = nodes[block_index];
-            let children = &child_targets[node.child_start as usize..node.child_end as usize];
+            self.preorder.push((block, dom));
+            scratch.stack.push((block, true));
+            let node = self.nodes[block_index];
+            let children = &self.child_targets[node.child_start as usize..node.child_end as usize];
             for &child in children.iter().rev() {
-                stack.push((child, false));
+                scratch.stack.push((child, false));
             }
         }
 
-        Some(Self {
-            entry: entry_u32,
-            nodes,
-            child_targets,
-            reachable_count: rpo.len() as u32,
-            has_backedge,
-            preorder,
-        })
+        self.entry = entry_u32;
+        self.reachable_count = rpo.len() as u32;
+        self.has_backedge = has_backedge;
+        Some(())
     }
 
     #[inline]
@@ -244,19 +312,23 @@ pub(crate) fn schedule(
 
 // Block numbers can run opposite to control flow. Use graph order for
 // convergence while keeping the returned lowering schedule breadth-first.
-fn reverse_postorder(
+fn reverse_postorder_into(
     block_count: usize,
     outgoing_offsets: &[u32],
     outgoing_targets: &[u32],
     entry: usize,
-) -> Option<Vec<usize>> {
+    flags: &mut Slab<bool>,
+    pending: &mut Slab<(u32, bool)>,
+    postorder: &mut Slab<usize>,
+) -> Option<()> {
     if block_count >= NO_DOMINATOR as usize {
         return None;
     }
     let entry_u32 = u32::try_from(entry).ok()?;
-    let mut reached = vec![false; block_count];
-    let mut pending = vec![(entry_u32, false)];
-    let mut postorder = Vec::with_capacity(block_count);
+    let reached = flags.zeroed(block_count);
+    pending.reset();
+    pending.push((entry_u32, false));
+    postorder.reset();
     while let Some((position, finished)) = pending.pop() {
         let rpo_index = position as usize;
         if finished {
@@ -275,7 +347,29 @@ fn reverse_postorder(
         }
     }
     postorder.reverse();
-    Some(postorder)
+    Some(())
+}
+
+#[cfg(test)]
+fn reverse_postorder(
+    block_count: usize,
+    outgoing_offsets: &[u32],
+    outgoing_targets: &[u32],
+    entry: usize,
+) -> Option<Vec<usize>> {
+    let mut flags = Slab::default();
+    let mut pending = Slab::default();
+    let mut postorder = Slab::default();
+    reverse_postorder_into(
+        block_count,
+        outgoing_offsets,
+        outgoing_targets,
+        entry,
+        &mut flags,
+        &mut pending,
+        &mut postorder,
+    )?;
+    Some(postorder.to_vec())
 }
 
 #[cfg(test)]

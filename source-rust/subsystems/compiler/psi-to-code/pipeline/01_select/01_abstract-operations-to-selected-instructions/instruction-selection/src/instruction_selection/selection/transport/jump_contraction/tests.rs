@@ -802,7 +802,10 @@ fn orders_edge_transfer_immediately_after_unconditional_jump_predecessor() {
         .into(),
     };
 
-    assert!(super::order_blocks_for_fallthrough(&mut function));
+    assert!(super::order_blocks_for_fallthrough(
+        &mut function,
+        &mut super::FallthroughOrderScratch::default()
+    ));
     selected_instructions::compaction::renumber_function(&mut function);
     assert!(function.ids_are_positions());
     // Expected order: Entry(0) -> Fall(1) -> E5(2) -> Join(3), then Taken(4) -> E4(5).

@@ -333,7 +333,11 @@ pub(in super::super) fn eliminate_dead_local_slot_stores_with_indexes(
     let const_u64 = scratch.const_u64.as_slice();
 
     let slot_index = |slots: &[LocalStorageSlotId], slot: LocalStorageSlotId| -> Option<usize> {
-        slots.binary_search(&slot).ok()
+        if slots.len() <= 8 {
+            slots.iter().position(|&candidate| candidate == slot)
+        } else {
+            slots.binary_search(&slot).ok()
+        }
     };
     let slot_sizes = &mut scratch.slot_sizes;
     slot_sizes.clear();
@@ -1453,7 +1457,7 @@ pub(in super::super) fn eliminate_dead_local_slot_stores_with_indexes(
             function.blocks[block_idx].instructions[h_pos].provenance = prov;
         }
     }
-    remove_deleted_instructions(function, deleted);
-    index_pool.store_reusable(indexes);
+    let accesses_changed = remove_deleted_instructions(function, deleted);
+    index_pool.store_after_mutation(indexes, accesses_changed);
     true
 }

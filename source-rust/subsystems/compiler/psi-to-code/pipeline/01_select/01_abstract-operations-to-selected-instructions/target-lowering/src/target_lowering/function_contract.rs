@@ -11,6 +11,7 @@ use target_operations::{TargetOperationMetadata, TargetStructuralContract};
 /// instructions. Each function owns one empty event slice.
 pub(super) struct InstructionContracts {
     machine: semantic_vocabulary::MachineId,
+    empty_work: Arc<[optimization_unit::WorkSettlement]>,
     empty_ownership: Arc<[optimization_unit::OwnershipEvent]>,
 }
 
@@ -18,8 +19,13 @@ impl InstructionContracts {
     pub(super) fn new(machine: semantic_vocabulary::MachineId) -> Self {
         Self {
             machine,
+            empty_work: Arc::from([]),
             empty_ownership: Arc::from([]),
         }
+    }
+
+    pub(super) fn empty_work(&self) -> Arc<[optimization_unit::WorkSettlement]> {
+        Arc::clone(&self.empty_work)
     }
 
     pub(super) fn metadata(
@@ -27,7 +33,10 @@ impl InstructionContracts {
         node: &optimization_unit::OptimizationNodeMetadata,
     ) -> TargetOperationMetadata {
         TargetOperationMetadata {
-            work: Arc::from(node.work.as_slice()),
+            work: match node.work.as_slice() {
+                [] => Arc::clone(&self.empty_work),
+                work => Arc::from(work),
+            },
             effect: node.effect,
             ownership: match node.ownership.as_slice() {
                 [] => Arc::clone(&self.empty_ownership),

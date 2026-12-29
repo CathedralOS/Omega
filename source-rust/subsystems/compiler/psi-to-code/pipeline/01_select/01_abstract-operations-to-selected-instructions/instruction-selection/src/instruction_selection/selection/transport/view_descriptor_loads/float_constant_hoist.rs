@@ -69,9 +69,19 @@ fn flush_merged_terminator_provenance_preserving_inlined(
     }
 }
 
+#[cfg(test)]
 pub(super) fn delete_dead_pure_materializations(
     function: &mut SelectedFunction,
     foreign_call_ops: &[semantic_vocabulary::OperationId],
+) {
+    let mut indexes = SharedCleanupIndexes::empty();
+    delete_dead_pure_materializations_with_indexes(function, foreign_call_ops, &mut indexes);
+}
+
+pub(super) fn delete_dead_pure_materializations_with_indexes(
+    function: &mut SelectedFunction,
+    foreign_call_ops: &[semantic_vocabulary::OperationId],
+    indexes: &mut SharedCleanupIndexes,
 ) {
     let has_materialize_i64 = function.blocks.iter().any(|block| {
         block
@@ -83,10 +93,8 @@ pub(super) fn delete_dead_pure_materializations(
         return;
     }
 
-    let instruction_accesses = InstructionAccessIndex::new(function);
-    let usage = RegisterUsage::new(function);
-    let origin_index =
-        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
+    let has_memory_accesses = !function.memory_accesses.is_empty();
+    indexes.ensure(function, has_memory_accesses);
     let has_settlements = !function.boundary_settlements.is_empty();
     let mut deleted: Vec<bool> = Vec::new();
     let mut merged_term_prov: Vec<Option<SelectedInstructionProvenance>> = Vec::new();
@@ -119,7 +127,7 @@ pub(super) fn delete_dead_pure_materializations(
                 || !inst.clobbers.is_empty()
                 || !inst.implicit_defs.is_empty()
                 || !inst.implicit_uses.is_empty()
-                || !instruction_accesses.of(inst.id).is_empty()
+                || (has_memory_accesses && !indexes.inst_accesses.of(inst.id).is_empty())
                 || inst_in_sorted_foreign_call_ops(foreign_call_ops, inst)
                 || !inst.provenance.edges.is_empty()
                 || (!term_accepts_prov && instruction_has_work_or_obl)
@@ -138,11 +146,11 @@ pub(super) fn delete_dead_pure_materializations(
             let Some(dst) = single_unpinned_def(inst) else {
                 continue;
             };
-            if usage.uses_of(dst) == 0
-                && usage.is_ssa_value(dst)
+            if indexes.usage.uses_of(dst) == 0
+                && indexes.usage.is_ssa_value(dst)
                 && !is_entry_fixed(function, dst)
-                && !origin_index.has_other(inst.id, dst)
-                && usage.is_not_edge_transported(dst)
+                && indexes.usage.is_not_edge_transported(dst)
+                && !indexes.origin_index_has_other(function, inst.id, dst)
             {
                 let next_term_prov =
                     if term_accepts_prov && has_provenance_to_merge(&inst.provenance) {
@@ -162,7 +170,7 @@ pub(super) fn delete_dead_pure_materializations(
                         None
                     };
                 if deleted.is_empty() {
-                    deleted.resize(usage.instruction_bound, false);
+                    deleted.resize(indexes.usage.instruction_bound, false);
                     merged_term_prov.resize(function.blocks.len(), None);
                 }
                 deleted[inst.id.0 as usize] = true;
@@ -175,7 +183,8 @@ pub(super) fn delete_dead_pure_materializations(
 
     if !deleted.is_empty() {
         flush_merged_terminator_provenance_preserving_inlined(function, merged_term_prov);
-        remove_deleted_instructions(function, &deleted);
+        let accesses_changed = remove_deleted_instructions(function, &deleted);
+        indexes.invalidate_after_mutation(accesses_changed);
     }
 }
 

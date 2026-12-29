@@ -175,6 +175,20 @@ impl ContractionBlockSlot {
 /// Reusable per-block scratch table for jump contraction and unreachable-block
 /// pruning.
 #[derive(Default)]
+pub(super) struct FallthroughOrderScratch {
+    pub(super) id_to_pos: crate::graph_scratch::Slab<u32>,
+    pub(super) ft_next: crate::graph_scratch::Slab<u32>,
+    pub(super) ft_prev: crate::graph_scratch::Slab<u32>,
+    pub(super) visited: crate::graph_scratch::Slab<bool>,
+    pub(super) chain_tail: crate::graph_scratch::Slab<u32>,
+    pub(super) jump_next_root: crate::graph_scratch::Slab<u32>,
+    pub(super) remaining_jump_preds: crate::graph_scratch::Slab<u32>,
+    pub(super) order: crate::graph_scratch::Slab<usize>,
+    pub(super) root_placed: crate::graph_scratch::Slab<bool>,
+    pub(super) done: crate::graph_scratch::Slab<bool>,
+}
+
+#[derive(Default)]
 pub(crate) struct JumpContractionScratch {
     slots: Vec<ContractionBlockSlot>,
     worklist: Vec<usize>,
@@ -183,6 +197,7 @@ pub(crate) struct JumpContractionScratch {
     block_access_owner: Vec<Option<BlockId>>,
     block_param_vregs: Vec<VirtualRegisterId>,
     bound_param_scratch: Vec<VirtualRegisterId>,
+    fallthrough_order: FallthroughOrderScratch,
     compaction: selected_instructions::compaction::CompactionScratch,
 }
 
@@ -419,6 +434,11 @@ pub(crate) fn contract(
     let mut block_params_dirty = true;
     scratch.bound_param_scratch.clear();
     let bound_param_scratch = &mut scratch.bound_param_scratch;
+    let maybe_frameless_leaf = function.local_storage_slots.is_empty()
+        && function.outgoing_arguments.is_empty()
+        && function.calls.is_empty()
+        && function.normalized_foreign_calls.is_empty()
+        && function.boundary_settlements.is_empty();
 
     loop {
         let mut round_changed = false;
@@ -877,7 +897,7 @@ pub(crate) fn contract(
                         Action::FoldDirect { a_pos, b_pos } => {
                             let a_id = function.blocks[a_pos].id;
                             let b_id = function.blocks[b_pos].id;
-                            let (mut a_prov, a_edge, a_work, bindings) = match &function.blocks
+                            let (mut a_prov, a_edge, a_work, bindings) = match &mut function.blocks
                                 [a_pos]
                                 .terminator
                             {
@@ -885,10 +905,10 @@ pub(crate) fn contract(
                                     instruction,
                                     successor,
                                 } => (
-                                    instruction.provenance.clone(),
+                                    std::mem::take(&mut instruction.provenance),
                                     successor.psi_edge,
-                                    successor.work.clone(),
-                                    successor.bindings.clone(),
+                                    std::mem::take(&mut successor.work),
+                                    std::mem::take(&mut successor.bindings),
                                 ),
                                 SelectedTerminator::EliminateEmpty { .. }
                                 | SelectedTerminator::InvokeNoNormal { .. }
@@ -928,7 +948,6 @@ pub(crate) fn contract(
                                 as u32;
                             let mut b_instructions =
                                 std::mem::take(&mut function.blocks[b_pos].instructions);
-                            let mut b_terminator = function.blocks[b_pos].terminator.clone();
                             if let Some(leftover) = copy_leftover {
                                 if let Some(first) = b_instructions.first_mut().filter(|inst| {
                                     matches!(
@@ -941,16 +960,30 @@ pub(crate) fn contract(
                                 }) {
                                     merge_provenance(&mut first.provenance, &leftover);
                                 } else {
-                                    let term_inst = terminator_instruction_mut(&mut b_terminator);
+                                    let term_inst = terminator_instruction_mut(
+                                        &mut function.blocks[b_pos].terminator,
+                                    );
                                     merge_provenance(&mut term_inst.provenance, &leftover);
                                 }
                             }
                             let a_source_origin = function.blocks[a_pos].origin;
                             let b_source_origin = function.blocks[b_pos].origin;
-                            let a_block = &mut function.blocks[a_pos];
+                            let mut blocks_slice: Vec<&mut selected_instructions::SelectedBlock> =
+                                function.blocks.iter_mut().collect();
+                            let (lo, hi) = if a_pos < b_pos {
+                                (a_pos, b_pos)
+                            } else {
+                                (b_pos, a_pos)
+                            };
+                            let (left, right) = blocks_slice.split_at_mut(hi);
+                            let (a_block, b_block) = if a_pos < b_pos {
+                                (&mut *left[lo], &mut *right[0])
+                            } else {
+                                (&mut *right[0], &mut *left[lo])
+                            };
                             a_block.instructions.extend(copy_instructions);
                             a_block.instructions.extend(b_instructions);
-                            a_block.terminator = b_terminator;
+                            std::mem::swap(&mut a_block.terminator, &mut b_block.terminator);
                             if let (
                                 Some(state),
                                 SelectedBlockOrigin::Source(host_source_block),
@@ -1131,7 +1164,8 @@ pub(crate) fn contract(
             round_changed = true;
         }
 
-        if function.blocks.len() > 1
+        if maybe_frameless_leaf
+            && function.blocks.len() > 1
             && tail_duplicate_empty_returns(
                 function,
                 has_mem_access.as_slice(),
@@ -1186,7 +1220,7 @@ pub(crate) fn contract(
             );
         }
     }
-    if order_blocks_for_fallthrough(function) {
+    if order_blocks_for_fallthrough(function, &mut scratch.fallthrough_order) {
         any_changed = true;
     }
     if !any_changed {

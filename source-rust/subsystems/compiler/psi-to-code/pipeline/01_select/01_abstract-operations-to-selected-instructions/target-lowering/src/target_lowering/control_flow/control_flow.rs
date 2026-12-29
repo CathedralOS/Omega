@@ -837,11 +837,19 @@ impl<'a> LiveDefinitions<'a> {
         let saved_references = self.references.clone();
         let saved_retired = self.retired_reference_roots.clone();
         let result = run(self);
-        let exit = self.reference_edge_exit(target);
+        let exit = ReferenceEdgeStorage {
+            target,
+            borrowed_sources: std::mem::replace(
+                &mut self.borrowed_reference_sources,
+                saved_borrowed,
+            ),
+            references: std::mem::replace(&mut self.references, saved_references),
+            retired_reference_roots: std::mem::replace(
+                &mut self.retired_reference_roots,
+                saved_retired,
+            ),
+        };
         self.rollback(mark);
-        self.borrowed_reference_sources = saved_borrowed;
-        self.references = saved_references;
-        self.retired_reference_roots = saved_retired;
         result.map(|value| (value, exit))
     }
 
@@ -917,18 +925,26 @@ pub(crate) struct GraphScratch {
     target_stamps: Slab<u32>,
     incoming_offsets: Slab<usize>,
     incoming_targets: Slab<usize>,
+    dominator_tree: dominance::DominatorTree,
+    dominator_scratch: dominance::DominatorScratch,
 }
 
 impl GraphScratch {
     pub(super) fn reset(&mut self) {
         self.outgoing_targets.reset();
+        self.dominator_tree.reset();
+        self.dominator_scratch.reset();
         let bytes = self.outgoing_offsets.bytes()
             + self.outgoing_targets.bytes()
             + self.target_stamps.bytes()
             + self.incoming_offsets.bytes()
             + self.incoming_targets.bytes();
         if bytes > crate::graph_scratch::SCRATCH_BYTES {
-            *self = Self::default();
+            self.outgoing_offsets = Slab::default();
+            self.outgoing_targets = Slab::default();
+            self.target_stamps = Slab::default();
+            self.incoming_offsets = Slab::default();
+            self.incoming_targets = Slab::default();
         }
     }
 }
@@ -1266,18 +1282,22 @@ pub(crate) fn lower(
     }
     incoming_offsets.copy_within(1.., 0);
     incoming_offsets[block_count] = outgoing_targets.len();
-    let dominator_tree = if block_count == 1 && outgoing_targets.is_empty() && entry_position == 0 {
-        dominance::DominatorTree::single_block()
+    if block_count == 1 && outgoing_targets.is_empty() && entry_position == 0 {
+        scratch.dominator_tree.set_single_block();
     } else {
-        dominance::DominatorTree::compute(
-            incoming_offsets,
-            incoming_targets,
-            outgoing_offsets,
-            outgoing_targets,
-            entry_position,
-        )
-        .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?
-    };
+        scratch
+            .dominator_tree
+            .compute_into(
+                &mut scratch.dominator_scratch,
+                incoming_offsets,
+                incoming_targets,
+                outgoing_offsets,
+                outgoing_targets,
+                entry_position,
+            )
+            .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
+    }
+    let dominator_tree = &scratch.dominator_tree;
     let mut reference_storage_scope = DominatingStorageScope::new();
     for parameter in function.structural_parameters.iter() {
         reference_storage_scope.record_entry_param(parameter.place);
@@ -1405,7 +1425,7 @@ pub(crate) fn lower(
                     entries[position].id,
                     function,
                     &reference_storage_scope,
-                    &dominator_tree,
+                    dominator_tree,
                     position,
                 ) {
                     Ok(arrival) => arrival,
@@ -1420,7 +1440,7 @@ pub(crate) fn lower(
                         entries[position].id,
                         function,
                         &reference_storage_scope,
-                        &dominator_tree,
+                        dominator_tree,
                         position,
                     ) {
                         Ok(arrival) => arrival,
@@ -1686,7 +1706,7 @@ pub(crate) fn lower(
                         entries[position].id,
                         function,
                         &reference_storage_scope,
-                        &dominator_tree,
+                        dominator_tree,
                         position,
                     )
             });
@@ -1734,7 +1754,11 @@ pub(crate) fn lower(
             if identity != source.psi_edge {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
-            *target = std::sync::Arc::from(source.work.as_slice());
+            *target = if source.work.is_empty() {
+                contracts.empty_work()
+            } else {
+                std::sync::Arc::from(source.work.as_slice())
+            };
             Ok(())
         };
         match &mut pending.terminator {
