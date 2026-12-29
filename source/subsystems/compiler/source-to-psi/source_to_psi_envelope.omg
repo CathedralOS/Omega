@@ -3275,7 +3275,7 @@ machine supported_default(
                     local.defaulted == zeroable_plain,
                 is_applied_data && |lowered_program|::record_for(@workspace.lowered, element) in |lowered_program|::SourceRecord::Fields ->
                     local.defaulted == zeroable_applied,
-                !local.defaulted -> false,
+                !local.defaulted -> |application|::local_scalar(@workspace.typed, type_id),
                 is_plain_data -> zeroable_plain,
                 is_applied_data -> zeroable_applied,
                 kind == |typed_syntax_side_table|::TY_KIND_ARRAY ->

@@ -2111,3 +2111,183 @@ public machine test_joined_write_only_reference_edge_transfer_and_block_paramete
     |support|::require_true(|homes|::finish_reference(@mutable locals, 3, false));
     |support|::require_true(locals.open_reference == 0 && |sets|::empty(locals.roots));
 }
+
+public machine test_decomposed_affine_residual_discard_and_retire_home_twins()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.member_count = 3;
+    locals.first_member[0] = 0;
+    locals.first_member[1] = 1;
+    locals.members[0] = |homes|::Member {
+        id: 1,
+        identity: 11,
+        storage: 20,
+        first: 0,
+        width: 1,
+        next: 1,
+        nested: true,
+        ..
+    };
+    locals.members[1] = |homes|::Member {
+        id: 2,
+        identity: 12,
+        storage: 20,
+        first: 1,
+        width: 1,
+        next: 3,
+        nested: true,
+        ..
+    };
+    locals.members[2] = |homes|::Member {
+        id: 3,
+        identity: 13,
+        storage: 20,
+        first: 0,
+        width: 1,
+        next: 3,
+        nested: true,
+        ..
+    };
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 10,
+        first: 0,
+        count: 2,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        order: 1,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        live: true,
+        storage: 20,
+        first: 0,
+        count: 1,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        order: 2,
+        ..
+    };
+    locals.roots = |sets|::set(|sets|::single(1), 2, true);
+    locals.plain = locals.roots;
+
+    // Decompose affine place 1 by moving nested field identity 11 into place 2.
+    mutable move_arg: |operands|::StructuralArgument;
+    move_arg.place = 1;
+    move_arg.access = |tags|::ACCESS_OWNED;
+    move_arg.path.len = 1;
+    move_arg.path.segments[0].tag = |places|::SEG_FIELD;
+    move_arg.path.segments[0].field_index = 11;
+    let moved: |homes|::TransferResult = |homes|::transfer_member(@mutable locals, 2, @move_arg);
+    |support|::require_true(moved.ok && moved.first == 0 && moved.width == 1);
+    |support|::require_true(!|sets|::contains (locals.roots, 1) && |sets|::contains (locals.decomposed, 1));
+
+    let no_transfers: [|operands|::ClaimTransfer; 0] = [];
+    let no_obligations: [u64; 0] = [];
+
+    // Negative twin 1: DiscardRoot on a decomposed affine home fails closed.
+    mutable discard_root_bytes: [u8; 32];
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, .. };
+    let discard_root_action: |operands|::AffineCleanupAction = |operands|::AffineCleanupAction {
+        tag: |operands|::TAG_CLEANUP_DISCARD_ROOT,
+        subject: |operands|::StructuralArgument { place: 1u64, .. },
+        ..
+    };
+    |support|::require_true(|operands|::encode_affine_cleanup_action(
+        @mutable writer,
+        @mutable discard_root_bytes[..],
+        @discard_root_action,
+        @no_transfers[..],
+        @no_obligations[..]
+    ) == |codec|::CODEC_OK && writer.offset <= 32u64);
+    mutable pos: |cursor|::Cursor;
+    |support|::require_true(writer.offset <= 32u64 && !|homes|::cleanup(@discard_root_bytes[..writer.offset], @mutable pos, @mutable locals, 1, false).ok);
+
+    // Negative twin 2: record_arrival refuses leaving a decomposed affine root unretired.
+    |support|::require_true(!|homes|::record_arrival(@mutable locals, 2, locals.roots));
+
+    // Negative twin 3: DiscardResidual naming the already-moved field (identity 11) fails closed.
+    mutable bad_residual_bytes: [u8; 64];
+    writer = |wire|::WireWriter { offset: 0u64, .. };
+    mutable bad_residual_arg: |operands|::StructuralArgument = move_arg;
+    bad_residual_arg.access = 0u8;
+    mutable bad_residual_action: |operands|::AffineCleanupAction = |operands|::AffineCleanupAction {
+        tag: |operands|::TAG_CLEANUP_DISCARD_RESIDUAL,
+        subject: bad_residual_arg,
+        structural_type: 20u64,
+        ..
+    };
+    |support|::require_true(|operands|::encode_affine_cleanup_action(
+        @mutable writer,
+        @mutable bad_residual_bytes[..],
+        @bad_residual_action,
+        @no_transfers[..],
+        @no_obligations[..]
+    ) == |codec|::CODEC_OK && writer.offset <= 64u64);
+    pos = |cursor|::Cursor { .. };
+    |support|::require_true(writer.offset <= 64u64 && !|homes|::cleanup(@bad_residual_bytes[..writer.offset], @mutable pos, @mutable locals, 1, false).ok);
+
+    // Positive twin: DiscardResidual on sibling field (identity 12, type 20) followed by RetireHome(1) succeeds.
+    mutable good_cleanup_bytes: [u8; 96];
+    writer = |wire|::WireWriter { offset: 0u64, .. };
+    mutable residual_arg: |operands|::StructuralArgument = bad_residual_arg;
+    residual_arg.path.segments[0].field_index = 12;
+    let residual_action: |operands|::AffineCleanupAction = |operands|::AffineCleanupAction {
+        tag: |operands|::TAG_CLEANUP_DISCARD_RESIDUAL,
+        subject: residual_arg,
+        structural_type: 20u64,
+        ..
+    };
+    let retire_action: |operands|::AffineCleanupAction = |operands|::AffineCleanupAction {
+        tag: |operands|::TAG_CLEANUP_RETIRE_HOME,
+        subject: |operands|::StructuralArgument { place: 1u64, .. },
+        ..
+    };
+    |support|::require_true(|operands|::encode_affine_cleanup_action(
+        @mutable writer,
+        @mutable good_cleanup_bytes[..],
+        @residual_action,
+        @no_transfers[..],
+        @no_obligations[..]
+    ) == |codec|::CODEC_OK);
+    let residual_end: u64 = writer.offset;
+    |support|::require_true(|operands|::encode_affine_cleanup_action(
+        @mutable writer,
+        @mutable good_cleanup_bytes[..],
+        @retire_action,
+        @no_transfers[..],
+        @no_obligations[..]
+    ) == |codec|::CODEC_OK && writer.offset <= 96u64);
+    pos = |cursor|::Cursor { .. };
+    let cleaned: |homes|::RemainingRoots = |homes|::cleanup(@good_cleanup_bytes[..writer.offset], @mutable pos, @mutable locals, 2, true);
+    |support|::require_true(cleaned.ok && pos.offset == writer.offset && |sets|::empty(locals.decomposed));
+
+    // Negative twin 4: DiscardResidual on an intact (non-decomposed) root fails closed.
+    mutable intact_bytes: [u8; 64];
+    writer = |wire|::WireWriter { offset: 0u64, .. };
+    mutable intact_arg: |operands|::StructuralArgument = residual_arg;
+    intact_arg.place = 2u64;
+    intact_arg.path.segments[0].field_index = 13;
+    let intact_action: |operands|::AffineCleanupAction = |operands|::AffineCleanupAction {
+        tag: |operands|::TAG_CLEANUP_DISCARD_RESIDUAL,
+        subject: intact_arg,
+        structural_type: 20u64,
+        ..
+    };
+    |support|::require_true(|operands|::encode_affine_cleanup_action(
+        @mutable writer,
+        @mutable intact_bytes[..],
+        @intact_action,
+        @no_transfers[..],
+        @no_obligations[..]
+    ) == |codec|::CODEC_OK && writer.offset <= 64u64);
+    pos = |cursor|::Cursor { .. };
+    |support|::require_true(residual_end > 0u64 && writer.offset <= 64u64 && !|homes|::cleanup(
+        @intact_bytes[..writer.offset],
+        @mutable pos,
+        @mutable locals,
+        1,
+        false
+    ).ok);
+}

@@ -11017,3 +11017,91 @@ public machine atomic_fence_publishes_all_orderings_and_fails_closed()
 
     |publisher|::release_arena(move _test_arena);
 }
+
+public machine test_untyped_float_and_unknown_crash_route_twins()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredInst>(@mutable program.insts, 2u64));
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredCrashRoute>(@mutable program.crash_routes, 2u64));
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::CrashCondition>(@mutable program.crash_conditions, 2u64));
+
+    // 1. Untyped float scalar carrier, value-binding code, and proved_arithmetic admission.
+    let f64_carrier: |scalar_body|::ScalarType = |scalar_body|::ScalarType { tag: 3u8, width: 64u16, .. };
+    check(|scalar_body|::same_type(|storage|::scalar_type_for_type_id(@types, |typed_table|::TYPE_UNTYPED_FLOAT), f64_carrier));
+    check(|value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_UNTYPED_FLOAT) == 5u16);
+    let kinds: @mutable [u8] = |typed_table|::pool_kind_mut_slice(@mutable types.pool);
+    check(kinds.length > 20u64);
+    kinds[19u64] = |typed_table|::TY_KIND_UNTYPED_FLOAT;
+    types.pool.count = 21u32;
+    check(|scalar_body|::same_type(|storage|::scalar_type_for_type_id(@types, 20u32), f64_carrier));
+
+    // Positive twin: untyped float OP_DIV (imm_u64 == 0) is recognized as float arithmetic by proved_arithmetic.
+    _ = |lowered_program|::set_insts_at(
+        @mutable program,
+        0u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_DIV,
+            type_id: |typed_table|::TYPE_UNTYPED_FLOAT,
+            imm_u64: 0u64,
+            ..
+        }
+    );
+    program.inst_count = 1u32;
+    check(|scalar_operations|::proved_arithmetic(@program, @verdict, 0u64));
+
+    // Negative twin: integer OP_DIV without Stage 06 exact-arithmetic proof still fails closed.
+    _ = |lowered_program|::set_insts_at(
+        @mutable program,
+        0u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_DIV,
+            type_id: |typed_table|::TYPE_U64,
+            imm_u64: 0u64,
+            ..
+        }
+    );
+    check(!|scalar_operations|::proved_arithmetic(@program, @verdict, 0u64));
+
+    // 2. CrashCondition::Unknown on non-guaranteed guarded routes.
+    program.machine_count = 2u32;
+    _ = |lowered_program|::set_crash_routes_at(
+        @mutable program,
+        0u64,
+        |lowered_program|::LoweredCrashRoute {
+            machine_id: 1u32,
+            cause: |lowered_program|::CRASH_TRAP,
+            unconditional: false,
+            guaranteed: false
+        }
+    );
+    _ = |lowered_program|::set_crash_conditions_at(@mutable program, 0u64, |lowered_program|::CrashCondition::Unknown);
+    program.crash_route_count = 1u64;
+    let unknown_ok: |crash_routes|::DeclaredCrashes = |crash_routes|::declared_crashes(@program, 1u64, 0u64, |crash_routes|::DeclaredCrashes { .. });
+    check(!unknown_ok.invalid && unknown_ok.mask == |scalar_body|::CRASH_MASK_TRAP && !unknown_ok.guaranteed);
+
+    // Negative twin: guaranteed non-unconditional route still fails closed on its owning machine,
+    // while another machine (id=2) does not spuriously fail on machine 1's route during scan_linear.
+    _ = |lowered_program|::set_crash_routes_at(
+        @mutable program,
+        0u64,
+        |lowered_program|::LoweredCrashRoute {
+            machine_id: 1u32,
+            cause: |lowered_program|::CRASH_TRAP,
+            unconditional: false,
+            guaranteed: true
+        }
+    );
+    let guaranteed_bad: |crash_routes|::DeclaredCrashes = |crash_routes|::declared_crashes(@program, 1u64, 0u64, |crash_routes|::DeclaredCrashes { .. });
+    check(guaranteed_bad.invalid);
+    let sibling_clean: |crash_routes|::DeclaredCrashes = |crash_routes|::declared_crashes(@program, 2u64, 0u64, |crash_routes|::DeclaredCrashes { .. });
+    check(!sibling_clean.invalid && sibling_clean.mask == 0u8);
+
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |typed_table|::lowered_types_release(move types);
+}

@@ -1525,7 +1525,8 @@ public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipelin
     );
     require_ok(blocking.admitted && blocking.image_byte_length > 0 && blocking.object_format == |target_profile_mod|::FMT_ELF);
 
-    // A suspension contract cannot reuse that admission or write output.
+    // Hosted Linux x64 admits synchronous `may_suspend` (no Park operations),
+    // while freestanding Wasm32 refuses suspension contracts fail-closed.
     bufs.publish_input.machines[0].may_block = false;
     bufs.publish_input.machines[0].may_suspend = true;
     let suspending: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
@@ -1534,10 +1535,20 @@ public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipelin
         @mutable bufs.psiart_bytes[..]
     );
     require_ok(suspending.ok && suspending.written > 0u64 && suspending.written <= 16384u64);
+    let hosted_suspending: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+        @bufs.psiart_bytes[..suspending.written],
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
+    );
+    require_ok(hosted_suspending.admitted && hosted_suspending.image_byte_length > 0u64 && hosted_suspending.object_format == |target_profile_mod|::FMT_ELF);
+
     bufs.image_output[0] = 91u8;
     let refused: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[..suspending.written],
-        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_WASM32_FREESTANDING),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],

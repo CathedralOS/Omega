@@ -1777,25 +1777,27 @@ public machine test_saved_psi_dormant_blocking_contract(
     buffers.publish_input.machines[1].first_block = 1;
     buffers.publish_input.machines[1].result = |scalar_body|::ScalarValue { id: 0, scalar_type: |scalar_body|::unit_result_type() };
     buffers.publish_input.machine_count = 2;
-    check_image(buffers, true);
+    check_image(buffers, true, true);
 
-    // MayBlock is synchronous. A dormant suspension still prevents emission.
+    // MayBlock is synchronous on both targets. A dormant MaySuspend contract is
+    // admitted on hosted Linux x64 and still refused on freestanding Wasm32.
     buffers.publish_input.machines[1].may_block = true;
-    check_image(buffers, true);
+    check_image(buffers, true, true);
     buffers.publish_input.machines[1].may_block = false;
     buffers.publish_input.machines[1].may_suspend = true;
-    check_image(buffers, false);
+    check_image(buffers, true, false);
 
     machine check_image(
         buffers: @mutable SavedPsiTestBuffers,
-        allowed: bool8
+        linux_allowed: bool8,
+        wasm_allowed: bool8
     )
         crashes? Trap
     {
         let published: |canonical_publish|::CanonicalPublishResult = publish(buffers);
         require_true(published.ok && published.written > 0 && published.written <= 16384);
-        check_target(buffers, published.written, |target_profile_mod|::PROFILE_LINUX_X64, allowed);
-        check_target(buffers, published.written, |target_profile_mod|::PROFILE_WASM32_FREESTANDING, allowed);
+        check_target(buffers, published.written, |target_profile_mod|::PROFILE_LINUX_X64, linux_allowed);
+        check_target(buffers, published.written, |target_profile_mod|::PROFILE_WASM32_FREESTANDING, wasm_allowed);
     }
 
     machine check_target(

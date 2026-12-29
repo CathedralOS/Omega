@@ -3550,7 +3550,7 @@ machine valid_scalar_carrier(
 {
     let outcome: bool8 = match {
         carrier == 0 -> true,
-        carrier >= owner -> false,
+        carrier == owner -> false,
         _ -> {
             let slot: u64 = |machine_graph|::find_structural_type_slot_top(input, carrier, 0);
             match slot < input.structural_type_count && slot < input.structural_types.length {
@@ -3573,6 +3573,86 @@ machine same_scalar_wire(
     right: |places|::ScalarTypeWire
 ) -> bool8 {
     left.tag == right.tag && left.sub_tag == right.sub_tag && left.width_bits == right.width_bits && left.contract_id == right.contract_id
+}
+
+// Mirrors Rust `declaration.rs` inline scalar carrier attachment: attach the
+// canonical unrestricted PrimitiveScalar structural type ID to every relevant
+// `FieldType::Scalar` field whose scalar wire type has an emitted primitive
+// structural declaration, so projected scalar borrows (`@mutable record.field`,
+// `@write record.field`) carry their exact inline presentation.
+public machine attach_scalar_inline_carriers(
+    input: @mutable CanonicalPublishInput
+) {
+    let type_limit: u64 = match input.structural_type_count <= input.structural_types.length {
+        true -> input.structural_type_count,
+        false -> input.structural_types.length
+    };
+    let field_limit: u64 = match input.structural_field_count <= input.structural_fields.length {
+        true -> input.structural_field_count,
+        false -> input.structural_fields.length
+    };
+    patch_fields(@input.structural_types[..type_limit], @mutable input.structural_fields[..field_limit], 0u64);
+
+    machine find_primitive_carrier(
+        types: @[PublishedStructuralTypeSpec],
+        target: |places|::ScalarTypeWire,
+        index: u64
+    ) -> u64
+        requires index <= types.length
+        terminates by types.length - index
+    {
+        let matched: bool8 = index < types.length && types[index].shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && types[index].multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED
+            && same_scalar_wire(types[index].primitive_scalar, target);
+        transition {
+            index == types.length -> 0u64,
+            matched -> types[index].id,
+            _ -> find_primitive_carrier(types, target, index + 1u64)
+        }
+    }
+
+    machine patch_fields(
+        types: @[PublishedStructuralTypeSpec],
+        fields: @mutable [PublishedStructuralField],
+        index: u64
+    )
+        requires index <= fields.length
+        terminates by fields.length - index
+    {
+        match index < fields.length {
+            true -> {
+                let field: PublishedStructuralField = fields[index];
+                match field.relevance == |sfield|::TAG_RELEVANCE_RELEVANT && field.inline_carrier == 0u64 {
+                    true ->
+                        match field.field_type {
+                            |sfield|::FieldType::Scalar { value } -> {
+                                let carrier: u64 = find_primitive_carrier(types, value, 0u64);
+                                match carrier != 0u64 {
+                                    true -> {
+                                        fields[index].inline_carrier = carrier;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            |sfield|::FieldType::Structural { type_id as _ } -> {},
+                            |sfield|::FieldType::Erased { identity as _ } -> {},
+                            |sfield|::FieldType::IeeeFloat { format as _ } -> {},
+                            |sfield|::FieldType::ByteSequence { carrier as _ } -> {},
+                            |sfield|::FieldType::BoundedInteger { bounds as _ } -> {},
+                            |sfield|::FieldType::PredicateByteSequence { value as _ } -> {},
+                            |sfield|::FieldType::Atomic { value as _ } -> {},
+                            |sfield|::FieldType::AtomicBoundedInteger { bounds as _ } -> {},
+                            |sfield|::FieldType::ErasedScalar { identity as _, value as _ } -> {}
+                        },
+                    false -> {}
+                };
+            },
+            false -> {}
+        };
+        transition index == fields.length {
+            true -> {},
+            false -> patch_fields(types, fields, index + 1u64)
+        }
+    }
 }
 
 // Publish definitions once in wire order and retain two references in

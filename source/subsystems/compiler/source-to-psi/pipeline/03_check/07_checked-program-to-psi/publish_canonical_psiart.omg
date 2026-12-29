@@ -632,6 +632,7 @@ public machine publish_arena_v4(
         output: @mutable [u8]
     ) -> NativeResultSnap {
         mutable ws: CanonicalPsiPublishWorkspace = bind_workspace(arena);
+        |canonical_publish|::attach_scalar_inline_carriers(@mutable ws.input);
         let res: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(@ws.input, @mutable ws.scratch, output);
         NativeResultSnap { result: res, snap: snapshot_workspace(@ws) }
     }

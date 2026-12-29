@@ -395,6 +395,7 @@ public data Place [copy] {
     // It has no scalar dereference or return representation.
     record_loan: bool8;
     access: u8;
+    decomposed_member: u64;
     origin: u64;
     origin_first: u64;
     origin_width: u64;
@@ -589,6 +590,7 @@ public data Locals {
     // One bit per machine-local place. Copies, moves and cleanups can affect
     // one root without disturbing the rest of the live record set.
     roots: |sets|::PlaceSet;
+    decomposed: |sets|::PlaceSet;
     plain: |sets|::PlaceSet;
     copies: |sets|::PlaceSet;
     // A case is impossible here only if every incoming edge rules it out.
@@ -668,6 +670,7 @@ public machine reset_locals_prefix(
     locals.forwards_result = false;
     locals.returned_access = 0u8;
     locals.roots = |sets|::PlaceSet { .. };
+    locals.decomposed = |sets|::PlaceSet { .. };
     locals.plain = |sets|::PlaceSet { .. };
     locals.copies = |sets|::PlaceSet { .. };
     locals.excluded = CaseExclusions { .. };
@@ -872,6 +875,7 @@ public machine declarations(
     locals.ordered = false;
     locals.closed = false;
     locals.roots = |sets|::PlaceSet { .. };
+    locals.decomposed = |sets|::PlaceSet { .. };
     locals.plain = |sets|::PlaceSet { .. };
     locals.copies = |sets|::PlaceSet { .. };
     transition {
@@ -3992,6 +3996,56 @@ public machine operand_field_path(
     }
 }
 
+// Look up a residual field on a decomposed affine record during edge cleanup.
+// Only decomposed affine records with clear aliases are permitted here.
+machine decomposed_residual_member(
+    locals: @Locals,
+    source: u64,
+    path: @|places|::StructuralPathList
+) -> Member {
+    let outcome: Member = match {
+        source == 0 || source > locals.count || source > locals.slots.length -> Member { .. },
+        !|sets|::contains (locals.decomposed, source) || locals.open_reference != 0 || open_view_aliases(locals, source, true) -> Member { .. },
+        _ -> {
+            let home: Place = locals.slots[source - 1];
+            match home.count == 0 || home.extent != 0 || home.referent != 0 || home.byte_view || home.case_count != 0 {
+                true -> Member { .. },
+                false -> walk_residual(locals, path, member_start(locals, home.first), home.first +| home.count, home.first, 0)
+            }
+        }
+    };
+    outcome
+
+    machine walk_residual(
+        locals: @Locals,
+        path: @|places|::StructuralPathList,
+        slot: u64,
+        end: u64,
+        base: u64,
+        index: u64
+    ) -> Member
+        requires index <= path.segments.length
+        terminates by path.segments.length - index
+    {
+        let outcome: Member = match {
+            index >= path.len || index >= path.segments.length || path.segments[index].tag != |places|::SEG_FIELD -> Member { .. },
+            _ -> {
+                mutable row: Member = find_member(locals, slot, end, path.segments[index].field_index as u64, true);
+                match {
+                    (row.storage == 0 && !row.byte_view) || row.first < base -> Member { .. },
+                    index + 1 == path.len -> {
+                        row.first = row.first -| base;
+                        row
+                    },
+                    !row.nested || row.child == 0 || row.child >= locals.members.length -> Member { .. },
+                    _ -> walk_residual(locals, path, row.child, row.first +| row.width, base, index + 1)
+                }
+            }
+        };
+        outcome
+    }
+}
+
 // Reading a member requires a live, readable owner. Only the selected
 // member has to be copyable. The caller checks its declared storage and
 // multiplicity. The returned first leaf is relative to the source.
@@ -4320,6 +4374,7 @@ public machine record_arrival(
     let mutable_views_rooted: bool8 = !has_open_views(locals) || only_shared_immutable_views(locals) || |sets|::subset(locals.open_views, root);
     let outcome: bool8 = match {
         block == 0 || block <= locals.last_view_target -> false,
+        !|sets|::empty(locals.decomposed) -> false,
         !mutable_views_rooted -> false,
         locals.open_reference != 0 && !keeps_loan(locals, root) -> false,
         locals.count == 0 -> |sets|::empty(root),
@@ -4418,6 +4473,7 @@ public machine enter_branch(
         _ -> {
             let slot: u64 = arrival_slot(locals, block, 0);
             locals.roots = |sets|::PlaceSet { .. };
+            locals.decomposed = |sets|::PlaceSet { .. };
             locals.copies = |sets|::PlaceSet { .. };
             locals.open_views = |sets|::PlaceSet { .. };
             locals.pending_joined_origins = |sets|::PlaceSet { .. };
@@ -5891,14 +5947,15 @@ public machine cleanup_with_loans(
                             false -> !open_view_aliases(locals, destination, false)
                         };
                         match {
-                            action.tag == |operands|::TAG_CLEANUP_DISCARD_RESIDUAL && action.subject.path.len > 0 && |sets|::contains (roots, destination) && discard_alias_clear && locals.slots[destination - 1].multiplicity == |tags|::MULTIPLICITY_AFFINE && locals.slots[destination - 1].case_count == 0 && locals.slots[destination - 1].extent == 0 && !locals.slots[destination - 1].byte_view && locals.slots[destination - 1].referent == 0 -> {
-                                let residual_member: Member = copy_member(locals, destination, @action.subject.path);
-                                match residual_member.id != 0 && residual_member.width != 0 && residual_member.storage == action.structural_type {
+                            action.tag == |operands|::TAG_CLEANUP_DISCARD_RESIDUAL && action.subject.path.len > 0 && |sets|::contains (locals.decomposed, destination) && discard_alias_clear && locals.slots[destination - 1].multiplicity == |tags|::MULTIPLICITY_AFFINE && locals.slots[destination - 1].case_count == 0 && locals.slots[destination - 1].extent == 0 && !locals.slots[destination - 1].byte_view && locals.slots[destination - 1].referent == 0 -> {
+                                let residual: Member = decomposed_residual_member(locals, destination, @action.subject.path);
+                                match residual.id != 0 && residual.id != locals.slots[destination - 1].decomposed_member && residual.width != 0
+                                        && residual.storage == action.structural_type {
                                     false -> invalid,
                                     true -> walk(bytes, cursor_position, locals, remaining - 1, allow_retire, arguments, before, roots)
                                 }
                             },
-                            action.tag == |operands|::TAG_CLEANUP_DISCARD_ROOT && |sets|::contains (roots, destination) && discard_alias_clear && locals.slots[destination - 1].multiplicity != |tags|::MULTIPLICITY_LINEAR -> {
+                            action.tag == |operands|::TAG_CLEANUP_DISCARD_ROOT && |sets|::contains (roots, destination) && !|sets|::contains (locals.decomposed, destination) && discard_alias_clear && locals.slots[destination - 1].multiplicity != |tags|::MULTIPLICITY_LINEAR -> {
                                 match discarding_open_view {
                                     true -> {
                                         locals.open_views = |sets|::set(locals.open_views, destination, false);
@@ -5906,6 +5963,11 @@ public machine cleanup_with_loans(
                                     false -> {}
                                 };
                                 walk(bytes, cursor_position, locals, remaining - 1, allow_retire, arguments, order, |sets|::set(roots, destination, false))
+                            },
+                            action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && |sets|::contains (locals.decomposed, destination) && discard_alias_clear && locals.slots[destination - 1].multiplicity == |tags|::MULTIPLICITY_AFFINE && locals.slots[destination - 1].case_count == 0 && locals.slots[destination - 1].extent == 0 && !locals.slots[destination - 1].byte_view && locals.slots[destination - 1].referent == 0 -> {
+                                locals.decomposed = |sets|::set(locals.decomposed, destination, false);
+                                locals.slots[destination - 1].decomposed_member = 0;
+                                walk(bytes, cursor_position, locals, remaining - 1, allow_retire, arguments, order, roots)
                             },
                             action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && ((allow_retire && |sets|::contains (locals.retire, destination) && copyable_argument(locals, destination)) || disposable_copy(locals, destination)) -> {
                                 consume(locals, destination);
@@ -6399,6 +6461,14 @@ public machine transfer_member(
                     invalid,
                 _ -> {
                     consume(locals, source);
+                    match value.multiplicity == |tags|::MULTIPLICITY_AFFINE && value.case_count == 0 && value.extent == 0 && !value.byte_view
+                            && value.referent == 0 {
+                        true -> {
+                            locals.decomposed = |sets|::set(locals.decomposed, source, true);
+                            locals.slots[source - 1].decomposed_member = member.id;
+                        },
+                        false -> {}
+                    };
                     TransferResult { ok: true, first: member.first, width: member.width }
                 }
             }

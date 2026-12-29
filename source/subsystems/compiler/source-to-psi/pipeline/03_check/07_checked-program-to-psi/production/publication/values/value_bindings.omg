@@ -69,6 +69,7 @@ public machine pack_builtin_type_id(
         |typed_table|::TYPE_F32 -> 4u16,
         |typed_table|::TYPE_F64 -> 5u16,
         |typed_table|::TYPE_UNTYPED_INT -> 164u16,
+        |typed_table|::TYPE_UNTYPED_FLOAT -> 5u16,
         _ -> 0u16
     }
 }

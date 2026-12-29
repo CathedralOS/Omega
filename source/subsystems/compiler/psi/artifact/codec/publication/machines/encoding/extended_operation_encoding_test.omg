@@ -12,6 +12,10 @@ use {psi_wire_atomic_operations}/atomic_operations.omg as atomic_wire;
 use {psi_wire_call_operations}/call_operations.omg;
 use {wire}/cpu_feature_tags.omg;
 use publication/test_publish_storage.omg as test_storage;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use publication/declaration_tags.omg as decl_tags;
 use publication/canonical_publish.omg;
 use publication/machines/encoding/extended_operation_encoding.omg;
 use publication/machines/encoding/operation_encoding_fixture_test.omg as encoding_fixture;
@@ -944,5 +948,108 @@ public machine test_assembly_target_and_verbatim_twins(
     // Negative twin 2: out-of-range assembly_target (255) fails closed.
     |encoding_fixture|::require_ok(seed_runtime_callable_module(buffers));
     buffers.input.machines[0].assembly_target = 255u8;
+    |encoding_fixture|::require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+}
+
+public machine test_attach_scalar_inline_carriers_and_after_owner_validation_twins(
+    buffers: @mutable |codec_fixture|::PublishTestBufs
+)
+    satisfies ExtendedOperationEncodingTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    |encoding_fixture|::require_ok(seed_runtime_callable_module(buffers));
+
+    let u64_wire: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 64u16,
+        ..
+    };
+    let i64_wire: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_SIGNED,
+        width_bits: 64u16,
+        ..
+    };
+    let rec_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.input, "root::Pair");
+    let prim_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.input, "u64");
+    let f1_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.input, "steps");
+    let f2_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.input, "other");
+    let f3_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.input, "erased_steps");
+
+    // Declare Record (id=1) BEFORE PrimitiveScalar u64 (id=2) to verify after-owner attachment & validation.
+    buffers.input.structural_types[0] = |canonical_publish|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        name_start: rec_name,
+        name_len: 10u64,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        first_field: 0u64,
+        field_count: 3u64,
+        ..
+    };
+    buffers.input.structural_types[1] = |canonical_publish|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        name_start: prim_name,
+        name_len: 3u64,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        shape_tag: |stype|::TAG_PRIMITIVE_SCALAR,
+        primitive_scalar: u64_wire,
+        ..
+    };
+    buffers.input.structural_type_count = 2u64;
+    buffers.input.structural_fields[0] = |canonical_publish|::PublishedStructuralField {
+        id: 1u64,
+        name_start: f1_name,
+        name_len: 5u64,
+        field_type: |sfield|::FieldType::Scalar { value: u64_wire },
+        inline_carrier: 0u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT
+    };
+    buffers.input.structural_fields[1] = |canonical_publish|::PublishedStructuralField {
+        id: 2u64,
+        name_start: f2_name,
+        name_len: 5u64,
+        field_type: |sfield|::FieldType::Scalar { value: i64_wire },
+        inline_carrier: 0u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT
+    };
+    buffers.input.structural_fields[2] = |canonical_publish|::PublishedStructuralField {
+        id: 3u64,
+        name_start: f3_name,
+        name_len: 12u64,
+        field_type: |sfield|::FieldType::Scalar { value: u64_wire },
+        inline_carrier: 0u64,
+        relevance: |sfield|::TAG_RELEVANCE_ERASED
+    };
+    buffers.input.structural_field_count = 3u64;
+
+    // Positive twin: attach_scalar_inline_carriers attaches carrier 2 to matching relevant u64 field,
+    // leaves non-matching i64 field and erased field at 0, and publishes cleanly.
+    |canonical_publish|::attach_scalar_inline_carriers(@mutable buffers.input);
+    |encoding_fixture|::require_ok(buffers.input.structural_fields[0].inline_carrier == 2u64);
+    |encoding_fixture|::require_ok(buffers.input.structural_fields[1].inline_carrier == 0u64);
+    |encoding_fixture|::require_ok(buffers.input.structural_fields[2].inline_carrier == 0u64);
+    buffers.input.structural_types[0].field_count = 2u64;
+    buffers.input.structural_field_count = 2u64;
+    let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @buffers.input,
+        @mutable buffers.scratch,
+        @mutable buffers.artifact[..]
+    );
+    |encoding_fixture|::require_ok(published.ok && published.written > 35u64 && published.written <= buffers.artifact.length);
+
+    // Negative twin 1: mismatched scalar carrier (attaching u64 carrier 2 to i64 field) fails closed.
+    buffers.input.structural_fields[1].inline_carrier = 2u64;
+    |encoding_fixture|::require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+
+    // Negative twin 2: self-referential carrier == owner (1) fails closed.
+    buffers.input.structural_fields[1].inline_carrier = 0u64;
+    buffers.input.structural_fields[0].inline_carrier = 1u64;
     |encoding_fixture|::require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
 }
