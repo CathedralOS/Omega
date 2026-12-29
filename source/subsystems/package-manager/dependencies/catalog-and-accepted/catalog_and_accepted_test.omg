@@ -8,833 +8,399 @@ public trait CatalogAndAcceptedTests {
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
+    ensures condition
 {
-    transition (cond) {
+    match condition {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
-machine empty_dep(
-) -> |catalog_validation|::CatalogDepRow {
-    |catalog_validation|::CatalogDepRow {
-        observer_kind: |catalog_validation|::OBS_WORKSPACE,
-        observer_id: 0u64,
-        observer_lineage: 0u64,
-        observer_resolution_is_git: false,
-        observer_resolution_id: 0u64,
-        has_preparation: false,
-        prep_ordinal: 0u64,
-        prep_successor: 0u64,
-        purpose: 0u64,
-        ordinal: 0u64,
-        provider_has_nested_catalog: false,
-        provider_target: 0u64,
-        provider_root_role: |catalog_validation|::ROLE_PACKAGE,
-        provider_pkg_count: 0u64,
-        provider_req_count: 0u64,
-        member_ledger_matches: false
-    }
-}
-
-machine empty_src(
+machine make_source_entry(
+    key_id: u64,
+    lineage: u64,
+    resolution_id: u64,
+    is_member_navigation: bool8,
+    navigation_id: u64
 ) -> |catalog_validation|::SourceCustodyEntry {
     |catalog_validation|::SourceCustodyEntry {
-        key_id: 0u64,
-        lineage: 0u64,
-        resolution_id: 0u64,
-        is_member_nav: false,
-        nav_id: 0u64
+        key_id: key_id,
+        lineage: lineage,
+        resolution_id: resolution_id,
+        is_member_nav: is_member_navigation,
+        nav_id: navigation_id
     }
+}
+
+machine make_catalog_dependency(
+    observer_kind: u64,
+    observer_id: u64,
+    observer_lineage: u64,
+    observer_resolution_id: u64,
+    has_preparation: bool8,
+    preparation_successor: u64,
+    ordinal: u64,
+    provider_request_count: u64,
+    member_ledger_matches: bool8
+) -> |catalog_validation|::CatalogDepRow {
+    |catalog_validation|::CatalogDepRow {
+        observer_kind: observer_kind,
+        observer_id: observer_id,
+        observer_lineage: observer_lineage,
+        observer_resolution_is_git: true,
+        observer_resolution_id: observer_resolution_id,
+        has_preparation: has_preparation,
+        prep_ordinal: 0u64,
+        prep_successor: preparation_successor,
+        purpose: 1u64,
+        ordinal: ordinal,
+        provider_has_nested_catalog: false,
+        provider_target: 7u64,
+        provider_root_role: |catalog_validation|::ROLE_PACKAGE,
+        provider_pkg_count: 1u64,
+        provider_req_count: provider_request_count,
+        member_ledger_matches: member_ledger_matches
+    }
+}
+
+machine make_locked_package(
+    key_id: u64,
+    lineage: u64,
+    resolution_id: u64,
+    navigation_id: u64,
+    projection_hash: u64
+) -> |accepted_source_admission|::LockedPackageRow {
+    |accepted_source_admission|::LockedPackageRow {
+        key_id: key_id,
+        lineage: lineage,
+        resolution_id: resolution_id,
+        nav_id: navigation_id,
+        projection_hash: projection_hash
+    }
+}
+
+machine make_locked_edge(
+    requester_key: u64,
+    purpose: u64,
+    ordinal: u64,
+    request_hash: u64
+) -> |accepted_source_admission|::LockedEdgeRow {
+    |accepted_source_admission|::LockedEdgeRow {
+        requester_key: requester_key,
+        purpose: purpose,
+        ordinal: ordinal,
+        request_hash: request_hash
+    }
+}
+
+machine make_locked_catalog(
+    observer_lineage: u64,
+    observer_navigation: u64,
+    observer_resolution: u64,
+    purpose: u64,
+    ordinal: u64,
+    request_hash: u64
+) -> |accepted_source_admission|::LockedCatalogRow {
+    |accepted_source_admission|::LockedCatalogRow {
+        observer_lineage: observer_lineage,
+        observer_nav: observer_navigation,
+        observer_resolution: observer_resolution,
+        purpose: purpose,
+        ordinal: ordinal,
+        request_hash: request_hash
+    }
+}
+
+machine make_projected_dependency(
+    observer_id: u64,
+    has_preparation: bool8,
+    purpose: u64,
+    custody_digest: u64
+) -> |catalog_validation|::ProjectedCatalogDependency {
+    |catalog_validation|::ProjectedCatalogDependency {
+        observer_id: observer_id,
+        has_preparation: has_preparation,
+        preparation_ordinal: 0u64,
+        purpose: purpose,
+        ordinal: 0u64,
+        custody_digest: custody_digest
+    }
+}
+
+machine validate_catalog(
+    dependencies: @[|catalog_validation|::CatalogDepRow],
+    dependency_count: u64,
+    sources: @[|catalog_validation|::SourceCustodyEntry],
+    source_count: u64,
+    base_packages: u64,
+    base_requests: u64,
+    max_packages: u64,
+    max_requests: u64,
+    scratch: @mutable [|catalog_validation|::SourceCustodyEntry]
+) -> u64 {
+    |catalog_validation|::validate_catalog_dependencies_with_scratch(
+        dependencies,
+        dependency_count,
+        sources,
+        source_count,
+        7u64,
+        base_packages,
+        base_requests,
+        max_packages,
+        max_requests,
+        scratch
+    )
+}
+
+machine admit_request(
+    packages: @[|accepted_source_admission|::LockedPackageRow],
+    package_count: u64,
+    edges: @[|accepted_source_admission|::LockedEdgeRow],
+    edge_count: u64,
+    allows_mutable_root: bool8,
+    requester_key: u64,
+    resolution_id: u64,
+    projection_hash: u64,
+    purpose: u64,
+    ordinal: u64,
+    request_hash: u64
+) -> u64 {
+    |accepted_source_admission|::admit_locked_source_request_in_slice(
+        packages,
+        package_count,
+        edges,
+        edge_count,
+        10u64,
+        allows_mutable_root,
+        requester_key,
+        resolution_id,
+        0u64,
+        projection_hash,
+        purpose,
+        ordinal,
+        request_hash
+    )
+}
+
+machine admit_issued(
+    packages: @[|accepted_source_admission|::LockedPackageRow],
+    edges: @[|accepted_source_admission|::LockedEdgeRow],
+    catalogs: @[|accepted_source_admission|::LockedCatalogRow],
+    catalog_count: u64,
+    allows_mutable_root: bool8,
+    observer_lineage: u64,
+    observer_resolution: u64,
+    purpose: u64,
+    request_hash: u64
+) -> u64 {
+    |accepted_source_admission|::admit_locked_issued_source_request_in_slice(
+        packages,
+        2u64,
+        edges,
+        1u64,
+        catalogs,
+        catalog_count,
+        10u64,
+        allows_mutable_root,
+        observer_lineage,
+        0u64,
+        observer_resolution,
+        purpose,
+        0u64,
+        request_hash
+    )
 }
 
 public machine test_catalog_dependency_validation_and_custody_consistency()
     satisfies CatalogAndAcceptedTests::run
     crashes? Trap
 {
-    let catalog_dependency_row: |catalog_validation|::CatalogDepRow = empty_dep();
-    let source_custody_entry: |catalog_validation|::SourceCustodyEntry = empty_src();
-
-    let sources_ok: [|catalog_validation|::SourceCustodyEntry; 32] = [
-        |catalog_validation|::SourceCustodyEntry {
-            key_id: 1u64,
-            lineage: 10u64,
-            resolution_id: 500u64,
-            is_member_nav: true,
-            nav_id: 1u64
-        },
-        |catalog_validation|::SourceCustodyEntry {
-            key_id: 2u64,
-            lineage: 20u64,
-            resolution_id: 600u64,
-            is_member_nav: false,
-            nav_id: 0u64
-        },
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry
+    let sources_ok: [|catalog_validation|::SourceCustodyEntry; 2] = [
+        make_source_entry(1u64, 10u64, 500u64, true, 1u64),
+        make_source_entry(2u64, 20u64, 600u64, false, 0u64)
     ];
-    let sources_conflict: [|catalog_validation|::SourceCustodyEntry; 32] = [
-        |catalog_validation|::SourceCustodyEntry {
-            key_id: 1u64,
-            lineage: 10u64,
-            resolution_id: 500u64,
-            is_member_nav: true,
-            nav_id: 1u64
-        },
-        |catalog_validation|::SourceCustodyEntry {
-            key_id: 1u64,
-            lineage: 10u64,
-            resolution_id: 501u64,
-            is_member_nav: true,
-            nav_id: 1u64
-        },
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry,
-        source_custody_entry
+    let sources_conflict: [|catalog_validation|::SourceCustodyEntry; 2] = [
+        make_source_entry(1u64, 10u64, 500u64, true, 1u64),
+        make_source_entry(1u64, 10u64, 501u64, true, 1u64)
     ];
 
     // Valid ordered catalog deps: Workspace anchored Git observer + prepared Member observer
-    let deps_ok: [|catalog_validation|::CatalogDepRow; 16] = [
-        |catalog_validation|::CatalogDepRow {
-            observer_kind: |catalog_validation|::OBS_WORKSPACE,
-            observer_id: 1u64,
-            observer_lineage: 10u64,
-            observer_resolution_is_git: true,
-            observer_resolution_id: 500u64,
-            has_preparation: false,
-            prep_ordinal: 0u64,
-            prep_successor: 0u64,
-            purpose: 1u64,
-            ordinal: 0u64,
-            provider_has_nested_catalog: false,
-            provider_target: 7u64,
-            provider_root_role: |catalog_validation|::ROLE_PACKAGE,
-            provider_pkg_count: 1u64,
-            provider_req_count: 0u64,
-            member_ledger_matches: false
-        },
-        |catalog_validation|::CatalogDepRow {
-            observer_kind: |catalog_validation|::OBS_MEMBER,
-            observer_id: 2u64,
-            observer_lineage: 20u64,
-            observer_resolution_is_git: true,
-            observer_resolution_id: 600u64,
-            has_preparation: true,
-            prep_ordinal: 0u64,
-            prep_successor: 33u64,
-            purpose: 1u64,
-            ordinal: 0u64,
-            provider_has_nested_catalog: false,
-            provider_target: 7u64,
-            provider_root_role: |catalog_validation|::ROLE_PACKAGE,
-            provider_pkg_count: 1u64,
-            provider_req_count: 1u64,
-            member_ledger_matches: false
-        },
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row
+    let dependencies_ok: [|catalog_validation|::CatalogDepRow; 2] = [
+        make_catalog_dependency(|catalog_validation|::OBS_WORKSPACE, 1u64, 10u64, 500u64, false, 0u64, 0u64, 0u64, false),
+        make_catalog_dependency(|catalog_validation|::OBS_MEMBER, 2u64, 20u64, 600u64, true, 33u64, 0u64, 1u64, false)
     ];
     mutable sorted_scratch: [|catalog_validation|::SourceCustodyEntry; 32];
     // Empty deps fast path succeeds immediately even on conflicting sources
-    assert_true(|catalog_validation|::validate_catalog_dependencies_with_scratch(
-        @deps_ok[..],
-        0u64,
-        @sources_conflict[..],
-        2u64,
-        7u64,
-        1u64,
-        0u64,
-        16u64,
-        16u64,
-        @mutable sorted_scratch[..]
-    ) == |catalog_validation|::CAT_OK);
+    assert_true(validate_catalog(@dependencies_ok[..], 0u64, @sources_conflict[..], 2u64, 1u64, 0u64, 16u64, 16u64, @mutable sorted_scratch[..]) == |catalog_validation|::CAT_OK);
     // Valid deps pass on consistent sources and fail on custody conflict
-    assert_true(|catalog_validation|::validate_catalog_dependencies_with_scratch(
-        @deps_ok[..],
-        2u64,
-        @sources_ok[..],
-        2u64,
-        7u64,
-        1u64,
-        0u64,
-        16u64,
-        16u64,
-        @mutable sorted_scratch[..]
-    ) == |catalog_validation|::CAT_OK);
-    assert_true(|catalog_validation|::validate_catalog_dependencies_with_scratch(
-        @deps_ok[..],
-        2u64,
-        @sources_conflict[..],
-        2u64,
-        7u64,
-        1u64,
-        0u64,
-        16u64,
-        16u64,
-        @mutable sorted_scratch[..]
-    ) == |catalog_validation|::CAT_ERR_CUSTODY_CONFLICT);
+    assert_true(validate_catalog(@dependencies_ok[..], 2u64, @sources_ok[..], 2u64, 1u64, 0u64, 16u64, 16u64, @mutable sorted_scratch[..]) == |catalog_validation|::CAT_OK);
+    assert_true(validate_catalog(@dependencies_ok[..], 2u64, @sources_conflict[..], 2u64, 1u64, 0u64, 16u64, 16u64, @mutable sorted_scratch[..]) == |catalog_validation|::CAT_ERR_CUSTODY_CONFLICT);
 
     // Same observer + same prep_ordinal with disagreeing successor fails
-    let deps_bad_succ: [|catalog_validation|::CatalogDepRow; 16] = [
-        |catalog_validation|::CatalogDepRow {
-            observer_kind: |catalog_validation|::OBS_MEMBER,
-            observer_id: 2u64,
-            observer_lineage: 20u64,
-            observer_resolution_is_git: true,
-            observer_resolution_id: 600u64,
-            has_preparation: true,
-            prep_ordinal: 0u64,
-            prep_successor: 33u64,
-            purpose: 1u64,
-            ordinal: 0u64,
-            provider_has_nested_catalog: false,
-            provider_target: 7u64,
-            provider_root_role: |catalog_validation|::ROLE_PACKAGE,
-            provider_pkg_count: 1u64,
-            provider_req_count: 0u64,
-            member_ledger_matches: true
-        },
-        |catalog_validation|::CatalogDepRow {
-            observer_kind: |catalog_validation|::OBS_MEMBER,
-            observer_id: 2u64,
-            observer_lineage: 20u64,
-            observer_resolution_is_git: true,
-            observer_resolution_id: 600u64,
-            has_preparation: true,
-            prep_ordinal: 0u64,
-            prep_successor: 34u64,
-            purpose: 1u64,
-            ordinal: 1u64,
-            provider_has_nested_catalog: false,
-            provider_target: 7u64,
-            provider_root_role: |catalog_validation|::ROLE_PACKAGE,
-            provider_pkg_count: 1u64,
-            provider_req_count: 0u64,
-            member_ledger_matches: true
-        },
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row,
-        catalog_dependency_row
+    let dependencies_bad_successor: [|catalog_validation|::CatalogDepRow; 2] = [
+        make_catalog_dependency(|catalog_validation|::OBS_MEMBER, 2u64, 20u64, 600u64, true, 33u64, 0u64, 0u64, true),
+        make_catalog_dependency(|catalog_validation|::OBS_MEMBER, 2u64, 20u64, 600u64, true, 34u64, 1u64, 0u64, true)
     ];
-    assert_true(|catalog_validation|::validate_catalog_dependencies_with_scratch(
-        @deps_bad_succ[..],
-        2u64,
-        @sources_ok[..],
-        2u64,
-        7u64,
-        1u64,
-        0u64,
-        16u64,
-        16u64,
-        @mutable sorted_scratch[..]
-    ) == |catalog_validation|::CAT_ERR_PREP_SUCCESSOR);
+    assert_true(validate_catalog(@dependencies_bad_successor[..], 2u64, @sources_ok[..], 2u64, 1u64, 0u64, 16u64, 16u64, @mutable sorted_scratch[..]) == |catalog_validation|::CAT_ERR_PREP_SUCCESSOR);
 }
 
 public machine test_admit_locked_source_request_and_mutable_root()
     satisfies CatalogAndAcceptedTests::run
     crashes? Trap
 {
-    let pkgs: [|accepted_source_admission|::LockedPackageRow; 2] = [
-        |accepted_source_admission|::LockedPackageRow {
-            key_id: 10u64,
-            lineage: 100u64,
-            resolution_id: 1u64,
-            nav_id: 0u64,
-            projection_hash: 77u64
-        },
-        |accepted_source_admission|::LockedPackageRow {
-            key_id: 20u64,
-            lineage: 200u64,
-            resolution_id: 2u64,
-            nav_id: 0u64,
-            projection_hash: 88u64
-        }
+    let packages: [|accepted_source_admission|::LockedPackageRow; 2] = [
+        make_locked_package(10u64, 100u64, 1u64, 0u64, 77u64),
+        make_locked_package(20u64, 200u64, 2u64, 0u64, 88u64)
     ];
     let edges: [|accepted_source_admission|::LockedEdgeRow; 2] = [
-        |accepted_source_admission|::LockedEdgeRow {
-            requester_key: 10u64,
-            purpose: |accepted_source_admission|::PURPOSE_PRODUCT,
-            ordinal: 0u64,
-            request_hash: 900u64
-        },
-        |accepted_source_admission|::LockedEdgeRow {
-            requester_key: 20u64,
-            purpose: |accepted_source_admission|::PURPOSE_BUILD,
-            ordinal: 0u64,
-            request_hash: 901u64
-        }
+        make_locked_edge(10u64, |accepted_source_admission|::PURPOSE_PRODUCT, 0u64, 900u64),
+        make_locked_edge(20u64, |accepted_source_admission|::PURPOSE_BUILD, 0u64, 901u64)
     ];
+    let product: u64 = |accepted_source_admission|::PURPOSE_PRODUCT;
+    let build: u64 = |accepted_source_admission|::PURPOSE_BUILD;
 
     // Main graph root (key 10) may have edited resolution (999 != 1) when mutable root is allowed
-    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
-        @pkgs[..],
-        2u64,
-        @edges[..],
-        2u64,
-        10u64,
-        true,
-        10u64,
-        999u64,
-        0u64,
-        77u64,
-        |accepted_source_admission|::PURPOSE_PRODUCT,
-        0u64,
-        900u64
-    ) == |accepted_source_admission|::ADM_OK);
-    // Immutable or non-main root (is_main_graph = false) rejects edited resolution (999 != 1)
-    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
-        @pkgs[..],
-        2u64,
-        @edges[..],
-        2u64,
-        10u64,
-        false,
-        10u64,
-        999u64,
-        0u64,
-        77u64,
-        |accepted_source_admission|::PURPOSE_PRODUCT,
-        0u64,
-        900u64
-    ) == |accepted_source_admission|::ADM_ERR_CONTENT_DIFFERS);
-    // Non-root (key 20) with edited resolution (999 != 2) is rejected!
-    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
-        @pkgs[..],
-        2u64,
-        @edges[..],
-        2u64,
-        10u64,
-        true,
-        20u64,
-        999u64,
-        0u64,
-        88u64,
-        |accepted_source_admission|::PURPOSE_BUILD,
-        0u64,
-        901u64
-    ) == |accepted_source_admission|::ADM_ERR_CONTENT_DIFFERS);
-    // Non-root with matching resolution succeeds; request mismatch rejected
-    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
-        @pkgs[..],
-        2u64,
-        @edges[..],
-        2u64,
-        10u64,
-        true,
-        20u64,
-        2u64,
-        0u64,
-        88u64,
-        |accepted_source_admission|::PURPOSE_BUILD,
-        0u64,
-        901u64
-    ) == |accepted_source_admission|::ADM_OK);
-    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
-        @pkgs[..],
-        2u64,
-        @edges[..],
-        2u64,
-        10u64,
-        true,
-        20u64,
-        2u64,
-        0u64,
-        88u64,
-        |accepted_source_admission|::PURPOSE_BUILD,
-        0u64,
-        999u64
-    ) == |accepted_source_admission|::ADM_ERR_REQUEST_DIFFERS);
-    // Absent requester rejected
-    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
-        @pkgs[..],
-        2u64,
-        @edges[..],
-        2u64,
-        10u64,
-        true,
-        30u64,
-        2u64,
-        0u64,
-        88u64,
-        |accepted_source_admission|::PURPOSE_BUILD,
-        0u64,
-        901u64
-    ) == |accepted_source_admission|::ADM_ERR_REQUESTER_ABSENT);
+    assert_true(admit_request(@packages[..], 2u64, @edges[..], 2u64, true, 10u64, 999u64, 77u64, product, 0u64, 900u64) == |accepted_source_admission|::ADM_OK);
+    // Immutable or non-main root rejects edited resolution (999 != 1); non-root rejects edited resolution (999 != 2)
+    assert_true(admit_request(@packages[..], 2u64, @edges[..], 2u64, false, 10u64, 999u64, 77u64, product, 0u64, 900u64) == |accepted_source_admission|::ADM_ERR_CONTENT_DIFFERS);
+    assert_true(admit_request(@packages[..], 2u64, @edges[..], 2u64, true, 20u64, 999u64, 88u64, build, 0u64, 901u64) == |accepted_source_admission|::ADM_ERR_CONTENT_DIFFERS);
+    // Non-root with matching resolution succeeds; request mismatch and absent requester rejected
+    assert_true(admit_request(@packages[..], 2u64, @edges[..], 2u64, true, 20u64, 2u64, 88u64, build, 0u64, 901u64) == |accepted_source_admission|::ADM_OK);
+    assert_true(admit_request(@packages[..], 2u64, @edges[..], 2u64, true, 20u64, 2u64, 88u64, build, 0u64, 999u64) == |accepted_source_admission|::ADM_ERR_REQUEST_DIFFERS);
+    assert_true(admit_request(@packages[..], 2u64, @edges[..], 2u64, true, 30u64, 2u64, 88u64, build, 0u64, 901u64) == |accepted_source_admission|::ADM_ERR_REQUESTER_ABSENT);
 }
 
 public machine test_issued_source_request_and_build_activation()
     satisfies CatalogAndAcceptedTests::run
     crashes? Trap
 {
-    let pkgs: [|accepted_source_admission|::LockedPackageRow; 2] = [
-        |accepted_source_admission|::LockedPackageRow {
-            key_id: 10u64,
-            lineage: 100u64,
-            resolution_id: 1u64,
-            nav_id: 0u64,
-            projection_hash: 77u64
-        },
-        |accepted_source_admission|::LockedPackageRow {
-            key_id: 20u64,
-            lineage: 200u64,
-            resolution_id: 2u64,
-            nav_id: 5u64,
-            projection_hash: 88u64
-        }
+    let packages: [|accepted_source_admission|::LockedPackageRow; 2] = [
+        make_locked_package(10u64, 100u64, 1u64, 0u64, 77u64),
+        make_locked_package(20u64, 200u64, 2u64, 5u64, 88u64)
     ];
-    let edges: [|accepted_source_admission|::LockedEdgeRow; 1] = [|accepted_source_admission|::LockedEdgeRow { requester_key: 10u64, purpose: |accepted_source_admission|::PURPOSE_BUILD, ordinal: 0u64, request_hash: 555u64 }];
-    let cats: [|accepted_source_admission|::LockedCatalogRow; 2] = [
-        |accepted_source_admission|::LockedCatalogRow {
-            observer_lineage: 300u64,
-            observer_nav: 0u64,
-            observer_resolution: 3u64,
-            purpose: |accepted_source_admission|::PURPOSE_PRODUCT,
-            ordinal: 0u64,
-            request_hash: 776u64
-        },
-        |accepted_source_admission|::LockedCatalogRow {
-            observer_lineage: 300u64,
-            observer_nav: 0u64,
-            observer_resolution: 3u64,
-            purpose: |accepted_source_admission|::PURPOSE_BUILD,
-            ordinal: 0u64,
-            request_hash: 777u64
-        }
+    let edges: [|accepted_source_admission|::LockedEdgeRow; 1] = [make_locked_edge(10u64, |accepted_source_admission|::PURPOSE_BUILD, 0u64, 555u64)];
+    let catalogs: [|accepted_source_admission|::LockedCatalogRow; 2] = [
+        make_locked_catalog(300u64, 0u64, 3u64, |accepted_source_admission|::PURPOSE_PRODUCT, 0u64, 776u64),
+        make_locked_catalog(300u64, 0u64, 3u64, |accepted_source_admission|::PURPOSE_BUILD, 0u64, 777u64)
     ];
+    let product: u64 = |accepted_source_admission|::PURPOSE_PRODUCT;
+    let build: u64 = |accepted_source_admission|::PURPOSE_BUILD;
 
     // Product-only catalog entry at ordinal 0 must NOT admit a Build request at ordinal 0
-    assert_true(|accepted_source_admission|::admit_locked_issued_source_request_in_slice(
-        @pkgs[..],
-        2u64,
-        @edges[..],
-        1u64,
-        @cats[..],
-        1u64,
-        10u64,
-        false,
-        300u64,
-        0u64,
-        3u64,
-        |accepted_source_admission|::PURPOSE_BUILD,
-        0u64,
-        776u64
-    ) == |accepted_source_admission|::ADM_ERR_CATALOG_DIFFERS);
+    assert_true(admit_issued(@packages[..], @edges[..], @catalogs[..], 1u64, false, 300u64, 3u64, build, 776u64) == |accepted_source_admission|::ADM_ERR_CATALOG_DIFFERS);
     // Multi-purpose catalog observer scans past Product entry to match Build entry, while rejecting mismatched request or Product purpose
-    assert_true(|accepted_source_admission|::admit_locked_issued_source_request_in_slice(
-        @pkgs[..],
-        2u64,
-        @edges[..],
-        1u64,
-        @cats[..],
-        2u64,
-        10u64,
-        false,
-        300u64,
-        0u64,
-        3u64,
-        |accepted_source_admission|::PURPOSE_BUILD,
-        0u64,
-        777u64
-    ) == |accepted_source_admission|::ADM_OK);
-    assert_true(|accepted_source_admission|::admit_locked_issued_source_request_in_slice(
-        @pkgs[..],
-        2u64,
-        @edges[..],
-        1u64,
-        @cats[..],
-        2u64,
-        10u64,
-        false,
-        300u64,
-        0u64,
-        3u64,
-        |accepted_source_admission|::PURPOSE_BUILD,
-        0u64,
-        776u64
-    ) == |accepted_source_admission|::ADM_ERR_CATALOG_DIFFERS);
-    assert_true(|accepted_source_admission|::admit_locked_issued_source_request_in_slice(
-        @pkgs[..],
-        2u64,
-        @edges[..],
-        1u64,
-        @cats[..],
-        2u64,
-        10u64,
-        false,
-        300u64,
-        0u64,
-        3u64,
-        |accepted_source_admission|::PURPOSE_PRODUCT,
-        0u64,
-        776u64
-    ) == |accepted_source_admission|::ADM_ERR_CATALOG_DIFFERS);
+    assert_true(admit_issued(@packages[..], @edges[..], @catalogs[..], 2u64, false, 300u64, 3u64, build, 777u64) == |accepted_source_admission|::ADM_OK);
+    assert_true(admit_issued(@packages[..], @edges[..], @catalogs[..], 2u64, false, 300u64, 3u64, build, 776u64) == |accepted_source_admission|::ADM_ERR_CATALOG_DIFFERS);
+    assert_true(admit_issued(@packages[..], @edges[..], @catalogs[..], 2u64, false, 300u64, 3u64, product, 776u64) == |accepted_source_admission|::ADM_ERR_CATALOG_DIFFERS);
 
     // Conflicting observer resolution across rows fails closed even when an earlier row matched
-    let catalogs_with_conflicting_resolutions: [|accepted_source_admission|::LockedCatalogRow; 2] = [
-        |accepted_source_admission|::LockedCatalogRow {
-            observer_lineage: 300u64,
-            observer_nav: 0u64,
-            observer_resolution: 3u64,
-            purpose: |accepted_source_admission|::PURPOSE_BUILD,
-            ordinal: 0u64,
-            request_hash: 777u64
-        },
-        |accepted_source_admission|::LockedCatalogRow {
-            observer_lineage: 300u64,
-            observer_nav: 0u64,
-            observer_resolution: 4u64,
-            purpose: |accepted_source_admission|::PURPOSE_BUILD,
-            ordinal: 1u64,
-            request_hash: 778u64
-        }
+    let conflicting_catalogs: [|accepted_source_admission|::LockedCatalogRow; 2] = [
+        make_locked_catalog(300u64, 0u64, 3u64, build, 0u64, 777u64),
+        make_locked_catalog(300u64, 0u64, 4u64, build, 1u64, 778u64)
     ];
-    assert_true(|accepted_source_admission|::admit_locked_issued_source_request_in_slice(
-        @pkgs[..],
-        2u64,
-        @edges[..],
-        1u64,
-        @catalogs_with_conflicting_resolutions[..],
-        2u64,
-        10u64,
-        false,
-        300u64,
-        0u64,
-        3u64,
-        |accepted_source_admission|::PURPOSE_BUILD,
-        0u64,
-        777u64
-    ) == |accepted_source_admission|::ADM_ERR_CATALOG_DIFFERS);
+    assert_true(admit_issued(@packages[..], @edges[..], @conflicting_catalogs[..], 2u64, false, 300u64, 3u64, build, 777u64) == |accepted_source_admission|::ADM_ERR_CATALOG_DIFFERS);
 
-    // Immutable root (allows_mutable_root = false) rejects mutated resolution; mutable local root (true) admits it
-    assert_true(|accepted_source_admission|::admit_locked_issued_source_request_in_slice(
-        @pkgs[..],
-        2u64,
-        @edges[..],
-        1u64,
-        @cats[..],
-        2u64,
-        10u64,
-        false,
-        100u64,
-        0u64,
-        999u64,
-        |accepted_source_admission|::PURPOSE_BUILD,
-        0u64,
-        555u64
-    ) == |accepted_source_admission|::ADM_ERR_CONTENT_DIFFERS);
-    assert_true(|accepted_source_admission|::admit_locked_issued_source_request_in_slice(
-        @pkgs[..],
-        2u64,
-        @edges[..],
-        1u64,
-        @cats[..],
-        2u64,
-        10u64,
-        true,
-        100u64,
-        0u64,
-        999u64,
-        |accepted_source_admission|::PURPOSE_BUILD,
-        0u64,
-        555u64
-    ) == |accepted_source_admission|::ADM_OK);
+    // Immutable root rejects mutated resolution; mutable local root admits it
+    assert_true(admit_issued(@packages[..], @edges[..], @catalogs[..], 2u64, false, 100u64, 999u64, build, 555u64) == |accepted_source_admission|::ADM_ERR_CONTENT_DIFFERS);
+    assert_true(admit_issued(@packages[..], @edges[..], @catalogs[..], 2u64, true, 100u64, 999u64, build, 555u64) == |accepted_source_admission|::ADM_OK);
 
     // Build activation: matching resolution -> OK; stale resolution -> STALE_RECORDED; unknown lineage -> UNRECORDED_BUILD
-    assert_true(|accepted_source_admission|::admit_locked_build_activation_in_slice(@pkgs[..], 2u64, 200u64, 5u64, 2u64) == |accepted_source_admission|::ADM_OK);
-    assert_true(|accepted_source_admission|::admit_locked_build_activation_in_slice(@pkgs[..], 2u64, 200u64, 5u64, 99u64) == |accepted_source_admission|::ADM_ERR_STALE_RECORDED);
-    assert_true(|accepted_source_admission|::admit_locked_build_activation_in_slice(@pkgs[..], 2u64, 999u64, 0u64, 1u64) == |accepted_source_admission|::ADM_ERR_UNRECORDED_BUILD);
-}
-
-machine empty_projected_dependency(
-) -> |catalog_validation|::ProjectedCatalogDependency {
-    |catalog_validation|::ProjectedCatalogDependency {
-        observer_id: 0u64,
-        has_preparation: false,
-        preparation_ordinal: 0u64,
-        purpose: 0u64,
-        ordinal: 0u64,
-        custody_digest: 0u64
-    }
+    assert_true(|accepted_source_admission|::admit_locked_build_activation_in_slice(@packages[..], 2u64, 200u64, 5u64, 2u64) == |accepted_source_admission|::ADM_OK);
+    assert_true(|accepted_source_admission|::admit_locked_build_activation_in_slice(@packages[..], 2u64, 200u64, 5u64, 99u64) == |accepted_source_admission|::ADM_ERR_STALE_RECORDED);
+    assert_true(|accepted_source_admission|::admit_locked_build_activation_in_slice(@packages[..], 2u64, 999u64, 0u64, 1u64) == |accepted_source_admission|::ADM_ERR_UNRECORDED_BUILD);
 }
 
 public machine test_catalog_projection_dedup_and_unsorted_custody_validation()
     satisfies CatalogAndAcceptedTests::run
     crashes? Trap
 {
-    let empty_projected: |catalog_validation|::ProjectedCatalogDependency = empty_projected_dependency();
-    let row_b: |catalog_validation|::ProjectedCatalogDependency = |catalog_validation|::ProjectedCatalogDependency {
-        observer_id: 2u64,
-        has_preparation: false,
-        preparation_ordinal: 0u64,
-        purpose: 1u64,
-        ordinal: 0u64,
-        custody_digest: 200u64
-    };
-    let row_a: |catalog_validation|::ProjectedCatalogDependency = |catalog_validation|::ProjectedCatalogDependency {
-        observer_id: 1u64,
-        has_preparation: false,
-        preparation_ordinal: 0u64,
-        purpose: 1u64,
-        ordinal: 0u64,
-        custody_digest: 100u64
-    };
-    let row_a_prepared: |catalog_validation|::ProjectedCatalogDependency = |catalog_validation|::ProjectedCatalogDependency {
-        observer_id: 1u64,
-        has_preparation: true,
-        preparation_ordinal: 0u64,
-        purpose: 1u64,
-        ordinal: 0u64,
-        custody_digest: 150u64
-    };
-    let row_a_conflict: |catalog_validation|::ProjectedCatalogDependency = |catalog_validation|::ProjectedCatalogDependency {
-        observer_id: 1u64,
-        has_preparation: false,
-        preparation_ordinal: 0u64,
-        purpose: 1u64,
-        ordinal: 0u64,
-        custody_digest: 999u64
-    };
+    let row_b: |catalog_validation|::ProjectedCatalogDependency = make_projected_dependency(2u64, false, 1u64, 200u64);
+    let row_a: |catalog_validation|::ProjectedCatalogDependency = make_projected_dependency(1u64, false, 1u64, 100u64);
+    let row_a_prepared: |catalog_validation|::ProjectedCatalogDependency = make_projected_dependency(1u64, true, 1u64, 150u64);
+    let row_a_conflict: |catalog_validation|::ProjectedCatalogDependency = make_projected_dependency(1u64, false, 1u64, 999u64);
 
     // Unsorted observations with an exact duplicate project into strictly sorted canonical order
     let observations_ok: [|catalog_validation|::ProjectedCatalogDependency; 4] = [row_b, row_a_prepared, row_a, row_b];
     mutable staging_scratch: [|catalog_validation|::ProjectedCatalogDependency; 8];
-    mutable projected_out: [|catalog_validation|::ProjectedCatalogDependency; 8];
+    mutable projected_output: [|catalog_validation|::ProjectedCatalogDependency; 8];
     let summary_ok: |catalog_validation|::CatalogProjectionSummary = |catalog_validation|::project_catalog_dependencies_with_scratch(
         @observations_ok[..],
         4u64,
         8u64,
         @mutable staging_scratch[..],
-        @mutable projected_out[..]
+        @mutable projected_output[..]
     );
-    assert_true(summary_ok.status == |catalog_validation|::CAT_OK);
-    assert_true(summary_ok.projected_count == 3u64);
-    assert_true(projected_out[0u64].custody_digest == 100u64);
-    assert_true(projected_out[1u64].custody_digest == 150u64);
-    assert_true(projected_out[2u64].custody_digest == 200u64);
+    assert_true(summary_ok.status == |catalog_validation|::CAT_OK && summary_ok.projected_count == 3u64);
+    assert_true(projected_output[0u64].custody_digest == 100u64 && projected_output[1u64].custody_digest == 150u64 && projected_output[2u64].custody_digest == 200u64);
 
     // Limit exceeded rejected before inserting third distinct coordinate
-    let summary_limit: |catalog_validation|::CatalogProjectionSummary = |catalog_validation|::project_catalog_dependencies_with_scratch(
+    assert_true(|catalog_validation|::project_catalog_dependencies_with_scratch(
         @observations_ok[..],
         4u64,
         2u64,
         @mutable staging_scratch[..],
-        @mutable projected_out[..]
-    );
-    assert_true(summary_limit.status == |catalog_validation|::CAT_ERR_REQ_LIMIT);
+        @mutable projected_output[..]
+    ).status == |catalog_validation|::CAT_ERR_REQ_LIMIT);
 
-    // Conflicting observation at an existing coordinate is rejected
+    // Conflicting observation at an existing coordinate is rejected without mutating projected_output
     let observations_conflict: [|catalog_validation|::ProjectedCatalogDependency; 3] = [row_b, row_a, row_a_conflict];
     let summary_conflict: |catalog_validation|::CatalogProjectionSummary = |catalog_validation|::project_catalog_dependencies_with_scratch(
         @observations_conflict[..],
         3u64,
         8u64,
         @mutable staging_scratch[..],
-        @mutable projected_out[..]
+        @mutable projected_output[..]
     );
-    assert_true(summary_conflict.status == |catalog_validation|::CAT_ERR_OBSERVATION_DISAGREES);
-    assert_true(summary_conflict.projected_count == 0u64);
-    // Caller's projected buffer remains untouched on projection error (staged copy).
-    assert_true(projected_out[0u64].custody_digest == 100u64);
-    assert_true(projected_out[1u64].custody_digest == 150u64);
-    assert_true(projected_out[2u64].custody_digest == 200u64);
-    // Over-capacity observation_count fails closed without mutating projected_out.
+    assert_true(summary_conflict.status == |catalog_validation|::CAT_ERR_OBSERVATION_DISAGREES && summary_conflict.projected_count == 0u64);
+    assert_true(projected_output[0u64].custody_digest == 100u64 && projected_output[1u64].custody_digest == 150u64 && projected_output[2u64].custody_digest == 200u64);
+
+    // Over-capacity observation_count fails closed without mutating projected_output
     let summary_oob: |catalog_validation|::CatalogProjectionSummary = |catalog_validation|::project_catalog_dependencies_with_scratch(
         @observations_ok[..],
         5u64,
         16u64,
         @mutable staging_scratch[..],
-        @mutable projected_out[..]
+        @mutable projected_output[..]
     );
-    assert_true(summary_oob.status == |catalog_validation|::CAT_ERR_REQ_LIMIT && summary_oob.projected_count == 0u64);
-    assert_true(projected_out[0u64].custody_digest == 100u64);
+    assert_true(summary_oob.status == |catalog_validation|::CAT_ERR_REQ_LIMIT && summary_oob.projected_count == 0u64 && projected_output[0u64].custody_digest == 100u64);
 
     // Unsorted sources exercise insertion-sort fallback + repeated workspace observer fast path
     let sources_unsorted_ok: [|catalog_validation|::SourceCustodyEntry; 3] = [
-        |catalog_validation|::SourceCustodyEntry {
-            key_id: 9u64,
-            lineage: 20u64,
-            resolution_id: 600u64,
-            is_member_nav: false,
-            nav_id: 0u64
-        },
-        |catalog_validation|::SourceCustodyEntry {
-            key_id: 1u64,
-            lineage: 10u64,
-            resolution_id: 500u64,
-            is_member_nav: true,
-            nav_id: 1u64
-        },
-        |catalog_validation|::SourceCustodyEntry {
-            key_id: 9u64,
-            lineage: 20u64,
-            resolution_id: 600u64,
-            is_member_nav: false,
-            nav_id: 0u64
-        }
+        make_source_entry(9u64, 20u64, 600u64, false, 0u64),
+        make_source_entry(1u64, 10u64, 500u64, true, 1u64),
+        make_source_entry(9u64, 20u64, 600u64, false, 0u64)
     ];
     let sources_unsorted_conflict: [|catalog_validation|::SourceCustodyEntry; 3] = [
-        |catalog_validation|::SourceCustodyEntry {
-            key_id: 9u64,
-            lineage: 20u64,
-            resolution_id: 600u64,
-            is_member_nav: false,
-            nav_id: 0u64
-        },
-        |catalog_validation|::SourceCustodyEntry {
-            key_id: 1u64,
-            lineage: 10u64,
-            resolution_id: 500u64,
-            is_member_nav: true,
-            nav_id: 1u64
-        },
-        |catalog_validation|::SourceCustodyEntry {
-            key_id: 9u64,
-            lineage: 20u64,
-            resolution_id: 601u64,
-            is_member_nav: false,
-            nav_id: 0u64
-        }
+        make_source_entry(9u64, 20u64, 600u64, false, 0u64),
+        make_source_entry(1u64, 10u64, 500u64, true, 1u64),
+        make_source_entry(9u64, 20u64, 601u64, false, 0u64)
     ];
-    let repeated_workspace_deps: [|catalog_validation|::CatalogDepRow; 2] = [
-        |catalog_validation|::CatalogDepRow {
-            observer_kind: |catalog_validation|::OBS_WORKSPACE,
-            observer_id: 1u64,
-            observer_lineage: 10u64,
-            observer_resolution_is_git: true,
-            observer_resolution_id: 500u64,
-            has_preparation: false,
-            prep_ordinal: 0u64,
-            prep_successor: 0u64,
-            purpose: 1u64,
-            ordinal: 0u64,
-            provider_has_nested_catalog: false,
-            provider_target: 7u64,
-            provider_root_role: |catalog_validation|::ROLE_PACKAGE,
-            provider_pkg_count: 1u64,
-            provider_req_count: 0u64,
-            member_ledger_matches: false
-        },
-        |catalog_validation|::CatalogDepRow {
-            observer_kind: |catalog_validation|::OBS_WORKSPACE,
-            observer_id: 1u64,
-            observer_lineage: 10u64,
-            observer_resolution_is_git: true,
-            observer_resolution_id: 500u64,
-            has_preparation: false,
-            prep_ordinal: 0u64,
-            prep_successor: 0u64,
-            purpose: 1u64,
-            ordinal: 1u64,
-            provider_has_nested_catalog: false,
-            provider_target: 7u64,
-            provider_root_role: |catalog_validation|::ROLE_PACKAGE,
-            provider_pkg_count: 1u64,
-            provider_req_count: 0u64,
-            member_ledger_matches: false
-        }
+    let repeated_workspace_dependencies: [|catalog_validation|::CatalogDepRow; 2] = [
+        make_catalog_dependency(|catalog_validation|::OBS_WORKSPACE, 1u64, 10u64, 500u64, false, 0u64, 0u64, 0u64, false),
+        make_catalog_dependency(|catalog_validation|::OBS_WORKSPACE, 1u64, 10u64, 500u64, false, 0u64, 1u64, 0u64, false)
     ];
     mutable sorted_scratch: [|catalog_validation|::SourceCustodyEntry; 8];
-    assert_true(|catalog_validation|::validate_catalog_dependencies_with_scratch(
-        @repeated_workspace_deps[..],
+    assert_true(validate_catalog(
+        @repeated_workspace_dependencies[..],
         2u64,
         @sources_unsorted_ok[..],
         3u64,
-        7u64,
         1u64,
         0u64,
         16u64,
         16u64,
         @mutable sorted_scratch[..]
     ) == |catalog_validation|::CAT_OK);
-    assert_true(|catalog_validation|::validate_catalog_dependencies_with_scratch(
-        @repeated_workspace_deps[..],
+    assert_true(validate_catalog(
+        @repeated_workspace_dependencies[..],
         2u64,
         @sources_unsorted_conflict[..],
         3u64,
-        7u64,
         1u64,
         0u64,
         16u64,
@@ -847,378 +413,88 @@ public machine test_catalog_and_accepted_lookup_fast_paths()
     satisfies CatalogAndAcceptedTests::run
     crashes? Trap
 {
-    let projected_catalog_dependency: |catalog_validation|::ProjectedCatalogDependency = |catalog_validation|::ProjectedCatalogDependency {
-        observer_id: 1u64,
-        has_preparation: false,
-        preparation_ordinal: 0u64,
-        purpose: 0u64,
-        ordinal: 0u64,
-        custody_digest: 11u64
-    };
-    let projected_catalog_dependency_2: |catalog_validation|::ProjectedCatalogDependency = |catalog_validation|::ProjectedCatalogDependency {
-        observer_id: 2u64,
-        has_preparation: false,
-        preparation_ordinal: 0u64,
-        purpose: 0u64,
-        ordinal: 0u64,
-        custody_digest: 22u64
-    };
-    let projected_catalog_dependency_3: |catalog_validation|::ProjectedCatalogDependency = |catalog_validation|::ProjectedCatalogDependency {
-        observer_id: 3u64,
-        has_preparation: false,
-        preparation_ordinal: 0u64,
-        purpose: 0u64,
-        ordinal: 0u64,
-        custody_digest: 33u64
-    };
-    let projected_catalog_dependency_4: |catalog_validation|::ProjectedCatalogDependency = |catalog_validation|::ProjectedCatalogDependency {
-        observer_id: 4u64,
-        has_preparation: false,
-        preparation_ordinal: 0u64,
-        purpose: 0u64,
-        ordinal: 0u64,
-        custody_digest: 44u64
-    };
-    let projected_catalog_dependency_5: |catalog_validation|::ProjectedCatalogDependency = |catalog_validation|::ProjectedCatalogDependency {
-        observer_id: 5u64,
-        has_preparation: false,
-        preparation_ordinal: 0u64,
-        purpose: 0u64,
-        ordinal: 0u64,
-        custody_digest: 55u64
-    };
+    let first_row: |catalog_validation|::ProjectedCatalogDependency = make_projected_dependency(1u64, false, 0u64, 11u64);
+    let second_row: |catalog_validation|::ProjectedCatalogDependency = make_projected_dependency(2u64, false, 0u64, 22u64);
+    let third_row: |catalog_validation|::ProjectedCatalogDependency = make_projected_dependency(3u64, false, 0u64, 33u64);
+    let fourth_row: |catalog_validation|::ProjectedCatalogDependency = make_projected_dependency(4u64, false, 0u64, 44u64);
+    let fifth_row: |catalog_validation|::ProjectedCatalogDependency = make_projected_dependency(5u64, false, 0u64, 55u64);
     // Exercises empty, prepend before head, tail append, middle insert (len==2),
     // narrowed interior insert (len>=3), plus head/tail/interior duplicate hits
     let observations: [|catalog_validation|::ProjectedCatalogDependency; 8] = [
-        projected_catalog_dependency_4,
-        projected_catalog_dependency_2,
-        projected_catalog_dependency_5,
-        projected_catalog_dependency,
-        projected_catalog_dependency_3,
-        projected_catalog_dependency,
-        projected_catalog_dependency_5,
-        projected_catalog_dependency_3
+        fourth_row,
+        second_row,
+        fifth_row,
+        first_row,
+        third_row,
+        first_row,
+        fifth_row,
+        third_row
     ];
     mutable staging_scratch: [|catalog_validation|::ProjectedCatalogDependency; 8];
-    mutable projected_out: [|catalog_validation|::ProjectedCatalogDependency; 8];
+    mutable projected_output: [|catalog_validation|::ProjectedCatalogDependency; 8];
     let summary: |catalog_validation|::CatalogProjectionSummary = |catalog_validation|::project_catalog_dependencies_with_scratch(
         @observations[..],
         8u64,
         16u64,
         @mutable staging_scratch[..],
-        @mutable projected_out[..]
+        @mutable projected_output[..]
     );
-    assert_true(summary.status == |catalog_validation|::CAT_OK);
-    assert_true(summary.projected_count == 5u64);
-    assert_true(projected_out[0u64].custody_digest == 11u64);
-    assert_true(projected_out[1u64].custody_digest == 22u64);
-    assert_true(projected_out[2u64].custody_digest == 33u64);
-    assert_true(projected_out[3u64].custody_digest == 44u64);
-    assert_true(projected_out[4u64].custody_digest == 55u64);
+    assert_true(summary.status == |catalog_validation|::CAT_OK && summary.projected_count == 5u64);
+    assert_true(projected_output[0u64].custody_digest == 11u64 && projected_output[1u64].custody_digest == 22u64 && projected_output[2u64].custody_digest == 33u64
+        && projected_output[3u64].custody_digest == 44u64 && projected_output[4u64].custody_digest == 55u64);
 
     // Exercises bsearch_pkg and bsearch_edge empty, 1-elem, 2-elem, head, tail, interior, and misses
-    let pkgs: [|accepted_source_admission|::LockedPackageRow; 4] = [
-        |accepted_source_admission|::LockedPackageRow {
-            key_id: 10u64,
-            lineage: 100u64,
-            resolution_id: 1u64,
-            nav_id: 0u64,
-            projection_hash: 11u64
-        },
-        |accepted_source_admission|::LockedPackageRow {
-            key_id: 20u64,
-            lineage: 200u64,
-            resolution_id: 2u64,
-            nav_id: 0u64,
-            projection_hash: 22u64
-        },
-        |accepted_source_admission|::LockedPackageRow {
-            key_id: 30u64,
-            lineage: 300u64,
-            resolution_id: 3u64,
-            nav_id: 0u64,
-            projection_hash: 33u64
-        },
-        |accepted_source_admission|::LockedPackageRow {
-            key_id: 40u64,
-            lineage: 400u64,
-            resolution_id: 4u64,
-            nav_id: 0u64,
-            projection_hash: 44u64
-        }
+    let product: u64 = |accepted_source_admission|::PURPOSE_PRODUCT;
+    let build: u64 = |accepted_source_admission|::PURPOSE_BUILD;
+    let packages: [|accepted_source_admission|::LockedPackageRow; 4] = [
+        make_locked_package(10u64, 100u64, 1u64, 0u64, 11u64),
+        make_locked_package(20u64, 200u64, 2u64, 0u64, 22u64),
+        make_locked_package(30u64, 300u64, 3u64, 0u64, 33u64),
+        make_locked_package(40u64, 400u64, 4u64, 0u64, 44u64)
     ];
     let edges: [|accepted_source_admission|::LockedEdgeRow; 4] = [
-        |accepted_source_admission|::LockedEdgeRow {
-            requester_key: 10u64,
-            purpose: |accepted_source_admission|::PURPOSE_PRODUCT,
-            ordinal: 0u64,
-            request_hash: 101u64
-        },
-        |accepted_source_admission|::LockedEdgeRow {
-            requester_key: 20u64,
-            purpose: |accepted_source_admission|::PURPOSE_PRODUCT,
-            ordinal: 0u64,
-            request_hash: 201u64
-        },
-        |accepted_source_admission|::LockedEdgeRow {
-            requester_key: 30u64,
-            purpose: |accepted_source_admission|::PURPOSE_PRODUCT,
-            ordinal: 0u64,
-            request_hash: 301u64
-        },
-        |accepted_source_admission|::LockedEdgeRow {
-            requester_key: 40u64,
-            purpose: |accepted_source_admission|::PURPOSE_PRODUCT,
-            ordinal: 0u64,
-            request_hash: 401u64
-        }
+        make_locked_edge(10u64, product, 0u64, 101u64),
+        make_locked_edge(20u64, product, 0u64, 201u64),
+        make_locked_edge(30u64, product, 0u64, 301u64),
+        make_locked_edge(40u64, product, 0u64, 401u64)
     ];
-    // Empty table misses
-    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
-        @pkgs[..],
-        0u64,
-        @edges[..],
-        4u64,
-        10u64,
-        true,
-        10u64,
-        1u64,
-        0u64,
-        11u64,
-        |accepted_source_admission|::PURPOSE_PRODUCT,
-        0u64,
-        101u64
-    ) == |accepted_source_admission|::ADM_ERR_REQUESTER_ABSENT);
-    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
-        @pkgs[..],
-        4u64,
-        @edges[..],
-        0u64,
-        10u64,
-        true,
-        10u64,
-        1u64,
-        0u64,
-        11u64,
-        |accepted_source_admission|::PURPOSE_PRODUCT,
-        0u64,
-        101u64
-    ) == |accepted_source_admission|::ADM_ERR_OCCURRENCE_ABSENT);
-    // 1-element table hit & miss
-    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
-        @pkgs[..],
-        1u64,
-        @edges[..],
-        1u64,
-        10u64,
-        true,
-        10u64,
-        1u64,
-        0u64,
-        11u64,
-        |accepted_source_admission|::PURPOSE_PRODUCT,
-        0u64,
-        101u64
-    ) == |accepted_source_admission|::ADM_OK);
-    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
-        @pkgs[..],
-        1u64,
-        @edges[..],
-        1u64,
-        10u64,
-        true,
-        15u64,
-        1u64,
-        0u64,
-        11u64,
-        |accepted_source_admission|::PURPOSE_PRODUCT,
-        0u64,
-        101u64
-    ) == |accepted_source_admission|::ADM_ERR_REQUESTER_ABSENT);
-    // 2-element table middle miss
-    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
-        @pkgs[..],
-        2u64,
-        @edges[..],
-        2u64,
-        10u64,
-        true,
-        15u64,
-        1u64,
-        0u64,
-        11u64,
-        |accepted_source_admission|::PURPOSE_PRODUCT,
-        0u64,
-        101u64
-    ) == |accepted_source_admission|::ADM_ERR_REQUESTER_ABSENT);
-    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
-        @pkgs[..],
-        4u64,
-        @edges[..],
-        2u64,
-        10u64,
-        true,
-        10u64,
-        1u64,
-        0u64,
-        11u64,
-        |accepted_source_admission|::PURPOSE_BUILD,
-        0u64,
-        101u64
-    ) == |accepted_source_admission|::ADM_ERR_OCCURRENCE_ABSENT);
+
+    // Empty table misses, 1-element hit/miss, 2-element middle miss
+    assert_true(admit_request(@packages[..], 0u64, @edges[..], 4u64, true, 10u64, 1u64, 11u64, product, 0u64, 101u64) == |accepted_source_admission|::ADM_ERR_REQUESTER_ABSENT);
+    assert_true(admit_request(@packages[..], 4u64, @edges[..], 0u64, true, 10u64, 1u64, 11u64, product, 0u64, 101u64) == |accepted_source_admission|::ADM_ERR_OCCURRENCE_ABSENT);
+    assert_true(admit_request(@packages[..], 1u64, @edges[..], 1u64, true, 10u64, 1u64, 11u64, product, 0u64, 101u64) == |accepted_source_admission|::ADM_OK);
+    assert_true(admit_request(@packages[..], 1u64, @edges[..], 1u64, true, 15u64, 1u64, 11u64, product, 0u64, 101u64) == |accepted_source_admission|::ADM_ERR_REQUESTER_ABSENT);
+    assert_true(admit_request(@packages[..], 2u64, @edges[..], 2u64, true, 15u64, 1u64, 11u64, product, 0u64, 101u64) == |accepted_source_admission|::ADM_ERR_REQUESTER_ABSENT);
+    assert_true(admit_request(@packages[..], 4u64, @edges[..], 2u64, true, 10u64, 1u64, 11u64, build, 0u64, 101u64) == |accepted_source_admission|::ADM_ERR_OCCURRENCE_ABSENT);
+
     // 4-element table head, interior, tail hits, and before-head / interior / after-tail misses
-    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
-        @pkgs[..],
-        4u64,
-        @edges[..],
-        4u64,
-        10u64,
-        true,
-        10u64,
-        1u64,
-        0u64,
-        11u64,
-        |accepted_source_admission|::PURPOSE_PRODUCT,
-        0u64,
-        101u64
-    ) == |accepted_source_admission|::ADM_OK);
-    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
-        @pkgs[..],
-        4u64,
-        @edges[..],
-        4u64,
-        10u64,
-        true,
-        30u64,
-        3u64,
-        0u64,
-        33u64,
-        |accepted_source_admission|::PURPOSE_PRODUCT,
-        0u64,
-        301u64
-    ) == |accepted_source_admission|::ADM_OK);
-    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
-        @pkgs[..],
-        4u64,
-        @edges[..],
-        4u64,
-        10u64,
-        true,
-        40u64,
-        4u64,
-        0u64,
-        44u64,
-        |accepted_source_admission|::PURPOSE_PRODUCT,
-        0u64,
-        401u64
-    ) == |accepted_source_admission|::ADM_OK);
-    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
-        @pkgs[..],
-        4u64,
-        @edges[..],
-        4u64,
-        10u64,
-        true,
-        5u64,
-        1u64,
-        0u64,
-        11u64,
-        |accepted_source_admission|::PURPOSE_PRODUCT,
-        0u64,
-        101u64
-    ) == |accepted_source_admission|::ADM_ERR_REQUESTER_ABSENT);
-    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
-        @pkgs[..],
-        4u64,
-        @edges[..],
-        4u64,
-        10u64,
-        true,
-        25u64,
-        2u64,
-        0u64,
-        22u64,
-        |accepted_source_admission|::PURPOSE_PRODUCT,
-        0u64,
-        201u64
-    ) == |accepted_source_admission|::ADM_ERR_REQUESTER_ABSENT);
-    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
-        @pkgs[..],
-        4u64,
-        @edges[..],
-        4u64,
-        10u64,
-        true,
-        50u64,
-        4u64,
-        0u64,
-        44u64,
-        |accepted_source_admission|::PURPOSE_PRODUCT,
-        0u64,
-        401u64
-    ) == |accepted_source_admission|::ADM_ERR_REQUESTER_ABSENT);
-    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
-        @pkgs[..],
-        4u64,
-        @edges[..],
-        4u64,
-        10u64,
-        true,
-        20u64,
-        2u64,
-        0u64,
-        22u64,
-        |accepted_source_admission|::PURPOSE_PRODUCT,
-        1u64,
-        201u64
-    ) == |accepted_source_admission|::ADM_ERR_OCCURRENCE_ABSENT);
-    // Negative twins: unknown purpose, over-capacity pkg_len / edge_len / build activation pkg_len.
-    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
-        @pkgs[..],
-        4u64,
-        @edges[..],
-        4u64,
-        10u64,
-        true,
-        10u64,
-        1u64,
-        0u64,
-        11u64,
-        99u64,
-        0u64,
-        101u64
-    ) == |accepted_source_admission|::ADM_ERR_OCCURRENCE_ABSENT);
-    assert_true(|accepted_source_admission|::admit_locked_source_request_in_slice(
-        @pkgs[..],
-        5u64,
-        @edges[..],
-        4u64,
-        10u64,
-        true,
-        10u64,
-        1u64,
-        0u64,
-        11u64,
-        |accepted_source_admission|::PURPOSE_PRODUCT,
-        0u64,
-        101u64
-    ) == |accepted_source_admission|::ADM_ERR_REQUESTER_ABSENT);
-    assert_true(|accepted_source_admission|::admit_locked_build_activation_in_slice(@pkgs[..], 5u64, 100u64, 0u64, 1u64) == |accepted_source_admission|::ADM_ERR_UNRECORDED_BUILD);
+    assert_true(admit_request(@packages[..], 4u64, @edges[..], 4u64, true, 10u64, 1u64, 11u64, product, 0u64, 101u64) == |accepted_source_admission|::ADM_OK);
+    assert_true(admit_request(@packages[..], 4u64, @edges[..], 4u64, true, 30u64, 3u64, 33u64, product, 0u64, 301u64) == |accepted_source_admission|::ADM_OK);
+    assert_true(admit_request(@packages[..], 4u64, @edges[..], 4u64, true, 40u64, 4u64, 44u64, product, 0u64, 401u64) == |accepted_source_admission|::ADM_OK);
+    assert_true(admit_request(@packages[..], 4u64, @edges[..], 4u64, true, 5u64, 1u64, 11u64, product, 0u64, 101u64) == |accepted_source_admission|::ADM_ERR_REQUESTER_ABSENT);
+    assert_true(admit_request(@packages[..], 4u64, @edges[..], 4u64, true, 25u64, 2u64, 22u64, product, 0u64, 201u64) == |accepted_source_admission|::ADM_ERR_REQUESTER_ABSENT);
+    assert_true(admit_request(@packages[..], 4u64, @edges[..], 4u64, true, 50u64, 4u64, 44u64, product, 0u64, 401u64) == |accepted_source_admission|::ADM_ERR_REQUESTER_ABSENT);
+    assert_true(admit_request(@packages[..], 4u64, @edges[..], 4u64, true, 20u64, 2u64, 22u64, product, 1u64, 201u64) == |accepted_source_admission|::ADM_ERR_OCCURRENCE_ABSENT);
+
+    // Negative twins: unknown purpose, over-capacity pkg_len / build activation pkg_len
+    assert_true(admit_request(@packages[..], 4u64, @edges[..], 4u64, true, 10u64, 1u64, 11u64, 99u64, 0u64, 101u64) == |accepted_source_admission|::ADM_ERR_OCCURRENCE_ABSENT);
+    assert_true(admit_request(@packages[..], 5u64, @edges[..], 4u64, true, 10u64, 1u64, 11u64, product, 0u64, 101u64) == |accepted_source_admission|::ADM_ERR_REQUESTER_ABSENT);
+    assert_true(|accepted_source_admission|::admit_locked_build_activation_in_slice(@packages[..], 5u64, 100u64, 0u64, 1u64) == |accepted_source_admission|::ADM_ERR_UNRECORDED_BUILD);
 }
 
 public machine test_wired_catalog_and_accepted_entrypoints()
     satisfies CatalogAndAcceptedTests::run
     crashes? Trap
 {
-    let pkgs: [|accepted_source_admission|::LockedPackageRow; 1] = [|accepted_source_admission|::LockedPackageRow { key_id: 10u64, lineage: 100u64, resolution_id: 1u64, nav_id: 0u64, projection_hash: 11u64 }];
-    assert_true(|catalog_and_accepted|::catalog_and_accepted_admit_locked_build_activation_in_slice(@pkgs[..], 1u64, 100u64, 0u64, 1u64) == |accepted_source_admission|::ADM_OK);
-    assert_true(|catalog_and_accepted|::catalog_and_accepted_admit_locked_build_activation_in_slice(@pkgs[..], 1u64, 999u64, 0u64, 1u64) == |accepted_source_admission|::ADM_ERR_UNRECORDED_BUILD);
+    let packages: [|accepted_source_admission|::LockedPackageRow; 1] = [make_locked_package(10u64, 100u64, 1u64, 0u64, 11u64)];
+    assert_true(|catalog_and_accepted|::catalog_and_accepted_admit_locked_build_activation_in_slice(@packages[..], 1u64, 100u64, 0u64, 1u64) == |accepted_source_admission|::ADM_OK);
+    assert_true(|catalog_and_accepted|::catalog_and_accepted_admit_locked_build_activation_in_slice(@packages[..], 1u64, 999u64, 0u64, 1u64) == |accepted_source_admission|::ADM_ERR_UNRECORDED_BUILD);
 
-    let deps: [|catalog_validation|::CatalogDepRow; 0] = [];
+    let dependencies: [|catalog_validation|::CatalogDepRow; 0] = [];
     let sources: [|catalog_validation|::SourceCustodyEntry; 0] = [];
     mutable scratch: [|catalog_validation|::SourceCustodyEntry; 1];
     assert_true(|catalog_and_accepted|::catalog_and_accepted_validate_catalog_dependencies_with_scratch(
-        @deps[..],
+        @dependencies[..],
         0u64,
         @sources[..],
         0u64,
@@ -1230,7 +506,7 @@ public machine test_wired_catalog_and_accepted_entrypoints()
         @mutable scratch[..]
     ) == |catalog_validation|::CAT_OK);
     assert_true(|catalog_and_accepted|::catalog_and_accepted_validate_catalog_dependencies_with_scratch(
-        @deps[..],
+        @dependencies[..],
         0u64,
         @sources[..],
         1u64,
@@ -1243,100 +519,61 @@ public machine test_wired_catalog_and_accepted_entrypoints()
     ) == |catalog_validation|::CAT_ERR_PKG_LIMIT);
 }
 
-machine fill_forty_locked_pkgs_and_edges(
-    pkgs: @mutable [|accepted_source_admission|::LockedPackageRow],
+machine fill_forty_locked_packages_and_edges(
+    packages: @mutable [|accepted_source_admission|::LockedPackageRow],
     edges: @mutable [|accepted_source_admission|::LockedEdgeRow],
-    cats: @mutable [|accepted_source_admission|::LockedCatalogRow],
+    catalogs: @mutable [|accepted_source_admission|::LockedCatalogRow],
     index: u64
 )
-    requires 40u64 <= pkgs.length && 40u64 <= edges.length && 40u64 <= cats.length && index <= 40u64
+    requires 40u64 <= packages.length && 40u64 <= edges.length && 40u64 <= catalogs.length && index <= 40u64
     terminates by 40u64 - index
 {
     match index == 40u64 {
         true -> {},
         false -> {
             let key: u64 = (index + 1u64) * 10u64;
-            pkgs[index] = |accepted_source_admission|::LockedPackageRow {
-                key_id: key,
-                lineage: 1000u64 + index,
-                resolution_id: 2000u64 + index,
-                nav_id: index,
-                projection_hash: 3000u64 + index
-            };
-            edges[index] = |accepted_source_admission|::LockedEdgeRow {
-                requester_key: key,
-                purpose: |accepted_source_admission|::PURPOSE_PRODUCT,
-                ordinal: 0u64,
-                request_hash: 4000u64 + index
-            };
-            cats[index] = |accepted_source_admission|::LockedCatalogRow {
-                observer_lineage: 9000u64 + index,
-                observer_nav: index,
-                observer_resolution: 8000u64 + index,
-                purpose: |accepted_source_admission|::PURPOSE_BUILD,
-                ordinal: 0u64,
-                request_hash: 7000u64 + index
-            };
-            fill_forty_locked_pkgs_and_edges(pkgs, edges, cats, index + 1u64)
+            packages[index] = make_locked_package(key, 1000u64 + index, 2000u64 + index, index, 3000u64 + index);
+            edges[index] = make_locked_edge(key, |accepted_source_admission|::PURPOSE_PRODUCT, 0u64, 4000u64 + index);
+            catalogs[index] = make_locked_catalog(9000u64 + index, index, 8000u64 + index, |accepted_source_admission|::PURPOSE_BUILD, 0u64, 7000u64 + index);
+            fill_forty_locked_packages_and_edges(packages, edges, catalogs, index + 1u64)
         }
     };
 }
 
-machine fill_forty_catalog_deps_and_reverse_sources(
-    deps: @mutable [|catalog_validation|::CatalogDepRow],
+machine fill_forty_catalog_dependencies_and_reverse_sources(
+    dependencies: @mutable [|catalog_validation|::CatalogDepRow],
     sources: @mutable [|catalog_validation|::SourceCustodyEntry],
     index: u64
 )
-    requires 40u64 <= deps.length && 40u64 <= sources.length && index <= 40u64
+    requires 40u64 <= dependencies.length && 40u64 <= sources.length && index <= 40u64
     terminates by 40u64 - index
 {
     match index == 40u64 {
         true -> {},
         false -> {
-            deps[index] = |catalog_validation|::CatalogDepRow {
-                observer_kind: |catalog_validation|::OBS_WORKSPACE,
-                observer_id: 1u64,
-                observer_lineage: 500u64,
-                observer_resolution_is_git: true,
-                observer_resolution_id: 900u64,
-                has_preparation: false,
-                prep_ordinal: 0u64,
-                prep_successor: 0u64,
-                purpose: 1u64,
-                ordinal: index,
-                provider_has_nested_catalog: false,
-                provider_target: 7u64,
-                provider_root_role: |catalog_validation|::ROLE_PACKAGE,
-                provider_pkg_count: 1u64,
-                provider_req_count: 1u64,
-                member_ledger_matches: true
-            };
+            dependencies[index] = make_catalog_dependency(|catalog_validation|::OBS_WORKSPACE, 1u64, 500u64, 900u64, false, 0u64, index, 1u64, true);
             // Reverse key_id order (40..1) so heapsort must run on all 40 entries;
             // slot 39 (key_id 1) anchors workspace lineage 500 / resolution 900.
-            let rev_key: u64 = 40u64 - index;
-            sources[index] = |catalog_validation|::SourceCustodyEntry {
-                key_id: rev_key,
-                lineage: match index == 39u64 {
-                    true -> 500u64,
-                    false -> 1000u64 + rev_key
-                },
-                resolution_id: match index == 39u64 {
-                    true -> 900u64,
-                    false -> 2000u64 + rev_key
-                },
-                is_member_nav: index == 39u64,
-                nav_id: index
+            let reverse_key: u64 = 40u64 - index;
+            let lineage: u64 = match index == 39u64 {
+                true -> 500u64,
+                false -> 1000u64 + reverse_key
             };
-            fill_forty_catalog_deps_and_reverse_sources(deps, sources, index + 1u64)
+            let resolution_id: u64 = match index == 39u64 {
+                true -> 900u64,
+                false -> 2000u64 + reverse_key
+            };
+            sources[index] = make_source_entry(reverse_key, lineage, resolution_id, index == 39u64, index);
+            fill_forty_catalog_dependencies_and_reverse_sources(dependencies, sources, index + 1u64)
         }
     };
 }
 
 machine fill_reverse_observations(
-    obs: @mutable [|catalog_validation|::ProjectedCatalogDependency],
+    observations: @mutable [|catalog_validation|::ProjectedCatalogDependency],
     index: u64
 )
-    requires 40u64 <= obs.length && index <= 40u64
+    requires 40u64 <= observations.length && index <= 40u64
     terminates by 40u64 - index
 {
     match index == 40u64 {
@@ -1344,19 +581,12 @@ machine fill_reverse_observations(
         false -> {
             // 30 distinct coordinates inserted in reverse order (30..1), followed by
             // 10 agreeing duplicate observations for coordinates 1..10.
-            let coord: u64 = match index < 30u64 {
+            let coordinate: u64 = match index < 30u64 {
                 true -> 30u64 - index,
                 false -> index - 29u64
             };
-            obs[index] = |catalog_validation|::ProjectedCatalogDependency {
-                observer_id: coord,
-                has_preparation: false,
-                preparation_ordinal: 0u64,
-                purpose: 0u64,
-                ordinal: 0u64,
-                custody_digest: 5000u64 + coord
-            };
-            fill_reverse_observations(obs, index + 1u64)
+            observations[index] = make_projected_dependency(coordinate, false, 0u64, 5000u64 + coordinate);
+            fill_reverse_observations(observations, index + 1u64)
         }
     };
 }
@@ -1386,14 +616,14 @@ public machine test_unbounded_slice_catalog_and_accepted_beyond_16_and_32_caps()
     crashes? Trap
 {
     // 1. Accepted source admission beyond 16 packages / 32 edges / 16 catalog entries (40 of each).
-    mutable pkgs: [|accepted_source_admission|::LockedPackageRow; 40];
+    mutable packages: [|accepted_source_admission|::LockedPackageRow; 40];
     mutable edges: [|accepted_source_admission|::LockedEdgeRow; 40];
-    mutable cats: [|accepted_source_admission|::LockedCatalogRow; 40];
-    fill_forty_locked_pkgs_and_edges(@mutable pkgs[..], @mutable edges[..], @mutable cats[..], 0u64);
+    mutable catalogs: [|accepted_source_admission|::LockedCatalogRow; 40];
+    fill_forty_locked_packages_and_edges(@mutable packages[..], @mutable edges[..], @mutable catalogs[..], 0u64);
 
-    // Hit index 38 (key 390, well past legacy 16-pkg / 32-edge limits).
+    // Hit index 38 (key 390), issued requests at package 37 and catalog entry 39, and build activation at index 39.
     assert_true(|catalog_and_accepted|::catalog_and_accepted_admit_locked_source_request_in_slice(
-        @pkgs[..],
+        @packages[..],
         40u64,
         @edges[..],
         40u64,
@@ -1407,13 +637,12 @@ public machine test_unbounded_slice_catalog_and_accepted_beyond_16_and_32_caps()
         0u64,
         4038u64
     ) == |accepted_source_admission|::ADM_OK);
-    // Issued request matching package 37 and catalog entry 39.
     assert_true(|catalog_and_accepted|::catalog_and_accepted_admit_locked_issued_source_request_in_slice(
-        @pkgs[..],
+        @packages[..],
         40u64,
         @edges[..],
         40u64,
-        @cats[..],
+        @catalogs[..],
         40u64,
         10u64,
         false,
@@ -1425,11 +654,11 @@ public machine test_unbounded_slice_catalog_and_accepted_beyond_16_and_32_caps()
         4037u64
     ) == |accepted_source_admission|::ADM_OK);
     assert_true(|catalog_and_accepted|::catalog_and_accepted_admit_locked_issued_source_request_in_slice(
-        @pkgs[..],
+        @packages[..],
         40u64,
         @edges[..],
         40u64,
-        @cats[..],
+        @catalogs[..],
         40u64,
         10u64,
         false,
@@ -1440,18 +669,17 @@ public machine test_unbounded_slice_catalog_and_accepted_beyond_16_and_32_caps()
         0u64,
         7039u64
     ) == |accepted_source_admission|::ADM_OK);
-    // Build activation matching index 39 and stale resolution at index 39.
-    assert_true(|catalog_and_accepted|::catalog_and_accepted_admit_locked_build_activation_in_slice(@pkgs[..], 40u64, 1039u64, 39u64, 2039u64) == |accepted_source_admission|::ADM_OK);
-    assert_true(|catalog_and_accepted|::catalog_and_accepted_admit_locked_build_activation_in_slice(@pkgs[..], 40u64, 1039u64, 39u64, 9999u64) == |accepted_source_admission|::ADM_ERR_STALE_RECORDED);
+    assert_true(|catalog_and_accepted|::catalog_and_accepted_admit_locked_build_activation_in_slice(@packages[..], 40u64, 1039u64, 39u64, 2039u64) == |accepted_source_admission|::ADM_OK);
+    assert_true(|catalog_and_accepted|::catalog_and_accepted_admit_locked_build_activation_in_slice(@packages[..], 40u64, 1039u64, 39u64, 9999u64) == |accepted_source_admission|::ADM_ERR_STALE_RECORDED);
 
     // 2. Catalog validation with 40 deps and 40 reverse-ordered sources (heapsort + conflict detection).
-    mutable deps: [|catalog_validation|::CatalogDepRow; 40];
+    mutable dependencies: [|catalog_validation|::CatalogDepRow; 40];
     mutable sources: [|catalog_validation|::SourceCustodyEntry; 40];
     mutable sorted_scratch: [|catalog_validation|::SourceCustodyEntry; 40];
-    fill_forty_catalog_deps_and_reverse_sources(@mutable deps[..], @mutable sources[..], 0u64);
+    fill_forty_catalog_dependencies_and_reverse_sources(@mutable dependencies[..], @mutable sources[..], 0u64);
 
     assert_true(|catalog_and_accepted|::catalog_and_accepted_validate_catalog_dependencies_with_scratch(
-        @deps[..],
+        @dependencies[..],
         40u64,
         @sources[..],
         40u64,
@@ -1464,9 +692,8 @@ public machine test_unbounded_slice_catalog_and_accepted_beyond_16_and_32_caps()
     ) == |catalog_validation|::CAT_OK);
 
     // Undersized sorted_sources_scratch (16 < 40) on unsorted sources fails closed with CAT_ERR_CAPACITY.
-    mutable small_scratch: [|catalog_validation|::SourceCustodyEntry; 16];
     assert_true(|catalog_and_accepted|::catalog_and_accepted_validate_catalog_dependencies_with_scratch(
-        @deps[..],
+        @dependencies[..],
         40u64,
         @sources[..],
         40u64,
@@ -1475,14 +702,14 @@ public machine test_unbounded_slice_catalog_and_accepted_beyond_16_and_32_caps()
         1u64,
         1000u64,
         1000u64,
-        @mutable small_scratch[..]
+        @mutable sorted_scratch[0u64..16u64]
     ) == |catalog_validation|::CAT_ERR_CAPACITY);
 
     // Introduce a conflicting duplicate key_id across distant slots (0 and 30) -> caught after heapsort.
     sources[30u64].key_id = sources[0u64].key_id;
     sources[30u64].resolution_id = 999999u64;
     assert_true(|catalog_and_accepted|::catalog_and_accepted_validate_catalog_dependencies_with_scratch(
-        @deps[..],
+        @dependencies[..],
         40u64,
         @sources[..],
         40u64,
@@ -1495,32 +722,32 @@ public machine test_unbounded_slice_catalog_and_accepted_beyond_16_and_32_caps()
     ) == |catalog_validation|::CAT_ERR_CUSTODY_CONFLICT);
 
     // 3. Catalog projection with 40 observations deduplicating to 30 canonical rows (> legacy cap 16).
-    mutable obs: [|catalog_validation|::ProjectedCatalogDependency; 40];
+    mutable observations: [|catalog_validation|::ProjectedCatalogDependency; 40];
     mutable staging: [|catalog_validation|::ProjectedCatalogDependency; 32];
     mutable projected: [|catalog_validation|::ProjectedCatalogDependency; 32];
-    fill_reverse_observations(@mutable obs[..], 0u64);
+    fill_reverse_observations(@mutable observations[..], 0u64);
 
-    let proj_ok: |catalog_validation|::CatalogProjectionSummary = |catalog_and_accepted|::catalog_and_accepted_project_catalog_dependencies_with_scratch(
-        @obs[..],
+    let projection_ok: |catalog_validation|::CatalogProjectionSummary = |catalog_and_accepted|::catalog_and_accepted_project_catalog_dependencies_with_scratch(
+        @observations[..],
         40u64,
         64u64,
         @mutable staging[..],
         @mutable projected[..]
     );
-    assert_true(proj_ok.status == |catalog_validation|::CAT_OK && proj_ok.projected_count == 30u64);
-    assert_true(verify_projected_thirty(@projected[..], 0u64));
+    assert_true(projection_ok.status == |catalog_validation|::CAT_OK && projection_ok.projected_count == 30u64 && verify_projected_thirty(@projected[..], 0u64));
 
     // Undersized staging scratch (16 < 30) fails closed with CAT_ERR_CAPACITY without mutating projected.
-    mutable small_staging: [|catalog_validation|::ProjectedCatalogDependency; 16];
-    let proj_cap: |catalog_validation|::CatalogProjectionSummary = |catalog_and_accepted|::catalog_and_accepted_project_catalog_dependencies_with_scratch(
-        @obs[..],
+    let projection_capacity: |catalog_validation|::CatalogProjectionSummary = |catalog_and_accepted|::catalog_and_accepted_project_catalog_dependencies_with_scratch(
+        @observations[..],
         40u64,
         64u64,
-        @mutable small_staging[..],
+        @mutable staging[0u64..16u64],
         @mutable projected[..]
     );
-    assert_true(proj_cap.status == |catalog_validation|::CAT_ERR_CAPACITY && proj_cap.projected_count == 0u64);
-    assert_true(verify_projected_thirty(@projected[..], 0u64));
+    assert_true(projection_capacity.status == |catalog_validation|::CAT_ERR_CAPACITY && projection_capacity.projected_count == 0u64 && verify_projected_thirty(
+        @projected[..],
+        0u64
+    ));
 }
 
 // #24143: Warm dependency handoff-cache key validation and private artifact store symlink admission.
@@ -1534,32 +761,20 @@ public machine test_dependency_handoff_cache_and_store_base_admission()
         top_level_imports_hash: 303u64,
         build_policy_digest: 404u64
     };
-    let changed_policy_key: |accepted_source_admission|::HandoffCacheKey = |accepted_source_admission|::HandoffCacheKey {
-        source_files_hash: 101u64,
-        roots_hash: 202u64,
-        top_level_imports_hash: 303u64,
-        build_policy_digest: 999u64
-    };
-    let changed_imports_key: |accepted_source_admission|::HandoffCacheKey = |accepted_source_admission|::HandoffCacheKey {
-        source_files_hash: 101u64,
-        roots_hash: 202u64,
-        top_level_imports_hash: 888u64,
-        build_policy_digest: 404u64
-    };
+    mutable changed_policy_key: |accepted_source_admission|::HandoffCacheKey = warm_key;
+    changed_policy_key.build_policy_digest = 999u64;
+    mutable changed_imports_key: |accepted_source_admission|::HandoffCacheKey = warm_key;
+    changed_imports_key.top_level_imports_hash = 888u64;
 
-    // Positive twin: exact match with valid cached handoff reuses warm entry.
+    // Positive + negative twins for warm handoff cache reuse.
     assert_true(|accepted_source_admission|::can_reuse_dependency_handoff_cache(warm_key, warm_key, true));
-
-    // Negative twins: missing handoff, changed Build policy, or changed top-level imports invalidate cache.
     assert_true(!|accepted_source_admission|::can_reuse_dependency_handoff_cache(warm_key, warm_key, false));
     assert_true(!|accepted_source_admission|::can_reuse_dependency_handoff_cache(warm_key, changed_policy_key, true));
     assert_true(!|accepted_source_admission|::can_reuse_dependency_handoff_cache(warm_key, changed_imports_key, true));
 
-    // Positive twins: non-symlink base (with or without canonicalized OS prefix symlink like `/var -> /private/var`) passes.
+    // Positive + negative twins for private artifact store symlink admission.
     assert_true(|accepted_source_admission|::admit_private_artifact_store_base(false, false, true) == |accepted_source_admission|::STORE_BASE_OK);
     assert_true(|accepted_source_admission|::admit_private_artifact_store_base(false, true, true) == |accepted_source_admission|::STORE_BASE_OK);
-
-    // Negative twins: symlink at `base` itself or uncanonicalizable prefix fails closed.
     assert_true(|accepted_source_admission|::admit_private_artifact_store_base(true, false, true) == |accepted_source_admission|::STORE_BASE_ERR_BASE_IS_SYMLINK);
     assert_true(|accepted_source_admission|::admit_private_artifact_store_base(false, true, false) == |accepted_source_admission|::STORE_BASE_ERR_UNRESOLVED_PREFIX);
 }
@@ -1569,142 +784,38 @@ public machine test_catalog_full_u64_limits_and_purpose_hardening()
     crashes? Trap
 {
     let max_u64: u64 = 18446744073709551615u64;
-    mutable deps: [|catalog_validation|::CatalogDepRow; 2];
-    mutable sources: [|catalog_validation|::SourceCustodyEntry; 2];
+    let sources: [|catalog_validation|::SourceCustodyEntry; 1] = [make_source_entry(1u64, 10u64, 500u64, true, 1u64)];
+    mutable dependencies: [|catalog_validation|::CatalogDepRow; 1] = [make_catalog_dependency(|catalog_validation|::OBS_WORKSPACE, 1u64, 10u64, 500u64, false, 0u64, 0u64, 1u64, true)];
     mutable sorted_scratch: [|catalog_validation|::SourceCustodyEntry; 2];
 
-    sources[0u64] = |catalog_validation|::SourceCustodyEntry {
-        key_id: 1u64,
-        lineage: 10u64,
-        resolution_id: 500u64,
-        is_member_nav: true,
-        nav_id: 1u64
-    };
-    sources[1u64] = empty_src();
-
-    deps[0u64] = |catalog_validation|::CatalogDepRow {
-        observer_kind: |catalog_validation|::OBS_WORKSPACE,
-        observer_id: 1u64,
-        observer_lineage: 10u64,
-        observer_resolution_is_git: true,
-        observer_resolution_id: 500u64,
-        has_preparation: false,
-        prep_ordinal: 0u64,
-        prep_successor: 0u64,
-        purpose: 1u64,
-        ordinal: 0u64,
-        provider_has_nested_catalog: false,
-        provider_target: 7u64,
-        provider_root_role: |catalog_validation|::ROLE_PACKAGE,
-        provider_pkg_count: 1u64,
-        provider_req_count: 1u64,
-        member_ledger_matches: true
-    };
-    deps[1u64] = empty_dep();
-
     // Positive twins: limits above 1_000_000_000 (including u64::MAX) and exact u64::MAX sums succeed.
-    assert_true(|catalog_validation|::validate_catalog_dependencies_with_scratch(
-        @deps[..],
-        1u64,
-        @sources[..],
-        1u64,
-        7u64,
-        1u64,
-        1u64,
-        max_u64,
-        max_u64,
-        @mutable sorted_scratch[..]
-    ) == |catalog_validation|::CAT_OK);
-    assert_true(|catalog_validation|::validate_catalog_dependencies_with_scratch(
-        @deps[..],
-        1u64,
-        @sources[..],
-        1u64,
-        7u64,
-        max_u64 - 2u64,
-        max_u64 - 2u64,
-        max_u64,
-        max_u64,
-        @mutable sorted_scratch[..]
-    ) == |catalog_validation|::CAT_OK);
+    assert_true(validate_catalog(@dependencies[..], 1u64, @sources[..], 1u64, 1u64, 1u64, max_u64, max_u64, @mutable sorted_scratch[..]) == |catalog_validation|::CAT_OK);
+    assert_true(validate_catalog(@dependencies[..], 1u64, @sources[..], 1u64, max_u64 - 2u64, max_u64 - 2u64, max_u64, max_u64, @mutable sorted_scratch[..]) == |catalog_validation|::CAT_OK);
 
     // Negative twins: exact u64 overflow in package count or request count fails closed with the right error.
-    assert_true(|catalog_validation|::validate_catalog_dependencies_with_scratch(
-        @deps[..],
-        1u64,
-        @sources[..],
-        1u64,
-        7u64,
-        max_u64 - 1u64,
-        0u64,
-        max_u64,
-        max_u64,
-        @mutable sorted_scratch[..]
-    ) == |catalog_validation|::CAT_ERR_PKG_LIMIT);
-    assert_true(|catalog_validation|::validate_catalog_dependencies_with_scratch(
-        @deps[..],
-        1u64,
-        @sources[..],
-        1u64,
-        7u64,
-        0u64,
-        max_u64 - 1u64,
-        max_u64,
-        max_u64,
-        @mutable sorted_scratch[..]
-    ) == |catalog_validation|::CAT_ERR_REQ_LIMIT);
+    assert_true(validate_catalog(@dependencies[..], 1u64, @sources[..], 1u64, max_u64 - 1u64, 0u64, max_u64, max_u64, @mutable sorted_scratch[..]) == |catalog_validation|::CAT_ERR_PKG_LIMIT);
+    assert_true(validate_catalog(@dependencies[..], 1u64, @sources[..], 1u64, 0u64, max_u64 - 1u64, max_u64, max_u64, @mutable sorted_scratch[..]) == |catalog_validation|::CAT_ERR_REQ_LIMIT);
 
     // Negative twin: unknown DependencyPurpose (> 1) fails closed with CAT_ERR_PROVIDER_SHAPE.
-    deps[0u64].purpose = 2u64;
-    assert_true(|catalog_validation|::validate_catalog_dependencies_with_scratch(
-        @deps[..],
-        1u64,
-        @sources[..],
-        1u64,
-        7u64,
-        1u64,
-        1u64,
-        max_u64,
-        max_u64,
-        @mutable sorted_scratch[..]
-    ) == |catalog_validation|::CAT_ERR_PROVIDER_SHAPE);
+    dependencies[0u64].purpose = 2u64;
+    assert_true(validate_catalog(@dependencies[..], 1u64, @sources[..], 1u64, 1u64, 1u64, max_u64, max_u64, @mutable sorted_scratch[..]) == |catalog_validation|::CAT_ERR_PROVIDER_SHAPE);
 
     // Catalog projection also rejects unknown DependencyPurpose (> 1) without mutating projected output.
-    mutable obs: [|catalog_validation|::ProjectedCatalogDependency; 2];
+    let observations: [|catalog_validation|::ProjectedCatalogDependency; 2] = [
+        make_projected_dependency(1u64, false, 1u64, 100u64),
+        make_projected_dependency(2u64, false, 2u64, 200u64)
+    ];
     mutable staging: [|catalog_validation|::ProjectedCatalogDependency; 2];
-    mutable projected: [|catalog_validation|::ProjectedCatalogDependency; 2];
-    projected[0u64] = |catalog_validation|::ProjectedCatalogDependency {
-        observer_id: 42u64,
-        has_preparation: false,
-        preparation_ordinal: 0u64,
-        purpose: 0u64,
-        ordinal: 0u64,
-        custody_digest: 777u64
-    };
-    projected[1u64] = empty_projected_dependency();
-    obs[0u64] = |catalog_validation|::ProjectedCatalogDependency {
-        observer_id: 1u64,
-        has_preparation: false,
-        preparation_ordinal: 0u64,
-        purpose: 1u64,
-        ordinal: 0u64,
-        custody_digest: 100u64
-    };
-    obs[1u64] = |catalog_validation|::ProjectedCatalogDependency {
-        observer_id: 2u64,
-        has_preparation: false,
-        preparation_ordinal: 0u64,
-        purpose: 2u64,
-        ordinal: 0u64,
-        custody_digest: 200u64
-    };
-    let bad_proj: |catalog_validation|::CatalogProjectionSummary = |catalog_validation|::project_catalog_dependencies_with_scratch(
-        @obs[..],
+    mutable projected: [|catalog_validation|::ProjectedCatalogDependency; 2] = [
+        make_projected_dependency(42u64, false, 0u64, 777u64),
+        make_projected_dependency(0u64, false, 0u64, 0u64)
+    ];
+    let bad_projection: |catalog_validation|::CatalogProjectionSummary = |catalog_validation|::project_catalog_dependencies_with_scratch(
+        @observations[..],
         2u64,
         8u64,
         @mutable staging[..],
         @mutable projected[..]
     );
-    assert_true(bad_proj.status == |catalog_validation|::CAT_ERR_PROVIDER_SHAPE && bad_proj.projected_count == 0u64);
-    assert_true(projected[0u64].custody_digest == 777u64);
+    assert_true(bad_projection.status == |catalog_validation|::CAT_ERR_PROVIDER_SHAPE && bad_projection.projected_count == 0u64 && projected[0u64].custody_digest == 777u64);
 }
