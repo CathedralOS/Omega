@@ -17,8 +17,8 @@ use {system}/virtual_memory/virtual_memory.omg;
 // All verdict value, call-edge, and sparse-fact tables grow dynamically via
 // DynamicBuffer<T> without static ceilings; the three public `MAX_*` constants
 // remain solely as nominal compatibility symbols for Stage 06 consumers.
-public const MAX_CHECKED_VALUES: u64 = 3145728u64;
-public const MAX_CHECKED_MACHINES: u64 = 65536u64;
+public const MAX_CHECKED_VALUES: u64 = 6291456u64;
+public const MAX_CHECKED_MACHINES: u64 = 262144u64;
 
 // Compact bitmask constants matching `core_vocabulary::UnsafeAtomSet` bit layout.
 public const UNSAFE_ATOM_BIT_RAW_MEMORY_READ: u8 = 1u8;

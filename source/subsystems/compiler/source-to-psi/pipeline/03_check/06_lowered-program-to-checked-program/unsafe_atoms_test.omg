@@ -215,6 +215,10 @@ public machine test_stage06_per_machine_unsafe_atom_export()
     reaches |virtual_memory|::OsPageMemory
 {
     require_ok(|cverdict|::MAX_CHECKED_MACHINES == |lowered_program|::MAX_LOWERED_MACHINES);
+    require_ok(|cverdict|::MAX_CHECKED_MACHINES >= 262144u64);
+    require_ok(|cverdict|::MAX_CHECKED_VALUES == |lowered_program|::MAX_LOWERED_INSTS);
+    require_ok(|cverdict|::MAX_CHECKED_VALUES >= 6291456u64);
+    require_ok(|lowered_program|::MAX_LOWERED_BLOCKS >= 2097152u64);
 
     mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
@@ -554,6 +558,12 @@ public machine test_native_borrow_and_upgrade_verdict_twins()
     |checker|::check_lowered_program(@prog, @mutable verdict);
     require_ok(!|checker|::is_admitted(@verdict));
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+
+    // Headroom check: unsafe-atom storage accepts machine indices beyond the legacy 65,536 ceiling.
+    |cverdict|::init_checked_verdict(@mutable verdict);
+    |cverdict|::set_machine_unsafe_atoms(@mutable verdict, 65536u64, |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ, |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ);
+    require_ok(|cverdict|::machine_unsafe_atoms_raw(@verdict, 65536u64) == |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ);
+    require_ok(verdict.machine_unsafe_atoms_count == 65537u32);
 
     |cverdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move prog);

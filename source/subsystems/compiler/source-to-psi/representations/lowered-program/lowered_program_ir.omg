@@ -18,13 +18,13 @@ use {system}/virtual_memory/virtual_memory.omg;
 // remaining public `MAX_*` constants below are nominal compatibility symbols
 // retained only while downstream pipeline stages migrate off them.
 public const MAX_ROW_COUNT: u64 = 4294967294u64;
-public const MAX_LOWERED_MACHINES: u64 = 65536u64;
-public const MAX_LOWERED_LOCALS: u64 = 524288u64;
-public const MAX_LOWERED_BLOCKS: u64 = 786432u64;
+public const MAX_LOWERED_MACHINES: u64 = 262144u64;
+public const MAX_LOWERED_LOCALS: u64 = 2097152u64;
+public const MAX_LOWERED_BLOCKS: u64 = 2097152u64;
 // IDs span the whole product, including all instantiated bodies.
 // Only instructions need corresponding CheckedProgramVerdict rows.
-public const MAX_LOWERED_INSTS: u64 = 3145728u64;
-public const MAX_LOWERED_ARGS: u64 = 2097152u64;
+public const MAX_LOWERED_INSTS: u64 = 6291456u64;
+public const MAX_LOWERED_ARGS: u64 = 4194304u64;
 
 public data ConstStringLiteral [copy] {
     source_module: u32;
@@ -571,7 +571,7 @@ public data LowerRefusal [copy] {
     related_symbol: u32;
 }
 
-public const MAX_CRASH_ROUTES: u64 = 131072u64;
+public const MAX_CRASH_ROUTES: u64 = 524288u64;
 
 public data LoweredKernelAssumption [copy] {
     sym_id: u32;
