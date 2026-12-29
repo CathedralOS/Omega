@@ -199,9 +199,9 @@ pub(crate) fn install(
     // Reference-end installation only inserts `ReleaseReference` operations at
     // already-dead local descriptor positions; it never alters any callee's
     // call fence, signature, or borrowed-storage descriptor summary. Plan every
-    // active machine in one parallel pass against the warm `ModuleWalks` round
-    // that just produced `candidates`, expand any unmatched sum edges on demand,
-    // and return mutated slots for subsequent passes.
+    // active machine against the warm `ModuleWalks` round that just produced
+    // `candidates`. Only local edits and unmatched sums can require another
+    // round. Return all mutated slots for subsequent passes.
     loop {
         let is_initial_round = override_slots.is_none();
         let (planned_machines, next_carried) = {
@@ -525,7 +525,24 @@ pub(crate) fn install(
                     .push(SourceOrigin::Unpositioned(Unpositioned::ReferenceLastUse).into());
             }
         }
-        if pending_sum_expansions.is_empty() {
+        // A reborrow can keep its parent live across a loop until the
+        // child's release cuts that path. This can expose a parent end on
+        // a different exit, even when no edge cleanup changes. Re-plan
+        // edited bodies until no new release consumes an available leaf.
+        // Every cycle has a non-increasing edge, so forward-only graphs
+        // need no extra walk. A non-topological order can only add a walk.
+        let mut rewalk_slots = Vec::new();
+        for &slot in &round_local_dirty {
+            if module.machines[slot].blocks.iter().any(|block| {
+                block
+                    .terminator
+                    .successor_target_iter()
+                    .any(|target| target <= block.id)
+            }) {
+                rewalk_slots.push(slot);
+            }
+        }
+        if pending_sum_expansions.is_empty() && rewalk_slots.is_empty() {
             break;
         }
         if pending_sum_expansions.len() > 1
@@ -533,7 +550,7 @@ pub(crate) fn install(
         {
             pending_sum_expansions.sort_unstable_by_key(|&(slot, _)| slot);
         }
-        let mut rewalk_slots: Vec<usize> = Vec::with_capacity(pending_sum_expansions.len());
+        rewalk_slots.reserve(pending_sum_expansions.len());
         for (machine_slot, (edge, place, path, structural_type)) in pending_sum_expansions {
             let machine_id = module.machines[machine_slot].id;
             if expanded_sum_cases.is_empty() {
@@ -582,6 +599,9 @@ pub(crate) fn install(
                 unexpandable_sum_slots[machine_slot] = true;
             }
             rewalk_slots.push(machine_slot);
+        }
+        if !rewalk_slots.is_sorted() {
+            rewalk_slots.sort_unstable();
         }
         override_slots = Some(rewalk_slots);
     }

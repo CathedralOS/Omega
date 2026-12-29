@@ -1,0 +1,28 @@
+machine count(
+    bytes: @[u8],
+    n: u64
+) -> u64
+    terminates by n
+    reaches none
+{
+    let view: @[u8] = bytes;
+    transition {
+        n == 0 -> 0,
+        @view[..] == "" -> 1,
+        _ -> count(bytes, n - 1)
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    let skipped: u64 = count("", 0);
+    let empty: u64 = count("", 1);
+    let repeated: u64 = count("c", 3);
+    transition skipped == 0 && empty == 1 && repeated == 0 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
