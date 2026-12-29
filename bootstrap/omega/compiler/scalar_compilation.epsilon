@@ -411,6 +411,7 @@ data OmegaScalarCompiler {
     // A finished record with zero size has a proved-empty default domain.
     // Every realizable value in this profile has strictly positive storage.
     data_layouts: [OmegaDataLayoutStatus; 16384];
+    data_fields_retained: [i32; 16384];
     data_sizes: [i32; 16384];
     data_copy: [i32; 16384];
     // Slots 0..65536 name record fields; the upper half names case payload fields.

@@ -1,18 +1,32 @@
 // Relocate only declaration ordinals. Expressions, type references, statements
 // and source spans keep exactly the same file-local handles as the first parse.
-machine OmegaParser::link_indexed_syntax(@mutable self, headers: OmegaParser, local: OmegaParser, first: OmegaConstructionUnit) {
+machine OmegaParser::link_indexed_syntax(@mutable self, headers: OmegaParser, local: OmegaParser,
+    first: OmegaConstructionUnit, compact_parameters: i32) {
     self.restore_construction_headers(headers);
-    transition true { true -> machine_items(0) }
+    transition compact_parameters {
+        1 -> keep_local_parameters()
+        _ -> machine_items(0)
+    }
+    machine keep_local_parameters() {
+        self.machine_parameters = local.machine_parameters;
+        transition true { true -> machine_items(0) }
+    }
     machine machine_items(index: i32) {
         transition index < local.machine_count {
             true -> machine_items_row(index)
-            _ -> machine_parameters(0)
+            _ -> after_machine_items()
         }
     }
     machine machine_items_row(index: i32) {
         let slot: i32 = first.machine_count + index;
         self.machine_items[slot] = local.machine_items[index];
         transition true { true -> machine_items(index + 1) }
+    }
+    machine after_machine_items() {
+        transition compact_parameters {
+            1 -> data_items(0)
+            _ -> machine_parameters(0)
+        }
     }
     machine machine_parameters(index: i32) {
         transition index < local.machine_parameter_count {
@@ -33,10 +47,11 @@ machine OmegaParser::link_indexed_syntax(@mutable self, headers: OmegaParser, lo
     }
     machine data_items_row(index: i32) {
         let slot: i32 = first.data_count + index;
-        self.data_items[slot] = local.data_items[index];
-        self.data_items[slot].first_member = local.data_items[index].first_member + first.field_count + first.case_count;
-        self.data_items[slot].first_field = local.data_items[index].first_field + first.field_count;
-        self.data_items[slot].first_case = local.data_items[index].first_case + first.case_count;
+        let row: OmegaDataSyntax = local.data_items[index];
+        row.first_member = row.first_member + first.field_count + first.case_count;
+        row.first_field = row.first_field + first.field_count;
+        row.first_case = row.first_case + first.case_count;
+        self.data_items[slot] = row;
         transition true { true -> data_items(index + 1) }
     }
     machine data_fields(index: i32) {
@@ -58,14 +73,16 @@ machine OmegaParser::link_indexed_syntax(@mutable self, headers: OmegaParser, lo
     }
     machine data_members_row(index: i32) {
         let slot: i32 = first.field_count + first.case_count + index;
-        self.data_members[slot] = local.data_members[index];
-        transition local.data_members[index].kind {
-            OmegaDataMemberKind::Field -> member_offset(index, slot, first.field_count)
-            OmegaDataMemberKind::Case -> member_offset(index, slot, first.case_count)
+        let row: OmegaDataMemberSyntax = local.data_members[index];
+        transition row.kind {
+            OmegaDataMemberKind::Field -> member_offset(index, slot, row, first.field_count)
+            OmegaDataMemberKind::Case -> member_offset(index, slot, row, first.case_count)
         }
     }
-    machine member_offset(index: i32, slot: i32, offset: i32) {
-        self.data_members[slot].item_index = local.data_members[index].item_index + offset;
+    machine member_offset(index: i32, slot: i32, row: OmegaDataMemberSyntax, offset: i32) {
+        let updated: OmegaDataMemberSyntax = row;
+        updated.item_index = updated.item_index + offset;
+        self.data_members[slot] = updated;
         transition true { true -> data_members(index + 1) }
     }
     machine data_cases(index: i32) {
@@ -76,8 +93,9 @@ machine OmegaParser::link_indexed_syntax(@mutable self, headers: OmegaParser, lo
     }
     machine data_cases_row(index: i32) {
         let slot: i32 = first.case_count + index;
-        self.data_cases[slot] = local.data_cases[index];
-        self.data_cases[slot].first_payload_field = local.data_cases[index].first_payload_field + first.payload_count;
+        let row: OmegaDataCaseSyntax = local.data_cases[index];
+        row.first_payload_field = row.first_payload_field + first.payload_count;
+        self.data_cases[slot] = row;
         transition true { true -> data_cases(index + 1) }
     }
     machine data_payload_fields(index: i32) {
@@ -121,8 +139,9 @@ machine OmegaParser::link_indexed_syntax(@mutable self, headers: OmegaParser, lo
     }
     machine consts_row(index: i32) {
         let slot: i32 = first.const_count + index;
-        self.consts[slot] = local.consts[index];
-        self.consts[slot].first_parameter = local.consts[index].first_parameter + first.parameter_count;
+        let row: OmegaConstSyntax = local.consts[index];
+        row.first_parameter = row.first_parameter + first.parameter_count;
+        self.consts[slot] = row;
         transition true { true -> consts(index + 1) }
     }
     machine boundary_machines(index: i32) {
@@ -139,13 +158,19 @@ machine OmegaParser::link_indexed_syntax(@mutable self, headers: OmegaParser, lo
     machine implementations(index: i32) {
         transition index < local.implementation_count {
             true -> implementations_row(index)
-            _ -> states(0)
+            _ -> after_implementations()
         }
     }
     machine implementations_row(index: i32) {
         let slot: i32 = first.implementation_count + index;
         self.implementations[slot] = local.implementations[index];
         transition true { true -> implementations(index + 1) }
+    }
+    machine after_implementations() {
+        transition first.parameter_count == 0 {
+            true -> roots(0)
+            _ -> states(0)
+        }
     }
     machine states(index: i32) {
         transition index < local.machine_state_count { true -> states_row(index) _ -> signatures(0) }
@@ -193,6 +218,30 @@ machine OmegaParser::link_indexed_syntax(@mutable self, headers: OmegaParser, lo
         self.const_count = local.const_count + first.const_count;
         self.boundary_machine_count = local.boundary_machine_count + first.boundary_machine_count;
         self.implementation_count = local.implementation_count + first.implementation_count;
+    }
+}
+
+// Clear program-wide header tables from a retained per-unit snapshot so old
+// snapshots do not pin historical versions of the global declaration trees.
+machine OmegaParser::strip_construction_headers(@mutable self, empty: OmegaParser, keep_parameters: i32) {
+    self.sources = empty.sources;
+    self.machine_items = empty.machine_items;
+    self.data_items = empty.data_items;
+    self.data_fields = empty.data_fields;
+    self.data_members = empty.data_members;
+    self.data_cases = empty.data_cases;
+    self.data_payload_fields = empty.data_payload_fields;
+    self.boundary_traits = empty.boundary_traits;
+    self.type_aliases = empty.type_aliases;
+    self.consts = empty.consts;
+    self.boundary_machines = empty.boundary_machines;
+    self.implementations = empty.implementations;
+    transition keep_parameters {
+        1 -> {}
+        _ -> clear_parameters()
+    }
+    machine clear_parameters() {
+        self.machine_parameters = empty.machine_parameters;
     }
 }
 

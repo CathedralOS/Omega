@@ -84,6 +84,7 @@ data OmegaConstructionDirectory {
     pooled_expressions: i32;
     pooled_members: i32;
     syntax: OmegaConstructionSyntax;
+    empty_parser: OmegaParser;
     bound_imports: i32;
     import_targets: [i32; 16384];
     states: [OmegaConstructionState; 65536];
@@ -326,7 +327,7 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
         }
     }
     machine parse(unit: i32, eligible: i32) {
-        self.parser.reset_syntax();
+        self.parser = self.parser.fresh_unit_parser(self.construction.empty_parser);
         self.construction.unit_root_parameters = 0;
         self.parser.unit_index = unit;
         self.parser.retain_unit_namespace(source, unit, self.parser.sources.units[unit].path);
@@ -725,7 +726,7 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
         self.parser.incomplete_end = coordinate;
     }
     machine install() {
-        self.parser.reset_syntax();
+        self.parser = self.parser.fresh_unit_parser(self.construction.empty_parser);
         // The last indexed file has no linked headers yet. Even a first
         // request for that file must go through the loader.
         self.parser.unit_index = -1;
@@ -790,7 +791,7 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
     }
     machine expand_deferred() {
         let headers: OmegaParser = self.parser;
-        self.parser.reset_syntax();
+        self.parser = self.parser.fresh_unit_parser(self.construction.empty_parser);
         self.parser.unit_index = unit;
         self.parser.retain_unit_namespace(source, unit, self.parser.sources.units[unit].path);
         transition self.parser.status {
@@ -858,8 +859,9 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
     machine expand_link(headers: OmegaParser, full_syntax: OmegaParser) {
         let first: OmegaConstructionUnit = self.construction.units[unit];
         first.parameter_count = self.parameter_row_base(first.parameter_count);
-        self.parser = full_syntax;
-        self.parser.link_indexed_syntax(headers, full_syntax, first);
+        let active: OmegaParser = full_syntax;
+        active.link_indexed_syntax(headers, full_syntax, first, self.construction.compact_parameters);
+        self.parser = active;
         self.finish_construction_unit(unit);
         transition self.parser.status {
             OmegaParserStatus::Complete -> replace_indexed(0)
@@ -871,8 +873,9 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
         let headers: OmegaParser = self.parser;
         let first: OmegaConstructionUnit = self.construction.units[unit];
         first.parameter_count = self.parameter_row_base(first.parameter_count);
-        self.parser = syntax;
-        self.parser.link_indexed_syntax(headers, syntax, first);
+        let active: OmegaParser = syntax;
+        active.link_indexed_syntax(headers, syntax, first, self.construction.compact_parameters);
+        self.parser = active;
         self.finish_construction_unit(unit);
         transition self.parser.status {
             OmegaParserStatus::Complete -> replace_indexed(keep_deferred)
@@ -886,10 +889,14 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
         }
     }
     machine store_deferred_parsed() {
-        self.construction.syntax.entries[self.construction.units[unit].syntax_slot] = OmegaRetainedFile::DeferredParsed(self.parser);
+        let retained: OmegaParser = self.parser;
+        retained.strip_construction_headers(self.construction.empty_parser, self.construction.compact_parameters);
+        self.construction.syntax.entries[self.construction.units[unit].syntax_slot] = OmegaRetainedFile::DeferredParsed(retained);
     }
     machine store_parsed() {
-        self.construction.syntax.entries[self.construction.units[unit].syntax_slot] = OmegaRetainedFile::Parsed(self.parser);
+        let retained: OmegaParser = self.parser;
+        retained.strip_construction_headers(self.construction.empty_parser, self.construction.compact_parameters);
+        self.construction.syntax.entries[self.construction.units[unit].syntax_slot] = OmegaRetainedFile::Parsed(retained);
     }
     machine restore(syntax: OmegaParser) {
         // These arrays hold declarations at their program-wide ordinals.
@@ -1040,40 +1047,66 @@ machine OmegaScalarCompiler::finish_construction_unit(@mutable self, unit: i32) 
 // a nested or forward type, including a by-value cycle, from any other file.
 // Direct fields and case payloads have separate, disjoint checked field IDs.
 machine OmegaScalarCompiler::retain_construction_data_fields(@mutable self, source: @[u8], data_index: i32) {
-    transition true { true -> start(self.parser.data_items[data_index]) }
-    machine start(row: OmegaDataSyntax) {
-        transition true { true -> fields(row.first_field, row.first_field + row.field_count) }
+    transition self.data_fields_retained[data_index] {
+        1 -> {}
+        _ -> begin(self.parser.unit_index, self.construction.types[data_index].unit)
     }
-    machine fields(index: i32, limit: i32) {
+    machine begin(saved_unit: i32, owner_unit: i32) {
+        self.data_fields_retained[data_index] = 1;
+        let row: OmegaDataSyntax = self.parser.data_items[data_index];
+        transition true { true -> fields(saved_unit, owner_unit, row.first_field, row.first_field + row.field_count) }
+    }
+    machine fields(saved_unit: i32, owner_unit: i32, index: i32, limit: i32) {
         transition index < limit {
-            true -> field(index, limit)
-            _ -> start_cases(self.parser.data_items[data_index])
+            true -> ensure_field_unit(saved_unit, owner_unit, index, limit)
+            _ -> start_cases(saved_unit, owner_unit, self.parser.data_items[data_index])
         }
     }
-    machine start_cases(row: OmegaDataSyntax) {
-        transition true { true -> cases(row.first_case, row.first_case + row.case_count) }
+    machine ensure_field_unit(saved_unit: i32, owner_unit: i32, index: i32, limit: i32) {
+        transition self.select_construction_unit(source, owner_unit) {
+            1 -> field(saved_unit, owner_unit, index, limit)
+            _ -> restore_saved(saved_unit)
+        }
     }
-    machine field(index: i32, limit: i32) {
+    machine start_cases(saved_unit: i32, owner_unit: i32, row: OmegaDataSyntax) {
+        transition true { true -> cases(saved_unit, owner_unit, row.first_case, row.first_case + row.case_count) }
+    }
+    machine field(saved_unit: i32, owner_unit: i32, index: i32, limit: i32) {
         self.retain_record_field(source, index, self.parser.data_fields[index]);
-        transition true { true -> fields(index + 1, limit) }
+        transition true { true -> fields(saved_unit, owner_unit, index + 1, limit) }
     }
-    machine cases(case_idx: i32, case_limit: i32) {
+    machine cases(saved_unit: i32, owner_unit: i32, case_idx: i32, case_limit: i32) {
         transition case_idx < case_limit {
-            true -> payloads(case_idx, case_limit,
+            true -> payloads(saved_unit, owner_unit, case_idx, case_limit,
                 self.parser.data_cases[case_idx].first_payload_field,
                 self.parser.data_cases[case_idx].first_payload_field + self.parser.data_cases[case_idx].payload_field_count)
+            _ -> restore_saved(saved_unit)
+        }
+    }
+    machine payloads(saved_unit: i32, owner_unit: i32, case_idx: i32, case_limit: i32, index: i32, limit: i32) {
+        transition index < limit {
+            true -> ensure_payload_unit(saved_unit, owner_unit, case_idx, case_limit, index, limit)
+            _ -> cases(saved_unit, owner_unit, case_idx + 1, case_limit)
+        }
+    }
+    machine ensure_payload_unit(saved_unit: i32, owner_unit: i32, case_idx: i32, case_limit: i32, index: i32, limit: i32) {
+        transition self.select_construction_unit(source, owner_unit) {
+            1 -> payload(saved_unit, owner_unit, case_idx, case_limit, index, limit)
+            _ -> restore_saved(saved_unit)
+        }
+    }
+    machine payload(saved_unit: i32, owner_unit: i32, case_idx: i32, case_limit: i32, index: i32, limit: i32) {
+        self.retain_construction_field(source, 65536 + index, self.parser.data_payload_fields[index].type_reference);
+        transition true { true -> payloads(saved_unit, owner_unit, case_idx, case_limit, index + 1, limit) }
+    }
+    machine restore_saved(saved_unit: i32) {
+        transition (saved_unit >= 0) && (self.parser.unit_index != saved_unit) {
+            true -> restore_unit(saved_unit)
             _ -> {}
         }
     }
-    machine payloads(case_idx: i32, case_limit: i32, index: i32, limit: i32) {
-        transition index < limit {
-            true -> payload(case_idx, case_limit, index, limit)
-            _ -> cases(case_idx + 1, case_limit)
-        }
-    }
-    machine payload(case_idx: i32, case_limit: i32, index: i32, limit: i32) {
-        self.retain_construction_field(source, 65536 + index, self.parser.data_payload_fields[index].type_reference);
-        transition true { true -> payloads(case_idx, case_limit, index + 1, limit) }
+    machine restore_unit(saved_unit: i32) {
+        let restored: i32 = self.select_construction_unit(source, saved_unit);
     }
 }
 

@@ -43,6 +43,25 @@ machine OmegaParser::ordinary_name_token(@mutable self) -> i32 {
     }
 }
 
+// Build a fresh empty parser carrying only the immutable source set. In
+// Epsilon's persistent-tree runtime this drops all prior unit leaves so each
+// retained file owns only its own sparse rows.
+machine OmegaParser::fresh_unit_parser(@mutable self, empty: OmegaParser) -> OmegaParser {
+    let fresh: OmegaParser = empty;
+    fresh.sources = self.sources;
+    fresh.status = self.status;
+    fresh.refinement_base = -1;
+    fresh.callable_alias_start = -1;
+    fresh.first_scoped_data_type = -1;
+    fresh.call_pending_head = -1;
+    fresh.call_pending_tail = -1;
+    fresh.struct_literal_pending_head = -1;
+    fresh.struct_literal_pending_tail = -1;
+    fresh.body_row_limit = 16384;
+    fresh.termination_tuple_tail = -1;
+    return fresh;
+}
+
 // Only live row counts confer access to parser storage. The sealed source set
 // and its package graph survive a reset between construction units.
 machine OmegaParser::reset_syntax(@mutable self) {

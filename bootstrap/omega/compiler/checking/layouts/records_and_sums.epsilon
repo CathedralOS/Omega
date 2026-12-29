@@ -692,6 +692,17 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         return 0;
     }
     machine sum_begin() {
+        transition (self.construction.active == 1) && (index < self.parser.data_count) &&
+            (self.data_fields_retained[index] == 0) {
+            true -> sum_retain_fields()
+            _ -> sum_start()
+        }
+    }
+    machine sum_retain_fields() {
+        self.retain_construction_data_fields(source, index);
+        transition true { true -> sum_start() }
+    }
+    machine sum_start() {
         self.data_layouts[index] = OmegaDataLayoutStatus::Visiting;
         self.data_copy[index] = 0;
         self.data_sizes[index] = 8;
@@ -768,6 +779,17 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         return 1;
     }
     machine begin() {
+        transition (self.construction.active == 1) && (index < self.parser.data_count) &&
+            (self.data_fields_retained[index] == 0) {
+            true -> record_retain_fields()
+            _ -> record_start()
+        }
+    }
+    machine record_retain_fields() {
+        self.retain_construction_data_fields(source, index);
+        transition true { true -> record_start() }
+    }
+    machine record_start() {
         self.data_layouts[index] = OmegaDataLayoutStatus::Visiting;
         self.data_copy[index] = 0;
         self.index_record_fields(source, index);
