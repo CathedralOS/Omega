@@ -96,7 +96,7 @@ machine emit_element_view(
             ) == |typed_table|::REF_ACCESS_MUTABLE && |typed_table|::type_data_b(@typed.pool, instruction.type_id as u32) == |typed_table|::REF_ACCESS_SHARED
                 && |typed_table|::type_data_a(@typed.pool, source_type) == |typed_table|::type_data_a(@typed.pool, instruction.type_id as u32);
             let establish_source: bool8 = array_subslice || reborrow_subslice;
-            let prefix_start: bool8 = subslice && right == 0 && bounded;
+            let prefix_start: bool8 = subslice && right == 0;
             match subslice && !establish_source && !|views|::same_reference_view(@typed.pool, source_type, instruction.type_id as u32) {
                 true -> invalid,
                 false -> {

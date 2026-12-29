@@ -4,6 +4,7 @@
 // A deferred source is never a published place that could escape.
 use production/values/returned_borrow.omg;
 use production/values/field_projection.omg as projection;
+use production/values/index_evidence.omg;
 use production/storage_types.omg as storage;
 use production/publication/values/value_bindings.omg;
 use {lowered_program_names}/lowered_types.omg as types;
@@ -11,6 +12,8 @@ use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
+use {psi_wire_block_wire}/block_wire.omg;
 
 machine shared(
     typed: @|types|::LoweredTypes,
@@ -84,12 +87,26 @@ public machine retain(
                         }
                     }
                 },
-                instruction.op == |lowered_program|::OP_CAST && second_operand == 0 && values[first_operand - 1].scalar_source != 0 -> {
+                instruction.op == |lowered_program|::OP_CAST && values[first_operand - 1].scalar_source != 0 -> {
                     let source: u32 = shared(typed, |lowered_program|::insts_at(program, first_operand - 1).type_id as u32);
                     let from: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, source);
                     let scalar_type: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, target);
-                    values[slot] = values[first_operand - 1];
-                    source != 0 && from.width != 0 && from.width == scalar_type.width
+                    let domain_ok: bool8 = match second_operand == 0u64 {
+                        true -> true,
+                        false ->
+                            |scalar|::same_type(from, scalar_type) && second_operand <= typed.sym_types.length && |types|::sym_type_at(
+                                typed,
+                                second_operand - 1u64
+                            ) == |types|::runtime_carrier(typed, target)
+                    };
+                    let cast_ok: bool8 = source != 0 && from.width != 0 && from.width == scalar_type.width && domain_ok;
+                    match cast_ok {
+                        true -> {
+                            values[slot] = values[first_operand - 1];
+                            true
+                        },
+                        false -> false
+                    }
                 },
                 _ -> false
             }
@@ -126,9 +143,9 @@ public machine materialize_cast(
             let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
             let target: u32 = shared(typed, instruction.type_id as u32);
             let first_operand: u64 = instruction.arg_a as u64;
+            let domain_symbol: u64 = instruction.arg_b as u64;
             match {
-                instruction.op != |lowered_program|::OP_CAST || target == 0 || instruction.arg_b != 0 || instruction.imm_u64 != 0 || instruction.selection != 0 ->
-                    refused,
+                instruction.op != |lowered_program|::OP_CAST || target == 0 || instruction.imm_u64 != 0 || instruction.selection != 0 -> refused,
                 first_operand == 0 || first_operand > slot || first_operand <= block || first_operand > values.length || first_operand > program.insts.length ->
                     refused,
                 _ -> {
@@ -140,14 +157,24 @@ public machine materialize_cast(
                         true -> |codec|::scalar_storage_type(input, from, false, 0),
                         false -> 0u64
                     };
+                    let same_carrier: bool8 = |scalar|::same_type(from, to);
+                    let domain_ok: bool8 = match domain_symbol == 0u64 {
+                        true -> true,
+                        false ->
+                            same_carrier && domain_symbol <= typed.sym_types.length && |types|::sym_type_at(typed, domain_symbol - 1u64) == |types|::runtime_carrier(
+                                typed,
+                                target
+                            )
+                    };
                     match {
-                        source == 0 || from.width == 0 || from.width != to.width || stored == 0u64 -> refused,
-                        source_place.scalar_source != 0u32 || source_place.id == 0u64 || source_place.seg_count != 0u32 || source_place.access != |tags|::ACCESS_SHARED_BORROW || source_place.storage != stored ->
+                        source == 0 || from.width == 0 || from.width != to.width || stored == 0u64 || !domain_ok -> refused,
+                        source_place.scalar_source != 0u32 || source_place.id == 0u64 || source_place.access != |tags|::ACCESS_SHARED_BORROW || source_place.storage != stored ->
                             refused,
-                        |scalar|::same_type(from, to) -> {
+                        same_carrier -> {
                             values[slot] = source_place;
                             CastResult { ok: true, established: false, next_op: op, next_value: value }
                         },
+                        source_place.seg_count != 0u32 -> refused,
                         _ -> {
                             let target_storage: u64 = |codec|::scalar_storage_type(input, to, false, 0);
                             let reference: u64 = |codec|::shared_scalar_reference_type(input, target_storage);
@@ -266,6 +293,12 @@ public machine read(
                                         false -> refused
                                     }
                                 },
+                                place.seg_count > 0u32 && !|returned_borrow|::is_referent_place(place, input) -> {
+                                    match read_projected_scalar(input, op, place, to, result) {
+                                        true -> ReadResult { value: value, next_op: op +| 1, released: false },
+                                        false -> refused
+                                    }
+                                },
                                 |codec|::push_primitive_read(input, op, |projection|::whole(place), place.storage, result) ->
                                     ReadResult { value: value, next_op: op +| 1, .. },
                                 _ -> refused
@@ -293,6 +326,84 @@ public machine read(
                                         true -> ReadResult { value: value +| 1, next_op: op +| 5, .. },
                                         false -> refused
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_projected_scalar(
+    input: @mutable |codec|::CanonicalPublishInput,
+    op: u64,
+    place: |projection|::Place,
+    carrier: |scalar|::ScalarType,
+    result: |scalar|::ScalarValue
+) -> bool8 {
+    let seg_start: u64 = place.first_seg as u64;
+    let seg_count: u64 = place.seg_count as u64;
+    let outcome: bool8 = match {
+        place.id == 0u64 || seg_count == 0u64 || seg_count > 16u64 -> false,
+        seg_start > input.path_seg_count || seg_count > input.path_seg_count - seg_start -> false,
+        seg_start > input.path_segs.length || seg_count > input.path_segs.length - seg_start -> false,
+        !|codec|::primitive_carrier(input, place.storage, carrier) -> false,
+        |codec|::has_index_selector(@input.path_segs[seg_start..seg_start + seg_count], seg_count) -> {
+            let path_start: u64 = |index_evidence|::operand(input, place.first_seg, place.seg_count);
+            match path_start < input.path_segs.length {
+                true -> |codec|::push_indexed_scalar_read(input, op, place.id, path_start, result),
+                false -> false
+            }
+        },
+        _ -> {
+            let leaf_index: u64 = seg_start +| (seg_count -| 1u64);
+            let prefix_count: u32 = place.seg_count -| 1u32;
+            match leaf_index >= input.path_segs.length {
+                true -> false,
+                false -> {
+                    let leaf: |codec|::PublishedPathSeg = input.path_segs[leaf_index];
+                    match leaf.tag != |tags|::SEG_FIELD || leaf.u64_a == 0u64 {
+                        true -> false,
+                        false -> {
+                            let prefix_start: u64 = match prefix_count == 0u32 {
+                                true -> 0u64,
+                                false -> |index_evidence|::operand(input, place.first_seg, prefix_count)
+                            };
+                            let struct_index: u64 = input.struct_op_count;
+                            let op_index: u64 = input.op_count;
+                            match {
+                                prefix_count != 0u32 && (prefix_start >= input.path_segs.length || prefix_start > 4294967295u64) -> false,
+                                struct_index >= input.struct_ops.length || op_index >= input.ops.length -> {
+                                    input.exhausted = true;
+                                    false
+                                },
+                                _ -> {
+                                    let op_tag: u8 = match |scalar|::is_boolean(carrier) {
+                                        true -> |structural|::OP_BOOLEAN_STRUCTURAL_FIELD,
+                                        false -> |structural|::OP_SCALAR_STRUCTURAL_FIELD
+                                    };
+                                    input.struct_ops[struct_index] = |codec|::PublishedStructOp {
+                                        op_tag: op_tag,
+                                        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+                                        id_a: place.id,
+                                        id_b: leaf.u64_a,
+                                        first_a: prefix_start as u32,
+                                        count_a: prefix_count,
+                                        ..
+                                    };
+                                    input.struct_op_count = struct_index + 1u64;
+                                    input.ops[op_index] = |scalar|::ScalarOperation {
+                                        id: op,
+                                        kind: |codec|::OP_STRUCTURAL_DISPATCH,
+                                        constant: struct_index,
+                                        result: result,
+                                        ..
+                                    };
+                                    input.op_count = op_index + 1u64;
+                                    true
                                 }
                             }
                         }

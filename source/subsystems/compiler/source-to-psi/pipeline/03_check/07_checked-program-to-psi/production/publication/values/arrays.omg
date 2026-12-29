@@ -156,11 +156,19 @@ machine emit_array_elements(
                 !consume && |checked_verdict|::moved_into_argument_at(verdict, source - 1u64) != 0u32 -> 0,
                 _ -> {
                     let place: |projection|::Place = |arenas_mod|::value_places_at(arenas, source - 1);
-                    let expected_access: u8 = match storage > 0 && storage <= workspace.input.structural_types.length && workspace.input.structural_types[storage - 1].shape_tag == 4u8 {
-                        true -> |declaration|::ACCESS_SHARED_BORROW,
-                        false -> |declaration|::ACCESS_OWNED
+                    let expected_access: u8 = match storage > 0u64 && storage <= workspace.input.structural_types.length {
+                        false -> 0u8,
+                        true -> {
+                            let element_spec: |canonical_publish|::PublishedStructuralTypeSpec = workspace.input.structural_types[storage - 1u64];
+                            match {
+                                element_spec.id != storage -> 0u8,
+                                element_spec.has_target_access -> element_spec.target_access,
+                                element_spec.shape_tag == 4u8 -> |declaration|::ACCESS_SHARED_BORROW,
+                                _ -> |declaration|::ACCESS_OWNED
+                            }
+                        }
                     };
-                    match place.storage == storage && place.access == expected_access {
+                    match expected_access != 0u8 && place.storage == storage && place.access == expected_access {
                         true -> |projection|::whole(place),
                         false -> 0
                     }

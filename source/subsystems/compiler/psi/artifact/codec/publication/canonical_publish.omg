@@ -4783,9 +4783,10 @@ machine affine_record_array(
     array: PublishedStructuralTypeSpec,
     element: PublishedStructuralTypeSpec
 ) -> bool8 {
+    let affine_mutable_byte_view: bool8 = element.shape_tag == |stype|::TAG_BYTE_SEQUENCE && valid_borrowed_byte_view(element) && element.target_access == |sfield|::TAG_ACCESS_MUTABLE_BORROW;
     array.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE && element.multiplicity == array.multiplicity && (element.shape_tag == |stype|::TAG_RECORD_PACKED
-        || element.shape_tag == |stype|::TAG_SUM) && !array.owns_linear_claim && !element.owns_linear_claim && array.descriptor_cleanup && array.no_code_affine_cleanup
-        && element.descriptor_cleanup && element.no_code_affine_cleanup
+        || element.shape_tag == |stype|::TAG_SUM || affine_mutable_byte_view) && !array.owns_linear_claim && !element.owns_linear_claim && array.descriptor_cleanup
+        && array.no_code_affine_cleanup && element.descriptor_cleanup && element.no_code_affine_cleanup
 }
 
 // Elements already occupy the ordered struct_ids slice. Return the place
