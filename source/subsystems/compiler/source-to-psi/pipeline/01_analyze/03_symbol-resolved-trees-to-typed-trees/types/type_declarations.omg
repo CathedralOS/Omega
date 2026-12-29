@@ -1516,7 +1516,7 @@ machine instance_type(
             let arity: u32 = |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1).count;
             let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, expansion);
             match {
-                kind != |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE && !(projects_parameter && kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM) ->
+                kind != |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE && kind != |typed_syntax_side_table|::TY_KIND_MACHINE && !(projects_parameter && kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM) ->
                     applied,
                 public_count != arity -> {
                     |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_ARITY_MISMATCH, 0, 0, arity, public_count);
@@ -1940,6 +1940,30 @@ public machine unit_variant_argument_ok(
     outcome
 }
 
+machine conformance_satisfies_trait(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    parameter: u32,
+    conformance_symbol: u32
+) -> bool8 {
+    let parameter_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, parameter);
+    let conformance_slot: u64 = (conformance_symbol as u64) -| 1u64;
+    let selected_trait: u32 = match conformance_symbol > 0u32 && conformance_slot < resolved.implementation_heads.length {
+        true -> |resolved_syntax_side_table|::implementation_heads_get(resolved, conformance_slot).selected_trait,
+        false -> 0u32
+    };
+    let declared_type: u32 = get_sym_type(typed, conformance_symbol);
+    let declared_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, declared_type);
+    let trait_symbol: u32 = match {
+        selected_trait != 0u32 -> selected_trait,
+        declared_kind == |typed_syntax_side_table|::TY_KIND_DATA || declared_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE ->
+            |typed_syntax_side_table|::type_data_a(@typed.pool, declared_type),
+        _ -> 0u32
+    };
+    trait_symbol != 0u32 && lookup_symbol_kind(resolved, trait_symbol) == |resolved_syntax_side_table|::KIND_TRAIT && (parameter_kind == |typed_syntax_side_table|::TY_KIND_DATA
+        || parameter_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE) && |typed_syntax_side_table|::type_data_a(@typed.pool, parameter) == trait_symbol
+}
+
 machine value_argument_carrier_ok(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
@@ -1962,23 +1986,79 @@ machine value_argument_carrier_ok(
                 && |typed_syntax_side_table|::type_data_a(@typed.pool, parameter) == requirement
         },
         kind == |typed_syntax_side_table|::TY_KIND_UNIT -> true,
-        kind == |typed_syntax_side_table|::TY_KIND_DATA -> {
-            let sym: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, argument);
-            match sym > 0u32 && (sym as u64) <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT && |typed_syntax_side_table|::variant_owner_get(
-                    typed,
-                    (sym - 1u32) as u64
-                ) != 0u32 {
-                true ->
-                    |typed_syntax_side_table|::variant_arity_get(typed, (sym - 1u32) as u64) == 0u32 && |resolved_syntax_side_table|::find_child_by_decl_and_kind(
-                        resolved,
-                        sym,
-                        0u32,
-                        |resolved_syntax_side_table|::KIND_FIELD
-                    ) == 0u32 && value_carrier_matches(@typed.pool, parameter, get_sym_type(typed, sym)),
+        kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE -> {
+            let symbol: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, argument);
+            match lookup_symbol_kind(resolved, symbol) == |resolved_syntax_side_table|::KIND_CONFORMANCE {
+                true -> conformance_satisfies_trait(resolved, typed, parameter, symbol),
                 false -> value_carrier_matches(@typed.pool, parameter, argument)
             }
         },
+        kind == |typed_syntax_side_table|::TY_KIND_DATA -> {
+            let symbol: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, argument);
+            match {
+                lookup_symbol_kind(resolved, symbol) == |resolved_syntax_side_table|::KIND_CONFORMANCE ->
+                    conformance_satisfies_trait(resolved, typed, parameter, symbol),
+                symbol > 0u32 && (symbol as u64) <= typed.variant_owner.length && (symbol as u64) <= typed.variant_arity.length && |typed_syntax_side_table|::variant_owner_get(typed, (symbol - 1u32) as u64) != 0u32 ->
+                    |typed_syntax_side_table|::variant_arity_get(typed, (symbol - 1u32) as u64) == 0u32 && |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                        resolved,
+                        symbol,
+                        0u32,
+                        |resolved_syntax_side_table|::KIND_FIELD
+                    ) == 0u32 && value_carrier_matches(@typed.pool, parameter, get_sym_type(typed, symbol)),
+                _ -> value_carrier_matches(@typed.pool, parameter, argument)
+            }
+        },
         _ -> value_carrier_matches(@typed.pool, parameter, argument)
+    };
+    outcome
+}
+
+machine instantiate_value_parameter_carrier(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    instance: u32,
+    parameter: u32,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) -> u32 {
+    let outcome: u32 = match parameter == |typed_syntax_side_table|::TYPE_NONE {
+        true -> |typed_syntax_side_table|::TYPE_NONE,
+        false -> {
+            let substituted: u32 = |substitution|::instantiate(resolved, instance, parameter, typed);
+            match substituted == |typed_syntax_side_table|::TYPE_NONE {
+                true -> parameter,
+                false -> substituted
+            }
+        }
+    };
+    outcome
+}
+
+machine instantiate_callable_value_argument(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    argument: u32,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) -> u32 {
+    let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, argument);
+    let outcome: u32 = match kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE {
+        false -> argument,
+        true -> {
+            let symbol: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, argument);
+            match lookup_symbol_kind(resolved, symbol) == |resolved_syntax_side_table|::KIND_MACHINE {
+                false -> argument,
+                true -> {
+                    let signature: u32 = get_sym_type(typed, symbol);
+                    match signature == |typed_syntax_side_table|::TYPE_NONE {
+                        true -> argument,
+                        false -> {
+                            let applied: u32 = |substitution|::instantiate(resolved, argument, signature, typed);
+                            match applied == |typed_syntax_side_table|::TYPE_NONE {
+                                true -> argument,
+                                false -> applied
+                            }
+                        }
+                    }
+                }
+            }
+        }
     };
     outcome
 }
@@ -2020,17 +2100,25 @@ machine check_value_param_arguments(
                 ) == |resolved_syntax_side_table|::PARAMETER_VALUE && type_id != |typed_syntax_side_table|::TYPE_NONE {
                 true -> {
                     let parameter: u32 = |typed_syntax_side_table|::sym_types_get(typed, binder - 1u64);
-                    match value_argument_carrier_ok(resolved, typed, parameter, type_id) {
+                    let direct_ok: bool8 = value_argument_carrier_ok(resolved, typed, parameter, type_id);
+                    match direct_ok {
                         true -> {},
-                        false ->
-                            |typed_syntax_side_table|::record_refusal(
-                                typed,
-                                |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH,
-                                0u64,
-                                0u64,
-                                parameter,
-                                type_id
-                            )
+                        false -> {
+                            let expected_parameter: u32 = instantiate_value_parameter_carrier(resolved, instance, parameter, typed);
+                            let actual_argument: u32 = instantiate_callable_value_argument(resolved, type_id, typed);
+                            match value_argument_carrier_ok(resolved, typed, expected_parameter, actual_argument) {
+                                true -> {},
+                                false ->
+                                    |typed_syntax_side_table|::record_refusal(
+                                        typed,
+                                        |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH,
+                                        0u64,
+                                        0u64,
+                                        expected_parameter,
+                                        actual_argument
+                                    )
+                            }
+                        }
                     };
                 },
                 false -> {}
@@ -2078,7 +2166,15 @@ public machine check_type_bounds(
                             let required: u8 = binding_multiplicity(|resolved_syntax_side_table|::multiplicity_get(resolved, binder - 1));
                             let actual: u8 = stored_multiplicity(resolved, @typed.pool, type_id, typed.pool.count);
                             let carrier_ok: bool8 = match |resolved_syntax_side_table|::parameter_role_get(resolved, binder - 1) == |resolved_syntax_side_table|::PARAMETER_VALUE {
-                                true -> value_argument_carrier_ok(resolved, typed, parameter, type_id),
+                                true ->
+                                    match value_argument_carrier_ok(resolved, typed, parameter, type_id) {
+                                        true -> true,
+                                        false -> {
+                                            let expected_parameter: u32 = instantiate_value_parameter_carrier(resolved, instance, parameter, typed);
+                                            let actual_argument: u32 = instantiate_callable_value_argument(resolved, type_id, typed);
+                                            value_argument_carrier_ok(resolved, typed, expected_parameter, actual_argument)
+                                        }
+                                    },
                                 false -> true
                             };
                             match carrier_ok && |binding|::type_argument_meets_bounds(required, actual) == |binding|::BIND_OK {
@@ -2821,8 +2917,12 @@ public machine bind_callable(
                 true -> {
                     let contract: |typed_syntax_side_table|::CallableContract = |typed_syntax_side_table|::callable_contracts_get(typed, source);
                     let waiting: |typed_syntax_side_table|::WaitingContract = |typed_syntax_side_table|::waiting_get(typed, source);
+                    let declared_type: u32 = |typed_syntax_side_table|::sym_types_get(typed, source);
+                    let instantiated_callable_alias: bool8 = source_id <= 4294967295u64 && lookup_symbol_kind(resolved, source_id as u32) == |resolved_syntax_side_table|::KIND_TYPE_ALIAS
+                        && source < resolved.type_parameters.length && |resolved_syntax_side_table|::type_parameters_get(resolved, source).count > 0u32
+                        && |typed_syntax_side_table|::type_kind(@typed.pool, declared_type) == |typed_syntax_side_table|::TY_KIND_MACHINE;
                     match {
-                        |typed_syntax_side_table|::sym_types_get(typed, source) != ty || contract.signature == 0 ->
+                        (declared_type != ty && !instantiated_callable_alias) || contract.signature == 0 ->
                             |typed_syntax_side_table|::record_refusal(
                                 typed,
                                 |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE,
@@ -3459,7 +3559,18 @@ machine bind_const_parameters(
                             );
                             let value_type: u32 = lower_type_reference(tables, resolved, type_reference, typed);
                             match binder != 0 && value_type != 0 {
-                                true -> set_sym_type(typed, binder, value_type),
+                                true -> {
+                                    set_sym_type(typed, binder, value_type);
+                                    bind_callable(
+                                        resolved,
+                                        type_reference,
+                                        value_type,
+                                        binder,
+                                        false,
+                                        |declarations|::gen_types_get(@tables.generics, slot).name.source_span.span,
+                                        typed
+                                    );
+                                },
                                 false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, 0, 0)
                             };
                         },
@@ -5498,7 +5609,15 @@ machine bind_atomic_domain(
     symbol: u32,
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) {
-    let index: u64 = reference.arena_index as u64;
+    let raw_index: u64 = reference.arena_index as u64;
+    let index: u64 = match raw_index > 0 && raw_index <= tables.type_references.nodes.length {
+        true ->
+            match |types|::tref_nodes_get(@tables.type_references, raw_index - 1) {
+                |types|::TypeReferenceNode::Reference { referee,.. } -> referee.arena_index as u64,
+                _ -> raw_index
+            },
+        false -> 0u64
+    };
     let target: u64 = symbol as u64;
     match index > 0 && index <= tables.type_references.nodes.length && index <= resolved.type_syms.length && target > 0 && target <= typed.atomic_domains.length {
         false -> {},
@@ -5514,28 +5633,68 @@ machine bind_atomic_domain(
                         )) {
                         true -> {
                             let inner: u64 = domain_argument(@tables.type_references, arguments, 0);
-                            match inner > 0 && inner <= tables.type_references.nodes.length && inner <= resolved.type_syms.length && (|types|::tref_nodes_get(
-                                    @tables.type_references,
-                                    inner - 1
-                                ) in |types|::TypeReferenceNode::Constrained) {
-                                true -> {
-                                    let domain: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, inner - 1);
-                                    match lookup_symbol_kind(resolved, domain) == |resolved_syntax_side_table|::KIND_DOMAIN {
-                                        true -> {
-                                            |typed_syntax_side_table|::atomic_domains_set(typed, target -1, domain);
-                                            |typed_syntax_side_table|::mark_symbol_dirty(typed, |typed_syntax_side_table|::COLD_ATOMIC_DOMAINS, target -1);
+                            match inner > 0 && inner <= tables.type_references.nodes.length && inner <= resolved.type_syms.length {
+                                true ->
+                                    match |types|::tref_nodes_get(@tables.type_references, inner - 1) {
+                                        |types|::TypeReferenceNode::Constrained { constraints,.. } -> {
+                                            let direct_domain: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, inner - 1);
+                                            let domain: u32 = match {
+                                                lookup_symbol_kind(resolved, direct_domain) == |resolved_syntax_side_table|::KIND_DOMAIN -> direct_domain,
+                                                constraints.count == 1 && constraints.start.arena_index > 0 -> {
+                                                    let constraint_slot: u64 = (constraints.start.arena_index - 1) as u64;
+                                                    match constraint_slot < tables.type_references.constraints.length {
+                                                        false -> 0u32,
+                                                        true -> {
+                                                            let constraint: |types|::DomainConstraint = |types|::tref_constraints_get(
+                                                                @tables.type_references,
+                                                                constraint_slot
+                                                            );
+                                                            let candidate: u32 = |resolved_syntax_side_table|::constraint_symbol(resolved, constraint_slot);
+                                                            match candidate > 0u32 && lookup_symbol_kind(resolved, candidate) == |resolved_syntax_side_table|::KIND_DOMAIN
+                                                                    && (candidate as u64) <= resolved.type_parameters.length && |resolved_syntax_side_table|::type_parameters_get(
+                                                                    resolved,
+                                                                    (candidate - 1u32) as u64
+                                                                ).count == constraint.arguments.count {
+                                                                true -> candidate,
+                                                                false -> 0u32
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                _ -> 0u32
+                                            };
+                                            match lookup_symbol_kind(resolved, domain) == |resolved_syntax_side_table|::KIND_DOMAIN {
+                                                true -> {
+                                                    |typed_syntax_side_table|::atomic_domains_set(typed, target -1, domain);
+                                                    |typed_syntax_side_table|::mark_symbol_dirty(
+                                                        typed,
+                                                        |typed_syntax_side_table|::COLD_ATOMIC_DOMAINS,
+                                                        target -1
+                                                    );
+                                                },
+                                                false ->
+                                                    |typed_syntax_side_table|::record_refusal(
+                                                        typed,
+                                                        |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH,
+                                                        0,
+                                                        0,
+                                                        0,
+                                                        direct_domain
+                                                    )
+                                            };
                                         },
-                                        false ->
-                                            |typed_syntax_side_table|::record_refusal(
-                                                typed,
-                                                |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH,
-                                                0,
-                                                0,
-                                                0,
-                                                domain
-                                            )
-                                    };
-                                },
+                                        |types|::TypeReferenceNode::Unit -> {},
+                                        |types|::TypeReferenceNode::Callable { .. } -> {},
+                                        |types|::TypeReferenceNode::Named { .. } -> {},
+                                        |types|::TypeReferenceNode::StaticSelection { .. } -> {},
+                                        |types|::TypeReferenceNode::ConstructorCarrier { .. } -> {},
+                                        |types|::TypeReferenceNode::SomeOpening { .. } -> {},
+                                        |types|::TypeReferenceNode::Generic { .. } -> {},
+                                        |types|::TypeReferenceNode::Reference { .. } -> {},
+                                        |types|::TypeReferenceNode::Slice { .. } -> {},
+                                        |types|::TypeReferenceNode::ConstExpression { .. } -> {},
+                                        |types|::TypeReferenceNode::FixedArray { .. } -> {}
+                                    },
                                 false -> {}
                             };
                         },

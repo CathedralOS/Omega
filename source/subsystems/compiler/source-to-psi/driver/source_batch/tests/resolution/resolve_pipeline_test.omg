@@ -4329,7 +4329,15 @@ public machine test_application_refuses_unproved_qualifications_and_unsupported_
     let signed_carrier: @[u8] = "domain i8::D; machine main() { let ok: bool8 = 4i8 in D; }";
     refuse(reversed, @mutable workspace, @mutable publication, @mutable bytes[..]);
     refuse(symbolic, @mutable workspace, @mutable publication, @mutable bytes[..]);
-    refuse(signed_carrier, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, signed_carrier);
+    let published_signed: |envelope|::ApplicationPublication = |envelope|::publish_checked_application(
+        "main",
+        2,
+        @workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    |test_helpers|::require_true(published_signed.ok && published_signed.entry_machine_id != 0 && published_signed.written > 0);
 
     |envelope|::stage06_workspace_release(move workspace);
 

@@ -78,6 +78,13 @@ machine subject_name(
                                 false -> 0
                             }
                         },
+                        |types|::TypeReferenceNode::Generic { base_name,.. } -> {
+                            let subject: |symbols|::ImplementationHead = head(source, tables, base_name, resolved);
+                            match subject.qualifier == 0 {
+                                true -> subject.name,
+                                false -> 0
+                            }
+                        },
                         _ -> 0
                     }
             }
