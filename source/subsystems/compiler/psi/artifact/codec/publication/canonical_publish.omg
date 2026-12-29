@@ -5714,6 +5714,8 @@ public machine flush_wave(
                     input.structural_place_count = 0;
                     input.struct_id_count = 0;
                     input.path_seg_count = 0;
+                    input.index_proof_count = 0;
+                    input.index_use_count = 0;
                     input.path_qual_count = 0;
                     input.struct_arg_count = 0;
                     input.record_field_init_count = 0;

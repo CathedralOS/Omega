@@ -25,6 +25,8 @@ use {psi_wire_terminator_wire}/terminator_wire.omg as twire;
 use integer_evidence.omg as evidence;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use publication/retained_product.omg;
+use inspection/observation_operations.omg as obs_ops;
+use inspection/operation_reader.omg as obs_rows;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as entry_wire;
 use publication/closed_module.omg;
 use inspection/scalar_inspection.omg;
@@ -1872,6 +1874,8 @@ data NativeInspectSummary [copy] {
     machine_count: u64;
     slot0_entry_requires: bool8;
     slot1_entry_requires: bool8;
+    slot0_owns_obligations: bool8;
+    slot1_owns_obligations: bool8;
 }
 
 machine inspect_published_program_native(
@@ -1914,7 +1918,9 @@ machine inspect_published_program_native(
         unsupported_shape: status in |scalar_inspection|::InspectionStatus::UnsupportedShape,
         machine_count: workspace.scratch.graph.count,
         slot0_entry_requires: workspace.graph_rows[0].entry_requires,
-        slot1_entry_requires: workspace.graph_rows[1].entry_requires
+        slot1_entry_requires: workspace.graph_rows[1].entry_requires,
+        slot0_owns_obligations: workspace.graph_rows[0].owns_obligations,
+        slot1_owns_obligations: workspace.graph_rows[1].owns_obligations
     }
 }
 
@@ -2117,4 +2123,206 @@ public machine test_retained_product_copy_declarations_raw_requires_and_callable
     mutable short_descs_target: |canon|::CanonicalPublishInput = |test_storage|::bind_test_input(@mutable target_storage);
     short_descs_target.callable_descriptors = @mutable empty_descs[0u64..0u64];
     require_ok(!|retained_product|::copy_declarations(@buffers.input, @mutable short_descs_target, 0u64));
+}
+
+public machine test_invoke_no_normal_crash_mask_sets_obligation_owner_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
+    |canon|::reset_publish_input(@mutable buffers.input);
+    // Unit twins on has_block_obligations: crashing InvokeNoNormal owns crash-route proof obligations
+    // even when invoke_obligation_count == 0; zero crash mask and non-InvokeNoNormal stay false.
+    buffers.input.blocks.rows[0u64] = |scalar|::ScalarBlock {
+        id: 1u64,
+        exit: |scalar|::ScalarExit::Crash { edge: 1u64, cause: 2u8 },
+        ..
+    };
+    buffers.input.blocks.count = 1u64;
+    buffers.input.block_exts[0u64] = |canon|::PublishedBlockExt {
+        block_slot: 0u32,
+        term_kind: |canon|::TAG_INVOKE_NO_NORMAL,
+        term_edge_id: 1u64,
+        invoke_callee: 2u64,
+        invoke_obligation_count: 0u32,
+        invoke_crash_mask: |scalar|::CRASH_MASK_ABORT,
+        ..
+    };
+    buffers.input.block_ext_count = 1u64;
+    let check_spec: |canon|::PublishedMachineSpec = |canon|::PublishedMachineSpec {
+        first_block: 0u64,
+        block_count: 1u64,
+        first_block_ext: 0u32,
+        block_ext_count: 1u32,
+        ..
+    };
+    require_ok(|mgraph|::has_block_obligations(@buffers.input, check_spec, 1u64));
+    buffers.input.block_exts[0u64].invoke_crash_mask = |scalar|::CRASH_MASK_TRAP;
+    require_ok(|mgraph|::has_block_obligations(@buffers.input, check_spec, 1u64));
+    // Negative twin 1: zero crash mask and zero invoke obligations -> false.
+    buffers.input.block_exts[0u64].invoke_crash_mask = 0u8;
+    require_ok(!|mgraph|::has_block_obligations(@buffers.input, check_spec, 1u64));
+    // Negative twin 2: non-InvokeNoNormal block ext with nonzero crash mask -> false.
+    buffers.input.block_exts[0u64].term_kind = 0u8;
+    buffers.input.block_exts[0u64].invoke_crash_mask = |scalar|::CRASH_MASK_ABORT;
+    require_ok(!|mgraph|::has_block_obligations(@buffers.input, check_spec, 1u64));
+
+    // Full publish -> Stage 10 native scalar_inspection end-to-end positive twin:
+    // Entry machine has InvokeNoNormal with ZERO ensures, ZERO invoke obligations, and ZERO other proof-bearing ops.
+    |canon|::reset_publish_input(@mutable buffers.input);
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let name_main: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::main");
+    let name_halt: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::halt");
+    buffers.input.blocks.rows[0u64] = |scalar|::ScalarBlock {
+        id: 1u64,
+        exit: |scalar|::ScalarExit::Crash { edge: 1u64, cause: 2u8 },
+        ..
+    };
+    buffers.input.blocks.rows[1u64] = |scalar|::ScalarBlock {
+        id: 1u64,
+        exit: |scalar|::ScalarExit::Crash { edge: 1u64, cause: 2u8 },
+        ..
+    };
+    buffers.input.blocks.count = 2u64;
+    buffers.input.block_exts[0u64] = |canon|::PublishedBlockExt {
+        block_slot: 0u32,
+        term_kind: |canon|::TAG_INVOKE_NO_NORMAL,
+        term_edge_id: 1u64,
+        invoke_callee: 2u64,
+        invoke_obligation_count: 0u32,
+        invoke_crash_mask: |scalar|::CRASH_MASK_ABORT,
+        ..
+    };
+    buffers.input.block_ext_count = 1u64;
+    buffers.input.machines[0u64] = |canon|::PublishedMachineSpec {
+        package_key: wave2_pkg_key(),
+        declared_must_crash: true,
+        promises: wave2_promises(true, |scalar|::CRASH_MASK_ABORT),
+        id: 1u64,
+        name_start: name_main,
+        name_len: 10u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        first_block_ext: 0u32,
+        block_ext_count: 1u32,
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+        ..
+    };
+    buffers.input.machines[1u64] = |canon|::PublishedMachineSpec {
+        package_key: wave2_pkg_key(),
+        declared_must_crash: true,
+        promises: wave2_promises(true, |scalar|::CRASH_MASK_ABORT),
+        id: 2u64,
+        name_start: name_halt,
+        name_len: 10u64,
+        first_block: 1u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+        ..
+    };
+    buffers.input.machine_count = 2u64;
+    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(
+        @buffers.input,
+        @mutable buffers.scratch,
+        @mutable buffers.artifact[..]
+    );
+    require_ok(published.ok && published.written > 35u64 && published.written <= buffers.artifact.length);
+    let inspected: NativeInspectSummary = inspect_published_program_native(buffers, published.written);
+    require_ok(inspected.program_ok && inspected.machine_count == 2u64 && inspected.slot0_owns_obligations && inspected.slot1_owns_obligations);
+    // Fail-closed negative twin: zero invoke_crash_mask must be refused at publication.
+    buffers.input.block_exts[0u64].invoke_crash_mask = 0u8;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+}
+
+public machine test_flush_wave_resets_index_proof_and_use_counts_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
+    |canon|::reset_publish_input(@mutable buffers.input);
+    let name_wave0: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::wave0");
+    buffers.input.blocks.rows[0u64] = |scalar|::ScalarBlock {
+        id: 1u64,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
+    };
+    buffers.input.blocks.count = 1u64;
+    buffers.input.machines[0u64] = |canon|::PublishedMachineSpec {
+        package_key: wave2_pkg_key(),
+        promises: wave2_promises(true, 0u8),
+        id: 1u64,
+        name_start: name_wave0,
+        name_len: 11u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+        ..
+    };
+    buffers.input.machine_count = 1u64;
+    buffers.input.path_segs[0u64] = |canon|::PublishedPathSeg {
+        tag: |places|::SEG_RUNTIME_INDEX,
+        u64_a: 7u64,
+        u64_b: 0u64,
+        checked_index: 1u32,
+        ..
+    };
+    buffers.input.path_seg_count = 1u64;
+    buffers.input.index_proofs[0u64] = |canon|::CheckedIndex { selector: 7u64, .. };
+    buffers.input.index_proof_count = 1u64;
+    buffers.input.index_uses[0u64] = 0u32;
+    buffers.input.index_use_count = 1u64;
+    require_ok(|canon|::flush_wave(@mutable buffers.input, @mutable buffers.scratch, 0u64, 1u64));
+    require_ok(buffers.input.retired_machines == 1u64);
+    require_ok(buffers.input.path_seg_count == 0u64);
+    require_ok(buffers.input.index_proof_count == 0u64);
+    require_ok(buffers.input.index_use_count == 0u64);
+
+    // Fail-closed negative twin: a Wave 1 path referencing stale Wave 0 checked_index key 1
+    // must be rejected because flush_wave reset index_proof_count and index_use_count to 0.
+    buffers.input.path_segs[0u64] = |canon|::PublishedPathSeg {
+        tag: |places|::SEG_RUNTIME_INDEX,
+        u64_a: 7u64,
+        u64_b: 0u64,
+        checked_index: 1u32,
+        ..
+    };
+    buffers.input.path_seg_count = 1u64;
+    let read_result: |scalar|::ScalarValue = |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(64u16) };
+    require_ok(!|canon|::push_indexed_scalar_read(@mutable buffers.input, 1u64, 1u64, 0u64, read_result));
+
+    // Positive Wave 1 twin: registering a fresh Wave 1 checked index proof + use admits the read cleanly.
+    buffers.input.index_proofs[0u64] = |canon|::CheckedIndex { selector: 7u64, .. };
+    buffers.input.index_proof_count = 1u64;
+    buffers.input.index_uses[0u64] = 0u32;
+    buffers.input.index_use_count = 1u64;
+    require_ok(|canon|::push_indexed_scalar_read(@mutable buffers.input, 1u64, 1u64, 0u64, read_result));
+}
+
+public machine test_observation_operations_fx_state_and_privileged_unsupported_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    let empty_semantic: [u8; 0] = [];
+    // Positive internal twins: active non-privileged tags 155 (IntegerBitOp) and 159 (CpuSupports).
+    require_ok(|obs_ops|::classify_operation(|obs_rows|::Operation { identity: 1u64, tag: 155u8,.. }, @empty_semantic[..]) in |obs_ops|::Observation::Internal);
+    require_ok(|obs_ops|::classify_operation(|obs_rows|::Operation { identity: 1u64, tag: |block|::OP_CPU_SUPPORTS,.. }, @empty_semantic[..]) in |obs_ops|::Observation::Internal);
+    // Fail-closed parity twins (matching Rust classification.rs:32-41,50):
+    // FxState (154) and privileged hardware tags 133..=137 stay Observation::Unsupported.
+    require_ok(|obs_ops|::classify_operation(|obs_rows|::Operation { identity: 1u64, tag: 154u8,.. }, @empty_semantic[..]) in |obs_ops|::Observation::Unsupported);
+    require_ok(|obs_ops|::classify_operation(|obs_rows|::Operation { identity: 1u64, tag: 133u8,.. }, @empty_semantic[..]) in |obs_ops|::Observation::Unsupported);
+    require_ok(|obs_ops|::classify_operation(|obs_rows|::Operation { identity: 1u64, tag: 137u8,.. }, @empty_semantic[..]) in |obs_ops|::Observation::Unsupported);
+    // Malformed negative twin: zero operation identity fails closed as Observation::Malformed.
+    require_ok(|obs_ops|::classify_operation(|obs_rows|::Operation { identity: 0u64, tag: 155u8,.. }, @empty_semantic[..]) in |obs_ops|::Observation::Malformed);
 }
