@@ -1,0 +1,646 @@
+use boundary_effects.omg;
+use boundary_predicates.omg;
+use boundary_results.omg;
+use byte_buffers.omg;
+use crash_and_loans.omg;
+use original_storage.omg;
+use processor_state_and_supplies.omg;
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// ============================================================================
+// Crash & scalar-loan helpers
+// ============================================================================
+
+machine crash_route_alternative(
+    canonical_order_key: u64,
+    guard_outcome_kind: u8
+) -> |crash_and_loans|::CrashRouteAlternative {
+    |crash_and_loans|::CrashRouteAlternative {
+        canonical_order_key: canonical_order_key,
+        guard_outcome_kind: guard_outcome_kind,
+        proposition_is_valid: true
+    }
+}
+
+machine crash_route_bucket(
+    cause_id: u32,
+    alternative_start_index: u64,
+    alternative_count: u64
+) -> |crash_and_loans|::CrashRouteBucket {
+    |crash_and_loans|::CrashRouteBucket {
+        cause_id: cause_id,
+        alternative_start_index: alternative_start_index,
+        alternative_count: alternative_count
+    }
+}
+
+machine base_scalar_loan_capture(
+) -> |crash_and_loans|::ScalarLoanCaptureSpec {
+    |crash_and_loans|::ScalarLoanCaptureSpec {
+        parameter_is_primitive_scalar: true,
+        expected_scalar_type_id: 8u32,
+        loan_scalar_type_id: 8u32,
+        parameter_access: |crash_and_loans|::ACCESS_MUTABLE_BORROW,
+        argument_access: |crash_and_loans|::ACCESS_MUTABLE_BORROW,
+        parameter_multiplicity: |crash_and_loans|::MULTIPLICITY_UNRESTRICTED,
+        has_restriction: true,
+        has_encoding: true,
+        encoded_source_matches_endpoint: true,
+        original_satisfies_restriction: true,
+        ..
+    }
+}
+
+// ============================================================================
+// Processor-state & register-table helpers
+// ============================================================================
+
+machine insert_register_checked(
+    register_table: @mutable [|processor_state_and_supplies|::SortedRegisterEntry],
+    current_length: u64,
+    register_key: u32,
+    register_value: u64,
+    expected_length: u64
+) -> u64
+    requires current_length <= register_table.length
+    ensures result == expected_length
+    crashes? Trap
+{
+    let inserted: |processor_state_and_supplies|::SortedRegisterInsertResult = |processor_state_and_supplies|::sorted_register_insert(
+        register_table,
+        current_length,
+        register_key,
+        register_value
+    );
+    require_true(inserted.status == |processor_state_and_supplies|::STATE_OK && inserted.new_length == expected_length);
+    inserted.new_length
+}
+
+machine seed_processor_tables_reverse(
+    header: @mutable |processor_state_and_supplies|::ProcessorStateHeader,
+    system_registers: @mutable [|processor_state_and_supplies|::SortedRegisterEntry],
+    model_specific_registers: @mutable [|processor_state_and_supplies|::SortedRegisterEntry],
+    port_inputs: @mutable [|processor_state_and_supplies|::SortedRegisterEntry],
+    index: u64
+)
+    requires system_registers.length == 32u64 && model_specific_registers.length == 32u64 && port_inputs.length == 32u64 && index <= 32u64
+    terminates by 32u64 - index
+    crashes? Trap
+{
+    match index >= 32u64 {
+        true -> {},
+        false -> {
+            let reverse_index: u64 = 31u64 - index;
+            require_true(|boundary_effects|::be_processor_state_header_with_system_register_slice(
+                header,
+                system_registers,
+                (100u64 + reverse_index) as u32,
+                |processor_state_and_supplies|::TARGET_X86_64,
+                false,
+                1000u64 + reverse_index
+            ) == |processor_state_and_supplies|::STATE_OK);
+            require_true(|boundary_effects|::be_processor_state_header_with_msr_slice(
+                header,
+                model_specific_registers,
+                (200u64 + reverse_index) as u32,
+                2000u64 + reverse_index
+            ) == |processor_state_and_supplies|::STATE_OK);
+            require_true(|boundary_effects|::be_processor_state_header_with_port_input_slice(
+                header,
+                port_inputs,
+                (300u64 + reverse_index) as u16,
+                (reverse_index & 255u64) as u8
+            ) == |processor_state_and_supplies|::STATE_OK);
+            seed_processor_tables_reverse(header, system_registers, model_specific_registers, port_inputs, index + 1u64)
+        }
+    };
+}
+
+machine seed_processor_tables_ascending(
+    header: @mutable |processor_state_and_supplies|::ProcessorStateHeader,
+    system_registers: @mutable [|processor_state_and_supplies|::SortedRegisterEntry],
+    model_specific_registers: @mutable [|processor_state_and_supplies|::SortedRegisterEntry],
+    port_inputs: @mutable [|processor_state_and_supplies|::SortedRegisterEntry],
+    index: u64
+)
+    requires index <= 24u64
+    terminates by 24u64 - index
+    crashes? Trap
+{
+    match index < 24u64 {
+        false -> {},
+        true -> {
+            let key_offset: u32 = index as u32;
+            require_true(|processor_state_and_supplies|::processor_state_header_with_system_register_slice(
+                header,
+                system_registers,
+                1000u32 + key_offset,
+                |processor_state_and_supplies|::TARGET_X86_64,
+                false,
+                index * 10u64
+            ) == |processor_state_and_supplies|::STATE_OK);
+            require_true(|processor_state_and_supplies|::processor_state_header_with_msr_slice(
+                header,
+                model_specific_registers,
+                2000u32 + key_offset,
+                index * 100u64
+            ) == |processor_state_and_supplies|::STATE_OK);
+            require_true(|processor_state_and_supplies|::processor_state_header_with_port_input_slice(
+                header,
+                port_inputs,
+                (3000u64 + index) as u16,
+                index as u8
+            ) == |processor_state_and_supplies|::STATE_OK);
+            seed_processor_tables_ascending(header, system_registers, model_specific_registers, port_inputs, index + 1u64)
+        }
+    };
+}
+
+// ============================================================================
+// Boundary-results & custody helpers
+// ============================================================================
+
+machine valid_crash_admission_request(
+) -> |boundary_results|::BoundaryCrashAdmissionRequest {
+    |boundary_results|::BoundaryCrashAdmissionRequest {
+        effect_is_boundary_call: true,
+        program_matches: true,
+        machine_matches: true,
+        block_matches: true,
+        boundary_matches: true,
+        scalar_arguments_valid: true,
+        crash_outcome_permitted: true
+    }
+}
+
+machine structural_type(
+    shape_kind: u32,
+    reference_access: u32,
+    field_start_index: u64,
+    field_count: u64
+) -> |boundary_results|::StructuralTypeEntry {
+    |boundary_results|::StructuralTypeEntry {
+        shape_kind: shape_kind,
+        reference_access: reference_access,
+        field_start_index: field_start_index,
+        field_count: field_count,
+        ..
+    }
+}
+
+machine fixed_array_type(
+    element_type_index: u64,
+    literal_array_length: u64
+) -> |boundary_results|::StructuralTypeEntry {
+    |boundary_results|::StructuralTypeEntry {
+        shape_kind: |boundary_results|::SHAPE_FIXED_ARRAY_LITERAL,
+        element_type_index: element_type_index,
+        literal_array_length: literal_array_length,
+        reference_access: |boundary_results|::ACCESS_NONE,
+        ..
+    }
+}
+
+machine structural_field(
+    field_kind: u32,
+    child_type_index: u64
+) -> |boundary_results|::StructuralFieldEntry {
+    |boundary_results|::StructuralFieldEntry { field_kind: field_kind, child_type_index: child_type_index }
+}
+
+machine requires_host_custody(
+    types: @[|boundary_results|::StructuralTypeEntry],
+    fields: @[|boundary_results|::StructuralFieldEntry],
+    type_index: u64
+) -> bool8 {
+    mutable pending_stack: [u64; 8];
+    mutable visited_flags: [bool8; 8];
+    |boundary_results|::requires_materialized_host_custody(types, fields, type_index, @mutable pending_stack[..], @mutable visited_flags[..], 16u64)
+}
+
+machine preflight_structural_result(
+    checked_provenance: bool8,
+    operation_result_kind: u32,
+    types: @[|boundary_results|::StructuralTypeEntry],
+    fields: @[|boundary_results|::StructuralFieldEntry],
+    facts: |boundary_results|::StructuralResultFacts
+) -> u32 {
+    let empty_regions: [|boundary_results|::ResultReferenceRegionEntry; 0] = [];
+    mutable pending_stack: [u64; 8];
+    mutable visited_flags: [bool8; 8];
+    |boundary_results|::preflight_boundary_result(
+        checked_provenance,
+        operation_result_kind,
+        types,
+        fields,
+        @empty_regions[..],
+        0u64,
+        facts,
+        @mutable pending_stack[..],
+        @mutable visited_flags[..],
+        16u64
+    )
+}
+
+machine base_commit_request(
+    effect_result_kind: u32
+) -> |boundary_results|::BoundaryResultCommitRequest {
+    |boundary_results|::BoundaryResultCommitRequest {
+        operation_result_kind: |boundary_results|::OPERATION_RESULT_STRUCTURAL,
+        expected_result_kind: |boundary_results|::OPERATION_RESULT_STRUCTURAL,
+        effect_result_kind: effect_result_kind,
+        structural_type_matches_expected: true,
+        multiplicity_matches_expected: true,
+        qualifications_match_expected: true,
+        expected_qualifications_empty: true,
+        expected_projected_qualifications_empty: true,
+        returned_structural_type_matches: true,
+        returned_qualifications_match: true,
+        returned_path_is_empty: true,
+        ..
+    }
+}
+
+machine validate_commit_result(
+    types: @[|boundary_results|::StructuralTypeEntry],
+    fields: @[|boundary_results|::StructuralFieldEntry],
+    facts: |boundary_results|::StructuralResultFacts,
+    commit_request: |boundary_results|::BoundaryResultCommitRequest
+) -> u32 {
+    mutable pending_stack: [u64; 8];
+    mutable visited_flags: [bool8; 8];
+    |boundary_results|::validate_commit_host_boundary_result(
+        types,
+        fields,
+        facts,
+        commit_request,
+        @mutable pending_stack[..],
+        @mutable visited_flags[..],
+        16u64
+    )
+}
+
+machine active_qualification_candidate(
+    argument_index: u64,
+    root_place_id: u64,
+    carrier_type_id: u64,
+    domain_id: u64,
+    value_has_domain: bool8,
+    place_path_hash: u64
+) -> |boundary_results|::NormalQualificationCaptureCandidate {
+    |boundary_results|::NormalQualificationCaptureCandidate {
+        argument_index: argument_index,
+        root_place_id: root_place_id,
+        storage_path_valid: true,
+        carrier_resolved: true,
+        carrier_type_id: carrier_type_id,
+        domain_id: domain_id,
+        subject_kind: |boundary_results|::NQ_SUBJECT_ACTIVE,
+        value_type_id: carrier_type_id,
+        value_has_domain: value_has_domain,
+        place_identity: 500u64,
+        place_path_hash: place_path_hash,
+        ..
+    }
+}
+
+// ============================================================================
+// Original-storage path helpers
+// ============================================================================
+
+machine field_segment(
+    segment_value: u64
+) -> |original_storage|::CanonicalPathSegment {
+    |original_storage|::CanonicalPathSegment {
+        segment_kind: |original_storage|::PATH_SEGMENT_FIELD,
+        segment_value: segment_value
+    }
+}
+
+machine single_segment_projection(
+    view_start: u64,
+    target_start: u64
+) -> |original_storage|::ScalarProjectionEntry {
+    |original_storage|::ScalarProjectionEntry {
+        view_start: view_start,
+        view_len: 1u64,
+        target_start: target_start,
+        target_len: 1u64
+    }
+}
+
+machine resolve_single_field_path(
+    loan: |original_storage|::TerminalOriginalStorageLoan,
+    projections: @[|original_storage|::ScalarProjectionEntry],
+    segments: @[|original_storage|::CanonicalPathSegment],
+    query_field: u64,
+    resolved_buffer: @mutable [|original_storage|::CanonicalPathSegment]
+) -> |original_storage|::ScalarPathResolution {
+    let query_path: [|original_storage|::CanonicalPathSegment; 1] = [field_segment(query_field)];
+    |original_storage|::loan_resolve_scalar_path(loan, projections, segments, @query_path[..], 1u64, resolved_buffer)
+}
+
+// ============================================================================
+// Boundary-predicates helpers
+// ============================================================================
+
+machine proposition_node(
+    kind: u8
+) -> |boundary_predicates|::PropositionNode {
+    |boundary_predicates|::PropositionNode {
+        kind: kind,
+        valid_in_context: true,
+        left_literal_format: |boundary_predicates|::FLOAT_FORMAT_NONE,
+        right_literal_format: |boundary_predicates|::FLOAT_FORMAT_NONE,
+        float_comparison_kind: |boundary_predicates|::FCMP_EQ,
+        float_format: |boundary_predicates|::FLOAT_FORMAT_NONE,
+        ..
+    }
+}
+
+machine binary_proposition(
+    kind: u8,
+    first_child: u64,
+    second_child: u64
+) -> |boundary_predicates|::PropositionNode {
+    |boundary_predicates|::PropositionNode {
+        kind: kind,
+        valid_in_context: true,
+        first_child: first_child,
+        second_child: second_child,
+        ..
+    }
+}
+
+machine float_literal_compare(
+    left_format: u8,
+    left_bits: u64,
+    right_format: u8,
+    right_bits: u64,
+    comparison_kind: u8,
+    float_format: u8
+) -> |boundary_predicates|::PropositionNode {
+    |boundary_predicates|::PropositionNode {
+        kind: |boundary_predicates|::PROP_IEEE_FLOAT_COMPARE,
+        valid_in_context: true,
+        left_is_literal: true,
+        right_is_literal: true,
+        left_literal_format: left_format,
+        right_literal_format: right_format,
+        left_literal_bits: left_bits,
+        right_literal_bits: right_bits,
+        float_comparison_kind: comparison_kind,
+        float_format: float_format,
+        ..
+    }
+}
+
+machine float_value_compare(
+    left_value_id: u64,
+    right_value_id: u64,
+    comparison_kind: u8,
+    float_format: u8
+) -> |boundary_predicates|::PropositionNode {
+    |boundary_predicates|::PropositionNode {
+        kind: |boundary_predicates|::PROP_IEEE_FLOAT_COMPARE,
+        valid_in_context: true,
+        left_value_id: left_value_id,
+        right_value_id: right_value_id,
+        float_comparison_kind: comparison_kind,
+        float_format: float_format,
+        ..
+    }
+}
+
+machine float_value_vs_literal_compare(
+    left_value_id: u64,
+    right_format: u8,
+    comparison_kind: u8,
+    float_format: u8
+) -> |boundary_predicates|::PropositionNode {
+    |boundary_predicates|::PropositionNode {
+        kind: |boundary_predicates|::PROP_IEEE_FLOAT_COMPARE,
+        valid_in_context: true,
+        left_value_id: left_value_id,
+        right_is_literal: true,
+        right_literal_format: right_format,
+        float_comparison_kind: comparison_kind,
+        float_format: float_format,
+        ..
+    }
+}
+
+machine integer_scalar_summary(
+    type_tag: u64,
+    raw_bits: u64
+) -> |boundary_predicates|::ScalarArgumentSummary {
+    |boundary_predicates|::ScalarArgumentSummary {
+        value_kind: |boundary_predicates|::SCALAR_VALUE_INTEGER,
+        type_tag: type_tag,
+        raw_bits: raw_bits,
+        literal_valid: true
+    }
+}
+
+machine fill_conjunction_chain(
+    nodes: @mutable [|boundary_predicates|::PropositionNode],
+    index: u64
+)
+    requires index <= nodes.length
+    terminates by nodes.length - index
+{
+    match index < nodes.length {
+        false -> {},
+        true -> {
+            nodes[index] = match index == 0u64 {
+                true -> proposition_node(|boundary_predicates|::PROP_TRUTH),
+                false -> binary_proposition(|boundary_predicates|::PROP_CONJUNCTION, index - 1u64, 0u64)
+            };
+            fill_conjunction_chain(nodes, index + 1u64)
+        }
+    };
+}
+
+machine evaluate_closed_proposition_local(
+    nodes: @[|boundary_predicates|::PropositionNode],
+    node_index: u64,
+    budget: u64,
+    bound_entries: @[|boundary_predicates|::BoundScalarEntry],
+    bound_count: u64
+) -> u8
+    requires node_index < nodes.length && bound_count <= bound_entries.length
+{
+    mutable truth_scratch: [u8; 16];
+    let no_aggregate: |boundary_predicates|::ReturnedAggregateObservation = zero_value::<|boundary_predicates|::ReturnedAggregateObservation>();
+    |boundary_predicates|::evaluate_closed_proposition_with_scratch(
+        nodes,
+        node_index,
+        budget,
+        @mutable truth_scratch[..],
+        bound_entries,
+        bound_count,
+        no_aggregate
+    )
+}
+
+machine validate_empty_input_requirements_local(
+    root_index: u64,
+    nodes: @[|boundary_predicates|::PropositionNode]
+) -> u8 {
+    let roots: [u64; 1] = [root_index];
+    let empty_tags: [u64; 0] = [];
+    let empty_arguments: [|boundary_predicates|::ScalarArgumentSummary; 0] = [];
+    mutable bound_scratch: [|boundary_predicates|::BoundScalarEntry; 1];
+    mutable truth_scratch: [u8; 16];
+    |boundary_predicates|::validate_input_requirements_with_scratch(
+        @roots[..],
+        1u64,
+        true,
+        @empty_tags[..],
+        0u64,
+        @empty_arguments[..],
+        0u64,
+        @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
+        nodes
+    )
+}
+
+machine validate_unit_output_guarantees_local(
+    root_index: u64,
+    nodes: @[|boundary_predicates|::PropositionNode]
+) -> u8 {
+    let roots: [u64; 1] = [root_index];
+    let empty_tags: [u64; 0] = [];
+    let empty_arguments: [|boundary_predicates|::ScalarArgumentSummary; 0] = [];
+    mutable bound_scratch: [|boundary_predicates|::BoundScalarEntry; 1];
+    mutable truth_scratch: [u8; 16];
+    let dummy_scalar: |boundary_predicates|::ScalarArgumentSummary = zero_value::<|boundary_predicates|::ScalarArgumentSummary>();
+    let no_aggregate: |boundary_predicates|::ReturnedAggregateObservation = zero_value::<|boundary_predicates|::ReturnedAggregateObservation>();
+    |boundary_predicates|::validate_output_guarantees_with_scratch(
+        @roots[..],
+        1u64,
+        true,
+        @empty_tags[..],
+        0u64,
+        @empty_arguments[..],
+        0u64,
+        false,
+        0u64,
+        |boundary_predicates|::EFFECT_RESULT_UNIT,
+        dummy_scalar,
+        no_aggregate,
+        @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
+        nodes
+    )
+}
+
+machine validate_single_scalar_output_guarantees_local(
+    roots: @[u64],
+    root_count: u64,
+    parameter_tags: @[u64],
+    parameter_count: u64,
+    arguments: @[|boundary_predicates|::ScalarArgumentSummary],
+    argument_count: u64,
+    result_type_tag: u64,
+    returned_scalar: |boundary_predicates|::ScalarArgumentSummary,
+    nodes: @[|boundary_predicates|::PropositionNode]
+) -> u8
+    requires root_count <= roots.length && parameter_count <= parameter_tags.length && argument_count <= arguments.length
+{
+    mutable bound_scratch: [|boundary_predicates|::BoundScalarEntry; 4];
+    mutable truth_scratch: [u8; 16];
+    let no_aggregate: |boundary_predicates|::ReturnedAggregateObservation = zero_value::<|boundary_predicates|::ReturnedAggregateObservation>();
+    |boundary_predicates|::validate_output_guarantees_with_scratch(
+        roots,
+        root_count,
+        true,
+        parameter_tags,
+        parameter_count,
+        arguments,
+        argument_count,
+        true,
+        result_type_tag,
+        |boundary_predicates|::EFFECT_RESULT_SCALAR,
+        returned_scalar,
+        no_aggregate,
+        @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
+        nodes
+    )
+}
+
+machine validate_aggregate_output_guarantees_local(
+    roots: @[u64],
+    root_count: u64,
+    returned_aggregate: |boundary_predicates|::ReturnedAggregateObservation,
+    nodes: @[|boundary_predicates|::PropositionNode]
+) -> u8
+    requires root_count <= roots.length
+{
+    let empty_tags: [u64; 0] = [];
+    let empty_arguments: [|boundary_predicates|::ScalarArgumentSummary; 0] = [];
+    mutable bound_scratch: [|boundary_predicates|::BoundScalarEntry; 4];
+    mutable truth_scratch: [u8; 16];
+    let dummy_scalar: |boundary_predicates|::ScalarArgumentSummary = zero_value::<|boundary_predicates|::ScalarArgumentSummary>();
+    |boundary_predicates|::validate_output_guarantees_with_scratch(
+        roots,
+        root_count,
+        true,
+        @empty_tags[..],
+        0u64,
+        @empty_arguments[..],
+        0u64,
+        false,
+        0u64,
+        |boundary_predicates|::EFFECT_RESULT_AGGREGATE,
+        dummy_scalar,
+        returned_aggregate,
+        @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
+        nodes
+    )
+}
+
+// ============================================================================
+// Byte-buffer helpers
+// ============================================================================
+
+machine frame_candidate(
+    depth: u64,
+    machine_id: u64,
+    place_id: u64,
+    coordinate_matches: bool8,
+    binding_kind: u8,
+    is_owned_param_matching_type: bool8,
+    is_op_result_matching_type: bool8
+) -> |byte_buffers|::ByteOwnerFrameCandidate {
+    |byte_buffers|::ByteOwnerFrameCandidate {
+        depth: depth,
+        machine_id: machine_id,
+        place_id: place_id,
+        coordinate_matches: coordinate_matches,
+        type_matches: true,
+        has_binding: true,
+        binding_kind: binding_kind,
+        value_path_empty: true,
+        is_owned_param_matching_type: is_owned_param_matching_type,
+        is_op_result_matching_type: is_op_result_matching_type,
+        mutable_referent_valid: true,
+        ..
+    }
+}

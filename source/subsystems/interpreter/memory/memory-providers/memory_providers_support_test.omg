@@ -1,0 +1,927 @@
+// Package-private test support shared by memory_providers_test.omg and memory_providers_extra_test.omg.
+
+use {interpreter_memory_materialization}/fragment_writes.omg;
+use {interpreter_memory_materialization}/materialization.omg;
+use backing/provider_backing.omg;
+use backing/provider_storage.omg;
+use lifecycle/entry_supply.omg;
+use lifecycle/lifecycle.omg;
+use lifecycle/profiles.omg;
+use lifecycle/resident_fields.omg;
+use lifecycle/runs.omg;
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_live_allocation_slot(
+    extent_base: u64,
+    extent_length: u64
+) -> |provider_storage|::AllocationSlotMeta {
+    |provider_storage|::AllocationSlotMeta {
+        live: true,
+        extent_base: extent_base,
+        extent_length: extent_length
+    }
+}
+
+machine make_live_resident_slot(
+    window_alloc_slot: u64,
+    window_offset: u64,
+    window_length: u64
+) -> |provider_storage|::ResidentSlotMeta {
+    |provider_storage|::ResidentSlotMeta {
+        live: true,
+        window_alloc_slot: window_alloc_slot,
+        window_offset: window_offset,
+        window_length: window_length,
+        cell_count: 1u64
+    }
+}
+
+machine make_storage_binding(
+    allocation_slot: u64,
+    offset: u64,
+    length: u64,
+    has_resident: bool8,
+    resident_slot: u64
+) -> |provider_storage|::ProviderStorageBinding {
+    |provider_storage|::ProviderStorageBinding {
+        allocation_slot: allocation_slot,
+        offset: offset,
+        length: length,
+        has_resident: has_resident,
+        resident_slot: resident_slot
+    }
+}
+
+machine make_alloc_table_one(
+    slot_zero: |provider_storage|::AllocationSlotMeta
+) -> [|provider_storage|::AllocationSlotMeta; 8] {
+    mutable table: [|provider_storage|::AllocationSlotMeta; 8] = zero_value::<[|provider_storage|::AllocationSlotMeta; 8]>();
+    table[0u64] = slot_zero;
+    table
+}
+
+machine make_alloc_table_two(
+    slot_zero: |provider_storage|::AllocationSlotMeta,
+    slot_one: |provider_storage|::AllocationSlotMeta
+) -> [|provider_storage|::AllocationSlotMeta; 8] {
+    mutable table: [|provider_storage|::AllocationSlotMeta; 8] = zero_value::<[|provider_storage|::AllocationSlotMeta; 8]>();
+    table[0u64] = slot_zero;
+    table[1u64] = slot_one;
+    table
+}
+
+machine make_resident_table_one(
+    slot_zero: |provider_storage|::ResidentSlotMeta
+) -> [|provider_storage|::ResidentSlotMeta; 8] {
+    mutable table: [|provider_storage|::ResidentSlotMeta; 8] = zero_value::<[|provider_storage|::ResidentSlotMeta; 8]>();
+    table[0u64] = slot_zero;
+    table
+}
+
+machine make_provider_extent(
+    base: u64,
+    length: u64
+) -> |entry_supply|::ProviderExtentMeta {
+    |entry_supply|::ProviderExtentMeta {
+        has_provider_issuance: true,
+        address_space: 1u64,
+        era: 1u64,
+        base: base,
+        length: length
+    }
+}
+
+machine make_provider_supply(
+    base: u64,
+    length: u64,
+    receipt_id: u64,
+    profile_identity: u64,
+    backing_allocation_id: u64
+) -> |entry_supply|::ProviderStorageSupply {
+    |entry_supply|::ProviderStorageSupply {
+        extent: make_provider_extent(base, length),
+        admission: |entry_supply|::ProviderAdmissionMeta { receipt_id: receipt_id, profile_identity: profile_identity },
+        backing_allocation_id: backing_allocation_id,
+        backing_byte_length: length,
+        loan_restriction_ok: true
+    }
+}
+
+machine make_provider_request(
+    base: u64,
+    length: u64
+) -> |entry_supply|::ProviderStorageRequest {
+    |entry_supply|::ProviderStorageRequest {
+        base: base,
+        length: length,
+        boundary_id: 1u64,
+        provider_machine_id: 2u64
+    }
+}
+
+machine make_resource_region(
+    offset: u64,
+    length: u64,
+    stable: u8,
+    reach_service_count: u64
+) -> |profiles|::ResourceRegion {
+    |profiles|::ResourceRegion {
+        offset: offset,
+        length: length,
+        peer: |profiles|::PEER_EXCLUSIVE,
+        stable: stable,
+        external: |profiles|::empty_external_capability_header(),
+        atomic: |profiles|::empty_atomic_capability_header(),
+        reach_service_count: reach_service_count
+    }
+}
+
+machine profile_capture_request(
+    binding: |provider_storage|::ProviderStorageBinding,
+    granted_domain: u64
+) -> |profiles|::ProfileCaptureRequest {
+    |profiles|::ProfileCaptureRequest {
+        plan_matched: true,
+        boundary_id: 55u64,
+        provider_machine_id: 77u64,
+        result_type_id: 99u64,
+        argument_count: 1u64,
+        argument_access: |lifecycle|::ACCESS_SHARED_BORROW,
+        actual_carrier_type_id: 42u64,
+        expected_carrier_type_id: 42u64,
+        granted_domain: granted_domain,
+        has_existing_backing: true,
+        existing_backing: binding,
+        is_live_owner: true,
+        resolved_backing: binding,
+        ..
+    }
+}
+
+machine make_lifecycle_profile_request(
+    operation_kind: u8,
+    operand_occupied: bool8,
+    required_boundary_id: u64,
+    granted_domain: u64,
+    vacant_domain: u64,
+    resident_domain: u64,
+    profile_home_place_id: u64,
+    storage_binding: |provider_storage|::ProviderStorageBinding
+) -> |profiles|::LifecycleProfileRequest {
+    |profiles|::LifecycleProfileRequest {
+        operation_kind: operation_kind,
+        owner_kind: |lifecycle|::OWNER_EXTENT,
+        operand_occupied: operand_occupied,
+        expected_profile_type_id: 99u64,
+        actual_profile_type_id: 99u64,
+        required_boundary_id: required_boundary_id,
+        admitted_provider_machine_id: 77u64,
+        has_admitted_provider: true,
+        expected_carrier_type_id: 42u64,
+        actual_carrier_type_id: 42u64,
+        granted_domain: granted_domain,
+        vacant_domain: vacant_domain,
+        resident_domain: resident_domain,
+        profile_home_place_id: profile_home_place_id,
+        has_storage_binding: true,
+        storage_binding: storage_binding,
+        descriptor_is_live: true,
+        geometry_matches: true
+    }
+}
+
+machine make_rejection_operand(
+    has_live_loan: bool8
+) -> |lifecycle|::RejectionOperandInput {
+    |lifecycle|::RejectionOperandInput {
+        source_access: |lifecycle|::ACCESS_OWNED,
+        parameter_access: |lifecycle|::ACCESS_OWNED,
+        actual_type_id: 7u64,
+        expected_type_id: 7u64,
+        parameter_multiplicity: |lifecycle|::MULTIPLICITY_AFFINE,
+        transfers: true,
+        has_live_loan: has_live_loan
+    }
+}
+
+machine make_field_path_segment(
+    identity: u64
+) -> |resident_fields|::PathSegment {
+    |resident_fields|::PathSegment {
+        kind: |resident_fields|::PATH_SEGMENT_FIELD,
+        identity: identity
+    }
+}
+
+machine make_resident_field_window_request(
+    binding: |provider_storage|::ProviderStorageBinding,
+    byte_length: u64,
+    selected_byte_offset: u64,
+    accessor_kind: u8,
+    source_access: u8
+) -> |resident_fields|::ResidentFieldWindowRequest {
+    |resident_fields|::ResidentFieldWindowRequest {
+        binding: binding,
+        lifecycle_matches: true,
+        schema_matches: true,
+        region_observation: |resident_fields|::OBSERVATION_STABLE,
+        region_supplied: true,
+        image_field_matches: true,
+        region_byte_length: byte_length,
+        region_transfer_width_bits: 32u16,
+        field_type_byte_length: byte_length,
+        selected_byte_offset: selected_byte_offset,
+        selected_byte_length: 4u64,
+        value_layout_size: 4u64,
+        supplied_byte_length: byte_length,
+        accessor_kind: accessor_kind,
+        source_access: source_access,
+        region_projection_authorized: true,
+        stable_supply_authorized: true,
+        ..
+    }
+}
+
+machine make_provider_scalar_field_request(
+    binding: |provider_storage|::ProviderStorageBinding,
+    content_kind: u8,
+    accessor_kind: u8,
+    source_access: u8,
+    observation_model: u8,
+    supply_kind: u8,
+    width_bits: u64,
+    write_value_bits: u64
+) -> |resident_fields|::ProviderScalarFieldRequest {
+    |resident_fields|::ProviderScalarFieldRequest {
+        binding: binding,
+        content_kind: content_kind,
+        accessor_kind: accessor_kind,
+        source_access: source_access,
+        observation_model: observation_model,
+        lifecycle_matches: true,
+        schema_matches: true,
+        image_field_matches: true,
+        has_field_supply: true,
+        supply_kind: supply_kind,
+        supply_offset: 0u64,
+        supply_width_bits: 32u16,
+        supply_key: 1u64,
+        region_length: 0u64,
+        footprint_byte_offset: 0u64,
+        footprint_length_bytes: 4u64,
+        field: |materialization|::ScalarFieldSchema { field_key: 1u64, width_bits: width_bits },
+        content_bytes: 8u64,
+        little_endian: true,
+        has_write_value: true,
+        write_value_bits: write_value_bits,
+        write_value_valid: true,
+        stable_supply_authorized: true,
+        has_root_qualifications: false,
+        overlaps_projected_qualification: false,
+        overlaps_resident_binding: false
+    }
+}
+
+machine make_resident_extraction_request(
+    granted_domain: u64,
+    vacant_domain: u64,
+    resident_domain: u64,
+    binding: |provider_storage|::ProviderStorageBinding,
+    required_bytes: u64
+) -> |resident_fields|::ResidentExtractionRequest {
+    |resident_fields|::ResidentExtractionRequest {
+        granted_domain: granted_domain,
+        vacant_domain: vacant_domain,
+        resident_domain: resident_domain,
+        owner_claim_count: 1u64,
+        owner_claims_match_expected: true,
+        binding: binding,
+        observed_binding: binding,
+        schema_matches: true,
+        plan_matches: true,
+        geometry_matches: true,
+        required_bytes: required_bytes,
+        layout_size_matches: true,
+        profile_identity_matches: true,
+        receipt_count: 1u64,
+        expected_receipt_count: 1u64,
+        affine_frontier_matches: true
+    }
+}
+
+machine make_live_resident_run_slot(
+    window_alloc_slot: u64,
+    window_offset: u64,
+    window_length: u64,
+    element_count: u64,
+    has_vacancies: bool8,
+    initialized_by: u64,
+    compatibility_tag: u64
+) -> |runs|::ResidentRunSlot {
+    |runs|::ResidentRunSlot {
+        kind: |runs|::RUN_RESIDENT_LIVE,
+        window_alloc_slot: window_alloc_slot,
+        window_offset: window_offset,
+        window_length: window_length,
+        element_count: element_count,
+        has_vacancies: has_vacancies,
+        initialized_by: initialized_by,
+        compatibility_tag: compatibility_tag,
+        ..
+    }
+}
+
+machine make_bound_run_descriptor(
+    base: u64,
+    length: u64,
+    count: u64,
+    binding: |provider_storage|::ProviderStorageBinding
+) -> |runs|::RunDescriptor {
+    |runs|::RunDescriptor {
+        base: base,
+        length: length,
+        count: count,
+        has_binding: true,
+        binding: binding
+    }
+}
+
+machine make_empty_run_release_request(
+    descriptor: |runs|::RunDescriptor
+) -> |runs|::EmptyRunReleaseRequest {
+    |runs|::EmptyRunReleaseRequest {
+        requirements_satisfied: true,
+        descriptor: descriptor,
+        claim_count: 1u64,
+        claims_match_storage_field: true,
+        receipt_count: 1u64,
+        result_has_single_root_claim: true,
+        ..
+    }
+}
+
+machine make_split_run_request(
+    descriptor: |runs|::RunDescriptor,
+    cut: u64
+) -> |runs|::SplitRunRequest {
+    |runs|::SplitRunRequest {
+        requirements_satisfied: true,
+        descriptor: descriptor,
+        cut: cut,
+        claim_count: 1u64,
+        claims_match_storage_field: true,
+        receipt_count: 1u64,
+        ..
+    }
+}
+
+machine make_merge_run_request(
+    left: |runs|::RunDescriptor,
+    right: |runs|::RunDescriptor
+) -> |runs|::MergeRunRequest {
+    |runs|::MergeRunRequest {
+        requirements_satisfied: true,
+        left: left,
+        right: right,
+        left_claim_count: 1u64,
+        left_claims_match_storage_field: true,
+        right_claim_count: 1u64,
+        right_claims_match_storage_field: true,
+        receipt_count: 2u64,
+        ..
+    }
+}
+
+machine make_run_slice_request(
+    slice_op: u8,
+    view_access: u8,
+    element_size: u64,
+    descriptor: |runs|::RunDescriptor,
+    all_regions_stable: bool8
+) -> |runs|::RunSliceRequest {
+    |runs|::RunSliceRequest {
+        slice_op: slice_op,
+        view_access: view_access,
+        element_layout_representable: true,
+        element_size: element_size,
+        descriptor: descriptor,
+        all_regions_stable: all_regions_stable,
+        ..
+    }
+}
+
+machine make_zeroed_run_init_request(
+    base: u64,
+    length: u64,
+    element_size: u64,
+    element_alignment: u64,
+    binding: |provider_storage|::ProviderStorageBinding
+) -> |runs|::ZeroedRunInitRequest {
+    |runs|::ZeroedRunInitRequest {
+        requirements_satisfied: true,
+        base: base,
+        length: length,
+        element_size: element_size,
+        element_alignment: element_alignment,
+        has_binding: true,
+        binding: binding,
+        claim_count: 1u64,
+        receipt_count: 1u64,
+        ..
+    }
+}
+
+machine make_byte_run_init_request(
+    base: u64,
+    length: u64,
+    binding: |provider_storage|::ProviderStorageBinding
+) -> |runs|::ByteRunInitRequest {
+    |runs|::ByteRunInitRequest {
+        requirements_satisfied: true,
+        base: base,
+        length: length,
+        has_binding: true,
+        binding: binding,
+        claim_count: 1u64,
+        receipt_count: 1u64,
+        ..
+    }
+}
+
+machine make_retire_byte_run_request(
+    retire_op: u8,
+    descriptor: |runs|::RunDescriptor
+) -> |runs|::RetireByteRunRequest {
+    |runs|::RetireByteRunRequest {
+        retire_op: retire_op,
+        requirements_satisfied: true,
+        descriptor: descriptor,
+        claim_count: 1u64,
+        claims_match_storage_field: true,
+        receipt_count: 1u64,
+        ..
+    }
+}
+
+machine make_relocate_run_request(
+    live_domain: u64,
+    source_binding: |provider_storage|::ProviderStorageBinding,
+    destination_binding: |provider_storage|::ProviderStorageBinding,
+    new_compatibility_tag: u64
+) -> |runs|::RelocateRunRequest {
+    |runs|::RelocateRunRequest {
+        live_domain: live_domain,
+        count: 4u64,
+        source_binding: source_binding,
+        destination_binding: destination_binding,
+        plan_matches: true,
+        selected_resources_valid: true,
+        admitted_resources_valid: true,
+        new_compatibility_tag: new_compatibility_tag,
+        source_claim_count: 1u64,
+        source_claims_match_expected: true,
+        destination_claim_count: 1u64,
+        destination_claims_match_expected: true,
+        receipt_count: 2u64
+    }
+}
+
+machine fill_profile_decode_inputs_loop(
+    raw_external: @mutable [|profiles|::RawTransferInput],
+    raw_atomic: @mutable [|profiles|::RawAtomicEntryInput],
+    entry_index: u64
+)
+    requires raw_external.length == 24u64 && raw_atomic.length == 24u64 && entry_index <= 24u64
+    terminates by 24u64 - entry_index
+{
+    match entry_index < 24u64 {
+        false -> {},
+        true -> {
+            let transfer_input: |profiles|::RawTransferInput = |profiles|::RawTransferInput {
+                field_count: 2u64,
+                width_bits: 8u64 + entry_index * 8u64,
+                alignment_bytes: 1u64 + entry_index,
+                ..
+            };
+            raw_external[entry_index] = transfer_input;
+            mutable permissions: |profiles|::AtomicPermissions = |profiles|::empty_atomic_permissions();
+            permissions.load = true;
+            permissions.store = entry_index >= 12u64;
+            raw_atomic[entry_index] = |profiles|::RawAtomicEntryInput {
+                entry_field_count: 2u64,
+                ops_field_count: 12u64,
+                transfer: transfer_input,
+                operations: permissions,
+                ..
+            };
+            fill_profile_decode_inputs_loop(raw_external, raw_atomic, entry_index + 1u64)
+        }
+    };
+}
+
+machine fill_unsorted_reach_48_loop(
+    raw_services: @mutable [u64],
+    entry_index: u64
+)
+    requires raw_services.length == 48u64 && entry_index <= 48u64
+    terminates by 48u64 - entry_index
+{
+    match entry_index < 48u64 {
+        false -> {},
+        true -> {
+            let service_id: u64 = match entry_index < 40u64 {
+                true -> 40u64 - entry_index,
+                false -> (entry_index - 40u64) + 1u64
+            };
+            raw_services[entry_index] = service_id;
+            fill_unsorted_reach_48_loop(raw_services, entry_index + 1u64)
+        }
+    };
+}
+
+machine push_twelve_vacancies(
+    current: |resident_fields|::FlatSegmentSpansState,
+    path_spans: @mutable [|resident_fields|::SegmentSpan],
+    path_segments: @mutable [|resident_fields|::PathSegment],
+    vacancy_index: u64
+) -> |resident_fields|::FlatSegmentSpansState
+    requires vacancy_index <= 12u64
+    terminates by 12u64 - vacancy_index
+    crashes? Trap
+{
+    let outcome: |resident_fields|::FlatSegmentSpansState = match vacancy_index < 12u64 {
+        false -> current,
+        true -> {
+            mutable deep_path: [|resident_fields|::PathSegment; 24] = zero_value::<[|resident_fields|::PathSegment; 24]>();
+            deep_path[0u64] = |resident_fields|::PathSegment {
+                kind: |resident_fields|::PATH_SEGMENT_INDEX,
+                identity: 100u64 + vacancy_index
+            };
+            let prepared: |resident_fields|::OccupancyPrepareResult = |resident_fields|::prepare_occupancy_change(
+                current,
+                @path_spans[..],
+                @path_segments[..],
+                @deep_path[..],
+                |resident_fields|::ACCESSOR_TAKE
+            );
+            assert_true(prepared.status == |resident_fields|::RESIDENT_OK && prepared.change.kind == |resident_fields|::OCCUPANCY_TAKE);
+            let pushed: |resident_fields|::FlatSpanMutationResult = |resident_fields|::flat_spans_push(current, path_spans, path_segments, @deep_path[..]);
+            assert_true(pushed.status == |resident_fields|::RESIDENT_OK);
+            push_twelve_vacancies(pushed.state, path_spans, path_segments, vacancy_index + 1u64)
+        }
+    };
+    outcome
+}
+
+machine remove_interior_spans(
+    current: |resident_fields|::FlatSegmentSpansState,
+    path_spans: @mutable [|resident_fields|::SegmentSpan],
+    path_segments: @mutable [|resident_fields|::PathSegment],
+    scratch_segments: @mutable [|resident_fields|::PathSegment],
+    remaining_removals: u64
+) -> |resident_fields|::FlatSegmentSpansState
+    terminates by remaining_removals
+    crashes? Trap
+{
+    let outcome: |resident_fields|::FlatSegmentSpansState = match remaining_removals > 0u64 {
+        false -> current,
+        true -> {
+            let step_outcome: |resident_fields|::FlatSpanMutationResult = |resident_fields|::flat_spans_swap_remove(
+                current,
+                path_spans,
+                path_segments,
+                scratch_segments,
+                1u64
+            );
+            assert_true(step_outcome.status == |resident_fields|::RESIDENT_OK);
+            remove_interior_spans(step_outcome.state, path_spans, path_segments, scratch_segments, remaining_removals - 1u64)
+        }
+    };
+    outcome
+}
+
+machine insert_descending_domains(
+    domains: @mutable [u64],
+    current_count: u64,
+    target_count: u64,
+    step_index: u64
+) -> |lifecycle|::SliceCountOutcome
+    requires target_count <= 256u64 && step_index <= target_count && current_count <= domains.length
+    ensures result.count <= domains.length
+    terminates by target_count - step_index
+{
+    let final_outcome: |lifecycle|::SliceCountOutcome = match step_index == target_count {
+        true -> |lifecycle|::SliceCountOutcome { status: |lifecycle|::LIFECYCLE_OK, count: current_count },
+        false -> {
+            let domain_id: u64 = (target_count - step_index) * 10u64;
+            let outcome: |lifecycle|::SliceCountOutcome = |lifecycle|::domain_slice_insert_sorted(domains, current_count, domain_id);
+            match outcome.status != |lifecycle|::LIFECYCLE_OK || outcome.count > domains.length {
+                true -> |lifecycle|::SliceCountOutcome { status: outcome.status, count: current_count },
+                false -> insert_descending_domains(domains, outcome.count, target_count, step_index + 1u64)
+            }
+        }
+    };
+    final_outcome
+}
+
+machine verify_sorted_domains(
+    domains: @[u64],
+    count: u64,
+    domain_index: u64
+) -> bool8
+    requires count <= 256u64 && count <= domains.length && domain_index <= count
+    terminates by count - domain_index
+{
+    let matched: bool8 = match domain_index == count {
+        true -> true,
+        false ->
+            match domains[domain_index] == (domain_index + 1u64) * 10u64 {
+                false -> false,
+                true -> verify_sorted_domains(domains, count, domain_index + 1u64)
+            }
+    };
+    matched
+}
+
+machine fill_unbounded_claims(
+    inputs: @mutable [|provider_storage|::ProjectedClaimRow],
+    results: @mutable [|lifecycle|::ResultClaimPath],
+    claim_count: u64,
+    claim_index: u64
+)
+    requires claim_count <= 256u64 && claim_count <= inputs.length && claim_count <= results.length && claim_index <= claim_count
+    terminates by claim_count - claim_index
+{
+    match claim_index == claim_count {
+        true -> {},
+        false -> {
+            let descending_tag: u64 = (claim_count - claim_index) * 100u64 + 7u64;
+            let claim_id: u64 = 1000u64 + (claim_count - claim_index);
+            inputs[claim_index] = |provider_storage|::ProjectedClaimRow { path_tag: descending_tag, claim_id: claim_id };
+            results[claim_index] = |lifecycle|::ResultClaimPath { path_tag: (claim_index + 1u64) * 100u64 + 7u64, active: true };
+            fill_unbounded_claims(inputs, results, claim_count, claim_index + 1u64)
+        }
+    };
+}
+
+machine bind_many_dynamic_supplies(
+    allocations: @mutable [|entry_supply|::DynamicAllocationRow],
+    descriptors: @mutable [|entry_supply|::DynamicDescriptorRow],
+    entry_index: u64,
+    total_count: u64
+) -> u8
+    requires entry_index <= total_count
+    requires total_count <= 1024u64
+    terminates by total_count - entry_index
+{
+    let final_status: u8 = match entry_index == total_count {
+        true -> |entry_supply|::SUPPLY_OK,
+        false -> {
+            let group_index: u64 = entry_index / 2u64;
+            let sub_offset: u64 = (entry_index % 2u64) * 32u64;
+            let extent_base: u64 = 4096u64 + group_index * 256u64;
+            let supply_row: |entry_supply|::ProviderStorageSupply = make_provider_supply(
+                extent_base,
+                128u64,
+                100u64 + group_index,
+                500u64 + group_index,
+                1000u64 + group_index
+            );
+            let request: |entry_supply|::ProviderStorageRequest = make_provider_request(extent_base + sub_offset, 32u64);
+            let outcome: |entry_supply|::BindSupplyOutcome = |entry_supply|::bind_dynamic_provider_storage(
+                2000u64 + entry_index,
+                request,
+                supply_row,
+                allocations,
+                descriptors
+            );
+            match outcome.status != |entry_supply|::SUPPLY_OK {
+                true -> outcome.status,
+                false -> bind_many_dynamic_supplies(allocations, descriptors, entry_index + 1u64, total_count)
+            }
+        }
+    };
+    final_status
+}
+
+machine complete_many_profiles(
+    pending: |profiles|::PendingResourceProfile,
+    completed_table: @mutable [|profiles|::CompletedResourceProfile],
+    entry_index: u64,
+    total_count: u64
+) -> u8
+    requires entry_index <= total_count
+    requires total_count <= 1024u64
+    terminates by total_count - entry_index
+{
+    let final_status: u8 = match entry_index == total_count {
+        true -> |profiles|::PROFILE_OK,
+        false -> {
+            let status: u8 = |profiles|::complete_resource_profile_call(pending, 5000u64 + entry_index, pending.result_type_id, completed_table);
+            match status != |profiles|::PROFILE_OK {
+                true -> status,
+                false -> complete_many_profiles(pending, completed_table, entry_index + 1u64, total_count)
+            }
+        }
+    };
+    final_status
+}
+
+machine fill_contiguous_regions(
+    regions: @mutable [|profiles|::ResourceRegion],
+    region_index: u64,
+    total_count: u64,
+    stride_bytes: u64,
+    stable: u8
+)
+    requires total_count <= regions.length
+    requires region_index <= total_count
+    requires total_count <= 1024u64
+    requires stride_bytes <= 64u64
+    terminates by total_count - region_index
+{
+    match region_index == total_count {
+        true -> {},
+        false -> {
+            regions[region_index] = make_resource_region(region_index * stride_bytes, stride_bytes, stable, 0u64);
+            fill_contiguous_regions(regions, region_index + 1u64, total_count, stride_bytes, stable)
+        }
+    };
+}
+
+machine fill_path_segments(
+    segments: @mutable [|resident_fields|::PathSegment],
+    segment_index: u64,
+    total_count: u64
+)
+    requires total_count <= segments.length
+    requires segment_index <= total_count
+    requires total_count <= 1024u64
+    terminates by total_count - segment_index
+{
+    match segment_index == total_count {
+        true -> {},
+        false -> {
+            segments[segment_index] = make_field_path_segment(100u64 + segment_index);
+            fill_path_segments(segments, segment_index + 1u64, total_count)
+        }
+    };
+}
+
+machine take_many_vacancies(
+    spans: @mutable [|resident_fields|::SegmentSpan],
+    segments: @mutable [|resident_fields|::PathSegment],
+    scratch: @mutable [|resident_fields|::PathSegment],
+    state: |resident_fields|::FlatSegmentSpansState,
+    remaining: u64
+) -> |resident_fields|::FlatSpanMutationResult
+    terminates by remaining
+{
+    let final_outcome: |resident_fields|::FlatSpanMutationResult = match remaining == 0u64 {
+        true -> |resident_fields|::FlatSpanMutationResult { status: |resident_fields|::RESIDENT_OK, state: state },
+        false -> {
+            let path: [|resident_fields|::PathSegment; 1] = [make_field_path_segment(remaining)];
+            let prepared: |resident_fields|::OccupancyPrepareResult = |resident_fields|::prepare_occupancy_change(
+                state,
+                @spans[..],
+                @segments[..],
+                @path[..],
+                |resident_fields|::ACCESSOR_TAKE
+            );
+            match prepared.status == |resident_fields|::RESIDENT_OK && prepared.change.kind == |resident_fields|::OCCUPANCY_TAKE {
+                false -> |resident_fields|::FlatSpanMutationResult {
+                        status: |resident_fields|::RESIDENT_ERR_MALFORMED,
+                        state: state
+                    },
+                true -> {
+                    let next: |resident_fields|::FlatSpanMutationResult = |resident_fields|::commit_occupancy_change(
+                        prepared.change,
+                        state,
+                        spans,
+                        segments,
+                        scratch,
+                        @path[..]
+                    );
+                    match next.status == |resident_fields|::RESIDENT_OK {
+                        false -> next,
+                        true -> take_many_vacancies(spans, segments, scratch, next.state, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    };
+    final_outcome
+}
+
+machine fill_layout_window_entries(
+    entries: @mutable [|resident_fields|::FieldWindowEntry],
+    entry_index: u64,
+    total_count: u64
+)
+    requires total_count <= entries.length
+    requires entry_index <= total_count
+    requires total_count <= 1024u64
+    terminates by total_count - entry_index
+{
+    match entry_index == total_count {
+        true -> {},
+        false -> {
+            entries[entry_index] = |resident_fields|::FieldWindowEntry {
+                field_id: 7u64,
+                has_member_identity: true,
+                member_identity: 10u64 + entry_index,
+                offset_bytes: 16u64 + entry_index * 4u64,
+                bit_width: 32u16,
+                ..
+            };
+            fill_layout_window_entries(entries, entry_index + 1u64, total_count)
+        }
+    };
+}
+
+machine fill_occupied_resident_run_slots(
+    residents: @mutable [|runs|::ResidentRunSlot],
+    slot_index: u64,
+    total_count: u64
+)
+    requires total_count <= residents.length
+    requires slot_index <= total_count
+    terminates by total_count - slot_index
+{
+    match slot_index == total_count {
+        true -> {},
+        false -> {
+            residents[slot_index] = |runs|::ResidentRunSlot {
+                kind: |runs|::RUN_RESIDENT_PLAIN_ELEMENTS,
+                window_length: 4u64,
+                element_count: 1u64,
+                ..
+            };
+            fill_occupied_resident_run_slots(residents, slot_index + 1u64, total_count)
+        }
+    };
+}
+
+machine fill_bytes_pattern(
+    buffer: @mutable [u8],
+    byte_index: u64,
+    total_count: u64,
+    fill_value: u8
+)
+    requires total_count <= buffer.length
+    requires byte_index <= total_count
+    terminates by total_count - byte_index
+{
+    match byte_index == total_count {
+        true -> {},
+        false -> {
+            buffer[byte_index] = fill_value;
+            fill_bytes_pattern(buffer, byte_index + 1u64, total_count, fill_value)
+        }
+    };
+}
+
+machine execute_scalar_field_with_defaults(
+    allocations: @[|provider_storage|::AllocationSlotMeta],
+    residents: @[|provider_storage|::ResidentSlotMeta],
+    header: |provider_backing|::BackingHeader,
+    backing_bytes: @mutable [u8],
+    entries: @[|fragment_writes|::LayoutEntry],
+    window: @mutable [u8],
+    masks: @mutable [u8],
+    vacancies: |resident_fields|::FlatSegmentSpansState,
+    holes: @mutable [|resident_fields|::SegmentSpan],
+    hole_data: @mutable [|resident_fields|::PathSegment],
+    scratch: @mutable [|resident_fields|::PathSegment],
+    path: @[|resident_fields|::PathSegment],
+    request: |resident_fields|::ProviderScalarFieldRequest
+) -> |resident_fields|::ProviderScalarFieldResult {
+    |resident_fields|::execute_provider_scalar_field(
+        allocations,
+        residents,
+        header,
+        backing_bytes,
+        entries,
+        window,
+        masks,
+        vacancies,
+        holes,
+        hole_data,
+        scratch,
+        path,
+        request
+    )
+}

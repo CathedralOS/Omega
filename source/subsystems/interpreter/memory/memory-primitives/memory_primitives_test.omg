@@ -1,31 +1,19 @@
-use tables/runtime_indexes.omg;
-use primitive_storage/aggregate_projection.omg as aproj;
+use memory_primitives_support_test.omg as support;
+use primitive_storage/access.omg;
+use primitive_storage/aggregate_projection.omg;
+use primitive_storage/operations.omg;
+use primitive_storage/primitive_storage.omg;
 use storage/activation_storage.omg;
-use primitive_storage/access.omg as pacc;
-use primitive_storage/primitive_storage.omg as pstor;
-use storage/overlay.omg;
-use primitive_storage/operations.omg as pops;
-use tables/sorted_id_tables.omg;
-use storage/storage_addresses.omg;
 use storage/guest_memory.omg;
+use storage/overlay.omg;
 use storage/storage_access.omg;
+use storage/storage_addresses.omg;
+use tables/runtime_indexes.omg;
+use tables/sorted_id_tables.omg;
 
 public trait InterpreterMemoryPrimitivesTests {
     machine run()
         crashes? Trap;
-}
-
-machine assert_true(
-    cond: bool8
-)
-    crashes? Trap
-{
-    transition (cond) {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    }
 }
 
 public machine test_sorted_id_tables()
@@ -34,62 +22,66 @@ public machine test_sorted_id_tables()
 {
     mutable map: [|sorted_id_tables|::SortedMapEntry; 6];
     let insert_three: |sorted_id_tables|::InsertMapResult = |sorted_id_tables|::sorted_map_insert(@mutable map[..], 0u64, 3u64, 30u64);
-    assert_true(insert_three.new_len == 1u64 && !insert_three.replaced);
+    |support|::assert_true(insert_three.new_len == 1u64 && !insert_three.replaced);
     let insert_one: |sorted_id_tables|::InsertMapResult = |sorted_id_tables|::sorted_map_insert(@mutable map[..], insert_three.new_len, 1u64, 10u64);
-    assert_true(insert_one.new_len == 2u64 && !insert_one.replaced);
+    |support|::assert_true(insert_one.new_len == 2u64 && !insert_one.replaced);
     let insert_five: |sorted_id_tables|::InsertMapResult = |sorted_id_tables|::sorted_map_insert(@mutable map[..], insert_one.new_len, 5u64, 50u64);
-    assert_true(insert_five.new_len == 3u64 && !insert_five.replaced);
+    |support|::assert_true(insert_five.new_len == 3u64 && !insert_five.replaced);
     let repeat_three: |sorted_id_tables|::InsertMapResult = |sorted_id_tables|::sorted_map_insert(@mutable map[..], insert_five.new_len, 3u64, 33u64);
-    assert_true(repeat_three.new_len == 3u64 && repeat_three.replaced && repeat_three.previous == 30u64);
+    |support|::assert_true(repeat_three.new_len == 3u64 && repeat_three.replaced && repeat_three.previous == 30u64);
 
-    let g1: |sorted_id_tables|::LookupResult = |sorted_id_tables|::sorted_map_get(@map[..], repeat_three.new_len, 1u64);
-    assert_true(g1.found && g1.index == 0u64 && g1.value == 10u64);
-    let g3: |sorted_id_tables|::LookupResult = |sorted_id_tables|::sorted_map_get(@map[..], repeat_three.new_len, 3u64);
-    assert_true(g3.found && g3.value == 33u64);
-    let g5: |sorted_id_tables|::LookupResult = |sorted_id_tables|::sorted_map_get(@map[..], repeat_three.new_len, 5u64);
-    assert_true(g5.found && g5.index == 2u64 && g5.value == 50u64);
-    assert_true(!|sorted_id_tables|::sorted_map_get(@map[..], repeat_three.new_len, 0u64).found);
-    assert_true(!|sorted_id_tables|::sorted_map_get(@map[..], repeat_three.new_len, 9u64).found);
+    let lookup_one: |sorted_id_tables|::LookupResult = |sorted_id_tables|::sorted_map_get(@map[..], repeat_three.new_len, 1u64);
+    let lookup_three: |sorted_id_tables|::LookupResult = |sorted_id_tables|::sorted_map_get(@map[..], repeat_three.new_len, 3u64);
+    let lookup_five: |sorted_id_tables|::LookupResult = |sorted_id_tables|::sorted_map_get(@map[..], repeat_three.new_len, 5u64);
+    |support|::assert_true(lookup_one.found && lookup_one.index == 0u64 && lookup_one.value == 10u64 && lookup_three.found && lookup_three.value == 33u64
+        && lookup_five.found && lookup_five.index == 2u64 && lookup_five.value == 50u64);
+    |support|::assert_true(!|sorted_id_tables|::sorted_map_get(@map[..], repeat_three.new_len, 0u64).found && !|sorted_id_tables|::sorted_map_get(
+        @map[..],
+        repeat_three.new_len,
+        9u64
+    ).found);
+
     let repeat_five: |sorted_id_tables|::InsertMapResult = |sorted_id_tables|::sorted_map_insert(@mutable map[..], repeat_three.new_len, 5u64, 55u64);
-    assert_true(repeat_five.new_len == 3u64 && repeat_five.replaced && repeat_five.previous == 50u64);
-    assert_true(map[0u64].key == 1u64 && map[1u64].key == 3u64 && map[2u64].key == 5u64);
+    |support|::assert_true(repeat_five.new_len == 3u64 && repeat_five.replaced && repeat_five.previous == 50u64 && map[0u64].key == 1u64 && map[1u64].key == 3u64
+        && map[2u64].key == 5u64);
 
-    let remaining: |sorted_id_tables|::RemoveMapResult = |sorted_id_tables|::sorted_map_remove(@mutable map[..], repeat_three.new_len, 3u64);
-    assert_true(remaining.removed && remaining.previous == 33u64 && remaining.new_len == 2u64);
-    let g3_after: |sorted_id_tables|::LookupResult = |sorted_id_tables|::sorted_map_get(@map[..], remaining.new_len, 3u64);
-    assert_true(!g3_after.found);
+    let removed_three: |sorted_id_tables|::RemoveMapResult = |sorted_id_tables|::sorted_map_remove(@mutable map[..], repeat_three.new_len, 3u64);
+    |support|::assert_true(removed_three.removed && removed_three.previous == 33u64 && removed_three.new_len == 2u64 && !|sorted_id_tables|::sorted_map_get(
+        @map[..],
+        removed_three.new_len,
+        3u64
+    ).found);
 
-    // SortedIdSet with ascending fast path & duplicate skip.
     mutable set: [u64; 4];
     let add_two: |sorted_id_tables|::InsertSetResult = |sorted_id_tables|::sorted_set_insert(@mutable set[..], 0u64, 2u64);
     let add_five: |sorted_id_tables|::InsertSetResult = |sorted_id_tables|::sorted_set_insert(@mutable set[..], add_two.new_len, 5u64);
     let duplicate_two: |sorted_id_tables|::InsertSetResult = |sorted_id_tables|::sorted_set_insert(@mutable set[..], add_five.new_len, 2u64);
     let add_one: |sorted_id_tables|::InsertSetResult = |sorted_id_tables|::sorted_set_insert(@mutable set[..], duplicate_two.new_len, 1u64);
     let duplicate_five: |sorted_id_tables|::InsertSetResult = |sorted_id_tables|::sorted_set_insert(@mutable set[..], add_one.new_len, 5u64);
-    assert_true(add_two.inserted && add_five.inserted && !duplicate_two.inserted && add_one.inserted && !duplicate_five.inserted && duplicate_five.new_len == 3u64);
-    assert_true(set[0u64] == 1u64 && set[1u64] == 2u64 && set[2u64] == 5u64);
-    assert_true(|sorted_id_tables|::sorted_set_contains(@set[..], duplicate_five.new_len, 1u64));
-    assert_true(|sorted_id_tables|::sorted_set_contains(@set[..], duplicate_five.new_len, 2u64));
-    assert_true(|sorted_id_tables|::sorted_set_contains(@set[..], duplicate_five.new_len, 5u64));
-    assert_true(!|sorted_id_tables|::sorted_set_contains(@set[..], duplicate_five.new_len, 0u64));
-    assert_true(!|sorted_id_tables|::sorted_set_contains(@set[..], duplicate_five.new_len, 3u64));
-    assert_true(!|sorted_id_tables|::sorted_set_contains(@set[..], duplicate_five.new_len, 9u64));
+    |support|::assert_true(add_two.inserted && add_five.inserted && !duplicate_two.inserted && add_one.inserted && !duplicate_five.inserted && duplicate_five.new_len == 3u64);
+    |support|::assert_true(set[0u64] == 1u64 && set[1u64] == 2u64 && set[2u64] == 5u64);
+    |support|::assert_true(|sorted_id_tables|::sorted_set_contains(@set[..], duplicate_five.new_len, 1u64) && |sorted_id_tables|::sorted_set_contains(
+        @set[..],
+        duplicate_five.new_len,
+        2u64
+    ) && |sorted_id_tables|::sorted_set_contains(@set[..], duplicate_five.new_len, 5u64));
+    |support|::assert_true(!|sorted_id_tables|::sorted_set_contains(@set[..], duplicate_five.new_len, 0u64) && !|sorted_id_tables|::sorted_set_contains(
+        @set[..],
+        duplicate_five.new_len,
+        3u64
+    ) && !|sorted_id_tables|::sorted_set_contains(@set[..], duplicate_five.new_len, 9u64));
 
-    // In-place last-wins compaction over sorted map entries.
-    mutable dup_rows: [|sorted_id_tables|::SortedMapEntry; 5] = [
+    mutable duplicate_rows: [|sorted_id_tables|::SortedMapEntry; 5] = [
         |sorted_id_tables|::SortedMapEntry { key: 1u64, value: 10u64 },
         |sorted_id_tables|::SortedMapEntry { key: 3u64, value: 30u64 },
         |sorted_id_tables|::SortedMapEntry { key: 3u64, value: 31u64 },
         |sorted_id_tables|::SortedMapEntry { key: 3u64, value: 32u64 },
         |sorted_id_tables|::SortedMapEntry { key: 7u64, value: 70u64 }
     ];
-    let compacted_length: u64 = |sorted_id_tables|::compact_sorted_map_keep_last(@mutable dup_rows[..], 5u64);
-    assert_true(compacted_length == 3u64);
-    assert_true(dup_rows[0u64].key == 1u64 && dup_rows[0u64].value == 10u64);
-    assert_true(dup_rows[1u64].key == 3u64 && dup_rows[1u64].value == 32u64);
-    assert_true(dup_rows[2u64].key == 7u64 && dup_rows[2u64].value == 70u64);
+    let compacted_length: u64 = |sorted_id_tables|::compact_sorted_map_keep_last(@mutable duplicate_rows[..], 5u64);
+    |support|::assert_true(compacted_length == 3u64 && duplicate_rows[0u64].key == 1u64 && duplicate_rows[0u64].value == 10u64 && duplicate_rows[1u64].key == 3u64
+        && duplicate_rows[1u64].value == 32u64 && duplicate_rows[2u64].key == 7u64 && duplicate_rows[2u64].value == 70u64);
 
-    // O(N + M) sorted map merge with right-wins overwrite and exact inserted count.
     let incoming_rows: [|sorted_id_tables|::SortedMapEntry; 3] = [
         |sorted_id_tables|::SortedMapEntry { key: 2u64, value: 20u64 },
         |sorted_id_tables|::SortedMapEntry { key: 3u64, value: 39u64 },
@@ -97,110 +89,66 @@ public machine test_sorted_id_tables()
     ];
     mutable merged_rows: [|sorted_id_tables|::SortedMapEntry; 6];
     let merged: |sorted_id_tables|::MergeMapResult = |sorted_id_tables|::merge_sorted_map_entries(
-        @dup_rows[..],
+        @duplicate_rows[..],
         compacted_length,
         @incoming_rows[..],
         3u64,
         @mutable merged_rows[..]
     );
-    assert_true(merged.merged_count == 5u64 && merged.inserted_count == 2u64);
-    assert_true(merged_rows[0u64].key == 1u64 && merged_rows[0u64].value == 10u64);
-    assert_true(merged_rows[1u64].key == 2u64 && merged_rows[1u64].value == 20u64);
-    assert_true(merged_rows[2u64].key == 3u64 && merged_rows[2u64].value == 39u64);
-    assert_true(merged_rows[3u64].key == 7u64 && merged_rows[3u64].value == 70u64);
-    assert_true(merged_rows[4u64].key == 9u64 && merged_rows[4u64].value == 90u64);
+    |support|::assert_true(merged.merged_count == 5u64 && merged.inserted_count == 2u64);
+    |support|::assert_true(merged_rows[0u64].key == 1u64 && merged_rows[0u64].value == 10u64 && merged_rows[1u64].key == 2u64 && merged_rows[1u64].value == 20u64
+        && merged_rows[2u64].key == 3u64 && merged_rows[2u64].value == 39u64 && merged_rows[3u64].key == 7u64 && merged_rows[3u64].value == 70u64
+        && merged_rows[4u64].key == 9u64 && merged_rows[4u64].value == 90u64);
 }
 
 public machine test_storage_addresses_and_guest_memory()
     satisfies InterpreterMemoryPrimitivesTests::run
     crashes? Trap
 {
-    let path_a: [|storage_addresses|::Coordinate; 1] = [|storage_addresses|::Coordinate { kind: |storage_addresses|::COORD_FIELD, value: 2u64 }];
-    let r_a: |storage_addresses|::ByteAddressRange = |storage_addresses|::ByteAddressRange {
-        namespace: 1u64,
-        root: 7u64,
-        path_len: 1u64,
-        start: 4u64,
-        end: 12u64,
-        ..
-    };
-    let r_b: |storage_addresses|::ByteAddressRange = |storage_addresses|::ByteAddressRange {
-        namespace: 1u64,
-        root: 7u64,
-        path_len: 1u64,
-        start: 10u64,
-        end: 16u64,
-        ..
-    };
-    let r_c: |storage_addresses|::ByteAddressRange = |storage_addresses|::ByteAddressRange {
-        namespace: 1u64,
-        root: 7u64,
-        path_len: 1u64,
-        start: 12u64,
-        end: 16u64,
-        ..
-    };
-    assert_true(|storage_addresses|::byte_address_range_overlaps(r_a, @path_a[..], r_b, @path_a[..]));
-    assert_true(!|storage_addresses|::byte_address_range_overlaps(r_a, @path_a[..], r_c, @path_a[..]));
+    let field_path: [|storage_addresses|::Coordinate; 1] = [|support|::make_coordinate(|storage_addresses|::COORD_FIELD, 2u64)];
+    let range_first: |storage_addresses|::ByteAddressRange = |support|::make_byte_address_range(1u64, 7u64, 1u64, 4u64, 12u64);
+    let range_overlap: |storage_addresses|::ByteAddressRange = |support|::make_byte_address_range(1u64, 7u64, 1u64, 10u64, 16u64);
+    let range_adjacent: |storage_addresses|::ByteAddressRange = |support|::make_byte_address_range(1u64, 7u64, 1u64, 12u64, 16u64);
+    |support|::assert_true(|storage_addresses|::byte_address_range_overlaps(range_first, @field_path[..], range_overlap, @field_path[..]));
+    |support|::assert_true(!|storage_addresses|::byte_address_range_overlaps(range_first, @field_path[..], range_adjacent, @field_path[..]));
 
-    // Encoding produces distinct odd non-zero words for distinct addresses.
-    let e1: |storage_addresses|::EncodeResult = |storage_addresses|::encode_storage_address(1u64, 1u64, @path_a[..], 1u64);
-    let e2: |storage_addresses|::EncodeResult = |storage_addresses|::encode_storage_address(1u64, 2u64, @path_a[..], 1u64);
-    assert_true(e1.ok && e2.ok && (e1.bits % 2u64 == 1u64) && e1.bits != e2.bits);
+    let encoded_first: |storage_addresses|::EncodeResult = |storage_addresses|::encode_storage_address(1u64, 1u64, @field_path[..], 1u64);
+    let encoded_second: |storage_addresses|::EncodeResult = |storage_addresses|::encode_storage_address(1u64, 2u64, @field_path[..], 1u64);
+    |support|::assert_true(encoded_first.ok && encoded_second.ok && (encoded_first.bits % 2u64 == 1u64) && encoded_first.bits != encoded_second.bits);
 
-    // Guest memory alignment, span lookup, and little-endian round-trip.
-    assert_true(|guest_memory|::align_up_u64(13u64, 8u64) == 16u64);
-    assert_true(|guest_memory|::align_up_u64(16u64, 8u64) == 16u64);
-    let sz_i32: |guest_memory|::SizeAlign = |guest_memory|::scalar_size_align(|guest_memory|::SCALAR_KIND_INT, 32u64, 8u64);
-    assert_true(sz_i32.size == 4u64 && sz_i32.align == 4u64);
+    |support|::assert_true(|guest_memory|::align_up_u64(13u64, 8u64) == 16u64 && |guest_memory|::align_up_u64(16u64, 8u64) == 16u64);
+    let size_i32: |guest_memory|::SizeAlign = |guest_memory|::scalar_size_align(|guest_memory|::SCALAR_KIND_INT, 32u64, 8u64);
+    |support|::assert_true(size_i32.size == 4u64 && size_i32.align == 4u64);
 
     let spans: [|guest_memory|::GuestSpanRow; 2] = [
         |guest_memory|::GuestSpanRow { base: 268435456u64, byte_len: 32u64 },
         |guest_memory|::GuestSpanRow { base: 268435504u64, byte_len: 16u64 }
     ];
-    let f1: |guest_memory|::FindSpanResult = |guest_memory|::find_guest_span(@spans[..], 2u64, 268435464u64, 8u64);
-    assert_true(f1.found && f1.span_idx == 0u64 && f1.offset == 8u64);
-    let f_last: |guest_memory|::FindSpanResult = |guest_memory|::find_guest_span(@spans[..], 2u64, 268435508u64, 4u64);
-    assert_true(f_last.found && f_last.span_idx == 1u64 && f_last.offset == 4u64);
-    let f_below: |guest_memory|::FindSpanResult = |guest_memory|::find_guest_span(@spans[..], 2u64, 268435400u64, 4u64);
-    assert_true(!f_below.found);
-    let f2: |guest_memory|::FindSpanResult = |guest_memory|::find_guest_span(@spans[..], 2u64, 268435484u64, 8u64);
-    assert_true(!f2.found);
+    let first_hit: |guest_memory|::FindSpanResult = |guest_memory|::find_guest_span(@spans[..], 2u64, 268435464u64, 8u64);
+    let last_hit: |guest_memory|::FindSpanResult = |guest_memory|::find_guest_span(@spans[..], 2u64, 268435508u64, 4u64);
+    |support|::assert_true(first_hit.found && first_hit.span_idx == 0u64 && first_hit.offset == 8u64 && last_hit.found && last_hit.span_idx == 1u64
+        && last_hit.offset == 4u64);
+    |support|::assert_true(!|guest_memory|::find_guest_span(@spans[..], 2u64, 268435400u64, 4u64).found && !|guest_memory|::find_guest_span(
+        @spans[..],
+        2u64,
+        268435484u64,
+        8u64
+    ).found);
 
     mutable buffer: [u8; 8];
     |guest_memory|::encode_u64_le_loop(305419896u64, 4u64, 0u64, @mutable buffer[..]);
-    assert_true(|guest_memory|::decode_u64_le(@buffer[..], 4u64) == 305419896u64);
+    |support|::assert_true(|guest_memory|::decode_u64_le(@buffer[..], 4u64) == 305419896u64);
 }
 
 public machine test_storage_access_authorization_and_restriction()
     satisfies InterpreterMemoryPrimitivesTests::run
     crashes? Trap
 {
-    let stable_rw: |storage_access|::FieldPermissions = |storage_access|::FieldPermissions {
-        observation: |storage_access|::OBS_STABLE,
-        read: true,
-        write: true,
-        swap: true,
-        atomic_load: true,
-        atomic_store: true,
-        atomic_rmw: true,
-        atomic_cmpxchg: true,
-        ..
-    };
-    let volatile_rw: |storage_access|::FieldPermissions = |storage_access|::FieldPermissions {
-        observation: |storage_access|::OBS_VOLATILE,
-        read: true,
-        write: true,
-        swap: true,
-        atomic_load: true,
-        atomic_store: true,
-        atomic_rmw: true,
-        atomic_cmpxchg: true,
-        ..
-    };
+    let stable_rw: |storage_access|::FieldPermissions = |support|::make_field_permissions(|storage_access|::OBS_STABLE);
+    let volatile_rw: |storage_access|::FieldPermissions = |support|::make_field_permissions(|storage_access|::OBS_VOLATILE);
+    let invalid_observation_rw: |storage_access|::FieldPermissions = |support|::make_field_permissions(2u8);
 
-    // Exclusive write needs both current_borrow and source_loan exclusive.
-    assert_true(|storage_access|::authorize_descriptor(
+    |support|::assert_true(|storage_access|::authorize_descriptor(
         stable_rw,
         |storage_access|::POLARITY_EXCLUSIVE,
         |storage_access|::POLARITY_EXCLUSIVE,
@@ -208,7 +156,7 @@ public machine test_storage_access_authorization_and_restriction()
         0u8,
         0u8
     ) == |storage_access|::AUTH_OK);
-    assert_true(|storage_access|::authorize_descriptor(
+    |support|::assert_true(|storage_access|::authorize_descriptor(
         stable_rw,
         |storage_access|::POLARITY_EXCLUSIVE,
         |storage_access|::POLARITY_SHARED,
@@ -216,8 +164,7 @@ public machine test_storage_access_authorization_and_restriction()
         0u8,
         0u8
     ) == |storage_access|::AUTH_DENIED);
-    // Volatile rejects compound mutation and swap.
-    assert_true(|storage_access|::authorize_descriptor(
+    |support|::assert_true(|storage_access|::authorize_descriptor(
         volatile_rw,
         |storage_access|::POLARITY_EXCLUSIVE,
         |storage_access|::POLARITY_EXCLUSIVE,
@@ -225,8 +172,7 @@ public machine test_storage_access_authorization_and_restriction()
         0u8,
         0u8
     ) == |storage_access|::AUTH_DENIED);
-    // Atomic load rejects Release ordering; cmpxchg rejects Acquire failure with Relaxed success.
-    assert_true(|storage_access|::authorize_descriptor(
+    |support|::assert_true(|storage_access|::authorize_descriptor(
         stable_rw,
         |storage_access|::POLARITY_SHARED,
         |storage_access|::POLARITY_SHARED,
@@ -234,7 +180,7 @@ public machine test_storage_access_authorization_and_restriction()
         |storage_access|::ORD_RELEASE,
         0u8
     ) == |storage_access|::AUTH_INVALID_ORDERING);
-    assert_true(|storage_access|::authorize_descriptor(
+    |support|::assert_true(|storage_access|::authorize_descriptor(
         stable_rw,
         |storage_access|::POLARITY_SHARED,
         |storage_access|::POLARITY_SHARED,
@@ -242,7 +188,7 @@ public machine test_storage_access_authorization_and_restriction()
         |storage_access|::ORD_RELAXED,
         |storage_access|::ORD_ACQUIRE
     ) == |storage_access|::AUTH_INVALID_ORDERING);
-    assert_true(|storage_access|::authorize_descriptor(
+    |support|::assert_true(|storage_access|::authorize_descriptor(
         stable_rw,
         |storage_access|::POLARITY_SHARED,
         |storage_access|::POLARITY_SHARED,
@@ -250,9 +196,8 @@ public machine test_storage_access_authorization_and_restriction()
         |storage_access|::ORD_ACQ_REL,
         |storage_access|::ORD_ACQUIRE
     ) == |storage_access|::AUTH_OK);
-    // Invalid cmpxchg success ordering, invalid RMW ordering, unknown op, invalid polarity, and invalid observation fail closed.
-    assert_true(!|storage_access|::ordering_valid_cmpxchg_failure(99u8, |storage_access|::ORD_RELAXED));
-    assert_true(|storage_access|::authorize_descriptor(
+    |support|::assert_true(!|storage_access|::ordering_valid_cmpxchg_failure(99u8, |storage_access|::ORD_RELAXED));
+    |support|::assert_true(|storage_access|::authorize_descriptor(
         stable_rw,
         |storage_access|::POLARITY_SHARED,
         |storage_access|::POLARITY_SHARED,
@@ -260,21 +205,17 @@ public machine test_storage_access_authorization_and_restriction()
         5u8,
         0u8
     ) == |storage_access|::AUTH_INVALID_ORDERING);
-    assert_true(|storage_access|::authorize_descriptor(stable_rw, |storage_access|::POLARITY_SHARED, |storage_access|::POLARITY_SHARED, 99u8, 0u8, 0u8) == |storage_access|::AUTH_INVALID_ORDERING);
-    assert_true(|storage_access|::authorize_descriptor(stable_rw, 2u8, |storage_access|::POLARITY_SHARED, |storage_access|::OP_READ, 0u8, 0u8) == |storage_access|::AUTH_DENIED);
-    let bad_obs_rw: |storage_access|::FieldPermissions = |storage_access|::FieldPermissions {
-        observation: 2u8,
-        read: true,
-        write: true,
-        swap: true,
-        atomic_load: true,
-        atomic_store: true,
-        atomic_rmw: true,
-        atomic_cmpxchg: true,
-        ..
-    };
-    assert_true(|storage_access|::authorize_descriptor(
-        bad_obs_rw,
+    |support|::assert_true(|storage_access|::authorize_descriptor(
+        stable_rw,
+        |storage_access|::POLARITY_SHARED,
+        |storage_access|::POLARITY_SHARED,
+        99u8,
+        0u8,
+        0u8
+    ) == |storage_access|::AUTH_INVALID_ORDERING);
+    |support|::assert_true(|storage_access|::authorize_descriptor(stable_rw, 2u8, |storage_access|::POLARITY_SHARED, |storage_access|::OP_READ, 0u8, 0u8) == |storage_access|::AUTH_DENIED);
+    |support|::assert_true(|storage_access|::authorize_descriptor(
+        invalid_observation_rw,
         |storage_access|::POLARITY_SHARED,
         |storage_access|::POLARITY_SHARED,
         |storage_access|::OP_READ,
@@ -282,8 +223,7 @@ public machine test_storage_access_authorization_and_restriction()
         0u8
     ) == |storage_access|::AUTH_DENIED);
 
-    // Resource profile loan restriction.
-    let auth: |storage_access|::BoundProfileAuthority = |storage_access|::BoundProfileAuthority {
+    let authority: |storage_access|::BoundProfileAuthority = |storage_access|::BoundProfileAuthority {
         base: 4096u64,
         length: 1024u64,
         address_space: 1u64,
@@ -293,239 +233,167 @@ public machine test_storage_access_authorization_and_restriction()
         lineage_root: 5u64,
         required_rights_mask: 3u64
     };
-    let loan_ok: |storage_access|::ExtentLoanMeta = |storage_access|::ExtentLoanMeta {
-        base: 4224u64,
-        length: 256u64,
-        address_space: 1u64,
-        provenance: 2u64,
-        era: 3u64,
-        origin: 4u64,
-        lineage_root: 5u64,
-        rights_mask: 7u64
-    };
-    let loan_bad_rights: |storage_access|::ExtentLoanMeta = |storage_access|::ExtentLoanMeta {
-        base: 4224u64,
-        length: 256u64,
-        address_space: 1u64,
-        provenance: 2u64,
-        era: 3u64,
-        origin: 4u64,
-        lineage_root: 5u64,
-        rights_mask: 1u64
-    };
-    let loan_oob: |storage_access|::ExtentLoanMeta = |storage_access|::ExtentLoanMeta {
-        base: 5000u64,
-        length: 256u64,
-        address_space: 1u64,
-        provenance: 2u64,
-        era: 3u64,
-        origin: 4u64,
-        lineage_root: 5u64,
-        rights_mask: 7u64
-    };
-    assert_true(|storage_access|::restrict_profile_to_loan(auth, loan_ok) == |storage_access|::RESTRICT_OK);
-    assert_true(|storage_access|::restrict_profile_to_loan(auth, loan_bad_rights) == |storage_access|::RESTRICT_LACKS_RIGHTS);
-    assert_true(|storage_access|::restrict_profile_to_loan(auth, loan_oob) == |storage_access|::RESTRICT_OUT_OF_RANGE);
+    |support|::assert_true(|storage_access|::restrict_profile_to_loan(authority, |support|::make_extent_loan_meta(4224u64, 7u64)) == |storage_access|::RESTRICT_OK);
+    |support|::assert_true(|storage_access|::restrict_profile_to_loan(authority, |support|::make_extent_loan_meta(4224u64, 1u64)) == |storage_access|::RESTRICT_LACKS_RIGHTS);
+    |support|::assert_true(|storage_access|::restrict_profile_to_loan(authority, |support|::make_extent_loan_meta(5000u64, 7u64)) == |storage_access|::RESTRICT_OUT_OF_RANGE);
 }
 
 public machine test_guest_address_table_and_layout()
     satisfies InterpreterMemoryPrimitivesTests::run
     crashes? Trap
 {
-    // 1. Stateful GuestAddressTable: alloc_machine, insert_storage, get_storage, find_guest_span.
     mutable by_machine: [u64; 8];
     mutable by_storage: [|guest_memory|::GuestStorageEntry; 8];
     mutable spans: [|guest_memory|::GuestExposedSpanMeta; 8];
     mutable span_rows: [|guest_memory|::GuestSpanRow; 8];
-    let coords: [|storage_addresses|::Coordinate; 3] = [
-        |storage_addresses|::Coordinate { kind: |storage_addresses|::COORD_FIELD, value: 1u64 },
-        |storage_addresses|::Coordinate { kind: |storage_addresses|::COORD_FIELD, value: 2u64 },
-        |storage_addresses|::Coordinate { kind: |storage_addresses|::COORD_FIXED_INDEX, value: 0u64 }
+    let coordinates: [|storage_addresses|::Coordinate; 3] = [
+        |support|::make_coordinate(|storage_addresses|::COORD_FIELD, 1u64),
+        |support|::make_coordinate(|storage_addresses|::COORD_FIELD, 2u64),
+        |support|::make_coordinate(|storage_addresses|::COORD_FIXED_INDEX, 0u64)
     ];
 
     let initial_address_table: |guest_memory|::GuestAddressTableState = |guest_memory|::guest_address_table_state_new();
-    let invalid_machine_zero: |guest_memory|::GuestAllocResult = |guest_memory|::guest_address_table_alloc_machine(
-        initial_address_table,
-        @mutable by_machine[..],
-        0u64
-    );
-    assert_true(!invalid_machine_zero.ok);
+    |support|::assert_true(!|guest_memory|::guest_address_table_alloc_machine(initial_address_table, @mutable by_machine[..], 0u64).ok);
     let allocated_machine_three: |guest_memory|::GuestAllocResult = |guest_memory|::guest_address_table_alloc_machine(
         initial_address_table,
         @mutable by_machine[..],
         3u64
     );
-    assert_true(allocated_machine_three.ok && allocated_machine_three.address == |guest_memory|::GUEST_MACHINE_BASE && allocated_machine_three.next_state.by_machine_len == 3u64);
-    assert_true(by_machine[0u64] == 0u64 && by_machine[1u64] == 0u64 && by_machine[2u64] == |guest_memory|::GUEST_MACHINE_BASE);
+    |support|::assert_true(allocated_machine_three.ok && allocated_machine_three.address == |guest_memory|::GUEST_MACHINE_BASE && allocated_machine_three.next_state.by_machine_len == 3u64
+        && by_machine[0u64] == 0u64 && by_machine[1u64] == 0u64 && by_machine[2u64] == |guest_memory|::GUEST_MACHINE_BASE);
     let duplicate_machine_three: |guest_memory|::GuestAllocResult = |guest_memory|::guest_address_table_alloc_machine(
         allocated_machine_three.next_state,
         @mutable by_machine[..],
         3u64
     );
-    assert_true(duplicate_machine_three.ok && duplicate_machine_three.address == |guest_memory|::GUEST_MACHINE_BASE && duplicate_machine_three.next_state.machine_cursor == allocated_machine_three.next_state.machine_cursor);
+    |support|::assert_true(duplicate_machine_three.ok && duplicate_machine_three.address == |guest_memory|::GUEST_MACHINE_BASE && duplicate_machine_three.next_state.machine_cursor == allocated_machine_three.next_state.machine_cursor);
     let allocated_machine_one: |guest_memory|::GuestAllocResult = |guest_memory|::guest_address_table_alloc_machine(
         duplicate_machine_three.next_state,
         @mutable by_machine[..],
         1u64
     );
-    assert_true(allocated_machine_one.ok && allocated_machine_one.address == |guest_memory|::GUEST_MACHINE_BASE + 8u64);
+    |support|::assert_true(allocated_machine_one.ok && allocated_machine_one.address == |guest_memory|::GUEST_MACHINE_BASE + 8u64);
 
-    let k_a: |guest_memory|::GuestStorageKey = |guest_memory|::GuestStorageKey { namespace: 1u64, root: 10u64, path_len: 1u64, .. };
-    let k_b: |guest_memory|::GuestStorageKey = |guest_memory|::GuestStorageKey {
-        namespace: 1u64,
-        root: 20u64,
-        path_start: 1u64,
-        path_len: 1u64
-    };
-    let k_c: |guest_memory|::GuestStorageKey = |guest_memory|::GuestStorageKey { namespace: 1u64, root: 30u64, path_len: 1u64, .. };
-    let k_d: |guest_memory|::GuestStorageKey = |guest_memory|::GuestStorageKey {
-        namespace: 1u64,
-        root: 40u64,
-        path_start: 2u64,
-        path_len: 1u64
-    };
-    let k_e: |guest_memory|::GuestStorageKey = |guest_memory|::GuestStorageKey { namespace: 2u64, root: 5u64, .. };
-    let base_span: |guest_memory|::GuestExposedSpanMeta = |guest_memory|::GuestExposedSpanMeta {
-        byte_len: 12u64,
-        has_referent: true,
-        referent_place: 1u64,
-        has_structural_type: true,
-        structural_type: 1u64,
-        pointer_bytes: 8u64,
-        ..
-    };
-    let big_span: |guest_memory|::GuestExposedSpanMeta = |guest_memory|::GuestExposedSpanMeta {
-        byte_len: 20u64,
-        has_referent: true,
-        referent_place: 2u64,
-        has_structural_type: true,
-        structural_type: 2u64,
-        pointer_bytes: 8u64,
-        ..
-    };
+    let key_alpha: |guest_memory|::GuestStorageKey = |support|::make_guest_storage_key(1u64, 10u64, 0u64, 1u64);
+    let key_beta: |guest_memory|::GuestStorageKey = |support|::make_guest_storage_key(1u64, 20u64, 1u64, 1u64);
+    let key_gamma: |guest_memory|::GuestStorageKey = |support|::make_guest_storage_key(1u64, 30u64, 0u64, 1u64);
+    let key_delta: |guest_memory|::GuestStorageKey = |support|::make_guest_storage_key(1u64, 40u64, 2u64, 1u64);
+    let key_epsilon: |guest_memory|::GuestStorageKey = |support|::make_guest_storage_key(2u64, 5u64, 0u64, 0u64);
+    let base_span: |guest_memory|::GuestExposedSpanMeta = |support|::make_exposed_span_meta(12u64, 1u64, 1u64);
+    let large_span: |guest_memory|::GuestExposedSpanMeta = |support|::make_exposed_span_meta(20u64, 2u64, 2u64);
 
-    // Insert out of order (c, a, e, b, d) to exercise all endpoint & middle binary-search paths.
-    let first_storage_insertion: |guest_memory|::GuestInsertResult = |guest_memory|::guest_address_table_insert_storage(
+    let insert_first: |guest_memory|::GuestInsertResult = |guest_memory|::guest_address_table_insert_storage(
         allocated_machine_one.next_state,
         @mutable by_storage[..],
         @mutable spans[..],
         @mutable span_rows[..],
-        @coords[..],
-        k_c,
-        @coords[..],
+        @coordinates[..],
+        key_gamma,
+        @coordinates[..],
         base_span
     );
-    assert_true(first_storage_insertion.ok && first_storage_insertion.inserted && first_storage_insertion.address == |guest_memory|::GUEST_STORAGE_BASE);
-    // Min advance is 16 bytes for byte_len == 12.
-    let second_storage_insertion: |guest_memory|::GuestInsertResult = |guest_memory|::guest_address_table_insert_storage(
-        first_storage_insertion.next_state,
+    |support|::assert_true(insert_first.ok && insert_first.inserted && insert_first.address == |guest_memory|::GUEST_STORAGE_BASE);
+    let insert_second: |guest_memory|::GuestInsertResult = |guest_memory|::guest_address_table_insert_storage(
+        insert_first.next_state,
         @mutable by_storage[..],
         @mutable spans[..],
         @mutable span_rows[..],
-        @coords[..],
-        k_a,
-        @coords[..],
-        big_span
+        @coordinates[..],
+        key_alpha,
+        @coordinates[..],
+        large_span
     );
-    assert_true(second_storage_insertion.ok && second_storage_insertion.inserted && second_storage_insertion.address == |guest_memory|::GUEST_STORAGE_BASE + 16u64);
-    // Align up 20 to 32 bytes.
-    let third_storage_insertion: |guest_memory|::GuestInsertResult = |guest_memory|::guest_address_table_insert_storage(
-        second_storage_insertion.next_state,
+    |support|::assert_true(insert_second.ok && insert_second.inserted && insert_second.address == |guest_memory|::GUEST_STORAGE_BASE + 16u64);
+    let insert_third: |guest_memory|::GuestInsertResult = |guest_memory|::guest_address_table_insert_storage(
+        insert_second.next_state,
         @mutable by_storage[..],
         @mutable spans[..],
         @mutable span_rows[..],
-        @coords[..],
-        k_e,
-        @coords[..],
+        @coordinates[..],
+        key_epsilon,
+        @coordinates[..],
         base_span
     );
-    assert_true(third_storage_insertion.ok && third_storage_insertion.inserted && third_storage_insertion.address == |guest_memory|::GUEST_STORAGE_BASE + 48u64);
-    let i4: |guest_memory|::GuestInsertResult = |guest_memory|::guest_address_table_insert_storage(
-        third_storage_insertion.next_state,
+    |support|::assert_true(insert_third.ok && insert_third.inserted && insert_third.address == |guest_memory|::GUEST_STORAGE_BASE + 48u64);
+    let insert_fourth: |guest_memory|::GuestInsertResult = |guest_memory|::guest_address_table_insert_storage(
+        insert_third.next_state,
         @mutable by_storage[..],
         @mutable spans[..],
         @mutable span_rows[..],
-        @coords[..],
-        k_b,
-        @coords[..],
+        @coordinates[..],
+        key_beta,
+        @coordinates[..],
         base_span
     );
-    assert_true(i4.ok && i4.inserted && i4.address == |guest_memory|::GUEST_STORAGE_BASE + 64u64);
-    let i5: |guest_memory|::GuestInsertResult = |guest_memory|::guest_address_table_insert_storage(
-        i4.next_state,
+    |support|::assert_true(insert_fourth.ok && insert_fourth.inserted && insert_fourth.address == |guest_memory|::GUEST_STORAGE_BASE + 64u64);
+    let insert_fifth: |guest_memory|::GuestInsertResult = |guest_memory|::guest_address_table_insert_storage(
+        insert_fourth.next_state,
         @mutable by_storage[..],
         @mutable spans[..],
         @mutable span_rows[..],
-        @coords[..],
-        k_d,
-        @coords[..],
+        @coordinates[..],
+        key_delta,
+        @coordinates[..],
         base_span
     );
-    assert_true(i5.ok && i5.inserted && i5.address == |guest_memory|::GUEST_STORAGE_BASE + 80u64);
-    // Duplicate insert returns existing base without advancing cursor.
-    let i_dup: |guest_memory|::GuestInsertResult = |guest_memory|::guest_address_table_insert_storage(
-        i5.next_state,
+    |support|::assert_true(insert_fifth.ok && insert_fifth.inserted && insert_fifth.address == |guest_memory|::GUEST_STORAGE_BASE + 80u64);
+    let insert_duplicate: |guest_memory|::GuestInsertResult = |guest_memory|::guest_address_table_insert_storage(
+        insert_fifth.next_state,
         @mutable by_storage[..],
         @mutable spans[..],
         @mutable span_rows[..],
-        @coords[..],
-        k_b,
-        @coords[..],
+        @coordinates[..],
+        key_beta,
+        @coordinates[..],
         base_span
     );
-    assert_true(i_dup.ok && !i_dup.inserted && i_dup.address == |guest_memory|::GUEST_STORAGE_BASE + 64u64 && i_dup.next_state.spans_len == 5u64);
+    |support|::assert_true(insert_duplicate.ok && !insert_duplicate.inserted && insert_duplicate.address == |guest_memory|::GUEST_STORAGE_BASE + 64u64
+        && insert_duplicate.next_state.spans_len == 5u64);
 
-    // Lookup first, middle, last, and missing keys.
-    let g_a: |guest_memory|::GuestLookupResult = |guest_memory|::guest_address_table_get_storage(
-        i_dup.next_state,
+    let get_alpha: |guest_memory|::GuestLookupResult = |guest_memory|::guest_address_table_get_storage(
+        insert_duplicate.next_state,
         @by_storage[..],
-        @coords[..],
-        k_a,
-        @coords[..]
+        @coordinates[..],
+        key_alpha,
+        @coordinates[..]
     );
-    let g_c: |guest_memory|::GuestLookupResult = |guest_memory|::guest_address_table_get_storage(
-        i_dup.next_state,
+    let get_gamma: |guest_memory|::GuestLookupResult = |guest_memory|::guest_address_table_get_storage(
+        insert_duplicate.next_state,
         @by_storage[..],
-        @coords[..],
-        k_c,
-        @coords[..]
+        @coordinates[..],
+        key_gamma,
+        @coordinates[..]
     );
-    let g_e: |guest_memory|::GuestLookupResult = |guest_memory|::guest_address_table_get_storage(
-        i_dup.next_state,
+    let get_epsilon: |guest_memory|::GuestLookupResult = |guest_memory|::guest_address_table_get_storage(
+        insert_duplicate.next_state,
         @by_storage[..],
-        @coords[..],
-        k_e,
-        @coords[..]
+        @coordinates[..],
+        key_epsilon,
+        @coordinates[..]
     );
-    let k_missing: |guest_memory|::GuestStorageKey = |guest_memory|::GuestStorageKey { namespace: 1u64, root: 25u64, .. };
-    let g_miss: |guest_memory|::GuestLookupResult = |guest_memory|::guest_address_table_get_storage(
-        i_dup.next_state,
+    let get_missing: |guest_memory|::GuestLookupResult = |guest_memory|::guest_address_table_get_storage(
+        insert_duplicate.next_state,
         @by_storage[..],
-        @coords[..],
-        k_missing,
-        @coords[..]
+        @coordinates[..],
+        |support|::make_guest_storage_key(1u64, 25u64, 0u64, 0u64),
+        @coordinates[..]
     );
-    assert_true(g_a.found && g_a.address == |guest_memory|::GUEST_STORAGE_BASE + 16u64);
-    assert_true(g_c.found && g_c.address == |guest_memory|::GUEST_STORAGE_BASE);
-    assert_true(g_e.found && g_e.address == |guest_memory|::GUEST_STORAGE_BASE + 48u64);
-    assert_true(!g_miss.found);
+    |support|::assert_true(get_alpha.found && get_alpha.address == |guest_memory|::GUEST_STORAGE_BASE + 16u64 && get_gamma.found && get_gamma.address == |guest_memory|::GUEST_STORAGE_BASE
+        && get_epsilon.found && get_epsilon.address == |guest_memory|::GUEST_STORAGE_BASE + 48u64 && !get_missing.found);
 
-    // find_guest_span resolves directly against span_rows populated by insert_storage.
     let found_span: |guest_memory|::FindSpanResult = |guest_memory|::find_guest_span(@span_rows[..], 5u64, |guest_memory|::GUEST_STORAGE_BASE + 20u64, 8u64);
-    assert_true(found_span.found && found_span.span_idx == 1u64 && found_span.offset == 4u64);
+    |support|::assert_true(found_span.found && found_span.span_idx == 1u64 && found_span.offset == 4u64);
 
     // 2. Structural type layout & record_field_offsets.
-    let u8_scalar: |guest_memory|::GuestScalarType = |guest_memory|::GuestScalarType { kind: |guest_memory|::SCALAR_KIND_INT, bits: 8u64, .. };
-    let u32_scalar: |guest_memory|::GuestScalarType = |guest_memory|::GuestScalarType { kind: |guest_memory|::SCALAR_KIND_INT, bits: 32u64, .. };
-    let u64_scalar: |guest_memory|::GuestScalarType = |guest_memory|::GuestScalarType { kind: |guest_memory|::SCALAR_KIND_INT, bits: 64u64, .. };
+    let u8_scalar: |guest_memory|::GuestScalarType = |support|::make_int_scalar_type(8u64, false);
+    let u32_scalar: |guest_memory|::GuestScalarType = |support|::make_int_scalar_type(32u64, false);
+    let u64_scalar: |guest_memory|::GuestScalarType = |support|::make_int_scalar_type(64u64, false);
     let empty_scalar: |guest_memory|::GuestScalarType = |guest_memory|::GuestScalarType { kind: |guest_memory|::SCALAR_KIND_BOOL, .. };
 
     let fields: [|guest_memory|::GuestRecordFieldDecl; 5] = [
-        // Auto record (indices 0..3): u8 (off 0), erased u64 (skipped), u32 (aligned to 4, sz 4 -> total 8, align 4).
         |guest_memory|::GuestRecordFieldDecl { is_scalar: true, scalar: u8_scalar, .. },
         |guest_memory|::GuestRecordFieldDecl { is_erased: true, is_scalar: true, scalar: u64_scalar, .. },
         |guest_memory|::GuestRecordFieldDecl { is_scalar: true, scalar: u32_scalar, .. },
-        // Authored record (indices 3..5): u8 at offset 2, structural auto-record (id 10) at offset 8 -> end 16, align 8 (from authored_byte_alignment).
         |guest_memory|::GuestRecordFieldDecl {
             is_scalar: true,
             scalar: u8_scalar,
@@ -549,18 +417,8 @@ public machine test_guest_address_table_and_layout()
             scalar: u8_scalar,
             ..
         },
-        |guest_memory|::GuestStructuralTypeDecl {
-            type_id: 2u64,
-            shape: |guest_memory|::GUEST_TYPE_SHAPE_REFERENCE,
-            scalar: empty_scalar,
-            ..
-        },
-        |guest_memory|::GuestStructuralTypeDecl {
-            type_id: 3u64,
-            shape: |guest_memory|::GUEST_TYPE_SHAPE_ELEMENT_VIEW,
-            scalar: empty_scalar,
-            ..
-        },
+        |support|::make_guest_type_decl_simple(2u64, |guest_memory|::GUEST_TYPE_SHAPE_REFERENCE),
+        |support|::make_guest_type_decl_simple(3u64, |guest_memory|::GUEST_TYPE_SHAPE_ELEMENT_VIEW),
         |guest_memory|::GuestStructuralTypeDecl {
             type_id: 4u64,
             shape: |guest_memory|::GUEST_TYPE_SHAPE_BYTE_SEQ_OWNED,
@@ -596,120 +454,113 @@ public machine test_guest_address_table_and_layout()
         }
     ];
 
-    assert_true(|guest_memory|::is_u8_primitive_scalar_type(@types[..], 1u64));
-    assert_true(!|guest_memory|::is_u8_primitive_scalar_type(@types[..], 2u64));
+    |support|::assert_true(|guest_memory|::is_u8_primitive_scalar_type(@types[..], 1u64) && !|guest_memory|::is_u8_primitive_scalar_type(@types[..], 2u64));
 
-    let ref_sa: |guest_memory|::SizeAlign = |guest_memory|::guest_type_size_align(@types[..], @fields[..], 2u64, 8u64, 8u64);
-    assert_true(ref_sa.size == 16u64 && ref_sa.align == 8u64);
-    let view_sa: |guest_memory|::SizeAlign = |guest_memory|::guest_type_size_align(@types[..], @fields[..], 3u64, 4u64, 8u64);
-    assert_true(view_sa.size == 8u64 && view_sa.align == 4u64);
-    let owned_sa: |guest_memory|::SizeAlign = |guest_memory|::guest_type_size_align(@types[..], @fields[..], 4u64, 8u64, 8u64);
-    assert_true(owned_sa.size == 24u64 && owned_sa.align == 1u64);
-    let auto_sa: |guest_memory|::SizeAlign = |guest_memory|::guest_type_size_align(@types[..], @fields[..], 10u64, 8u64, 8u64);
-    assert_true(auto_sa.size == 8u64 && auto_sa.align == 4u64);
-    let auth_sa: |guest_memory|::SizeAlign = |guest_memory|::guest_type_size_align(@types[..], @fields[..], 11u64, 8u64, 8u64);
-    assert_true(auth_sa.size == 16u64 && auth_sa.align == 8u64);
-    let array_sa: |guest_memory|::SizeAlign = |guest_memory|::guest_type_size_align(@types[..], @fields[..], 12u64, 8u64, 8u64);
-    assert_true(array_sa.size == 24u64 && array_sa.align == 4u64);
+    let ref_layout: |guest_memory|::SizeAlign = |guest_memory|::guest_type_size_align(@types[..], @fields[..], 2u64, 8u64, 8u64);
+    let view_layout: |guest_memory|::SizeAlign = |guest_memory|::guest_type_size_align(@types[..], @fields[..], 3u64, 4u64, 8u64);
+    let owned_layout: |guest_memory|::SizeAlign = |guest_memory|::guest_type_size_align(@types[..], @fields[..], 4u64, 8u64, 8u64);
+    let auto_layout: |guest_memory|::SizeAlign = |guest_memory|::guest_type_size_align(@types[..], @fields[..], 10u64, 8u64, 8u64);
+    let authored_layout: |guest_memory|::SizeAlign = |guest_memory|::guest_type_size_align(@types[..], @fields[..], 11u64, 8u64, 8u64);
+    let array_layout: |guest_memory|::SizeAlign = |guest_memory|::guest_type_size_align(@types[..], @fields[..], 12u64, 8u64, 8u64);
+    |support|::assert_true(ref_layout.size == 16u64 && ref_layout.align == 8u64 && view_layout.size == 8u64 && view_layout.align == 4u64 && owned_layout.size == 24u64
+        && owned_layout.align == 1u64);
+    |support|::assert_true(auto_layout.size == 8u64 && auto_layout.align == 4u64 && authored_layout.size == 16u64 && authored_layout.align == 8u64
+        && array_layout.size == 24u64 && array_layout.align == 4u64);
 
     mutable offsets: [|guest_memory|::RecordFieldOffsetRow; 4];
-    let n_auto: u64 = |guest_memory|::guest_record_field_offsets(@types[..], @fields[..], 0u64, 3u64, false, 8u64, 8u64, @mutable offsets[..]);
-    assert_true(n_auto == 2u64);
-    assert_true(offsets[0u64].field_idx == 0u64 && offsets[0u64].byte_offset == 0u64 && offsets[0u64].byte_size == 1u64);
-    assert_true(offsets[1u64].field_idx == 2u64 && offsets[1u64].byte_offset == 4u64 && offsets[1u64].byte_size == 4u64);
-
-    let n_auth: u64 = |guest_memory|::guest_record_field_offsets(@types[..], @fields[..], 3u64, 2u64, true, 8u64, 8u64, @mutable offsets[..]);
-    assert_true(n_auth == 2u64);
-    assert_true(offsets[0u64].field_idx == 0u64 && offsets[0u64].byte_offset == 2u64 && offsets[0u64].byte_size == 1u64);
-    assert_true(offsets[1u64].field_idx == 1u64 && offsets[1u64].byte_offset == 8u64 && offsets[1u64].byte_size == 8u64);
+    |support|::assert_true(|guest_memory|::guest_record_field_offsets(@types[..], @fields[..], 0u64, 3u64, false, 8u64, 8u64, @mutable offsets[..]) == 2u64);
+    |support|::assert_true(offsets[0u64].field_idx == 0u64 && offsets[0u64].byte_offset == 0u64 && offsets[0u64].byte_size == 1u64 && offsets[1u64].field_idx == 2u64
+        && offsets[1u64].byte_offset == 4u64 && offsets[1u64].byte_size == 4u64);
+    |support|::assert_true(|guest_memory|::guest_record_field_offsets(@types[..], @fields[..], 3u64, 2u64, true, 8u64, 8u64, @mutable offsets[..]) == 2u64);
+    |support|::assert_true(offsets[0u64].field_idx == 0u64 && offsets[0u64].byte_offset == 2u64 && offsets[0u64].byte_size == 1u64 && offsets[1u64].field_idx == 1u64
+        && offsets[1u64].byte_offset == 8u64 && offsets[1u64].byte_size == 8u64);
 }
 
 public machine test_guest_scalar_codec_and_array_ranges()
     satisfies InterpreterMemoryPrimitivesTests::run
     crashes? Trap
 {
-    // 1. zero_scalar_for_type rejects callable, accepts bool/f32/f64/int.
     let callable_type: |guest_memory|::GuestScalarType = |guest_memory|::GuestScalarType { kind: |guest_memory|::SCALAR_KIND_CALLABLE, .. };
-    assert_true(!|guest_memory|::zero_scalar_for_type(callable_type).ok);
+    |support|::assert_true(!|guest_memory|::zero_scalar_for_type(callable_type).ok);
 
-    // 2. Signed 12-bit sign extension across 128 bits (0xFFFF -> -1i128 => lo = U64_MAX, hi = U64_MAX;
-    //    0xF7FF -> +2047i128 with upper garbage nibble masked out).
-    let i12_type: |guest_memory|::GuestScalarType = |guest_memory|::GuestScalarType {
-        kind: |guest_memory|::SCALAR_KIND_INT,
-        bits: 12u64,
-        is_signed: true,
-        ..
-    };
-    let u12_type: |guest_memory|::GuestScalarType = |guest_memory|::GuestScalarType { kind: |guest_memory|::SCALAR_KIND_INT, bits: 12u64, .. };
-    let raw_i12_neg: [u8; 2] = [255u8, 255u8];
-    let dec_i12_neg: |guest_memory|::GuestScalarDecodeResult = |guest_memory|::decode_scalar_bytes(i12_type, @raw_i12_neg[..], 8u64);
-    assert_true(dec_i12_neg.ok && dec_i12_neg.value.int_lo == 18446744073709551615u64 && dec_i12_neg.value.int_hi == 18446744073709551615u64);
-    let raw_i12_position: [u8; 2] = [255u8, 247u8];
-    let dec_i12_position: |guest_memory|::GuestScalarDecodeResult = |guest_memory|::decode_scalar_bytes(i12_type, @raw_i12_position[..], 8u64);
-    assert_true(dec_i12_position.ok && dec_i12_position.value.int_lo == 2047u64 && dec_i12_position.value.int_hi == 0u64);
-    // Unsigned 12-bit masks upper nibble (0xF7FF & 0x0FFF = 0x07FF = 2047).
-    let dec_u12: |guest_memory|::GuestScalarDecodeResult = |guest_memory|::decode_scalar_bytes(u12_type, @raw_i12_position[..], 8u64);
-    assert_true(dec_u12.ok && dec_u12.value.int_lo == 2047u64 && dec_u12.value.int_hi == 0u64);
+    let signed_i12: |guest_memory|::GuestScalarType = |support|::make_int_scalar_type(12u64, true);
+    let unsigned_u12: |guest_memory|::GuestScalarType = |support|::make_int_scalar_type(12u64, false);
+    let raw_i12_negative: [u8; 2] = [255u8, 255u8];
+    let decoded_i12_negative: |guest_memory|::GuestScalarDecodeResult = |guest_memory|::decode_scalar_bytes(signed_i12, @raw_i12_negative[..], 8u64);
+    |support|::assert_true(decoded_i12_negative.ok && decoded_i12_negative.value.int_lo == 18446744073709551615u64 && decoded_i12_negative.value.int_hi == 18446744073709551615u64);
+    let raw_i12_positive: [u8; 2] = [255u8, 247u8];
+    let decoded_i12_positive: |guest_memory|::GuestScalarDecodeResult = |guest_memory|::decode_scalar_bytes(signed_i12, @raw_i12_positive[..], 8u64);
+    let decoded_u12: |guest_memory|::GuestScalarDecodeResult = |guest_memory|::decode_scalar_bytes(unsigned_u12, @raw_i12_positive[..], 8u64);
+    |support|::assert_true(decoded_i12_positive.ok && decoded_i12_positive.value.int_lo == 2047u64 && decoded_i12_positive.value.int_hi == 0u64
+        && decoded_u12.ok && decoded_u12.value.int_lo == 2047u64 && decoded_u12.value.int_hi == 0u64);
 
-    // 3. Signed 80-bit sign extension (bit 79 = 1 -> hi upper 48 bits all 1s).
-    let i80_type: |guest_memory|::GuestScalarType = |guest_memory|::GuestScalarType {
-        kind: |guest_memory|::SCALAR_KIND_INT,
-        bits: 80u64,
-        is_signed: true,
-        ..
-    };
+    let signed_i80: |guest_memory|::GuestScalarType = |support|::make_int_scalar_type(80u64, true);
     let raw_i80: [u8; 10] = [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 128u8];
-    let dec_i80: |guest_memory|::GuestScalarDecodeResult = |guest_memory|::decode_scalar_bytes(i80_type, @raw_i80[..], 8u64);
-    assert_true(dec_i80.ok && dec_i80.value.int_lo == 1u64 && dec_i80.value.int_hi == 18446744073709518848u64);
+    let decoded_i80: |guest_memory|::GuestScalarDecodeResult = |guest_memory|::decode_scalar_bytes(signed_i80, @raw_i80[..], 8u64);
+    |support|::assert_true(decoded_i80.ok && decoded_i80.value.int_lo == 1u64 && decoded_i80.value.int_hi == 18446744073709518848u64);
 
-    // Round-trip encode -> decode for 128-bit integer and f64.
-    let u128_type: |guest_memory|::GuestScalarType = |guest_memory|::GuestScalarType { kind: |guest_memory|::SCALAR_KIND_INT, bits: 128u64, .. };
-    let v128: |guest_memory|::GuestScalarValue = |guest_memory|::GuestScalarValue {
+    let unsigned_u128: |guest_memory|::GuestScalarType = |support|::make_int_scalar_type(128u64, false);
+    let wide_value: |guest_memory|::GuestScalarValue = |guest_memory|::GuestScalarValue {
         value_kind: |guest_memory|::GUEST_SCALAR_VALUE_INT,
         int_lo: 81985529216486895u64,
         int_hi: 1147797409030816545u64,
         ..
     };
-    mutable enc_buffer: [u8; 16];
-    let enc_res: |guest_memory|::GuestScalarEncodeResult = |guest_memory|::encode_scalar_bytes(u128_type, v128, 8u64, @mutable enc_buffer[..]);
-    assert_true(enc_res.ok && enc_res.written_len == 16u64);
-    let dec_v128: |guest_memory|::GuestScalarDecodeResult = |guest_memory|::decode_scalar_bytes(u128_type, @enc_buffer[..], 8u64);
-    assert_true(dec_v128.ok && dec_v128.value.int_lo == v128.int_lo && dec_v128.value.int_hi == v128.int_hi);
+    mutable encoded_buffer: [u8; 16];
+    let encode_result: |guest_memory|::GuestScalarEncodeResult = |guest_memory|::encode_scalar_bytes(
+        unsigned_u128,
+        wide_value,
+        8u64,
+        @mutable encoded_buffer[..]
+    );
+    let decoded_wide: |guest_memory|::GuestScalarDecodeResult = |guest_memory|::decode_scalar_bytes(unsigned_u128, @encoded_buffer[..], 8u64);
+    |support|::assert_true(encode_result.ok && encode_result.written_len == 16u64 && decoded_wide.ok && decoded_wide.value.int_lo == wide_value.int_lo
+        && decoded_wide.value.int_hi == wide_value.int_hi);
 
-    // 4. Scalar array path slice and unaligned cross-element byte read/write.
-    let align_chk: |guest_memory|::CheckedU64Result = |guest_memory|::align_up_u32_checked(13u64, 8u64);
-    assert_true(align_chk.ok && align_chk.value == 16u64);
-    let step_index: [u64; 2] = [1u64, 2u64];
-    let step_length: [u64; 2] = [2u64, 3u64];
-    let slice_res: |guest_memory|::ScalarArraySliceResult = |guest_memory|::compute_scalar_array_path_slice(12u64, @step_index[..], @step_length[..], 2u64);
-    assert_true(slice_res.ok && slice_res.base_index == 10u64 && slice_res.elem_count == 2u64);
+    let checked_align: |guest_memory|::CheckedU64Result = |guest_memory|::align_up_u32_checked(13u64, 8u64);
+    |support|::assert_true(checked_align.ok && checked_align.value == 16u64);
+    let step_indices: [u64; 2] = [1u64, 2u64];
+    let step_lengths: [u64; 2] = [2u64, 3u64];
+    let slice_result: |guest_memory|::ScalarArraySliceResult = |guest_memory|::compute_scalar_array_path_slice(
+        12u64,
+        @step_indices[..],
+        @step_lengths[..],
+        2u64
+    );
+    |support|::assert_true(slice_result.ok && slice_result.base_index == 10u64 && slice_result.elem_count == 2u64);
 
-    let u32_type: |guest_memory|::GuestScalarType = |guest_memory|::GuestScalarType { kind: |guest_memory|::SCALAR_KIND_INT, bits: 32u64, .. };
-    let z_u32: |guest_memory|::GuestScalarDecodeResult = |guest_memory|::zero_scalar_for_type(u32_type);
-    assert_true(z_u32.ok);
-    mutable cells: [|guest_memory|::GuestScalarValue; 3] = [z_u32.value, z_u32.value, z_u32.value];
-    mutable initial_flags: [bool8; 3] = [false, false, false];
-    // Write 4 bytes starting at byte offset 2 (spans upper 2 bytes of elem 0 and lower 2 bytes of elem 1).
+    let unsigned_u32: |guest_memory|::GuestScalarType = |support|::make_int_scalar_type(32u64, false);
+    let zero_u32: |guest_memory|::GuestScalarDecodeResult = |guest_memory|::zero_scalar_for_type(unsigned_u32);
+    |support|::assert_true(zero_u32.ok);
+    mutable cells: [|guest_memory|::GuestScalarValue; 3] = [zero_u32.value, zero_u32.value, zero_u32.value];
+    mutable initialized_flags: [bool8; 3] = [false, false, false];
     let payload: [u8; 4] = [17u8, 34u8, 51u8, 68u8];
-    assert_true(|guest_memory|::write_scalar_array_range_bytes(@mutable cells[..], @mutable initial_flags[..], 0u64, 3u64, u32_type, 8u64, 2u64, @payload[..]));
-    assert_true(initial_flags[0u64] && initial_flags[1u64] && !initial_flags[2u64]);
-    // elem 0 = 0x22110000 = 571539456; elem 1 = 0x00004433 = 17459.
-    assert_true(cells[0u64].int_lo == 571539456u64 && cells[1u64].int_lo == 17459u64);
+    |support|::assert_true(|guest_memory|::write_scalar_array_range_bytes(
+        @mutable cells[..],
+        @mutable initialized_flags[..],
+        0u64,
+        3u64,
+        unsigned_u32,
+        8u64,
+        2u64,
+        @payload[..]
+    ));
+    |support|::assert_true(initialized_flags[0u64] && initialized_flags[1u64] && !initialized_flags[2u64] && cells[0u64].int_lo == 571539456u64
+        && cells[1u64].int_lo == 17459u64);
 
     mutable readback: [u8; 4];
-    assert_true(|guest_memory|::read_scalar_array_range_bytes(@cells[..], 0u64, 3u64, u32_type, 8u64, 2u64, @mutable readback[..]));
-    assert_true(readback[0u64] == 17u8 && readback[1u64] == 34u8 && readback[2u64] == 51u8 && readback[3u64] == 68u8);
+    |support|::assert_true(|guest_memory|::read_scalar_array_range_bytes(@cells[..], 0u64, 3u64, unsigned_u32, 8u64, 2u64, @mutable readback[..]));
+    |support|::assert_true(readback[0u64] == 17u8 && readback[1u64] == 34u8 && readback[2u64] == 51u8 && readback[3u64] == 68u8);
 }
 
 public machine test_storage_address_byte_range_offset_and_endpoints()
     satisfies InterpreterMemoryPrimitivesTests::run
     crashes? Trap
 {
-    // 1. byte_range and byte_offset on ScalarStorageAddress.
-    let pool: [|storage_addresses|::Coordinate; 3] = [
-        |storage_addresses|::Coordinate { kind: |storage_addresses|::COORD_FIELD, value: 4u64 },
-        |storage_addresses|::Coordinate { kind: |storage_addresses|::COORD_FIXED_INDEX, value: 10u64 },
-        |storage_addresses|::Coordinate { kind: |storage_addresses|::COORD_FIELD, value: 9u64 }
+    let coordinate_pool: [|storage_addresses|::Coordinate; 3] = [
+        |support|::make_coordinate(|storage_addresses|::COORD_FIELD, 4u64),
+        |support|::make_coordinate(|storage_addresses|::COORD_FIXED_INDEX, 10u64),
+        |support|::make_coordinate(|storage_addresses|::COORD_FIELD, 9u64)
     ];
     let address_ok: |storage_addresses|::ScalarStorageAddress = |storage_addresses|::ScalarStorageAddress { namespace: 2u64, root: 77u64, path_len: 2u64, .. };
     let address_bad_tail: |storage_addresses|::ScalarStorageAddress = |storage_addresses|::ScalarStorageAddress {
@@ -719,49 +570,40 @@ public machine test_storage_address_byte_range_offset_and_endpoints()
         ..
     };
 
-    let br1: |storage_addresses|::ByteRangeResult = |storage_addresses|::scalar_storage_address_byte_range(address_ok, @pool[..], 3u64, 5u64);
-    assert_true(br1.status == |storage_addresses|::ADDR_STATUS_OK && br1.range.path_len == 1u64 && br1.range.start == 13u64 && br1.range.end == 18u64);
-    let br_bad: |storage_addresses|::ByteRangeResult = |storage_addresses|::scalar_storage_address_byte_range(address_bad_tail, @pool[..], 0u64, 1u64);
-    assert_true(br_bad.status == |storage_addresses|::ADDR_STATUS_MALFORMED);
-    let br_ovf: |storage_addresses|::ByteRangeResult = |storage_addresses|::scalar_storage_address_byte_range(
+    let range_result: |storage_addresses|::ByteRangeResult = |storage_addresses|::scalar_storage_address_byte_range(
         address_ok,
-        @pool[..],
-        18446744073709551610u64,
-        1u64
+        @coordinate_pool[..],
+        3u64,
+        5u64
     );
-    assert_true(br_ovf.status == |storage_addresses|::ADDR_STATUS_EXHAUSTED);
+    |support|::assert_true(range_result.status == |storage_addresses|::ADDR_STATUS_OK && range_result.range.path_len == 1u64 && range_result.range.start == 13u64
+        && range_result.range.end == 18u64);
+    |support|::assert_true(|storage_addresses|::scalar_storage_address_byte_range(address_bad_tail, @coordinate_pool[..], 0u64, 1u64).status == |storage_addresses|::ADDR_STATUS_MALFORMED);
+    |support|::assert_true(|storage_addresses|::scalar_storage_address_byte_range(address_ok, @coordinate_pool[..], 18446744073709551610u64, 1u64).status == |storage_addresses|::ADDR_STATUS_EXHAUSTED);
 
-    mutable destination_coords: [|storage_addresses|::Coordinate; 8];
-    let bo: |storage_addresses|::AddressBuildResult = |storage_addresses|::scalar_storage_address_byte_offset(
+    mutable destination_coordinates: [|storage_addresses|::Coordinate; 8];
+    let offset_result: |storage_addresses|::AddressBuildResult = |storage_addresses|::scalar_storage_address_byte_offset(
         address_ok,
-        @pool[..],
+        @coordinate_pool[..],
         5u64,
-        @mutable destination_coords[..],
+        @mutable destination_coordinates[..],
         0u64
     );
-    assert_true(bo.status == |storage_addresses|::ADDR_STATUS_OK && bo.has_namespace && bo.address.path_len == 2u64);
-    assert_true(destination_coords[0u64].kind == |storage_addresses|::COORD_FIELD && destination_coords[0u64].value == 4u64);
-    assert_true(destination_coords[1u64].kind == |storage_addresses|::COORD_FIXED_INDEX && destination_coords[1u64].value == 15u64);
+    |support|::assert_true(offset_result.status == |storage_addresses|::ADDR_STATUS_OK && offset_result.has_namespace && offset_result.address.path_len == 2u64);
+    |support|::assert_true(destination_coordinates[0u64].kind == |storage_addresses|::COORD_FIELD && destination_coordinates[0u64].value == 4u64
+        && destination_coordinates[1u64].kind == |storage_addresses|::COORD_FIXED_INDEX && destination_coordinates[1u64].value == 15u64);
 
-    // 2. path_coordinates & build_scalar_storage_address (borrowed override vs member vs case payload).
     let segments: [|storage_addresses|::PathSegmentInput; 3] = [
         |storage_addresses|::PathSegmentInput { kind: |storage_addresses|::PATH_SEG_FIELD, value: 11u64 },
         |storage_addresses|::PathSegmentInput { kind: |storage_addresses|::PATH_SEG_CASE, value: 2u64 },
         |storage_addresses|::PathSegmentInput { kind: |storage_addresses|::PATH_SEG_OTHER, value: 0u64 }
     ];
-    let bad_segments: |storage_addresses|::PathCoordsResult = |storage_addresses|::push_path_coordinates(
-        @segments[..],
-        0u64,
-        3u64,
-        @mutable destination_coords[..],
-        0u64
-    );
-    assert_true(bad_segments.status == |storage_addresses|::ADDR_STATUS_MALFORMED);
+    |support|::assert_true(|storage_addresses|::push_path_coordinates(@segments[..], 0u64, 3u64, @mutable destination_coordinates[..], 0u64).status == |storage_addresses|::ADDR_STATUS_MALFORMED);
 
     let field_address: |storage_addresses|::AddressBuildResult = |storage_addresses|::build_scalar_storage_address(
         false,
         address_ok,
-        @pool[..],
+        @coordinate_pool[..],
         true,
         5u64,
         |storage_addresses|::ADDRESS_KEY_FIELD,
@@ -771,19 +613,18 @@ public machine test_storage_address_byte_range_offset_and_endpoints()
         2u64,
         |storage_addresses|::FIELD_NS_CASE_PAYLOAD,
         7u64,
-        @mutable destination_coords[..],
+        @mutable destination_coordinates[..],
         0u64
     );
-    assert_true(field_address.status == |storage_addresses|::ADDR_STATUS_OK && field_address.address.namespace == 5u64 && field_address.address.root == 99u64
+    |support|::assert_true(field_address.status == |storage_addresses|::ADDR_STATUS_OK && field_address.address.namespace == 5u64 && field_address.address.root == 99u64
         && field_address.address.path_len == 3u64);
-    assert_true(destination_coords[0u64].kind == |storage_addresses|::COORD_FIELD && destination_coords[1u64].kind == |storage_addresses|::COORD_CASE
-        && destination_coords[2u64].kind == |storage_addresses|::COORD_CASE_PAYLOAD_FIELD && destination_coords[2u64].value == 7u64);
+    |support|::assert_true(destination_coordinates[0u64].kind == |storage_addresses|::COORD_FIELD && destination_coordinates[1u64].kind == |storage_addresses|::COORD_CASE
+        && destination_coordinates[2u64].kind == |storage_addresses|::COORD_CASE_PAYLOAD_FIELD && destination_coordinates[2u64].value == 7u64);
 
-    // Borrowed override wins even if exposure namespace is absent.
     let override_address: |storage_addresses|::AddressBuildResult = |storage_addresses|::build_scalar_storage_address(
         true,
         address_ok,
-        @pool[..],
+        @coordinate_pool[..],
         false,
         0u64,
         |storage_addresses|::ADDRESS_KEY_SCALAR,
@@ -793,13 +634,12 @@ public machine test_storage_address_byte_range_offset_and_endpoints()
         0u64,
         |storage_addresses|::FIELD_NS_MEMBER,
         0u64,
-        @mutable destination_coords[..],
+        @mutable destination_coordinates[..],
         0u64
     );
-    assert_true(override_address.status == |storage_addresses|::ADDR_STATUS_OK && override_address.address.namespace == 2u64 && override_address.address.root == 77u64);
+    |support|::assert_true(override_address.status == |storage_addresses|::ADDR_STATUS_OK && override_address.address.namespace == 2u64 && override_address.address.root == 77u64);
 
-    // 3. route_storage_location_endpoint: aggregate re-view rejection & scalar field routes.
-    let bad_window_route: |storage_addresses|::LocationEndpointRouteResult = |storage_addresses|::route_storage_location_endpoint(|storage_addresses|::LocationEndpointRouteInput {
+    |support|::assert_true(|storage_addresses|::route_storage_location_endpoint(|storage_addresses|::LocationEndpointRouteInput {
         has_aggregate_view: true,
         view_byte_offset: 4u64,
         view_byte_length: 8u64,
@@ -809,20 +649,17 @@ public machine test_storage_address_byte_range_offset_and_endpoints()
         owned_array_home_valid: true,
         has_collection_value: true,
         ..
-    });
-    assert_true(bad_window_route.status == |storage_addresses|::ADDR_STATUS_AGGREGATE_REVIEW_WINDOW);
-
-    let ref_region_route: |storage_addresses|::LocationEndpointRouteResult = |storage_addresses|::route_storage_location_endpoint(|storage_addresses|::LocationEndpointRouteInput {
+    }).status == |storage_addresses|::ADDR_STATUS_AGGREGATE_REVIEW_WINDOW);
+    let reference_region_route: |storage_addresses|::LocationEndpointRouteResult = |storage_addresses|::route_storage_location_endpoint(|storage_addresses|::LocationEndpointRouteInput {
         has_scalar_type: true,
         has_scalar_field_projection: true,
         has_observed_scalar_field: true,
         has_reference_byte_region: true,
         ..
     });
-    assert_true(ref_region_route.status == |storage_addresses|::ADDR_STATUS_OK && ref_region_route.route == |storage_addresses|::LOCATION_ROUTE_REFERENCE_BYTE_REGION);
+    |support|::assert_true(reference_region_route.status == |storage_addresses|::ADDR_STATUS_OK && reference_region_route.route == |storage_addresses|::LOCATION_ROUTE_REFERENCE_BYTE_REGION);
 
-    // 4. resolve_endpoint_identity & resolve_lent_array_window_address.
-    let base_ep: |storage_addresses|::EndpointIdentityInput = |storage_addresses|::EndpointIdentityInput {
+    let base_endpoint: |storage_addresses|::EndpointIdentityInput = |storage_addresses|::EndpointIdentityInput {
         endpoint_kind: |storage_addresses|::PRIM_ENDPOINT_REPRESENTATION_BYTE,
         borrowed_addr: address_ok,
         has_exposure_namespace: true,
@@ -849,9 +686,16 @@ public machine test_storage_address_byte_range_offset_and_endpoints()
         view_coord_index: 12u64,
         ..
     };
-    assert_true(|storage_addresses|::resolve_endpoint_identity(base_ep, @segments[..], @pool[..], @pool[..], @mutable destination_coords[..], 0u64).status == |storage_addresses|::ADDR_STATUS_UNSUPPORTED_REPRESENTATION_BYTE);
+    |support|::assert_true(|storage_addresses|::resolve_endpoint_identity(
+        base_endpoint,
+        @segments[..],
+        @coordinate_pool[..],
+        @coordinate_pool[..],
+        @mutable destination_coordinates[..],
+        0u64
+    ).status == |storage_addresses|::ADDR_STATUS_UNSUPPORTED_REPRESENTATION_BYTE);
 
-    let tag_ep: |storage_addresses|::EndpointIdentityInput = |storage_addresses|::EndpointIdentityInput {
+    let tag_endpoint: |storage_addresses|::EndpointIdentityInput = |storage_addresses|::EndpointIdentityInput {
         endpoint_kind: |storage_addresses|::PRIM_ENDPOINT_CASE_TAG_BYTE,
         borrowed_addr: address_ok,
         has_exposure_namespace: true,
@@ -869,54 +713,52 @@ public machine test_storage_address_byte_range_offset_and_endpoints()
         component_first_addr: address_ok,
         ..
     };
-    let tag_res: |storage_addresses|::AddressBuildResult = |storage_addresses|::resolve_endpoint_identity(
-        tag_ep,
+    let tag_result: |storage_addresses|::AddressBuildResult = |storage_addresses|::resolve_endpoint_identity(
+        tag_endpoint,
         @segments[..],
-        @pool[..],
-        @pool[..],
-        @mutable destination_coords[..],
+        @coordinate_pool[..],
+        @coordinate_pool[..],
+        @mutable destination_coordinates[..],
         0u64
     );
-    assert_true(tag_res.status == |storage_addresses|::ADDR_STATUS_OK && tag_res.address.path_len == 2u64 && destination_coords[1u64].kind == |storage_addresses|::COORD_FIXED_INDEX
-        && destination_coords[1u64].value == 5u64);
+    |support|::assert_true(tag_result.status == |storage_addresses|::ADDR_STATUS_OK && tag_result.address.path_len == 2u64 && destination_coordinates[1u64].kind == |storage_addresses|::COORD_FIXED_INDEX
+        && destination_coordinates[1u64].value == 5u64);
 
-    // Lent array window: empty returns has_address == false; non-empty resolves frame window offset 10 + 3 = 13.
     let lent_empty: |storage_addresses|::LentArrayWindowResult = |storage_addresses|::resolve_lent_array_window_address(
         |storage_addresses|::LentArrayWindowInput {
             offset: 2u64,
             stored_byte_array_len: 6u64,
-            endpoint: base_ep,
+            endpoint: base_endpoint,
             ..
         },
         @segments[..],
-        @pool[..],
-        @mutable destination_coords[..],
+        @coordinate_pool[..],
+        @mutable destination_coordinates[..],
         0u64
     );
-    assert_true(lent_empty.status == |storage_addresses|::ADDR_STATUS_OK && !lent_empty.has_address);
+    |support|::assert_true(lent_empty.status == |storage_addresses|::ADDR_STATUS_OK && !lent_empty.has_address);
 
     let lent_ok: |storage_addresses|::LentArrayWindowResult = |storage_addresses|::resolve_lent_array_window_address(
         |storage_addresses|::LentArrayWindowInput {
             offset: 3u64,
             length: 2u64,
             stored_byte_array_len: 6u64,
-            endpoint: base_ep
+            endpoint: base_endpoint
         },
         @segments[..],
-        @pool[..],
-        @mutable destination_coords[..],
+        @coordinate_pool[..],
+        @mutable destination_coordinates[..],
         0u64
     );
-    assert_true(lent_ok.status == |storage_addresses|::ADDR_STATUS_OK && lent_ok.has_address && lent_ok.address.namespace == 3u64 && lent_ok.address.root == 88u64
-        && destination_coords[0u64].value == 13u64);
+    |support|::assert_true(lent_ok.status == |storage_addresses|::ADDR_STATUS_OK && lent_ok.has_address && lent_ok.address.namespace == 3u64 && lent_ok.address.root == 88u64
+        && destination_coordinates[0u64].value == 13u64);
 }
 
 public machine test_storage_address_alignment_and_admission()
     satisfies InterpreterMemoryPrimitivesTests::run
     crashes? Trap
 {
-    // 1. Location alignment & observed alignment limit capping.
-    let scalar_align_in: |storage_addresses|::LocationAlignmentInput = |storage_addresses|::LocationAlignmentInput {
+    let scalar_alignment_input: |storage_addresses|::LocationAlignmentInput = |storage_addresses|::LocationAlignmentInput {
         location_kind: |storage_addresses|::LOCATION_ENDPOINT_PRIMITIVE,
         prim_endpoint_kind: |storage_addresses|::PRIM_ENDPOINT_SCALAR,
         array_home_kind: |storage_addresses|::ARRAY_HOME_RUNTIME,
@@ -935,12 +777,15 @@ public machine test_storage_address_alignment_and_admission()
         projection_has_contiguous_endpoint: true,
         ..
     };
-    let obs_capped: |storage_addresses|::LocationAlignmentResult = |storage_addresses|::compute_observed_location_alignment(scalar_align_in, true, 8u64);
-    assert_true(obs_capped.status == |storage_addresses|::ADDR_STATUS_OK && obs_capped.alignment == 8u64);
-    let obs_no_limit: |storage_addresses|::LocationAlignmentResult = |storage_addresses|::compute_observed_location_alignment(scalar_align_in, false, 0u64);
-    assert_true(obs_no_limit.status == |storage_addresses|::ADDR_STATUS_MALFORMED);
+    let observed_capped: |storage_addresses|::LocationAlignmentResult = |storage_addresses|::compute_observed_location_alignment(
+        scalar_alignment_input,
+        true,
+        8u64
+    );
+    |support|::assert_true(observed_capped.status == |storage_addresses|::ADDR_STATUS_OK && observed_capped.alignment == 8u64);
+    |support|::assert_true(|storage_addresses|::compute_observed_location_alignment(scalar_alignment_input, false, 0u64).status == |storage_addresses|::ADDR_STATUS_MALFORMED);
 
-    let view_oob: |storage_addresses|::LocationAlignmentInput = |storage_addresses|::LocationAlignmentInput {
+    let view_out_of_bounds: |storage_addresses|::LocationAlignmentInput = |storage_addresses|::LocationAlignmentInput {
         location_kind: |storage_addresses|::LOCATION_ENDPOINT_PRIMITIVE,
         prim_endpoint_kind: |storage_addresses|::PRIM_ENDPOINT_VIEW_BYTE,
         array_home_kind: |storage_addresses|::ARRAY_HOME_COMPONENT,
@@ -949,46 +794,61 @@ public machine test_storage_address_alignment_and_admission()
         view_len: 4u64,
         ..
     };
-    assert_true(|storage_addresses|::resolve_location_alignment(view_oob).status == |storage_addresses|::ADDR_STATUS_MISSING_GEOMETRY);
+    |support|::assert_true(|storage_addresses|::resolve_location_alignment(view_out_of_bounds).status == |storage_addresses|::ADDR_STATUS_MISSING_GEOMETRY);
 
-    // 2. Integer carrier admission & execute_* admission checks.
-    assert_true(|storage_addresses|::integer_type_admits_u64(255u64, 8u64, false));
-    assert_true(!|storage_addresses|::integer_type_admits_u64(256u64, 8u64, false));
-    assert_true(|storage_addresses|::integer_type_admits_u64(127u64, 8u64, true));
-    assert_true(!|storage_addresses|::integer_type_admits_u64(128u64, 8u64, true));
+    |support|::assert_true(|storage_addresses|::integer_type_admits_u64(255u64, 8u64, false) && !|storage_addresses|::integer_type_admits_u64(
+        256u64,
+        8u64,
+        false
+    ));
+    |support|::assert_true(|storage_addresses|::integer_type_admits_u64(127u64, 8u64, true) && !|storage_addresses|::integer_type_admits_u64(128u64, 8u64, true));
 
-    assert_true(|storage_addresses|::validate_execute_machine_address(true, true, true, 32u64, false, true, true, 32768u64) == |storage_addresses|::ADDR_STATUS_OK);
-    assert_true(|storage_addresses|::validate_execute_machine_address(true, true, true, 8u64, false, true, true, 32768u64) == |storage_addresses|::ADDR_STATUS_EXHAUSTED);
-    assert_true(|storage_addresses|::validate_execute_storage_alignment(true, true, |storage_addresses|::ACCESS_SHARED_BORROW) == |storage_addresses|::ADDR_STATUS_OK);
-    assert_true(|storage_addresses|::validate_execute_storage_alignment(true, true, |storage_addresses|::ACCESS_MUTABLE_BORROW) == |storage_addresses|::ADDR_STATUS_MALFORMED);
-    assert_true(|storage_addresses|::validate_execute_storage_address(true, true, 64u64, false, |storage_addresses|::ACCESS_SHARED_BORROW, true, 268435456u64) == |storage_addresses|::ADDR_STATUS_OK);
-    assert_true(|storage_addresses|::validate_execute_storage_address(true, true, 64u64, false, |storage_addresses|::ACCESS_OWNED, true, 268435456u64) == |storage_addresses|::ADDR_STATUS_MALFORMED);
+    |support|::assert_true(|storage_addresses|::validate_execute_machine_address(true, true, true, 32u64, false, true, true, 32768u64) == |storage_addresses|::ADDR_STATUS_OK);
+    |support|::assert_true(|storage_addresses|::validate_execute_machine_address(true, true, true, 8u64, false, true, true, 32768u64) == |storage_addresses|::ADDR_STATUS_EXHAUSTED);
+    |support|::assert_true(|storage_addresses|::validate_execute_storage_alignment(true, true, |storage_addresses|::ACCESS_SHARED_BORROW) == |storage_addresses|::ADDR_STATUS_OK);
+    |support|::assert_true(|storage_addresses|::validate_execute_storage_alignment(true, true, |storage_addresses|::ACCESS_MUTABLE_BORROW) == |storage_addresses|::ADDR_STATUS_MALFORMED);
+    |support|::assert_true(|storage_addresses|::validate_execute_storage_address(
+        true,
+        true,
+        64u64,
+        false,
+        |storage_addresses|::ACCESS_SHARED_BORROW,
+        true,
+        268435456u64
+    ) == |storage_addresses|::ADDR_STATUS_OK);
+    |support|::assert_true(|storage_addresses|::validate_execute_storage_address(
+        true,
+        true,
+        64u64,
+        false,
+        |storage_addresses|::ACCESS_OWNED,
+        true,
+        268435456u64
+    ) == |storage_addresses|::ADDR_STATUS_MALFORMED);
 
-    // 3. encode_borrowed_storage_address enforces SharedBorrow unless force_shared_borrow is set.
-    let ep_coords: [|storage_addresses|::Coordinate; 1] = [|storage_addresses|::Coordinate { kind: |storage_addresses|::COORD_FIXED_INDEX, value: 3u64 }];
-    let ep_ok: |storage_addresses|::AddressBuildResult = |storage_addresses|::AddressBuildResult {
+    let endpoint_coordinates: [|storage_addresses|::Coordinate; 1] = [|support|::make_coordinate(|storage_addresses|::COORD_FIXED_INDEX, 3u64)];
+    let built_address: |storage_addresses|::AddressBuildResult = |storage_addresses|::AddressBuildResult {
         status: |storage_addresses|::ADDR_STATUS_OK,
         has_namespace: false,
         address: |storage_addresses|::ScalarStorageAddress { root: 4u64, path_len: 1u64, .. }
     };
-    let enc_fail: |storage_addresses|::EncodeResult = |storage_addresses|::encode_borrowed_storage_address(
+    |support|::assert_true(!|storage_addresses|::encode_borrowed_storage_address(
         |storage_addresses|::ACCESS_MUTABLE_BORROW,
         false,
-        ep_ok,
+        built_address,
         true,
         1u64,
-        @ep_coords[..]
-    );
-    assert_true(!enc_fail.ok);
-    let enc_forced: |storage_addresses|::EncodeResult = |storage_addresses|::encode_borrowed_storage_address(
+        @endpoint_coordinates[..]
+    ).ok);
+    let encoded_forced: |storage_addresses|::EncodeResult = |storage_addresses|::encode_borrowed_storage_address(
         |storage_addresses|::ACCESS_MUTABLE_BORROW,
         true,
-        ep_ok,
+        built_address,
         true,
         1u64,
-        @ep_coords[..]
+        @endpoint_coordinates[..]
     );
-    assert_true(enc_forced.ok && (enc_forced.bits % 2u64) == 1u64);
+    |support|::assert_true(encoded_forced.ok && (encoded_forced.bits % 2u64) == 1u64);
 }
 
 public machine test_memory_primitive_operations()
@@ -996,15 +856,21 @@ public machine test_memory_primitive_operations()
     crashes? Trap
 {
     let places: [u64; 3] = [10u64, 20u64, 30u64];
-    assert_true(|activation_storage|::contains_sorted_place(@places[..3], 20u64));
-    assert_true(!|activation_storage|::contains_sorted_place(@places[..3], 25u64));
-    assert_true(|aproj|::bit_mask_u64(8u8).valid && |aproj|::bit_mask_u64(8u8).mask == 255u64);
-    assert_true(|guest_memory|::align_up_u64(13u64, 8u64) == 16u64);
-    assert_true(|overlay|::overlay_scalar_bit_width(|overlay|::OVERLAY_SCALAR_U32) == 32u8);
-    assert_true(|pstor|::reference_storage_byte_width(|overlay|::OVERLAY_SCALAR_U64) == 8u64);
-    assert_true(|pacc|::validate_primitive_loan_access(true, true, true, true, true, 0u8, false, 1u8) == 0u8);
+    |support|::assert_true(|activation_storage|::contains_sorted_place(@places[..3], 20u64) && !|activation_storage|::contains_sorted_place(@places[..3], 25u64));
+    |support|::assert_true(|aggregate_projection|::bit_mask_u64(8u8).valid && |aggregate_projection|::bit_mask_u64(8u8).mask == 255u64);
+    |support|::assert_true(|guest_memory|::align_up_u64(13u64, 8u64) == 16u64 && |overlay|::overlay_scalar_bit_width(|overlay|::OVERLAY_SCALAR_U32) == 32u8);
+    |support|::assert_true(|primitive_storage|::reference_storage_byte_width(|overlay|::OVERLAY_SCALAR_U64) == 8u64 && |access|::validate_primitive_loan_access(
+        true,
+        true,
+        true,
+        true,
+        true,
+        0u8,
+        false,
+        1u8
+    ) == 0u8);
 
-    let est_ok: |pops|::PrimitiveEstablishInput = |pops|::PrimitiveEstablishInput {
+    let establish_ok: |operations|::PrimitiveEstablishInput = |operations|::PrimitiveEstablishInput {
         has_structural_result: true,
         local_type_matches_result: true,
         producer_matches_operation: true,
@@ -1014,25 +880,27 @@ public machine test_memory_primitive_operations()
         scalar_satisfies_restriction: true,
         ..
     };
-    assert_true(|pops|::validate_primitive_establishment(est_ok) == 0u8);
-    mutable est_bad: |pops|::PrimitiveEstablishInput = est_ok;
-    est_bad.place_already_occupied = true;
-    assert_true(|pops|::validate_primitive_establishment(est_bad) != 0u8);
+    |support|::assert_true(|operations|::validate_primitive_establishment(establish_ok) == 0u8);
+    mutable establish_occupied: |operations|::PrimitiveEstablishInput = establish_ok;
+    establish_occupied.place_already_occupied = true;
+    |support|::assert_true(|operations|::validate_primitive_establishment(establish_occupied) != 0u8);
 
-    assert_true(|runtime_indexes|::empty_projection_path().segment_count == 0u64);
+    |support|::assert_true(|runtime_indexes|::empty_projection_path().segment_count == 0u64);
     let rows: [|sorted_id_tables|::SortedMapEntry; 2] = [
         |sorted_id_tables|::SortedMapEntry { key: 1u64, value: 100u64 },
         |sorted_id_tables|::SortedMapEntry { key: 5u64, value: 500u64 }
     ];
-    let hit: |sorted_id_tables|::LookupResult = |sorted_id_tables|::sorted_map_get(@rows[..], 2u64, 5u64);
-    assert_true(hit.found && hit.value == 500u64);
-    assert_true(|storage_access|::ordering_valid_for_load(|storage_access|::ORD_ACQUIRE));
-    assert_true(!|storage_access|::ordering_valid_for_load(|storage_access|::ORD_RELEASE));
+    let lookup_hit: |sorted_id_tables|::LookupResult = |sorted_id_tables|::sorted_map_get(@rows[..], 2u64, 5u64);
+    |support|::assert_true(lookup_hit.found && lookup_hit.value == 500u64 && |storage_access|::ordering_valid_for_load(|storage_access|::ORD_ACQUIRE)
+        && !|storage_access|::ordering_valid_for_load(|storage_access|::ORD_RELEASE));
 
-    let no_coords: [|storage_addresses|::Coordinate; 0] = [];
-    let ra: |storage_addresses|::ByteAddressRange = |storage_addresses|::ByteAddressRange { root: 1u64, end: 8u64, .. };
-    let rb: |storage_addresses|::ByteAddressRange = |storage_addresses|::ByteAddressRange { root: 1u64, start: 4u64, end: 12u64, .. };
-    assert_true(|storage_addresses|::byte_address_range_overlaps(ra, @no_coords[..], rb, @no_coords[..]));
+    let empty_coordinates: [|storage_addresses|::Coordinate; 0] = [];
+    |support|::assert_true(|storage_addresses|::byte_address_range_overlaps(
+        |support|::make_byte_address_range(0u64, 1u64, 0u64, 0u64, 8u64),
+        @empty_coordinates[..],
+        |support|::make_byte_address_range(0u64, 1u64, 0u64, 4u64, 12u64),
+        @empty_coordinates[..]
+    ));
 }
 
 public machine test_fill_zeroed_byte_array_overlap()
@@ -1040,24 +908,21 @@ public machine test_fill_zeroed_byte_array_overlap()
     crashes? Trap
 {
     mutable output: [u8; 6] = [9u8, 9u8, 9u8, 9u8, 9u8, 9u8];
-    // Request [10, 16) overlaps zeroed byte array [12, 15) -> zeroes out[2..5].
-    let filled: u64 = |guest_memory|::fill_zeroed_byte_array_overlap(10u64, 16u64, 12u64, 3u64, @mutable output[..]);
-    assert_true(filled == 3u64);
-    assert_true(output[0u64] == 9u8 && output[1u64] == 9u8 && output[2u64] == 0u8 && output[3u64] == 0u8 && output[4u64] == 0u8 && output[5u64] == 9u8);
+    let filled_count: u64 = |guest_memory|::fill_zeroed_byte_array_overlap(10u64, 16u64, 12u64, 3u64, @mutable output[..]);
+    |support|::assert_true(filled_count == 3u64 && output[0u64] == 9u8 && output[1u64] == 9u8 && output[2u64] == 0u8 && output[3u64] == 0u8 && output[4u64] == 0u8
+        && output[5u64] == 9u8);
 
-    // Disjoint range zeroes 0 bytes and leaves buffer untouched.
-    let disjoint: u64 = |guest_memory|::fill_zeroed_byte_array_overlap(10u64, 16u64, 20u64, 4u64, @mutable output[..]);
-    assert_true(disjoint == 0u64 && output[0u64] == 9u8 && output[5u64] == 9u8);
+    let disjoint_count: u64 = |guest_memory|::fill_zeroed_byte_array_overlap(10u64, 16u64, 20u64, 4u64, @mutable output[..]);
+    |support|::assert_true(disjoint_count == 0u64 && output[0u64] == 9u8 && output[5u64] == 9u8);
 }
 
 public machine test_guest_type_size_align_past_32_nesting_depth_twins()
     satisfies InterpreterMemoryPrimitivesTests::run
     crashes? Trap
 {
-    // Chain of 40 nested auto-layout records wrapping a u64 leaf (depth 40 > legacy 32 cap).
     mutable types: [|guest_memory|::GuestStructuralTypeDecl; 41];
     mutable fields: [|guest_memory|::GuestRecordFieldDecl; 40];
-    build_chain(@mutable types[..], @mutable fields[..], 0u64);
+    |support|::build_guest_type_chain(@mutable types[..], @mutable fields[..], 0u64);
     mutable deep_stack: [|guest_memory|::LayoutStackFrame; 48];
     let deep_layout: |guest_memory|::SizeAlign = |guest_memory|::guest_type_size_align_with_stack(
         @types[..],
@@ -1067,39 +932,7 @@ public machine test_guest_type_size_align_past_32_nesting_depth_twins()
         48u64,
         @mutable deep_stack[..]
     );
-    assert_true(deep_layout.size == 8u64 && deep_layout.align == 8u64);
-    // Negative twin: 32-frame fast-path stack truncates depth 40 to zero-size leaf.
+    |support|::assert_true(deep_layout.size == 8u64 && deep_layout.align == 8u64);
     let shallow_layout: |guest_memory|::SizeAlign = |guest_memory|::guest_type_size_align(@types[..], @fields[..], 1u64, 8u64, 48u64);
-    assert_true(shallow_layout.size == 0u64 && shallow_layout.align == 1u64);
-
-    machine build_chain(
-        type_decls: @mutable [|guest_memory|::GuestStructuralTypeDecl],
-        field_decls: @mutable [|guest_memory|::GuestRecordFieldDecl],
-        index: u64
-    )
-        requires index <= 40u64 && type_decls.length == 41u64 && field_decls.length == 40u64
-        terminates by 40u64 - index
-    {
-        match index == 40u64 {
-            true -> {
-                type_decls[40u64] = |guest_memory|::GuestStructuralTypeDecl {
-                    type_id: 41u64,
-                    shape: |guest_memory|::GUEST_TYPE_SHAPE_PRIMITIVE_SCALAR,
-                    scalar: |guest_memory|::GuestScalarType { kind: |guest_memory|::SCALAR_KIND_INT, bits: 64u64, .. },
-                    ..
-                };
-            },
-            false -> {
-                type_decls[index] = |guest_memory|::GuestStructuralTypeDecl {
-                    type_id: index + 1u64,
-                    shape: |guest_memory|::GUEST_TYPE_SHAPE_RECORD_AUTO,
-                    fields_start: index,
-                    fields_len: 1u64,
-                    ..
-                };
-                field_decls[index] = |guest_memory|::GuestRecordFieldDecl { is_structural: true, structural_type_id: index + 2u64, .. };
-                build_chain(type_decls, field_decls, index + 1u64)
-            }
-        };
-    }
+    |support|::assert_true(shallow_layout.size == 0u64 && shallow_layout.align == 1u64);
 }
