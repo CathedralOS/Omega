@@ -250,6 +250,12 @@ machine main() {
             ("DotProd", "Runtime"),
             ("Pmull", "Runtime"),
             ("Sha3", "Runtime"),
+            ("Lse", "Runtime"),
+            ("Fp16", "Runtime"),
+            ("Rdm", "Runtime"),
+            ("Crc32", "Runtime"),
+            ("Aes", "Runtime"),
+            ("Sha2", "Runtime"),
             ("Neon", policy_name),
         ]);
         let (succeeded, report) = project::check(

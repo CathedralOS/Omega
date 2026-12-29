@@ -54,13 +54,13 @@ fn alpha_service_defaults_are_returned_by_the_standard_library_build() {
     use source_declarations::declaration_selection::BuildOperation;
 
     configure_library();
-    let build_path = fixture_repository::root().join("source/library/system/build.omg");
-    let standard_package =
-        begin_local_project_preparation(&build_path, &[TargetProfile::AlphaBootstrap], true)
-            .unwrap()
-            .acquire_root()
-            .unwrap();
-    let files = standard_package.source_capture().tree();
+    let standard_package = package_compilation::toolchain_library::capture_member(
+        &fixture_repository::root().join("source/library"),
+        "system",
+        Default::default(),
+    )
+    .unwrap();
+    let files = standard_package.tree();
     let standard = files
         .read_to_string(std::path::Path::new("build.omg"))
         .unwrap();
