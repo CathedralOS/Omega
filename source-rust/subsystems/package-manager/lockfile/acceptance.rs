@@ -32,11 +32,17 @@ impl PackagePolicyOccurrence {
             compiler_identity,
             review.semantic_bindings().to_vec(),
         )?;
-        if context.purpose().is_product() {
-            review
-                .build_handoff()
-                .append_native_bindings(context.target(), &mut compilation.native_bindings)
-                .map_err(PackageLockError::NativeBindings)?;
+        if context.purpose().is_product() && !review.build_handoff().native_intents().is_empty() {
+            if review.native_bindings().is_empty() {
+                review
+                    .build_handoff()
+                    .append_native_bindings(context.target(), &mut compilation.native_bindings)
+                    .map_err(PackageLockError::NativeBindings)?;
+            } else {
+                compilation
+                    .native_bindings
+                    .extend(review.native_bindings().iter().cloned());
+            }
         }
         let value = Self {
             acceptance: PackagePolicyAcceptance::from_policy(review.policy())?,

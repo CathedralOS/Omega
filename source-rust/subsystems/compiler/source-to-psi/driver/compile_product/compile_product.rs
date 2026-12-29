@@ -375,6 +375,54 @@ impl ReviewedProduct {
         )
     }
 
+    /// Materializes the checked Build native bindings owned by this reviewed
+    /// package for `target`, preserving sealed function-field service commitments
+    /// and canonical requirement identities for lockfile persistence.
+    pub fn package_owned_native_bindings(
+        &self,
+        target: &str,
+    ) -> Result<Vec<build_model::receipts::NativeBindingMaterialization>, Vec<Diagnostic>> {
+        let module = self.psi.semantic_module();
+        let mut bindings = Vec::new();
+        let mut emitted_boundaries: Vec<(
+            semantic_vocabulary::BoundaryMachineId,
+            build_model::receipts::NativeBindingMaterialization,
+        )> = Vec::new();
+        for row in self.completed.native_supplies.iter().filter(|row| {
+            row.supply.selection.target.canonical_name() == target
+                && row.supply.selection.supplier_package == self.subject
+        }) {
+            if row.boundaries.is_empty() {
+                bindings.push(row.supply.materialization());
+                continue;
+            }
+            for &boundary in &row.boundaries {
+                let label = module
+                    .boundary_machine(boundary)
+                    .and_then(|header| module.identities.text(header.identity))
+                    .ok_or_else(|| {
+                        vec![
+                            Diagnostic::error("missing checked native requirement identity")
+                                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+                        ]
+                    })?;
+                let mut binding = row.supply.materialization();
+                binding.requirement_identity = Box::from(label);
+                if let Some((_, previous)) = emitted_boundaries
+                    .iter()
+                    .find(|(existing, _)| *existing == boundary)
+                    && previous.target == binding.target
+                    && previous.locator == binding.locator
+                {
+                    continue;
+                }
+                bindings.push(binding.clone());
+                emitted_boundaries.push((boundary, binding));
+            }
+        }
+        Ok(bindings)
+    }
+
     pub fn deployment(
         &self,
         target: &str,

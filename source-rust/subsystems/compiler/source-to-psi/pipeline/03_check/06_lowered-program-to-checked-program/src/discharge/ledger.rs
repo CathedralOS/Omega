@@ -432,6 +432,7 @@ fn index(
     };
     let mut abi_rev = vec![Vec::new(); count];
     let mut body_rev = vec![Vec::new(); count];
+    let mut selected_callers = Vec::new();
     for (position, machine) in module.machines.iter().enumerate() {
         let caller = u32::try_from(position).ok()?;
         let tables = checking.machines.get(machine.id)?;
@@ -452,11 +453,31 @@ fn index(
                 super::Callee::Declared(semantic_vocabulary::TargetMachineCallable::Boundary(
                     _,
                 )) => continue,
-                super::Callee::Selected { .. } => return None,
+                super::Callee::Selected { .. } => selected_callers.push(caller),
+            }
+        }
+    }
+    // Indirect callable invocations resolve targets across the module, so any
+    // machine edit must invalidate every indirect caller and its body readers
+    // while keeping unchanged builds and unrelated siblings reusable in O(N) edges.
+    selected_callers.dedup();
+    if let Some(&first_selected) = selected_callers.first() {
+        for (position, callers) in body_rev.iter_mut().enumerate() {
+            if position != first_selected as usize {
+                callers.push(first_selected);
+            }
+        }
+        if selected_callers.len() > 1 {
+            for pair in selected_callers.windows(2) {
+                body_rev[pair[0] as usize].push(pair[1]);
+            }
+            if let Some(&last_selected) = selected_callers.last() {
+                body_rev[last_selected as usize].push(first_selected);
             }
         }
     }
     for callers in abi_rev.iter_mut().chain(&mut body_rev) {
+        callers.sort_unstable();
         callers.dedup();
     }
     Some(ProofIndex {
@@ -1306,6 +1327,9 @@ impl MachineProofs {
         if parts.proof_evidence.identity.get() != obligation.get() {
             return None;
         }
+        if self.record_output || parts.proof_evidence.identity.get() != obligation.get() {
+            return None;
+        }
         let needs_rows = matches!(
             seal_mode,
             super::goals::EvidenceMode::CollectionRequirement
@@ -1386,6 +1410,26 @@ impl MachineProofs {
         Some((parts, from_stdlib))
     }
 
+    fn rebind_batch_parts(
+        seal: &ObligationEvidenceSeal,
+        obligation: ObligationId,
+        from_stdlib: bool,
+        parts: &mut terminal_codec::ObligationEvidenceParts,
+    ) -> Option<()> {
+        if from_stdlib {
+            if parts.proof_evidence.identity.get() != seal.obligation.get() {
+                return None;
+            }
+            if seal.obligation != obligation {
+                parts.proof_evidence.identity =
+                    semantic_vocabulary::EvidenceIdentity::new(obligation.get())?;
+            }
+        } else if parts.proof_evidence.identity.get() != obligation.get() {
+            return None;
+        }
+        Some(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_decoded_candidate_for_batch(
         &self,
@@ -1399,45 +1443,91 @@ impl MachineProofs {
         shared_knowledge: Option<&super::knowledge_index::SharedKnowledgeIndex>,
         seal_mode: super::goals::EvidenceMode,
     ) -> Option<super::PendingBatchProof> {
-        let (parts, from_stdlib) = decoded_slot.as_ref()?;
-        let from_stdlib = *from_stdlib;
         let needs_rows = matches!(
             seal_mode,
             super::goals::EvidenceMode::CollectionRequirement
                 | super::goals::EvidenceMode::Retained
         );
-        let (assumption_rows, axiom_rows) = match live {
-            None => {
-                if !parts.assumptions.is_empty() || !parts.axioms.is_empty() {
-                    return None;
+        let from_stdlib = decoded_slot
+            .as_ref()
+            .map_or_else(|| self.is_stdlib_seal(seal), |&(_, flag)| flag);
+        let try_parts = |candidate_seal: &ObligationEvidenceSeal,
+                         mut parts: terminal_codec::ObligationEvidenceParts,
+                         is_stdlib: bool|
+         -> Option<super::PendingBatchProof> {
+            Self::rebind_batch_parts(candidate_seal, obligation, is_stdlib, &mut parts)?;
+            let (assumption_rows, axiom_rows) = match live {
+                None => {
+                    if !parts.assumptions.is_empty() || !parts.axioms.is_empty() {
+                        return None;
+                    }
+                    (Vec::new(), Vec::new())
                 }
-                (Vec::new(), Vec::new())
-            }
-            Some(live) => super::goals::resolve_hypothesis_rows_for_certificate(
-                shared_knowledge,
-                &parts.assumptions,
-                &parts.axioms,
-                live,
-                needs_rows,
-            )?,
+                Some(live) => super::goals::resolve_hypothesis_rows_for_certificate(
+                    shared_knowledge,
+                    &parts.assumptions,
+                    &parts.axioms,
+                    live,
+                    needs_rows,
+                )?,
+            };
+            let reuse_existing_seal =
+                matches!(seal_mode, super::goals::EvidenceMode::OperationSafety)
+                    && !(is_stdlib
+                        && (candidate_seal.machine != machine
+                            || candidate_seal.obligation != obligation));
+            let existing_seal = reuse_existing_seal.then(|| candidate_seal.clone());
+            Some(super::verification::prepare_pending_certificate_proof(
+                obligation,
+                point,
+                goal.clone(),
+                assumption_rows,
+                axiom_rows,
+                parts.assumptions,
+                parts.axioms,
+                parts.proof_evidence,
+                existing_seal,
+                true,
+                false,
+            ))
         };
-        let (parts, _) = decoded_slot.take()?;
-        let reuse_existing_seal = matches!(seal_mode, super::goals::EvidenceMode::OperationSafety)
-            && !(from_stdlib && (seal.machine != machine || seal.obligation != obligation));
-        let existing_seal = reuse_existing_seal.then(|| seal.clone());
-        Some(super::verification::prepare_pending_certificate_proof(
-            obligation,
-            point,
-            goal.clone(),
-            assumption_rows,
-            axiom_rows,
-            parts.assumptions,
-            parts.axioms,
-            parts.proof_evidence,
-            existing_seal,
-            true,
-            false,
-        ))
+        if let Some((parts, is_stdlib)) = decoded_slot.as_ref() {
+            let expected_id = if *is_stdlib {
+                seal.obligation.get()
+            } else {
+                obligation.get()
+            };
+            let rows_ok = parts.proof_evidence.identity.get() == expected_id
+                && match live {
+                    None => parts.assumptions.is_empty() && parts.axioms.is_empty(),
+                    Some(live) => super::goals::resolve_hypothesis_rows_for_certificate(
+                        shared_knowledge,
+                        &parts.assumptions,
+                        &parts.axioms,
+                        live,
+                        false,
+                    )
+                    .is_some(),
+                };
+            if rows_ok
+                && let Some((parts, is_stdlib)) = decoded_slot.take()
+                && let Some(pending) = try_parts(seal, parts, is_stdlib)
+            {
+                return Some(pending);
+            }
+        }
+        if !from_stdlib {
+            return None;
+        }
+        // Mirror `verify_candidate`: another occurrence of the same nominal
+        // stdlib machine can carry the same goal with different premises.
+        self.stdlib_candidates(obligation)
+            .filter(|other| other.goal_bytes() == seal.goal_bytes())
+            .filter(|other| !std::ptr::eq(*other, seal))
+            .find_map(|other| {
+                let parts = other.decode_parts().ok()?;
+                try_parts(other, parts, true)
+            })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1454,48 +1544,104 @@ impl MachineProofs {
         tables: &terminal_check_tables::MachineTables,
         seal_mode: super::goals::EvidenceMode,
     ) -> terminal_check_tables::Checked<Option<super::PendingBatchProof>> {
-        let Some((parts, from_stdlib)) = decoded_slot.as_ref() else {
-            return Ok(None);
-        };
-        let from_stdlib = *from_stdlib;
         let needs_rows = matches!(
             seal_mode,
             super::goals::EvidenceMode::CollectionRequirement
                 | super::goals::EvidenceMode::Retained
         );
-        let Some((assumption_rows, axiom_rows)) = super::goals::resolve_certificate_rows_directly(
-            shared_knowledge,
-            graph,
-            tables,
-            point,
-            &parts.assumptions,
-            &parts.axioms,
-            needs_rows,
-        )?
-        else {
+        let from_stdlib = decoded_slot
+            .as_ref()
+            .map_or_else(|| self.is_stdlib_seal(seal), |&(_, flag)| flag);
+        if let Some((parts, is_stdlib)) = decoded_slot.as_ref() {
+            let is_stdlib = *is_stdlib;
+            let expected_id = if is_stdlib {
+                seal.obligation.get()
+            } else {
+                obligation.get()
+            };
+            if parts.proof_evidence.identity.get() == expected_id
+                && let Some((assumption_rows, axiom_rows)) =
+                    super::goals::resolve_certificate_rows_directly(
+                        shared_knowledge,
+                        graph,
+                        tables,
+                        point,
+                        &parts.assumptions,
+                        &parts.axioms,
+                        needs_rows,
+                    )?
+                && let Some((mut parts, is_stdlib)) = decoded_slot.take()
+                && Self::rebind_batch_parts(seal, obligation, is_stdlib, &mut parts).is_some()
+            {
+                let reuse_existing_seal =
+                    matches!(seal_mode, super::goals::EvidenceMode::OperationSafety)
+                        && !(is_stdlib
+                            && (seal.machine != machine || seal.obligation != obligation));
+                let existing_seal = reuse_existing_seal.then(|| seal.clone());
+                return Ok(Some(
+                    super::verification::prepare_pending_certificate_proof(
+                        obligation,
+                        point,
+                        goal.clone(),
+                        assumption_rows,
+                        axiom_rows,
+                        parts.assumptions,
+                        parts.axioms,
+                        parts.proof_evidence,
+                        existing_seal,
+                        true,
+                        false,
+                    ),
+                ));
+            }
+        }
+        if !from_stdlib {
             return Ok(None);
-        };
-        let Some((parts, _)) = decoded_slot.take() else {
-            return Ok(None);
-        };
-        let reuse_existing_seal = matches!(seal_mode, super::goals::EvidenceMode::OperationSafety)
-            && !(from_stdlib && (seal.machine != machine || seal.obligation != obligation));
-        let existing_seal = reuse_existing_seal.then(|| seal.clone());
-        Ok(Some(
-            super::verification::prepare_pending_certificate_proof(
-                obligation,
-                point,
-                goal.clone(),
-                assumption_rows,
-                axiom_rows,
-                parts.assumptions,
-                parts.axioms,
-                parts.proof_evidence,
-                existing_seal,
-                true,
-                false,
-            ),
-        ))
+        }
+        for other in self
+            .stdlib_candidates(obligation)
+            .filter(|other| other.goal_bytes() == seal.goal_bytes())
+            .filter(|other| !std::ptr::eq(*other, seal))
+        {
+            let Ok(mut parts) = other.decode_parts() else {
+                continue;
+            };
+            if Self::rebind_batch_parts(other, obligation, true, &mut parts).is_none() {
+                continue;
+            }
+            if let Some((assumption_rows, axiom_rows)) =
+                super::goals::resolve_certificate_rows_directly(
+                    shared_knowledge,
+                    graph,
+                    tables,
+                    point,
+                    &parts.assumptions,
+                    &parts.axioms,
+                    needs_rows,
+                )?
+            {
+                let reuse_existing_seal =
+                    matches!(seal_mode, super::goals::EvidenceMode::OperationSafety)
+                        && !(other.machine != machine || other.obligation != obligation);
+                let existing_seal = reuse_existing_seal.then(|| other.clone());
+                return Ok(Some(
+                    super::verification::prepare_pending_certificate_proof(
+                        obligation,
+                        point,
+                        goal.clone(),
+                        assumption_rows,
+                        axiom_rows,
+                        parts.assumptions,
+                        parts.axioms,
+                        parts.proof_evidence,
+                        existing_seal,
+                        true,
+                        false,
+                    ),
+                ));
+            }
+        }
+        Ok(None)
     }
 
     /// True iff `seal` was produced and kernel-verified in-process by Pass 1
@@ -1616,6 +1762,9 @@ impl MachineProofs {
         tables: &terminal_check_tables::MachineTables,
         seal_mode: super::goals::EvidenceMode,
     ) -> terminal_check_tables::Checked<Option<super::PendingBatchProof>> {
+        if self.record_output || parts.proof_evidence.identity.get() != obligation.get() {
+            return Ok(None);
+        }
         let needs_rows = matches!(
             seal_mode,
             super::goals::EvidenceMode::CollectionRequirement
@@ -1706,43 +1855,59 @@ impl MachineProofs {
         if (seal.machine != machine && !from_stdlib) || seal.goal_matches(goal).ok() != Some(true) {
             return None;
         }
-        let parts = seal.decode_parts().ok()?;
         let needs_rows = matches!(
             seal_mode,
             super::goals::EvidenceMode::CollectionRequirement
                 | super::goals::EvidenceMode::Retained
         );
-        let (assumption_rows, axiom_rows) = match live {
-            None => {
-                if !parts.assumptions.is_empty() || !parts.axioms.is_empty() {
-                    return None;
-                }
-                (Vec::new(), Vec::new())
+        let try_seal =
+            |candidate_seal: &ObligationEvidenceSeal| -> Option<super::PendingBatchProof> {
+                let mut parts = candidate_seal.decode_parts().ok()?;
+                Self::rebind_batch_parts(candidate_seal, obligation, from_stdlib, &mut parts)?;
+                let (assumption_rows, axiom_rows) = match live {
+                    None => {
+                        if !parts.assumptions.is_empty() || !parts.axioms.is_empty() {
+                            return None;
+                        }
+                        (Vec::new(), Vec::new())
+                    }
+                    Some(live) => super::goals::resolve_hypothesis_rows_for_certificate(
+                        shared_knowledge,
+                        &parts.assumptions,
+                        &parts.axioms,
+                        live,
+                        needs_rows,
+                    )?,
+                };
+                let reuse_existing_seal =
+                    matches!(seal_mode, super::goals::EvidenceMode::OperationSafety)
+                        && !(from_stdlib
+                            && (candidate_seal.machine != machine
+                                || candidate_seal.obligation != obligation));
+                let existing_seal = reuse_existing_seal.then(|| candidate_seal.clone());
+                Some(super::verification::prepare_pending_certificate_proof(
+                    obligation,
+                    point,
+                    goal.clone(),
+                    assumption_rows,
+                    axiom_rows,
+                    parts.assumptions,
+                    parts.axioms,
+                    parts.proof_evidence,
+                    existing_seal,
+                    true,
+                    false,
+                ))
+            };
+        try_seal(seal).or_else(|| {
+            if !from_stdlib {
+                return None;
             }
-            Some(live) => super::goals::resolve_hypothesis_rows_for_certificate(
-                shared_knowledge,
-                &parts.assumptions,
-                &parts.axioms,
-                live,
-                needs_rows,
-            )?,
-        };
-        let reuse_existing_seal = matches!(seal_mode, super::goals::EvidenceMode::OperationSafety)
-            && !(from_stdlib && (seal.machine != machine || seal.obligation != obligation));
-        let existing_seal = reuse_existing_seal.then(|| seal.clone());
-        Some(super::verification::prepare_pending_certificate_proof(
-            obligation,
-            point,
-            goal.clone(),
-            assumption_rows,
-            axiom_rows,
-            parts.assumptions,
-            parts.axioms,
-            parts.proof_evidence,
-            existing_seal,
-            true,
-            false,
-        ))
+            self.stdlib_candidates(obligation)
+                .filter(|other| other.goal_bytes() == seal.goal_bytes())
+                .filter(|other| !std::ptr::eq(*other, seal))
+                .find_map(try_seal)
+        })
     }
 }
 
@@ -1786,6 +1951,42 @@ mod tests {
         assert_eq!(
             dirty(&current, &prior).unwrap(),
             [true, true, false, true, true]
+        );
+    }
+
+    #[test]
+    fn selected_callers_invalidate_on_any_machine_edit_without_dirtying_unrelated_siblings() {
+        let mut prior = graph();
+        // Machines 1 and 3 are indirect (`Callee::Selected`) callers; wire the
+        // O(N) star-into-first-selected + selected-caller cycle in `body_rev`.
+        prior.abi_rev = vec![Vec::new(); 5];
+        prior.body_rev = vec![
+            vec![1],    // 0 -> first_selected (1)
+            vec![3],    // 1 -> next selected (3)
+            vec![1],    // 2 -> first_selected (1)
+            vec![1, 4], // 3 -> cycle back to 1, plus body reader 4
+            vec![1],    // 4 -> first_selected (1)
+        ];
+        // Unchanged module reuses every machine including indirect callers.
+        assert_eq!(
+            dirty(&prior, &prior).unwrap(),
+            [false, false, false, false, false]
+        );
+        // Editing unrelated machine 0 invalidates 0, both indirect callers (1, 3),
+        // and body reader 4, while keeping unrelated sibling 2 clean.
+        let mut edited = prior.clone();
+        edited.machines[0].content_sha256[0] ^= 1;
+        assert_eq!(
+            dirty(&edited, &prior).unwrap(),
+            [true, true, false, true, true]
+        );
+        // Editing indirect caller 1 itself invalidates 1, peer indirect caller 3,
+        // and body reader 4, while keeping unrelated siblings 0 and 2 clean.
+        let mut edited_selected = prior.clone();
+        edited_selected.machines[1].content_sha256[0] ^= 1;
+        assert_eq!(
+            dirty(&edited_selected, &prior).unwrap(),
+            [false, true, false, true, true]
         );
     }
 

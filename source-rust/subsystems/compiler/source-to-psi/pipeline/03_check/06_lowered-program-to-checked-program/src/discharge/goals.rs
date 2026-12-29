@@ -180,6 +180,25 @@ impl VerifiedGoalTable {
         Some((rows, premises))
     }
 
+    /// O(1) lookup for a premise-free verified goal (valid at any program point
+    /// regardless of whether direct dominance hints are available).
+    pub(crate) fn contains_empty(&self, goal: &Proposition) -> bool {
+        let Some(shards) = self.shards.get() else {
+            return false;
+        };
+        let goal_hash = Self::hash_prop(goal);
+        let Ok(entries) = shards[goal_shard(goal_hash)].lock() else {
+            return false;
+        };
+        entries
+            .get(goal_hash, |entry| {
+                &entry.goal == goal
+                    && entry.premises.assumptions().is_empty()
+                    && entry.premises.axioms().is_empty()
+            })
+            .is_some()
+    }
+
     /// Direct O(|cited_premises|) dominating-row lookup without materializing a
     /// cone or full hypothesis table first.
     pub(crate) fn lookup_direct(
@@ -3293,9 +3312,9 @@ fn decide_indexed_discharged_inner(
         verified_goals.is_some_and(|table| table.pass_one_context_identical());
     let candidate_seal = proofs.and_then(|proofs| proofs.candidate(id, obligation, &goal));
     // When recording an unretained hypothesis-free certificate, match the cold
-    // immediate `is_zero_premise_primitive` path: omit if `verified_goals`
-    // already holds it, otherwise verify immediately so later same-goal
-    // obligations in the batch hit `verified_goals` instead of re-searching.
+    // immediate `is_zero_premise` path: omit if `verified_goals` already holds
+    // it, otherwise verify immediately so later same-goal obligations in the
+    // batch hit `verified_goals` instead of recording duplicate seals.
     if let (Some(proofs), Some(seal)) = (proofs, candidate_seal)
         && seal.has_no_hypotheses()
         && proofs.records_output()
@@ -3303,28 +3322,27 @@ fn decide_indexed_discharged_inner(
     {
         knowledge.check_bad_rows(graph, tables, id, concerns, point)?;
         let shared = knowledge.shared_handle();
-        if shared.can_verify_hint_directly(graph) {
-            if let Some(verified_goals) = verified_goals
-                && verified_goals
+        if let Some(verified_goals) = verified_goals
+            && (verified_goals.contains_empty(&goal)
+                || verified_goals
                     .lookup_direct(&shared, graph, tables, point, &goal, false)
-                    .is_some()
-            {
-                return Ok(BatchedObligationOutcome::Immediate(Discharged::Verified));
-            }
-            if let Some(discharged) = proofs.verify_candidate(
-                context,
-                id,
-                obligation,
-                &goal,
-                seal,
-                None,
-                None,
-                seal_mode,
-                verified_goals,
-                false,
-            ) {
-                return Ok(BatchedObligationOutcome::Immediate(discharged));
-            }
+                    .is_some())
+        {
+            return Ok(BatchedObligationOutcome::Immediate(Discharged::Verified));
+        }
+        if let Some(discharged) = proofs.verify_candidate(
+            context,
+            id,
+            obligation,
+            &goal,
+            seal,
+            None,
+            None,
+            seal_mode,
+            verified_goals,
+            false,
+        ) {
+            return Ok(BatchedObligationOutcome::Immediate(discharged));
         }
     }
     if let (Some(proofs), Some(seal)) = (proofs, candidate_seal)
@@ -3642,15 +3660,12 @@ fn decide_indexed_discharged_inner(
                          selected: Hypotheses<&Proposition, &Proposition>,
                          proof_evidence: ProofEvidenceEnvelope|
      -> Checked<BatchedObligationOutcome> {
-        let is_zero_premise_primitive = matches!(
-            proof_evidence.proof.rule,
-            proof_admission::ProofRule::Primitive(_)
-        ) && selected.assumptions.is_empty()
+        let is_zero_premise = selected.assumptions.is_empty()
             && selected.axioms.is_empty()
             && proof_evidence.proof.conclusion == goal;
         match seal_mode {
             EvidenceMode::None => {
-                if defer_verify && !is_zero_premise_primitive {
+                if defer_verify && !is_zero_premise {
                     return Ok(BatchedObligationOutcome::Deferred {
                         pending: Box::new(prepare_pending_batch_proof(
                             obligation,

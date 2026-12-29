@@ -29,6 +29,8 @@ pub(crate) struct CompilerIssuedPackageReview {
     pub(super) semantic_bindings: Vec<AcceptedSemanticBinding>,
     pub(super) semantic_binding_candidates: Vec<SemanticBindingReviewCandidate>,
     pub(super) build_handoff: PackageBuildHandoff,
+    pub(super) native_bindings:
+        std::sync::Arc<[build_model::receipts::NativeBindingMaterialization]>,
     pub(super) policy: PackagePolicyBaseline,
     pub(super) policy_rows: Vec<PackagePolicyRow>, // Complete canonical rows derived once from `policy`.
     pub(super) policy_commitment: [u8; 32],        // SHA-256 over the policy's canonical bytes.
@@ -95,6 +97,10 @@ impl CompilerIssuedPackageReview {
 
     pub const fn build_handoff(&self) -> &PackageBuildHandoff {
         &self.build_handoff
+    }
+
+    pub fn native_bindings(&self) -> &[build_model::receipts::NativeBindingMaterialization] {
+        &self.native_bindings
     }
 
     pub const fn policy(&self) -> &PackagePolicyBaseline {

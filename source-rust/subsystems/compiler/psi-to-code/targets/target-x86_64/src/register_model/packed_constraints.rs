@@ -228,7 +228,7 @@ const PACKED_REG_SPECS: &[PackedRegSpec] = {
         (Vec128Binary, Xmm0123) => [
             X86_64_PACKED_MIN_F32X4_REG, X86_64_PACKED_MAX_F32X4_REG, X86_64_PACKED_MIN_F64X2_REG,
             X86_64_PACKED_MAX_F64X2_REG, X86_64_PACKED_ABS_DIFF_I16X8_REG,
-            X86_64_PACKED_MUL_HIGH_ROUND_SCALE_I16X8_REG,
+            X86_64_PACKED_MUL_HIGH_ROUND_SCALE_I16X8_REG, X86_64_PACKED_CLMUL_STEP_U64X2_REG,
         ];
         (Vec128Unary, Xmm01) => [
             X86_64_PACKED_NEG_F32X4_REG,
@@ -277,10 +277,6 @@ const PACKED_REG_SPECS: &[PackedRegSpec] = {
         ];
         (Vec256Unary, Ymm0123) => [X86_64_PACKED_UNARY_256_CLOBBER_YMM0_3_REG];
         (Vec128Binary, Xmm01234) => [X86_64_PACKED_UDOT_U8X16_TO_U32X4_REG];
-        (Vec128BinaryEarlyDef, Xmm01) => [
-            // The first product stays in the result while the second uses a scratch XMM.
-            X86_64_PACKED_CLMUL_STEP_U64X2_REG,
-        ];
         (Vec128Ternary, Xmm01234) => [X86_64_PACKED_BIT_SELECT_I16X8_REG];
         (Vec128Ternary, Xmm012345) => [
             X86_64_PACKED_CLMUL_XOR_U64X2_REG, X86_64_PACKED_TABLE_LOOKUP_2_U8X16_REG,

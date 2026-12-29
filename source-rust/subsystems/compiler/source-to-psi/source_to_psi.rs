@@ -158,6 +158,23 @@ pub fn compile_for_target(
     )
 }
 
+pub fn compile_for_target_with_proof_session(
+    source: StageSource<'_>,
+    target: &str,
+    session: Option<&ProofSession>,
+    advisories: Option<&mut Vec<Diagnostic>>,
+) -> Result<PublishedTargetProgram, Vec<Diagnostic>> {
+    verify_deployment(&source, target)?;
+    publish_source(
+        source,
+        session,
+        advisories,
+        None,
+        &mut CompileTimings::default(),
+    )?
+    .for_target(target)
+}
+
 pub fn compile_for_target_with_advisories(
     source: StageSource<'_>,
     target: &str,

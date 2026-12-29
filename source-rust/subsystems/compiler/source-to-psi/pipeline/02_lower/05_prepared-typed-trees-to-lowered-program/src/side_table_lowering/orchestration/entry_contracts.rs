@@ -234,11 +234,20 @@ pub(in crate::side_table_lowering) fn collect_record_declaration_identities(
         return Vec::new();
     };
     let mut rows = Vec::new();
-    for (record_id, _) in context.records.iter() {
+    for (record_id, record) in context.records.iter() {
         let layout = context
             .layout_storage_records
             .iter()
             .find(|layout| layout.record_id == record_id);
+        if layout.is_none()
+            && (matches!(record.shape, crate::StorageShape::TypeParameter(_))
+                || matches!(
+                    record.declaration_identity,
+                    crate::body::RecordIdentity::Named(_)
+                ))
+        {
+            continue;
+        }
         let schema_id = layout.map_or(record_id, |layout| layout.schema_record_id);
         let Some(metadata) = context.record_metadata_for(schema_id) else {
             continue;
@@ -257,7 +266,18 @@ pub(in crate::side_table_lowering) fn collect_record_declaration_identities(
         if !sources.source_is_selected(source_id) {
             continue;
         }
-        let (declaration, field_names) = if layout.is_some() {
+        let (declaration, field_names) = if layout.is_none()
+            && sources.bundled_core_file(source_id).is_some()
+        {
+            (
+                format!("toolchain::{name}"),
+                metadata
+                    .field_names
+                    .iter()
+                    .map(|field| format!("toolchain::{name}::{field}"))
+                    .collect(),
+            )
+        } else {
             let Ok((file, path)) =
                 declaration_identities::source_path(sources, data.name.source_span(), name)
             else {
@@ -277,17 +297,6 @@ pub(in crate::side_table_lowering) fn collect_record_declaration_identities(
                 continue;
             };
             (owner, fields)
-        } else if sources.bundled_core_file(source_id).is_some() {
-            (
-                format!("toolchain::{name}"),
-                metadata
-                    .field_names
-                    .iter()
-                    .map(|field| format!("toolchain::{name}::{field}"))
-                    .collect(),
-            )
-        } else {
-            continue;
         };
         rows.push(RecordDeclarationIdentity {
             record_id,

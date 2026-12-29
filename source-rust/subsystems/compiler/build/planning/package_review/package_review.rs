@@ -63,6 +63,7 @@ pub struct CheckedPackagePolicy {
     pub policy: PackagePolicyBaseline,
     pub semantic_binding_candidates: Vec<SemanticBindingReviewCandidate>,
     pub component_description: Option<IndependentComponentDescription>,
+    pub native_bindings: Arc<[build_model::receipts::NativeBindingMaterialization]>,
 }
 
 impl crate::PlannedProduct {
@@ -217,6 +218,11 @@ impl crate::ProductStage<'_> {
                 profile,
                 &providers,
             )?;
+        let native_bindings = Arc::from(
+            checked
+                .compiled()
+                .package_owned_native_bindings(profile.target_name())?,
+        );
         let checked_policy = CheckedPackagePolicy {
             policy,
             unsafe_authority,
@@ -228,6 +234,7 @@ impl crate::ProductStage<'_> {
             source_completion_accounting: evaluation.source_completion_accounting.clone(),
             semantic_binding_candidates: Vec::new(),
             component_description: providers.component.clone(),
+            native_bindings,
         };
         Ok((
             checked_policy,

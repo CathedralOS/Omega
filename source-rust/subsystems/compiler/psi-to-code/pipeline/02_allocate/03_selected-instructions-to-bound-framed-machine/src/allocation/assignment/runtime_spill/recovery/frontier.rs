@@ -488,7 +488,7 @@ pub(super) fn compare(
     pending: &[RegisterHomeError],
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     callees: Callees<'_>,
-    mut recover: impl FnMut(&[Register]) -> Trial,
+    mut recover: impl FnMut(&[Register], Option<usize>) -> Trial,
 ) -> Trial {
     let report = |event: std::fmt::Arguments<'_>| {
         if let Some(function) = program.plan.functions.iter().next() {
@@ -533,18 +533,29 @@ pub(super) fn compare(
     })();
     let Some(proof) = proof else {
         report(format_args!("recovery no_certificate"));
-        return recover(&[]);
+        return recover(&[], None);
     };
     let comparison = worker_budget::experiment::<optimization_core::emission::Comparison>();
     let id = program.plan.functions[0].machine.get();
     let mut ordinary_ok = false;
+    let mut ordinary_steps = None;
     let mut best = None;
     let mut selected = "ordinary";
     let run = |route_name: &str, plan: &[Register]| {
-        let trial = recover(plan);
+        let step_limit = if route_name == "ordinary" {
+            None
+        } else {
+            ordinary_steps.map(|steps: usize| steps.saturating_add(MAX_STEPS))
+        };
+        let trial = recover(plan, step_limit);
         let cost = trial.0.as_ref().ok().and_then(score);
         if route_name == "ordinary" {
             ordinary_ok = cost.is_some();
+            ordinary_steps = trial
+                .0
+                .as_ref()
+                .ok()
+                .map(|recovered| recovered.recorded.len());
         }
         if let Some(current) = cost
             && best.is_none_or(|score| current < score)

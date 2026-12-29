@@ -104,6 +104,13 @@ pub(in super::super) fn seal_function_field_services(
                     "function field table differs from the selected native declaration",
                 ));
             }
+            validate_function_field_owner_and_member(
+                program,
+                files,
+                program.ast.items.state_parameter(*parameter),
+                selector,
+            )
+            .map_err(|reason| invalid(&reason))?;
             let application = String::from_utf8(identities.requirement_application)
                 .map_err(|_| invalid("invalid native requirement application"))?;
             applications.push((requirement, application));
@@ -145,6 +152,79 @@ pub(in super::super) fn seal_function_field_services(
                 *requirement_identity = Box::from(selection.resolved.identity());
             }
         }
+    }
+    Ok(())
+}
+
+fn validate_function_field_owner_and_member(
+    program: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    files: &crate::source_inputs::SourceMap,
+    parameter: &syntax_trees::item::StateParameterNode,
+    selector: &semantic_vocabulary::FunctionFieldBinding,
+) -> Result<(), String> {
+    use prepared_typed_trees_to_lowered_program::side_table_lowering::declaration_identities;
+    use symbol_resolved_trees::side_table::SymbolId;
+    use syntax_trees::item::{DataMember, Item};
+    use typed_trees::side_table::TypeKind;
+
+    let Some(param_type) = program.type_reference_type(parameter.type_reference) else {
+        return Err("function field table parameter lost its checked type".into());
+    };
+    let peeled = program.typed.type_pool.peel_references(param_type);
+    if peeled == param_type {
+        return Err("function field table parameter must borrow a record".into());
+    }
+    let subject =
+        super::super::member_identities::authenticated_layout_subject(program, files, peeled)
+            .unwrap_or(peeled);
+    let Some(row) = program.typed.type_pool.row(subject) else {
+        return Err("function field table parameter lost its record type".into());
+    };
+    let symbol = match row.kind {
+        TypeKind::Data | TypeKind::GenericInstance => {
+            SymbolId::new(row.data_first).ok_or("function field table lost its record symbol")?
+        }
+        _ => return Err("function field table parameter does not borrow a record".into()),
+    };
+    let mut matching_items = program
+        .ast
+        .root_item_handles()
+        .iter()
+        .copied()
+        .filter(|&handle| {
+            program.resolved.item_symbol(&program.dense_index, handle) == Some(symbol)
+        });
+    let (Some(item_handle), None) = (matching_items.next(), matching_items.next()) else {
+        return Err("function field table lost its unique record declaration".into());
+    };
+    let Item::Data(owner_data) = program.ast.root_item(item_handle) else {
+        return Err("function field table parameter does not borrow a data record".into());
+    };
+    let owner_name = owner_data.name.as_str(&program.ast);
+    let (source, path) =
+        declaration_identities::source_path(files, owner_data.name.source_span(), owner_name)?;
+    let expected_owner = declaration_identities::declaration_identity(source, &path)?;
+    if expected_owner.as_bytes() != selector.field.owner_identity.as_slice() {
+        return Err(
+            "function field selects a different field than the borrowed table parameter".into(),
+        );
+    }
+    let mut matched_field = false;
+    for member in program.ast.items.data_members(owner_data.members) {
+        if let DataMember::Field(field) = member {
+            let member_path = format!("{path}::{}", field.name.as_str(&program.ast));
+            let expected_member =
+                declaration_identities::declaration_identity(source, &member_path)?;
+            if expected_member.as_bytes() == selector.field.member_identity.as_slice() {
+                matched_field = true;
+                break;
+            }
+        }
+    }
+    if !matched_field {
+        return Err(
+            "function field selects a different field than the borrowed table parameter".into(),
+        );
     }
     Ok(())
 }
