@@ -2840,7 +2840,10 @@ impl WorkspaceTreeArena {
             })
             .map(str::to_owned);
 
-        if let Some(expected_identity) = already_verified_identity {
+        // In a development tree the catalogue names the library. Each selected
+        // member has its own immutable content digest, including members opened
+        // transitively. The lineage must be independent of request order.
+        if already_verified_identity.is_some() || member_dir_rel.is_some() {
             let initial_member = if let Some(directory) = member_dir_rel {
                 let member_path = root_path.join(&directory);
                 let captured = self
@@ -2863,7 +2866,16 @@ impl WorkspaceTreeArena {
                     root: root_path,
                     file_count: 0,
                     byte_count: 0,
-                    content_identity: expected_identity.to_owned(),
+                    content_identity: match already_verified_identity {
+                        Some(identity) => identity.to_owned(),
+                        None => {
+                            let mut identity = SourceIdentityHasher::new(1);
+                            identity
+                                .add_file(b"packages.tsv", false, catalog_text.as_bytes())
+                                .map_err(|error| error.to_string())?;
+                            identity.finish().1
+                        }
+                    },
                 },
                 catalog_text,
                 initial_member,

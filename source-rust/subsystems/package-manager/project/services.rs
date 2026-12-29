@@ -693,6 +693,14 @@ impl SourceHost<'_, '_> {
                     precompute_ok = false;
                     break;
                 };
+                if self.timings {
+                    if !self.bundled_timings.is_enabled() {
+                        self.bundled_timings = super::planning_timings(true);
+                    }
+                    self.bundled_timings.extend(&products.take_timings());
+                    self.bundled_timings
+                        .extend(&products.take_handoff_timings());
+                }
                 let Some(child_inputs) = product.package_inputs() else {
                     precompute_ok = false;
                     break;
@@ -1137,13 +1145,16 @@ impl OpenHandoff<'_> {
 /// branch. The bound covers the whole walk, including nested calls.
 struct CaptureBatch<'a> {
     ready: Vec<OpenHandoff<'a>>, // Independent jobs whose dependency handoffs are already committed.
-    width: usize,                // Flush threshold for batching independent dependency handoffs.
 }
 
 impl CaptureBatch<'_> {
     fn finish(&mut self, products: &mut DependencyProducts) -> Result<(), CompileFailure> {
-        for mut job in self.ready.drain(..) {
-            let formed = job.open_and_form();
+        for (job, formed) in
+            project_build::map_dependency_wave(std::mem::take(&mut self.ready), |mut job| {
+                let formed = job.open_and_form();
+                (job, formed)
+            })
+        {
             job.commit(formed, products)?;
         }
         Ok(())
@@ -1492,10 +1503,7 @@ impl HandoffSources<'_> {
         products: &mut DependencyProducts,
     ) -> Result<PackageCompilationInputs, HandoffFailure> {
         let inputs = self.select_dependency_inputs(settled, purpose, target)?;
-        let mut batch = CaptureBatch {
-            ready: Vec::new(),
-            width: 1,
-        };
+        let mut batch = CaptureBatch { ready: Vec::new() };
         let result = self.join_dependency_inputs(inputs, target, products, &mut batch);
         // A pending earlier declaration failure takes precedence over a later
         // opening failure. A successful walk already drained all its demands.
@@ -1570,6 +1578,9 @@ impl HandoffSources<'_> {
                 return Err(HandoffFailure::NeedsLiveBuild(child_index));
             }
             let handoff_timings = super::planning_timings(self.timings);
+            if keep_supplier {
+                batch.finish(products)?;
+            }
             batch.ready.push(OpenHandoff {
                 package,
                 purpose,
@@ -1580,7 +1591,7 @@ impl HandoffSources<'_> {
                 keep_supplier,
                 timings: handoff_timings,
             });
-            if batch.ready.len() >= batch.width {
+            if keep_supplier {
                 batch.finish(products)?;
             }
         }

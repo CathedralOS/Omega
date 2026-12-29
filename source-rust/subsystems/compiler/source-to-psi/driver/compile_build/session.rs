@@ -154,7 +154,7 @@ impl BuildStageSource {
         // A failed speculative append always returns to the original compiler
         // with the pristine capture, including its diagnostic ordering.
         if providers.is_empty()
-            && self.pending_imports.is_empty()
+            && self.can_share_build_prelude()
             && let Some(interval) = self.append_in_project(frontends, providers, timings)
         {
             return Ok(interval);

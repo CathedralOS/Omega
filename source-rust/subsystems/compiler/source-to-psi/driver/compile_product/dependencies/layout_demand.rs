@@ -30,6 +30,7 @@ fn member_machine(member: &ConformanceMember) -> Option<&Machine> {
 // their own, and synthesized specializations can have high-bit symbol IDs, so
 // use compact sorted rows rather than allocating up to the largest raw ID.
 struct LayoutDemandIndex<'syntax> {
+    dense_slots: Box<[u32]>,
     declarations: Vec<(u32, LayoutDeclaration<'syntax>)>,
     specializations: Vec<(u32, SpecId)>,
 }
@@ -93,13 +94,23 @@ impl<'syntax> LayoutDemandIndex<'syntax> {
             .map(|(slot, spec)| (spec.declaration_symbol_id, SpecId::from_zero_based(slot)))
             .collect();
         specializations.sort_by_key(|&(symbol, _)| symbol);
+        let mut dense_slots = vec![u32::MAX; declarations.len().saturating_mul(4)];
+        for (slot, &(symbol, _)) in declarations.iter().enumerate() {
+            if let Some(position) = dense_slots.get_mut(symbol as usize) {
+                *position = slot as u32;
+            }
+        }
         Self {
+            dense_slots: dense_slots.into_boxed_slice(),
             declarations,
             specializations,
         }
     }
 
     fn slot(&self, symbol: u32) -> Option<usize> {
+        if let Some(&slot) = self.dense_slots.get(symbol as usize) {
+            return (slot != u32::MAX).then_some(slot as usize);
+        }
         self.declarations
             .binary_search_by_key(&symbol, |&(key, _)| key)
             .ok()
@@ -191,12 +202,12 @@ struct MachineAstSummary {
 /// Only machines reached by a root walk need a body summary.
 pub(in super::super) struct LayoutDemandShared<'syntax> {
     index: LayoutDemandIndex<'syntax>,
-    specs_count: usize,
+    type_can_reach_layout: Box<[u64]>,
     spec_call_offsets: Box<[usize]>,
     spec_call_targets: Box<[prepared_source::side_table::PreparedCallTarget]>,
     layout_storage_symbols_sorted: Box<[u32]>,
     base_reference_filter: Box<[u64]>,
-    machine_summaries: Box<[std::cell::OnceCell<MachineAstSummary>]>,
+    machine_summaries: Box<[std::sync::OnceLock<MachineAstSummary>]>,
 }
 
 impl<'syntax> LayoutDemandShared<'syntax> {
@@ -239,7 +250,7 @@ impl<'syntax> LayoutDemandShared<'syntax> {
         prepared: &PreparedSideTable,
     ) -> Self {
         let index = LayoutDemandIndex::new(typed, prepared);
-        let specs_count = prepared.specs.len();
+
         let (spec_call_offsets, spec_call_targets) = Self::build_spec_call_csr(prepared);
         let mut layout_storage_symbols_sorted: Vec<u32> = typed
             .resolved
@@ -262,51 +273,19 @@ impl<'syntax> LayoutDemandShared<'syntax> {
             }
         }
         let declaration_count = index.declarations.len();
-        let machine_summaries: Box<[std::cell::OnceCell<MachineAstSummary>]> = (0
+        let machine_summaries: Box<[std::sync::OnceLock<MachineAstSummary>]> = (0
             ..declaration_count)
-            .map(|_| std::cell::OnceCell::new())
+            .map(|_| std::sync::OnceLock::new())
             .collect();
         Self {
+            type_can_reach_layout: layout_type_bits(typed, &index, &layout_storage_symbols_sorted),
             index,
-            specs_count,
             spec_call_offsets,
             spec_call_targets,
             layout_storage_symbols_sorted: layout_storage_symbols_sorted.into_boxed_slice(),
             base_reference_filter: base_reference_filter.into_boxed_slice(),
             machine_summaries,
         }
-    }
-
-    #[inline]
-    pub(in super::super) fn specs_count(&self) -> usize {
-        self.specs_count
-    }
-
-    /// Refresh specialization-dependent call and symbol indices after layout
-    /// settlement appends new specializations, preserving frozen declaration
-    /// indices and already-built per-machine AST summaries across targets.
-    pub(in super::super) fn update_prepared(&mut self, prepared: &PreparedSideTable) {
-        let new_specs_count = prepared.specs.len();
-        if new_specs_count == self.specs_count {
-            return;
-        }
-        let mut specializations: Vec<(u32, SpecId)> = prepared
-            .specs
-            .iter()
-            .enumerate()
-            .map(|(slot, spec)| (spec.declaration_symbol_id, SpecId::from_zero_based(slot)))
-            .collect();
-        specializations.sort_by_key(|&(symbol, _)| symbol);
-        for &(symbol, _) in &specializations {
-            if let Some(word) = self.base_reference_filter.get_mut(symbol as usize / 64) {
-                *word |= 1u64 << (symbol % 64);
-            }
-        }
-        self.index.specializations = specializations;
-        let (spec_call_offsets, spec_call_targets) = Self::build_spec_call_csr(prepared);
-        self.spec_call_offsets = spec_call_offsets;
-        self.spec_call_targets = spec_call_targets;
-        self.specs_count = new_specs_count;
     }
 }
 
@@ -346,7 +325,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
     use crate::compile_time_invocations::DemandedLayoutStorage;
     use prepared_source::side_table::PreparedCallTarget;
     use syntax_trees::expression::{ExpressionHandle, ExpressionNode};
-    use syntax_trees::item::DataMember;
+
     use syntax_trees::statement::{StatementHandle, StatementNode};
     use typed_trees::side_table::{TypeId, TypeKind};
 
@@ -371,7 +350,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
     let mut spec_worklist: Vec<SpecId> = Vec::new();
     let mut visited_types = vec![0u64; type_row_count.div_ceil(64)];
     let mut type_worklist: Vec<TypeId> = Vec::new();
-    let mut visited_data_symbols = vec![0u64; declaration_count.div_ceil(64)];
+
     let mut visited_symbols = LayoutVisits {
         declarations: vec![0u64; declaration_count.div_ceil(64)],
         pending_references: shared.base_reference_filter.to_vec(),
@@ -416,20 +395,13 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
     };
     let mut symbol_worklist = Vec::new();
     let mut demanded: Vec<DemandedLayoutStorage> = Vec::new();
-    let carries_layout = |type_id| {
-        matches!(
-            typed.typed.type_pool.kind(type_id),
-            Some(
-                TypeKind::Reference
-                    | TypeKind::Slice
-                    | TypeKind::Array
-                    | TypeKind::Tuple
-                    | TypeKind::GenericInstance
-                    | TypeKind::Data
-            )
-        )
+    let carries_layout = |type_id: TypeId| {
+        let slot = type_id.raw().saturating_sub(1) as usize;
+        shared
+            .type_can_reach_layout
+            .get(slot / 64)
+            .is_some_and(|word| word & (1 << (slot % 64)) != 0)
     };
-
     let enqueue_spec = |spec_id: SpecId, visited: &mut [u64], queue: &mut Vec<SpecId>| {
         let slot = spec_id.raw().saturating_sub(1) as usize;
         if slot < spec_count && bit_test_and_set(visited, slot) {
@@ -1527,36 +1499,47 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                 }
             }
 
-            let expression_base = entry.body_expression_base;
-            let expression_end = expression_base.saturating_add(entry.body_expression_count);
-            for expr_slot in expression_base..expression_end {
-                if let Some(type_id) = typed.typed.expression_type(expr_slot) {
-                    seed_type(type_id, &mut visited_types, &mut type_worklist);
-                }
-                if let Some(call_target) = typed.typed.call_target_for_expression(expr_slot) {
-                    enqueue_reference(
-                        call_target,
-                        &mut visited_symbols,
-                        &mut symbol_worklist,
-                        &mut visited_specs,
-                        &mut spec_worklist,
-                    );
-                }
-                if let Some(symbol_raw) = typed.resolved.expr_syms.get_raw_slot(expr_slot as usize)
-                {
-                    enqueue_reference(
-                        symbol_raw,
-                        &mut visited_symbols,
-                        &mut symbol_worklist,
-                        &mut visited_specs,
-                        &mut spec_worklist,
-                    );
-                }
-                if let Some(handle) = typed.dense_index.expressions.handle_at(expr_slot as usize) {
-                    collect_generic_provider_call_layouts(handle, &mut demanded);
+            // Machine summaries cover the frozen body. Specialized overlays
+            // above and prepared call edges below remain scope-specific.
+            if entry.type_args.length != 0
+                || !matches!(
+                    index.declaration(entry.declaration_symbol_id),
+                    Some(LayoutDeclaration::Machine(_))
+                )
+            {
+                let expression_base = entry.body_expression_base;
+                let expression_end = expression_base.saturating_add(entry.body_expression_count);
+                for expr_slot in expression_base..expression_end {
+                    if let Some(type_id) = typed.typed.expression_type(expr_slot) {
+                        seed_type(type_id, &mut visited_types, &mut type_worklist);
+                    }
+                    if let Some(call_target) = typed.typed.call_target_for_expression(expr_slot) {
+                        enqueue_reference(
+                            call_target,
+                            &mut visited_symbols,
+                            &mut symbol_worklist,
+                            &mut visited_specs,
+                            &mut spec_worklist,
+                        );
+                    }
+                    if let Some(symbol_raw) =
+                        typed.resolved.expr_syms.get_raw_slot(expr_slot as usize)
+                    {
+                        enqueue_reference(
+                            symbol_raw,
+                            &mut visited_symbols,
+                            &mut symbol_worklist,
+                            &mut visited_specs,
+                            &mut spec_worklist,
+                        );
+                    }
+                    if let Some(handle) =
+                        typed.dense_index.expressions.handle_at(expr_slot as usize)
+                    {
+                        collect_generic_provider_call_layouts(handle, &mut demanded);
+                    }
                 }
             }
-
             let call_start = spec_call_offsets[spec_index];
             let call_end = spec_call_offsets[spec_index + 1];
             for &target in &spec_call_targets[call_start..call_end] {
@@ -1594,16 +1577,57 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
         }
     }
 
-    let enqueue_data_members = |data_sym: u32,
-                                visited_data: &mut [u64],
-                                visited_types: &mut [u64],
-                                type_worklist: &mut Vec<TypeId>| {
+    while let Some(type_id) = type_worklist.pop() {
+        let Some(row) = typed.typed.type_pool.row(type_id) else {
+            continue;
+        };
+        if row.kind == TypeKind::GenericInstance {
+            if layout_storage_symbols_sorted
+                .binary_search(&row.data_first)
+                .is_ok()
+            {
+                let type_index = type_id.raw().saturating_sub(1) as usize;
+                if type_index < type_row_count && !demanded_plain_seen.is_empty() {
+                    if bit_test_and_set(&mut demanded_plain_seen, type_index) {
+                        demanded.push(DemandedLayoutStorage {
+                            layout_type_id: type_id,
+                            policy_const_overrides: Vec::new(),
+                        });
+                    }
+                } else {
+                    let item = DemandedLayoutStorage {
+                        layout_type_id: type_id,
+                        policy_const_overrides: Vec::new(),
+                    };
+                    if !demanded.contains(&item) {
+                        demanded.push(item);
+                    }
+                }
+            }
+        }
+        visit_layout_children(typed, index, type_id, |child| {
+            enqueue_type(child, &mut visited_types, &mut type_worklist)
+        });
+    }
+    demanded
+}
+
+fn visit_layout_children(
+    typed: &TypedSyntaxProgram,
+    index: &LayoutDemandIndex<'_>,
+    type_id: typed_trees::side_table::TypeId,
+    mut visit: impl FnMut(typed_trees::side_table::TypeId),
+) {
+    use syntax_trees::item::DataMember;
+    use typed_trees::side_table::{TypeId, TypeKind};
+    let Some(row) = typed.typed.type_pool.row(type_id) else {
+        return;
+    };
+    let enqueue_data_members = |data_sym: u32, visit: &mut dyn FnMut(TypeId)| {
         let Some(slot) = index.slot(data_sym) else {
             return;
         };
-        if !bit_test_and_set(visited_data, slot) {
-            return;
-        }
+
         match index.declarations[slot].1 {
             LayoutDeclaration::Data(data) => {
                 for member in typed.ast.items.data_members(data.members) {
@@ -1613,7 +1637,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                                 typed.dense_index.type_reference_slot(field.type_reference)
                                 && let Some(field_ty) = typed.typed.type_reference_type(slot)
                             {
-                                enqueue_type(field_ty, visited_types, type_worklist);
+                                visit(field_ty);
                             }
                         }
                         DataMember::Variant(variant) => {
@@ -1622,7 +1646,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                                     typed.dense_index.type_reference_slot(field.type_reference)
                                     && let Some(field_ty) = typed.typed.type_reference_type(slot)
                                 {
-                                    enqueue_type(field_ty, visited_types, type_worklist);
+                                    visit(field_ty);
                                 }
                             }
                         }
@@ -1634,7 +1658,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                 if let Some(slot) = typed.dense_index.type_reference_slot(alias.expansion)
                     && let Some(target_ty) = typed.typed.type_reference_type(slot)
                 {
-                    enqueue_type(target_ty, visited_types, type_worklist);
+                    visit(target_ty);
                 }
             }
             LayoutDeclaration::Conformance(_)
@@ -1645,92 +1669,94 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
         }
     };
 
-    while let Some(type_id) = type_worklist.pop() {
-        let Some(row) = typed.typed.type_pool.row(type_id) else {
-            continue;
-        };
-        match row.kind {
-            TypeKind::Reference | TypeKind::Slice | TypeKind::Array => {
-                if let Some(inner) = TypeId::new(row.data_first) {
-                    enqueue_type(inner, &mut visited_types, &mut type_worklist);
+    match row.kind {
+        TypeKind::Reference | TypeKind::Slice | TypeKind::Array => {
+            if let Some(inner) = TypeId::new(row.data_first) {
+                visit(inner);
+            }
+        }
+        TypeKind::Tuple => {
+            for &argument in typed
+                .typed
+                .type_pool
+                .arguments_slice(row.data_first, row.data_second)
+            {
+                if let Some(arg_type) = TypeId::new(argument) {
+                    visit(arg_type);
                 }
             }
-            TypeKind::Tuple => {
-                for &argument in typed
-                    .typed
-                    .type_pool
-                    .arguments_slice(row.data_first, row.data_second)
-                {
-                    if let Some(arg_type) = TypeId::new(argument) {
-                        enqueue_type(arg_type, &mut visited_types, &mut type_worklist);
-                    }
+        }
+        TypeKind::GenericInstance => {
+            for &argument in typed
+                .typed
+                .type_pool
+                .arguments_slice(row.data_second, row.data_third)
+            {
+                if let Some(arg_type) = TypeId::new(argument) {
+                    visit(arg_type);
                 }
             }
-            TypeKind::GenericInstance => {
-                if layout_storage_symbols_sorted
-                    .binary_search(&row.data_first)
-                    .is_ok()
-                {
-                    let type_index = type_id.raw().saturating_sub(1) as usize;
-                    if type_index < type_row_count && !demanded_plain_seen.is_empty() {
-                        if bit_test_and_set(&mut demanded_plain_seen, type_index) {
-                            demanded.push(DemandedLayoutStorage {
-                                layout_type_id: type_id,
-                                policy_const_overrides: Vec::new(),
-                            });
-                        }
-                    } else {
-                        let item = DemandedLayoutStorage {
-                            layout_type_id: type_id,
-                            policy_const_overrides: Vec::new(),
-                        };
-                        if !demanded.contains(&item) {
-                            demanded.push(item);
-                        }
-                    }
-                }
-                for &argument in typed
-                    .typed
-                    .type_pool
-                    .arguments_slice(row.data_second, row.data_third)
-                {
-                    if let Some(arg_type) = TypeId::new(argument) {
-                        enqueue_type(arg_type, &mut visited_types, &mut type_worklist);
-                    }
-                }
-                enqueue_data_members(
-                    row.data_first,
-                    &mut visited_data_symbols,
-                    &mut visited_types,
-                    &mut type_worklist,
-                );
+            enqueue_data_members(row.data_first, &mut visit);
+        }
+        TypeKind::Data => {
+            enqueue_data_members(row.data_first, &mut visit);
+        }
+        TypeKind::Unit
+        | TypeKind::Bool
+        | TypeKind::Never
+        | TypeKind::Str
+        | TypeKind::Int
+        | TypeKind::Float
+        | TypeKind::UntypedInt
+        | TypeKind::UntypedFloat
+        | TypeKind::GenericParam
+        | TypeKind::Machine
+        | TypeKind::MathematicalSort
+        | TypeKind::MathematicalInteger
+        | TypeKind::PolicyInteger
+        | TypeKind::ConstInteger => {}
+    }
+}
+
+// Reverse propagation handles recursive fields and aliases without depending
+// on the allocation order of the frozen type pool.
+fn layout_type_bits(
+    typed: &TypedSyntaxProgram,
+    index: &LayoutDemandIndex<'_>,
+    symbols: &[u32],
+) -> Box<[u64]> {
+    use typed_trees::side_table::{TypeId, TypeKind};
+    let count = typed.typed.type_pool.rows.len();
+    let mut bits = vec![0; count.div_ceil(64)];
+    let mut heads = vec![usize::MAX; count];
+    let mut edges = Vec::new();
+    let mut pending = Vec::new();
+    for position in 0..count {
+        let type_id = TypeId::new((position + 1) as u32).expect("type pool uses nonzero ids");
+        if let Some(row) = typed.typed.type_pool.row(type_id)
+            && row.kind == TypeKind::GenericInstance
+            && symbols.binary_search(&row.data_first).is_ok()
+        {
+            bit_test_and_set(&mut bits, position);
+            pending.push(position);
+        }
+        visit_layout_children(typed, index, type_id, |child| {
+            if let Some(head) = heads.get_mut(child.raw() as usize - 1) {
+                edges.push((position, *head));
+                *head = edges.len() - 1;
             }
-            TypeKind::Data => {
-                enqueue_data_members(
-                    row.data_first,
-                    &mut visited_data_symbols,
-                    &mut visited_types,
-                    &mut type_worklist,
-                );
+        });
+    }
+    while let Some(child) = pending.pop() {
+        let mut edge = heads[child];
+        while let Some(&(parent, next)) = edges.get(edge) {
+            if bit_test_and_set(&mut bits, parent) {
+                pending.push(parent);
             }
-            TypeKind::Unit
-            | TypeKind::Bool
-            | TypeKind::Never
-            | TypeKind::Str
-            | TypeKind::Int
-            | TypeKind::Float
-            | TypeKind::UntypedInt
-            | TypeKind::UntypedFloat
-            | TypeKind::GenericParam
-            | TypeKind::Machine
-            | TypeKind::MathematicalSort
-            | TypeKind::MathematicalInteger
-            | TypeKind::PolicyInteger
-            | TypeKind::ConstInteger => {}
+            edge = next;
         }
     }
-
-    demanded
+    bits.into_boxed_slice()
 }
 
 #[test]

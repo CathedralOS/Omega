@@ -161,6 +161,7 @@ impl PackageHandoffDeclarations {
         source: &StageSource<'_>,
         formations: &[NativeBindingFormation],
         authors: &SourceMap,
+        handoff_target: Option<&str>,
         timings: &mut crate::CompileTimings,
     ) -> Result<Self, Vec<Diagnostic>> {
         let inputs = &source.product;
@@ -476,6 +477,9 @@ impl PackageHandoffDeclarations {
                 rows
             };
             for event in policy.native_bindings {
+                if handoff_target.is_some_and(|target| event.target.canonical_name() != target) {
+                    continue;
+                }
                 let request = &event.request;
                 request.validate_shape().map_err(invalid)?;
                 let [operand] = request.operands.as_ref() else {

@@ -8,6 +8,132 @@ use project_build::{PlanningRequest, PlanningSources};
 use std::path::Path;
 
 impl SourceHost<'_, '_> {
+    // Reserve staging directories and assign source IDs in walk order. Only
+    // closed compilation work runs on workers. Services, successor stages
+    // and logs are driven by the requesting host after the wave joins.
+    pub(super) fn prepare_local_wave(
+        &mut self,
+        root: &AcquiredBuildSource,
+        declaration: &super::DeclaredBuildSource,
+    ) {
+        let ready = self.acquisitions.local_product_wave(root, declaration);
+        if ready.len() < 2 {
+            return;
+        }
+        let mut jobs = Vec::new();
+        for child in ready {
+            if self.find_settled_by_source(&child).is_some()
+                || self
+                    .observed
+                    .iter()
+                    .any(|(prior, _)| prior.same_source(&child))
+                || self
+                    .acquisitions
+                    .admit_build_descent(&self.active, &child)
+                    .is_err()
+            {
+                continue;
+            }
+            let assembled = (|| -> Result<_, PackageCommandError> {
+                let execution = self.execution_inputs(
+                    &child,
+                    Some((super::DependencyPurpose::Product, &Default::default())),
+                    None,
+                )?;
+                Ok(project_build::assemble_in_project(
+                    PlanningRequest {
+                        root: &child.entry_path(),
+                        sources: PlanningSources::CapturedWithLibraries {
+                            source: child.source_capture(),
+                            libraries: Vec::new(),
+                        },
+                        execution,
+                        artifact_only: false,
+                    },
+                    self.preparation.clone(),
+                    &mut self.project_core,
+                    planning_timings(self.timings),
+                )?)
+            })();
+            jobs.push((child, assembled));
+        }
+        self.ready_builds.extend(project_build::map_dependency_wave(
+            jobs,
+            |(child, assembled)| {
+                let stage = assembled.and_then(|stage| {
+                    project_build::finish_assembled_in_project(stage).map_err(Into::into)
+                });
+                (child, stage)
+            },
+        ));
+    }
+
+    fn execution_inputs(
+        &mut self,
+        acquired: &AcquiredBuildSource,
+        dependency: Option<(
+            super::DependencyPurpose,
+            &project_build::build_execution::DependencyBacking,
+        )>,
+        child_snapshot: Option<BuildSnapshotRequest>,
+    ) -> Result<package_compilation::BuildExecutionInputs, PackageCommandError> {
+        let subject = dependency
+            .filter(|_| !self.staged)
+            .map(|(purpose, _)| {
+                crate::transaction::restricted_build::dependency_subject(acquired, purpose)
+            })
+            .transpose()?;
+        let mut execution =
+            self.session
+                .source_build_inputs(self.profile, child_snapshot, dependency.is_some())?;
+        match self.diagnostic_sink {
+            super::DiagnosticSinkGrant::Default => {}
+            super::DiagnosticSinkGrant::Bounded(limit) => {
+                execution.diagnostic_output_bytes = Some(limit);
+            }
+            super::DiagnosticSinkGrant::Withheld => {
+                execution.diagnostic_output_bytes = None;
+            }
+        }
+        if let Some((_, backing)) = dependency {
+            execution.network = backing.network.as_deref().copied().unwrap_or_default();
+            execution.programs.allow = !backing.programs.is_empty();
+            execution.programs.worker = self.root_programs.worker.clone();
+            execution.programs.table = backing.programs.clone();
+        } else {
+            execution.programs = self.root_programs.clone();
+            execution.network = self.root_network;
+        }
+        if self.staged {
+            execution.restricted_grants = Some(Box::new(StagedGrants {
+                network: execution.network,
+                program_launch: execution.programs.allow,
+            }));
+        } else {
+            let previously_accepted = crate::review::OccurrenceBuildGrants::for_source(
+                &self.acquisitions.root_policies,
+                acquired,
+                self.profile,
+                dependency.map(|(purpose, _)| purpose),
+            );
+            let phase = self.acquisitions.phase_grants.clone();
+            let grants = match (previously_accepted, phase) {
+                (Some(mut previous), phase) => {
+                    previous.phase = phase;
+                    Some(previous)
+                }
+                (None, phase) => phase.map(crate::review::OccurrenceBuildGrants::for_phase),
+            };
+            if let Some(mut grants) = grants {
+                grants.subject = subject
+                    .clone()
+                    .unwrap_or(package_compilation::RestrictedBuildSubject::Root);
+                execution.restricted_grants = Some(Box::new(grants));
+            }
+        }
+        Ok(execution)
+    }
+
     pub(super) fn execute_stages(
         &mut self,
         entry: &Path,
@@ -19,12 +145,6 @@ impl SourceHost<'_, '_> {
         )>,
         supplied: &[BuildLibraryRequest],
     ) -> Result<ExecutedBuild, PackageCommandError> {
-        let subject = dependency
-            .filter(|_| !self.staged)
-            .map(|(purpose, _)| {
-                crate::transaction::restricted_build::dependency_subject(acquired, purpose)
-            })
-            .transpose()?;
         let mut receiving = acquired.clone();
         let source = acquired.source_capture();
         let mut sources = PlanningSources::CapturedWithLibraries {
@@ -43,97 +163,56 @@ impl SourceHost<'_, '_> {
                 super::bundled_store::is_eligible_bundled_child(acquired, backing)
             })
             .map(|_| self.preparation.with_shared_parsed_table());
+        let mut ready = if supplied.is_empty()
+            && snapshot.is_none()
+            && dependency.is_some_and(|(purpose, backing)| {
+                purpose == super::DependencyPurpose::Product
+                    && super::bundled_store::backing_is_empty(backing)
+            }) {
+            self.ready_builds
+                .iter()
+                .position(|(child, _)| child.same_source(acquired))
+                .and_then(|index| self.ready_builds.remove(index))
+        } else {
+            None
+        };
         loop {
-            let child_snapshot = match (snapshot.take(), dependency) {
-                (Some(request), _) => Some(request),
-                (None, Some((_, backing)))
-                    if !backing.directories.is_empty()
-                        || backing.delegated_filesystem.is_some() =>
-                {
-                    let mut request = BuildSnapshotRequest::for_activation(true)
-                        .with_successor_directories(backing.directories.clone());
-                    if let Some(filesystem) = &backing.delegated_filesystem {
-                        request = request.with_delegated_filesystem(filesystem.clone());
-                    }
-                    Some(request)
-                }
-                (None, _) => None,
-            };
-            let mut execution = self.session.source_build_inputs(
-                self.profile,
-                child_snapshot,
-                dependency.is_some(),
-            )?;
-            match self.diagnostic_sink {
-                super::DiagnosticSinkGrant::Default => {}
-                super::DiagnosticSinkGrant::Bounded(limit) => {
-                    execution.diagnostic_output_bytes = Some(limit);
-                }
-                super::DiagnosticSinkGrant::Withheld => {
-                    execution.diagnostic_output_bytes = None;
-                }
-            }
-            if let Some((_, backing)) = dependency {
-                execution.network = backing.network.as_deref().copied().unwrap_or_default();
-                execution.programs.allow = !backing.programs.is_empty();
-                execution.programs.worker = self.root_programs.worker.clone();
-                execution.programs.table = backing.programs.clone();
+            let stage = if let Some((child, stage)) = ready.take() {
+                acquired.verify_reused_capture(&child)?;
+                stage?
             } else {
-                execution.programs = self.root_programs.clone();
-                execution.network = self.root_network;
-            }
-            if self.staged {
-                execution.restricted_grants = Some(Box::new(StagedGrants {
-                    network: execution.network,
-                    program_launch: execution.programs.allow,
-                }));
-            } else {
-                let previously_accepted = crate::review::OccurrenceBuildGrants::for_source(
-                    &self.acquisitions.root_policies,
-                    acquired,
-                    self.profile,
-                    dependency.map(|(purpose, _)| purpose),
-                );
-                let phase = self.acquisitions.phase_grants.clone();
-                let grants = match (previously_accepted, phase) {
-                    (Some(mut previous), phase) => {
-                        previous.phase = phase;
-                        Some(previous)
+                let child_snapshot = match (snapshot.take(), dependency) {
+                    (Some(request), _) => Some(request),
+                    (None, Some((_, backing)))
+                        if !backing.directories.is_empty()
+                            || backing.delegated_filesystem.is_some() =>
+                    {
+                        let mut request = BuildSnapshotRequest::for_activation(true)
+                            .with_successor_directories(backing.directories.clone());
+                        if let Some(filesystem) = &backing.delegated_filesystem {
+                            request = request.with_delegated_filesystem(filesystem.clone());
+                        }
+                        Some(request)
                     }
-                    (None, phase) => phase.map(crate::review::OccurrenceBuildGrants::for_phase),
+                    (None, _) => None,
                 };
-                if let Some(mut grants) = grants {
-                    grants.subject = subject
-                        .clone()
-                        .unwrap_or(package_compilation::RestrictedBuildSubject::Root);
-                    execution.restricted_grants = Some(Box::new(grants));
-                }
-            }
-            let mut preparation = bundled_preparation
-                .as_ref()
-                .unwrap_or(&self.preparation)
-                .clone();
-            if matches!(
-                dependency,
-                Some((
-                    package_compilation::build_declarations::DependencyPurpose::Product,
-                    _
-                ))
-            ) {
-                // Product dependencies do not share frontend pools with the parent Build.
-                preparation.frontends = Default::default();
-            }
-            let stage = project_build::prepare_in_project(
-                PlanningRequest {
-                    root: &path,
-                    sources,
-                    execution,
-                    artifact_only: false,
-                },
-                preparation,
-                &mut self.project_core,
-                planning_timings(self.timings),
-            )?;
+                let execution = self.execution_inputs(acquired, dependency, child_snapshot)?;
+                let preparation = bundled_preparation
+                    .as_ref()
+                    .unwrap_or(&self.preparation)
+                    .clone();
+                project_build::prepare_in_project(
+                    PlanningRequest {
+                        root: &path,
+                        sources,
+                        execution,
+                        artifact_only: false,
+                    },
+                    preparation,
+                    &mut self.project_core,
+                    planning_timings(self.timings),
+                )?
+            };
             let mut requests = Default::default();
             let stage = project_build::interpret(
                 stage,
@@ -152,9 +231,6 @@ impl SourceHost<'_, '_> {
                 }
             }
             let Some(next_entry) = stage.returned().successor_entry().cloned() else {
-                if dependency.is_some() {
-                    project_build::purge_phase_memory();
-                }
                 return Ok(ExecutedBuild {
                     receiving,
                     stage,

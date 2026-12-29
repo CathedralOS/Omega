@@ -217,6 +217,36 @@ mod tests {
     use semantic_vocabulary::{BoundaryMachineId, MachineId};
 
     #[test]
+    fn denied_transitive_service_keeps_the_exact_witness() {
+        let root = Callable::Machine(MachineId::new(1).unwrap());
+        let boundary = Callable::Boundary(BoundaryMachineId::new(1).unwrap());
+        let target = Callable::Machine(MachineId::new(2).unwrap());
+        let mut calls = CallGraph::new();
+        super::super::record_call(&mut calls, root, boundary, std::iter::empty());
+        super::super::record_call(&mut calls, boundary, target, std::iter::empty());
+        calls.finalize();
+        let mut callers = terminal_semantics::body_services::ServiceCallers::new(3);
+        callers.record(0, 1);
+        callers.record(1, 2);
+        let mut bits = [0, 0, 0, 0, 0, 4];
+        callers.propagate_bitsets(&mut bits, 2);
+        assert!(super::super::services_allowed(&bits[..2], &[0, 4]));
+        assert!(!super::super::services_allowed(&bits[..2], &[0, 0]));
+        let mut paths = Predecessors::new();
+        paths.upsert(root, Via::Import(None));
+        complete_paths_into(
+            &calls,
+            &mut paths,
+            &mut VecDeque::from([root]),
+            &mut Vec::new(),
+        );
+        assert_eq!(
+            call_path(&paths, &Predecessors::new(), target),
+            vec![root, boundary, target]
+        );
+    }
+
+    #[test]
     fn dense_predecessors_reconstruct_cross_table_paths_and_reuse_after_clear() {
         let first_machine = Callable::Machine(MachineId::new(1).unwrap());
         let second_machine = Callable::Machine(MachineId::new(2).unwrap());

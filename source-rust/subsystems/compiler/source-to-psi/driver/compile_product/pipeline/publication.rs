@@ -93,9 +93,13 @@ impl DependencyAdmissionInputs<'_> {
         let last_target_index = targets.len().saturating_sub(1);
         for (target_index, &target) in targets.iter().enumerate() {
             let retain_analyses = retain_reaches && target_index == last_target_index;
-            if let Some(settled) =
-                self.admit_single_target(module, identity, target, retain_reaches, retain_analyses)?
-            {
+            if let Some(settled) = self.admit_single_target(
+                module,
+                Some(identity),
+                target,
+                retain_reaches,
+                retain_analyses,
+            )? {
                 reaches.push(settled);
             }
         }
@@ -112,26 +116,19 @@ impl DependencyAdmissionInputs<'_> {
         if self.reach_policy.edges.is_empty() && !has_unsafe_services {
             return Ok(None);
         }
-        let module = self.summary.module();
-        let identity = self
-            .summary
-            .closure()
-            .canonical_identity()
-            .map_err(|error| {
-                vec![
-                    Diagnostic::error(format!(
-                        "provider closure lost its canonical identity: {error}"
-                    ))
-                    .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
-                ]
-            })?;
-        self.admit_single_target(module, identity, target, retain_reach, retain_analyses)
+        self.admit_single_target(
+            self.summary.module(),
+            None,
+            target,
+            retain_reach,
+            retain_analyses,
+        )
     }
 
     fn admit_single_target(
         &self,
         module: &terminal_psi::TerminalModule,
-        identity: terminal_psi::TerminalPsiIdentity,
+        known_identity: Option<terminal_psi::TerminalPsiIdentity>,
         target: &str,
         retain_reach: bool,
         retain_analyses: bool,
@@ -142,23 +139,53 @@ impl DependencyAdmissionInputs<'_> {
             .find(|candidate| candidate.numeric_support.target == target)
             .map(|candidate| &candidate.numeric_support);
         let mut carried_analyses = self.reusable_analyses.take();
-        let result = close_and_check_target_dependency_reach(
-            module,
-            identity,
-            target,
-            super::super::dependency_reach::TargetDependencyReachInputs {
-                exports: self.exports,
-                side_table_explicit_providers: self.providers,
-                lowered_requirements: self.lowered_requirements,
-                numeric_support,
-                reach_policy: self.reach_policy,
-                unsafe_services: self.unsafe_services,
-                summary: self.summary,
-                audit: false,
-                reusable_analyses: &mut carried_analyses,
-            },
-        );
-        let outcome = match result {
+        let summary = self.summary;
+        let inputs = super::super::dependency_reach::TargetDependencyReachInputs {
+            exports: self.exports,
+            side_table_explicit_providers: self.providers,
+            lowered_requirements: self.lowered_requirements,
+            numeric_support,
+            reach_policy: self.reach_policy,
+            unsafe_services: self.unsafe_services,
+            summary: self.summary,
+            audit: false,
+            reusable_analyses: &mut carried_analyses,
+        };
+        // Selection reads the module, never its fingerprint. This temporary
+        // selection is private to admission and is sealed before retention.
+        let (identity, result) = if let Some(identity) = known_identity {
+            (
+                identity,
+                close_and_check_target_dependency_reach(module, identity, target, inputs),
+            )
+        } else {
+            let (identity, reach) = worker_budget::join(
+                || summary.closure().canonical_identity(),
+                || {
+                    close_and_check_target_dependency_reach(
+                        module,
+                        terminal_psi::TerminalPsiIdentity {
+                            vocabulary_marker: module.vocabulary_marker,
+                            program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes(
+                                [0; 32],
+                            ),
+                        },
+                        target,
+                        inputs,
+                    )
+                },
+            );
+            let identity = identity.map_err(|error| {
+                vec![
+                    Diagnostic::error(format!(
+                        "provider closure lost its canonical identity: {error}"
+                    ))
+                    .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
+                ]
+            })?;
+            (identity, reach)
+        };
+        let mut outcome = match result {
             Ok(outcome) => outcome,
             Err(diagnostics) => {
                 // Preserve reusable module analyses even on a target admission
@@ -169,6 +196,9 @@ impl DependencyAdmissionInputs<'_> {
             }
         };
         if retain_reach {
+            if known_identity.is_none() {
+                outcome.closed = outcome.closed.seal_for_module(module, identity)?;
+            }
             // Keep `ReusableModuleAnalyses` warm until native target lowering
             // consumes the realization target's settled reach.
             let retained_analyses = if retain_analyses {

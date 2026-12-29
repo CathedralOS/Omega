@@ -389,6 +389,7 @@ impl PlannedProduct {
                 &stage.source(),
                 &build.native_formations,
                 authors,
+                Some(profile.target_name()),
                 timings,
             )?
         };
@@ -806,7 +807,7 @@ fn judge_stage(mut compilation: BuildCompilation) -> Result<JudgedStage, Compile
         .build_stage_source()
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
     let new_catalog =
-        if !execution.interpreter_providers.is_empty() || !stage.pending_imports.is_empty() {
+        if !execution.interpreter_providers.is_empty() || !stage.can_share_build_prelude() {
             None
         } else if let Some(checked) = preparation.build_catalog.get() {
             stage.reuse_build_catalog(checked);

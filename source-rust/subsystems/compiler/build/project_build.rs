@@ -797,3 +797,6 @@ fn refusal(reason: String) -> CompileFailure {
     ]
     .into()
 }
+
+/// Schedule independent dependency work in input order on the compiler budget.
+pub use terminal_semantics::ordered_work::map_batches as map_dependency_wave;

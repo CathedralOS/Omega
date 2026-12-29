@@ -1558,7 +1558,7 @@ pub(in super::super) fn compile_product_for_extent_target(
         // Discover demand in parallel, then settle in roster order to preserve
         // the first refusal and the order of published plans.
         let scopes = &prepared_product.roster.layout_scopes;
-        let mut shared_demand = if typed.resolved.layout_storage_symbols.is_empty() {
+        let shared_demand = if typed.resolved.layout_storage_symbols.is_empty() {
             None
         } else {
             Some(LayoutDemandShared::new(&typed, &prepared_side_table))
@@ -1630,23 +1630,23 @@ pub(in super::super) fn compile_product_for_extent_target(
             };
         let mut compiled_layout_plans =
             crate::compile_time_invocations::CompiledLayoutPlans::default();
-        let mut previous_demands: Vec<(
-            usize,
-            usize,
-            Vec<(u32, u32)>,
-            Vec<crate::compile_time_invocations::DemandedLayoutStorage>,
-        )> = Vec::new();
+        let mut unique: Vec<(usize, Vec<(u32, u32)>, Vec<u32>)> = Vec::new();
+        let mut roster = Vec::with_capacity(scopes.len());
         for (scope_index, scope) in scopes.iter().enumerate() {
-            // Settlement may append plan specializations. Refresh only the
-            // specialization-dependent indices in place while keeping frozen
-            // declaration tables and already-built machine summaries intact.
-            let specs_count = prepared_side_table.specialization_count();
-            if let Some(shared) = shared_demand.as_mut()
-                && shared.specs_count() != specs_count
-            {
-                shared.update_prepared(&prepared_side_table);
-            }
-            let shared_ref = shared_demand.as_ref();
+            let implicit_roots = if scope.entry_declarations.is_empty() {
+                prepared_product
+                    .providers
+                    .iter()
+                    .filter(|choice| {
+                        choice
+                            .target
+                            .is_none_or(|target| target.canonical_name() == scope.target.as_ref())
+                    })
+                    .map(|choice| choice.provider.symbol.raw())
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let mut active_selections: Vec<(u32, u32)> = prepared_provider_selections
                 .iter()
                 .filter(|selection| {
@@ -1658,36 +1658,42 @@ pub(in super::super) fn compile_product_for_extent_target(
                 .map(|selection| (selection.trait_symbol_id, selection.conformance_symbol_id))
                 .collect();
             active_selections.sort_unstable();
-            let reused_demand = previous_demands.iter().find_map(
-                |(prev_idx, prev_specs_count, prev_sel, prev_dem)| {
-                    let prev_scope = &scopes[*prev_idx];
-                    (*prev_specs_count == specs_count
-                        && prev_scope.checks_subject == scope.checks_subject
-                        && prev_scope.entry_declarations == scope.entry_declarations
-                        && prev_scope.providers.len() == scope.providers.len()
-                        && prev_scope.providers.iter().zip(&scope.providers).all(
-                            |(left, right)| {
-                                left.subject.symbol == right.subject.symbol
-                                    && left.provider.symbol == right.provider.symbol
-                            },
-                        )
-                        && *prev_sel == active_selections)
-                        .then(|| prev_dem.clone())
-                },
-            );
-            let demanded = match reused_demand {
-                Some(demanded) => demanded,
-                None => {
-                    let demanded = demand_for_scope(scope, &prepared_side_table, shared_ref);
-                    previous_demands.push((
-                        scope_index,
-                        specs_count,
-                        active_selections,
-                        demanded.clone(),
-                    ));
-                    demanded
-                }
-            };
+            let position = unique
+                .iter()
+                .position(|(prior, selections, roots)| {
+                    let previous = &scopes[*prior];
+                    previous.checks_subject == scope.checks_subject
+                        && previous.entry_declarations == scope.entry_declarations
+                        && previous
+                            .providers
+                            .iter()
+                            .map(|row| (row.subject.symbol, row.provider.symbol))
+                            .eq(scope
+                                .providers
+                                .iter()
+                                .map(|row| (row.subject.symbol, row.provider.symbol)))
+                        && *selections == active_selections
+                        && *roots == implicit_roots
+                })
+                .unwrap_or_else(|| {
+                    unique.push((scope_index, active_selections, implicit_roots));
+                    unique.len() - 1
+                });
+            roster.push(position);
+        }
+        use worker_budget::prelude::*;
+        let demands: Vec<_> = unique
+            .par_iter()
+            .map(|(index, _, _)| {
+                demand_for_scope(
+                    &scopes[*index],
+                    &prepared_side_table,
+                    shared_demand.as_ref(),
+                )
+            })
+            .collect();
+        for (scope, position) in scopes.iter().zip(roster) {
+            let demanded = &demands[position];
             if demanded.is_empty() {
                 continue;
             }
@@ -1701,7 +1707,7 @@ pub(in super::super) fn compile_product_for_extent_target(
                     },
                     &mut prepared_side_table,
                     target_facts,
-                    &demanded,
+                    demanded,
                     &mut compiled_layout_plans,
                 )?;
             } else {
