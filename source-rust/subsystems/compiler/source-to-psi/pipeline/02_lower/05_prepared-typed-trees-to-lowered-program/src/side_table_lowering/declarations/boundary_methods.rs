@@ -1027,7 +1027,12 @@ pub(super) fn register_specialized_generic_boundary_methods(
             }
         }
     }
-    callers.sort_unstable_by_key(|&(slot, scope)| (slot, scope.sort_key()));
+    callers.sort_unstable_by_key(|&(slot, scope)| {
+        (
+            slot,
+            scope.sort_key(|spec_id| context.machine_for_spec(spec_id)),
+        )
+    });
     callers.dedup();
 
     let mut registered_specializations: Vec<(

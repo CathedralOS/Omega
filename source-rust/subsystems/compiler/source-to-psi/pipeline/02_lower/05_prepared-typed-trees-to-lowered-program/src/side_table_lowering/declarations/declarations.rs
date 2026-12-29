@@ -1617,19 +1617,30 @@ pub(crate) fn lower_declarations_and_signatures(
                 .and_then(|decl| sources.get(decl.name.source_span().source_id))
                 .is_some_and(|file| file.origin.is_toolchain())
         };
-        let mut ordered_slots = Vec::with_capacity(count);
+        let mut ordered_slots = Vec::with_capacity(reachable_info.as_ref().map_or(count, |info| {
+            info.canonical_live_slots.len() + usize::from(selected.is_some())
+        }));
         let mut toolchain_slots = Vec::new();
         if let Some(slot) = selected {
             ordered_slots.push(slot);
         }
-        for slot in 0..count {
+        let mut push_slot = |slot: usize| {
             if Some(slot) == selected {
-                continue;
+                return;
             }
             if is_toolchain_slot(slot) {
                 toolchain_slots.push(slot);
             } else {
                 ordered_slots.push(slot);
+            }
+        };
+        if let Some(info) = reachable_info.as_ref() {
+            for &slot in info.canonical_live_slots.iter() {
+                push_slot(slot);
+            }
+        } else {
+            for slot in 0..count {
+                push_slot(slot);
             }
         }
         ordered_slots.extend(toolchain_slots);
