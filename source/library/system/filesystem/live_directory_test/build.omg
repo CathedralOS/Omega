@@ -1,0 +1,12 @@
+use {omega}/build/dependency.omg;
+use live_directory_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "live_directory_test" };
+    let allowed: [BoundaryServiceReference; 0] = [];
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    _ = builder.tests.group::<|live_directory_test|::LiveDirectoryTests::contracts>();
+}
