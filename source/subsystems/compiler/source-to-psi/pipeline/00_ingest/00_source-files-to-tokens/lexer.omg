@@ -10,8 +10,10 @@ use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/chunk_classify.omg as
 use {psi_tokens}/compact.omg as tokens_ir;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
+use {psi_tokens}/structural.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/compact_prefixes.omg as prefixes;
 use pipeline/00_ingest/00_source-files-to-tokens/scalar_lexer.omg as scalar;
+use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/structural_simd.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/tables_and_masks.omg as scan_tm;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/delimiters_and_bitmask.omg as scan_db;
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -42,6 +44,67 @@ public machine lex_slab_unit_scalar(
     reaches |virtual_memory|::OsPageMemory
 {
     |scalar|::lex_slab_unit_scalar(slab_bytes, unit, tokens)
+}
+
+machine finish_lexing_simd(
+    tokens: @mutable |tokens_ir|::CompactTokenStream,
+    result: LexResult
+) -> LexResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: LexResult = match result.status == OK {
+        true -> {
+            stream_finish_simd(tokens);
+            match tokens.finished {
+                true -> result,
+                false -> {
+                    |tokens_ir|::stream_init(tokens, 0u32);
+                    LexResult {
+                        status: STREAM_FULL,
+                        span_start: result.span_end,
+                        span_end: result.span_end
+                    }
+                }
+            }
+        },
+        false -> {
+            |tokens_ir|::stream_init(tokens, 0u32);
+            result
+        }
+    };
+    outcome
+}
+
+machine stream_finish_simd(
+    stream: @mutable |tokens_ir|::CompactTokenStream
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let token_count: u64 = stream.token_len;
+    match !stream.finished && token_count < |tokens_ir|::COMPACT_MAX_STARTS {
+        true -> {
+            let word_count: u64 = (token_count + 63u64) / 64u64;
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable stream.starts, token_count + 1u64) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|structural|::StructuralWord>(
+                    @mutable stream.structure,
+                    word_count
+                ) {
+                false -> {},
+                true -> {
+                    let kinds: @[u8] = |dynamic_buffer|::as_slice::<u8>(@stream.kinds);
+                    let words: @mutable [|structural|::StructuralWord] = |dynamic_buffer|::as_mut_slice::<|structural|::StructuralWord>(@mutable stream.structure);
+                    let starts: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable stream.starts);
+                    match token_count < starts.length && token_count <= kinds.length && |structural_simd|::index_structure_simd(@kinds[..token_count], words) {
+                        true -> {
+                            starts[token_count] = stream.source_len;
+                            stream.finished = true;
+                        },
+                        false -> {}
+                    }
+                }
+            }
+        },
+        false -> {}
+    };
 }
 
 public machine lex_slab_unit_reusing(
@@ -95,7 +158,7 @@ public machine lex_unit_reusing(
                 true -> {
                     let pair_kind: @[u8; 4096] = @|prefixes|::PAIR_KIND;
                     let result: LexResult = fill_tokens_avx2(source, |scalar|::first_token_offset(source), tokens, 0u64, 0u64, pair_kind);
-                    |scalar|::finish_lexing(tokens, result)
+                    finish_lexing_simd(tokens, result)
                 }
             }
         },
@@ -107,7 +170,7 @@ public machine lex_unit_reusing(
                     let run_tables: |scan_tm|::RunEndsTables = |scan_tm|::run_ends_tables();
                     let pair_kind: @[u8; 4096] = @|prefixes|::PAIR_KIND;
                     let result: LexResult = fill_tokens(source, |scalar|::first_token_offset(source), tokens, 0u64, 0u64, @run_tables, pair_kind);
-                    |scalar|::finish_lexing(tokens, result)
+                    finish_lexing_simd(tokens, result)
                 }
             }
         }

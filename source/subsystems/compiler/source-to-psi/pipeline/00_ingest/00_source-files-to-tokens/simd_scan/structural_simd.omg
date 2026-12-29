@@ -1,0 +1,116 @@
+// Hosted 16-byte SIMD structural token indexer used by `lexer.omg` so hosted
+// builds keep full vector throughput while `psi_tokens` stays hardware-free.
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/u8x16.omg;
+use {hardware}/simd/mask.omg;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
+use {psi_tokens}/structural.omg;
+
+// In compact order the three opens, three closes and semicolon are adjacent.
+machine classify_simd16(
+    codes: @|simd|::Lanes<u8, 16>
+) -> |structural|::StructuralWord {
+    let offsets: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_sub(codes, @|u8x16|::splat(|structural|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE));
+    let opens: |mask|::Mask<u8, 16> = |u8x16|::cmp_le(@offsets, @|u8x16|::splat(2u8));
+    let groups: |mask|::Mask<u8, 16> = |u8x16|::cmp_le(@offsets, @|u8x16|::splat(6u8));
+    let angles: |mask|::Mask<u8, 16> = |mask|::or_u8x16(
+        @equal(codes, |structural|::PUNCT_BASE + |punctuation|::PUNCT_LESS),
+        @equal(codes, |structural|::PUNCT_BASE + |punctuation|::PUNCT_GREATER)
+    );
+    let separators: |mask|::Mask<u8, 16> = |mask|::or_u8x16(
+        @equal(codes, |structural|::PUNCT_BASE + |punctuation|::PUNCT_COMMA),
+        @equal(codes, |structural|::PUNCT_BASE + |punctuation|::PUNCT_ARROW)
+    );
+    let logical: |mask|::Mask<u8, 16> = |mask|::or_u8x16(
+        @equal(codes, |structural|::PUNCT_BASE + |punctuation|::PUNCT_AND_AND),
+        @equal(codes, |structural|::PUNCT_BASE + |punctuation|::PUNCT_PIPE_PIPE)
+    );
+    let stops: |mask|::Mask<u8, 16> = |mask|::or_u8x16(
+        @|mask|::or_u8x16(@groups, @equal(codes, |structural|::KEYWORD_BASE + |keywords|::KW_MATCH)),
+        @|mask|::or_u8x16(@angles, @|mask|::or_u8x16(@separators, @logical))
+    );
+    |structural|::StructuralWord {
+        any: |mask|::to_bitmask_u8x16(@stops),
+        opens: |mask|::to_bitmask_u8x16(@opens)
+    }
+
+    machine equal(
+        codes: @|simd|::Lanes<u8, 16>,
+        code: u8
+    ) -> |mask|::Mask<u8, 16> {
+        |u8x16|::cmp_eq(codes, @|u8x16|::splat(code))
+    }
+}
+
+// The final partial vector is zero-padded with identifier codes. Overwrite
+// each live word from scratch so a shorter source cannot see stale events.
+public machine index_structure_simd(
+    kinds: @[u8],
+    words: @mutable [|structural|::StructuralWord]
+) -> bool8 {
+    fill(kinds, words, 0u64, |structural|::StructuralWord { .. })
+
+    machine fill(
+        kinds: @[u8],
+        words: @mutable [|structural|::StructuralWord],
+        index: u64,
+        partial: |structural|::StructuralWord
+    ) -> bool8
+        requires index <= kinds.length
+        terminates by kinds.length - index
+    {
+        let slot: u64 = index / 64u64;
+        let outcome: bool8 = match {
+            index == kinds.length -> true,
+            slot >= words.length -> false,
+            _ -> {
+                let block: |structural|::StructuralWord = match kinds.length >= 16u64 && index <= kinds.length - 16u64 {
+                    true -> classify_simd16(@|u8x16|::from_slice(kinds, index)),
+                    false -> {
+                        mutable padded: [u8; 16];
+                        pad(@kinds[index..], @mutable padded, 0u64);
+                        classify_simd16(@|u8x16|::load(@padded))
+                    }
+                };
+                let shift: u64 = index % 64u64;
+                let combined: |structural|::StructuralWord = |structural|::StructuralWord {
+                    any: partial.any | (block.any <<% shift),
+                    opens: partial.opens | (block.opens <<% shift)
+                };
+                match {
+                    kinds.length <= 16u64 || index >= kinds.length - 16u64 -> {
+                        words[slot] = combined;
+                        true
+                    },
+                    shift == 48u64 -> {
+                        words[slot] = combined;
+                        fill(kinds, words, index + 16u64, |structural|::StructuralWord { .. })
+                    },
+                    _ -> fill(kinds, words, index + 16u64, combined)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine pad(
+        tail: @[u8],
+        padded: @mutable [u8; 16],
+        lane: u64
+    )
+        requires lane <= 16u64
+        terminates by 16u64 - lane
+    {
+        match lane < 16u64 {
+            false -> {},
+            true -> {
+                padded[lane] = match lane < tail.length {
+                    true -> tail[lane],
+                    false -> 0u8
+                };
+                pad(tail, padded, lane + 1u64)
+            }
+        };
+    }
+}
