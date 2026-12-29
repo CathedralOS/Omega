@@ -3221,6 +3221,17 @@ machine check_opt_out(
     require_ok(graph_rows[0].decl.local_terminates == terminates_locally && !graph_rows[0].decl.envelope_terminates);
 }
 
+public machine verify_published_graph(
+    artifact: @[u8],
+    count: u64
+)
+    crashes? Trap
+{
+    mutable graph: |scope|::ScalarGraph;
+    mutable graph_rows: [|scope|::GraphMachine; 8];
+    read_published_graph(artifact, count, @mutable graph, @mutable graph_rows[..]);
+}
+
 machine read_published_graph(
     artifact: @[u8],
     count: u64,

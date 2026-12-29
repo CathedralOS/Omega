@@ -1,6 +1,7 @@
 use publication/machines/graph/recursive_calls.omg;
 use {wire}/codec_bytes.omg;
 use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_row_writer.omg as row_writer;
+use {psi_declaration_encoding}/declarations/invocations.omg;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_wire_block_wire}/block_wire.omg as bwire;
 use {psi_wire_machine_wire}/machine_wire.omg as mwire;
@@ -967,7 +968,7 @@ machine write_blocks(
                                         _ -> b0
                                     };
                                     let b2: |codec_bytes|::WriteResult = match b1.ok {
-                                        true -> |codec_bytes|::write_byte(output_bytes, b1.next_pos, 1u8),
+                                        true -> |codec_bytes|::write_byte(output_bytes, b1.next_pos, |invocations|::ISITE_INVOKE_NO_NORMAL),
                                         _ -> b1
                                     };
                                     let b3: |codec_bytes|::WriteResult = match b2.ok {
