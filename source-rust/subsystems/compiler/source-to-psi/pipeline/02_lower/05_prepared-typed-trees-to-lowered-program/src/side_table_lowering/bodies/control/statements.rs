@@ -1732,7 +1732,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             self.saved_subjects
                                 .push((pat.capture, subject_expr.clone()));
                         }
-                        let target = self.lower_transition_target(arm.target)?;
+                        let saved_names = self.scope.name_slots.len();
+                        let saved_symbols = self.scope.symbol_slots.len();
                         let arm_origin = SourceOrigin::of(arm.source_span);
                         let guard = if selected_arm.is_some() || (is_last && exhaustive_bool_pair) {
                             ArmGuard::Always
@@ -1779,6 +1780,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     };
                                     Some(cond_expr)
                                 }
+                                Some(MatchPattern::Destructure(binding))
+                                    if !binding.head.is_valid()
+                                        && binding.subject_binding.is_valid() =>
+                                {
+                                    self.bind_scalar_pattern(
+                                        binding.subject_binding,
+                                        &subject_expr,
+                                    )?;
+                                    self.combine_optional_guards(None, binding.guard, arm_origin)?
+                                }
                                 Some(MatchPattern::Destructure(_)) => {
                                     self.saved_subjects.truncate(saved_subjects_len);
                                     let mut error = Unserved::Transition(
@@ -1801,6 +1812,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 None => ArmGuard::Always,
                             }
                         };
+                        let target = self.lower_transition_target(arm.target)?;
+                        self.scope.name_slots.truncate(saved_names);
+                        self.scope.symbol_slots.truncate(saved_symbols);
+                        let unconditional = matches!(guard, ArmGuard::Always);
                         self.saved_subjects.truncate(saved_subjects_len);
                         self.label_transition_arm(arm.source_span, &arm.patterns, arm.guard);
                         out.push(Statement::Arm {
@@ -1808,6 +1823,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             target,
                             source: arm_origin,
                         });
+                        if unconditional {
+                            break;
+                        }
                     }
                     return Ok(());
                 }

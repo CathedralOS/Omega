@@ -371,7 +371,10 @@ machine combine() crashes? Trap {
     bytes[0] = 9u8;
     let high: |simd|::Lanes<u8, 32> = |u8x32|::load(@bytes);
     let input: |simd|::Lanes<u8, 64> = |u8x64|::from_halves(@low, @high);
-    let other: |simd|::Lanes<u8, 64> = |u8x64|::from_halves(@high, @low);
+    // Swapping identical operands lets commutative CSE eliminate the second
+    // min/max pair. Keep lane zero equal while varying the remaining lanes.
+    let repeated: |simd|::Lanes<u8, 32> = |u8x32|::splat(5u8);
+    let other: |simd|::Lanes<u8, 64> = |u8x64|::from_halves(@high, @repeated);
     let smaller: |simd|::Lanes<u8, 64> = |u8x64|::min(@input, @other);
     let larger: |simd|::Lanes<u8, 64> = |u8x64|::max(@input, @other);
     transition smaller.values[0] == 5u8 && smaller.values[32] == 5u8 && larger.values[0] == 9u8 && larger.values[32] == 9u8 {

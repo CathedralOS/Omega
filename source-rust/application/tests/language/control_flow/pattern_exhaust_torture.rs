@@ -754,7 +754,7 @@ fn negative_missing_variant_match_and_transition() {
             r#"data Tri [copy] { case A; case B(v: u64); case C; }
 machine pick(t: Tri) -> u64 { transition t { Tri::A -> 1u64, Tri::B { v } -> v, } }
 machine main() { let _: u64 = pick(Tri::A); }"#,
-            EXPECTED,
+            &["this dispatch does not cover case `C`"],
         ),
         (
             "neg-missing-variant-transition",
@@ -764,7 +764,7 @@ machine pick(t: Tri) -> u64 {
     machine done(v: u64) -> u64 { v }
 }
 machine main() { let _: u64 = pick(Tri::A); }"#,
-            EXPECTED,
+            &["this dispatch does not cover case `B`"],
         ),
         (
             "neg-missing-variant-tuple-matrix",
@@ -794,7 +794,7 @@ machine pick(reply: Reply) -> u8 {
     transition reply { Reply::Ready { code } if code == 7u8 -> 3u8, Reply::Busy -> 0u8, }
 }
 machine main() { let _: u8 = pick(Reply::Busy); }"#,
-            EXPECTED,
+            &["a conditional case pattern leaves values uncovered"],
         ),
         (
             "neg-missing-guard-fallback-record",
@@ -893,48 +893,33 @@ machine main() { let b: Boxed = Boxed { token: Token { id: 1u64 } }; let _: u64 
 
 #[test]
 fn negative_conflicting_pattern_bindings_and_incomplete_record() {
-    const DUPLICATE: &[&str] = &[
-        "duplicate",
-        "already",
-        "shadow",
-        "redeclar",
-        "bound",
-        "conflict",
-    ];
     assert_all_rejected(&[
         (
             "neg-duplicate-tuple-binding",
             r#"data Pair [copy] { left: u64; right: u64; }
 machine bad(p: Pair) -> u64 { match p { (dup, dup) -> dup, } }
 machine main() { let _: u64 = bad(Pair { left: 1u64, right: 2u64 }); }"#,
-            DUPLICATE,
+            &["pattern binding `dup` is introduced more than once in this pattern"],
         ),
         (
             "neg-duplicate-record-alias",
             r#"data Pair [copy] { left: u64; right: u64; }
 machine bad(p: Pair) -> u64 { match p { Pair { left as dup, right as dup } -> dup, } }
 machine main() { let _: u64 = bad(Pair { left: 1u64, right: 2u64 }); }"#,
-            DUPLICATE,
+            &["pattern binding `dup` is introduced more than once in this arm"],
         ),
         (
             "neg-duplicate-record-field",
             r#"data Pair [copy] { left: u64; right: u64; }
 machine bad(p: Pair) -> u64 { match p { Pair { left, left } -> left, } }
 machine main() { let _: u64 = bad(Pair { left: 1u64, right: 2u64 }); }"#,
-            &["duplicate", "already", "repeated", "field", "conflict"],
+            &["pattern binding `left` is introduced more than once in this arm"],
         ),
         (
             "neg-bare-binding-shadows-param",
             r#"machine bad(received: u64, target: u64) -> u64 { transition received { target -> target, } }
 machine main() { let _: u64 = bad(1u64, 2u64); }"#,
-            &[
-                "already",
-                "shadow",
-                "redeclar",
-                "duplicate",
-                "conflict",
-                "exists",
-            ],
+            &["BindingNameConflict"],
         ),
         (
             "neg-incomplete-record-without-rest",

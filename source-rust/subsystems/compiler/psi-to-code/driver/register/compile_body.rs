@@ -530,8 +530,11 @@ pub(crate) fn stream_physical_body(
         .installed_interrupts()
         .entries()
         .is_empty();
+    // Inspecting linked code layouts validates the originating object, including
+    // each function’s instruction spans, after streaming has finished.
     let retain_readback = retain_stage_inputs
         || retain_object_readback
+        || !selection_session.code_layout_machines().is_empty()
         || check_installed_branches
         || has_installed_interrupts;
 
