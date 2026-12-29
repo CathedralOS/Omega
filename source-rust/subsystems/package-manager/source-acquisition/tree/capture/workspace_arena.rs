@@ -46,7 +46,7 @@ use crate::source_acquisition::limits::{
 use crate::source_acquisition::selection::{
     SourceCaptureObligation, SourceCaptureRequest, SourceSelectionError,
 };
-use crate::source_acquisition::tree::ResolvedLocalSource;
+use crate::source_acquisition::tree::ResolvedSourceTree;
 use crate::source_acquisition::tree::filesystem::{
     CaptureScopeGuard, IoResultAt, active_capture_scopes, capability_metadata_is_executable,
     finish_slab_read_outcome, io_error, open_canonical_source_root_with_metadata,
@@ -1712,7 +1712,7 @@ impl WorkspaceTreeArena {
         let (byte_count, tree_digest, content_identity) = identity.finish_with_digest();
         Ok(CapturedLocalTree {
             selected,
-            normalized: ResolvedLocalSource {
+            normalized: ResolvedSourceTree {
                 root: root_path,
                 file_count,
                 byte_count,
@@ -2859,7 +2859,7 @@ impl WorkspaceTreeArena {
                 None
             };
             return Ok(BundledLibrarySnapshot {
-                normalized: ResolvedLocalSource {
+                normalized: ResolvedSourceTree {
                     root: root_path,
                     file_count: 0,
                     byte_count: 0,

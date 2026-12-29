@@ -4,7 +4,7 @@
 use crate::source_acquisition::selection::SourceCaptureRequest;
 use std::path::{Path, PathBuf};
 
-use super::resolution_observations::ResolvedLocalSource;
+use super::resolution_observations::ResolvedSourceTree;
 use super::snapshot::{
     publish_local_tree_in_lane, verify_requested_local_root, verify_selected_live_source_unchanged,
 };
@@ -21,12 +21,12 @@ use crate::source_acquisition::tree::identity::SourceIdentityHasher;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StagedLocalSnapshot {
     requested_root: PathBuf, // Caller-supplied root spelling before canonicalization.
-    original: ResolvedLocalSource, // Live checkout identity before the replacement was applied.
-    normalized: ResolvedLocalSource, // Published candidate snapshot root and post-replacement identity.
-    limits: LocalSourceLimits,       // Clamped limits reused by `verify_live_source_unchanged`.
+    original: ResolvedSourceTree, // Live checkout identity before the replacement was applied.
+    normalized: ResolvedSourceTree, // Published candidate snapshot root and post-replacement identity.
+    limits: LocalSourceLimits,      // Clamped limits reused by `verify_live_source_unchanged`.
     replacement_path: SourceRelativePath, // Regular file replaced inside the candidate tree.
-    expected_sha256: [u8; 32],       // Required pre-edit digest of `replacement_path`.
-    replacement_sha256: [u8; 32],    // Digest of the staged replacement bytes.
+    expected_sha256: [u8; 32],      // Required pre-edit digest of `replacement_path`.
+    replacement_sha256: [u8; 32],   // Digest of the staged replacement bytes.
     selected: SourceCaptureRequest, // Selection scope captured and re-checked against the live root.
 }
 
@@ -43,11 +43,11 @@ impl StagedLocalSnapshot {
         &self.original.root
     }
 
-    pub const fn original(&self) -> &ResolvedLocalSource {
+    pub const fn original(&self) -> &ResolvedSourceTree {
         &self.original
     }
 
-    pub const fn normalized(&self) -> &ResolvedLocalSource {
+    pub const fn normalized(&self) -> &ResolvedSourceTree {
         &self.normalized
     }
 

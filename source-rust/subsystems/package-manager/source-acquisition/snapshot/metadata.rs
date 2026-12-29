@@ -9,7 +9,7 @@ use crate::source_acquisition::identity::digest::append_framed_bytes;
 use crate::source_acquisition::limits::{
     LOCAL_SNAPSHOT_METADATA, LOCAL_SNAPSHOT_POLICY, LOCAL_SNAPSHOT_SOURCE, LocalSourceLimits,
 };
-use crate::source_acquisition::tree::ResolvedLocalSource;
+use crate::source_acquisition::tree::ResolvedSourceTree;
 use crate::source_acquisition::tree::capture::{
     SourceTreePolicy, capture_local_source_from_open_root,
 };
@@ -26,7 +26,7 @@ struct LocalSnapshotMetadata {
     content_identity: String,
 }
 
-pub(crate) fn local_snapshot_metadata(local: &ResolvedLocalSource) -> Vec<u8> {
+pub(crate) fn local_snapshot_metadata(local: &ResolvedSourceTree) -> Vec<u8> {
     let mut metadata =
         Vec::with_capacity(LOCAL_SNAPSHOT_POLICY.len() + 24 + local.content_identity.len());
     metadata.extend_from_slice(LOCAL_SNAPSHOT_POLICY);
@@ -74,7 +74,7 @@ pub(crate) fn verify_local_snapshot(
     publication: &Path,
     content_identity: &str,
     limits: LocalSourceLimits,
-) -> Result<ResolvedLocalSource, SourceResolveError> {
+) -> Result<ResolvedSourceTree, SourceResolveError> {
     let source = publication.join(LOCAL_SNAPSHOT_SOURCE);
     let metadata_path = publication.join(LOCAL_SNAPSHOT_METADATA);
     // `snapshot.identity` is a fixed-layout record (policy tag + two little-endian

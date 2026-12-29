@@ -35,7 +35,7 @@ use crate::source_acquisition::git::workspace::GitWorkspaceProjectionCustody;
 use crate::source_acquisition::limits::LocalSourceLimits;
 use crate::source_acquisition::observations::resolved::ResolvedGitSource;
 use crate::source_acquisition::storage::RetainedStorageLane;
-use crate::source_acquisition::tree::ResolvedLocalSource;
+use crate::source_acquisition::tree::ResolvedSourceTree;
 use acquisition::resolve_whole_git_source_from_retained_lanes;
 pub use exact_revision::{GitExactRevisionAcquisition, resolve_git_source_at_revision_in_lane};
 pub use pinned_source::resolve_git_source_from_pin_in_lane;
@@ -94,7 +94,7 @@ pub(crate) fn resolve_git_source(
 struct GitMaterializedSource {
     pub(super) materialized_tree: String, // Equals the root tree for whole repos; holds the member subtree OID for workspace projections.
     pub(super) snapshot_root: PathBuf,
-    pub(super) local: ResolvedLocalSource,
+    pub(super) local: ResolvedSourceTree,
     pub(super) workspace_projection: Option<GitWorkspaceProjectionCustody>, // `Some` only when materialized from a workspace member.
 }
 

@@ -57,7 +57,7 @@ pub use identity::{
     SourceRelativePath, WorkspaceLineageIdentity, WorkspaceMemberLineage,
 };
 pub use limits::LocalSourceLimits;
-pub use local::resolution_observations::{ResolvedLocalSnapshot, ResolvedLocalSource};
+pub use local::resolution_observations::{ResolvedLocalSnapshot, ResolvedSourceTree};
 pub use local::resolve_local_source;
 pub use observations::resolved::{GitAcquisitionPin, ResolvedGitSource};
 pub use selection::{SourceCaptureObligation, SourceCaptureRequest};

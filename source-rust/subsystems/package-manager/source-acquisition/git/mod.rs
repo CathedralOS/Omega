@@ -51,7 +51,7 @@ use crate::source_acquisition::error::cache_invalid;
 use crate::source_acquisition::git::objects::identity::is_object_id;
 use crate::source_acquisition::identity::digest::append_framed_bytes;
 use crate::source_acquisition::limits::GIT_SNAPSHOT_POLICY;
-use crate::source_acquisition::tree::ResolvedLocalSource;
+use crate::source_acquisition::tree::ResolvedSourceTree;
 use crate::source_acquisition::{SourceResolveError, take_framed_bytes, take_u64};
 use std::path::Path;
 
@@ -66,7 +66,7 @@ pub(crate) struct GitSnapshotMetadata {
     pub(super) content_identity: String, // 64-hex SHA-256 digest of the materialized snapshot.
 }
 
-pub(crate) fn git_snapshot_metadata(tree: &str, local: &ResolvedLocalSource) -> Vec<u8> {
+pub(crate) fn git_snapshot_metadata(tree: &str, local: &ResolvedSourceTree) -> Vec<u8> {
     let mut metadata = GIT_SNAPSHOT_POLICY.to_vec();
     append_framed_bytes(&mut metadata, tree.as_bytes());
     metadata.extend_from_slice(&(local.file_count as u64).to_le_bytes());

@@ -7,7 +7,7 @@ use crate::source_acquisition::identity::{
     GitObjectIdAlgorithm, SourceLineage, SourceRelativePath,
 };
 use crate::source_acquisition::limits::LocalSourceLimits;
-use crate::source_acquisition::tree::ResolvedLocalSource;
+use crate::source_acquisition::tree::ResolvedSourceTree;
 use std::path::{Path, PathBuf};
 
 use super::storage::GitRetainedStorageCustody;
@@ -26,7 +26,7 @@ pub struct ResolvedGitSource {
     pub(crate) tree: String,   // Root Git tree object ID of `commit`.
     pub(crate) materialized_tree: String, // Materialized tree ID (equals `tree` or the projected workspace member subtree).
     pub(crate) snapshot_root: PathBuf,
-    pub(crate) local: ResolvedLocalSource,
+    pub(crate) local: ResolvedSourceTree,
     pub(crate) workspace_projection: Option<GitWorkspaceProjectionCustody>,
     pub(crate) source_limits: LocalSourceLimits,
     pub(crate) retained_storage: GitRetainedStorageCustody,
@@ -126,7 +126,7 @@ impl ResolvedGitSource {
         &self.snapshot_root
     }
 
-    pub const fn local(&self) -> &ResolvedLocalSource {
+    pub const fn local(&self) -> &ResolvedSourceTree {
         &self.local
     }
 
@@ -180,7 +180,7 @@ pub(crate) struct PendingResolvedGitSource {
     pub(crate) tree: String,
     pub(crate) materialized_tree: String,
     pub(crate) snapshot_root: PathBuf,
-    pub(crate) local: ResolvedLocalSource,
+    pub(crate) local: ResolvedSourceTree,
     pub(crate) workspace_projection: Option<GitWorkspaceProjectionCustody>,
     pub(crate) source_limits: LocalSourceLimits,
 }

@@ -30,7 +30,7 @@ use crate::source_acquisition::snapshot::metadata::{
     local_snapshot_content_identity, verify_local_snapshot,
 };
 use crate::source_acquisition::storage::RetainedStorageLane;
-use crate::source_acquisition::tree::ResolvedLocalSource;
+use crate::source_acquisition::tree::ResolvedSourceTree;
 use crate::source_acquisition::tree::filesystem::IoResultAt;
 use crate::source_acquisition::tree::filesystem::io_error;
 use platform_custody::capability::fs::Dir;
@@ -48,7 +48,7 @@ pub fn recover_cached_local_source_in_lane(
     expected: &SourceContentDigest,
     lane: &RetainedStorageLane,
     limits: LocalSourceLimits,
-) -> Result<Option<ResolvedLocalSource>, SourceResolveError> {
+) -> Result<Option<ResolvedSourceTree>, SourceResolveError> {
     let mut timings = RecoveryTimings::requested();
     if !canonical_origin.is_absolute()
         || canonical_origin
@@ -137,7 +137,7 @@ fn verify_selected_snapshot(
     identity: &str,
     limits: LocalSourceLimits,
     timings: &mut Option<RecoveryTimings>,
-) -> Result<ResolvedLocalSource, SourceResolveError> {
+) -> Result<ResolvedSourceTree, SourceResolveError> {
     if let Some(timings) = &mut *timings {
         timings.candidate_matched();
     }

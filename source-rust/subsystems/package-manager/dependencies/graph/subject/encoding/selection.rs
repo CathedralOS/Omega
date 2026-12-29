@@ -4,9 +4,9 @@
 use super::super::SOURCE_CLOSURE_SUBJECT_MAGIC;
 use super::super::usage::Budget;
 use super::super::{
-    CanonicalDependencySourceRequest, CanonicalDependencySourceSelection,
-    CanonicalRootSourceRequest, CanonicalRootSourceSelection, CanonicalSourceClosureSubjectError,
-    CanonicalSourceClosureSubjectLimits, SOURCE_CLOSURE_SUBJECT_ENCODING_VERSION,
+    CanonicalDependencySourceSelection, CanonicalRootSourceRequest, CanonicalRootSourceSelection,
+    CanonicalSourceClosureSubjectError, CanonicalSourceClosureSubjectLimits,
+    DependencySourceRequest, SOURCE_CLOSURE_SUBJECT_ENCODING_VERSION,
 };
 use super::framing::Encoder;
 use super::source::{
@@ -238,11 +238,11 @@ fn encode_dependency_selection(
 
 pub(super) fn encode_dependency_request(
     encoder: &mut Encoder,
-    request: &CanonicalDependencySourceRequest,
+    request: &DependencySourceRequest,
     limits: CanonicalSourceClosureSubjectLimits,
 ) -> Result<(), CanonicalSourceClosureSubjectError> {
     match request {
-        CanonicalDependencySourceRequest::Bundled {
+        DependencySourceRequest::Bundled {
             explicit_alias,
             name,
         } => {
@@ -254,7 +254,7 @@ pub(super) fn encode_dependency_request(
             )?;
             encoder.bytes_bounded(name.as_str().as_bytes(), limits.maximum_identity_bytes)?;
         }
-        CanonicalDependencySourceRequest::Path {
+        DependencySourceRequest::Path {
             explicit_alias,
             location,
         } => {
@@ -266,7 +266,7 @@ pub(super) fn encode_dependency_request(
             )?;
             encoder.bytes_bounded(location.as_bytes(), limits.maximum_request_bytes)?;
         }
-        CanonicalDependencySourceRequest::Git {
+        DependencySourceRequest::Git {
             explicit_alias,
             repository,
             revision,
