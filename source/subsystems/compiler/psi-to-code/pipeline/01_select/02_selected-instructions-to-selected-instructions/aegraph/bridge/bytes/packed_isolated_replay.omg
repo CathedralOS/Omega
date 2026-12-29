@@ -10,6 +10,8 @@
 //   - Bank-disjointness verification for both `PackedCopy128Reg` leaves and
 //     `PackedMaterializeZero` outputs beside scalar arithmetic (`verify_packed_isolated_slice`).
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
+
 public const MIX_PICK_NONE: u32 = 4294967295u32;
 
 // Operation tags covering both instruction rows and e-graph action forms.
@@ -1173,120 +1175,15 @@ machine verify_packed_copies(
 // Branch B: Packed zero beside scalar arithmetic (`isolated.rs:199-251`)
 // =========================================================================
 
-machine is_u32_prefix_sorted_loop(
-    buffer: @[u32],
-    count: u64,
-    index: u64
-) -> bool8
-    requires count <= buffer.length && index <= count
-    terminates by count - index
-{
-    let outcome: bool8 = match index < count {
-        false -> true,
-        true ->
-            match index > 0u64 {
-                false -> is_u32_prefix_sorted_loop(buffer, count, index + 1u64),
-                true ->
-                    match buffer[index - 1u64] <= buffer[index] {
-                        true -> is_u32_prefix_sorted_loop(buffer, count, index + 1u64),
-                        false -> false
-                    }
-            }
-    };
-    outcome
-}
-
-machine sift_down_u32_zero(
-    values: @mutable [u32],
-    root_index: u64,
-    heap_size: u64
-)
-    requires heap_size <= values.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
-    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    match root_index < remaining_after_root {
-        false -> {},
-        true -> {
-            let tail_count: u64 = remaining_after_root - root_index;
-            let left_child: u64 = heap_size - tail_count;
-            let largest_child: u64 = match tail_count > 1u64 {
-                true -> {
-                    let right_child: u64 = heap_size - (tail_count - 1u64);
-                    match values[right_child] > values[left_child] {
-                        true -> right_child,
-                        false -> left_child
-                    }
-                },
-                false -> left_child
-            };
-            match heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
-                false -> {},
-                true -> {
-                    let saved_value: u32 = values[root_index];
-                    values[root_index] = values[largest_child];
-                    values[largest_child] = saved_value;
-                    sift_down_u32_zero(values, largest_child, heap_size)
-                }
-            }
-        }
-    };
-}
-
-machine heapify_u32_zero(
-    values: @mutable [u32],
-    count: u64,
-    remaining: u64
-)
-    requires count <= values.length && remaining <= count
-    terminates by remaining
-{
-    match remaining > 0u64 {
-        false -> {},
-        true -> {
-            let root_index: u64 = remaining - 1u64;
-            sift_down_u32_zero(values, root_index, count);
-            heapify_u32_zero(values, count, root_index)
-        }
-    };
-}
-
-machine extract_u32_zero(
-    values: @mutable [u32],
-    heap_size: u64
-)
-    requires heap_size <= values.length
-    terminates by heap_size
-{
-    match heap_size > 1u64 {
-        false -> {},
-        true -> {
-            let last_index: u64 = heap_size - 1u64;
-            let max_value: u32 = values[0u64];
-            values[0u64] = values[last_index];
-            values[last_index] = max_value;
-            sift_down_u32_zero(values, 0u64, last_index);
-            extract_u32_zero(values, last_index)
-        }
-    };
-}
-
 public machine sort_packed_zero_outputs(
     buffer: @mutable [u32],
     count: u64
 )
     requires count <= buffer.length
 {
-    match count > 1u64 {
-        false -> {},
-        true ->
-            match is_u32_prefix_sorted_loop(buffer, count, 1u64) {
-                true -> {},
-                false -> {
-                    heapify_u32_zero(buffer, count, count / 2u64);
-                    extract_u32_zero(buffer, count)
-                }
-            }
+    match |slice_ordering|::u32_prefix_is_nondecreasing(buffer, count) {
+        true -> {},
+        false -> |slice_ordering|::heapsort_u32_prefix(buffer, count)
     };
 }
 

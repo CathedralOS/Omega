@@ -5,6 +5,7 @@
 // Pre-allocation pressure-aware reduction scheduler, live-pressure cost model,
 // bounded work budget, and independent equivalence certificate checker.
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 
@@ -555,116 +556,6 @@ machine sort_leaf_inputs(
         false -> {
             build_leaf_inputs_heap(@mutable inputs[start_offset..leaf_count], span, span / 2u64);
             extract_leaf_inputs_heap(@mutable inputs[start_offset..leaf_count], span);
-        }
-    };
-}
-
-machine is_u32_sorted(
-    values: @[u32],
-    value_count: u64,
-    index: u64
-) -> bool8
-    requires index <= value_count && value_count <= values.length
-    terminates by value_count - index
-{
-    let outcome: bool8 = match value_count >= 2u64 && index < value_count - 1u64 {
-        false -> true,
-        true ->
-            match values[index] > values[index + 1u64] {
-                true -> false,
-                false -> is_u32_sorted(values, value_count, index + 1u64)
-            }
-    };
-    outcome
-}
-
-machine sift_down_u32(
-    values: @mutable [u32],
-    heap_length: u64,
-    root_index: u64
-)
-    requires heap_length <= values.length && root_index < heap_length
-    terminates by heap_length - root_index
-{
-    let tail_count: u64 = heap_length - root_index;
-    match tail_count > root_index + 1u64 {
-        false -> {},
-        true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_length - rem_after_left;
-            let largest_child: u64 = match rem_after_left > 1u64 {
-                true -> {
-                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
-                    match values[left_child] < values[right_child] {
-                        true -> right_child,
-                        false -> left_child
-                    }
-                },
-                false -> left_child
-            };
-            match largest_child > root_index && heap_length - largest_child < heap_length - root_index && values[root_index] < values[largest_child] {
-                false -> {},
-                true -> {
-                    let temporary: u32 = values[root_index];
-                    values[root_index] = values[largest_child];
-                    values[largest_child] = temporary;
-                    sift_down_u32(values, heap_length, largest_child)
-                }
-            }
-        }
-    };
-}
-
-machine build_u32_heap(
-    values: @mutable [u32],
-    count: u64,
-    remaining: u64
-)
-    requires count <= values.length && remaining <= count
-    terminates by remaining
-{
-    match remaining > 0u64 {
-        false -> {},
-        true -> {
-            let node_index: u64 = remaining - 1u64;
-            sift_down_u32(values, count, node_index);
-            build_u32_heap(values, count, node_index)
-        }
-    };
-}
-
-machine extract_u32_heap(
-    values: @mutable [u32],
-    heap_length: u64
-)
-    requires heap_length <= values.length
-    terminates by heap_length
-{
-    match heap_length > 1u64 {
-        false -> {},
-        true -> {
-            let last_index: u64 = heap_length - 1u64;
-            let top: u32 = values[0u64];
-            values[0u64] = values[last_index];
-            values[last_index] = top;
-            sift_down_u32(values, last_index, 0u64);
-            extract_u32_heap(values, last_index)
-        }
-    };
-}
-
-// O(n) sorted fast-path + O(n log n) in-place heapsort over `values[0..value_count]`.
-machine sort_u32_ascending(
-    values: @mutable [u32],
-    value_count: u64
-)
-    requires value_count <= values.length
-{
-    match value_count <= 1u64 || is_u32_sorted(@values[..], value_count, 0u64) {
-        true -> {},
-        false -> {
-            build_u32_heap(values, value_count, value_count / 2u64);
-            extract_u32_heap(values, value_count);
         }
     };
 }
@@ -1312,7 +1203,10 @@ machine compute_reduction_signature_slice(
                     match term_defined {
                         false -> 0u64,
                         true -> {
-                            sort_u32_ascending(out_leaves, leaf_count);
+                            match |slice_ordering|::u32_prefix_is_nondecreasing(out_leaves, leaf_count) {
+                                true -> {},
+                                false -> |slice_ordering|::heapsort_u32_prefix(out_leaves, leaf_count)
+                            };
                             match has_adjacent_duplicate_u32(@out_leaves[..], leaf_count, 0u64) {
                                 true -> 0u64,
                                 false -> leaf_count
