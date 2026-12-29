@@ -257,17 +257,75 @@ machine windows_filesystem_native_move_file(
     outcome
 }
 
-data WindowsNamespaceTwoPathOp [copy] {
-    case RenameFile;
-    case HardLink;
-    case SymlinkFile;
-    case SymlinkDirectory;
+// Share UTF-16 conversion without adding unrelated host imports to the
+// selected provider. In particular, a rename needs no link creation.
+trait WindowsNamespaceOperation {
+    machine apply<const Capacity: u64>(
+        source: @[u16; Capacity],
+        destination: @[u16; Capacity]
+    ) -> i32
+        requires Capacity > 0 && source[Capacity - 1] == 0 && destination[Capacity - 1] == 0
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?;
 }
 
-machine windows_two_path_namespace_with_capacity<const Capacity: u64>(
+WindowsRenameFile satisfies WindowsNamespaceOperation {
+    machine apply<const Capacity: u64>(
+        source: @[u16; Capacity],
+        destination: @[u16; Capacity]
+    ) -> i32
+        requires Capacity > 0 && source[Capacity - 1] == 0 && destination[Capacity - 1] == 0
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?
+    {
+        let status: i32 = blocks? |windows_native_io|::WindowsFilesystemIo::c_rename_file::<Capacity, Capacity>(source, destination, 1);
+        windows_filesystem_native_completion_status(status)
+    }
+}
+
+WindowsHardLink satisfies WindowsNamespaceOperation {
+    machine apply<const Capacity: u64>(
+        source: @[u16; Capacity],
+        destination: @[u16; Capacity]
+    ) -> i32
+        requires Capacity > 0 && source[Capacity - 1] == 0 && destination[Capacity - 1] == 0
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?
+    {
+        let status: i32 = blocks? |windows_native_io|::WindowsFilesystemIo::c_hard_link::<Capacity, Capacity>(destination, source, 0);
+        windows_filesystem_native_completion_status(status)
+    }
+}
+
+WindowsFileSymlink satisfies WindowsNamespaceOperation {
+    machine apply<const Capacity: u64>(
+        source: @[u16; Capacity],
+        destination: @[u16; Capacity]
+    ) -> i32
+        requires Capacity > 0 && source[Capacity - 1] == 0 && destination[Capacity - 1] == 0
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?
+    {
+        blocks? windows_create_symbolic_link::<Capacity>(destination, source, false)
+    }
+}
+
+WindowsDirectorySymlink satisfies WindowsNamespaceOperation {
+    machine apply<const Capacity: u64>(
+        source: @[u16; Capacity],
+        destination: @[u16; Capacity]
+    ) -> i32
+        requires Capacity > 0 && source[Capacity - 1] == 0 && destination[Capacity - 1] == 0
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?
+    {
+        blocks? windows_create_symbolic_link::<Capacity>(destination, source, true)
+    }
+}
+
+machine windows_two_path_namespace_with_capacity<const Capacity: u64, const Operation: WindowsNamespaceOperation>(
     raw_first: @[u8],
-    raw_second: @[u8],
-    operation: WindowsNamespaceTwoPathOp
+    raw_second: @[u8]
 ) -> i32
     requires Capacity > 0
     reaches |authority|::FilesystemNamespaceMutation
@@ -279,27 +337,10 @@ machine windows_two_path_namespace_with_capacity<const Capacity: u64>(
     wide_first[Capacity - 1] = 0;
     let second_count: i64 = |utf8|::to_terminated_utf16(raw_second, @mutable wide_second[..]);
     wide_second[Capacity - 1] = 0;
-    let outcome: i32 = match first_count > 0 && second_count > 0 {
-        false -> -87,
-        true ->
-            match operation {
-                WindowsNamespaceTwoPathOp::RenameFile ->
-                    windows_filesystem_native_completion_status(blocks? |windows_native_io|::WindowsFilesystemIo::c_rename_file::<Capacity, Capacity>(
-                        @wide_first,
-                        @wide_second,
-                        1
-                    )),
-                WindowsNamespaceTwoPathOp::HardLink ->
-                    windows_filesystem_native_completion_status(blocks? |windows_native_io|::WindowsFilesystemIo::c_hard_link::<Capacity, Capacity>(
-                        @wide_second,
-                        @wide_first,
-                        0
-                    )),
-                WindowsNamespaceTwoPathOp::SymlinkFile -> blocks? windows_create_symbolic_link::<Capacity>(@wide_second, @wide_first, false),
-                WindowsNamespaceTwoPathOp::SymlinkDirectory -> blocks? windows_create_symbolic_link::<Capacity>(@wide_second, @wide_first, true)
-            }
-    };
-    outcome
+    transition first_count > 0 && second_count > 0 {
+        true -> blocks? Operation::apply::<Capacity>(@wide_first, @wide_second),
+        false -> -87
+    }
 }
 
 machine windows_create_symbolic_link<const Capacity: u64>(
@@ -333,10 +374,9 @@ machine windows_create_symbolic_link<const Capacity: u64>(
     outcome
 }
 
-machine windows_two_path_namespace(
+machine windows_two_path_namespace<const Operation: WindowsNamespaceOperation>(
     first: @[u8] in |paths|::Path,
-    second: @[u8] in |paths|::Path,
-    operation: WindowsNamespaceTwoPathOp
+    second: @[u8] in |paths|::Path
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation
     blocks?
@@ -344,8 +384,9 @@ machine windows_two_path_namespace(
     let raw_first: @[u8] = first as - |paths|::Path;
     let raw_second: @[u8] = second as - |paths|::Path;
     let outcome: i32 = match raw_first.length < 1024 && raw_second.length < 1024 {
-        true -> blocks? windows_two_path_namespace_with_capacity::<1024>(raw_first, raw_second, operation),
-        false -> blocks? windows_two_path_namespace_with_capacity::<32768>(raw_first, raw_second, operation)
+        true -> blocks? windows_two_path_namespace_with_capacity::<1024,
+        Operation>(raw_first, raw_second), false -> blocks? windows_two_path_namespace_with_capacity::<32768,
+        Operation>(raw_first, raw_second)
     };
     outcome
 }
@@ -357,7 +398,7 @@ machine windows_filesystem_native_rename_file(
     reaches |authority|::FilesystemNamespaceMutation
     blocks?
 {
-    blocks? windows_two_path_namespace(from, to, WindowsNamespaceTwoPathOp::RenameFile)
+    blocks? windows_two_path_namespace::<WindowsRenameFile>(from, to)
 }
 
 machine windows_filesystem_native_hard_link(
@@ -367,7 +408,7 @@ machine windows_filesystem_native_hard_link(
     reaches |authority|::FilesystemNamespaceMutation
     blocks?
 {
-    blocks? windows_two_path_namespace(original, link, WindowsNamespaceTwoPathOp::HardLink)
+    blocks? windows_two_path_namespace::<WindowsHardLink>(original, link)
 }
 
 machine windows_filesystem_native_symlink(
@@ -378,11 +419,10 @@ machine windows_filesystem_native_symlink(
     reaches |authority|::FilesystemNamespaceMutation
     blocks?
 {
-    let operation: WindowsNamespaceTwoPathOp = match kind {
-        |windows_filesystem|::SymlinkTarget::File -> WindowsNamespaceTwoPathOp::SymlinkFile,
-        |windows_filesystem|::SymlinkTarget::Directory -> WindowsNamespaceTwoPathOp::SymlinkDirectory
-    };
-    blocks? windows_two_path_namespace(target, link, operation)
+    transition kind {
+        |windows_filesystem|::SymlinkTarget::File -> blocks? windows_two_path_namespace::<WindowsFileSymlink>(target, link),
+        |windows_filesystem|::SymlinkTarget::Directory -> blocks? windows_two_path_namespace::<WindowsDirectorySymlink>(target, link)
+    }
 }
 
 // FILETIME is two little-endian DWORDs, not an arbitrary borrowed Omega u64.
