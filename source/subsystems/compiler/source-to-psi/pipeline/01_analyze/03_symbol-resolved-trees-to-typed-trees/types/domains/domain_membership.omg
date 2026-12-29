@@ -92,7 +92,7 @@ machine late_membership_domain(
                 let item: |resolved_syntax_side_table|::MembershipDomain = domains[remaining - 1];
                 let symbol_id: u32 = item.symbol;
                 let declared_carrier: u32 = |type_declarations|::get_sym_type(typed, symbol_id);
-                let subject_carrier: u32 = |typed_syntax_side_table|::reference_carrier(@typed.pool, subject);
+                let subject_carrier: u32 = unwrap_domain_carrier(resolved, @typed.pool, subject);
                 let carrier_ok: bool8 = declared_carrier == subject || declared_carrier == subject_carrier || |typed_syntax_side_table|::generic_carrier_matches(
                     @typed.pool,
                     declared_carrier,
@@ -411,7 +411,7 @@ machine membership_target(
     // Rust selects overloads on the declared operand type. A test of the
     // chosen declaration may then read the value through a borrow.
     let operand: u32 = |queries|::get_expr_type(typed, expression.value);
-    let subject: u32 = |typed_syntax_side_table|::reference_carrier(@typed.pool, operand);
+    let subject: u32 = unwrap_domain_carrier(resolved, @typed.pool, operand);
     let arity: u32 = expression.domain_arguments.count;
     let selected: u32 = match candidate == 0 {
         true -> late_membership_domain(source, tables, resolved, expression.domain, operand, arity, typed),
@@ -500,4 +500,17 @@ machine membership_target(
         }
     };
     outcome
+}
+
+machine unwrap_domain_carrier(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    pool: @|typed_syntax_side_table|::TypePool,
+    value_ty: u32
+) -> u32 {
+    let raw_carrier: u32 = |typed_syntax_side_table|::reference_carrier(pool, value_ty);
+    let layout_carrier: u32 = |typed_syntax_side_table|::layout_argument(resolved, pool, raw_carrier, |resolved_syntax_side_table|::LAYOUT_STORAGE);
+    transition layout_carrier != |typed_syntax_side_table|::TYPE_NONE {
+        true -> layout_carrier,
+        false -> raw_carrier
+    }
 }

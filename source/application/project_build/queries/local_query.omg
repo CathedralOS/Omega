@@ -170,6 +170,24 @@ machine refuse(
 
 // The query selects a checked local import from its issuing Build file.
 // Preserve a captured default entry, even if the query names another file.
+
+// A Build activation can reflect declarations from multiple local Product files
+// (e.g. a boundary trait in one file and a layout struct in another). Reuse the
+// prepared Product page only when it matches the requested local path.
+machine prepared_matches_selection(
+    selected: @|authored|::EntryImports,
+    scratch: @|sources|::Workspace,
+    scratch_pool: @[u8]
+) -> bool8 {
+    let used: u64 = scratch.prepared.byte_count;
+    selected.local_count == 1 && selected.used <= selected.paths.length && scratch.prepared.file_count > 0 && used <= scratch_pool.length && |custody|::text_span_eq(
+        selected.local_paths[0],
+        @selected.paths[..selected.used],
+        scratch.files[0].path,
+        @scratch_pool[..used]
+    )
+}
+
 machine prepare<'stage, 'library>(
     origin: |hosted_sources|::Origin<'stage, 'library>,
     package_buffers: @mutable |packages|::ClosureBuffers,
@@ -204,6 +222,7 @@ machine prepare<'stage, 'library>(
                         subject.absent || prefix.length != subject.prefix_len || prefix.length >= end || end > subject.path.length -> false,
                         !|bytes|::bytes_equal(@subject.path[..prefix.length], prefix) || !|bytes|::bytes_equal(@subject.path[prefix.length..end], name) -> false,
                         _ -> {
+                            scratch.captured.product = true;
                             scratch.captured.files[0] = subject.source.files[0];
                             scratch.captured.used = subject.source.used;
                             true
@@ -566,10 +585,16 @@ machine drive_step_with_additional<'stage, 'library, 'a>(
                     refuse(execution, interpreter, session_buffers),
                 file >= build.files.length || build.prepared.byte_count > build_pool.length -> refuse(execution, interpreter, session_buffers),
                 _ -> {
-                    let prepared_ok: bool8 = match work.source.activation == 0 {
-                        false -> true,
-                        true -> {
+                    let already_prepared: bool8 = work.source.activation != 0 && prepared_matches_selection(
+                        @work.imports,
+                        scratch,
+                        |page_slabs|::slice_bytes(@scratch_slabs.product_pool)
+                    );
+                    let prepared_ok: bool8 = match already_prepared {
+                        true -> true,
+                        false -> {
                             $page_loaded = false;
+                            |packed|::block_clear(@mutable scratch_slabs.additional);
                             blocks? prepare(origin, package_buffers, @work.imports, prefix, subject, subject_bytes, inventory, scratch, scratch_slabs, product)
                         }
                     };

@@ -1003,12 +1003,18 @@ machine check_binding_domain(
 }
 
 machine domain_carrier_matches(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     pool: @|typed_syntax_side_table|::TypePool,
     domain_ty: u32,
     value_ty: u32
 ) -> bool8 {
     let dk: u8 = |typed_syntax_side_table|::type_kind(pool, domain_ty);
-    let carrier: u32 = |typed_syntax_side_table|::reference_carrier(pool, value_ty);
+    let raw_carrier: u32 = |typed_syntax_side_table|::reference_carrier(pool, value_ty);
+    let layout_carrier: u32 = |typed_syntax_side_table|::layout_argument(resolved, pool, raw_carrier, |resolved_syntax_side_table|::LAYOUT_STORAGE);
+    let carrier: u32 = match layout_carrier != |typed_syntax_side_table|::TYPE_NONE {
+        true -> layout_carrier,
+        false -> raw_carrier
+    };
     let ck: u8 = |typed_syntax_side_table|::type_kind(pool, carrier);
     let outcome: bool8 = match {
         domain_ty == |typed_syntax_side_table|::TYPE_NONE || dk == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM -> true,
@@ -1153,7 +1159,7 @@ public machine resolve_cast_domain_symbol(
                     && visibility_ok && (scope == |resolved_syntax_side_table|::SYMBOL_NONE || |resolved_syntax_side_table|::symbol_parent_get(
                     resolved,
                     (symbol_id - 1) as u64
-                ) == scope) && domain_carrier_matches(@typed.pool, domain_type, carrier_ty);
+                ) == scope) && domain_carrier_matches(resolved, @typed.pool, domain_type, carrier_ty);
                 match matches_symbol {
                     false -> select_domain(resolved, leaf, carrier_ty, scope, require_public, typed, remaining - 1, found),
                     true -> {
@@ -1440,7 +1446,7 @@ machine account_domain_entry_cast(
                             domain_type,
                         _ -> base_produced
                     };
-                    match !domain_carrier_matches(@typed.pool, domain_type, produced) {
+                    match !domain_carrier_matches(resolved, @typed.pool, domain_type, produced) {
                         true -> {
                             |typed_syntax_side_table|::record_refusal(
                                 typed,

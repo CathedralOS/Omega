@@ -10,6 +10,8 @@ use expressions/walk/work_stack.omg as work;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/types/types.omg;
+use types/domains/domain_bindings_and_casts.omg as domain_casts;
+use types/domains/domain_membership.omg;
 use types/type_declarations.omg;
 use types/values/value_destinations.omg as destinations;
 use {syntax_trees_text}/names/identifiers.omg;
@@ -1371,5 +1373,143 @@ public machine test_array_literal_fresh_truth_boolean_carrier_landing_twins()
 
     |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
     |trees|::syntax_tree_tables_release(move tables);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_layout_storage_domain_carrier_matches_and_refuses_unauthenticated()
+    satisfies SemanticFixesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = make_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = make_typed();
+
+    let inner_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "TableFields");
+    let inner_symbol: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        inner_name,
+        true,
+        0u32,
+        0u64,
+        0u64
+    );
+    let other_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "OtherFields");
+    let other_symbol: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        other_name,
+        true,
+        0u32,
+        0u64,
+        0u64
+    );
+    let storage_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "LayoutStorage");
+    let storage_symbol: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        storage_name,
+        true,
+        0u32,
+        0u64,
+        0u64
+    );
+    let fake_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "FakeStorage");
+    let fake_symbol: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        fake_name,
+        true,
+        0u32,
+        0u64,
+        0u64
+    );
+    assert_ok(inner_symbol != 0u32 && other_symbol != 0u32 && storage_symbol > 0u32 && fake_symbol > 0u32);
+    assert_ok((storage_symbol as u64) <= resolved.layout_types.length);
+    |resolved_syntax_side_table|::layout_types_set(
+        @mutable resolved,
+        (storage_symbol - 1u32) as u64,
+        |resolved_syntax_side_table|::bundled_layout_type(|core_files|::BF_CORE_LAYOUT, "LayoutStorage")
+    );
+
+    let inner_type: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, inner_symbol, 0u32, 0u32);
+    let other_type: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, other_symbol, 0u32, 0u32);
+
+    let storage_args: u32 = typed.pool.args_count;
+    assert_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, inner_type));
+    assert_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, inner_type));
+    let layout_storage_inner: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        storage_symbol,
+        storage_args,
+        2u32
+    );
+    let ref_layout_storage_inner: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        layout_storage_inner,
+        |typed_syntax_side_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+
+    let wrong_args: u32 = typed.pool.args_count;
+    assert_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, other_type));
+    assert_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, other_type));
+    let layout_storage_other: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        storage_symbol,
+        wrong_args,
+        2u32
+    );
+    let ref_layout_storage_other: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        layout_storage_other,
+        |typed_syntax_side_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+
+    let fake_args: u32 = typed.pool.args_count;
+    assert_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, inner_type));
+    assert_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, inner_type));
+    let fake_storage_inner: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        fake_symbol,
+        fake_args,
+        2u32
+    );
+    let ref_fake_storage_inner: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        fake_storage_inner,
+        |typed_syntax_side_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+
+    // Positive twins: authenticated `LayoutStorage<TableFields, _>` and `@LayoutStorage<TableFields, _>`
+    // unwrap to `TableFields` for both domain cast matching and membership carrier unwrapping.
+    assert_ok(|domain_casts|::domain_carrier_matches(@resolved, @typed.pool, inner_type, layout_storage_inner));
+    assert_ok(|domain_casts|::domain_carrier_matches(@resolved, @typed.pool, inner_type, ref_layout_storage_inner));
+    assert_ok(|domain_membership|::unwrap_domain_carrier(@resolved, @typed.pool, layout_storage_inner) == inner_type);
+    assert_ok(|domain_membership|::unwrap_domain_carrier(@resolved, @typed.pool, ref_layout_storage_inner) == inner_type);
+
+    // Negative twin 1: authenticated `LayoutStorage<OtherFields, _>` with mismatched inner record fails closed.
+    assert_ok(!|domain_casts|::domain_carrier_matches(@resolved, @typed.pool, inner_type, layout_storage_other));
+    assert_ok(!|domain_casts|::domain_carrier_matches(@resolved, @typed.pool, inner_type, ref_layout_storage_other));
+    assert_ok(|domain_membership|::unwrap_domain_carrier(@resolved, @typed.pool, ref_layout_storage_other) == other_type);
+
+    // Negative twin 2: unauthenticated `FakeStorage<TableFields, _>` is never unwrapped and fails closed.
+    assert_ok(!|domain_casts|::domain_carrier_matches(@resolved, @typed.pool, inner_type, fake_storage_inner));
+    assert_ok(!|domain_casts|::domain_carrier_matches(@resolved, @typed.pool, inner_type, ref_fake_storage_inner));
+    assert_ok(|domain_membership|::unwrap_domain_carrier(@resolved, @typed.pool, ref_fake_storage_inner) == fake_storage_inner);
+
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
     |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
 }
