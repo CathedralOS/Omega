@@ -53,9 +53,6 @@ public data TypeSummary [copy] {
     cases_len: u64;
 }
 
-public const MAX_NON_OBS_PENDING: u64 = 1048576u64;
-public const MAX_NON_OBS_VISITED: u64 = 1048576u64;
-
 public machine write_only_bytes(
     carrier_kind: u8,
     has_access: bool8,
@@ -562,18 +559,14 @@ machine walk_non_obs_slice(
     pending: @mutable [u64],
     visited_dense: @mutable [bool8],
     visited_sparse: @mutable [u64],
-    pending_stride: u64,
     non_observation_counters: @mutable NonObsCounters,
     remaining_unvisited: u64,
     sp: u64
 ) -> bool8
     requires types_length <= types.length
-    requires pending.length <= MAX_NON_OBS_PENDING
-    requires pending_stride == pending.length + 1u64
-    requires remaining_unvisited <= MAX_NON_OBS_VISITED
     requires sp <= pending.length
     reaches none
-    terminates by pending_stride * remaining_unvisited + sp
+    terminates by (remaining_unvisited, sp)
 {
     let outcome: bool8 = match non_observation_counters.overflowed {
         true -> true,
@@ -598,7 +591,6 @@ machine walk_non_obs_slice(
                                         pending,
                                         visited_dense,
                                         visited_sparse,
-                                        pending_stride,
                                         non_observation_counters,
                                         remaining_unvisited,
                                         top
@@ -610,7 +602,7 @@ machine walk_non_obs_slice(
                                         false -> {
                                             match lookup.found {
                                                 false -> {
-                                                    match remaining_unvisited > 0u64 && pending_stride * (remaining_unvisited - 1u64) + top < pending_stride * remaining_unvisited + sp {
+                                                    match remaining_unvisited > 0u64 {
                                                         true ->
                                                             walk_non_obs_slice(
                                                                 types,
@@ -620,7 +612,6 @@ machine walk_non_obs_slice(
                                                                 pending,
                                                                 visited_dense,
                                                                 visited_sparse,
-                                                                pending_stride,
                                                                 non_observation_counters,
                                                                 remaining_unvisited - 1u64,
                                                                 top
@@ -633,8 +624,7 @@ machine walk_non_obs_slice(
                                                         true -> true,
                                                         false -> {
                                                             let next_sp: u64 = non_observation_counters.pending_len;
-                                                            match !non_observation_counters.overflowed && remaining_unvisited > 0u64 && next_sp <= pending.length
-                                                                    && pending_stride * (remaining_unvisited - 1u64) + next_sp < pending_stride * remaining_unvisited + sp {
+                                                            match !non_observation_counters.overflowed && remaining_unvisited > 0u64 && next_sp <= pending.length {
                                                                 true ->
                                                                     walk_non_obs_slice(
                                                                         types,
@@ -644,7 +634,6 @@ machine walk_non_obs_slice(
                                                                         pending,
                                                                         visited_dense,
                                                                         visited_sparse,
-                                                                        pending_stride,
                                                                         non_observation_counters,
                                                                         remaining_unvisited - 1u64,
                                                                         next_sp
@@ -670,7 +659,7 @@ machine walk_non_obs_slice(
 
 // Caller-owned scratch variant of `requires_checked_non_observation` removing
 // the legacy 64-entry pending / dense-visited / sparse-visited caps.
-// Fails closed (`true`) when any scratch slice overflows or exceeds `MAX_NON_OBS_*`.
+// Fails closed (`true`) when any scratch slice overflows or cannot represent `dense + sparse`.
 public machine requires_checked_non_observation_slice(
     parameters: @[BoundaryParam],
     parameters_length: u64,
@@ -691,7 +680,7 @@ public machine requires_checked_non_observation_slice(
         false -> {
             let dense_length: u64 = visited_dense.length;
             let sparse_length: u64 = visited_sparse.length;
-            match pending.length == 0u64 || pending.length > MAX_NON_OBS_PENDING || dense_length > MAX_NON_OBS_VISITED || sparse_length > MAX_NON_OBS_VISITED - dense_length {
+            match pending.length == 0u64 || sparse_length > 18446744073709551615u64 - dense_length {
                 true -> true,
                 false -> {
                     clear_dense_visited(visited_dense, 0u64);
@@ -715,7 +704,6 @@ public machine requires_checked_non_observation_slice(
                                         pending,
                                         visited_dense,
                                         visited_sparse,
-                                        pending.length + 1u64,
                                         @mutable non_observation_counters,
                                         visit_budget,
                                         init_sp

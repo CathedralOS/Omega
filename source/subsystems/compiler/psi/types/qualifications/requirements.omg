@@ -123,9 +123,6 @@ machine contains_u64_step(
     outcome
 }
 
-public const MAX_CLOSURE_PENDING: u64 = 1048576u64;
-public const MAX_CLOSURE_NODES: u64 = 1048576u64;
-
 public data ClosureResult [copy] {
     ok: bool8;
     complete: bool8;
@@ -368,7 +365,6 @@ machine walk_step(
     pending_dom: @mutable [u64],
     pending_done: @mutable [bool8],
     pending_cap: u64,
-    pending_stride: u64,
     active: @mutable [u64],
     visited: @mutable [u64],
     node_domains: @mutable [u64],
@@ -379,18 +375,15 @@ machine walk_step(
 ) -> bool8
     requires rows_length <= rows.length
     requires pruned_length <= pruned.length
-    requires pending_cap <= MAX_CLOSURE_PENDING
     requires pending_cap <= pending_dom.length
     requires pending_cap <= pending_done.length
-    requires pending_stride == pending_cap + 1u64
-    requires node_cap <= MAX_CLOSURE_NODES
     requires node_cap <= active.length
     requires node_cap <= visited.length
     requires node_cap <= node_domains.length
     requires remaining_nodes <= node_cap
     requires sp <= pending_cap
     reaches none
-    terminates by pending_stride * remaining_nodes + sp
+    terminates by (remaining_nodes, sp)
 {
     let selected_outcome: bool8 = match sp == 0u64 {
         true -> true,
@@ -437,7 +430,6 @@ machine walk_step(
                         pending_dom,
                         pending_done,
                         pending_cap,
-                        pending_stride,
                         active,
                         visited,
                         node_domains,
@@ -448,7 +440,7 @@ machine walk_step(
                     ),
                 false -> {
                     let next_sp: u64 = counters.pending_len;
-                    let can_continue: bool8 = outcome == WALK_STEP_ENTERED && remaining_nodes > 0u64 && next_sp <= pending_cap && pending_stride * (remaining_nodes - 1u64) + next_sp < pending_stride * remaining_nodes + sp;
+                    let can_continue: bool8 = outcome == WALK_STEP_ENTERED && remaining_nodes > 0u64 && next_sp <= pending_cap;
                     match can_continue {
                         false -> false,
                         true ->
@@ -462,7 +454,6 @@ machine walk_step(
                                 pending_dom,
                                 pending_done,
                                 pending_cap,
-                                pending_stride,
                                 active,
                                 visited,
                                 node_domains,
@@ -508,7 +499,7 @@ public machine domain_closure(
         true -> node_domains_out.length,
         false -> av_cap
     };
-    let outcome: ClosureResult = match pending_cap == 0u64 || pending_cap > MAX_CLOSURE_PENDING || node_cap == 0u64 || node_cap > MAX_CLOSURE_NODES {
+    let outcome: ClosureResult = match pending_cap == 0u64 || node_cap == 0u64 {
         true -> ClosureResult { ok: false, complete: false, node_count: 0u64 },
         false -> {
             mutable counters: WalkCounters = WalkCounters {
@@ -530,7 +521,6 @@ public machine domain_closure(
                 pending_dom,
                 pending_done,
                 pending_cap,
-                pending_cap + 1u64,
                 active,
                 visited,
                 node_domains_out,

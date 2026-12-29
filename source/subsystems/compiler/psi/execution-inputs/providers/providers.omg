@@ -7,7 +7,6 @@ use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg;
 // rows refer to its identity table. Admission publishes sorted boundary rows
 // and their receiving region arguments together.
 public const FINGERPRINT_LEN: u64 = 32u64;
-public const MAX_IDENTS: u64 = 64u64;
 
 public const ROLE_CALLABLE: u8 = 0u8;
 public const ROLE_OTHER: u8 = 1u8;
@@ -29,13 +28,6 @@ public data TerminalExecutionIdentity [copy] {
 public data TextSpan [copy] {
     start: u32;
     len: u32;
-}
-
-public data IdentityTable [copy] {
-    bytes: [u8; 1024];
-    byte_len: u64;
-    spans: [TextSpan; 64];
-    count: u64;
 }
 
 public data ProviderInstallationSelection [copy] {
@@ -245,13 +237,6 @@ public machine intern_identity_slice(
     }
 }
 
-public machine intern_identity(
-    table: @mutable IdentityTable,
-    text: @[u8]
-) -> u32 {
-    intern_identity_slice(@mutable table.bytes[..], @mutable table.byte_len, @mutable table.spans[..], @mutable table.count, text)
-}
-
 public machine identity_tables_same_nonempty_slice(
     left_bytes: @[u8],
     left_spans: @[TextSpan],
@@ -261,12 +246,10 @@ public machine identity_tables_same_nonempty_slice(
     right_spans: @[TextSpan],
     right_count: u64,
     right_id: u32
-) -> bool8
-    requires left_count <= left_spans.length && right_count <= right_spans.length
-{
+) -> bool8 {
     let l_idx: u64 = left_id as u64;
     let r_idx: u64 = right_id as u64;
-    let outcome: bool8 = match l_idx < left_count && r_idx < right_count {
+    let outcome: bool8 = match left_count <= left_spans.length && right_count <= right_spans.length && l_idx < left_count && r_idx < right_count {
         true -> {
             let lsp: TextSpan = left_spans[l_idx];
             let rsp: TextSpan = right_spans[r_idx];
@@ -282,28 +265,6 @@ public machine identity_tables_same_nonempty_slice(
         _ -> false
     };
     outcome
-}
-
-public machine identity_tables_same_nonempty(
-    left: @IdentityTable,
-    left_id: u32,
-    right: @IdentityTable,
-    right_id: u32
-) -> bool8 {
-    transition left.count <= MAX_IDENTS && right.count <= MAX_IDENTS {
-        true ->
-            identity_tables_same_nonempty_slice(
-                @left.bytes[..],
-                @left.spans[..],
-                left.count,
-                left_id,
-                @right.bytes[..],
-                @right.spans[..],
-                right.count,
-                right_id
-            ),
-        _ -> false
-    }
 }
 
 machine u32_slices_eq(

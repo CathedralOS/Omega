@@ -586,21 +586,6 @@ machine parse_array_length_leaf(
     outcome
 }
 
-// Reserve the low byte of the termination rank for the syntax depth.
-const MAX_RANK_LENGTH: u64 = 72057594037927935u64;
-
-machine grammar_parser_rank(
-    text_length: u64,
-    position: u64,
-    sp: u64
-) -> u64
-    requires text_length <= MAX_RANK_LENGTH
-    requires position <= text_length
-    requires sp <= MAX_DEPTH
-{
-    256u64 * (text_length - position) + sp
-}
-
 // Core iterative/tail-recursive canonical type-identity parser with explicit frame stack.
 // Mode: 0 = parse a `type_identity`, 1 = unwind top frame on stack, 2 = parse a `constraint`.
 data ParserStep [copy] {
@@ -1044,14 +1029,8 @@ machine run_type_parser(
     projection.carrier_depth = MAX_DEPTH;
     projection.carrier_start = 0u64;
     projection.carrier_end = 0u64;
-    let outcome: ParseResult = match text.length > MAX_RANK_LENGTH {
-        true -> ParseResult { status: ERR_RESOURCE_LIMIT, position: 0u64 },
-        false -> {
-            mutable frames: [Frame; 128];
-            step_loop(text, 0u64, 0u32, purpose, @mutable frames[..], 0u64, regions, edits, projection, grammar_parser_rank(text.length, 0u64, 0u64))
-        }
-    };
-    outcome
+    mutable frames: [Frame; 128];
+    step_loop(text, 0u64, 0u32, purpose, @mutable frames[..], 0u64, regions, edits, projection)
 
     machine step_loop(
         text: @[u8],
@@ -1062,14 +1041,12 @@ machine run_type_parser(
         sp: u64,
         regions: @mutable [RegionRec],
         edits: @mutable [EditRec],
-        projection: @mutable Projection,
-        cur_rank: u64
+        projection: @mutable Projection
     ) -> ParseResult
-        requires text.length <= MAX_RANK_LENGTH
         requires cursor_position <= text.length
         requires frames.length == MAX_DEPTH
         requires sp <= frames.length
-        terminates by cur_rank
+        terminates by (text.length - cursor_position, sp)
     {
         let step: ParserStep = match {
             mode == 0u32 -> step_type_form(text, cursor_position, purpose, frames, sp, edits, projection),
@@ -1078,13 +1055,11 @@ machine run_type_parser(
         };
         let outcome: ParseResult = match step.done {
             true -> ParseResult { status: step.status, position: step.pos },
-            false -> {
-                let rk_r: u64 = grammar_parser_rank(text.length, step.pos, step.next_sp);
-                match rk_r < cur_rank {
-                    true -> step_loop(text, step.pos, step.next_mode, purpose, frames, step.next_sp, regions, edits, projection, rk_r),
+            false ->
+                match step.pos > cursor_position || (step.pos == cursor_position && step.next_sp < sp) {
+                    true -> step_loop(text, step.pos, step.next_mode, purpose, frames, step.next_sp, regions, edits, projection),
                     false -> ParseResult { status: ERR_MALFORMED, position: step.pos }
                 }
-            }
         };
         outcome
     }
