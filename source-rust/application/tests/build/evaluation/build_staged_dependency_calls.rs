@@ -759,13 +759,21 @@ fn a_transition_can_use_the_result_of_a_suspending_build_helper() {
         "machine ready(builder: @mutable BuildPlan, item: DependencyRegistration) -> bool8 suspends? {\n    suspends? Build::prepare_dependency(builder, item);\n    |counts|::value() == 7\n}\n",
     );
     let call_expr = "suspends? ready(builder, registered)";
-    let direct_source = template
-        .replace("SUBJECT", &format!("match {call_expr}"))
-        .replace("    }\n    machine finish", "    };\n    machine finish");
+    let direct_source = template.replace("SUBJECT", &format!("transition {call_expr}"));
+    assert_project_refused(
+        "unbound-subject",
+        &direct_source,
+        7,
+        CHECK_MAIN_ARGS,
+        &["transition-subject-call", "bind its result before dispatch"],
+    );
     let bound_source = template.replace(
         "SUBJECT",
         &format!("let ready_now: bool8 = {call_expr};\n    transition ready_now"),
     );
+    let local_source = bound_source
+        .replace("transition ready_now", "match ready_now")
+        .replace("    }\n    machine finish", "    };\n    machine finish");
     // The second subject can only be evaluated after the first one returns.
     let pair_source = template
         .replace(
@@ -776,14 +784,14 @@ fn a_transition_can_use_the_result_of_a_suspending_build_helper() {
         .replace("_ ->", "(_, _) ->");
     for (case_name, source_text) in [
         ("bound-subject", &bound_source),
-        ("direct-subject", &direct_source),
+        ("local-subject", &local_source),
         ("subsequent-subject", &pair_source),
     ] {
         assert_run_and_build_project(case_name, source_text, 7);
     }
     assert_project_refused(
         "false-subject",
-        &direct_source,
+        &local_source,
         8,
         CHECK_MAIN_ARGS,
         &["project role"],

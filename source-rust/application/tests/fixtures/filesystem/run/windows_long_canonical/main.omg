@@ -1,4 +1,4 @@
-use native.omg as path_io;
+use native.omg as path_query_native;
 use native.omg as control;
 use utf16.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;

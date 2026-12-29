@@ -6,11 +6,10 @@ machine byte(value: u8) -> u8 { value }
 machine signed(value: i32) -> i32 { value }
 machine wide(value: u64) -> u64 { value }
 machine main() crashes? Trap {
-    let valid: bool8 = byte(LIMIT) == 7 && signed(OFFSET) == -3 && READY && wide(WIDE) == 300;
-    transition valid {
+    match byte(LIMIT) == 7 && signed(OFFSET) == -3 && READY && wide(WIDE) == 300 {
         true -> done(),
         false -> failed(),
-    }
+    };
     machine done() {}
     machine failed() crashes Trap { crash Trap; }
 }

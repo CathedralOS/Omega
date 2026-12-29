@@ -271,7 +271,7 @@ terminates by retries_left {
 
     machine attempt(cell: @AtomicU8, expected: u8, desired: u8, delta: u8, retries_left: u32) -> u8
     requires retries_left > 0u32 {
-        let selected_branch: |layout|::AtomicCompareExchangeOutcome = cell.compare_exchange(expected, desired, ReceivePublish, Receive);
+        let selected_branch: |layout|::AtomicCompareExchangeOutcome<u8> = cell.compare_exchange(expected, desired, ReceivePublish, Receive);
         transition selected_branch {
             |layout|::AtomicCompareExchangeOutcome::Exchanged -> desired,
             |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } ->
@@ -290,7 +290,7 @@ terminates by retries_left {
 
     machine attempt_once(cell: @AtomicU32, expected: u32, desired: u32, mask: u32, retries_left: u32) -> u32
     requires retries_left > 0u32 {
-        let selected_branch: |layout|::AtomicCompareExchangeOnceOutcome = cell.compare_exchange_once(expected, desired, GlobalOrder, Receive);
+        let selected_branch: |layout|::AtomicCompareExchangeOnceOutcome<u32> = cell.compare_exchange_once(expected, desired, GlobalOrder, Receive);
         transition selected_branch {
             |layout|::AtomicCompareExchangeOnceOutcome::Exchanged -> desired,
             |layout|::AtomicCompareExchangeOnceOutcome::Mismatched { observed } ->
@@ -312,7 +312,7 @@ terminates by retries_left {
 
     machine try_raise(cell: @AtomicU64, expected: u64, candidate: u64, retries_left: u64) -> u64
     requires retries_left > 0u64 {
-        let selected_branch: |layout|::AtomicCompareExchangeOutcome = cell.compare_exchange(expected, candidate, ReceivePublish, Receive);
+        let selected_branch: |layout|::AtomicCompareExchangeOutcome<u64> = cell.compare_exchange(expected, candidate, ReceivePublish, Receive);
         transition selected_branch {
             |layout|::AtomicCompareExchangeOutcome::Exchanged -> candidate,
             |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } ->

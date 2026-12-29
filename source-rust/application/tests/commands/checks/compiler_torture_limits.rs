@@ -628,7 +628,7 @@ fn axis2_nested_16_levels_and_32_variant_sum() {
     }
     writeln!(
         source,
-        "}}\nmachine make_variant(index: u64) -> WideSum {{\n    match index % 32u64 {{"
+        "}}\nmachine make_variant(index: u64) -> WideSum {{\n    transition index % 32u64 {{"
     )
     .unwrap();
     for variant_index in 0..31usize {
@@ -652,7 +652,7 @@ fn axis2_nested_16_levels_and_32_variant_sum() {
     }
     writeln!(
         source,
-        "        _ -> WideSum::V31 {{ x: 62u32 }},\n    }}\n}}\nmachine eval_variant(item: WideSum) -> u64 {{\n    match item {{"
+        "        _ -> WideSum::V31 {{ x: 62u32 }},\n    }}\n}}\nmachine eval_variant(item: WideSum) -> u64 {{\n    transition item {{"
     )
     .unwrap();
     for variant_index in 0..32usize {
