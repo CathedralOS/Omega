@@ -619,6 +619,52 @@ pub(crate) fn run_self_contained(
 }
 
 #[cfg(test)]
+pub(crate) fn fixture_build_prelude() -> String {
+    use package_compilation::optimization_requests::Optimization;
+    let plan = r#"
+public data BuildProduct<'storage> {
+    case Unselected;
+    case Package(name: @'storage [u8]);
+    case Application(name: @'storage [u8]);
+}
+public data BuildPackageRoot { case Current; }
+public data BuildDirectories {}
+public data X86DeploymentFeatures { case Baseline; case AvxFma3; }
+public data CpuFeaturePolicies {}
+public data Subsystem {
+    case Console;
+    case Gui;
+    case EfiApplication;
+    case Unspecified(value: u16);
+}
+public data ElfInterpreterSelection<'storage> {
+    linux_arm64: @'storage[u8];
+    linux_x86_64: @'storage[u8];
+}
+public data BuildTests { disabled: bool8; }
+public data ProofWorkPolicy [copy] { index_expansion_terms: u64; }
+public data BuildPlan<'storage> {
+    arguments: @'storage[@'storage[u8]];
+    product: BuildProduct<'storage>;
+    package_root: BuildPackageRoot;
+    directories: BuildDirectories;
+    x86_deployment_features: X86DeploymentFeatures;
+    cpu_features: CpuFeaturePolicies;
+    subsystem: Subsystem;
+    identifier: @'storage[u8];
+    elf_interpreter: ElfInterpreterSelection<'storage>;
+    optimizations: Optimizations;
+    proof: ProofWorkPolicy;
+    tests: BuildTests;
+}
+"#;
+    format!(
+        "{plan}public data Optimizations {{ human_report: u8; selected: [u8; {}]; }}\n",
+        Optimization::ALL.len()
+    )
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use package_compilation::build_declarations::BuildDeclaration;
@@ -628,25 +674,16 @@ mod tests {
     use source_provenance::DependencyScope;
     use source_text::{SourceSpan, Span};
 
-    const MOCK_BUILD_PRELUDE: &str = r#"
-public data BuildProduct<'storage> {
-    case Unselected;
-    case Package(name: @'storage [u8]);
-    case Application(name: @'storage [u8]);
-}
+    fn compile_build_fixture(source: &str) -> source_compiler::SideTableBuildJudgment {
+        compile_with_prelude(source, fixture_build_prelude())
+    }
 
-public data BuildPackageRoot {
-    case Current;
-}
-
-public data BuildDirectories {}
-
-public data BuildPlan<'storage> {
-    product: BuildProduct<'storage>;
-    package_root: BuildPackageRoot;
-    directories: BuildDirectories;
-}
-"#;
+    fn compile_with_prelude(
+        source: &str,
+        prelude: String,
+    ) -> source_compiler::SideTableBuildJudgment {
+        compile_build_fixture_with_sources(&prelude, "build.omg", ".", source, None).1
+    }
 
     fn compile_build_fixture_with_sources(
         prelude: &str,
@@ -723,10 +760,6 @@ public data BuildPlan<'storage> {
         (entry, judgment)
     }
 
-    fn compile_build_fixture(source: &str) -> source_compiler::SideTableBuildJudgment {
-        compile_build_fixture_with_sources(MOCK_BUILD_PRELUDE, "build.omg", ".", source, None).1
-    }
-
     #[test]
     fn checked_invocation_executes_and_returns_the_selected_package() {
         let source = r#"
@@ -757,6 +790,169 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
             other => panic!("expected Package(\"demo\"), got {other:?}"),
         }
         assert!(evaluated.configuration.executed_entry.is_some());
+        assert_eq!(
+            evaluated.configuration.settings.proof_index_expansion_terms,
+            64
+        );
+    }
+
+    #[test]
+    fn checked_invocation_reads_explicit_build_settings() {
+        let judgment = compile_build_fixture(
+            r#"
+machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
+    plan.product = BuildProduct::Package { name: "settings" };
+    plan.tests.disabled = true;
+    plan.proof.index_expansion_terms = 18446744073709551615u64;
+    plan.optimizations.selected[0] = 2u8;
+    plan.optimizations.human_report = 1u8;
+}
+"#,
+        );
+        let config = run_self_contained(judgment)
+            .expect("execute settings")
+            .configuration;
+        assert!(config.settings.tests_disabled);
+        assert_eq!(config.settings.proof_index_expansion_terms, u64::MAX);
+        assert_eq!(
+            config.optimization_report_request,
+            package_compilation::optimization_requests::OptimizationReportRequest::EmitHumanText
+        );
+        assert!(
+            !config
+                .settings
+                .optimizations
+                .contains(package_compilation::optimization_requests::Optimization::ALL[0])
+        );
+    }
+
+    #[test]
+    fn proof_budget_requires_a_positive_u64() {
+        let source = r#"
+machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
+    plan.product = BuildProduct::Package { name: "budget" };
+    plan.proof.index_expansion_terms = 0;
+}
+"#;
+        for (width, expected) in [
+            ("u32", "BuildPlan.proof.index_expansion_terms must be a u64"),
+            (
+                "u64",
+                "Build.proof.index_expansion_terms must be a positive integer",
+            ),
+        ] {
+            let prelude = fixture_build_prelude().replace(
+                "index_expansion_terms: u64;",
+                &format!("index_expansion_terms: {width};"),
+            );
+            let refusal = run_self_contained(compile_with_prelude(source, prelude))
+                .err()
+                .expect("refuse an invalid proof budget");
+            assert!(format!("{refusal:?}").contains(expected), "{refusal:?}");
+        }
+    }
+
+    #[test]
+    fn incomplete_build_plans_are_refused() {
+        let source = r#"
+machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
+    plan.product = BuildProduct::Package { name: "incomplete" };
+}
+"#;
+        for (field, expected) in [
+            ("proof: ProofWorkPolicy;", "no `proof` field"),
+            ("tests: BuildTests;", "all eight toolchain settings"),
+            ("disabled: bool8;", "no `disabled` field"),
+            (
+                "linux_x86_64: @'storage[u8];",
+                "must declare every ELF target row",
+            ),
+        ] {
+            let prelude = fixture_build_prelude().replace(field, "");
+            let refusal = run_self_contained(compile_with_prelude(source, prelude))
+                .err()
+                .expect("refuse incomplete plan");
+            assert!(format!("{refusal:?}").contains(expected), "{refusal:?}");
+        }
+    }
+
+    #[test]
+    fn unknown_setting_subfields_are_refused() {
+        let source = r#"
+machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
+    plan.product = BuildProduct::Package { name: "unknown_subfield" };
+}
+"#;
+        for (target, replacement, expected) in [
+            (
+                "tests: BuildTests;",
+                "tests: BuildTests;\n    extra_setting: u64;",
+                "BuildPlan has unknown field `extra_setting`",
+            ),
+            (
+                "linux_x86_64: @'storage[u8];",
+                "linux_x86_64: @'storage[u8];\n    macos_arm64: @'storage[u8];",
+                "Build.elf_interpreter has unknown field `macos_arm64`",
+            ),
+            (
+                "disabled: bool8;",
+                "disabled: bool8; extra: bool8;",
+                "Build.tests has unknown field `extra`",
+            ),
+            (
+                "index_expansion_terms: u64;",
+                "index_expansion_terms: u64; extra: u64;",
+                "BuildPlan.proof has unknown field `extra`",
+            ),
+            (
+                "human_report: u8;",
+                "human_report: u8; extra: u8;",
+                "Build.optimizations has unknown field `extra`",
+            ),
+            (
+                "public data CpuFeaturePolicies {}",
+                "public data CpuFeaturePolicies { unknown_target: [u8; 1]; }",
+                "unknown CPU feature target row `unknown_target`",
+            ),
+        ] {
+            let prelude = fixture_build_prelude().replace(target, replacement);
+            let refusal = run_self_contained(compile_with_prelude(source, prelude))
+                .err()
+                .expect("refuse unknown setting subfield");
+            assert!(format!("{refusal:?}").contains(expected), "{refusal:?}");
+        }
+
+        let cpu_prelude = fixture_build_prelude().replace(
+            "public data CpuFeaturePolicies {}",
+            r#"
+public data FakeFeature [copy] { case Sse2; }
+public data FakePolicy [copy] { case Runtime; }
+public data CpuFeatureSetting<Extension> {
+    case Unset;
+    case Set(wrong_feature: Extension, wrong_policy: FakePolicy);
+}
+public data CpuFeaturePolicies {
+    linux_x86_64: [CpuFeatureSetting<FakeFeature>; 1];
+}
+"#,
+        );
+        let cpu_source = r#"
+machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
+    plan.product = BuildProduct::Package { name: "bad_cpu_fields" };
+    plan.cpu_features.linux_x86_64[0] = CpuFeatureSetting::<FakeFeature>::Set {
+        wrong_feature: FakeFeature::Sse2,
+        wrong_policy: FakePolicy::Runtime
+    };
+}
+"#;
+        let refusal = run_self_contained(compile_with_prelude(cpu_source, cpu_prelude))
+            .err()
+            .expect("refuse mismatched CpuFeatureSetting::Set field names");
+        assert!(
+            format!("{refusal:?}")
+                .contains("CPU feature policy setting fields must be `feature` and `policy`"),
+            "{refusal:?}"
+        );
     }
 
     #[test]
@@ -829,7 +1025,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
 
     #[test]
     fn side_table_build_bind_sample_probes_stage_progress_and_executes_when_ready() {
-        let prelude = format!("public data Build {{}}\n{MOCK_BUILD_PRELUDE}");
+        let prelude = fixture_build_prelude() + "public data Build {}\n";
         let build_text = r#"
 use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
@@ -857,17 +1053,17 @@ machine build(builder: @mutable BuildPlan) {
 
     #[test]
     fn side_table_build_bind_emits_protocol_calls_and_records_root_binding_request() {
-        let prelude = format!(
-            "public data BuildTarget [copy] {{ case WindowsX86_64; }}\n\
-public const windows_x86_64: BuildTarget = BuildTarget::WindowsX86_64;\n\
-public data Build {{}}\n\
-{MOCK_BUILD_PRELUDE}\
-public boundary trait BuildBindingOperations {{\n\
-    machine prepare(builder: @BuildPlan) -> u64 reaches none;\n\
-    machine bind(activation: u64) reaches none;\n\
-    machine select_provider<Value>(activation: u64, target: u64, option: Value) reaches none;\n\
-}}\n"
-        );
+        let prelude = fixture_build_prelude()
+            + r#"
+public data BuildTarget [copy] { case WindowsX86_64; }
+public const windows_x86_64: BuildTarget = BuildTarget::WindowsX86_64;
+public data Build {}
+public boundary trait BuildBindingOperations {
+    machine prepare(builder: @BuildPlan) -> u64 reaches none;
+    machine bind(activation: u64) reaches none;
+    machine select_provider<Value>(activation: u64, target: u64, option: Value) reaches none;
+}
+"#;
         let build_text = r#"
 use main.omg as app;
 machine build(builder: @mutable BuildPlan) {

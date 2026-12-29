@@ -232,6 +232,9 @@ fn returned_case_handle(
     let [members] = case.fields.as_slice() else {
         return Err("returned selection must contain exactly one handle".into());
     };
+    if members.relevance.is_erased() {
+        return Err("cannot project an erased field".into());
+    }
     if identities.text(members.identity) != Some(member) {
         return Err(format!("returned selection requires its {member} field"));
     }
@@ -258,11 +261,13 @@ pub(super) fn successor_directory_with_cursor(
 ) -> Result<Option<package_compilation::build_execution::SuccessorDirectory>, String> {
     let program = instance.program();
     let identities = &program.module().identities;
-    let field = plan
+    let mut fields = plan
         .shape
         .fields()
-        .find(|field| identities.text(field.identity) == Some("package_root"))
-        .ok_or("BuildPlan has no package_root field")?;
+        .filter(|field| identities.text(field.identity) == Some("package_root"));
+    let (Some(field), None) = (fields.next(), fields.next()) else {
+        return Err("BuildPlan must contain exactly one package_root field".into());
+    };
     if field.relevance.is_erased() {
         return Err("cannot project an erased field".into());
     }
@@ -284,7 +289,8 @@ pub(super) fn successor_directory_with_cursor(
         .text(case.identity)
         .ok_or("Terminal vocabulary lost its declaration label")?;
     match variant {
-        "Current" => Ok(None),
+        "Current" if case.fields.is_empty() => Ok(None),
+        "Current" => Err("BuildPackageRoot::Current does not take a payload".into()),
         "Directory" => {
             let handle = returned_case_handle(instance, field, case, "path")?;
             host.successor_directory(&handle).map(Some)
@@ -298,12 +304,34 @@ pub(super) fn successor_directories_with_plan(
     plan: &StructuralTypeDeclaration,
     host: &crate::build_execution::host::filesystem::TerminalBuildFilesystemHost,
 ) -> Result<package_compilation::build_execution::BuildDirectoryMappings, String> {
-    let identities = &instance.program().module().identities;
-    let field = plan
+    let program = instance.program();
+    let identities = &program.module().identities;
+    let mut fields = plan
         .shape
         .fields()
-        .find(|field| identities.text(field.identity) == Some("directories"))
-        .ok_or("BuildPlan has no directories field")?;
+        .filter(|field| identities.text(field.identity) == Some("directories"));
+    let (Some(field), None) = (fields.next(), fields.next()) else {
+        return Err("BuildPlan must contain exactly one directories field".into());
+    };
+    if field.relevance.is_erased() {
+        return Err("cannot project an erased field".into());
+    }
+    let StructuralFieldType::Structural(directories_type) = field.field_type else {
+        return Err("BuildPlan.directories requires a BuildDirectories record".into());
+    };
+    let directories_declaration = program
+        .structural_type(directories_type)
+        .ok_or("Terminal result lost its structural declaration")?;
+    let StructuralTypeShape::Record {
+        fields: directory_fields,
+        ..
+    } = &directories_declaration.shape
+    else {
+        return Err("BuildPlan.directories requires a BuildDirectories record".into());
+    };
+    if !directory_fields.is_empty() {
+        return Err("BuildPlan.directories cannot declare unknown fields".into());
+    }
     let marker = instance
         .borrowed_entry_host_atom(
             0,

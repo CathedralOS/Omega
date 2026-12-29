@@ -1,28 +1,622 @@
-// Package entry point for `compiler_build_settings` (`compiler/build/settings`).
-//
-// Directory map:
-// - `normalized_settings.omg`   — normalized build settings and ELF selections
-// - `optimization_requests.omg` — report selection and default warnings
-// - `settings_extract.omg`      — settings extraction helpers
+// Canonical BuildPlan field classification and pure setting-value decoders.
+// Mirrors `source-rust/subsystems/compiler/build/settings/settings.rs`.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {backend_target}/target_profile.omg;
+use {backend_target}/image/elf_loader.omg;
+use {backend_target}/features/x86_features.omg;
+use {backend_target}/features/aarch64_features.omg;
+use {backend_target}/features/simd_features.omg;
+use {backend_target}/features/cpu_feature_policies.omg;
+use {compiler_foundation}/optimization-selections/catalog.omg as opt_catalog;
+use {compiler_foundation}/optimization-selections/selections.omg as opt_selections;
 use normalized_settings.omg;
-use settings_extract.omg;
+use optimization_requests.omg as opt_requests;
 
-public machine elf_selections_empty(
-) -> |normalized_settings|::ElfInterpreterSelections {
-    |normalized_settings|::elf_selections_empty()
+// BuildPlan top-level field tags (0 = unknown -> fail closed).
+public const SETTING_FIELD_UNKNOWN: u8 = 0u8;
+public const SETTING_FIELD_SUBSYSTEM: u8 = 1u8;
+public const SETTING_FIELD_IDENTIFIER: u8 = 2u8;
+public const SETTING_FIELD_OPTIMIZATIONS: u8 = 3u8;
+public const SETTING_FIELD_X86_DEPLOYMENT_FEATURES: u8 = 4u8;
+public const SETTING_FIELD_ELF_INTERPRETER: u8 = 5u8;
+public const SETTING_FIELD_TESTS: u8 = 6u8;
+public const SETTING_FIELD_PROOF: u8 = 7u8;
+public const SETTING_FIELD_CPU_FEATURES: u8 = 8u8;
+
+// Recognized non-setting BuildPlan fields handled by separate admission.
+public const BUILD_PLAN_FIELD_ARGUMENTS: u8 = 9u8;
+public const BUILD_PLAN_FIELD_PRODUCT: u8 = 10u8;
+public const BUILD_PLAN_FIELD_PACKAGE_ROOT: u8 = 11u8;
+public const BUILD_PLAN_FIELD_DIRECTORIES: u8 = 12u8;
+public const BUILD_PLAN_FIELD_SEAL: u8 = 13u8;
+public const BUILD_PLAN_FIELD_LOG: u8 = 14u8;
+public const BUILD_PLAN_FIELD_DECLARATIONS: u8 = 15u8;
+
+// Configuration decoding status codes.
+public const CONFIG_OK: u8 = 0u8;
+public const CONFIG_ERR_X86_CLAIM_PAYLOAD: u8 = 1u8;
+public const CONFIG_ERR_UNKNOWN_X86_CLAIM: u8 = 2u8;
+public const CONFIG_ERR_UNKNOWN_SUBSYSTEM: u8 = 3u8;
+public const CONFIG_ERR_SUBSYSTEM_RANGE: u8 = 4u8;
+public const CONFIG_ERR_SUBSYSTEM_MISSING_VALUE: u8 = 5u8;
+public const CONFIG_ERR_INVALID_IDENTIFIER: u8 = 6u8;
+public const CONFIG_ERR_INVALID_ELF_INTERPRETER: u8 = 8u8;
+public const CONFIG_ERR_SUBSYSTEM_UNEXPECTED_PAYLOAD: u8 = 9u8;
+
+// Canonical u8 optimization slot state codes (matching `prelude/optimizations.rs`).
+public const OPT_SLOT_DEFAULT: u8 = 0u8;
+public const OPT_SLOT_ENABLE: u8 = 1u8;
+public const OPT_SLOT_DISABLE: u8 = 2u8;
+
+// Optimization decoding status codes.
+public const OPT_DECODE_OK: u8 = 0u8;
+public const OPT_DECODE_ERR_DUPLICATE_REPORT: u8 = 1u8;
+public const OPT_DECODE_ERR_SLOT_COUNT: u8 = 2u8;
+public const OPT_DECODE_ERR_INVALID_STATE: u8 = 3u8;
+
+// CPU feature decoding status codes.
+public const CPU_EXTRACT_OK: u8 = 0u8;
+public const CPU_EXTRACT_ERR_UNKNOWN_TARGET: u8 = 1u8;
+public const CPU_EXTRACT_ERR_NO_SCHEMA: u8 = 2u8;
+public const CPU_EXTRACT_ERR_UNKNOWN_SETTING: u8 = 3u8;
+public const CPU_EXTRACT_ERR_BAD_PAYLOAD: u8 = 4u8;
+public const CPU_EXTRACT_ERR_INVALID_FEATURE: u8 = 5u8;
+public const CPU_EXTRACT_ERR_UNKNOWN_POLICY: u8 = 6u8;
+public const CPU_EXTRACT_ERR_DUPLICATE_OVERRIDE: u8 = 7u8;
+public const CPU_EXTRACT_ERR_CONFLICT: u8 = 8u8;
+public const CPU_EXTRACT_ERR_CAPACITY: u8 = 9u8;
+public const CPU_EXTRACT_ERR_UNKNOWN_PRESET: u8 = 10u8;
+
+// The largest supported profile has one setting per x86 feature.
+public const CPU_FEATURE_OVERRIDE_SLOTS: u64 = |x86_features|::X86_FEATURE_COUNT;
+
+public data X86ClaimDecodeResult [copy] {
+    status: u8;
+    claim: u8;
 }
 
-public machine elf_selections_count(
-    selections: |normalized_settings|::ElfInterpreterSelections
-) -> u64
-    ensures result <= 2u64
-{
-    |normalized_settings|::elf_selections_count(selections)
+public data SubsystemDecodeResult [copy] {
+    status: u8;
+    application_intent: u8;
+    subsystem: u16;
 }
 
+public data IdentifierDecodeResult [copy] {
+    status: u8;
+    has_identifier: bool8;
+    len: u64;
+}
+
+public data ElfInterpreterDecodeResult [copy] {
+    status: u8;
+    selections: |normalized_settings|::ElfInterpreterSelections;
+}
+
+public data EvaluatedOptimizations [copy] {
+    selections: |opt_selections|::OptimizationSelections;
+    report_request: u8;
+}
+
+public data OptimizationDecodeResult [copy] {
+    status: u8;
+    bad_opt_tag: u8;
+    optimizations: EvaluatedOptimizations;
+}
+
+public data DecodedCpuFeatureSetting [copy] {
+    status: u8;
+    is_set: bool8;
+    override_entry: |cpu_feature_policies|::CpuFeatureOverride;
+}
+
+public data ExtractedCpuFeatureRow [copy] {
+    status: u8;
+    profile: u8;
+    has_overrides: bool8;
+    override_count: u64;
+    overrides: [|cpu_feature_policies|::CpuFeatureOverride; |x86_features|::X86_FEATURE_COUNT];
+    policies: |cpu_feature_policies|::TargetCpuFeaturePolicies;
+    conflict_feature: |cpu_feature_policies|::CpuFeature;
+}
+
+machine bytes_eq(
+    left: @[u8],
+    right: @[u8]
+) -> bool8 {
+    transition left.length != right.length {
+        true -> false,
+        false -> walk(left, right, 0u64)
+    }
+
+    machine walk(
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires byte_index <= left.length && left.length == right.length
+        terminates by left.length - byte_index
+    {
+        let equal: bool8 = match byte_index < left.length {
+            false -> true,
+            true -> {
+                match {
+                    left.length >= 8u64 && byte_index <= left.length - 8u64 ->
+                        match |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) {
+                            true -> walk(left, right, byte_index + 8u64),
+                            false -> false
+                        },
+                    left.length >= 4u64 && byte_index <= left.length - 4u64 ->
+                        match |byte_obs|::load_u32_le(left, byte_index) == |byte_obs|::load_u32_le(right, byte_index) {
+                            true -> walk(left, right, byte_index + 4u64),
+                            false -> false
+                        },
+                    _ ->
+                        match left[byte_index] == right[byte_index] {
+                            true -> walk(left, right, byte_index + 1u64),
+                            false -> false
+                        }
+                }
+            }
+        };
+        equal
+    }
+}
+
+// Classify every recognized BuildPlan field; any other spelling returns
+// SETTING_FIELD_UNKNOWN so unknown fields fail closed.
 public machine classify_plain_setting_field(
     name: @[u8]
 ) -> u8 {
-    |settings_extract|::classify_plain_setting_field(name)
+    let setting: u8 = match {
+        bytes_eq(name, "subsystem") -> SETTING_FIELD_SUBSYSTEM,
+        bytes_eq(name, "identifier") -> SETTING_FIELD_IDENTIFIER,
+        bytes_eq(name, "optimizations") -> SETTING_FIELD_OPTIMIZATIONS,
+        bytes_eq(name, "x86_deployment_features") -> SETTING_FIELD_X86_DEPLOYMENT_FEATURES,
+        bytes_eq(name, "elf_interpreter") -> SETTING_FIELD_ELF_INTERPRETER,
+        bytes_eq(name, "tests") -> SETTING_FIELD_TESTS,
+        bytes_eq(name, "proof") -> SETTING_FIELD_PROOF,
+        bytes_eq(name, "cpu_features") -> SETTING_FIELD_CPU_FEATURES,
+        bytes_eq(name, "arguments") -> BUILD_PLAN_FIELD_ARGUMENTS,
+        bytes_eq(name, "product") -> BUILD_PLAN_FIELD_PRODUCT,
+        bytes_eq(name, "package_root") -> BUILD_PLAN_FIELD_PACKAGE_ROOT,
+        bytes_eq(name, "directories") -> BUILD_PLAN_FIELD_DIRECTORIES,
+        bytes_eq(name, "seal") -> BUILD_PLAN_FIELD_SEAL,
+        bytes_eq(name, "log") -> BUILD_PLAN_FIELD_LOG,
+        bytes_eq(name, "declarations") -> BUILD_PLAN_FIELD_DECLARATIONS,
+        _ -> SETTING_FIELD_UNKNOWN
+    };
+    setting
+}
+
+public machine is_plain_setting_field(
+    tag: u8
+) -> bool8 {
+    tag >= SETTING_FIELD_SUBSYSTEM && tag <= SETTING_FIELD_CPU_FEATURES
+}
+
+public machine is_non_setting_build_plan_field(
+    tag: u8
+) -> bool8 {
+    tag >= BUILD_PLAN_FIELD_ARGUMENTS && tag <= BUILD_PLAN_FIELD_DECLARATIONS
+}
+
+// Decode the Build-wide claim once. Each target admits it independently.
+public machine decode_x86_deployment_claim(
+    variant: @[u8],
+    has_payload: bool8
+) -> X86ClaimDecodeResult {
+    let outcome: X86ClaimDecodeResult = match {
+        has_payload -> X86ClaimDecodeResult {
+                status: CONFIG_ERR_X86_CLAIM_PAYLOAD,
+                claim: |normalized_settings|::X86_CLAIM_BASELINE
+            },
+        bytes_eq(variant, "Baseline") -> X86ClaimDecodeResult {
+                status: CONFIG_OK,
+                claim: |normalized_settings|::X86_CLAIM_BASELINE
+            },
+        bytes_eq(variant, "AvxFma3") -> X86ClaimDecodeResult {
+                status: CONFIG_OK,
+                claim: |normalized_settings|::X86_CLAIM_AVX_FMA3
+            },
+        bytes_eq(variant, "Avx512Vnni") -> X86ClaimDecodeResult {
+                status: CONFIG_OK,
+                claim: |normalized_settings|::X86_CLAIM_AVX512_VNNI
+            },
+        bytes_eq(variant, "Avx512F") -> X86ClaimDecodeResult {
+                status: CONFIG_OK,
+                claim: |normalized_settings|::X86_CLAIM_AVX512F
+            },
+        bytes_eq(variant, "AvxVnni") -> X86ClaimDecodeResult {
+                status: CONFIG_OK,
+                claim: |normalized_settings|::X86_CLAIM_AVX_VNNI
+            },
+        bytes_eq(variant, "AvxFma3AvxVnni") -> X86ClaimDecodeResult {
+                status: CONFIG_OK,
+                claim: |normalized_settings|::X86_CLAIM_AVX_FMA3_AVX_VNNI
+            },
+        bytes_eq(variant, "AesNi") -> X86ClaimDecodeResult {
+                status: CONFIG_OK,
+                claim: |normalized_settings|::X86_CLAIM_AES_NI
+            },
+        bytes_eq(variant, "ShaNi") -> X86ClaimDecodeResult {
+                status: CONFIG_OK,
+                claim: |normalized_settings|::X86_CLAIM_SHA_NI
+            },
+        bytes_eq(variant, "AesNiShaNi") -> X86ClaimDecodeResult {
+                status: CONFIG_OK,
+                claim: |normalized_settings|::X86_CLAIM_AES_NI_SHA_NI
+            },
+        bytes_eq(variant, "CompareExchange16Bytes") ->
+            X86ClaimDecodeResult {
+                status: CONFIG_OK,
+                claim: |normalized_settings|::X86_CLAIM_COMPARE_EXCHANGE_16_BYTES
+            },
+        _ -> X86ClaimDecodeResult {
+                status: CONFIG_ERR_UNKNOWN_X86_CLAIM,
+                claim: |normalized_settings|::X86_CLAIM_BASELINE
+            }
+    };
+    outcome
+}
+
+// Only named hosted cases choose presentation intent. A raw PE word never does.
+public machine decode_subsystem(
+    variant: @[u8],
+    has_value: bool8,
+    value: i64
+) -> SubsystemDecodeResult {
+    let outcome: SubsystemDecodeResult = match {
+        bytes_eq(variant, "Console") -> named(has_value, |target_profile|::INTENT_CONSOLE, 3u16),
+        bytes_eq(variant, "Gui") -> named(has_value, |target_profile|::INTENT_GUI, 2u16),
+        bytes_eq(variant, "EfiApplication") -> named(has_value, |target_profile|::INTENT_NONE, 10u16),
+        !bytes_eq(variant, "Unspecified") -> invalid(CONFIG_ERR_UNKNOWN_SUBSYSTEM),
+        !has_value -> invalid(CONFIG_ERR_SUBSYSTEM_MISSING_VALUE),
+        value < 0i64 || value > 65535i64 -> invalid(CONFIG_ERR_SUBSYSTEM_RANGE),
+        _ -> SubsystemDecodeResult {
+                status: CONFIG_OK,
+                application_intent: |target_profile|::INTENT_NONE,
+                subsystem: value as u16
+            }
+    };
+    outcome
+
+    machine named(
+        has_value: bool8,
+        intent: u8,
+        subsystem: u16
+    ) -> SubsystemDecodeResult {
+        transition has_value {
+            true -> invalid(CONFIG_ERR_SUBSYSTEM_UNEXPECTED_PAYLOAD),
+            false -> SubsystemDecodeResult {
+                    status: CONFIG_OK,
+                    application_intent: intent,
+                    subsystem: subsystem
+                }
+        }
+    }
+
+    machine invalid(
+        status: u8
+    ) -> SubsystemDecodeResult {
+        SubsystemDecodeResult {
+            status: status,
+            application_intent: |target_profile|::INTENT_NONE,
+            subsystem: 0u16
+        }
+    }
+}
+
+// Validates a decoded `(application_intent, subsystem)` pair without round-tripping strings.
+public machine subsystem_is_valid(
+    application_intent: u8,
+    subsystem: u16
+) -> bool8 {
+    transition {
+        application_intent == |target_profile|::INTENT_CONSOLE -> subsystem == 3u16,
+        application_intent == |target_profile|::INTENT_GUI -> subsystem == 2u16,
+        application_intent == |target_profile|::INTENT_NONE -> true,
+        _ -> false
+    }
+}
+
+// Validates optional `Build.identifier` bytes (empty means omitted).
+public machine decode_application_identifier(
+    bytes: @[u8]
+) -> IdentifierDecodeResult {
+    let outcome: IdentifierDecodeResult = match bytes.length == 0u64 {
+        true -> IdentifierDecodeResult { status: CONFIG_OK, has_identifier: false, len: 0u64 },
+        false ->
+            match |target_profile|::validate_application_identifier(bytes) == |target_profile|::APP_ID_OK {
+                true -> IdentifierDecodeResult { status: CONFIG_OK, has_identifier: true, len: bytes.length },
+                false -> IdentifierDecodeResult {
+                        status: CONFIG_ERR_INVALID_IDENTIFIER,
+                        has_identifier: false,
+                        len: 0u64
+                    }
+            }
+    };
+    outcome
+}
+
+public machine decode_elf_interpreters(
+    linux_arm64_path: @[u8],
+    linux_x64_path: @[u8]
+) -> ElfInterpreterDecodeResult {
+    let empty: |normalized_settings|::ElfInterpreterSelections = |normalized_settings|::elf_selections_empty();
+    let step1: ElfInterpreterDecodeResult = apply_one(empty, |target_profile|::PROFILE_LINUX_ARM64, linux_arm64_path);
+    transition step1.status != CONFIG_OK {
+        true -> step1,
+        false -> apply_one(step1.selections, |target_profile|::PROFILE_LINUX_X64, linux_x64_path)
+    }
+
+    machine apply_one(
+        selections: |normalized_settings|::ElfInterpreterSelections,
+        target: u8,
+        bytes: @[u8]
+    ) -> ElfInterpreterDecodeResult {
+        let outcome: ElfInterpreterDecodeResult = match bytes.length == 0u64 {
+            true -> ElfInterpreterDecodeResult { status: CONFIG_OK, selections: selections },
+            false -> {
+                let plan: |elf_loader|::NormalizedElfInterpreterPlan = |elf_loader|::normalize_elf_interpreter_plan(bytes, target);
+                match plan.error == |elf_loader|::ELF_LOADER_OK {
+                    true -> ElfInterpreterDecodeResult {
+                            status: CONFIG_OK,
+                            selections: |normalized_settings|::elf_selections_set_explicit(selections, plan)
+                        },
+                    false ->
+                        ElfInterpreterDecodeResult {
+                            status: CONFIG_ERR_INVALID_ELF_INTERPRETER,
+                            selections: |normalized_settings|::elf_selections_empty()
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine default_evaluated_optimizations(
+) -> EvaluatedOptimizations {
+    EvaluatedOptimizations {
+        selections: |opt_selections|::opt_selections_default_enabled(),
+        report_request: |opt_requests|::OPT_REPORT_SUPPRESSED
+    }
+}
+
+// Decode `Optimizations { human_report: u8; selected: [u8; OPT_COUNT]; }` directly
+// into canonical `EvaluatedOptimizations`.
+public machine decode_optimization_slots(
+    human_report: u8,
+    slots: @[u8]
+) -> OptimizationDecodeResult {
+    let outcome: OptimizationDecodeResult = match {
+        human_report > 1u8 -> invalid(OPT_DECODE_ERR_DUPLICATE_REPORT, |opt_catalog|::OPT_NONE),
+        slots.length != |opt_catalog|::OPT_COUNT -> invalid(OPT_DECODE_ERR_SLOT_COUNT, |opt_catalog|::OPT_NONE),
+        _ -> {
+            let report: u8 = match human_report == 1u8 {
+                true -> |opt_requests|::OPT_REPORT_EMIT_HUMAN_TEXT,
+                false -> |opt_requests|::OPT_REPORT_SUPPRESSED
+            };
+            apply_overrides(slots, 0u64, |opt_selections|::opt_selections_default_enabled().mask, report)
+        }
+    };
+    outcome
+
+    machine invalid(
+        status: u8,
+        tag: u8
+    ) -> OptimizationDecodeResult {
+        OptimizationDecodeResult {
+            status: status,
+            bad_opt_tag: tag,
+            optimizations: EvaluatedOptimizations {
+                selections: |opt_selections|::opt_selections_empty(),
+                report_request: |opt_requests|::OPT_REPORT_SUPPRESSED
+            }
+        }
+    }
+
+    machine apply_overrides(
+        slots: @[u8],
+        slot_index: u64,
+        mask: u128,
+        report: u8
+    ) -> OptimizationDecodeResult
+        requires slots.length == |opt_catalog|::OPT_COUNT && slot_index <= |opt_catalog|::OPT_COUNT
+        terminates by |opt_catalog|::OPT_COUNT - slot_index
+    {
+        let outcome: OptimizationDecodeResult = match slot_index < |opt_catalog|::OPT_COUNT {
+            true -> {
+                let state: u8 = slots[slot_index];
+                let tag: u8 = (slot_index + 1u64) as u8;
+                let bit: u128 = |opt_catalog|::opt_bit(tag);
+                match {
+                    state == OPT_SLOT_DEFAULT -> apply_overrides(slots, slot_index + 1u64, mask, report),
+                    state == OPT_SLOT_ENABLE -> apply_overrides(slots, slot_index + 1u64, mask | bit, report),
+                    state == OPT_SLOT_DISABLE -> apply_overrides(slots, slot_index + 1u64, mask ^ (mask & bit), report),
+                    _ -> invalid(OPT_DECODE_ERR_INVALID_STATE, tag)
+                }
+            },
+            false ->
+                OptimizationDecodeResult {
+                    status: OPT_DECODE_OK,
+                    bad_opt_tag: |opt_catalog|::OPT_NONE,
+                    optimizations: EvaluatedOptimizations {
+                        selections: |opt_selections|::OptimizationSelections { mask: mask },
+                        report_request: report
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+// Returns the initial `CpuFeaturePolicies` array length for `profile`, or 0 when `profile`
+// has no baseline CPU feature policy schema.
+public machine initial_cpu_feature_slot_count(
+    profile: u8
+) -> u64 {
+    let baseline: |simd_features|::TargetBaselineFeatures = |simd_features|::target_profile_baseline_features(profile);
+    transition {
+        baseline.kind == |simd_features|::BASELINE_KIND_X86_64 -> |x86_features|::X86_FEATURE_COUNT,
+        baseline.kind == |simd_features|::BASELINE_KIND_AARCH64 -> |aarch64_features|::AARCH64_FEATURE_COUNT,
+        _ -> 0u64
+    }
+}
+
+// Count every profile that receives a row in the initial Build value.
+public machine initial_cpu_feature_profile_count(
+) -> u64 {
+    walk(@|target_profile|::PROFILE_ALL_ORDER[..], 0u64, 0u64)
+
+    machine walk(
+        profiles: @[u8],
+        profile_index: u64,
+        count: u64
+    ) -> u64
+        requires profiles.length <= 256u64 && profile_index <= profiles.length && count <= profile_index
+        terminates by profiles.length - profile_index
+    {
+        let outcome: u64 = match {
+            profile_index >= profiles.length -> count,
+            initial_cpu_feature_slot_count(profiles[profile_index]) > 0u64 -> walk(profiles, profile_index + 1u64, count + 1u64),
+            _ -> walk(profiles, profile_index + 1u64, count)
+        };
+        outcome
+    }
+}
+
+// Evaluated Build cases carry exact variant names. Source qualification has already been resolved.
+public machine decode_cpu_feature_policy(
+    policy_case: @[u8]
+) -> u8 {
+    let outcome: u8 = match {
+        bytes_eq(policy_case, "Runtime") -> |cpu_feature_policies|::CPU_POLICY_RUNTIME,
+        bytes_eq(policy_case, "Guaranteed") -> |cpu_feature_policies|::CPU_POLICY_GUARANTEED,
+        bytes_eq(policy_case, "Disabled") -> |cpu_feature_policies|::CPU_POLICY_DISABLED,
+        _ -> |cpu_feature_policies|::CPU_POLICY_NONE
+    };
+    outcome
+}
+
+// Validate the setting, feature, and policy in the same order as `settings.rs::decode_cpu_feature_setting`.
+public machine decode_cpu_feature_setting(
+    architecture: u8,
+    setting_variant: @[u8],
+    payload_count: u64,
+    feature_variant: @[u8],
+    feature_has_payload: bool8,
+    policy_variant: @[u8],
+    policy_has_payload: bool8
+) -> DecodedCpuFeatureSetting {
+    let outcome: DecodedCpuFeatureSetting = match {
+        payload_count == 0u64 && bytes_eq(setting_variant, "Unset") -> DecodedCpuFeatureSetting { .. },
+        payload_count != 2u64 -> DecodedCpuFeatureSetting { status: CPU_EXTRACT_ERR_BAD_PAYLOAD, .. },
+        !bytes_eq(setting_variant, "Set") -> DecodedCpuFeatureSetting { status: CPU_EXTRACT_ERR_UNKNOWN_SETTING, .. },
+        feature_has_payload -> DecodedCpuFeatureSetting { status: CPU_EXTRACT_ERR_BAD_PAYLOAD, .. },
+        _ -> {
+            let feature: |cpu_feature_policies|::CpuFeature = |cpu_feature_policies|::cpu_feature_from_source_case(architecture, feature_variant);
+            match {
+                !|cpu_feature_policies|::cpu_feature_is_valid(feature) -> DecodedCpuFeatureSetting { status: CPU_EXTRACT_ERR_INVALID_FEATURE, .. },
+                policy_has_payload -> DecodedCpuFeatureSetting { status: CPU_EXTRACT_ERR_BAD_PAYLOAD, .. },
+                _ -> apply_policy(feature, decode_cpu_feature_policy(policy_variant))
+            }
+        }
+    };
+    outcome
+
+    machine apply_policy(
+        feature: |cpu_feature_policies|::CpuFeature,
+        policy: u8
+    ) -> DecodedCpuFeatureSetting {
+        let outcome: DecodedCpuFeatureSetting = match {
+            policy == |cpu_feature_policies|::CPU_POLICY_NONE -> DecodedCpuFeatureSetting { status: CPU_EXTRACT_ERR_UNKNOWN_POLICY, .. },
+            _ ->
+                DecodedCpuFeatureSetting {
+                    status: CPU_EXTRACT_OK,
+                    is_set: true,
+                    override_entry: |cpu_feature_policies|::cpu_feature_override(feature, policy)
+                }
+        };
+        outcome
+    }
+}
+
+// Publish the overrides only after the entire target row agrees with the deployment preset.
+public machine extract_cpu_feature_row(
+    target_name: @[u8],
+    preset: u8,
+    decoded_settings: @[DecodedCpuFeatureSetting]
+) -> ExtractedCpuFeatureRow {
+    let profile: u8 = |target_profile|::profile_from_target_name(target_name);
+    mutable row: ExtractedCpuFeatureRow;
+    row.profile = profile;
+    let status: u8 = match {
+        profile == |target_profile|::PROFILE_NONE -> CPU_EXTRACT_ERR_UNKNOWN_TARGET,
+        initial_cpu_feature_slot_count(profile) == 0u64 -> CPU_EXTRACT_ERR_NO_SCHEMA,
+        preset > |normalized_settings|::X86_CLAIM_AVX512F -> CPU_EXTRACT_ERR_UNKNOWN_PRESET,
+        _ -> collect(decoded_settings, preset, @mutable row, 0u64, 0u64)
+    };
+    transition {
+        status == CPU_EXTRACT_OK -> row,
+        _ -> ExtractedCpuFeatureRow {
+                status: status,
+                profile: profile,
+                conflict_feature: row.conflict_feature,
+                ..
+            }
+    }
+
+    machine collect(
+        settings: @[DecodedCpuFeatureSetting],
+        preset: u8,
+        row: @mutable ExtractedCpuFeatureRow,
+        setting_index: u64,
+        count: u64
+    ) -> u8
+        requires setting_index <= settings.length && count <= CPU_FEATURE_OVERRIDE_SLOTS
+        terminates by settings.length - setting_index
+    {
+        let outcome: u8 = match {
+            setting_index == settings.length -> resolve(preset, row, count),
+            settings[setting_index].status != CPU_EXTRACT_OK -> settings[setting_index].status,
+            !settings[setting_index].is_set -> collect(settings, preset, row, setting_index + 1u64, count),
+            count == CPU_FEATURE_OVERRIDE_SLOTS -> CPU_EXTRACT_ERR_CAPACITY,
+            _ -> {
+                row.overrides[count] = settings[setting_index].override_entry;
+                collect(settings, preset, row, setting_index + 1u64, count + 1u64)
+            }
+        };
+        outcome
+    }
+
+    machine resolve(
+        preset: u8,
+        row: @mutable ExtractedCpuFeatureRow,
+        count: u64
+    ) -> u8
+        requires count <= CPU_FEATURE_OVERRIDE_SLOTS
+    {
+        let preset_features: |x86_features|::X86FeatureSet = |normalized_settings|::x86_deployment_claim_features(preset, row.profile);
+        let resolved: |cpu_feature_policies|::TargetCpuFeaturePoliciesResult = |cpu_feature_policies|::target_cpu_feature_policies(
+            row.profile,
+            preset_features,
+            @row.overrides[0u64..count]
+        );
+        row.conflict_feature = resolved.conflict_feature;
+        let error: u8 = resolved.error;
+        let outcome: u8 = match {
+            error == |cpu_feature_policies|::CPU_POLICY_ERR_NONE -> {
+                row.has_overrides = count > 0u64;
+                row.override_count = count;
+                row.policies = resolved.policies;
+                CPU_EXTRACT_OK
+            },
+            error == |cpu_feature_policies|::CPU_POLICY_ERR_DUPLICATE_OVERRIDE -> CPU_EXTRACT_ERR_DUPLICATE_OVERRIDE,
+            error == |cpu_feature_policies|::CPU_POLICY_ERR_FOREIGN_ARCHITECTURE -> CPU_EXTRACT_ERR_INVALID_FEATURE,
+            _ -> CPU_EXTRACT_ERR_CONFLICT
+        };
+        outcome
+    }
 }

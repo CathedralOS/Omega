@@ -9,7 +9,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "build_execution/build-observations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "build_execution/build-value" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "build_execution/completed-outputs" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "build_execution/filesystem-runtime" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "build_execution/filesystem-scope" }));

@@ -60,7 +60,7 @@ machine declare_plan(
     |schema|::member(input, 38, "entry_count", 0);
     |schema|::member(input, 39, "size_fixed", 0);
     |schema|::member(input, 40, "size_is_dynamic", 0);
-    input.structural_fields[39].field_type = |publish|::field_type_scalar(|publish|::PublishedScalarSpec { kind: |publish|::SCALAR_KIND_BOOL,.. });
+    input.structural_fields[39].field_type = |publish|::field_type_scalar(|publish|::PublishedScalarSpec { kind: |publish|::SCALAR_KIND_BOOL, width: 8 });
     |schema|::member(input, 41, "align", 0);
 }
 

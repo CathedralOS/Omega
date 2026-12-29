@@ -3,7 +3,9 @@ use {system}/virtual_memory/pages.omg as vm_pages;
 use {psi_artifact_codec}/publication/test_publish_storage.omg as pub_test_storage;
 use activation/schema_publication_test.omg as fixture;
 use {compiler_foundation}/optimization-selections/catalog.omg as rules;
-use {compiler_build_inputs_build_value}/optimization.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {compiler_build_settings}/settings.omg as build_settings;
+use {compiler_build_settings}/optimization_requests.omg as opt_requests;
 use activation/returned_optimizations.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use activation/receiver_inputs.omg as receiver;
@@ -482,6 +484,118 @@ machine check(
     }
 }
 
+// All published Build receivers carry the same eight setting declarations.
+// The receiver's remaining fields and the settings types occupy separate rows.
+public machine settings_fields(
+    input: @mutable |publish|::CanonicalPublishInput,
+    tests_type: u64,
+    existing_types: u64
+)
+    crashes? Trap
+{
+    let type_capacity: u64 = input.structural_types.length;
+    check(type_capacity >= 9u64);
+    check(existing_types <= type_capacity - 9u64);
+    |fixture|::member(input, 71, "tests", tests_type);
+    |fixture|::member(input, 72, "proof", existing_types + 1);
+    |fixture|::member(input, 73, "optimizations", existing_types + 4);
+    |fixture|::member(input, 74, "x86_deployment_features", existing_types + 5);
+    |fixture|::member(input, 75, "subsystem", existing_types + 6);
+    |fixture|::member(input, 76, "identifier", existing_types + 7);
+    |fixture|::member(input, 77, "elf_interpreter", existing_types + 8);
+    |fixture|::member(input, 78, "cpu_features", existing_types + 9);
+}
+
+public machine tests_type(
+    input: @mutable |publish|::CanonicalPublishInput,
+    type_id: u64
+)
+    crashes? Trap
+{
+    |fixture|::declare(input, "pkg::Tests", |publish|::PublishedStructuralTypeSpec { id: type_id, shape_tag: |types|::TAG_RECORD_PACKED, field_count: 1,.. });
+    let disabled: u64 = input.structural_field_count;
+    check(disabled < input.structural_fields.length);
+    |fixture|::member(input, 83, "disabled", 0);
+    input.structural_fields[disabled].field_type = |publish|::field_type_scalar(|publish|::PublishedScalarSpec { kind: |publish|::SCALAR_KIND_BOOL, width: 8 });
+}
+
+public machine settings_types(
+    input: @mutable |publish|::CanonicalPublishInput
+)
+    crashes? Trap
+{
+    let existing: u64 = input.structural_type_count;
+    let type_capacity: u64 = input.structural_types.length;
+    check(type_capacity >= 9u64);
+    check(existing <= type_capacity - 9u64);
+    |fixture|::declare(
+        input,
+        "pkg::Proof",
+        |publish|::PublishedStructuralTypeSpec {
+            id: existing + 1,
+            shape_tag: |types|::TAG_RECORD_PACKED,
+            field_count: 1,
+            ..
+        }
+    );
+    |fixture|::member(input, 1, "index_expansion_terms", 0);
+    |fixture|::declare(
+        input,
+        "pkg::Byte",
+        |publish|::PublishedStructuralTypeSpec {
+            id: existing + 2,
+            shape_tag: |types|::TAG_PRIMITIVE_SCALAR,
+            primitive_scalar: |publish|::publication_type(|scalar|::unsigned_type(8)),
+            ..
+        }
+    );
+    |fixture|::declare(
+        input,
+        "pkg::Slots",
+        |publish|::PublishedStructuralTypeSpec {
+            id: existing + 3,
+            shape_tag: |types|::TAG_FIXED_ARRAY,
+            target_type: existing + 2,
+            array_length: |rules|::OPT_COUNT,
+            ..
+        }
+    );
+    |fixture|::declare(
+        input,
+        "pkg::Optimizations",
+        |publish|::PublishedStructuralTypeSpec {
+            id: existing + 4,
+            shape_tag: |types|::TAG_RECORD_PACKED,
+            field_count: 2,
+            ..
+        }
+    );
+    let report: u64 = input.structural_field_count;
+    check(report < input.structural_fields.length);
+    |fixture|::member(input, 1, "human_report", 0);
+    input.structural_fields[report].field_type = |publish|::field_type_scalar(|publish|::PublishedScalarSpec { kind: |publish|::SCALAR_KIND_UNSIGNED, width: 8 });
+    |fixture|::member(input, 2, "selected", existing + 3);
+    |fixture|::declare(input, "pkg::Deployment", |publish|::PublishedStructuralTypeSpec { id: existing + 5, shape_tag: |types|::TAG_SUM, case_count: 1,.. });
+    |fixture|::variant(input, 1, "Baseline", 0);
+    |fixture|::declare(input, "pkg::Subsystem", |publish|::PublishedStructuralTypeSpec { id: existing + 6, shape_tag: |types|::TAG_SUM, case_count: 1,.. });
+    |fixture|::variant(input, 1, "Console", 0);
+    |fixture|::declare(
+        input,
+        "pkg::SettingBytes",
+        |publish|::PublishedStructuralTypeSpec {
+            id: existing + 7,
+            shape_tag: |types|::TAG_BYTE_SEQUENCE,
+            target_access: |tags|::ACCESS_SHARED_BORROW,
+            has_target_access: true,
+            ..
+        }
+    );
+    |fixture|::declare(input, "pkg::Elf", |publish|::PublishedStructuralTypeSpec { id: existing + 8, shape_tag: |types|::TAG_RECORD_PACKED, field_count: 2,.. });
+    |fixture|::member(input, 1, "linux_arm64", existing + 7);
+    |fixture|::member(input, 2, "linux_x86_64", existing + 7);
+    |fixture|::declare(input, "pkg::Cpu", |publish|::PublishedStructuralTypeSpec { id: existing + 9, shape_tag: |types|::TAG_RECORD_PACKED,.. });
+}
+
 // Publish a unit machine borrowing a record with a nested proof policy
 // and an immutable list of immutable byte slices. Its body returns without
 // modifying the fields, so the returned record exposes the initial values.
@@ -496,36 +610,7 @@ machine program(
     let name: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::build");
     let bytes: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::Bytes");
     let list: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::List");
-    let policy: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::Policy");
     let plan: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::Plan");
-    let terms: u64 = |publish|::push_name_bytes(@mutable buffers.input, "index_expansion_terms");
-    let proof: u64 = |publish|::push_name_bytes(@mutable buffers.input, "proof");
-    let arguments: u64 = |publish|::push_name_bytes(@mutable buffers.input, "arguments");
-    buffers.input.structural_fields[0] = |publish|::PublishedStructuralField {
-        id: 1,
-        name_start: terms,
-        name_len: 21,
-        relevance: |fields|::TAG_RELEVANCE_RELEVANT,
-        field_type: |publish|::field_type_scalar(|publish|::PublishedScalarSpec { kind: |publish|::SCALAR_KIND_UNSIGNED, width: 64 }),
-        ..
-    };
-    buffers.input.structural_fields[1] = |publish|::PublishedStructuralField {
-        id: 1,
-        name_start: proof,
-        name_len: 5,
-        relevance: |fields|::TAG_RELEVANCE_RELEVANT,
-        field_type: |fields|::FieldType::Structural { type_id: 3 },
-        ..
-    };
-    buffers.input.structural_fields[2] = |publish|::PublishedStructuralField {
-        id: 2,
-        name_start: arguments,
-        name_len: 9,
-        relevance: |fields|::TAG_RELEVANCE_RELEVANT,
-        field_type: |fields|::FieldType::Structural { type_id: 2 },
-        ..
-    };
-    buffers.input.structural_field_count = 3;
     buffers.input.structural_types[0] = |publish|::PublishedStructuralTypeSpec {
         id: 1,
         name_start: bytes,
@@ -551,17 +636,10 @@ machine program(
         has_target_access: true,
         ..
     };
-    buffers.input.structural_types[2] = |publish|::PublishedStructuralTypeSpec {
-        id: 3,
-        name_start: policy,
-        name_len: 11,
-        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
-        no_code_affine_cleanup: true,
-        descriptor_cleanup: true,
-        shape_tag: |types|::TAG_RECORD_PACKED,
-        field_count: 1,
-        ..
-    };
+    buffers.input.structural_type_count = 2;
+    tests_type(@mutable buffers.input, 3);
+    |fixture|::member(@mutable buffers.input, 1, "arguments", 2);
+    settings_fields(@mutable buffers.input, 3, 4);
     buffers.input.structural_types[3] = |publish|::PublishedStructuralTypeSpec {
         id: 4,
         name_start: plan,
@@ -571,10 +649,11 @@ machine program(
         descriptor_cleanup: true,
         shape_tag: |types|::TAG_RECORD_PACKED,
         first_field: 1,
-        field_count: 2,
+        field_count: 9,
         ..
     };
     buffers.input.structural_type_count = 4;
+    settings_types(@mutable buffers.input);
     check(|publish|::push_parameter_order(@mutable buffers.input, true));
     check(|publish|::push_parameter_place(@mutable buffers.input, 0, 4, access, false) != 0);
     buffers.input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1, exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 }, .. };
@@ -672,16 +751,11 @@ public machine test_returned_receiver_has_default_policy_and_retained_arguments(
         |receiver|::Invocation::Completed { receiver_type, root_id, proof, tests_disabled, destination,.. } -> {
             check(receiver_type == 4 && root_id != 0 && !tests_disabled);
             check(destination in |product|::Destination::InvalidPlan);
-            match proof {
-                |receiver|::ProofLimit::Terms { value } -> check(value == 64),
-                _ -> {
-                    crash Trap;
-                }
-            };
+            check(proof == 64);
             check(buffers.vm.prepared_record.machine_id == 0u64);
-            check(buffers.vm.cell_count == 1 && vm_cell(@buffers.vm, 0).root_id == root_id);
-            check(vm_cell(@buffers.vm, 0).path.len == 2 && vm_cell(@buffers.vm, 0).val.lo == 64);
-            check(buffers.vm.byte_field_count == 4 && vm_byte_field(@buffers.vm, 0).root_id == root_id);
+            let policy: |storage|::ScalarLookupResult = |storage|::cell_get(@buffers.vm, root_id, buffers.session.proof_path);
+            check(policy.found && policy.val.lo == 64 && buffers.session.proof_path.len == 2);
+            check(buffers.vm.byte_field_count == 7 && vm_byte_field(@buffers.vm, 0).root_id == root_id);
             check(vm_byte_field(@buffers.vm, 0).binding.len == 3 && vm_byte_field(@buffers.vm, 2).binding.len == 0);
             check(vm_byte_field(@buffers.vm, 3).binding.offset == 9 && buffers.vm.byte_arena_used == 18);
             check(vm_byte(@buffers.vm, 0) == 45u8 && vm_byte(@buffers.vm, 17) == 101u8);
@@ -693,7 +767,7 @@ public machine test_returned_receiver_has_default_policy_and_retained_arguments(
     match invoke (buffers, published, 1, @spans[..0], "") {
         |receiver|::Invocation::Completed { root_id,.. } -> {
             check(root_id != 0);
-            check(buffers.vm.byte_field_count == 1 && vm_byte_field(@buffers.vm, 0).binding.len == 0 && buffers.vm.byte_arena_used == 0);
+            check(buffers.vm.byte_field_count == 4 && vm_byte_field(@buffers.vm, 0).binding.len == 0 && buffers.vm.byte_arena_used == 0);
         },
         _ -> {
             crash Trap;
@@ -711,43 +785,8 @@ public machine test_disabled_flag_follows_the_executed_store(
     terminates?
     crashes? Trap
 {
-    _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
-    let facet: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::Tests");
-    let parent: u64 = |publish|::push_name_bytes(@mutable buffers.input, "tests");
-    let flag: u64 = |publish|::push_name_bytes(@mutable buffers.input, "disabled");
-    buffers.input.structural_fields[3] = |publish|::PublishedStructuralField {
-        id: 71,
-        name_start: parent,
-        name_len: 5,
-        relevance: |fields|::TAG_RELEVANCE_RELEVANT,
-        field_type: |fields|::FieldType::Structural { type_id: 5 },
-        ..
-    };
-    buffers.input.structural_fields[4] = |publish|::PublishedStructuralField {
-        id: 83,
-        name_start: flag,
-        name_len: 8,
-        relevance: |fields|::TAG_RELEVANCE_RELEVANT,
-        field_type: |publish|::field_type_scalar(|publish|::PublishedScalarSpec { kind: |publish|::SCALAR_KIND_BOOL, width: 8 }),
-        ..
-    };
-    buffers.input.structural_field_count = 5;
-    buffers.input.structural_types[3].field_count = 3;
-    buffers.input.structural_types[4] = |publish|::PublishedStructuralTypeSpec {
-        id: 5,
-        name_start: facet,
-        name_len: 10,
-        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
-        no_code_affine_cleanup: true,
-        descriptor_cleanup: true,
-        shape_tag: |types|::TAG_RECORD_PACKED,
-        first_field: 4,
-        field_count: 1,
-        ..
-    };
-    buffers.input.structural_type_count = 5;
     mutable spans: [|views|::FieldSpan; 1];
-    let initial: |publish|::CanonicalPublishResult = publish_program(buffers);
+    let initial: |publish|::CanonicalPublishResult = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
     match invoke (buffers, initial, 1, @spans[..0], "") {
         |receiver|::Invocation::Completed { tests_disabled,.. } -> check(!tests_disabled),
         _ -> {
@@ -756,7 +795,7 @@ public machine test_disabled_flag_follows_the_executed_store(
     };
     // An operand path names the parent by its interned identity. The
     // trailing field operand names the leaf by its declaration ID.
-    let identity: u32 = buffers.scratch.structural_field_id_idx[3];
+    let identity: u32 = buffers.scratch.structural_field_id_idx[2];
     check(identity != 0 && identity != 71);
     buffers.input.path_segs[0] = |publish|::PublishedPathSeg { tag: |places|::SEG_FIELD, field_index: identity, .. };
     buffers.input.path_seg_count = 1;
@@ -806,8 +845,8 @@ machine finish_without_product(
         returned,
         path,
         selection,
-        |returned_optimizations|::Selection::Absent,
-        |returned_settings|::absent(),
+        |returned_optimizations|::Selection::Invalid,
+        |returned_settings|::Selection { .. },
         "",
         @buffers.identities[..0],
         |storage|::catalog_structural_types_prefix(@buffers.session_buffers.catalog_bufs, 0),
@@ -829,20 +868,16 @@ public machine test_declared_flag_requires_a_boolean_on_the_returned_root(
     let returned: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 3 };
     buffers.vm.cell_count = 0;
     check(|storage|::cell_set(@mutable buffers.vm, 4, path, |values|::bool_val(true)));
-    check(finish_without_product(buffers, returned, |storage|::empty_path(), flag) in |receiver|::Invocation::InvalidReceiver);
+    check(|tests|::read(@buffers.vm, returned.root_id, flag) in |tests|::Setting::Invalid);
     check(|storage|::cell_set(@mutable buffers.vm, 3, path, |values|::u64_val(1)));
-    check(finish_without_product(buffers, returned, |storage|::empty_path(), flag) in |receiver|::Invocation::InvalidReceiver);
+    check(|tests|::read(@buffers.vm, returned.root_id, flag) in |tests|::Setting::Invalid);
     mutable packed: |values|::ScalarVal = |values|::bool_val(true);
     packed.width_bits = 1;
     check(|storage|::cell_set(@mutable buffers.vm, 3, path, packed));
-    check(finish_without_product(buffers, returned, |storage|::empty_path(), flag) in |receiver|::Invocation::InvalidReceiver);
+    check(|tests|::read(@buffers.vm, returned.root_id, flag) in |tests|::Setting::Invalid);
     check(|storage|::cell_set(@mutable buffers.vm, 3, path, |values|::bool_val(true)));
-    match finish_without_product(buffers, returned, |storage|::empty_path(), flag) {
-        |receiver|::Invocation::Completed { tests_disabled,.. } -> check(tests_disabled),
-        _ -> {
-            crash Trap;
-        }
-    };
+    check(|tests|::read(@buffers.vm, returned.root_id, flag) in |tests|::Setting::Set);
+    check(finish_without_product(buffers, returned, |storage|::empty_path(), flag) in |receiver|::Invocation::InvalidReceiver);
 }
 
 public machine test_proof_limit_reads_the_returned_value_only_on_success(
@@ -857,23 +892,11 @@ public machine test_proof_limit_reads_the_returned_value_only_on_success(
     let path: |storage|::PathKey = |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, 5);
     let returned: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 3 };
     buffers.vm.cell_count = 0;
-    check(finish_without_product(buffers, returned, path, |tests|::Selection::Absent) in |receiver|::Invocation::InvalidReceiver);
+    check(finish_without_product(buffers, returned, path, |tests|::Selection::Invalid) in |receiver|::Invocation::InvalidReceiver);
     check(|storage|::cell_set(@mutable buffers.vm, 3, path, |values|::u64_val(27)));
-    match finish_without_product(buffers, returned, path, |tests|::Selection::Absent) {
-        |receiver|::Invocation::Completed { proof,.. } -> {
-            match proof {
-                |receiver|::ProofLimit::Terms { value } -> check(value == 27),
-                _ -> {
-                    crash Trap;
-                }
-            }
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
+    check(finish_without_product(buffers, returned, path, |tests|::Selection::Invalid) in |receiver|::Invocation::InvalidReceiver);
     check(|storage|::cell_set(@mutable buffers.vm, 3, path, |values|::u64_val(0)));
-    check(finish_without_product(buffers, returned, path, |tests|::Selection::Absent) in |receiver|::Invocation::ZeroProofLimit);
+    check(finish_without_product(buffers, returned, path, |tests|::Selection::Invalid) in |receiver|::Invocation::ZeroProofLimit);
     let failed: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::Unavailable, root_id: 0 };
     check(finish_without_product(buffers, failed, path, |tests|::Selection::Invalid) in |receiver|::Invocation::Stopped);
 }
@@ -923,26 +946,34 @@ public machine test_returned_optimizations_keep_sparse_overrides_and_report(
     let selected: |storage|::PathKey = |storage|::path_append(home, |storage|::SEG_KIND_FIELD, 3);
     let report: |storage|::PathKey = |storage|::path_append(home, |storage|::SEG_KIND_FIELD, 4);
     let shape: |returned_optimizations|::Selection = |returned_optimizations|::Selection::Declared { report: report, selected: selected };
-    mutable slots: |optimization|::OptimizationSlots = |optimization|::initial_optimization_slots();
+    mutable evaluated: |build_settings|::EvaluatedOptimizations = |build_settings|::default_evaluated_optimizations();
     let first: |storage|::PathKey = |storage|::path_append(selected, |storage|::SEG_KIND_INDEX, 0);
-    let last: |storage|::PathKey = |storage|::path_append(selected, |storage|::SEG_KIND_INDEX, slots.selected.length - 1);
+    let last: |storage|::PathKey = |storage|::path_append(selected, |storage|::SEG_KIND_INDEX, |rules|::OPT_COUNT - 1u64);
     buffers.vm.cell_count = 0;
-    check(!|returned_optimizations|::read(@buffers.vm, 3, shape, @mutable slots));
+    check(!|returned_optimizations|::read(@buffers.vm, 3, shape, @mutable evaluated));
     mutable signed_byte: |values|::ScalarVal = |values|::u8_val(255);
     signed_byte.sign = |places|::INT_WIRE_SIGNED;
     check(|storage|::cell_set(@mutable buffers.vm, 3, report, signed_byte));
-    check(!|returned_optimizations|::read(@buffers.vm, 3, shape, @mutable slots));
+    check(!|returned_optimizations|::read(@buffers.vm, 3, shape, @mutable evaluated));
     check(|storage|::cell_set(@mutable buffers.vm, 3, report, |values|::u64_val(1)));
-    check(!|returned_optimizations|::read(@buffers.vm, 3, shape, @mutable slots));
+    check(!|returned_optimizations|::read(@buffers.vm, 3, shape, @mutable evaluated));
     check(|storage|::cell_set(@mutable buffers.vm, 3, report, |values|::u8_val(1)));
-    check(|storage|::cell_set(@mutable buffers.vm, 3, first, |values|::u8_val(2)));
-    check(|storage|::cell_set(@mutable buffers.vm, 3, last, |values|::u8_val(1)));
-    check(|storage|::cell_set(@mutable buffers.vm, 4, first, |values|::u8_val(1)));
-    check(|returned_optimizations|::read(@buffers.vm, 3, shape, @mutable slots));
-    check(slots.human_report == 1 && slots.selected[0] == |optimization|::OPT_DISABLE);
-    check(slots.selected[1] == |optimization|::OPT_USE_DEFAULT && slots.selected[slots.selected.length - 1] == |optimization|::OPT_ENABLE);
+    check(|storage|::cell_set(@mutable buffers.vm, 3, first, |values|::u8_val(|build_settings|::OPT_SLOT_DISABLE)));
+    check(|storage|::cell_set(@mutable buffers.vm, 3, last, |values|::u8_val(|build_settings|::OPT_SLOT_ENABLE)));
+    check(|storage|::cell_set(@mutable buffers.vm, 4, first, |values|::u8_val(|build_settings|::OPT_SLOT_ENABLE)));
+    check(|returned_optimizations|::read(@buffers.vm, 3, shape, @mutable evaluated));
+    check(evaluated.report_request == |opt_requests|::OPT_REPORT_EMIT_HUMAN_TEXT);
+    check(!|selections|::opt_selections_contains(evaluated.selections, |rules|::OPT_CONTROL_FLOW_CLEANUP));
+    check(|selections|::opt_selections_contains(evaluated.selections, |rules|::OPT_COUNT as u8));
+
+    // Duplicate report count (2) and invalid slot state (3) fail closed.
+    check(|storage|::cell_set(@mutable buffers.vm, 3, report, |values|::u8_val(2)));
+    check(!|returned_optimizations|::read(@buffers.vm, 3, shape, @mutable evaluated));
+    check(|storage|::cell_set(@mutable buffers.vm, 3, report, |values|::u8_val(1)));
+    check(|storage|::cell_set(@mutable buffers.vm, 3, first, |values|::u8_val(3)));
+    check(!|returned_optimizations|::read(@buffers.vm, 3, shape, @mutable evaluated));
     check(|storage|::cell_set(@mutable buffers.vm, 3, first, |values|::u64_val(1)));
-    check(!|returned_optimizations|::read(@buffers.vm, 3, shape, @mutable slots));
+    check(!|returned_optimizations|::read(@buffers.vm, 3, shape, @mutable evaluated));
 }
 
 public machine test_published_optimization_slots_require_the_catalog_extent(
@@ -953,56 +984,108 @@ public machine test_published_optimization_slots_require_the_catalog_extent(
     terminates?
     crashes? Trap
 {
-    _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
-    buffers.input.structural_types[3].field_count = 3;
-    |fixture|::member(@mutable buffers.input, 71, "optimizations", 7);
-    |fixture|::declare(
-        @mutable buffers.input,
-        "pkg::Byte",
-        |publish|::PublishedStructuralTypeSpec {
-            id: 5,
-            shape_tag: |types|::TAG_PRIMITIVE_SCALAR,
-            primitive_scalar: |publish|::publication_type(|scalar|::unsigned_type(8)),
-            ..
-        }
-    );
-    |fixture|::declare(
-        @mutable buffers.input,
-        "pkg::Slots",
-        |publish|::PublishedStructuralTypeSpec {
-            id: 6,
-            shape_tag: |types|::TAG_FIXED_ARRAY,
-            target_type: 5,
-            array_length: |rules|::OPT_COUNT,
-            ..
-        }
-    );
-    |fixture|::declare(
-        @mutable buffers.input,
-        "pkg::Optimizations",
-        |publish|::PublishedStructuralTypeSpec {
-            id: 7,
-            shape_tag: |types|::TAG_RECORD_PACKED,
-            field_count: 2,
-            ..
-        }
-    );
-    |fixture|::member(@mutable buffers.input, 83, "human_report", 0);
-    buffers.input.structural_fields[4].field_type = |publish|::field_type_scalar(|publish|::PublishedScalarSpec {
-        kind: |publish|::SCALAR_KIND_UNSIGNED,
-        width: 8
-    });
-    |fixture|::member(@mutable buffers.input, 94, "selected", 6);
     mutable spans: [|views|::FieldSpan; 1];
-    let initial: |publish|::CanonicalPublishResult = publish_program(buffers);
+    let initial: |publish|::CanonicalPublishResult = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
     match invoke (buffers, initial, 1, @spans[..0], "") {
-        |receiver|::Invocation::Completed { optimization_slots,.. } ->
-            check(optimization_slots.human_report == 0 && optimization_slots.selected[0] == |optimization|::OPT_USE_DEFAULT),
+        |receiver|::Invocation::Completed { optimizations,.. } -> {
+            check(optimizations.report_request == |opt_requests|::OPT_REPORT_SUPPRESSED);
+            check(|selections|::opt_selections_eq(optimizations.selections, |selections|::opt_selections_default_enabled()));
+        },
         _ -> {
             crash Trap;
         }
     };
-    buffers.input.structural_types[5].array_length = |rules|::OPT_COUNT - 1;
+    // A well-formed publication missing only cpu_features must fail on the live read path.
+    let cpu_field: u64 = buffers.input.structural_fields[9].name_start;
+    let unknown: u64 = |publish|::push_name_bytes(@mutable buffers.input, "other_policy");
+    buffers.input.structural_fields[9].name_start = unknown;
+    let missing: |publish|::CanonicalPublishResult = publish_program(buffers);
+    check(invoke (buffers, missing, 1, @spans[..0], "") in |receiver|::Invocation::InvalidReceiver);
+    buffers.input.structural_fields[9].name_start = cpu_field;
+    buffers.input.structural_types[6].array_length = |rules|::OPT_COUNT - 1;
     let short: |publish|::CanonicalPublishResult = publish_program(buffers);
     check(invoke (buffers, short, 1, @spans[..0], "") in |receiver|::Invocation::InvalidReceiver);
+}
+
+public machine test_unknown_or_incomplete_setting_subfields_fail_closed(
+    buffers: @mutable Buffers
+)
+    satisfies ReceiverInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    mutable spans: [|views|::FieldSpan; 1];
+
+    // 1. Unknown top-level field on BuildPlan fails closed even when all 8 setting fields are present.
+    _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    let extra_plan_name: u64 = |publish|::push_name_bytes(@mutable buffers.input, "extra_plan");
+    buffers.input.structural_fields[1].name_start = extra_plan_name;
+    buffers.input.structural_fields[1].name_len = 10u64;
+    let unknown_plan_field: |publish|::CanonicalPublishResult = publish_program(buffers);
+    check(invoke (buffers, unknown_plan_field, 1, @spans[..0], "") in |receiver|::Invocation::InvalidReceiver);
+
+    // 2. Omitting linux_x86_64 from ElfInterpreterSelection fails closed (no silent defaulting).
+    _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    buffers.input.structural_types[11].field_count = 1u64;
+    let incomplete_elf: |publish|::CanonicalPublishResult = publish_program(buffers);
+    check(invoke (buffers, incomplete_elf, 1, @spans[..0], "") in |receiver|::Invocation::InvalidReceiver);
+
+    // 3. Unknown subfield inside ElfInterpreterSelection fails closed.
+    _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    let elf_extra: u64 = buffers.input.structural_field_count;
+    check(elf_extra == 15u64);
+    |fixture|::member(@mutable buffers.input, 3, "extra_elf", 11);
+    buffers.input.structural_types[11].field_count = 3u64;
+    let unknown_elf: |publish|::CanonicalPublishResult = publish_program(buffers);
+    check(invoke (buffers, unknown_elf, 1, @spans[..0], "") in |receiver|::Invocation::InvalidReceiver);
+
+    // 4. Unknown subfield inside BuildTests fails closed.
+    _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    let tests_start: u64 = buffers.input.structural_field_count;
+    check(buffers.input.structural_fields.length >= 2u64);
+    check(tests_start <= buffers.input.structural_fields.length - 2u64);
+    buffers.input.structural_fields[tests_start] = buffers.input.structural_fields[0];
+    buffers.input.structural_field_count = tests_start + 1u64;
+    |fixture|::member(@mutable buffers.input, 84, "extra_test", 0);
+    buffers.input.structural_types[2].first_field = tests_start;
+    buffers.input.structural_types[2].field_count = 2u64;
+    let unknown_tests: |publish|::CanonicalPublishResult = publish_program(buffers);
+    check(invoke (buffers, unknown_tests, 1, @spans[..0], "") in |receiver|::Invocation::InvalidReceiver);
+
+    // 5. Unknown subfield inside Optimizations fails closed.
+    _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    let opt_start: u64 = buffers.input.structural_field_count;
+    check(buffers.input.structural_fields.length >= 3u64);
+    check(opt_start <= buffers.input.structural_fields.length - 3u64);
+    buffers.input.structural_fields[opt_start] = buffers.input.structural_fields[11];
+    buffers.input.structural_fields[opt_start + 1u64] = buffers.input.structural_fields[12];
+    buffers.input.structural_field_count = opt_start + 2u64;
+    |fixture|::member(@mutable buffers.input, 3, "extra_opt", 0);
+    buffers.input.structural_types[7].first_field = opt_start;
+    buffers.input.structural_types[7].field_count = 3u64;
+    let unknown_opt: |publish|::CanonicalPublishResult = publish_program(buffers);
+    check(invoke (buffers, unknown_opt, 1, @spans[..0], "") in |receiver|::Invocation::InvalidReceiver);
+
+    // 6. Unknown subfield inside ProofWorkPolicy fails closed.
+    _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    let proof_start: u64 = buffers.input.structural_field_count;
+    check(buffers.input.structural_fields.length >= 2u64);
+    check(proof_start <= buffers.input.structural_fields.length - 2u64);
+    buffers.input.structural_fields[proof_start] = buffers.input.structural_fields[10];
+    buffers.input.structural_field_count = proof_start + 1u64;
+    |fixture|::member(@mutable buffers.input, 2, "extra_proof", 0);
+    buffers.input.structural_types[4].first_field = proof_start;
+    buffers.input.structural_types[4].field_count = 2u64;
+    let unknown_proof: |publish|::CanonicalPublishResult = publish_program(buffers);
+    check(invoke (buffers, unknown_proof, 1, @spans[..0], "") in |receiver|::Invocation::InvalidReceiver);
+
+    // 7. Unknown target row inside CpuFeaturePolicies fails closed.
+    _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    let cpu_start: u64 = buffers.input.structural_field_count;
+    |fixture|::member(@mutable buffers.input, 1, "mars_riscv64", 0);
+    buffers.input.structural_types[12].first_field = cpu_start;
+    buffers.input.structural_types[12].field_count = 1u64;
+    let unknown_cpu: |publish|::CanonicalPublishResult = publish_program(buffers);
+    check(invoke (buffers, unknown_cpu, 1, @spans[..0], "") in |receiver|::Invocation::InvalidReceiver);
 }

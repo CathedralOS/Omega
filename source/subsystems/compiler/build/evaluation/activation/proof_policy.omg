@@ -1,16 +1,23 @@
 // build/evaluation/activation/activation.rs::default_proof_policy_override.
 // The caller lends argument zero. Its path names a field by identity, while
 // the leaf uses the field ID declared by that specific policy record.
+// Rejects duplicate or erased `proof` fields as well as unknown, duplicate,
+// or erased subfields inside `ProofWorkPolicy`.
 use {compiler_build_settings}/normalized_settings.omg as settings;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {wire}/record_views.omg as views;
 
 public data ProofPolicyOverride [copy] {
-    case Absent;
     case Invalid;
     case Scalar(argument_index: u32, parent_identity: u32, field_id: u64, leaf_identity: u32, value: u64);
+}
+
+data UniqueField [copy] {
+    case Invalid;
+    case Found(field: |fields|::FieldDeclaration);
 }
 
 // Pass the live declaration and identity slices of the admitted program.
@@ -22,16 +29,13 @@ public machine default_proof_policy_override(
     records: @[|catalog|::StructuralRow],
     receiver_type: u64
 ) -> ProofPolicyOverride {
-    let outcome: ProofPolicyOverride = match |catalog|::find_field(semantic, identities, records, receiver_type, "proof") {
-        |catalog|::NamedField::MissingRecord -> ProofPolicyOverride::Absent,
-        |catalog|::NamedField::Absent -> ProofPolicyOverride::Absent,
-        |catalog|::NamedField::Invalid -> ProofPolicyOverride::Invalid,
-        |catalog|::NamedField::Found { value as proof } ->
+    let outcome: ProofPolicyOverride = match find_unique_proof_field(semantic, identities, records, receiver_type) {
+        UniqueField::Found { field as proof } ->
             match proof.field_type {
                 |fields|::FieldType::Structural { type_id } ->
-                    match |catalog|::find_field(semantic, identities, records, type_id, "index_expansion_terms") {
-                        |catalog|::NamedField::Found { value as terms } ->
-                            match is_u64(terms.field_type) {
+                    match find_sole_terms_field(semantic, identities, records, type_id) {
+                        UniqueField::Found { field as terms } ->
+                            match is_u64(terms.field_type) && proof.header.identity != 0u32 && terms.header.identity != 0u32 {
                                 true ->
                                     ProofPolicyOverride::Scalar {
                                         argument_index: 0,
@@ -42,12 +46,143 @@ public machine default_proof_policy_override(
                                     },
                                 false -> ProofPolicyOverride::Invalid
                             },
-                        _ -> ProofPolicyOverride::Invalid
+                        UniqueField::Invalid -> ProofPolicyOverride::Invalid
                     },
                 _ -> ProofPolicyOverride::Invalid
-            }
+            },
+        UniqueField::Invalid -> ProofPolicyOverride::Invalid
     };
     outcome
+}
+
+machine identity_span(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    identity: u32
+) -> |views|::FieldSpan {
+    let index: u64 = identity as u64;
+    let outcome: |views|::FieldSpan = match index > 0u64 && index < identities.length {
+        false -> |views|::FieldSpan { .. },
+        true -> {
+            let slot: |prefix|::IdentitySlot = identities[index];
+            match slot.start < slot.end && slot.end <= semantic.length {
+                true -> |views|::FieldSpan { offset: slot.start, length: slot.end - slot.start },
+                false -> |views|::FieldSpan { .. }
+            }
+        }
+    };
+    outcome
+}
+
+machine find_unique_proof_field(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    receiver_type: u64
+) -> UniqueField {
+    let position: u64 = |catalog|::structural_type_position(records, receiver_type);
+    let outcome: UniqueField = match position >= records.length {
+        true -> UniqueField::Invalid,
+        false -> {
+            let row: |catalog|::StructuralRow = records[position];
+            let start: u64 = |catalog|::record_fields_start(semantic, row);
+            match start == 0u64 || row.payload_end > semantic.length || start > row.payload_end {
+                true -> UniqueField::Invalid,
+                false -> walk_receiver(semantic, identities, @semantic[..row.payload_end], start, row.field_count, false, |fields|::FieldDeclaration { .. })
+            }
+        }
+    };
+    outcome
+
+    machine walk_receiver(
+        semantic: @[u8],
+        identities: @[|prefix|::IdentitySlot],
+        bytes: @[u8],
+        offset: u64,
+        remaining: u64,
+        found: bool8,
+        matched: |fields|::FieldDeclaration
+    ) -> UniqueField
+        terminates by remaining
+    {
+        mutable field: |fields|::FieldDeclaration;
+        let outcome: UniqueField = match {
+            remaining == 0u64 ->
+                match found {
+                    true -> UniqueField::Found { field: matched },
+                    false -> UniqueField::Invalid
+                },
+            |fields|::decode_field(bytes, offset, @mutable field) as u32 != |fields|::OK -> UniqueField::Invalid,
+            _ -> {
+                let name: |views|::FieldSpan = identity_span(semantic, identities, field.header.identity);
+                match name.length == 0u64 {
+                    true -> UniqueField::Invalid,
+                    false ->
+                        match |views|::view_bytes_equal(semantic, name, "proof") {
+                            false -> walk_receiver(semantic, identities, bytes, field.end, remaining - 1u64, found, matched),
+                            true ->
+                                match found || field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT {
+                                    true -> UniqueField::Invalid,
+                                    false -> walk_receiver(semantic, identities, bytes, field.end, remaining - 1u64, true, field)
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine find_sole_terms_field(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    policy_type: u64
+) -> UniqueField {
+    let position: u64 = |catalog|::structural_type_position(records, policy_type);
+    let outcome: UniqueField = match position >= records.length {
+        true -> UniqueField::Invalid,
+        false -> {
+            let row: |catalog|::StructuralRow = records[position];
+            let start: u64 = |catalog|::record_fields_start(semantic, row);
+            match start == 0u64 || row.payload_end > semantic.length || start > row.payload_end {
+                true -> UniqueField::Invalid,
+                false -> walk_policy(semantic, identities, @semantic[..row.payload_end], start, row.field_count, false, |fields|::FieldDeclaration { .. })
+            }
+        }
+    };
+    outcome
+
+    machine walk_policy(
+        semantic: @[u8],
+        identities: @[|prefix|::IdentitySlot],
+        bytes: @[u8],
+        offset: u64,
+        remaining: u64,
+        found: bool8,
+        matched: |fields|::FieldDeclaration
+    ) -> UniqueField
+        terminates by remaining
+    {
+        mutable field: |fields|::FieldDeclaration;
+        let outcome: UniqueField = match {
+            remaining == 0u64 ->
+                match found {
+                    true -> UniqueField::Found { field: matched },
+                    false -> UniqueField::Invalid
+                },
+            |fields|::decode_field(bytes, offset, @mutable field) as u32 != |fields|::OK -> UniqueField::Invalid,
+            field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> UniqueField::Invalid,
+            _ -> {
+                let name: |views|::FieldSpan = identity_span(semantic, identities, field.header.identity);
+                match name.length == 0u64 || !|views|::view_bytes_equal(semantic, name, "index_expansion_terms") || found {
+                    true -> UniqueField::Invalid,
+                    false -> walk_policy(semantic, identities, bytes, field.end, remaining - 1u64, true, field)
+                }
+            }
+        };
+        outcome
+    }
 }
 
 machine is_u64(
