@@ -1576,6 +1576,48 @@ mod tests {
     }
 
     #[test]
+    fn transitive_equalities_and_mixed_strict_paths_use_only_live_edges() {
+        let context = context();
+        let mut trail = DominatorTrailState::default();
+        for equal in [false, true] {
+            let mut arena = MachinePropositions::default();
+            let rows = if equal {
+                [
+                    Proposition::Equal(value(2), value(1)),
+                    Proposition::Equal(value(2), value(3)),
+                ]
+            } else {
+                [
+                    order(value(1), value(2), false),
+                    order(value(2), value(3), true),
+                ]
+            };
+            let goal = if equal {
+                Proposition::Equal(value(1), value(3))
+            } else {
+                order(value(1), value(3), true)
+            };
+            let resolve = |index: u32| &rows[index as usize];
+            trail.begin(3);
+            let first = arena.intern_ref(&rows[0]);
+            trail.ingest(&arena, first, 0, false, resolve);
+            let mark = trail.push_watermark();
+            let second = arena.intern_ref(&rows[1]);
+            trail.ingest(&arena, second, 1, false, resolve);
+            trail.query(0, &goal, &arena, &context, resolve);
+            assert_eq!(trail.batch.items.len(), 1);
+            let results =
+                trail
+                    .batch
+                    .verify(&context, 2, |_| &goal, |_, row| Some((false, resolve(row))));
+            assert!(results[0].is_ok());
+            trail.pop_watermark(mark);
+            trail.query(0, &goal, &arena, &context, resolve);
+            assert!(trail.batch.items.is_empty());
+        }
+    }
+
+    #[test]
     fn live_trail_for_thirty_three_integer_operations_fits_sixteen_kib() {
         // Count live elements (including proof output), not reserved capacity
         // left behind by a larger machine or the immutable input tables.

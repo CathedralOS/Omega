@@ -169,6 +169,23 @@ impl OnlineProofRule {
     }
 }
 
+// A batch introduces a conjunction above the original goals. The premises
+// classifier only upgrades top-level order statements from Core to Order
+// when it has no proof tree. Keep those theorems available below the root.
+fn stream_tier(
+    goal: &Proposition,
+    assumptions: &[Proposition],
+    axioms: &[Proposition],
+) -> Option<mathematical_kernel::arithmetic::IntegerTheoryTier> {
+    use mathematical_kernel::arithmetic::IntegerTheoryTier;
+    let tier = required_integer_theory_tier_for_premises(goal, assumptions, axioms);
+    if tier == Some(IntegerTheoryTier::Core) && matches!(goal, Proposition::Conjunction(_)) {
+        Some(IntegerTheoryTier::Order)
+    } else {
+        tier
+    }
+}
+
 /// Online pre-order proof stream consumed directly by
 /// [`verify_online_proof_stream`] without materializing a `ProofNode` AST.
 ///
@@ -196,8 +213,7 @@ pub trait OnlineProofStream {
     where
         Self: Sized,
     {
-        required_integer_theory_tier_for_premises(goal, assumptions, axioms)
-            .map_or(0, |tier| tier as u8 + 1)
+        stream_tier(goal, assumptions, axioms).map_or(0, |tier| tier as u8 + 1)
     }
 
     fn next_root(
@@ -258,7 +274,7 @@ pub fn verify_online_proof_stream<Stream: OnlineProofStream>(
         })?;
     }
 
-    let tier = required_integer_theory_tier_for_premises(goal, assumptions, semantic_axioms);
+    let tier = stream_tier(goal, assumptions, semantic_axioms);
     let prefix = tier.map(mathematical_kernel::arithmetic::CheckedIntegerPrefix::get);
     let mut verifier_guard = BoundedVerifierGuard::acquire();
     let verifier = verifier_guard.get_mut();

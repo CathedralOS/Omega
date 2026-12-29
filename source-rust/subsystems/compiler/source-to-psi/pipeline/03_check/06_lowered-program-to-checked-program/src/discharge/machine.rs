@@ -79,9 +79,12 @@ fn dispatch_trail(
                         | ObligationKind::CollectionRequirement { .. }
                 )
             })
-            || verified
-                .proofs()
-                .is_some_and(|proofs| proofs.candidate(id, item.obligation, &item.goal).is_some())
+            || verified.proofs().is_some_and(|proofs| {
+                proofs.candidate(id, item.obligation, &item.goal).is_some()
+                    || proofs
+                        .candidate_post_opt(id, item.obligation, &item.goal)
+                        .is_some()
+            })
             || verified
                 .lookup_direct(shared, graph, tables, item.point, &item.goal, false)
                 .is_some()
@@ -1692,6 +1695,9 @@ fn check_prepared_machine(
     if !deferred_unique.is_empty()
         && prove::dominator_trail::eligible(graph, activity.mode())
         && shared.can_verify_hint_directly(graph)
+        // A verdict alone cannot supply the per-obligation wire seals that
+        // publication and the next pass consume, even for EvidenceMode::None.
+        && !verified_goals.proofs().is_some_and(|ledger|ledger.records_output())
     {
         let trail = &mut activity.scratch.worker().dominator_trail;
         let results = dispatch_trail(
