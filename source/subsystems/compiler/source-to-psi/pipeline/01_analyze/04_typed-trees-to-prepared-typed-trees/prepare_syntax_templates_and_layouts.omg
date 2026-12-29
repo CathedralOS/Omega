@@ -801,7 +801,11 @@ machine validate_nested_child_binders(
                 let parameter_kind: u8 = match parameter_declaration.kind {
                     |declarations|::TypeParameterKind::Type -> |copy_val|::PARAMETER_KIND_TYPE,
                     |declarations|::TypeParameterKind::SomeType -> |copy_val|::PARAMETER_KIND_TYPE,
-                    _ -> |copy_val|::PARAMETER_KIND_OTHER
+                    |declarations|::TypeParameterKind::Const { .. } -> |copy_val|::PARAMETER_KIND_CONST,
+                    |declarations|::TypeParameterKind::Value { .. } -> |copy_val|::PARAMETER_KIND_OTHER,
+                    |declarations|::TypeParameterKind::Proposition { .. } -> |copy_val|::PARAMETER_KIND_OTHER,
+                    |declarations|::TypeParameterKind::Machine -> |copy_val|::PARAMETER_KIND_OTHER,
+                    |declarations|::TypeParameterKind::InferredMachine -> |copy_val|::PARAMETER_KIND_OTHER
                 };
                 let child_symbol: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
                     resolved,

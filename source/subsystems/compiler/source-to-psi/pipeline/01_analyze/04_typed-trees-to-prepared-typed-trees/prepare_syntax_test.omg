@@ -1315,7 +1315,7 @@ public machine test_generic_specialization_copy_bounds_and_template_validation()
             }
         }
     );
-    // Generic param 1: const K: u64 (non-type child binder for negative nested scope check)
+    // Generic param 1: const K: u64 (static const child binder allowed on nested machines)
     |declarations|::gen_types_set(
         @mutable tables.generics,
         1,
@@ -1328,7 +1328,20 @@ public machine test_generic_specialization_copy_bounds_and_template_validation()
             }
         }
     );
-    tables.generics.type_count = 2u32;
+    // Generic param 2: runtime-value binder V: u64 (non-static child binder for negative nested scope check)
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        2,
+        |declarations|::TypeParameter {
+            name: |identifiers|::ident_missing(),
+            kind: |declarations|::TypeParameterKind::Value { type_reference: make_handle(0u64) },
+            bounds: |declarations|::DataProperties {
+                multiplicity: |semantics|::MULTIPLICITY_AFFINE,
+                erased: false
+            }
+        }
+    );
+    tables.generics.type_count = 3u32;
 
     let copy_data_declaration: |declarations|::DataDefinition = |declarations|::DataDefinition {
         properties: |declarations|::DataProperties {
@@ -1476,7 +1489,7 @@ public machine test_generic_specialization_copy_bounds_and_template_validation()
     require_ok(|prepare_syntax|::is_ok(@prepared));
     init_test_typed(@mutable typed);
 
-    // Negative twin 5: nested non-type binder outside enclosing binders fails closed with PREP_REFUSAL_TEMPLATE_INVALID.
+    // Positive twin 5a: nested static `const` generic binder inside a generic parent is admitted.
     init_test_prepared(@mutable prepared);
     |machines|::mach_items_set(
         @mutable tables.nested_machines,
@@ -1492,6 +1505,19 @@ public machine test_generic_specialization_copy_bounds_and_template_validation()
         nested_machines: make_span(0u64, 1u64),
         ..
     };
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, outer_with_nested, template_symbol, 2u32, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared));
+
+    // Negative twin 5b: nested non-static binder outside enclosing binders fails closed with PREP_REFUSAL_TEMPLATE_INVALID.
+    init_test_prepared(@mutable prepared);
+    |machines|::mach_items_set(
+        @mutable tables.nested_machines,
+        0,
+        |machines|::Machine {
+            generics: |declarations|::GenericParameters { type_parameters: make_span(2u64, 1u64), .. },
+            ..
+        }
+    );
     |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, outer_with_nested, template_symbol, 2u32, @mutable prepared);
     require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_TEMPLATE_INVALID);
     |prepared_table|::prepared_syntax_side_table_release(move prepared);
@@ -6475,6 +6501,98 @@ public machine test_nested_generic_state_enters_itself_while_plain_state_enters_
     // Negative twin: non-machine local symbol fails closed with found == false.
     let local_result: |call_sites|::EnteredMachineResult = |prepare_syntax_const_and_calls|::resolve_entered_machine(@resolved, local_symbol);
     require_ok(!local_result.found && local_result.machine_symbol == 0u64);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_nested_const_generic_binder_positive_and_value_binder_negative_twins()
+    satisfies NestedGenericStateEntryTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_test_typed();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+    let template_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "write_stdout_bytes", true, 0u32, 0u64, 18u64);
+    let nested_symbol: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, template_symbol, "write_loop", false, 0u32, 19u64, 29u64);
+    let outer_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, template_symbol, "Io", false, 0u32, 30u64, 32u64);
+    let child_const_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, nested_symbol, "WriteIo", false, 1u32, 33u64, 40u64);
+    let child_value_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, nested_symbol, "RuntimeN", false, 2u32, 41u64, 49u64);
+    require_ok(template_symbol > 0u32 && nested_symbol > 0u32 && outer_param > 0u32 && child_const_param > 0u32 && child_value_param > 0u32);
+
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        0u64,
+        |declarations|::TypeParameter {
+            name: |identifiers|::ident_missing(),
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            bounds: |declarations|::DataProperties {
+                multiplicity: |semantics|::MULTIPLICITY_AFFINE,
+                erased: false
+            }
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        1u64,
+        |declarations|::TypeParameter {
+            name: |identifiers|::ident_missing(),
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            bounds: |declarations|::DataProperties {
+                multiplicity: |semantics|::MULTIPLICITY_AFFINE,
+                erased: false
+            }
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        2u64,
+        |declarations|::TypeParameter {
+            name: |identifiers|::ident_missing(),
+            kind: |declarations|::TypeParameterKind::Value { type_reference: make_handle(0u64) },
+            bounds: |declarations|::DataProperties {
+                multiplicity: |semantics|::MULTIPLICITY_AFFINE,
+                erased: false
+            }
+        }
+    );
+    tables.generics.type_count = 3u32;
+
+    let outer_declaration: |machines|::Machine = |machines|::Machine {
+        generics: |declarations|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
+        nested_machines: make_span(0u64, 1u64),
+        ..
+    };
+
+    // Positive twin: nested machine declaring `<const WriteIo: ...>` inside `<const Io: ...>` is admitted.
+    |machines|::mach_items_set(
+        @mutable tables.nested_machines,
+        0u64,
+        |machines|::Machine {
+            generics: |declarations|::GenericParameters { type_parameters: make_span(1u64, 1u64), .. },
+            ..
+        }
+    );
+    tables.nested_machines.used = 1u32;
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, outer_declaration, template_symbol, 0u32, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared));
+
+    // Negative twin: nested machine declaring non-static `Value` binder fails closed with PREP_REFUSAL_TEMPLATE_INVALID.
+    |machines|::mach_items_set(
+        @mutable tables.nested_machines,
+        0u64,
+        |machines|::Machine {
+            generics: |declarations|::GenericParameters { type_parameters: make_span(2u64, 1u64), .. },
+            ..
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, outer_declaration, template_symbol, 0u32, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_TEMPLATE_INVALID);
+
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
     |resolved_table|::resolved_syntax_side_table_release(move resolved);
 }
 

@@ -286,10 +286,22 @@ machine check_boundary_preconditions(
                             true -> |lowered_program|::MAX_LOWERED_INSTS,
                             false -> (actual - 1u32) as u64
                         };
-                        match slot < |lowered_program|::MAX_LOWERED_INSTS {
+                        match slot < |lowered_program|::MAX_LOWERED_INSTS && slot < program.insts.length {
                             false -> false,
                             true -> {
-                                let iv: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, slot);
+                                let iv_ws: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, slot);
+                                let iv: |cverdict|::Interval = match iv_ws.known {
+                                    true -> iv_ws,
+                                    false -> {
+                                        let arg_ty: u32 = |lowered_program|::insts_at(program, slot).type_id as u32;
+                                        let carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, arg_ty);
+                                        match |lowered_types|::array_length(@facts.pool, carrier) {
+                                            |lowered_types|::FixedArrayLength::Literal { value } ->
+                                                |cverdict|::Interval { known: true, minimum: value as i128, maximum: value as i128 },
+                                            _ -> |cverdict|::Interval { .. }
+                                        }
+                                    }
+                                };
                                 (iv.known && (!row.lower || iv.minimum > row.endpoint || (!row.strict && iv.minimum == row.endpoint)) && (!row.upper
                                     || iv.maximum < row.endpoint || (!row.strict && iv.maximum == row.endpoint))) || dominating_branch_proves_length_bound(
                                     program,

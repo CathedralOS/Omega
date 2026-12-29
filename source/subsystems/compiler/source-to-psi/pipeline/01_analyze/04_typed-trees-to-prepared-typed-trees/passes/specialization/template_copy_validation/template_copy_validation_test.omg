@@ -48,18 +48,22 @@ public machine test_binder_uniqueness_and_nested_child_binder_validation()
     ];
     assert_true(!|template_copy_validation|::normalize_and_validate_unique_binders(@mutable duplicate_binders[0u64..3u64], 3u64));
 
-    // Nested child with own Type binder + enclosing non-Type binder -> allowed.
-    let valid_child_binders: [|template_copy_validation|::BinderEntry; 2] = [
+    // Nested child with own Type binder + own Const binder + enclosing non-Type binder -> allowed.
+    let valid_child_binders: [|template_copy_validation|::BinderEntry; 3] = [
         |template_copy_validation|::BinderEntry {
             symbol: make_symbol(99u32, 1u32),
             kind: |template_copy_validation|::PARAMETER_KIND_TYPE
+        },
+        |template_copy_validation|::BinderEntry {
+            symbol: make_symbol(88u32, 1u32),
+            kind: |template_copy_validation|::PARAMETER_KIND_CONST
         },
         |template_copy_validation|::BinderEntry {
             symbol: make_symbol(20u32, 2u32),
             kind: |template_copy_validation|::PARAMETER_KIND_OTHER
         }
     ];
-    assert_true(|template_copy_validation|::nested_child_binders_allowed(@unique_binders[0u64..3u64], 3u64, @valid_child_binders[0u64..2u64]));
+    assert_true(|template_copy_validation|::nested_child_binders_allowed(@unique_binders[0u64..3u64], 3u64, @valid_child_binders[0u64..3u64]));
 
     // Nested child introducing its own non-Type binder -> rejected.
     let invalid_child_binders: [|template_copy_validation|::BinderEntry; 2] = [
