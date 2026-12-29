@@ -4,27 +4,12 @@
 // `lowered_program_names` representation package so numbered pipeline stages
 // never import each other (`check-boundary`).
 //
-// All variable-length IR, metadata, sparse-lookup, and chain-index tables are
-// backed by `[linear] DynamicBuffer<T>` arenas so `LoweredProgram` starts at
-// a small OS-page footprint and grows geometrically without static capacity
-// ceilings (`MAX_LOWERED_*` constants remain only as nominal public symbols).
+// Growable columns own the rows. Variable-length equation terms, variant
+// sets and service closures use contiguous ranges in their own columns.
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 use lowered_types.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-
-// One-based u32 handles reserve zero and the all-ones sentinel.
-// All variable-size tables grow dynamically via DynamicBuffer<T>; the
-// remaining public `MAX_*` constants below are nominal compatibility symbols
-// retained only while downstream pipeline stages migrate off them.
-public const MAX_ROW_COUNT: u64 = 4294967294u64;
-public const MAX_LOWERED_MACHINES: u64 = 262144u64;
-public const MAX_LOWERED_LOCALS: u64 = 2097152u64;
-public const MAX_LOWERED_BLOCKS: u64 = 2097152u64;
-// IDs span the whole product, including all instantiated bodies.
-// Only instructions need corresponding CheckedProgramVerdict rows.
-public const MAX_LOWERED_INSTS: u64 = 6291456u64;
-public const MAX_LOWERED_ARGS: u64 = 4194304u64;
 
 public data ConstStringLiteral [copy] {
     source_module: u32;
@@ -33,6 +18,8 @@ public data ConstStringLiteral [copy] {
     byte_len: u32;
 }
 
+// One-based u32 handles reserve zero and the all-ones sentinel. Bounds on
+// those encodings are independent of the length of a storage column.
 public const VALUE_NONE: u32 = 0u32;
 public const BLOCK_NONE: u32 = 0u32;
 public const LOCAL_NONE: u32 = 0u32;
@@ -321,12 +308,6 @@ public data ParameterRelation [copy] {
     case LessOrEqual;
 }
 
-// The owner is the zero-based machine slot. Both subjects are
-// one-based parameter local IDs in that machine.
-public const MAX_PARAMETER_COMPARISONS: u64 = MAX_ROW_COUNT;
-public const MAX_ENSURES_COMPARISONS: u64 = MAX_ROW_COUNT;
-public const MAX_ENSURES_GUARDS: u64 = MAX_ROW_COUNT;
-
 public const EMBED_ATOM_NONE: u8 = 0u8;
 public const EMBED_ATOM_PARAM: u8 = 1u8;
 public const EMBED_ATOM_RESULT: u8 = 2u8;
@@ -348,9 +329,6 @@ public const EMBED_GUARD_RESULT_BOOL_TRUE: u8 = 1u8;
 public const EMBED_GUARD_SELF_ZERO: u8 = 2u8;
 public const EMBED_GUARD_ATOM_ZERO: u8 = 3u8;
 public const EMBED_GUARD_ATOM_NONZERO: u8 = 4u8;
-
-public const MAX_EMBED_TERMS: u64 = 6u64;
-public const MAX_EMBED_EQUATIONS: u64 = MAX_ROW_COUNT;
 
 public const EMBED_FIELD_STEP_MASK: u32 = 1023u32;
 
@@ -469,10 +447,12 @@ public data EmbedEquation [copy] {
     guard_kind: u8;
     guard_field: u32;
     guard_atom: EmbedAtom;
-    term_count: u8;
-    terms: [EmbedMonomial; 6];
+    term_start: u64;
+    term_count: u64;
 }
 
+// The owner is a zero-based machine slot. Both subjects are one-based
+// parameter local IDs in that machine.
 public data ParameterComparison [copy] {
     relation: ParameterRelation;
     owner: u64;
@@ -510,15 +490,12 @@ public data EntryGuard [copy] {
     predicate: ScalarGuard;
 }
 
-public const MAX_ENTRY_GUARDS: u64 = MAX_ROW_COUNT;
-
 // Conditional Boolean postcondition (`ensures !result || <predicate>`):
 // proved on non-false returns and assumed at call sites where the call
 // result is known to be `true` along a dominating branch.
 public const RBG_KIND_BOOL_GUARD: u8 = 0u8;
 public const RBG_KIND_CONST_SET: u8 = 1u8;
 public const RBG_KIND_ENTRY_COND_ORDER: u8 = 2u8;
-public const MAX_RESULT_BOOL_GUARDS: u64 = MAX_ROW_COUNT;
 
 public data ResultBoolGuard [copy] {
     owner: u64;
@@ -699,8 +676,6 @@ public data LowerRefusal [copy] {
     related_symbol: u32;
 }
 
-public const MAX_CRASH_ROUTES: u64 = 524288u64;
-
 public data LoweredKernelAssumption [copy] {
     sym_id: u32;
     result_type: u32;
@@ -782,8 +757,6 @@ public data BoundaryProviderSelection [copy] {
     provider_machine: u32;
 }
 
-public const MAX_NATIVE_BINDINGS: u64 = 4096u64;
-public const MAX_NATIVE_BINDING_BYTES: u64 = 131072u64;
 public const NATIVE_BINDING_NONE: u8 = 0u8;
 public const NATIVE_BINDING_SYSCALL: u8 = 1u8;
 public const NATIVE_BINDING_DLL_IMPORT: u8 = 2u8;
@@ -814,7 +787,6 @@ public data LoweredCrashRoute [copy] {
     guaranteed: bool8;
 }
 
-public const MAX_FIELD_BOUNDS: u64 = MAX_ROW_COUNT;
 const FIELD_BOUND_BUCKETS: u64 = 8192u64;
 const FIELD_BOUND_BUCKET_MASK: u64 = FIELD_BOUND_BUCKETS - 1u64;
 const BOUNDARY_MEMBER_BUCKETS: u64 = 4096u64;
@@ -845,8 +817,6 @@ public data FieldBound [copy] {
     endpoint: u64;
 }
 
-public const MAX_RESULT_UPPER_BOUNDS: u64 = MAX_ROW_COUNT;
-
 public data ResultUpperBound [copy] {
     owner: u64;
     param_local: u32;
@@ -862,8 +832,6 @@ public data ResultUpperBound [copy] {
     sentinel_param: u32;
     sentinel_is_length: bool8;
 }
-
-public const MAX_RESULT_SUM_BOUNDS: u64 = MAX_ROW_COUNT;
 
 public data ResultSumBound [copy] {
     owner: u64;
@@ -933,8 +901,6 @@ public data ParamNegatedConjunction [copy] {
     a3: NegConjAtom;
 }
 
-public const MAX_RESULT_LOWER_BOUNDS: u64 = MAX_ROW_COUNT;
-
 public data ResultLowerBound [copy] {
     owner: u64;
     param_local: u32;
@@ -944,7 +910,6 @@ public data ResultLowerBound [copy] {
     strict: bool8;
 }
 
-public const MAX_PARAMETER_FIELD_BOUNDS: u64 = MAX_ROW_COUNT;
 public const BOUNDARY_REQ_UNPROVED: u8 = 1u8;
 public const BOUNDARY_REQ_SCALAR_BOUND: u8 = 2u8;
 public const BOUNDARY_REQ_FIELD_BOUND: u8 = 3u8;
@@ -1010,9 +975,6 @@ public machine field_range_holds(
         && high == endpoint))
 }
 
-public const MAX_RECORD_SYMBOLS: u64 = MAX_ROW_COUNT;
-public const MAX_RECORD_FIELDS: u64 = 131072u64;
-
 public data RecordCandidate [copy] {
     application: u32;
     owner: u32;
@@ -1068,18 +1030,12 @@ public data DerefPostcondition [copy] {
     range: EntryRange;
 }
 
-public const MAX_BOUNDARY_RESULT_RANGES: u64 = MAX_ROW_COUNT;
-
 public data BoundaryResultRange [copy] {
     parameter: u32;
     member: u32;
     range: EntryRange;
     result_is_length: bool8;
 }
-
-public const MAX_SERVICE_REACH: u64 = 32u64;
-public const MAX_SERVICE_CLOSURES: u64 = 128u64;
-public const MAX_SERVICE_ROW_SLOTS: u64 = 8192u64;
 
 public data ServiceRowHeader [copy] {
     authored: bool8;
@@ -1106,14 +1062,9 @@ machine service_rows_release(
     |dynamic_buffer|::release::<ServiceRowHeader>(move rows);
 }
 
-// The first service_closure_count rows hold the service directory.
-// Additional pages follow it for closures wider than the inline array.
-// Count always denotes the complete closure, so a reader that only
-// supports inline rows must reject a wider one before using a prefix.
 public data ServiceClosure [copy] {
-    overflow_start: u64;
     owner: u64;
-    symbols: [u64; 32];
+    start: u64;
     count: u64;
 }
 
@@ -1131,9 +1082,6 @@ public data DomainBounds [copy] {
     interval: EntryRange;
 }
 
-public const MAX_DOMAIN_BOUNDS: u64 = MAX_ROW_COUNT;
-public const MAX_DOMAIN_ELEMENT_BOUNDS: u64 = MAX_ROW_COUNT;
-
 public data DomainElementBound [copy] {
     domain_symbol: u32;
     element_index: u64;
@@ -1142,8 +1090,6 @@ public data DomainElementBound [copy] {
     strict: bool8;
     endpoint: i128;
 }
-
-public const MAX_ENSURES_FIELD_BOUNDS: u64 = MAX_ROW_COUNT;
 
 public data EnsuresFieldBound [copy] {
     owner: u64;
@@ -1177,16 +1123,12 @@ public data ResultExcludedVariant [copy] {
     variant_symbol: u32;
 }
 
-public const MAX_CASE_DISJUNCTION_VARIANTS: u64 = 8u64;
-
 public data ResultCaseDisjunction [copy] {
     owner: u64;
-    variant_count: u8;
-    variants: [u32; 8];
+    variant_start: u64;
+    variant_count: u64;
 }
 
-public const MAX_PREDICATE_SUMMARIES: u64 = MAX_ROW_COUNT;
-public const MAX_PREDICATE_CONJUNCTS: u64 = MAX_ROW_COUNT;
 public const PRED_KIND_NONE: u8 = 0u8;
 public const PRED_KIND_ALWAYS_TRUE: u8 = 1u8;
 public const PRED_KIND_ALWAYS_FALSE: u8 = 2u8;
@@ -1229,8 +1171,6 @@ public data ProgramExtent [copy] {
     case Unknown;
     case Rows(count: u64);
 }
-
-public const MAX_FIELD_PREFIXES: u64 = MAX_ROW_COUNT;
 
 // Per-machine metadata packed into one growable buffer (replaces 14 separate arrays).
 public data MachineContractRow [copy] {
@@ -1431,6 +1371,24 @@ const IR_U64_DEFAULT_TEMPLATE: u64 = 7u64;
 
 const IR_RANGE_ENTRY: u64 = 1u64;
 const IR_RANGE_RESTORATION: u64 = 2u64;
+
+// Both sparse columns and the machine specialization index mask their
+// hashes, so double from a power of two until the load is at most half.
+// Bucket offsets are u64 even though the stored row IDs are u32.
+machine index_bucket_length(
+    rows: u64,
+    size: u64
+) -> u64
+    requires size > 0u64
+    reaches none
+    terminates by 18446744073709551615u64 - size
+{
+    transition {
+        rows <= size / 2u64 -> size,
+        size > 18446744073709551615u64 - size -> 0u64,
+        _ -> index_bucket_length(rows, size + size)
+    }
+}
 
 machine ir_hash_u64(
     key: u64,
@@ -1652,6 +1610,7 @@ machine column_set_growing<Element [copy]>(
     value: Element
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
+    ensures !result || (slot < 18446744073709551615u64 && slot < buffer.length)
 {
     let outcome: bool8 = match column_ensure_slot::<Element>(buffer, slot) {
         false -> false,
@@ -1664,29 +1623,20 @@ machine column_set_growing<Element [copy]>(
     outcome
 }
 
-machine column_write_at_bounded<Element [copy]>(
+// Linked rows and machine-local identities use one-based u32 IDs. Only
+// writers of those IDs must also exclude the all-ones sentinel.
+machine column_set_indexed<Element [copy]>(
     buffer: @mutable |dynamic_buffer|::DynamicBuffer<Element>,
     slot: u64,
-    max_slot_exclusive: u64,
     row: Element
 ) -> bool8
-    requires max_slot_exclusive <= 18446744073709551615u64
     reaches |virtual_memory|::OsPageMemory
-    ensures !result || (slot < max_slot_exclusive && slot < buffer.length)
+    ensures !result || (slot < 4294967294u64 && slot < buffer.length)
 {
-    let outcome: bool8 = match slot >= max_slot_exclusive {
-        true -> false,
-        false ->
-            match |dynamic_buffer|::ensure_len_zeroed_in_place::<Element>(buffer, slot + 1u64) {
-                false -> false,
-                true -> {
-                    let entries: @mutable [Element] = |dynamic_buffer|::as_mut_slice::<Element>(buffer);
-                    entries[slot] = row;
-                    true
-                }
-            }
-    };
-    outcome
+    transition slot < 4294967294u64 {
+        true -> column_set_growing::<Element>(buffer, slot, row),
+        false -> false
+    }
 }
 
 // Shared open-addressing probe/rehash core over dense `buckets: [u32]` and
@@ -1854,20 +1804,11 @@ machine sparse_table_set_key<Value [copy]>(
                     match count >= 4294967294u64 || entries_buffer.length != count {
                         true -> false,
                         false -> {
-                            let needed_buckets: u64 = match buckets_buffer.length == 0u64 {
-                                true -> IR_INITIAL_BUCKETS,
-                                false ->
-                                    match count + 1u64 > buckets_buffer.length / 2u64 {
-                                        true ->
-                                            match buckets_buffer.length <= 2147483648u64 {
-                                                true -> buckets_buffer.length * 2u64,
-                                                false -> 0u64
-                                            },
-                                        false -> 0u64
-                                    }
-                            };
-                            let grown: bool8 = match needed_buckets > 0u64 {
-                                true -> sparse_table_rehash(buckets_buffer, @($keys_buffer), needed_buckets),
+                            let grown: bool8 = match count + 1u64 > buckets_buffer.length / 2u64 {
+                                true -> {
+                                    let needed: u64 = index_bucket_length(count + 1u64, IR_INITIAL_BUCKETS);
+                                    sparse_table_rehash(buckets_buffer, @($keys_buffer), needed)
+                                },
                                 false -> true
                             };
                             match !grown || !|dynamic_buffer|::push_in_place::<u64>(keys_buffer, key) {
@@ -2395,6 +2336,7 @@ public data LoweredProgram [linear] {
     deref_ensures: SparseDerefEnsureTable;
     service_closures: |dynamic_buffer|::DynamicBuffer<ServiceClosure>;
     service_closure_count: u64;
+    service_closure_symbols: |dynamic_buffer|::DynamicBuffer<u64>;
     requirement_reach: ServiceRows;
     requirement_members: |dynamic_buffer|::DynamicBuffer<u32>;
     requirement_count: u64;
@@ -2475,6 +2417,9 @@ public data LoweredProgram [linear] {
     ensures_guard_count: u64;
     embed_equations: |dynamic_buffer|::DynamicBuffer<EmbedEquation>;
     embed_equation_count: u64;
+    embed_terms: |dynamic_buffer|::DynamicBuffer<EmbedMonomial>;
+    // Reused while lowering an expression. Published equations refer only to embed_terms.
+    pending_embed_terms: |dynamic_buffer|::DynamicBuffer<EmbedMonomial>;
     domain_element_bounds: |dynamic_buffer|::DynamicBuffer<DomainElementBound>;
     domain_element_bound_count: u64;
     ensures_field_bounds: |dynamic_buffer|::DynamicBuffer<EnsuresFieldBound>;
@@ -2483,6 +2428,7 @@ public data LoweredProgram [linear] {
     result_excluded_variant_count: u64;
     result_case_disjunctions: |dynamic_buffer|::DynamicBuffer<ResultCaseDisjunction>;
     result_case_disjunction_count: u64;
+    result_case_variants: |dynamic_buffer|::DynamicBuffer<u32>;
     cpu_guards: |dynamic_buffer|::DynamicBuffer<CpuFeatureGuard>;
     cpu_guard_count: u64;
     predicate_summaries: |dynamic_buffer|::DynamicBuffer<PredicateSummary>;
@@ -3176,6 +3122,7 @@ data LoweredBuffersC [linear] {
     quad1: BufferQuad<ResultBoolGuard, ResultLowerBound, BoundaryResultRange, RankingComponent>;
     quad2: BufferQuad<FieldPath, RecordCandidate, LoweredMachine, u64>;
     trait_crash_templates: |dynamic_buffer|::DynamicBuffer<TraitCrashTemplate>;
+    payloads: BufferQuad<u64, u32, EmbedMonomial, EmbedMonomial>;
 }
 
 data LoweredBuffersCOutcome {
@@ -3211,14 +3158,25 @@ machine allocate_lowered_buffers_c(
                             LoweredBuffersCOutcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as trait_crash_templates } ->
-                            LoweredBuffersCOutcome::Ok {
+                            match allocate_buffer_quad::<u64,
+                        u32, EmbedMonomial, EmbedMonomial>() {
+                            BufferQuadOutcome::Failed -> {
+                                |dynamic_buffer|::release::<TraitCrashTemplate>(move trait_crash_templates);
+                                release_buffer_quad::<FieldPath, RecordCandidate, LoweredMachine, u64>(move quad2);
+                                release_buffer_quad::<ResultBoolGuard, ResultLowerBound, BoundaryResultRange, RankingComponent>(move quad1);
+                                release_buffer_quad::<PredicateSummary, PredicateElementConjunct, ResultUpperBound, ResultSumBound>(move quad0);
+                                LoweredBuffersCOutcome::Failed
+                            },
+                            BufferQuadOutcome::Ok { quad as payloads } -> LoweredBuffersCOutcome::Ok {
                                 group: LoweredBuffersC {
                                     quad0: move quad0,
                                     quad1: move quad1,
                                     quad2: move quad2,
-                                    trait_crash_templates: move trait_crash_templates
+                                    trait_crash_templates: move trait_crash_templates,
+                                    payloads: move payloads
                                 }
                             }
+                        }
                     }
             }
         }
@@ -3231,7 +3189,8 @@ machine release_lowered_buffers_c(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { quad0, quad1, quad2, trait_crash_templates } = move group;
+    let { quad0, quad1, quad2, trait_crash_templates, payloads } = move group;
+    release_buffer_quad::<u64, u32, EmbedMonomial, EmbedMonomial>(move payloads);
     |dynamic_buffer|::release::<TraitCrashTemplate>(move trait_crash_templates);
     release_buffer_quad::<FieldPath, RecordCandidate, LoweredMachine, u64>(move quad2);
     release_buffer_quad::<ResultBoolGuard, ResultLowerBound, BoundaryResultRange, RankingComponent>(move quad1);
@@ -3460,8 +3419,15 @@ public machine lowered_program_create(
                                                         quad0 as c_q0,
                                                         quad1 as c_q1,
                                                         quad2 as c_q2,
-                                                        trait_crash_templates
+                                                        trait_crash_templates,
+                                                        payloads
                                                     } = move buffers_c;
+                                                    let {
+                                                        first as service_closure_symbols,
+                                                        second as result_case_variants,
+                                                        third as embed_terms,
+                                                        fourth as pending_embed_terms
+                                                    } = move payloads;
                                                     let {
                                                         first as predicate_summaries,
                                                         second as predicate_conjuncts,
@@ -3522,6 +3488,7 @@ public machine lowered_program_create(
                                                             comparison_index: move comparison_index,
                                                             boundary_result_range_index: move boundary_result_range_index,
                                                             service_closures: move service_closures,
+                                                            service_closure_symbols: move service_closure_symbols,
                                                             requirement_members: move requirement_members,
                                                             machine_meta: move machine_meta,
                                                             result_field_identities: move result_field_identities,
@@ -3549,10 +3516,13 @@ public machine lowered_program_create(
                                                             ensures_comparisons: move ensures_comparisons,
                                                             ensures_guards: move ensures_guards,
                                                             embed_equations: move embed_equations,
+                                                            pending_embed_terms: move pending_embed_terms,
+                                                            embed_terms: move embed_terms,
                                                             domain_element_bounds: move domain_element_bounds,
                                                             ensures_field_bounds: move ensures_field_bounds,
                                                             result_excluded_variants: move result_excluded_variants,
                                                             result_case_disjunctions: move result_case_disjunctions,
+                                                            result_case_variants: move result_case_variants,
                                                             cpu_guards: move cpu_guards,
                                                             predicate_summaries: move predicate_summaries,
                                                             predicate_conjuncts: move predicate_conjuncts,
@@ -3606,6 +3576,7 @@ public machine lowered_program_release(
         records,
         deref_ensures,
         service_closures,
+        service_closure_symbols,
         requirement_reach,
         requirement_members,
         reach,
@@ -3642,10 +3613,13 @@ public machine lowered_program_release(
         ensures_comparisons,
         ensures_guards,
         embed_equations,
+        pending_embed_terms,
+        embed_terms,
         domain_element_bounds,
         ensures_field_bounds,
         result_excluded_variants,
         result_case_disjunctions,
+        result_case_variants,
         cpu_guards,
         predicate_summaries,
         predicate_conjuncts,
@@ -3708,10 +3682,13 @@ public machine lowered_program_release(
     |dynamic_buffer|::release::<PredicateElementConjunct>(move predicate_conjuncts);
     |dynamic_buffer|::release::<PredicateSummary>(move predicate_summaries);
     |dynamic_buffer|::release::<CpuFeatureGuard>(move cpu_guards);
+    |dynamic_buffer|::release::<u32>(move result_case_variants);
     |dynamic_buffer|::release::<ResultCaseDisjunction>(move result_case_disjunctions);
     |dynamic_buffer|::release::<ResultExcludedVariant>(move result_excluded_variants);
     |dynamic_buffer|::release::<EnsuresFieldBound>(move ensures_field_bounds);
     |dynamic_buffer|::release::<DomainElementBound>(move domain_element_bounds);
+    |dynamic_buffer|::release::<EmbedMonomial>(move embed_terms);
+    |dynamic_buffer|::release::<EmbedMonomial>(move pending_embed_terms);
     |dynamic_buffer|::release::<EmbedEquation>(move embed_equations);
     |dynamic_buffer|::release::<EntryGuard>(move ensures_guards);
     |dynamic_buffer|::release::<ParameterComparison>(move ensures_comparisons);
@@ -3748,6 +3725,7 @@ public machine lowered_program_release(
     service_rows_release(move reach);
     |dynamic_buffer|::release::<u32>(move requirement_members);
     service_rows_release(move requirement_reach);
+    |dynamic_buffer|::release::<u64>(move service_closure_symbols);
     |dynamic_buffer|::release::<ServiceClosure>(move service_closures);
     sparse_deref_ensure_release(move deref_ensures);
     sparse_record_release(move records);
@@ -3940,13 +3918,47 @@ public machine service_closures_slice(
     |dynamic_buffer|::as_slice::<ServiceClosure>(@program.service_closures)
 }
 
-public machine service_closures_mut_slice(
-    program: @mutable LoweredProgram
-) -> @mutable [ServiceClosure]
+// A partial range is never a usable prefix. Consumers require the returned
+// length to match the owner before interpreting the payload.
+machine payload_slice<Element [copy]>(
+    column: @|dynamic_buffer|::DynamicBuffer<Element>,
+    start: u64,
+    count: u64
+) -> @[Element]
     reaches none
-    ensures result.length == program.service_closures.length
 {
-    |dynamic_buffer|::as_mut_slice::<ServiceClosure>(@mutable program.service_closures)
+    let values: @[Element] = |dynamic_buffer|::as_slice::<Element>(column);
+    transition start <= values.length && count <= values.length - start {
+        true -> @values[start..start + count],
+        false -> @values[..0u64]
+    }
+}
+
+public machine service_closure_symbols(
+    program: @LoweredProgram,
+    closure: ServiceClosure
+) -> @[u64]
+    reaches none
+{
+    payload_slice::<u64>(@program.service_closure_symbols, closure.start, closure.count)
+}
+
+public machine equation_terms(
+    program: @LoweredProgram,
+    equation: EmbedEquation
+) -> @[EmbedMonomial]
+    reaches none
+{
+    payload_slice::<EmbedMonomial>(@program.embed_terms, equation.term_start, equation.term_count)
+}
+
+public machine case_variants(
+    program: @LoweredProgram,
+    disjunction: ResultCaseDisjunction
+) -> @[u32]
+    reaches none
+{
+    payload_slice::<u32>(@program.result_case_variants, disjunction.variant_start, disjunction.variant_count)
 }
 
 public machine requirement_members_slice(
@@ -4835,17 +4847,22 @@ public machine set_machine_result_lifetime(
 
 public machine append_service_closure(
     program: @mutable LoweredProgram,
-    row: ServiceClosure
+    owner: u64,
+    symbols: @[u64]
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.service_closure_count;
-    let written: bool8 = column_write_at_bounded::<ServiceClosure>(@mutable program.service_closures, slot, 18446744073709551615u64, row);
-    match written {
-        true -> {
+    let start: u64 = program.service_closure_symbols.length;
+    let written: bool8 = match {
+        owner == 0 || symbols.length == 0 || slot == 18446744073709551615u64 -> false,
+        !column_set_growing::<ServiceClosure>(@mutable program.service_closures, slot, ServiceClosure { owner: owner, start: start, count: symbols.length }) ->
+            false,
+        !|dynamic_buffer|::extend_from_slice_in_place::<u64>(@mutable program.service_closure_symbols, symbols) -> false,
+        _ -> {
             program.service_closure_count = slot + 1u64;
-        },
-        false -> {}
+            true
+        }
     };
     written
 }
@@ -4857,7 +4874,7 @@ public machine append_requirement_member(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.requirement_count;
-    let written: bool8 = column_write_at_bounded::<u32>(@mutable program.requirement_members, slot, 18446744073709551615u64, member);
+    let written: bool8 = column_set_growing::<u32>(@mutable program.requirement_members, slot, member);
     match written {
         true -> {
             program.requirement_count = slot + 1u64;
@@ -4874,7 +4891,7 @@ public machine append_case(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.case_count;
-    let written: bool8 = column_write_at_bounded::<SourceCase>(@mutable program.cases, slot, 18446744073709551615u64, row);
+    let written: bool8 = column_set_growing::<SourceCase>(@mutable program.cases, slot, row);
     match written {
         true -> {
             program.case_count = slot + 1u64;
@@ -4891,7 +4908,7 @@ public machine append_field(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.field_count;
-    let written: bool8 = column_write_at_bounded::<SourceField>(@mutable program.fields, slot, 18446744073709551615u64, row);
+    let written: bool8 = column_set_growing::<SourceField>(@mutable program.fields, slot, row);
     match written {
         true -> {
             program.field_count = slot + 1u64;
@@ -4908,7 +4925,7 @@ public machine append_record_candidate(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.record_candidate_count;
-    let written: bool8 = column_write_at_bounded::<RecordCandidate>(@mutable program.record_candidates, slot, 18446744073709551615u64, row);
+    let written: bool8 = column_set_growing::<RecordCandidate>(@mutable program.record_candidates, slot, row);
     match written {
         true -> {
             program.record_candidate_count = slot + 1u64;
@@ -4925,7 +4942,7 @@ public machine append_rank_component(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.rank_component_count as u64;
-    let written: bool8 = column_write_at_bounded::<RankingComponent>(@mutable program.rank_components, slot, 4294967294u64, row);
+    let written: bool8 = column_set_indexed::<RankingComponent>(@mutable program.rank_components, slot, row);
     match written {
         true -> {
             program.rank_component_count = (slot + 1u64) as u32;
@@ -4942,7 +4959,7 @@ public machine append_field_prefix(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.field_prefix_count as u64;
-    let written: bool8 = column_write_at_bounded::<FieldPath>(@mutable program.field_prefixes, slot, 4294967294u64, row);
+    let written: bool8 = column_set_indexed::<FieldPath>(@mutable program.field_prefixes, slot, row);
     let outcome: u32 = match written {
         false -> 0u32,
         true -> {
@@ -4961,7 +4978,7 @@ public machine append_result_field_identity(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.result_field_identity_count;
-    let written: bool8 = column_write_at_bounded::<ResultFieldIdentity>(@mutable program.result_field_identities, slot, 18446744073709551615u64, row);
+    let written: bool8 = column_set_growing::<ResultFieldIdentity>(@mutable program.result_field_identities, slot, row);
     match written {
         true -> {
             program.result_field_identity_count = slot + 1u64;
@@ -4978,7 +4995,7 @@ public machine append_result_lower_bound(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.result_lower_bound_count;
-    let written: bool8 = column_write_at_bounded::<ResultLowerBound>(@mutable program.result_lower_bounds, slot, 18446744073709551615u64, row);
+    let written: bool8 = column_set_growing::<ResultLowerBound>(@mutable program.result_lower_bounds, slot, row);
     match written {
         true -> {
             program.result_lower_bound_count = slot + 1u64;
@@ -4995,7 +5012,7 @@ public machine append_result_guarded_equality(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.result_guarded_equality_count;
-    let written: bool8 = column_write_at_bounded::<ResultGuardedEquality>(@mutable program.result_guarded_equalities, slot, 18446744073709551615u64, row);
+    let written: bool8 = column_set_growing::<ResultGuardedEquality>(@mutable program.result_guarded_equalities, slot, row);
     match written {
         true -> {
             program.result_guarded_equality_count = slot + 1u64;
@@ -5021,7 +5038,7 @@ public machine append_predicate_summary(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.predicate_summary_count;
-    let written: bool8 = column_write_at_bounded::<PredicateSummary>(@mutable program.predicate_summaries, slot, 18446744073709551615u64, row);
+    let written: bool8 = column_set_growing::<PredicateSummary>(@mutable program.predicate_summaries, slot, row);
     match written {
         true -> {
             program.predicate_summary_count = slot + 1u64;
@@ -5038,7 +5055,7 @@ public machine append_predicate_conjunct(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.predicate_conjunct_count;
-    let written: bool8 = column_write_at_bounded::<PredicateElementConjunct>(@mutable program.predicate_conjuncts, slot, 18446744073709551615u64, row);
+    let written: bool8 = column_set_growing::<PredicateElementConjunct>(@mutable program.predicate_conjuncts, slot, row);
     match written {
         true -> {
             program.predicate_conjunct_count = slot + 1u64;
@@ -5132,7 +5149,7 @@ public machine append_domain_test(
             record_refusal(program, LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, symbol);
             false
         },
-        !column_write_at_bounded::<DomainTest>(@mutable program.domain_bounds.tests, slot, 18446744073709551615u64, test) -> false,
+        !column_set_growing::<DomainTest>(@mutable program.domain_bounds.tests, slot, test) -> false,
         _ -> {
             match summary.test_count == 0u64 {
                 true -> {
@@ -5186,7 +5203,7 @@ public machine append_indexed_domain_atom(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.domain_bounds.indexed_atoms.length;
-    column_write_at_bounded::<IndexedDomainAtom>(@mutable program.domain_bounds.indexed_atoms, slot, 18446744073709551615u64, atom)
+    column_set_growing::<IndexedDomainAtom>(@mutable program.domain_bounds.indexed_atoms, slot, atom)
 }
 
 public machine indexed_domain_atom_at(
@@ -5212,7 +5229,7 @@ public machine record_indexed_domain_template(
     let slot: u64 = program.domain_bounds.indexed_templates.length;
     let outcome: bool8 = match template.domain_symbol == 0u32 {
         true -> false,
-        false -> column_write_at_bounded::<IndexedDomainTemplate>(@mutable program.domain_bounds.indexed_templates, slot, 18446744073709551615u64, template)
+        false -> column_set_growing::<IndexedDomainTemplate>(@mutable program.domain_bounds.indexed_templates, slot, template)
     };
     outcome
 }
@@ -5261,7 +5278,7 @@ public machine append_measure_field(
     let slot: u64 = program.domain_bounds.measure_fields.length;
     let outcome: bool8 = match field_one_based == 0u32 {
         true -> false,
-        false -> column_write_at_bounded::<u32>(@mutable program.domain_bounds.measure_fields, slot, 18446744073709551615u64, field_one_based)
+        false -> column_set_growing::<u32>(@mutable program.domain_bounds.measure_fields, slot, field_one_based)
     };
     outcome
 }
@@ -5292,7 +5309,7 @@ public machine record_measure_spec(
     let slot: u64 = program.domain_bounds.measures.length;
     let outcome: bool8 = match spec.measure_symbol == 0u32 {
         true -> false,
-        false -> column_write_at_bounded::<MeasureSpec>(@mutable program.domain_bounds.measures, slot, 18446744073709551615u64, spec)
+        false -> column_set_growing::<MeasureSpec>(@mutable program.domain_bounds.measures, slot, spec)
     };
     outcome
 }
@@ -5380,8 +5397,7 @@ public machine record_indexed_domain_obligation(
     let slot: u64 = program.domain_bounds.indexed_obligations.length;
     let outcome: bool8 = match obligation.inst_id == 0u32 || obligation.domain_symbol == 0u32 {
         true -> false,
-        false ->
-            column_write_at_bounded::<IndexedDomainObligation>(@mutable program.domain_bounds.indexed_obligations, slot, 18446744073709551615u64, obligation)
+        false -> column_set_growing::<IndexedDomainObligation>(@mutable program.domain_bounds.indexed_obligations, slot, obligation)
     };
     outcome
 }
@@ -5430,7 +5446,7 @@ public machine append_record_const_bound(
     let slot: u64 = program.domain_bounds.record_const_bounds.length;
     let outcome: bool8 = match bound.owner == 0u32 || bound.param_position == 0u32 {
         true -> false,
-        false -> column_write_at_bounded::<RecordConstBound>(@mutable program.domain_bounds.record_const_bounds, slot, 18446744073709551615u64, bound)
+        false -> column_set_growing::<RecordConstBound>(@mutable program.domain_bounds.record_const_bounds, slot, bound)
     };
     outcome
 }
@@ -5632,7 +5648,7 @@ public machine record_requirement_crash_ceiling(
             match count < 18446744073709551615u64 {
                 false -> {},
                 true ->
-                    match column_write_at_bounded::<RequirementCrashCeiling>(@mutable program.requirement_crash_ceilings, count, 18446744073709551615u64, row) {
+                    match column_set_growing::<RequirementCrashCeiling>(@mutable program.requirement_crash_ceilings, count, row) {
                         true -> {
                             program.requirement_crash_ceiling_count = count + 1u64;
                         },
@@ -5742,7 +5758,7 @@ public machine record_case_type_equation(
                 param_position: param_position,
                 required_type: required_type
             };
-            match column_write_at_bounded::<CaseTypeEquation>(@mutable program.case_type_equations, count, 18446744073709551615u64, row) {
+            match column_set_growing::<CaseTypeEquation>(@mutable program.case_type_equations, count, row) {
                 true -> {
                     program.case_type_equation_count = count + 1u64;
                 },
@@ -5779,7 +5795,7 @@ public machine record_applied_boundary_provider_selection(
                 receiver: receiver,
                 provider_machine: provider_machine
             };
-            match column_write_at_bounded::<BoundaryProviderSelection>(@mutable program.boundary_provider_selections, count, 18446744073709551615u64, row) {
+            match column_set_growing::<BoundaryProviderSelection>(@mutable program.boundary_provider_selections, count, row) {
                 true -> {
                     program.boundary_provider_selection_count = count + 1u64;
                 },
@@ -6008,7 +6024,6 @@ public machine append_result_bool_guard_ext(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let slot: u64 = program.result_bool_guard_count;
     let row: ResultBoolGuard = ResultBoolGuard {
         owner: owner,
         carrier: carrier,
@@ -6019,7 +6034,17 @@ public machine append_result_bool_guard_ext(
         row_kind: RBG_KIND_BOOL_GUARD,
         ..
     };
-    let written: bool8 = column_write_at_bounded::<ResultBoolGuard>(@mutable program.result_bool_guards, slot, 18446744073709551615u64, row);
+    append_result_bool_guard_row(program, row)
+}
+
+public machine append_result_bool_guard_row(
+    program: @mutable LoweredProgram,
+    row: ResultBoolGuard
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = program.result_bool_guard_count;
+    let written: bool8 = column_set_growing::<ResultBoolGuard>(@mutable program.result_bool_guards, slot, row);
     match written {
         true -> {
             program.result_bool_guard_count = slot + 1u64;
@@ -6379,7 +6404,7 @@ public machine append_result_sum_bound_ext(
                 add_is_length: add_is_length,
                 is_upper: is_upper
             };
-            let written: bool8 = column_write_at_bounded::<ResultSumBound>(@mutable program.result_sum_bounds, slot, 18446744073709551615u64, row);
+            let written: bool8 = column_set_growing::<ResultSumBound>(@mutable program.result_sum_bounds, slot, row);
             match written {
                 true -> {
                     program.result_sum_bound_count = slot + 1u64;
@@ -6398,7 +6423,6 @@ public machine append_result_const_set(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let slot: u64 = program.result_bool_guard_count;
     let outcome: bool8 = match row.count < 2u8 || row.count > 8u8 {
         true -> false,
         false -> {
@@ -6415,14 +6439,7 @@ public machine append_result_const_set(
                 const_set_values: row.values,
                 ..
             };
-            let written: bool8 = column_write_at_bounded::<ResultBoolGuard>(@mutable program.result_bool_guards, slot, 18446744073709551615u64, guard_row);
-            match written {
-                true -> {
-                    program.result_bool_guard_count = slot + 1u64;
-                },
-                false -> {}
-            };
-            written
+            append_result_bool_guard_row(program, guard_row)
         }
     };
     outcome
@@ -6434,7 +6451,6 @@ public machine append_entry_cond_order(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let slot: u64 = program.result_bool_guard_count;
     let outcome: bool8 = match row.flag_local == 0u32 || row.lower.local == 0u32 || row.upper.local == 0u32 {
         true -> false,
         false -> {
@@ -6447,14 +6463,7 @@ public machine append_entry_cond_order(
                 entry_flag_value: row.flag_value,
                 ..
             };
-            let written: bool8 = column_write_at_bounded::<ResultBoolGuard>(@mutable program.result_bool_guards, slot, 18446744073709551615u64, guard_row);
-            match written {
-                true -> {
-                    program.result_bool_guard_count = slot + 1u64;
-                },
-                false -> {}
-            };
-            written
+            append_result_bool_guard_row(program, guard_row)
         }
     };
     outcome
@@ -6524,6 +6533,7 @@ machine init_lowered_program_with_extents(
     domain_bounds_clear(@mutable program.domain_bounds);
     sparse_record_clear(@mutable program.records);
     sparse_deref_ensure_clear(@mutable program.deref_ensures);
+    |dynamic_buffer|::clear::<u64>(@mutable program.service_closure_symbols);
     |dynamic_buffer|::clear::<ServiceClosure>(@mutable program.service_closures);
     program.service_closure_count = 0u64;
     clear_service_row_table(@mutable program.requirement_reach);
@@ -6604,6 +6614,8 @@ machine init_lowered_program_with_extents(
     program.ensures_comparison_count = 0u64;
     |dynamic_buffer|::clear::<EntryGuard>(@mutable program.ensures_guards);
     program.ensures_guard_count = 0u64;
+    |dynamic_buffer|::clear::<EmbedMonomial>(@mutable program.embed_terms);
+    |dynamic_buffer|::clear::<EmbedMonomial>(@mutable program.pending_embed_terms);
     |dynamic_buffer|::clear::<EmbedEquation>(@mutable program.embed_equations);
     program.embed_equation_count = 0u64;
     |dynamic_buffer|::clear::<DomainElementBound>(@mutable program.domain_element_bounds);
@@ -6612,6 +6624,7 @@ machine init_lowered_program_with_extents(
     program.ensures_field_bound_count = 0u64;
     |dynamic_buffer|::clear::<ResultExcludedVariant>(@mutable program.result_excluded_variants);
     program.result_excluded_variant_count = 0u64;
+    |dynamic_buffer|::clear::<u32>(@mutable program.result_case_variants);
     |dynamic_buffer|::clear::<ResultCaseDisjunction>(@mutable program.result_case_disjunctions);
     program.result_case_disjunction_count = 0u64;
     |dynamic_buffer|::clear::<CpuFeatureGuard>(@mutable program.cpu_guards);
@@ -6793,7 +6806,7 @@ public machine append_comparison(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.comparison_count;
-    let written: bool8 = column_write_at_bounded::<ParameterComparison>(@mutable program.comparisons, slot, 4294967294u64, row);
+    let written: bool8 = column_set_indexed::<ParameterComparison>(@mutable program.comparisons, slot, row);
     match written {
         true -> {
             program.comparison_count = slot + 1u64;
@@ -6812,7 +6825,7 @@ public machine append_ensures_comparison(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.ensures_comparison_count;
-    let written: bool8 = column_write_at_bounded::<ParameterComparison>(@mutable program.ensures_comparisons, slot, 18446744073709551615u64, row);
+    let written: bool8 = column_set_growing::<ParameterComparison>(@mutable program.ensures_comparisons, slot, row);
     match written {
         true -> {
             program.ensures_comparison_count = slot + 1u64;
@@ -6830,7 +6843,7 @@ public machine append_ensures_guard(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.ensures_guard_count;
-    let written: bool8 = column_write_at_bounded::<EntryGuard>(@mutable program.ensures_guards, slot, 18446744073709551615u64, row);
+    let written: bool8 = column_set_growing::<EntryGuard>(@mutable program.ensures_guards, slot, row);
     match written {
         true -> {
             program.ensures_guard_count = slot + 1u64;
@@ -6840,7 +6853,43 @@ public machine append_ensures_guard(
     written
 }
 
+// Reserve the directory slot before extending the payload. The live count
+// advances only when both writes succeed.
+machine write_equation(
+    rows: @mutable |dynamic_buffer|::DynamicBuffer<EmbedEquation>,
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<EmbedMonomial>,
+    slot: u64,
+    row: EmbedEquation,
+    terms: @[EmbedMonomial]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable entry: EmbedEquation = row;
+    entry.term_start = pool.length;
+    entry.term_count = terms.length;
+    column_set_growing::<EmbedEquation>(rows, slot, entry) && |dynamic_buffer|::extend_from_slice_in_place::<EmbedMonomial>(pool, terms)
+}
+
 public machine append_embed_equation(
+    program: @mutable LoweredProgram,
+    row: EmbedEquation,
+    terms: @[EmbedMonomial],
+    related_symbol: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = program.embed_equation_count;
+    let written: bool8 = slot < 18446744073709551615u64 && write_equation(@mutable program.embed_equations, @mutable program.embed_terms, slot, row, terms);
+    match written && slot < 18446744073709551615u64 {
+        true -> {
+            program.embed_equation_count = slot + 1u64;
+        },
+        false -> record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol)
+    };
+    written
+}
+
+public machine append_pending_embed_equation(
     program: @mutable LoweredProgram,
     row: EmbedEquation,
     related_symbol: u32
@@ -6848,12 +6897,20 @@ public machine append_embed_equation(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.embed_equation_count;
-    let written: bool8 = column_write_at_bounded::<EmbedEquation>(@mutable program.embed_equations, slot, 18446744073709551615u64, row);
-    match written {
-        true -> {
-            program.embed_equation_count = slot + 1u64;
+    let terms: @[EmbedMonomial] = payload_slice::<EmbedMonomial>(@program.pending_embed_terms, row.term_start, row.term_count);
+    let written: bool8 = match {
+        terms.length != row.term_count || row.term_start > program.pending_embed_terms.length -> {
+            record_refusal(program, LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, related_symbol);
+            false
         },
-        false -> record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol)
+        slot == 18446744073709551615u64 || !write_equation(@mutable program.embed_equations, @mutable program.embed_terms, slot, row, terms) -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol);
+            false
+        },
+        _ -> {
+            program.embed_equation_count = slot + 1u64;
+            true
+        }
     };
     written
 }
@@ -6865,7 +6922,7 @@ public machine append_domain_element_bound(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.domain_element_bound_count;
-    let written: bool8 = column_write_at_bounded::<DomainElementBound>(@mutable program.domain_element_bounds, slot, 18446744073709551615u64, row);
+    let written: bool8 = column_set_growing::<DomainElementBound>(@mutable program.domain_element_bounds, slot, row);
     match written {
         true -> {
             program.domain_element_bound_count = slot + 1u64;
@@ -6883,7 +6940,7 @@ public machine append_ensures_field_bound(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.ensures_field_bound_count;
-    let written: bool8 = column_write_at_bounded::<EnsuresFieldBound>(@mutable program.ensures_field_bounds, slot, 18446744073709551615u64, row);
+    let written: bool8 = column_set_growing::<EnsuresFieldBound>(@mutable program.ensures_field_bounds, slot, row);
     match written {
         true -> {
             program.ensures_field_bound_count = slot + 1u64;
@@ -6901,7 +6958,7 @@ public machine append_result_excluded_variant(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.result_excluded_variant_count;
-    let written: bool8 = column_write_at_bounded::<ResultExcludedVariant>(@mutable program.result_excluded_variants, slot, 18446744073709551615u64, row);
+    let written: bool8 = column_set_growing::<ResultExcludedVariant>(@mutable program.result_excluded_variants, slot, row);
     match written {
         true -> {
             program.result_excluded_variant_count = slot + 1u64;
@@ -6913,20 +6970,43 @@ public machine append_result_excluded_variant(
 
 public machine append_result_case_disjunction(
     program: @mutable LoweredProgram,
-    row: ResultCaseDisjunction,
+    owner: u64,
+    variants: @[u32],
     related_symbol: u32
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.result_case_disjunction_count;
-    let written: bool8 = column_write_at_bounded::<ResultCaseDisjunction>(@mutable program.result_case_disjunctions, slot, 18446744073709551615u64, row);
-    match written {
-        true -> {
-            program.result_case_disjunction_count = slot + 1u64;
+    let start: u64 = program.result_case_variants.length;
+    let written: bool8 = match {
+        variants.length == 0 || !valid_variants(variants, 0u64) -> {
+            record_refusal(program, LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, related_symbol);
+            false
         },
-        false -> record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol)
+        slot == 18446744073709551615u64 || !column_set_growing::<ResultCaseDisjunction>(@mutable program.result_case_disjunctions, slot, ResultCaseDisjunction { owner: owner, variant_start: start, variant_count: variants.length }) || !|dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable program.result_case_variants, variants) -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol);
+            false
+        },
+        _ -> {
+            program.result_case_disjunction_count = slot + 1u64;
+            true
+        }
     };
     written
+
+    machine valid_variants(
+        variants: @[u32],
+        index: u64
+    ) -> bool8
+        requires index <= variants.length
+        terminates by variants.length - index
+    {
+        transition {
+            index == variants.length -> true,
+            variants[index] == 0u32 || variants[index] == 4294967295u32 -> false,
+            _ -> valid_variants(variants, index + 1u64)
+        }
+    }
 }
 
 public machine append_cpu_guard(
@@ -6937,7 +7017,7 @@ public machine append_cpu_guard(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.cpu_guard_count;
-    let written: bool8 = column_write_at_bounded::<CpuFeatureGuard>(@mutable program.cpu_guards, slot, 18446744073709551615u64, row);
+    let written: bool8 = column_set_growing::<CpuFeatureGuard>(@mutable program.cpu_guards, slot, row);
     match written {
         true -> {
             program.cpu_guard_count = slot + 1u64;
@@ -7094,7 +7174,7 @@ public machine append_field_bound(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.field_bound_count;
-    let written: bool8 = column_write_at_bounded::<FieldBound>(@mutable program.field_bounds, slot, 4294967294u64, bound);
+    let written: bool8 = column_set_indexed::<FieldBound>(@mutable program.field_bounds, slot, bound);
     match written {
         true -> {
             program.field_bound_count = slot + 1u64;
@@ -7211,7 +7291,7 @@ public machine append_param_field_bound(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.param_field_bound_count;
-    let written: bool8 = column_write_at_bounded::<ParameterFieldBound>(@mutable program.param_field_bounds, slot, 4294967294u64, bound);
+    let written: bool8 = column_set_indexed::<ParameterFieldBound>(@mutable program.param_field_bounds, slot, bound);
     match written {
         true -> {
             program.param_field_bound_count = slot + 1u64;
@@ -7479,7 +7559,7 @@ public machine append_callback_delegation(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.callback_delegation_count;
-    let written: bool8 = column_write_at_bounded::<LoweredCallbackDelegation>(@mutable program.callback_delegations, slot, 18446744073709551615u64, row);
+    let written: bool8 = column_set_growing::<LoweredCallbackDelegation>(@mutable program.callback_delegations, slot, row);
     match written {
         true -> {
             program.callback_delegation_count = slot + 1u64;
@@ -7514,19 +7594,11 @@ public machine append_crash_route(
                 true -> {
                     let routes: @mutable [LoweredCrashRoute] = |dynamic_buffer|::as_mut_slice::<LoweredCrashRoute>(@mutable program.crash_routes);
                     let conds: @mutable [CrashCondition] = |dynamic_buffer|::as_mut_slice::<CrashCondition>(@mutable program.crash_conditions);
-                    match slot < routes.length && slot < conds.length {
-                        false -> {
-                            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol);
-                            false
-                        },
-                        true -> {
-                            routes[slot] = row;
-                            conds[slot] = CrashCondition::Unknown;
-                            program.crash_route_count = slot + 1u64;
-                            index_appended_crash_route(program, slot, row);
-                            true
-                        }
-                    }
+                    routes[slot] = row;
+                    conds[slot] = CrashCondition::Unknown;
+                    program.crash_route_count = slot + 1u64;
+                    index_appended_crash_route(program, slot, row);
+                    true
                 }
             }
         }
@@ -7652,7 +7724,7 @@ public machine append_guard(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.guard_count;
-    let written: bool8 = column_write_at_bounded::<EntryGuard>(@mutable program.guards, slot, 4294967294u64, row);
+    let written: bool8 = column_set_indexed::<EntryGuard>(@mutable program.guards, slot, row);
     match written {
         true -> {
             program.guard_count = slot + 1u64;
@@ -7775,7 +7847,7 @@ public machine append_boundary_requires(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.boundary_requires_count;
-    let written: bool8 = column_write_at_bounded::<BoundaryRequirementPrecondition>(@mutable program.boundary_requires, slot, 4294967294u64, row);
+    let written: bool8 = column_set_indexed::<BoundaryRequirementPrecondition>(@mutable program.boundary_requires, slot, row);
     match written {
         true -> {
             program.boundary_requires_count = slot + 1u64;
@@ -7885,7 +7957,7 @@ public machine append_boundary_crash(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.boundary_crash_count;
-    let written: bool8 = column_write_at_bounded::<BoundaryCrash>(@mutable program.boundary_crashes, slot, 4294967294u64, row);
+    let written: bool8 = column_set_indexed::<BoundaryCrash>(@mutable program.boundary_crashes, slot, row);
     match written {
         true -> {
             program.boundary_crash_count = slot + 1u64;
@@ -7995,7 +8067,7 @@ public machine append_boundary_result_range(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.boundary_result_range_count;
-    let written: bool8 = column_write_at_bounded::<BoundaryResultRange>(@mutable program.boundary_result_ranges, slot, 4294967294u64, row);
+    let written: bool8 = column_set_indexed::<BoundaryResultRange>(@mutable program.boundary_result_ranges, slot, row);
     match written {
         true -> {
             program.boundary_result_range_count = slot + 1u64;
@@ -8088,13 +8160,18 @@ machine machine_spec_bucket_entry(
 machine insert_machine_spec_bucket(
     buckets: @mutable [u64],
     epoch: u16,
-    start_bucket: u64,
+    spec_id: u32,
     machine_id: u32
-)
-    requires buckets.length > 0u64 && start_bucket < buckets.length
+) -> bool8
+    requires buckets.length > 0u64
     reaches none
 {
-    place(buckets, epoch, machine_id, start_bucket, buckets.length)
+    // Machines without a specialization have no key to insert.
+    let start_bucket: u64 = machine_spec_bucket_for_len(spec_id, buckets.length);
+    transition spec_id == 0u32 {
+        true -> true,
+        false -> place(buckets, epoch, machine_id, start_bucket, buckets.length)
+    }
 
     machine place(
         buckets: @mutable [u64],
@@ -8102,81 +8179,55 @@ machine insert_machine_spec_bucket(
         machine_id: u32,
         bucket: u64,
         remaining: u64
-    )
+    ) -> bool8
         requires buckets.length > 0u64 && bucket < buckets.length
         reaches none
         terminates by remaining
     {
-        match remaining == 0u64 {
-            true -> {},
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> false,
             false -> {
                 let word: u64 = buckets[bucket];
                 let occupied: bool8 = (word >> 32u64) == (epoch as u64) && (word & 4294967295u64) != 0u64;
                 match occupied {
                     false -> {
                         buckets[bucket] = ((epoch as u64) << 32u64) | (machine_id as u64);
+                        true
                     },
                     true -> place(buckets, epoch, machine_id, ir_next_bucket(bucket, buckets.length), remaining - 1u64)
                 }
             }
         };
-    }
-}
-
-machine machine_spec_bucket_target_len(
-    machine_count: u64
-) -> u64
-    reaches none
-{
-    grow(64u64, machine_count, 26u64)
-
-    machine grow(
-        size: u64,
-        count: u64,
-        fuel: u64
-    ) -> u64
-        reaches none
-        terminates by fuel
-    {
-        transition fuel == 0u64 || size / 2u64 > count || size >= 2147483648u64 {
-            true -> size,
-            false -> grow(size * 2u64, count, fuel - 1u64)
-        }
+        outcome
     }
 }
 
 public machine rebuild_machine_spec_index(
     program: @mutable LoweredProgram
-)
+) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let raw_count: u64 = program.machine_count as u64;
-    let limit: u64 = match raw_count <= program.machines.length {
-        true -> raw_count,
-        false -> program.machines.length
-    };
-    let target_buckets: u64 = machine_spec_bucket_target_len(limit);
-    |dynamic_buffer|::clear::<u64>(@mutable program.machine_spec_buckets);
+    let count: u64 = program.machine_count as u64;
+    let target: u64 = index_bucket_length(count, IR_INITIAL_BUCKETS);
+    program.machine_spec_indexed_count = 0u32;
     program.machine_spec_epoch = next_epoch(program.machine_spec_epoch);
-    match |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable program.machine_spec_buckets, target_buckets) {
-        false -> {
-            program.machine_spec_indexed_count = 0u32;
-        },
-        true -> {
-            let epoch: u16 = program.machine_spec_epoch;
-            let machines_ro: @[LoweredMachine] = |dynamic_buffer|::as_slice::<LoweredMachine>(@program.machines);
-            let mutable_buckets: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable program.machine_spec_buckets);
-            match mutable_buckets.length > 0u64 && limit <= machines_ro.length && limit <= 4294967294u64 {
-                false -> {
-                    program.machine_spec_indexed_count = 0u32;
-                },
-                true -> {
-                    reindex(machines_ro, mutable_buckets, epoch, 0u64, limit);
-                    program.machine_spec_indexed_count = limit as u32;
-                }
-            }
+    |dynamic_buffer|::clear::<u64>(@mutable program.machine_spec_buckets);
+    let indexed: bool8 = match {
+        count > program.machines.length || count >= 4294967295u64 || target == 0u64 -> false,
+        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable program.machine_spec_buckets, target) -> false,
+        _ -> {
+            let machines: @[LoweredMachine] = |dynamic_buffer|::as_slice::<LoweredMachine>(@program.machines);
+            let buckets: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable program.machine_spec_buckets);
+            buckets.length > 0u64 && count <= machines.length && reindex(machines, buckets, program.machine_spec_epoch, 0u64, count)
         }
     };
+    match indexed {
+        true -> {
+            program.machine_spec_indexed_count = program.machine_count;
+        },
+        false -> {}
+    };
+    indexed
 
     machine reindex(
         machines: @[LoweredMachine],
@@ -8184,25 +8235,17 @@ public machine rebuild_machine_spec_index(
         epoch: u16,
         slot: u64,
         limit: u64
-    )
-        requires slot <= limit && limit <= machines.length && limit <= 4294967294u64 && buckets.length > 0u64
+    ) -> bool8
+        requires slot <= limit && limit <= machines.length && limit < 4294967295u64 && buckets.length > 0u64
         reaches none
         terminates by limit - slot
     {
-        match slot < limit {
-            false -> {},
-            true -> {
-                let spec_id: u32 = machines[slot].spec_id;
-                match spec_id != 0u32 {
-                    true -> {
-                        let start_bucket: u64 = machine_spec_bucket_for_len(spec_id, buckets.length);
-                        insert_machine_spec_bucket(buckets, epoch, start_bucket, (slot + 1u64) as u32);
-                    },
-                    false -> {}
-                };
-                reindex(machines, buckets, epoch, slot + 1u64, limit)
-            }
-        };
+        let inserted: bool8 = slot < limit && insert_machine_spec_bucket(buckets, epoch, machines[slot].spec_id, (slot + 1u64) as u32);
+        transition {
+            slot == limit -> true,
+            !inserted -> false,
+            _ -> reindex(machines, buckets, epoch, slot + 1u64, limit)
+        }
     }
 }
 
@@ -8211,27 +8254,25 @@ machine index_appended_machine(
     slot: u64,
     machine_id: u32,
     spec_id: u32
-)
-    requires slot < 18446744073709551615u64
+) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let bucket_length: u64 = program.machine_spec_buckets.length;
-    let has_room: bool8 = bucket_length > 0u64 && (slot + 1u64) <= bucket_length / 2u64;
-    match {
-        program.machine_spec_epoch != 0u16 && (program.machine_spec_indexed_count as u64) == slot && has_room -> {
-            let epoch: u16 = program.machine_spec_epoch;
+    let indexed: bool8 = match {
+        program.machine_spec_epoch == 0u16 || (program.machine_spec_indexed_count as u64) != slot || slot >= program.machine_spec_buckets.length / 2u64 ->
+            rebuild_machine_spec_index(program),
+        _ -> {
             let buckets: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable program.machine_spec_buckets);
-            match spec_id != 0u32 && buckets.length > 0u64 {
+            let inserted: bool8 = buckets.length > 0u64 && insert_machine_spec_bucket(buckets, program.machine_spec_epoch, spec_id, machine_id);
+            match inserted {
                 true -> {
-                    let start_bucket: u64 = machine_spec_bucket_for_len(spec_id, buckets.length);
-                    insert_machine_spec_bucket(buckets, epoch, start_bucket, machine_id);
+                    program.machine_spec_indexed_count = machine_id;
                 },
                 false -> {}
             };
-            program.machine_spec_indexed_count = machine_id;
-        },
-        _ -> rebuild_machine_spec_index(program)
+            inserted
+        }
     };
+    indexed
 }
 
 // ---------------------------------------------------------------------------
@@ -8265,9 +8306,17 @@ public machine append_machine(
                     let machine_id: u32 = (slot + 1u64) as u32;
                     mutable_machines[slot] = row;
                     program.machine_count = machine_id;
-                    expose_machine_count(program, machine_id as u64);
-                    index_appended_machine(program, slot, machine_id, row.spec_id);
-                    machine_id
+                    match index_appended_machine(program, slot, machine_id, row.spec_id) {
+                        true -> {
+                            expose_machine_count(program, machine_id as u64);
+                            machine_id
+                        },
+                        false -> {
+                            program.machine_count = slot as u32;
+                            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, row.sym_id);
+                            MACHINE_NONE
+                        }
+                    }
                 }
             }
         }
@@ -8464,10 +8513,10 @@ public machine append_local(
     // A wave must use the exact local identities frozen by its summary.
     // Keep parameter contracts and callback bindings on those rows.
     let written: bool8 = match program.wave_end != 0 {
-        false -> column_write_at_bounded::<LoweredLocal>(@mutable program.locals, slot, 4294967294u64, row),
+        false -> column_set_indexed::<LoweredLocal>(@mutable program.locals, slot, row),
         true -> {
             let locals: @[LoweredLocal] = locals_slice(program);
-            slot < locals.length && slot < MAX_ROW_COUNT && locals[slot].sym_id == sym_id && locals[slot].type_id == type_id && locals[slot].is_param == is_param
+            slot < locals.length && slot < 4294967294u64 && locals[slot].sym_id == sym_id && locals[slot].type_id == type_id && locals[slot].is_param == is_param
                 && locals[slot].is_mutable == is_mutable
         }
     };
@@ -8504,7 +8553,7 @@ public machine append_block(
         opaque_call: retained.opaque_call,
         ..
     };
-    let written: bool8 = column_write_at_bounded::<LoweredBlock>(@mutable program.blocks, slot, 4294967294u64, row);
+    let written: bool8 = column_set_indexed::<LoweredBlock>(@mutable program.blocks, slot, row);
     let outcome: u32 = match written {
         false -> {
             record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
@@ -9508,6 +9557,9 @@ public machine service_row_count(
     }
 }
 
+// A row is a set of one-based service symbols. It cannot contain more
+// distinct members than the source symbol space (zero and all ones are
+// reserved). Bases and allocations in the shared pool are u64 offsets.
 public machine set_service_row_count(
     rows: @mutable ServiceRows,
     slot: u64,
@@ -9515,7 +9567,7 @@ public machine set_service_row_count(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match slot >= MAX_ROW_COUNT || count > MAX_ROW_COUNT || (count != 0 && reserve_service_row(rows, slot, count) == 18446744073709551615u64) {
+    let outcome: bool8 = match slot == 18446744073709551615u64 || count >= 4294967295u64 || (count != 0 && reserve_service_row(rows, slot, count) == 18446744073709551615u64) {
         true -> false,
         false -> {
             match |dynamic_buffer|::ensure_len_zeroed_in_place::<ServiceRowHeader>(@mutable rows.rows, slot + 1u64) {
@@ -9540,16 +9592,6 @@ public machine domain_bounds_count(
     reaches none
 {
     program.domain_bounds.entries.length
-}
-
-public machine ensure_service_closures_len(
-    program: @mutable LoweredProgram,
-    count: u64
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-    ensures !result || program.service_closures.length >= count
-{
-    |dynamic_buffer|::ensure_len_zeroed_in_place::<ServiceClosure>(@mutable program.service_closures, count)
 }
 
 public machine service_row_symbols_slice(
@@ -9607,7 +9649,7 @@ public machine reserve_service_row(
     reaches |virtual_memory|::OsPageMemory
 {
     let failure: u64 = 18446744073709551615u64;
-    let outcome: u64 = match slot >= MAX_ROW_COUNT || needed == 0 || needed > MAX_ROW_COUNT || !|dynamic_buffer|::ensure_len_zeroed_in_place::<ServiceRowHeader>(
+    let outcome: u64 = match slot == failure || needed == 0 || !|dynamic_buffer|::ensure_len_zeroed_in_place::<ServiceRowHeader>(
             @mutable rows.rows,
             slot + 1u64
         ) {
@@ -9625,18 +9667,14 @@ public machine reserve_service_row(
                 true -> 4u64,
                 false -> needed
             };
-            let growth: u64 = match doubled > MAX_ROW_COUNT {
-                true -> MAX_ROW_COUNT,
-                false -> doubled
-            };
-            let capacity: u64 = match growth > minimum {
-                true -> growth,
+            let capacity: u64 = match doubled > minimum && doubled <= failure - start {
+                true -> doubled,
                 false -> minimum
             };
             match previous.capacity >= needed {
                 true -> previous.base,
                 false -> {
-                    match (previous.row_slot == 0 && rows.row_count >= MAX_ROW_COUNT) || previous.base > start || previous.capacity > start - previous.base
+                    match (previous.row_slot == 0 && rows.row_count >= 4294967294u64) || previous.base > start || previous.capacity > start - previous.base
                             || capacity > failure - start || !|dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable rows.symbols, start + capacity) {
                         true -> {
                             rows.overflowed = true;
@@ -9656,7 +9694,7 @@ public machine reserve_service_row(
                                 },
                                 true -> {
                                     let headers: @mutable [ServiceRowHeader] = |dynamic_buffer|::as_mut_slice::<ServiceRowHeader>(@mutable rows.rows);
-                                    match previous.row_slot == 0 && rows.row_count < MAX_ROW_COUNT {
+                                    match previous.row_slot == 0 && rows.row_count < 4294967294u64 {
                                         true -> {
                                             rows.row_count = rows.row_count + 1u64;
                                             headers[slot].row_slot = rows.row_count as u32;
@@ -9720,7 +9758,8 @@ public machine set_service_row_symbol(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match index >= MAX_ROW_COUNT {
+    // Reject an unencodable member position before requesting any memory.
+    let outcome: bool8 = match index >= 4294967294u64 {
         true -> false,
         false -> {
             let base: u64 = reserve_service_row(rows, slot, index + 1);
@@ -9737,6 +9776,24 @@ public machine set_service_row_symbol(
     outcome
 }
 
+// Validate the header before borrowing the live part of a row. An absent
+// row denotes an empty set. A malformed nonempty row yields no symbols,
+// so a reader comparing the declared and borrowed lengths refuses it.
+public machine service_row_symbols(
+    rows: @ServiceRows,
+    slot: u64
+) -> @[u64]
+    reaches none
+{
+    let headers: @[ServiceRowHeader] = |dynamic_buffer|::as_slice::<ServiceRowHeader>(@rows.rows);
+    transition {
+        rows.overflowed || slot >= headers.length -> payload_slice::<u64>(@rows.symbols, 0u64, 0u64),
+        headers[slot].row_slot == 0 || headers[slot].row_slot as u64 > rows.row_count || headers[slot].count > headers[slot].capacity ->
+            payload_slice::<u64>(@rows.symbols, 0u64, 0u64),
+        _ -> payload_slice::<u64>(@rows.symbols, headers[slot].base, headers[slot].count)
+    }
+}
+
 public machine copy_service_row(
     rows: @ServiceRows,
     slot: u64,
@@ -9744,53 +9801,63 @@ public machine copy_service_row(
 ) -> bool8
     reaches none
 {
-    let headers: @[ServiceRowHeader] = |dynamic_buffer|::as_slice::<ServiceRowHeader>(@rows.rows);
-    let outcome: bool8 = match slot >= headers.length {
-        true -> false,
-        false -> {
-            let count: u64 = headers[slot].count;
-            match count == 0u64 {
-                true -> true,
-                false -> {
-                    let one_based: u64 = headers[slot].row_slot as u64;
-                    match count > headers[slot].capacity || count > out.length || one_based == 0u64 || one_based > rows.row_count {
-                        true -> false,
-                        false -> {
-                            let base: u64 = headers[slot].base;
-                            copy_loop(|dynamic_buffer|::as_slice::<u64>(@rows.symbols), base, out, 0u64, count)
-                        }
-                    }
+    let symbols: @[u64] = service_row_symbols(rows, slot);
+    let count: u64 = service_row_count(rows, slot);
+    let copied: bool8 = match !rows.overflowed && slot < rows.rows.length && count == symbols.length && count <= out.length {
+        false -> false,
+        true -> {
+            copy_service_symbols(symbols, out, 0u64);
+            true
+        }
+    };
+    copied
+}
+
+// A producer supplies the whole row. Reserve once and publish its count
+// only after the validated slice has been copied.
+public machine write_service_row(
+    rows: @mutable ServiceRows,
+    slot: u64,
+    symbols: @[u64]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        rows.overflowed || symbols.length >= 4294967295u64 -> false,
+        symbols.length == 0 -> set_service_row_count(rows, slot, 0u64),
+        _ -> {
+            let base: u64 = reserve_service_row(rows, slot, symbols.length);
+            let cells: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable rows.symbols);
+            match base < cells.length && symbols.length <= cells.length - base && slot < rows.rows.length {
+                false -> false,
+                true -> {
+                    copy_service_symbols(symbols, @mutable cells[base..base + symbols.length], 0u64);
+                    let headers: @mutable [ServiceRowHeader] = |dynamic_buffer|::as_mut_slice::<ServiceRowHeader>(@mutable rows.rows);
+                    headers[slot].count = symbols.length;
+                    true
                 }
             }
         }
     };
     outcome
+}
 
-    machine copy_loop(
-        src: @[u64],
-        base: u64,
-        out: @mutable [u64],
-        index: u64,
-        count: u64
-    ) -> bool8
-        requires index <= count && count <= out.length
-        reaches none
-        terminates by count - index
-    {
-        let outcome: bool8 = match index == count {
-            true -> true,
-            false -> {
-                match base < src.length && index < src.length - base {
-                    true -> {
-                        out[index] = src[base + index];
-                        copy_loop(src, base, out, index + 1u64, count)
-                    },
-                    false -> false
-                }
-            }
-        };
-        outcome
-    }
+machine copy_service_symbols(
+    symbols: @[u64],
+    destination: @mutable [u64],
+    index: u64
+)
+    requires index <= symbols.length && symbols.length <= destination.length
+    reaches none
+    terminates by symbols.length - index
+{
+    match index == symbols.length {
+        true -> {},
+        false -> {
+            destination[index] = symbols[index];
+            copy_service_symbols(symbols, destination, index + 1u64)
+        }
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -10418,16 +10485,6 @@ public machine set_const_string_literals_at(
     column_set_growing::<ConstStringLiteral>(@mutable program.const_string_literals, slot, value)
 }
 
-public machine set_service_closures_at(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: ServiceClosure
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    column_set_growing::<ServiceClosure>(@mutable program.service_closures, slot, value)
-}
-
 public machine set_requirement_members_at(
     program: @mutable LoweredProgram,
     slot: u64,
@@ -10679,16 +10736,6 @@ public machine set_ensures_guards_at(
     column_set_growing::<EntryGuard>(@mutable program.ensures_guards, slot, value)
 }
 
-public machine set_embed_equations_at(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: EmbedEquation
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    column_set_growing::<EmbedEquation>(@mutable program.embed_equations, slot, value)
-}
-
 public machine set_domain_element_bounds_at(
     program: @mutable LoweredProgram,
     slot: u64,
@@ -10717,16 +10764,6 @@ public machine set_result_excluded_variants_at(
     reaches |virtual_memory|::OsPageMemory
 {
     column_set_growing::<ResultExcludedVariant>(@mutable program.result_excluded_variants, slot, value)
-}
-
-public machine set_result_case_disjunctions_at(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: ResultCaseDisjunction
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    column_set_growing::<ResultCaseDisjunction>(@mutable program.result_case_disjunctions, slot, value)
 }
 
 public machine set_cpu_guards_at(
@@ -10846,7 +10883,7 @@ public machine append_param_element_comparison(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.param_element_comparison_count;
-    let written: bool8 = column_write_at_bounded::<ParamElementComparison>(@mutable program.param_element_comparisons, slot, 18446744073709551615u64, row);
+    let written: bool8 = column_set_growing::<ParamElementComparison>(@mutable program.param_element_comparisons, slot, row);
     match written {
         true -> {
             program.param_element_comparison_count = slot + 1u64;
@@ -10872,7 +10909,7 @@ public machine append_param_bitwise_guard(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.param_bitwise_guard_count;
-    let written: bool8 = column_write_at_bounded::<ParamBitwiseGuard>(@mutable program.param_bitwise_guards, slot, 18446744073709551615u64, row);
+    let written: bool8 = column_set_growing::<ParamBitwiseGuard>(@mutable program.param_bitwise_guards, slot, row);
     match written {
         true -> {
             program.param_bitwise_guard_count = slot + 1u64;
@@ -10898,7 +10935,7 @@ public machine append_param_negated_conjunction(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = program.param_negated_conjunction_count;
-    let written: bool8 = column_write_at_bounded::<ParamNegatedConjunction>(@mutable program.param_negated_conjunctions, slot, 18446744073709551615u64, row);
+    let written: bool8 = column_set_growing::<ParamNegatedConjunction>(@mutable program.param_negated_conjunctions, slot, row);
     match written {
         true -> {
             program.param_negated_conjunction_count = slot + 1u64;

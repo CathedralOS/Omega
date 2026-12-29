@@ -43,8 +43,9 @@ public data EstablishedEmbed [copy] {
     guard_value: u32;
     guard_field: u32;
     guard_term: ValMonomial;
-    term_count: u8;
-    terms: [ValMonomial; 6];
+    alignment: ValMonomial;
+    term_start: u64;
+    term_count: u64;
 }
 
 // Loan handles are one-based positions in registration order. A loan
@@ -314,6 +315,7 @@ public data MachineCheckWorkspace [linear] {
     proof_read_seen: |dynamic_buffer|::DynamicBuffer<u32>;
     proof_read_edges: |dynamic_buffer|::DynamicBuffer<|proof_read_deps|::ProofReadEdge>;
     established_embeds: |dynamic_buffer|::DynamicBuffer<EstablishedEmbed>;
+    established_embed_terms: |dynamic_buffer|::DynamicBuffer<ValMonomial>;
     partial_moves: |dynamic_buffer|::DynamicBuffer<PartialFieldMove>;
     val_retired_extra: |dynamic_buffer|::DynamicBuffer<RetiredValueBlock>;
     assembly_exit: |dynamic_buffer|::DynamicBuffer<|asm_scalar|::Value>;
@@ -1416,6 +1418,7 @@ data WsBundleF [linear] {
     proof_read_seen: |dynamic_buffer|::DynamicBuffer<u32>;
     proof_read_edges: |dynamic_buffer|::DynamicBuffer<|proof_read_deps|::ProofReadEdge>;
     established_embeds: |dynamic_buffer|::DynamicBuffer<EstablishedEmbed>;
+    established_embed_terms: |dynamic_buffer|::DynamicBuffer<ValMonomial>;
     partial_moves: |dynamic_buffer|::DynamicBuffer<PartialFieldMove>;
     val_retired_extra: |dynamic_buffer|::DynamicBuffer<RetiredValueBlock>;
     assembly_exit: |dynamic_buffer|::DynamicBuffer<|asm_scalar|::Value>;
@@ -1464,7 +1467,7 @@ machine WsBundleF_create_s4(
                     WsBundleFCreate::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as established_embeds } ->
-                    match |dynamic_buffer|::allocate::<PartialFieldMove>(0u64) {
+                    match |dynamic_buffer|::allocate::<ValMonomial>(0u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<EstablishedEmbed>(move established_embeds);
                             |dynamic_buffer|::release::<|proof_read_deps|::ProofReadEdge>(move proof_read_edges);
@@ -1478,10 +1481,10 @@ machine WsBundleF_create_s4(
                             |dynamic_buffer|::release::<u32>(move first_use);
                             WsBundleFCreate::Failed
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as partial_moves } ->
-                            match |dynamic_buffer|::allocate::<RetiredValueBlock>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as established_embed_terms } ->
+                            match |dynamic_buffer|::allocate::<PartialFieldMove>(0u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<PartialFieldMove>(move partial_moves);
+                                    |dynamic_buffer|::release::<ValMonomial>(move established_embed_terms);
                                     |dynamic_buffer|::release::<EstablishedEmbed>(move established_embeds);
                                     |dynamic_buffer|::release::<|proof_read_deps|::ProofReadEdge>(move proof_read_edges);
                                     |dynamic_buffer|::release::<u32>(move proof_read_seen);
@@ -1494,11 +1497,11 @@ machine WsBundleF_create_s4(
                                     |dynamic_buffer|::release::<u32>(move first_use);
                                     WsBundleFCreate::Failed
                                 },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as val_retired_extra } ->
-                                    match |dynamic_buffer|::allocate::<|asm_scalar|::Value>(0) {
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as partial_moves } ->
+                                    match |dynamic_buffer|::allocate::<RetiredValueBlock>(0u64) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<RetiredValueBlock>(move val_retired_extra);
                                             |dynamic_buffer|::release::<PartialFieldMove>(move partial_moves);
+                                            |dynamic_buffer|::release::<ValMonomial>(move established_embed_terms);
                                             |dynamic_buffer|::release::<EstablishedEmbed>(move established_embeds);
                                             |dynamic_buffer|::release::<|proof_read_deps|::ProofReadEdge>(move proof_read_edges);
                                             |dynamic_buffer|::release::<u32>(move proof_read_seen);
@@ -1511,23 +1514,43 @@ machine WsBundleF_create_s4(
                                             |dynamic_buffer|::release::<u32>(move first_use);
                                             WsBundleFCreate::Failed
                                         },
-                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as assembly_exit } ->
-                                            WsBundleFCreate::Ok {
-                                                part: WsBundleF {
-                                                    first_use: move first_use,
-                                                    touched_values: move touched_values,
-                                                    value_dirty: move value_dirty,
-                                                    fact_dag_nodes: move fact_dag_nodes,
-                                                    fact_dag_probe: move fact_dag_probe,
-                                                    fact_dag_active: move fact_dag_active,
-                                                    fact_dag_trail: move fact_dag_trail,
-                                                    proof_read_seen: move proof_read_seen,
-                                                    proof_read_edges: move proof_read_edges,
-                                                    established_embeds: move established_embeds,
-                                                    partial_moves: move partial_moves,
-                                                    val_retired_extra: move val_retired_extra,
-                                                    assembly_exit: move assembly_exit
-                                                }
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as val_retired_extra } ->
+                                            match |dynamic_buffer|::allocate::<|asm_scalar|::Value>(0) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<RetiredValueBlock>(move val_retired_extra);
+                                                    |dynamic_buffer|::release::<PartialFieldMove>(move partial_moves);
+                                                    |dynamic_buffer|::release::<ValMonomial>(move established_embed_terms);
+                                                    |dynamic_buffer|::release::<EstablishedEmbed>(move established_embeds);
+                                                    |dynamic_buffer|::release::<|proof_read_deps|::ProofReadEdge>(move proof_read_edges);
+                                                    |dynamic_buffer|::release::<u32>(move proof_read_seen);
+                                                    |dynamic_buffer|::release::<u32>(move fact_dag_trail);
+                                                    |dynamic_buffer|::release::<u32>(move fact_dag_active);
+                                                    |dynamic_buffer|::release::<|probe|::DirectProbeSlotU64U32>(move fact_dag_probe);
+                                                    |dynamic_buffer|::release::<|fact_dag|::FactNode>(move fact_dag_nodes);
+                                                    |dynamic_buffer|::release::<bool8>(move value_dirty);
+                                                    |dynamic_buffer|::release::<u32>(move touched_values);
+                                                    |dynamic_buffer|::release::<u32>(move first_use);
+                                                    WsBundleFCreate::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as assembly_exit } ->
+                                                    WsBundleFCreate::Ok {
+                                                        part: WsBundleF {
+                                                            first_use: move first_use,
+                                                            touched_values: move touched_values,
+                                                            value_dirty: move value_dirty,
+                                                            fact_dag_nodes: move fact_dag_nodes,
+                                                            fact_dag_probe: move fact_dag_probe,
+                                                            fact_dag_active: move fact_dag_active,
+                                                            fact_dag_trail: move fact_dag_trail,
+                                                            proof_read_seen: move proof_read_seen,
+                                                            proof_read_edges: move proof_read_edges,
+                                                            established_embeds: move established_embeds,
+                                                            established_embed_terms: move established_embed_terms,
+                                                            partial_moves: move partial_moves,
+                                                            val_retired_extra: move val_retired_extra,
+                                                            assembly_exit: move assembly_exit
+                                                        }
+                                                    }
                                             }
                                     }
                             }
@@ -3680,15 +3703,35 @@ public machine established_embeds_at(
     }
 }
 
+public machine established_terms(
+    workspace: @MachineCheckWorkspace,
+    fact: EstablishedEmbed
+) -> @[ValMonomial]
+    reaches none
+{
+    let terms: @[ValMonomial] = |dynamic_buffer|::as_slice::<ValMonomial>(@workspace.established_embed_terms);
+    transition fact.term_start <= terms.length && fact.term_count <= terms.length - fact.term_start {
+        true -> @terms[fact.term_start..fact.term_start + fact.term_count],
+        false -> @terms[..0u64]
+    }
+}
+
 public machine append_established_embed(
     workspace: @mutable MachineCheckWorkspace,
-    value: EstablishedEmbed
+    value: EstablishedEmbed,
+    terms: @[ValMonomial]
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    match |dynamic_buffer|::push_in_place::<EstablishedEmbed>(@mutable workspace.established_embeds, value) {
+    let start: u64 = workspace.established_embed_terms.length;
+    mutable row: EstablishedEmbed = value;
+    row.term_start = start;
+    row.term_count = terms.length;
+    let extended: bool8 = |dynamic_buffer|::extend_from_slice_in_place::<ValMonomial>(@mutable workspace.established_embed_terms, terms);
+    match extended && |dynamic_buffer|::push_in_place::<EstablishedEmbed>(@mutable workspace.established_embeds, row) {
         true -> {},
         false -> {
+            |dynamic_buffer|::truncate::<ValMonomial>(@mutable workspace.established_embed_terms, start);
             workspace.proof_storage_failed = true;
         }
     };
@@ -4163,6 +4206,7 @@ machine workspace_create_s4(
                 proof_read_seen,
                 proof_read_edges,
                 established_embeds,
+                established_embed_terms,
                 partial_moves,
                 val_retired_extra,
                 assembly_exit
@@ -4248,6 +4292,7 @@ machine workspace_create_s4(
                     proof_read_seen: move proof_read_seen,
                     proof_read_edges: move proof_read_edges,
                     established_embeds: move established_embeds,
+                    established_embed_terms: move established_embed_terms,
                     partial_moves: move partial_moves,
                     val_retired_extra: move val_retired_extra,
                     assembly_exit: move assembly_exit
@@ -4459,6 +4504,7 @@ public machine workspace_release(
         proof_read_seen,
         proof_read_edges,
         established_embeds,
+        established_embed_terms,
         partial_moves,
         val_retired_extra,
         assembly_exit
@@ -4466,6 +4512,7 @@ public machine workspace_release(
     |dynamic_buffer|::release::<|asm_scalar|::Value>(move assembly_exit);
     |dynamic_buffer|::release::<RetiredValueBlock>(move val_retired_extra);
     |dynamic_buffer|::release::<PartialFieldMove>(move partial_moves);
+    |dynamic_buffer|::release::<ValMonomial>(move established_embed_terms);
     |dynamic_buffer|::release::<EstablishedEmbed>(move established_embeds);
     |dynamic_buffer|::release::<|proof_read_deps|::ProofReadEdge>(move proof_read_edges);
     |dynamic_buffer|::release::<u32>(move proof_read_seen);
@@ -4732,6 +4779,7 @@ machine reset_machine_workspace(
     };
     workspace.proof_storage_failed = false;
     |dynamic_buffer|::clear::<EstablishedEmbed>(@mutable workspace.established_embeds);
+    |dynamic_buffer|::clear::<ValMonomial>(@mutable workspace.established_embed_terms);
     |dynamic_buffer|::clear::<PartialFieldMove>(@mutable workspace.partial_moves);
     |dynamic_buffer|::clear::<RetiredValueBlock>(@mutable workspace.val_retired_extra);
     |dynamic_buffer|::clear::<|asm_scalar|::Value>(@mutable workspace.assembly_exit);

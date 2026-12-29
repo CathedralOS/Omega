@@ -60,7 +60,7 @@ machine indirect_args_match(
                 true -> {
                     let actual_id: u64 = |lowered_program|::args_at(program, a_idx) as u64;
                     let actual_slot: u64 = actual_id -| 1u64;
-                    match actual_id > 0u64 && actual_slot < |lowered_program|::MAX_LOWERED_INSTS {
+                    match actual_id > 0u64 && actual_slot < (program.inst_count as u64) {
                         false -> false,
                         true -> {
                             let formal_type: u32 = |lowered_types|::pool_arg_at(@facts.pool, parameter_index);
@@ -559,8 +559,7 @@ machine valid_case_init(
     let limit: u64 = program.arg_count as u64;
     let outcome: bool8 = match {
         variant == 0 || variant > |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT -> false,
-        limit > |lowered_program|::MAX_LOWERED_ARGS || base > |lowered_program|::MAX_LOWERED_ARGS || count > |lowered_program|::MAX_LOWERED_ARGS - base || base + count > limit ->
-            false,
+        limit > program.args.length || base > limit || count > limit - base -> false,
         !|lowered_types|::is_variant(facts, variant as u32) || inst.arg_b != |lowered_types|::variant_arity_at(facts, variant - 1) -> false,
         !|lowered_types|::case_matches_subject(facts, variant as u32, inst.type_id as u32) -> false,
         inst.type_id != |lowered_types|::sym_type_at(facts, variant - 1) && !|lowered_types|::valid_data_application(facts, inst.type_id as u32) -> false,
@@ -1100,7 +1099,7 @@ machine field_implies(
             let record_kind: u8 = |lowered_types|::type_kind(@facts.pool, record_type);
             let owner: u64 = |lowered_types|::type_data_a(@facts.pool, record_type) as u64;
             match !receiver_is_shared || (record_kind != |lowered_types|::TY_KIND_DATA && record_kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE)
-                    || owner == 0u64 || owner > |lowered_program|::MAX_RECORD_SYMBOLS {
+                    || owner == 0u64 || owner > |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT {
                 true -> false,
                 false ->
                     match |lowered_program|::record_at(program, owner - 1u64) {
@@ -1777,8 +1776,7 @@ machine valid_stored_contract(
         machine_id: u64,
         remaining: u64
     ) -> bool8 {
-        let outcome: bool8 = match remaining == program.guard_count && machine_id > 0u64 && machine_id <= |lowered_program|::MAX_LOWERED_MACHINES
-                && |lowered_program|::guard_index_ready(program) {
+        let outcome: bool8 = match remaining == program.guard_count && machine_id > 0u64 && machine_id <= (program.machine_count as u64) && |lowered_program|::guard_index_ready(program) {
             true -> |lowered_program|::first_guard_for_machine(program, machine_id as u32) == 0u64,
             false -> scan_linear(program, machine_id, remaining)
         };
@@ -1815,7 +1813,8 @@ machine valid_stored_contract(
                 let scope: u64 = |lowered_types|::callable_contract_at(facts, binding).signature as u64;
                 let slot: u64 = scope -| 1;
                 match {
-                    scope == 0 || slot >= |lowered_program|::MAX_RECORD_SYMBOLS || slot >= facts.sym_types.length -> |lowered_program|::CallableBound::Absent,
+                    scope == 0 || slot >= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT || slot >= facts.sym_types.length ->
+                        |lowered_program|::CallableBound::Absent,
                     |lowered_types|::sym_type_at(facts, slot) != local.type_id -> |lowered_program|::CallableBound::Absent,
                     _ -> |lowered_program|::callable_bound_at(program, slot)
                 }

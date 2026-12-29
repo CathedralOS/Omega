@@ -147,9 +147,9 @@ machine establishes_domain_element_bounds(
     arr_val: u32,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
-    let limit: u64 = match program.domain_element_bound_count <= |lowered_program|::MAX_DOMAIN_ELEMENT_BOUNDS {
+    let limit: u64 = match program.domain_element_bound_count <= program.domain_element_bounds.length {
         true -> program.domain_element_bound_count,
-        false -> |lowered_program|::MAX_DOMAIN_ELEMENT_BOUNDS
+        false -> program.domain_element_bounds.length
     };
     scan(program, block_idx, inst_id, domain_sym, arr_val, verdict, 0u64, limit)
 
@@ -163,7 +163,7 @@ machine establishes_domain_element_bounds(
         index: u64,
         limit: u64
     ) -> bool8
-        requires index <= limit && limit <= |lowered_program|::MAX_DOMAIN_ELEMENT_BOUNDS
+        requires index <= limit && limit <= program.domain_element_bounds.length
         terminates by limit - index
     {
         let outcome: bool8 = match index >= limit {
@@ -199,9 +199,9 @@ machine apply_domain_element_bounds(
     seed: |cverdict|::Interval
 ) -> |cverdict|::Interval {
     let index_slot: u64 = (idx_val as u64) -| 1u64;
-    let limit: u64 = match program.domain_element_bound_count <= |lowered_program|::MAX_DOMAIN_ELEMENT_BOUNDS {
+    let limit: u64 = match program.domain_element_bound_count <= program.domain_element_bounds.length {
         true -> program.domain_element_bound_count,
-        false -> |lowered_program|::MAX_DOMAIN_ELEMENT_BOUNDS
+        false -> program.domain_element_bounds.length
     };
     let outcome: |cverdict|::Interval = match limit == 0u64 || idx_val == 0u32 || index_slot >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
         true -> seed,
@@ -276,7 +276,7 @@ machine apply_domain_element_bounds(
         limit: u64,
         acc: |cverdict|::Interval
     ) -> |cverdict|::Interval
-        requires index <= limit && limit <= |lowered_program|::MAX_DOMAIN_ELEMENT_BOUNDS
+        requires index <= limit && limit <= program.domain_element_bounds.length
         terminates by limit - index
     {
         let outcome: |cverdict|::Interval = match index >= limit {

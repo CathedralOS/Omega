@@ -21,7 +21,7 @@ machine ctor_field_origin(
         true -> |branch_bounds|::unique_immutable_init(program, recv_val),
         false -> direct_block
     };
-    let source: u32 = match direct > 0u32 && ((direct - 1u32) as u64) < |lowered_program|::MAX_LOWERED_INSTS && |check_workspace|::val_ctor_origin_at(
+    let source: u32 = match direct > 0u32 && ((direct - 1u32) as u64) < (program.inst_count as u64) && |check_workspace|::val_ctor_origin_at(
             workspace,
             (direct - 1u32) as u64
         ) != |lowered_program|::VALUE_NONE {
@@ -64,12 +64,12 @@ machine reaching_local_field_value(
     let before_slot: u64 = (before_inst as u64) -| 1u64;
     let outcome: u32 = match {
         recv_val == 0u32 || receiver_slot >= program.insts.length || block_idx == 0u32 || block_slot >= program.blocks.length -> |lowered_program|::VALUE_NONE,
-        before_inst <= 1u32 || before_slot == 0u64 || before_slot > |lowered_program|::MAX_LOWERED_INSTS -> |lowered_program|::VALUE_NONE,
+        before_inst <= 1u32 || before_slot == 0u64 || before_slot >(program.inst_count as u64) -> |lowered_program|::VALUE_NONE,
         _ -> {
             let load: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, receiver_slot);
             let start: u64 = |lowered_program|::blocks_at(program, block_slot).inst_start as u64;
             let cursor: u64 = before_slot - 1u64;
-            match load.op != |lowered_program|::OP_LOAD_LOCAL || load.arg_a == |lowered_program|::LOCAL_NONE || cursor >= |lowered_program|::MAX_LOWERED_INSTS
+            match load.op != |lowered_program|::OP_LOAD_LOCAL || load.arg_a == |lowered_program|::LOCAL_NONE || cursor >= program.insts.length
                     || start > cursor {
                 true -> |lowered_program|::VALUE_NONE,
                 false -> scan_back(program, start, cursor, load.arg_a, field_offset)
@@ -85,7 +85,7 @@ machine reaching_local_field_value(
         local_id: u32,
         field_offset: u32
     ) -> u32
-        requires cursor < |lowered_program|::MAX_LOWERED_INSTS && start <= cursor
+        requires cursor < program.insts.length && start <= cursor
         terminates by cursor - start
     {
         let candidate_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
@@ -251,7 +251,7 @@ machine product_record(
     let kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier);
     let record_symbol: u32 = |lowered_types|::type_data_a(@facts.pool, carrier);
     let record_slot: u64 = (record_symbol as u64) -| 1u64;
-    (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && record_symbol != 0u32 && record_slot < |lowered_program|::MAX_RECORD_SYMBOLS
+    (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && record_symbol != 0u32 && record_slot < |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT
         && (|lowered_program|::record_at(program, record_slot) in |lowered_program|::SourceRecord::Fields)
 }
 
@@ -339,14 +339,14 @@ machine ref_param_path_unmodified(
     let before_slot: u64 = (before_inst as u64) -| 1u64;
     let outcome: bool8 = match {
         machine_idx == 0u32 || m_slot >= program.machines.length || block_idx == 0u32 || block_slot >= program.blocks.length -> false,
-        before_inst == 0u32 || before_slot > |lowered_program|::MAX_LOWERED_INSTS -> false,
+        before_inst == 0u32 || before_slot >(program.inst_count as u64) -> false,
         _ -> {
             let start: u64 = |lowered_program|::blocks_at(program, block_slot).inst_start as u64;
             let prefix_clean: bool8 = match before_slot == 0u64 || before_slot <= start {
                 true -> true,
                 false -> {
                     let cursor: u64 = before_slot -| 1u64;
-                    match cursor >= |lowered_program|::MAX_LOWERED_INSTS || start > cursor {
+                    match cursor >= program.insts.length || start > cursor {
                         true -> false,
                         false -> scan_clean(program, facts, start, cursor, param_local, protected)
                     }
@@ -359,9 +359,8 @@ machine ref_param_path_unmodified(
                     let owner: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, m_slot);
                     let block_start: u64 = owner.block_start as u64;
                     let block_count: u64 = owner.block_count as u64;
-                    match block_count == 0u64 || block_start > 4294967295u64 || block_count > 4294967295u64 - block_start || block_start > |lowered_program|::MAX_LOWERED_BLOCKS
-                            || block_count > |lowered_program|::MAX_LOWERED_BLOCKS - block_start || block_start > program.blocks.length || block_count > program.blocks.length - block_start
-                            || block_slot < block_start || block_slot >= block_start + block_count {
+                    match block_count == 0u64 || block_start > 4294967295u64 || block_count > 4294967295u64 - block_start || block_start > program.blocks.length
+                            || block_count > program.blocks.length - block_start || block_slot < block_start || block_slot >= block_start + block_count {
                         true -> false,
                         false ->
                             match block_count <= 64u64 {
@@ -403,12 +402,7 @@ machine ref_param_path_unmodified(
         protected: ProtectedField,
         enter: u8
     ) -> bool8
-        requires b_count > 0u64
-            && b_start <= 4294967295u64
-            && b_count <= 4294967295u64 - b_start
-            && b_start <= |lowered_program|::MAX_LOWERED_BLOCKS
-            && b_count <= |lowered_program|::MAX_LOWERED_BLOCKS - b_start
-            && b_start <= program.
+        requires b_count > 0u64 && b_start <= 4294967295u64 && b_count <= 4294967295u64 - b_start && b_start <= program.
         blocks.length && b_count <= program.
         blocks.length - b_start && b_count < 18446744073709551615u64 && enter <= 1u8
         terminates by 1u8 - enter
@@ -472,7 +466,7 @@ machine ref_param_path_unmodified(
             true -> true,
             false -> {
                 let last: u64 = start +| (count - 1u64);
-                match last < |lowered_program|::MAX_LOWERED_INSTS && start <= last {
+                match last < (program.inst_count as u64) && last < program.insts.length && start <= last {
                     true -> scan_clean(program, facts, start, last, param_local, protected),
                     false -> false
                 }
@@ -506,11 +500,7 @@ machine ref_param_path_unmodified(
         queue: @mutable [u32],
         tail: u64
     ) -> u64
-        requires b_start <= 4294967295u64
-            && b_count <= 4294967295u64 - b_start
-            && b_start <= |lowered_program|::MAX_LOWERED_BLOCKS
-            && b_count <= |lowered_program|::MAX_LOWERED_BLOCKS - b_start
-            && b_start <= program.
+        requires b_start <= 4294967295u64 && b_count <= 4294967295u64 - b_start && b_start <= program.
         blocks.length && b_count <= program.
         blocks.length - b_start
             && b_count <= visited.length
@@ -606,11 +596,7 @@ machine ref_param_path_unmodified(
         tail: u64,
         fuel: u64
     ) -> bool8
-        requires b_start <= 4294967295u64
-            && b_count <= 4294967295u64 - b_start
-            && b_start <= |lowered_program|::MAX_LOWERED_BLOCKS
-            && b_count <= |lowered_program|::MAX_LOWERED_BLOCKS - b_start
-            && b_start <= program.
+        requires b_start <= 4294967295u64 && b_count <= 4294967295u64 - b_start && b_start <= program.
         blocks.length && b_count <= program.
         blocks.length - b_start
             && b_count <= visited.length
@@ -686,7 +672,7 @@ machine ref_param_path_unmodified(
         param_local: u32,
         protected: ProtectedField
     ) -> bool8
-        requires cursor < |lowered_program|::MAX_LOWERED_INSTS && start <= cursor
+        requires cursor < program.insts.length && start <= cursor
         terminates by cursor - start
     {
         let candidate_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
@@ -733,14 +719,14 @@ public machine mutable_copy_of_param_unmodified(
 ) -> u32 {
     let block_slot: u64 = (block_idx as u64) -| 1u64;
     let before_slot: u64 = (before_inst as u64) -| 1u64;
-    let outcome: u32 = match block_idx == 0u32 || block_slot >= program.blocks.length || before_inst == 0u32 || before_slot > |lowered_program|::MAX_LOWERED_INSTS
+    let outcome: u32 = match block_idx == 0u32 || block_slot >= program.blocks.length || before_inst == 0u32 || before_slot >(program.inst_count as u64)
             || field_offset_plus_one == 0u64 || !param_owner_is_product_record(program, facts, local_id) {
         true -> 0u32,
         false -> {
             let start: u64 = |lowered_program|::blocks_at(program, block_slot).inst_start as u64;
             let cursor: u64 = before_slot -| 1u64;
             let protected: u64 = field_offset_plus_one -| 1u64;
-            match before_slot == 0u64 || before_slot <= start || cursor >= |lowered_program|::MAX_LOWERED_INSTS || start > cursor {
+            match before_slot == 0u64 || before_slot <= start || cursor >= program.insts.length || start > cursor {
                 true -> 0u32,
                 false -> scan_back(program, facts, start, cursor, local_id, local_ty, protected)
             }
@@ -757,7 +743,7 @@ public machine mutable_copy_of_param_unmodified(
         local_ty: u32,
         protected_field: u64
     ) -> u32
-        requires cursor < |lowered_program|::MAX_LOWERED_INSTS && start <= cursor
+        requires cursor < program.insts.length && start <= cursor
         terminates by cursor - start
     {
         let candidate_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
@@ -1037,7 +1023,7 @@ machine param_field_bound_holds(
                             0u32,
                             argument_local,
                             (bound.offsets[0] as u64) + 1u64,
-                            |lowered_program|::MAX_LOWERED_INSTS
+                            program.inst_count as u64
                         ) && scan_caller_param_bounds(program, (caller_idx as u64) - 1u64, argument_local, bound, program.param_field_bound_count);
                         via_branch || via_preserved_parameter
                     },

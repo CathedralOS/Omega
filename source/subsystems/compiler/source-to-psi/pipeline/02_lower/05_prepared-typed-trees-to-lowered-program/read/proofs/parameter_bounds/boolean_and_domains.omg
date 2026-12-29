@@ -12,6 +12,7 @@ use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {lowered_program_names}/lowered_types.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use read/proofs/parameter_bounds/float_and_intervals.omg;
@@ -824,7 +825,7 @@ public machine retain_boolean(
                         summary.kind == |lowered_program|::PRED_KIND_ALWAYS_TRUE ->
                             match target {
                                 |pb_root|::Target::Domain { symbol, subject } ->
-                                    expected && symbol > 0 && (symbol as u64) <= |lowered_program|::MAX_RECORD_SYMBOLS && applied.argument < resolved.expr_syms.length
+                                    expected && symbol > 0 && (symbol as u64) <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT && applied.argument < resolved.expr_syms.length
                                         && |resolved_syntax_side_table|::expr_syms_get(resolved, applied.argument) == subject && |exprs|::expr_nodes_get(
                                         @tables.expressions,
                                         applied.argument
@@ -918,7 +919,7 @@ machine retain_binary_predicate_neq(
                         ) == |typed_syntax_side_table|::TY_KIND_INT && machine_index < 4294967294u64 {
                         false -> false,
                         true -> {
-                            mutable terms: [|lowered_program|::EmbedMonomial; 6];
+                            mutable terms: [|lowered_program|::EmbedMonomial; 2];
                             terms[0] = |lowered_program|::EmbedMonomial {
                                 coeff: 1i64,
                                 first: |lowered_program|::EmbedAtom { kind: |lowered_program|::EMBED_ATOM_NONE, .. },
@@ -949,9 +950,9 @@ machine retain_binary_predicate_neq(
                                     guard_kind: |lowered_program|::EMBED_GUARD_NONE,
                                     guard_field: 0u32,
                                     guard_atom: |lowered_program|::EmbedAtom { .. },
-                                    term_count: 2u8,
-                                    terms: terms
+                                    ..
                                 },
+                                @terms[..],
                                 machine_row.sym_id
                             )
                         }
@@ -1030,7 +1031,7 @@ machine retain_boolean_subject(
     };
     let outcome: bool8 = match target {
         |pb_root|::Target::Domain { symbol, subject } -> {
-            match symbol > 0 && (symbol as u64) <= |lowered_program|::MAX_RECORD_SYMBOLS && slot < resolved.expr_syms.length && |resolved_syntax_side_table|::expr_syms_get(
+            match symbol > 0 && (symbol as u64) <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT && slot < resolved.expr_syms.length && |resolved_syntax_side_table|::expr_syms_get(
                     resolved,
                     slot
                 ) == subject && |exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Name {
@@ -1225,13 +1226,8 @@ public machine retain_machine_membership(
                 ) == owner {
                 false -> false,
                 true -> {
-                    mutable cases: |lowered_program|::ResultCaseDisjunction = |lowered_program|::ResultCaseDisjunction {
-                        owner: machine_index,
-                        variant_count: 1u8,
-                        ..
-                    };
-                    cases.variants[0] = domain_sym;
-                    |lowered_program|::append_result_case_disjunction(program, cases, owner) && |lowered_program|::set_guarantee(
+                    let variants: [u32; 1] = [domain_sym];
+                    |lowered_program|::append_result_case_disjunction(program, machine_index, @variants[..], owner) && |lowered_program|::set_guarantee(
                         program,
                         machine_index,
                         |lowered_program|::ScalarGuarantee::Other
@@ -1239,7 +1235,7 @@ public machine retain_machine_membership(
                 }
             }
         },
-        drow > |lowered_program|::MAX_RECORD_SYMBOLS -> false,
+        drow > |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT -> false,
         postcondition && byte_mask != 0u8 ->
             retain_byte_domain_ensures(tables, resolved, typed, prepared, entry_index - 1u64, domain_sym, byte_mask, machine_index, program),
         _ -> {

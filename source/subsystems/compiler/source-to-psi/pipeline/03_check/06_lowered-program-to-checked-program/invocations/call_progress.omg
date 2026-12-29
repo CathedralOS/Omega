@@ -924,13 +924,12 @@ machine component(
     program: @|lowered_program|::LoweredProgram,
     slot: u64,
     index: u64
-) -> |lowered_program|::RankingComponent
-    requires slot < |lowered_program|::MAX_LOWERED_MACHINES
-{
+) -> |lowered_program|::RankingComponent {
     let row: |lowered_program|::MachineProgress = |lowered_program|::progress_at(program, slot);
     let start: u64 = row.rank_start as u64;
     let end: u64 = start + (row.rank_count as u64);
-    transition index < row.rank_count as u64 && end <= program.rank_component_count as u64 && end <= program.rank_components.length && start +| index < program.rank_components.length {
+    transition slot < (program.machine_count as u64) && slot < program.machines.length && slot < program.machine_meta.length && index < row.rank_count as u64
+            && end <= program.rank_component_count as u64 && end <= program.rank_components.length && start +| index < program.rank_components.length {
         true -> |lowered_program|::rank_components_at(program, start +| index),
         false -> |lowered_program|::RankingComponent { .. }
     }
@@ -941,14 +940,13 @@ machine rank(
     facts: @|types|::LoweredTypes,
     slot: u64,
     index: u64
-) -> Rank
-    requires slot < |lowered_program|::MAX_LOWERED_MACHINES
-{
+) -> Rank {
     let prog: |lowered_program|::RankingComponent = component(program, slot, index);
     let rank_local_id: u64 = prog.rank_local as u64;
     let owner: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, slot);
     let start: u64 = owner.param_start as u64;
     let outcome: Rank = match {
+        slot >= (program.machine_count as u64) || slot >= program.machines.length -> Rank { .. },
         rank_local_id <= start || rank_local_id > program.locals.length || rank_local_id > program.local_count as u64 || rank_local_id - start > owner.param_count as u64 ->
             Rank { .. },
         prog.rank_upper_path.field != 0 && (prog.rank_upper_local == 0 || prog.rank_upper_is_length || prog.fixed_limit != 0 || prog.rank_scale != 1 || prog.rank_offset != 0) ->
@@ -1093,7 +1091,9 @@ public machine record_machine_stores(
     block_start: u64,
     block_count: u64
 )
-    requires block_start <= 4294967294u64 && block_count <= 4294967294u64 - block_start
+    requires block_start <= program.
+    blocks.length && block_count <= program.
+    blocks.length - block_start
 {
     scan_blocks(program, |dynamic_buffer|::as_mut_slice::<u32>(@mutable graph.stores), block_start, block_start + block_count);
 
@@ -1103,7 +1103,8 @@ public machine record_machine_stores(
         block_slot: u64,
         block_end: u64
     )
-        requires block_slot <= block_end && block_end <= 4294967294u64
+        requires block_slot <= block_end && block_end <= program.
+        blocks.length
         terminates by block_end - block_slot
     {
         match block_slot < block_end {
@@ -1112,7 +1113,7 @@ public machine record_machine_stores(
                 let first: u64 = block.inst_start as u64;
                 let count: u64 = block.inst_count as u64;
                 let limit: u64 = program.inst_count as u64;
-                match first <= limit && count <= limit - first && first <= |lowered_program|::MAX_LOWERED_INSTS && count <= |lowered_program|::MAX_LOWERED_INSTS - first {
+                match first <= limit && count <= limit - first && first <= program.insts.length && count <= program.insts.length - first {
                     true -> {
                         scan_insts(program, stores, first, first + count);
                     },
@@ -1130,7 +1131,7 @@ public machine record_machine_stores(
         inst_slot: u64,
         inst_end: u64
     )
-        requires inst_slot <= inst_end && inst_end <= |lowered_program|::MAX_LOWERED_INSTS
+        requires inst_slot <= inst_end && inst_end <= program.insts.length
         terminates by inst_end - inst_slot
     {
         match inst_slot < inst_end {
@@ -1139,7 +1140,7 @@ public machine record_machine_stores(
                 let local: u64 = instruction.arg_a as u64;
                 match instruction.op == |lowered_program|::OP_STORE_LOCAL && local > 0u64 && local <= stores.length {
                     true -> {
-                        stores[local - 1u64] = match stores[local - 1u64] == 0u32 {
+                        stores[local - 1u64] = match stores[local - 1u64] == 0u32 && inst_slot < 4294967294u64 {
                             true -> (inst_slot + 1u64) as u32,
                             false -> 4294967295u32
                         };
@@ -1611,7 +1612,7 @@ machine add_csr_edge(
     callee_slot: u64,
     kind: u8
 )
-    requires caller_slot < |lowered_program|::MAX_LOWERED_MACHINES && callee_slot < |lowered_program|::MAX_LOWERED_MACHINES
+    requires caller_slot < 4294967294u64 && callee_slot < 4294967294u64
 {
     match (kind == EDGE_PRESERVE) {
         true -> {
@@ -1716,10 +1717,9 @@ machine cg_sparse_find(
     buckets: @[u32],
     keys: @[u32],
     count: u64,
-    slot: u64,
-    max_slots: u64
+    slot: u64
 ) -> u64 {
-    let outcome: u64 = match count == 0u64 || slot >= max_slots || slot >= 4294967295u64 || buckets.length == 0u64 || count > keys.length {
+    let outcome: u64 = match count == 0u64 || slot >= 4294967294u64 || buckets.length == 0u64 || count > keys.length {
         true -> 0u64,
         false -> {
             let key: u32 = (slot + 1u64) as u32;
@@ -1766,8 +1766,7 @@ public machine tail_caller_at(
         |dynamic_buffer|::as_slice::<u32>(@graph.tail_callers.buckets),
         |dynamic_buffer|::as_slice::<u32>(@graph.tail_callers.keys),
         graph.tail_callers.count,
-        slot,
-        |lowered_program|::MAX_LOWERED_BLOCKS
+        slot
     );
     let outcome: u32 = match raw > 0u64 && raw - 1u64 < graph.tail_callers.values.length {
         true -> {
@@ -1787,8 +1786,7 @@ public machine tail_callee_at(
         |dynamic_buffer|::as_slice::<u32>(@graph.tail_callers.buckets),
         |dynamic_buffer|::as_slice::<u32>(@graph.tail_callers.keys),
         graph.tail_callers.count,
-        slot,
-        |lowered_program|::MAX_LOWERED_BLOCKS
+        slot
     );
     let outcome: u32 = match raw > 0u64 && raw - 1u64 < graph.tail_callers.callees.length {
         true -> {
@@ -1808,8 +1806,7 @@ public machine block_call_head_at(
         |dynamic_buffer|::as_slice::<u32>(@graph.block_call_heads.buckets),
         |dynamic_buffer|::as_slice::<u32>(@graph.block_call_heads.keys),
         graph.block_call_heads.count,
-        block_slot,
-        |lowered_program|::MAX_LOWERED_BLOCKS
+        block_slot
     );
     let outcome: u32 = match raw > 0u64 && raw - 1u64 < graph.block_call_heads.values.length {
         true -> {
@@ -1828,10 +1825,9 @@ machine cg_sparse_set_u16(
     count: @mutable u64,
     overflowed: @mutable bool8,
     slot: u64,
-    max_slots: u64,
     value: u32
 ) -> u64 {
-    let outcome: u64 = match slot >= max_slots || slot >= 4294967295u64 || buckets.length == 0u64 || keys.length != values.length || $count > keys.length {
+    let outcome: u64 = match slot >= 4294967294u64 || buckets.length == 0u64 || keys.length != values.length || $count > keys.length {
         true -> {
             $overflowed = true;
             0u64
@@ -1907,8 +1903,7 @@ public machine record_block_call_edge(
     block: u64,
     callee: u64
 )
-    requires callee < |lowered_program|::MAX_LOWERED_MACHINES
-    requires block < |lowered_program|::MAX_LOWERED_BLOCKS
+    requires callee < 4294967294u64
 {
     let node_index: u64 = graph.block_call_count;
     match node_index >= graph.block_call_callee.length || node_index >= graph.block_call_next.length || node_index >= 4294967295u64 {
@@ -1927,7 +1922,6 @@ public machine record_block_call_edge(
                 @mutable graph.block_call_heads.count,
                 @mutable graph.block_call_heads.overflowed,
                 block,
-                |lowered_program|::MAX_LOWERED_BLOCKS,
                 (node_index + 1u64) as u32
             );
             match graph.block_call_heads.overflowed {
@@ -1947,7 +1941,7 @@ machine record_site(
     block: u64,
     tail: bool8
 )
-    requires caller < |lowered_program|::MAX_LOWERED_MACHINES && callee < |lowered_program|::MAX_LOWERED_MACHINES
+    requires caller < 4294967294u64 && callee < 4294967294u64
     requires block <= 4294967294u64
 {
     let node_index: u64 = graph.block_call_count;
@@ -1967,7 +1961,6 @@ machine record_site(
                 @mutable graph.block_call_heads.count,
                 @mutable graph.block_call_heads.overflowed,
                 block,
-                |lowered_program|::MAX_LOWERED_BLOCKS,
                 (node_index + 1u64) as u32
             );
             match graph.block_call_heads.overflowed {
@@ -1987,7 +1980,6 @@ machine record_site(
                 @mutable graph.tail_callers.count,
                 @mutable graph.tail_callers.overflowed,
                 block,
-                |lowered_program|::MAX_LOWERED_BLOCKS,
                 (caller + 1) as u32
             );
             match row > 0u64 && row - 1u64 < graph.tail_callers.callees.length {
@@ -2023,7 +2015,7 @@ machine rank_at_call(
     block: u64,
     index: u64
 ) -> Rank
-    requires caller < |lowered_program|::MAX_LOWERED_MACHINES
+    requires caller < program.machines.length && caller < 4294967294u64
 {
     mutable source: Rank = rank(program, facts, caller, index);
     let owner: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, caller);
@@ -2082,7 +2074,7 @@ machine compare_ranks(
     count: u64,
     prefix: Comparison
 ) -> Comparison
-    requires caller < |lowered_program|::MAX_LOWERED_MACHINES && callee < |lowered_program|::MAX_LOWERED_MACHINES && index <= count
+    requires caller < program.machines.length && callee < program.machines.length && caller < 4294967294u64 && callee < 4294967294u64 && index <= count
     terminates by count - index
 {
     let outcome: Comparison = match {
@@ -2129,7 +2121,7 @@ machine compare_with_dominators(
     target: Rank,
     call: |lowered_program|::LoweredInst
 ) -> Comparison
-    requires caller < |lowered_program|::MAX_LOWERED_MACHINES
+    requires caller < program.machines.length && caller < 4294967294u64
 {
     let argument: u64 = (call.arg_b as u64) +| target.parameter;
     let owner: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, caller);
@@ -3560,7 +3552,7 @@ machine is_tail_return_call(
     instruction: u32,
     value: u64
 ) -> bool8
-    requires caller_slot < |lowered_program|::MAX_LOWERED_MACHINES
+    requires caller_slot < program.machines.length
 {
     let block_end: u64 = (body.inst_start as u64) + (body.inst_count as u64);
     let at_end: bool8 = value == block_end;
@@ -3640,7 +3632,7 @@ public machine record(
     let value: u64 = instruction as u64;
     match {
         !|checked|::is_ok(verdict) -> {},
-        caller == 0 || callee == 0 || caller_slot >= |lowered_program|::MAX_LOWERED_MACHINES || callee_slot >= |lowered_program|::MAX_LOWERED_MACHINES || owner == 0 || owner > program.blocks.length || value == 0 || value > program.insts.length ->
+        caller == 0 || callee == 0 || caller > program.machine_count || callee > program.machine_count || caller_slot >= program.machines.length || callee_slot >= program.machines.length || caller_slot >= 4294967294u64 || callee_slot >= 4294967294u64 || owner == 0 || owner > program.blocks.length || value == 0 || value > program.insts.length ->
             |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_INVALID_CALL_TARGET, caller, block_id, instruction, callee),
         !permits(@program.reach, @program.reach, |ceilings|::AXIS_REACH, caller_slot, callee_slot) || !permits(@program.entries, @program.entries, |ceilings|::AXIS_ENTRIES, caller_slot, callee_slot) ->
             |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_PRECONDITION, caller, block_id, instruction, callee),
@@ -3689,7 +3681,7 @@ public machine record(
             // but cannot supply an ordinary progress proof to a consumer.
             match kind != EDGE_UNPROVED && !|lowered_program|::progress_at(program, caller_slot).may_diverge {
                 true -> {
-                    match value > |checked|::CHECKED_VALUE_HANDLE_LIMIT || caller > |lowered_program|::MAX_LOWERED_MACHINES || callee > |lowered_program|::MAX_LOWERED_MACHINES {
+                    match value > |checked|::CHECKED_VALUE_HANDLE_LIMIT {
                         true -> {
                             workspace.calls.overflowed = true;
                         },
@@ -4399,7 +4391,7 @@ public machine check(
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
     reaches |virtual_memory|::OsPageMemory
-    requires count <= |lowered_program|::MAX_LOWERED_MACHINES
+    requires count <= (program.machine_count as u64)
 {
     match {
         !|checked|::is_ok(verdict) -> {},
@@ -4460,7 +4452,7 @@ public machine check(
         verdict: @mutable |checked|::CheckedProgramVerdict
     )
         reaches |virtual_memory|::OsPageMemory
-        requires count <= |lowered_program|::MAX_LOWERED_MACHINES
+        requires count <= (program.machine_count as u64)
     {
         match tarjan_a_create(count, edge_count) {
             TarjanScratchACreate::Failed -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
@@ -4536,7 +4528,7 @@ public machine check(
         cyclic_fail: @mutable [bool8]
     )
         reaches |virtual_memory|::OsPageMemory
-        requires count <= |lowered_program|::MAX_LOWERED_MACHINES
+        requires count <= (program.machine_count as u64)
         requires count <= head_u64.length && edge_count <= edge_to_u64.length && edge_count <= edge_next_u64.length
         requires count <= disc.length && count <= low.length && count <= on_stack.length
         requires count <= t_stack.length && count <= dfs_node.length && count <= dfs_edge.length
@@ -4627,7 +4619,7 @@ public machine check(
                 match caller > 0 && caller <= components.length && callee > 0 && callee <= components.length && components[caller - 1] == components[callee - 1] {
                     true -> {
                         let component: u64 = components[caller - 1];
-                        match component <= |lowered_program|::MAX_LOWERED_MACHINES {
+                        match component <= components.length && component <= 4294967294u64 {
                             true -> {
                                 mutable updated_row: |checked|::ProgressCall = entry_row;
                                 updated_row.component = component as u32;
@@ -4650,7 +4642,7 @@ public machine check(
         limit: u64,
         out_head: @mutable [u64]
     )
-        requires slot <= limit && limit <= |lowered_program|::MAX_LOWERED_MACHINES && limit <= out_head.length
+        requires slot <= limit && limit <= out_head.length
         terminates by limit - slot
     {
         match slot < limit {
@@ -4780,7 +4772,7 @@ public machine check(
         slot: u64,
         remaining: u64
     ) -> bool8
-        requires slot < |lowered_program|::MAX_LOWERED_MACHINES
+        requires slot < (program.machine_count as u64)
         terminates by remaining
     {
         let outcome: bool8 = match {
@@ -4804,7 +4796,7 @@ public machine check(
         cyclic_fail: @[bool8],
         verdict: @mutable |checked|::CheckedProgramVerdict
     )
-        requires index <= count && count <= |lowered_program|::MAX_LOWERED_MACHINES && count <= cyclic_fail.length
+        requires index <= count && count <= (program.machine_count as u64) && count <= cyclic_fail.length
         terminates by count - index
     {
         match {
@@ -4860,7 +4852,8 @@ public machine permits_provider(
     provider_slot: u64
 ) -> bool8 {
     let outcome: bool8 = match {
-        provider_slot >= |lowered_program|::MAX_LOWERED_MACHINES -> false,
+        program.reach.overflowed || program.entries.overflowed || provider_slot >= (program.machine_count as u64) || provider_slot >= program.machines.length ->
+            false,
         |lowered_program|::service_row_count(@program.reach, provider_slot) == 0 && |lowered_program|::service_row_count(@program.entries, provider_slot) == 0 ->
             true,
         _ -> {
@@ -4884,18 +4877,14 @@ machine permits(
     caller: u64,
     callee: u64
 ) -> bool8 {
-    let caller_count: u64 = |lowered_program|::service_row_count(rows, caller);
-    let callee_count: u64 = |lowered_program|::service_row_count(targets, callee);
-    let caller_start: u64 = |lowered_program|::service_row_base(rows, caller);
-    let callee_start: u64 = |lowered_program|::service_row_base(targets, callee);
-    let ceiling: @[u64] = |lowered_program|::service_row_symbols_slice(rows);
-    let contributes: @[u64] = |lowered_program|::service_row_symbols_slice(targets);
+    let caller_row: @[u64] = |lowered_program|::service_row_symbols(rows, caller);
+    let callee_row: @[u64] = |lowered_program|::service_row_symbols(targets, callee);
     let outcome: bool8 = match {
         rows.overflowed || targets.overflowed -> false,
-        callee_count == 0 -> true,
-        !valid_row(rows, caller, caller_count) || !valid_row(targets, callee, callee_count) -> false,
-        caller_start > ceiling.length || caller_count > ceiling.length - caller_start -> false,
-        callee_start > contributes.length || callee_count > contributes.length - callee_start -> false,
+        caller_row.length != |lowered_program|::service_row_count(rows, caller) || callee_row.length != |lowered_program|::service_row_count(targets, callee) ->
+            false,
+        callee_row.length == 0 -> true,
+        caller_row.length == 0 || caller >= rows.rows.length || callee >= targets.rows.length -> false,
         _ -> {
             // This path needs the verdict only. The checker records excess
             // independently of whether a caller requests diagnostic details.
@@ -4904,25 +4893,16 @@ machine permits(
                 axis,
                 false,
                 false,
-                @ceiling[caller_start..],
-                caller_count,
-                @contributes[callee_start..],
-                callee_count,
+                caller_row,
+                caller_row.length,
+                callee_row,
+                callee_row.length,
                 @mutable omitted[..]
             );
             checked_row.ok
         }
     };
     outcome
-
-    machine valid_row(
-        rows: @|lowered_program|::ServiceRows,
-        slot: u64,
-        count: u64
-    ) -> bool8 {
-        let headers: @[|lowered_program|::ServiceRowHeader] = |dynamic_buffer|::as_slice::<|lowered_program|::ServiceRowHeader>(@rows.rows);
-        slot < headers.length && count > 0 && count <= headers[slot].capacity && headers[slot].row_slot > 0 && (headers[slot].row_slot as u64) <= rows.row_count
-    }
 }
 
 // Discover the distinct scalar measures which can reach an unranked helper.
@@ -4936,7 +4916,7 @@ machine prepare_inheritance(
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
     reaches |virtual_memory|::OsPageMemory
-    requires count <= |lowered_program|::MAX_LOWERED_MACHINES
+    requires count <= (program.machine_count as u64)
 {
     collect_templates(graph, program, facts, 0u64, count, verdict)
 
@@ -4948,7 +4928,7 @@ machine prepare_inheritance(
         count: u64,
         verdict: @mutable |checked|::CheckedProgramVerdict
     )
-        requires slot <= count && count <= |lowered_program|::MAX_LOWERED_MACHINES
+        requires slot <= count && count <= (program.machine_count as u64)
         terminates by count - slot
     {
         match slot < count && |checked|::is_ok(verdict) {
@@ -5021,7 +5001,7 @@ machine observe_rank_site(
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
     reaches |virtual_memory|::OsPageMemory
-    requires caller < |lowered_program|::MAX_LOWERED_MACHINES && callee < |lowered_program|::MAX_LOWERED_MACHINES
+    requires caller < program.machines.length && callee < program.machines.length && caller < 4294967294u64 && callee < 4294967294u64
 {
     let source_count: u64 = |lowered_program|::progress_at(program, caller).rank_count as u64;
     let target_count: u64 = |lowered_program|::progress_at(program, callee).rank_count as u64;
@@ -5251,7 +5231,7 @@ machine refine_inherited_scc_ranks(
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
     reaches |virtual_memory|::OsPageMemory
-    requires count <= |lowered_program|::MAX_LOWERED_MACHINES
+    requires count <= (program.machine_count as u64)
 {
     match {
         graph.observations.sites.length == 0u64 -> {},
@@ -5271,7 +5251,7 @@ machine refine_inherited_scc_ranks(
         verdict: @mutable |checked|::CheckedProgramVerdict
     )
         reaches |virtual_memory|::OsPageMemory
-        requires count <= |lowered_program|::MAX_LOWERED_MACHINES
+        requires count <= (program.machine_count as u64)
     {
         match |dynamic_buffer|::allocate_zeroed::<ScalarMeasure>(count) {
             |dynamic_buffer|::CreateOutcome::Failed -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
@@ -5292,7 +5272,7 @@ machine refine_inherited_scc_ranks(
         ranks: @mutable [ScalarMeasure],
         verdict: @mutable |checked|::CheckedProgramVerdict
     )
-        requires count <= |lowered_program|::MAX_LOWERED_MACHINES && count <= ranks.length
+        requires count <= (program.machine_count as u64) && count <= ranks.length
     {
         seed_ranks(graph, program, facts, 0u64, count, ranks);
         // A productive pass fills at least one empty rank. No rank is replaced.
@@ -5316,7 +5296,7 @@ machine refine_inherited_scc_ranks(
         count: u64,
         out: @mutable [ScalarMeasure]
     )
-        requires slot <= count && count <= |lowered_program|::MAX_LOWERED_MACHINES && count <= out.length
+        requires slot <= count && count <= (program.machine_count as u64) && count <= out.length
         terminates by count - slot
     {
         match slot < count {
@@ -5350,7 +5330,7 @@ machine refine_inherited_scc_ranks(
         any_changed: bool8,
         ranks: @mutable [ScalarMeasure]
     ) -> bool8
-        requires count <= |lowered_program|::MAX_LOWERED_MACHINES && count <= ranks.length
+        requires count <= (program.machine_count as u64) && count <= ranks.length
         terminates by passes_left
     {
         let outcome: bool8 = match passes_left == 0u64 {
@@ -5376,7 +5356,7 @@ machine refine_inherited_scc_ranks(
         limit: u64,
         changed: bool8
     ) -> bool8
-        requires count <= |lowered_program|::MAX_LOWERED_MACHINES && count <= ranks.length && index <= limit
+        requires count <= (program.machine_count as u64) && count <= ranks.length && index <= limit
         terminates by limit - index
     {
         let sites: @[RankSite] = |dynamic_buffer|::as_slice::<RankSite>(@graph.observations.sites);
@@ -5661,14 +5641,11 @@ machine is_callee_param_expr(
 // `v +/- C` / `v` (monotone) of its single parameter.
 machine analyze_computed_callee(
     program: @|lowered_program|::LoweredProgram,
-    callee_slot: u64
-) -> ComputedCalleeAnalysis
-    requires callee_slot < |lowered_program|::MAX_LOWERED_MACHINES
-{
-    let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_slot);
+    callee: @|lowered_program|::LoweredMachine
+) -> ComputedCalleeAnalysis {
     let block_slot: u64 = callee.block_start as u64;
     let outcome: ComputedCalleeAnalysis = match {
-        callee.param_count != 1u32 || callee.block_count != 1u32 || callee.param_start >= 4294967295u32 || |lowered_program|::progress_at(program, callee_slot).may_diverge || block_slot >= program.blocks.length || block_slot >= (program.block_count as u64) ->
+        callee.param_count != 1u32 || callee.block_count != 1u32 || callee.param_start >= 4294967295u32 || block_slot >= program.blocks.length || block_slot >= (program.block_count as u64) ->
             ComputedCalleeAnalysis { .. },
         _ -> {
             let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_slot);
@@ -5758,21 +5735,16 @@ machine analyze_computed_callee(
 }
 
 machine measure_range_well_founded(
-    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
-    callee_slot: u64,
+    entry: |lowered_program|::EntryRange,
     spec: |lowered_program|::MeasureSpec,
     analysis: ComputedCalleeAnalysis,
     prog: |lowered_program|::RankingComponent
-) -> bool8
-    requires callee_slot < |lowered_program|::MAX_LOWERED_MACHINES
-{
+) -> bool8 {
     let ret_signed: bool8 = |types|::type_data_a(@facts.pool, spec.return_type) == 1u32;
     let ret_carrier: |checked|::Interval = |branch_bounds|::carrier(|scalar_facts|::int_type_bit_width(facts, spec.return_type), ret_signed);
     let param_signed: bool8 = |types|::type_data_a(@facts.pool, spec.param_type) == 1u32;
     let param_carrier: |checked|::Interval = |branch_bounds|::carrier(|scalar_facts|::int_type_bit_width(facts, spec.param_type), param_signed);
-    let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_slot);
-    let entry: |lowered_program|::EntryRange = |lowered_program|::local_entry_range_at(program, callee.param_start as u64);
     let domain: |checked|::Interval = match entry {
         |lowered_program|::EntryRange::Bounded { minimum, maximum } -> {
             let lo: i128 = match minimum > param_carrier.minimum {
@@ -5893,11 +5865,19 @@ machine measure_rank(
         spec.kind == |lowered_program|::MEASURE_KIND_COMPUTED_CALL -> {
             let callee_id: u32 = |lowered_program|::find_machine_by_sym(program, spec.callee_symbol);
             let callee_slot: u64 = (callee_id as u64) -| 1u64;
-            match callee_id == 0u32 || callee_slot >= (program.machine_count as u64) || callee_slot >= program.machines.length || callee_slot >= |lowered_program|::MAX_LOWERED_MACHINES {
-                true -> Rank { .. },
-                false -> {
-                    let analysis: ComputedCalleeAnalysis = analyze_computed_callee(program, callee_slot);
-                    match !analysis.valid || !measure_range_well_founded(program, facts, callee_slot, spec, analysis, prog) {
+            match callee_id != 0u32 && callee_slot < (program.machine_count as u64) && callee_slot < program.machines.length && callee_slot < 4294967294u64
+                    && !|lowered_program|::progress_at(program, callee_slot).may_diverge {
+                false -> Rank { .. },
+                true -> {
+                    let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_slot);
+                    let analysis: ComputedCalleeAnalysis = analyze_computed_callee(program, @callee);
+                    match !analysis.valid || !measure_range_well_founded(
+                            facts,
+                            |lowered_program|::local_entry_range_at(program, callee.param_start as u64),
+                            spec,
+                            analysis,
+                            prog
+                        ) {
                         true -> Rank { .. },
                         false ->
                             match {
@@ -6112,7 +6092,7 @@ machine scan_container_mutations(
     call_inst_id: u64,
     source: Rank
 ) -> IndexedWriteScan
-    requires caller < |lowered_program|::MAX_LOWERED_MACHINES
+    requires caller < program.machines.length && caller < 4294967294u64
 {
     let owner: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, caller);
     let block_start: u64 = owner.block_start as u64;
@@ -6348,7 +6328,7 @@ machine compare_measure_rank(
     target: Rank,
     call: |lowered_program|::LoweredInst
 ) -> Comparison
-    requires caller < |lowered_program|::MAX_LOWERED_MACHINES
+    requires caller < program.machines.length && caller < 4294967294u64
 {
     let arg_slot: u64 = (call.arg_b as u64) +| target.parameter;
     let outcome: Comparison = match target.parameter >= call.imm_u64 || arg_slot >= program.args.length {

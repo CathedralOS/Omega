@@ -1,6 +1,7 @@
 use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
 use proofs/bounds/arithmetic/integer_bounds.omg;
 use bounds/scalar_facts.omg;
+use bounds/embed_equations.omg;
 use {lowered_program_names}/reference_storage.omg as value_storage;
 use {lowered_program_names}/return_facts.omg;
 use {lowered_program_names}/borrow_facts.omg;
@@ -63,7 +64,7 @@ machine origin(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     slot: u64
 ) -> Projection
-    requires slot < |lowered_program|::MAX_LOWERED_INSTS
+    requires slot < 4294967295u64
 {
     Projection {
         value: (slot + 1) as u32,
@@ -232,13 +233,11 @@ machine distinct_indices(
         true -> right_stable,
         false -> |bounds|::loaded_local(program, right_peeled)
     };
-    let symbolic_distinct: bool8 = machine_idx != 0u32 && left_local != 0u32 && right_local != 0u32 && left_local != right_local && (embed_neq_locals(
+    let symbolic_distinct: bool8 = machine_idx != 0u32 && left_local != 0u32 && right_local != 0u32 && left_local != right_local && (|embed_equations|::has_parameter_inequality(
         program,
         machine_idx,
         left_local,
-        right_local,
-        0u64,
-        program.embed_equation_count
+        right_local
     ) || strict_comparison_locals(program, (machine_idx - 1u32) as u64, left_local, right_local, 0u64, program.comparison_count) || branch_neq_locals(
         program,
         workspace,
@@ -248,36 +247,6 @@ machine distinct_indices(
         right_local
     ));
     const_distinct || range_distinct || symbolic_distinct
-
-    machine embed_neq_locals(
-        program: @|lowered_program|::LoweredProgram,
-        machine_idx: u32,
-        left_local: u32,
-        right_local: u32,
-        index: u64,
-        limit: u64
-    ) -> bool8
-        requires index <= limit
-        terminates by limit - index
-    {
-        let outcome: bool8 = match index >= limit || index >= program.embed_equations.length {
-            true -> false,
-            false -> {
-                let eq_row: |lowered_program|::EmbedEquation = |lowered_program|::embed_equations_at(program, index);
-                let matches_row: bool8 = eq_row.machine_id == machine_idx && !eq_row.is_ensures && eq_row.relation == |lowered_program|::EMBED_REL_NEQ
-                    && eq_row.guard_kind == |lowered_program|::EMBED_GUARD_NONE && eq_row.term_count == 2u8 && eq_row.terms[0].first.kind == |lowered_program|::EMBED_ATOM_NONE
-                    && eq_row.terms[1].first.kind == |lowered_program|::EMBED_ATOM_NONE && eq_row.terms[0].second.kind == |lowered_program|::EMBED_ATOM_PARAM
-                    && eq_row.terms[1].second.kind == |lowered_program|::EMBED_ATOM_PARAM && ((eq_row.terms[0].coeff == 1i64 && eq_row.terms[1].coeff == -1i64)
-                    || (eq_row.terms[0].coeff == -1i64 && eq_row.terms[1].coeff == 1i64)) && ((eq_row.terms[0].second.local == left_local && eq_row.terms[1].second.local == right_local)
-                    || (eq_row.terms[0].second.local == right_local && eq_row.terms[1].second.local == left_local));
-                match matches_row {
-                    true -> true,
-                    false -> embed_neq_locals(program, machine_idx, left_local, right_local, index + 1u64, limit)
-                }
-            }
-        };
-        outcome
-    }
 
     machine strict_comparison_locals(
         program: @|lowered_program|::LoweredProgram,
@@ -2760,7 +2729,7 @@ machine active_match_inherited(
             let target: u64 = loan.target as u64;
             let previous: u64 = loan.previous as u64;
             match {
-                target == 0 || target > |lowered_program|::MAX_LOWERED_INSTS || !|check_workspace|::inst_slot_in_window(workspace, target -1) || previous >= handle ->
+                target == 0 || target >(program.inst_count as u64) || !|check_workspace|::inst_slot_in_window(workspace, target -1) || previous >= handle ->
                     false,
                 |check_workspace|::val_origin_local_at(workspace, target -1) != requested.root -> false,
                 matches_loan(program, origin(workspace, target -1), |instruction_shapes|::reference_access(loan.access), requested, query) -> true,
@@ -2839,8 +2808,7 @@ machine active_match(
                 inst_id
             );
             match {
-                target == 0 || target > |lowered_program|::MAX_LOWERED_INSTS || !|check_workspace|::inst_slot_in_window(workspace, target -1) || previous >= handle ->
-                    invalid,
+                target == 0 || !|check_workspace|::inst_slot_in_window(workspace, target -1) || previous >= handle -> invalid,
                 |check_workspace|::val_origin_local_at(workspace, target -1) != requested.root -> invalid,
                 !writing_through_self && !reborrowing_upgrade_source && !disjoint_windows && !deferred_call_non_overlap && matches_loan_with_context(program, workspace, verdict, machine_idx, block_idx, origin(workspace, target -1), |instruction_shapes|::reference_access(loan.access), requested, query) && !loan_dead_before(program, workspace, verdict, machine_idx, block_idx, inst_id, loan) ->
                     true,
@@ -2859,7 +2827,7 @@ machine already_inherited(
 ) -> bool8 {
     let value: u64 = target as u64;
     let outcome: bool8 = match {
-        value == 0 || value > |lowered_program|::MAX_LOWERED_INSTS || !|check_workspace|::inst_slot_in_window(workspace, value - 1) -> false,
+        value == 0 || !|check_workspace|::inst_slot_in_window(workspace, value - 1) -> false,
         _ -> {
             let place: Projection = origin(workspace, value - 1);
             let root: u64 = place.root as u64;
@@ -2908,7 +2876,7 @@ machine check_access_against_active_loans(
     let root: u64 = root_local as u64;
     match {
         root_local == |lowered_program|::LOCAL_NONE || workspace.loan_count == 0 -> {},
-        root == 0 || root > |lowered_program|::MAX_LOWERED_LOCALS || !|check_workspace|::loan_head_in_window(workspace, root - 1) ->
+        root == 0 || !|check_workspace|::loan_head_in_window(workspace, root - 1) ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, root_local),
         _ -> {
             match active_match(
@@ -2945,7 +2913,7 @@ machine register_and_check_borrow(
         !|cverdict|::is_ok(verdict) -> {},
         access == |s6_loans|::REF_NONE ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, inst_id, raw_access),
-        target == 0 || target > |lowered_program|::MAX_LOWERED_INSTS || !|check_workspace|::inst_slot_in_window(workspace, target -1) -> {},
+        target == 0 || !|check_workspace|::inst_slot_in_window(workspace, target -1) -> {},
         _ -> {
             let place: Projection = origin(workspace, target -1);
             let root: u64 = place.root as u64;
@@ -2955,7 +2923,7 @@ machine register_and_check_borrow(
                 place.root == |lowered_program|::LOCAL_NONE && !exclusive -> {},
                 place.root == |lowered_program|::LOCAL_NONE ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE, machine_idx, block_idx, inst_id, place.root),
-                root == 0 || root > |lowered_program|::MAX_LOWERED_LOCALS || !|check_workspace|::loan_head_in_window(workspace, root - 1) ->
+                root == 0 || !|check_workspace|::loan_head_in_window(workspace, root - 1) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, place.root),
                 exclusive && !|lowered_program|::locals_at(program, root - 1).is_mutable && !|check_workspace|::val_projection_writable_at(workspace, target -1) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE, machine_idx, block_idx, inst_id, place.root),
@@ -2998,14 +2966,14 @@ machine register_and_check_upgrade_borrow(
     let target: u64 = target_val as u64;
     match {
         !|cverdict|::is_ok(verdict) -> {},
-        target == 0 || target > |lowered_program|::MAX_LOWERED_INSTS || !|check_workspace|::inst_slot_in_window(workspace, target -1) -> {},
+        target == 0 || !|check_workspace|::inst_slot_in_window(workspace, target -1) -> {},
         _ -> {
             let place: Projection = origin(workspace, target -1);
             let root: u64 = place.root as u64;
             let count: u64 = workspace.loan_count;
             match {
                 place.root == |lowered_program|::LOCAL_NONE -> {},
-                root == 0 || root > |lowered_program|::MAX_LOWERED_LOCALS || !|check_workspace|::loan_head_in_window(workspace, root - 1) ->
+                root == 0 || !|check_workspace|::loan_head_in_window(workspace, root - 1) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, place.root),
                 active_match(program, workspace, verdict, place, LoanQuery::Upgrade { source: target_val }, machine_idx, block_idx, inst_id, |check_workspace|::loan_head_at(workspace, root - 1) as u64) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, inst_id, place.root),
@@ -3131,7 +3099,7 @@ machine expose_reference_arguments(
     match {
         |lowered_types|::type_kind(@facts.pool, call.type_id as u32) != |lowered_types|::TY_KIND_REFERENCE || !|instruction_shapes|::reference_allows_write(facts, call.type_id as u32) -> {},
         _ -> {
-            let selected: u32 = selected_reference(program, facts, call, callee, callee.entry_block, |lowered_program|::MAX_LOWERED_BLOCKS);
+            let selected: u32 = selected_reference(program, facts, call, callee, callee.entry_block, program.block_count as u64);
             invalidate(program, facts, call, selected, states, workspace, call.imm_u64)
         }
     };
@@ -3165,7 +3133,7 @@ machine expose_reference_arguments(
                             true -> {
                                 let root: u64 = |check_workspace|::val_origin_local_at(workspace, source - 1) as u64;
                                 let local: u64 = root -| 1;
-                                match root > 0 && local < |lowered_program|::MAX_LOWERED_LOCALS {
+                                match root > 0 && local < (program.local_count as u64) {
                                     true -> forget_scalar(states, local),
                                     false -> {}
                                 };
@@ -3184,9 +3152,7 @@ machine expose_reference_arguments(
 machine forget_scalar(
     states: @mutable |check_workspace|::LocalStateTable,
     root: u64
-)
-    requires root < |lowered_program|::MAX_LOWERED_LOCALS
-{
+) {
     |check_workspace|::set_state_range(states, root, |cverdict|::Interval { .. });
     |check_workspace|::set_state_kb(states, root, 0u64, 0u64, 64u32);
 }
@@ -3459,7 +3425,7 @@ machine peeled_call_selected_reference(
                         inner_call,
                         |lowered_program|::machines_at(program, cslot),
                         |lowered_program|::machines_at(program, cslot).entry_block,
-                        |lowered_program|::MAX_LOWERED_BLOCKS
+                        program.block_count as u64
                     ),
                 false -> 0u32
             }
@@ -5546,8 +5512,10 @@ machine register_call_result_borrows(
                     false -> {},
                     true -> {
                         let actual_u64: u64 = call_argument_id(program, call, offset + 1u64);
-                        match actual_u64 > 0u64 && actual_u64 <= (program.inst_count as u64) && actual_u64 <= program.insts.length && actual_u64 <= |lowered_program|::MAX_LOWERED_INSTS
-                                && |check_workspace|::inst_slot_in_window(workspace, actual_u64 - 1u64) {
+                        match actual_u64 > 0u64 && actual_u64 <= (program.inst_count as u64) && actual_u64 <= program.insts.length && |check_workspace|::inst_slot_in_window(
+                                workspace,
+                                actual_u64 - 1u64
+                            ) {
                             false -> {},
                             true -> {
                                 let actual_slot: u64 = actual_u64 - 1u64;
@@ -5629,11 +5597,11 @@ machine retire_temporary_loans_masked(
             let instruction_id: u64 = loan.instruction as u64;
             let target: u64 = loan.target as u64;
             match {
-                instruction_id == 0 || !|check_workspace|::inst_slot_in_window(workspace, instruction_id - 1) || target == 0 || target > |lowered_program|::MAX_LOWERED_INSTS || !|check_workspace|::inst_slot_in_window(workspace, target -1) -> {},
+                instruction_id == 0 || !|check_workspace|::inst_slot_in_window(workspace, instruction_id - 1) || target == 0 || !|check_workspace|::inst_slot_in_window(workspace, target -1) -> {},
                 _ -> {
                     let root: u64 = |check_workspace|::val_origin_local_at(workspace, target -1) as u64;
                     match {
-                        root == 0 || root > |lowered_program|::MAX_LOWERED_LOCALS || !|check_workspace|::loan_head_in_window(workspace, root - 1) || |check_workspace|::loan_head_at(workspace, root - 1) as u64 != count -> {},
+                        root == 0 || !|check_workspace|::loan_head_in_window(workspace, root - 1) || |check_workspace|::loan_head_at(workspace, root - 1) as u64 != count -> {},
                         _ -> {
                             let preserved: bool8 = (preserve_mask & 1u64) != 0u64;
                             match may_write && !preserved && (loan.access == |lowered_types|::REF_ACCESS_MUTABLE || loan.access == |lowered_types|::REF_ACCESS_WRITE_ONLY) {
@@ -5660,9 +5628,7 @@ machine record_local_origin(
     instruction: |lowered_program|::LoweredInst,
     slot: u64,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace
-)
-    requires slot < |lowered_program|::MAX_LOWERED_INSTS
-{
+) {
     |check_workspace|::set_val_origin_local(workspace, slot, instruction.arg_a);
     |check_workspace|::set_val_origin_has_field(workspace, slot, false);
     |check_workspace|::set_val_projection_writable(
@@ -5685,7 +5651,7 @@ machine record_projection(
     parent: u64,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace
 )
-    requires slot < |lowered_program|::MAX_LOWERED_INSTS && parent < |lowered_program|::MAX_LOWERED_INSTS
+    requires parent < (program.inst_count as u64)
 {
     let writable: bool8 = |lowered_types|::type_kind(@facts.pool, inst.type_id as u32) != |lowered_types|::TY_KIND_REFERENCE || |instruction_shapes|::reference_allows_write(
         facts,
@@ -5738,7 +5704,7 @@ machine check_projected_write(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) {
     let receiver: u32 = instruction.arg_a;
-    match |cverdict|::is_ok(verdict) && receiver > 0 && ((receiver - 1) as u64) < |lowered_program|::MAX_LOWERED_INSTS {
+    match |cverdict|::is_ok(verdict) && receiver > 0 && ((receiver - 1) as u64) < (program.inst_count as u64) {
         false -> {},
         true -> {
             let slot: u64 = (receiver - 1) as u64;
@@ -6922,14 +6888,14 @@ public machine borrow_preserves_opaque_owner(
         tasks: @mutable [OpaqueCalleeTask; 64],
         count: u64
     ) -> OpaqueCalleePush
-        requires offset <= |lowered_program|::MAX_LOWERED_ARGS && callee_slot < program.machines.length && count <= 64u64
-        terminates by |lowered_program|::MAX_LOWERED_ARGS - offset
+        requires offset <= call_inst.imm_u64 && callee_slot < program.machines.length && count <= 64u64
+        terminates by call_inst.imm_u64 - offset
     {
-        let outcome: OpaqueCalleePush = match offset >= call_inst.imm_u64 || offset >= |lowered_program|::MAX_LOWERED_ARGS {
+        let outcome: OpaqueCalleePush = match offset == call_inst.imm_u64 {
             true -> OpaqueCalleePush { ok: true, count: count },
             false -> {
                 let position: u64 = (call_inst.arg_b as u64) +| offset;
-                match position >= program.args.length || position >= (program.arg_count as u64) {
+                match position >= program.args.length || position >= (program.arg_count as u64) || offset >= 4294967295u64 {
                     true -> OpaqueCalleePush { ok: false, count: count },
                     false ->
                         match |lowered_program|::args_at(program, position) == needle {

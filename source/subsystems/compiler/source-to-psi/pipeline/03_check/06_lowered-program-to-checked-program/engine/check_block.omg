@@ -107,7 +107,8 @@ machine check_block(
     |value_transfer|::seed_restorable_partial_moves(program, local_start as u64, local_count as u64, machine_idx, states, workspace);
     |check_workspace|::clear_active_loans(workspace);
 
-    match ibase <= |lowered_program|::MAX_LOWERED_INSTS && icount <= |lowered_program|::MAX_LOWERED_INSTS - ibase {
+    match ibase <= (program.inst_count as u64) && icount <= (program.inst_count as u64) - ibase && ibase <= program.insts.length && icount <= program.insts.length - ibase
+            && ibase + icount <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
         true -> {
             |cverdict|::expose_value_count(verdict, ibase + icount);
             loop_insts(
@@ -196,7 +197,7 @@ machine check_block(
                     match workspace.normal_path && return_type != |lowered_types|::TYPE_NONE && return_type != |lowered_types|::TYPE_UNIT {
                         true -> {
                             |ssa|::check_ssa_use_at_terminator(block.term_val_a, block_local_slot, machine_idx, block_id, workspace, verdict);
-                            match |cverdict|::is_ok(verdict) && block.term_val_a > 0u32 && ((block.term_val_a - 1u32) as u64) < |lowered_program|::MAX_LOWERED_INSTS {
+                            match |cverdict|::is_ok(verdict) && block.term_val_a > 0u32 && ((block.term_val_a - 1u32) as u64) < (program.inst_count as u64) {
                                 true -> {
                                     let ret_slot: u64 = (block.term_val_a - 1u32) as u64;
                                     let ret_root: u32 = |check_workspace|::val_origin_local_at(workspace, ret_slot);
@@ -218,7 +219,7 @@ machine check_block(
                                 },
                                 false -> {}
                             };
-                            match |cverdict|::is_ok(verdict) && block.term_val_a > 0u32 && ((block.term_val_a - 1u32) as u64) < |lowered_program|::MAX_LOWERED_INSTS {
+                            match |cverdict|::is_ok(verdict) && block.term_val_a > 0u32 && ((block.term_val_a - 1u32) as u64) < (program.inst_count as u64) {
                                 true -> {
                                     let return_value_type: u32 = |lowered_program|::insts_at(program, (block.term_val_a - 1u32) as u64).type_id as u32;
                                     let return_type_valid: bool8 = return_value_type != |lowered_types|::TYPE_NONE && (|lowered_types|::runtime_types_compatible(
@@ -280,7 +281,7 @@ machine check_block(
                 },
                 block.terminator_kind == |lowered_program|::TERM_BRANCH -> {
                     |ssa|::check_ssa_use_at_terminator(block.term_val_a, block_local_slot, machine_idx, block_id, workspace, verdict);
-                    match |cverdict|::is_ok(verdict) && block.term_val_a > 0u32 && ((block.term_val_a - 1u32) as u64) < |lowered_program|::MAX_LOWERED_INSTS {
+                    match |cverdict|::is_ok(verdict) && block.term_val_a > 0u32 && ((block.term_val_a - 1u32) as u64) < (program.inst_count as u64) {
                         true -> {
                             let condition_type: u32 = |lowered_program|::insts_at(program, (block.term_val_a - 1u32) as u64).type_id as u32;
                             match condition_type == |lowered_types|::TYPE_NONE || !|lowered_types|::is_boolean_type(@facts.pool, condition_type) {
@@ -386,7 +387,8 @@ machine check_block(
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     )
         reaches |virtual_memory|::OsPageMemory
-        requires offset <= icount && ibase <= |lowered_program|::MAX_LOWERED_INSTS && icount <= |lowered_program|::MAX_LOWERED_INSTS - ibase
+        requires offset <= icount && ibase <= (program.inst_count as u64) && icount <= (program.inst_count as u64) - ibase
+        requires ibase + icount <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
         requires block_local_slot < 4294967294u64
         terminates by icount - offset
     {

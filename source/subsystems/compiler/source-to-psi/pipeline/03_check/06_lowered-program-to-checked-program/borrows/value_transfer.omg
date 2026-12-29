@@ -100,8 +100,9 @@ machine check_arg_list(
     // the argument table, just as for an owned call operand.
     let consumes: bool8 = inst.op == |lowered_program|::OP_CALL || inst.op == |lowered_program|::OP_BOUNDARY_CALL || inst.op == |lowered_program|::OP_INDIRECT_CALL
         || inst.op == |lowered_program|::OP_ARRAY_INIT || inst.op == |lowered_program|::OP_STRUCT_INIT || inst.op == |lowered_program|::OP_CASE_INIT;
-    transition first <= |lowered_program|::MAX_LOWERED_ARGS && count <= |lowered_program|::MAX_LOWERED_ARGS - first && first + count <= (program.arg_count as u64) {
-        true -> check(program, facts, inst, first, 0u64, count, consumes, inst_id, block, machine_idx, block_idx, states, workspace, verdict),
+    let end: u64 = first +| count;
+    transition first <= end && end <= (program.arg_count as u64) && end <= program.args.length && end <= 4294967294u64 {
+        true -> check(program, facts, inst, first, 0u64, end, consumes, inst_id, block, machine_idx, block_idx, states, workspace, verdict),
         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, first as u32)
     }
 
@@ -196,7 +197,7 @@ machine check_arg_list(
         inst: |lowered_program|::LoweredInst,
         at: u64,
         offset: u64,
-        remaining: u64,
+        end: u64,
         consumes: bool8,
         inst_id: u32,
         block: u64,
@@ -207,15 +208,15 @@ machine check_arg_list(
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     )
         requires block < 4294967294u64
-        requires at <= |lowered_program|::MAX_LOWERED_ARGS && remaining <= |lowered_program|::MAX_LOWERED_ARGS - at
-        terminates by remaining
+        requires at <= end && end <= program.args.length && end <= 4294967294u64
+        terminates by end - at
     {
-        match remaining > 0 && at < |lowered_program|::MAX_LOWERED_ARGS && |cverdict|::is_ok(verdict) {
+        match at < end && |cverdict|::is_ok(verdict) {
             true -> {
                 let value: u32 = |lowered_program|::args_at(program, at);
                 |ssa|::check_ssa_use(value, inst_id, block, machine_idx, block_idx, false, workspace, verdict);
                 let slot: u64 = (value as u64) -| 1;
-                match consumes && |cverdict|::is_ok(verdict) && slot < |lowered_program|::MAX_LOWERED_INSTS && slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+                match consumes && |cverdict|::is_ok(verdict) && slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                     true -> {
                         let shared: bool8 = formal_is_shared_reference(program, facts, inst, offset);
                         // A shared parameter may read through an exclusive reference
@@ -245,7 +246,7 @@ machine check_arg_list(
                     },
                     false -> {}
                 };
-                check(program, facts, inst, at + 1, offset +| 1u64, remaining - 1, consumes, inst_id, block, machine_idx, block_idx, states, workspace, verdict)
+                check(program, facts, inst, at + 1, offset +| 1u64, end, consumes, inst_id, block, machine_idx, block_idx, states, workspace, verdict)
             },
             false -> {}
         };
@@ -270,7 +271,7 @@ machine transfer_value(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires slot < |lowered_program|::MAX_LOWERED_INSTS && slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && block_local < 4294967294u64
+    requires slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && block_local < 4294967294u64
 {
     let source: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
     let kind: u8 = |lowered_types|::type_kind(@facts.pool, source.type_id as u32);
@@ -283,7 +284,7 @@ machine transfer_value(
     };
     let resident: u64 = (root as u64) -| 1;
     let record: u64 = owner -| 1;
-    let skip_transfer: bool8 = (kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE) || owner == 0 || record >= |lowered_program|::MAX_RECORD_SYMBOLS
+    let skip_transfer: bool8 = (kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE) || owner == 0 || record >= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT
         || !|lowered_program|::is_affine_record(program, record);
     let transfer_kind: AffineTransferKind = match skip_transfer {
         true -> AffineTransferKind::Skip,
@@ -331,10 +332,10 @@ machine transfer_value(
             let active_partial: bool8 = root != 0u32 && |check_workspace|::has_partial_move(workspace, root);
             let partial_conflict: bool8 = active_partial && (!field || restored_mutable_field || |check_workspace|::partial_move_variant(workspace, root) != source.imm_u64
                 || |check_workspace|::partial_field_is_moved(workspace, root, source.arg_b as u64));
-            let local_ready: bool8 = resident < |lowered_program|::MAX_LOWERED_LOCALS && (|check_workspace|::state_init_at(states, resident) || (field
+            let local_ready: bool8 = resident < (program.local_count as u64) && (|check_workspace|::state_init_at(states, resident) || (field
                 && !restored_mutable_field && active_partial));
             match {
-                root == 0 || resident >= |lowered_program|::MAX_LOWERED_LOCALS || already_moved || partial_conflict ->
+                root == 0 || resident >= (program.local_count as u64) || already_moved || partial_conflict ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
                 position == 0 && (resident >= program.locals.length || !local_store(program, facts, slot, inst_id, source, block_idx, states)) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
@@ -505,18 +506,17 @@ machine transfer_value(
         requires cursor <= limit && limit <= program.insts.length
         terminates by limit - cursor
     {
-        match cursor < limit && |cverdict|::is_ok(verdict) {
-            false -> {},
-            true -> {
+        match {
+            cursor >= limit || !|cverdict|::is_ok(verdict) -> {},
+            cursor >= (program.inst_count as u64) || !|check_workspace|::inst_slot_in_window(workspace, cursor) ->
+                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_id, block_id, call_inst_id, root),
+            _ -> {
                 let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
                 let reestablished: bool8 = row.op == |lowered_program|::OP_STORE_LOCAL && row.arg_a == root && row.imm_u64 == 0u64;
                 let reads_root: bool8 = (row.op == |lowered_program|::OP_LOAD_LOCAL && row.arg_a == root) || ((row.op == |lowered_program|::OP_BORROW
                     || row.op == |lowered_program|::OP_BORROW_AT || row.op == |lowered_program|::OP_FIELD_READ || row.op == |lowered_program|::OP_FIELD_WRITE
                     || row.op == |lowered_program|::OP_INDEX_READ || row.op == |lowered_program|::OP_INDEX_WRITE || row.op == |lowered_program|::OP_STORAGE_ADDRESS
-                    || row.op == |lowered_program|::OP_STORAGE_ALIGNMENT) && cursor < |lowered_program|::MAX_LOWERED_INSTS && |check_workspace|::val_origin_local_at(
-                    workspace,
-                    cursor
-                ) == root);
+                    || row.op == |lowered_program|::OP_STORAGE_ALIGNMENT) && |check_workspace|::val_origin_local_at(workspace, cursor) == root);
                 match {
                     reestablished -> {},
                     reads_root -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_id, block_id, call_inst_id, root),
@@ -534,7 +534,7 @@ machine transfer_value(
         workspace: @mutable |check_workspace|::MachineCheckWorkspace,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     )
-        requires slot < |lowered_program|::MAX_LOWERED_INSTS && slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && block < 4294967294u64
+        requires slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && block < 4294967294u64
     {
         match position == 0 {
             true -> |cverdict|::set_moved_into_local(verdict, slot, instruction),
@@ -639,7 +639,7 @@ machine transfer_value(
     ) -> bool8 {
         let kind: u8 = |lowered_types|::type_kind(@facts.pool, type_id);
         let owner: u64 = |lowered_types|::type_data_a(@facts.pool, type_id) as u64;
-        let is_affine: bool8 = (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && owner > 0u64 && (owner - 1u64) < |lowered_program|::MAX_RECORD_SYMBOLS
+        let is_affine: bool8 = (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && owner > 0u64 && (owner - 1u64) < |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT
             && |lowered_program|::is_affine_record(program, owner - 1u64);
         |value_storage|::reference_free(program, facts, type_id) && !is_affine
     }
@@ -1008,7 +1008,7 @@ machine transfer_value(
                                 || fkind == |lowered_types|::TY_KIND_FLOAT || fkind == |lowered_types|::TY_KIND_POLICY_INTEGER || fkind == |lowered_types|::TY_KIND_CONST_INTEGER
                                 || fkind == |lowered_types|::TY_KIND_STR || fkind == |lowered_types|::TY_KIND_SLICE || fkind == |lowered_types|::TY_KIND_REFERENCE
                                 || fkind == |lowered_types|::TY_KIND_MACHINE || ((fkind == |lowered_types|::TY_KIND_DATA || fkind == |lowered_types|::TY_KIND_GENERIC_INSTANCE)
-                                && fowner > 0u64 && (fowner - 1u64) < |lowered_program|::MAX_RECORD_SYMBOLS && !|lowered_program|::is_affine_record(
+                                && fowner > 0u64 && (fowner - 1u64) < |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT && !|lowered_program|::is_affine_record(
                                 program,
                                 fowner - 1u64
                             ));

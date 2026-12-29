@@ -372,7 +372,7 @@ machine actual_argument(
         false -> 0,
         true -> {
             let actual: u32 = |lowered_program|::args_at(program, position);
-            match actual > 0 && ((actual - 1) as u64) < |lowered_program|::MAX_LOWERED_INSTS && (actual as u64) < before {
+            match actual > 0 && ((actual - 1) as u64) < (program.inst_count as u64) && (actual as u64) < before {
                 false -> 0,
                 true ->
                     match |lowered_program|::insts_at(program, (actual - 1) as u64).type_id == expected {

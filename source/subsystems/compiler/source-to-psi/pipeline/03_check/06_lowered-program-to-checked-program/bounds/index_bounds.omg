@@ -228,7 +228,7 @@ machine same_collection_source(
         left_val == 0u32 || right_val == 0u32 -> false,
         left_val == right_val -> true,
         left_stable != |lowered_program|::LOCAL_NONE && left_stable == right_stable -> true,
-        ((left_val - 1u32) as u64) >= |lowered_program|::MAX_LOWERED_INSTS || ((right_val - 1u32) as u64) >= |lowered_program|::MAX_LOWERED_INSTS -> false,
+        ((left_val - 1u32) as u64) >= (program.inst_count as u64) || ((right_val - 1u32) as u64) >= (program.inst_count as u64) -> false,
         _ -> {
             let left_slot: u64 = (left_val - 1u32) as u64;
             let right_slot: u64 = (right_val - 1u32) as u64;
@@ -250,12 +250,12 @@ machine unwrap_identity_cast(
     program: @|lowered_program|::LoweredProgram,
     value_id: u32
 ) -> u32 {
-    let outcome: u32 = match value_id == 0u32 || ((value_id - 1u32) as u64) >= |lowered_program|::MAX_LOWERED_INSTS {
+    let outcome: u32 = match value_id == 0u32 || ((value_id - 1u32) as u64) >= (program.inst_count as u64) {
         true -> value_id,
         false -> {
             let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (value_id - 1u32) as u64);
             let source: u32 = instruction.arg_a;
-            match instruction.op == |lowered_program|::OP_CAST && instruction.imm_u64 == 0u64 && source > 0u32 && ((source - 1u32) as u64) < |lowered_program|::MAX_LOWERED_INSTS
+            match instruction.op == |lowered_program|::OP_CAST && instruction.imm_u64 == 0u64 && source > 0u32 && ((source - 1u32) as u64) < (program.inst_count as u64)
                     && |lowered_program|::insts_at(program, (source - 1u32) as u64).type_id == instruction.type_id {
                 true -> source,
                 false -> value_id
@@ -327,7 +327,7 @@ machine param_index_below_length(
                         index_local,
                         coll_local,
                         |lowered_program|::first_comparison_for_owner(program, (machine_idx - 1u32) as u64),
-                        |lowered_program|::MAX_PARAMETER_COMPARISONS
+                        program.comparison_count
                     ),
                 false -> scan_lt(program, (machine_idx - 1u32) as u64, carrier, index_local, coll_local, program.comparison_count)
             }
@@ -439,7 +439,7 @@ machine midpoint_below(
         true -> |branch_bounds|::stable_collection_local(program, facts, limit_value),
         false -> count_local(program, facts, limit_value)
     };
-    let outcome: bool8 = match machine_idx == 0u32 || resolved_index == 0u32 || ((resolved_index - 1u32) as u64) >= |lowered_program|::MAX_LOWERED_INSTS
+    let outcome: bool8 = match machine_idx == 0u32 || resolved_index == 0u32 || ((resolved_index - 1u32) as u64) >= (program.inst_count as u64)
             || ((resolved_index - 1u32) as u64) >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT || limit_local == |lowered_program|::LOCAL_NONE || program.comparison_count == 0u64
             || program.comparison_count > program.comparisons.length {
         true -> false,
@@ -510,7 +510,7 @@ machine midpoint_below(
         requires comparison_count <= program.comparisons.length
     {
         let div_id: u32 = resolve_midpoint_init(program, block_idx, offset_val);
-        let outcome: bool8 = match div_id == 0u32 || ((div_id - 1u32) as u64) >= |lowered_program|::MAX_LOWERED_INSTS || ((div_id - 1u32) as u64) >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+        let outcome: bool8 = match div_id == 0u32 || ((div_id - 1u32) as u64) >= (program.inst_count as u64) || ((div_id - 1u32) as u64) >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
             true -> false,
             false -> {
                 let div_slot: u64 = (div_id - 1u32) as u64;
@@ -522,7 +522,7 @@ machine midpoint_below(
                     false -> {
                         let divisor_range: |cverdict|::Interval = |cverdict|::value_range_at(verdict, divisor_index - 1u64);
                         let sub_id: u32 = resolve_midpoint_init(program, block_idx, division_instruction.arg_a);
-                        match !divisor_range.known || divisor_range.minimum < 2i128 || sub_id == 0u32 || ((sub_id - 1u32) as u64) >= |lowered_program|::MAX_LOWERED_INSTS
+                        match !divisor_range.known || divisor_range.minimum < 2i128 || sub_id == 0u32 || ((sub_id - 1u32) as u64) >= (program.inst_count as u64)
                                 || ((sub_id - 1u32) as u64) >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                             true -> false,
                             false -> {
@@ -871,7 +871,7 @@ machine index_proved_below_length(
     length_positive: bool8
 ) -> bool8 {
     let resolved_index: u32 = resolve_midpoint_init(program, block_idx, index_val);
-    let outcome: bool8 = match resolved_index == 0u32 || ((resolved_index - 1u32) as u64) >= |lowered_program|::MAX_LOWERED_INSTS || ((resolved_index - 1u32) as u64) >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+    let outcome: bool8 = match resolved_index == 0u32 || ((resolved_index - 1u32) as u64) >= (program.inst_count as u64) || ((resolved_index - 1u32) as u64) >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
         true -> false,
         false -> {
             let index_slot: u64 = (resolved_index - 1u32) as u64;
@@ -884,7 +884,7 @@ machine index_proved_below_length(
             match {
                 index_instruction.op == |lowered_program|::OP_SUB ->
                     below_extent(program, facts, workspace, verdict, machine_idx, block_idx, collection_val, resolved_index, false),
-                length_positive && index_instruction.op == |lowered_program|::OP_MOD && |cverdict|::exact_arithmetic_proved_at(verdict, index_slot) && index_range.known && index_range.minimum >= 0i128 && right_operand_id > 0u32 && ((right_operand_id - 1u32) as u64) < |lowered_program|::MAX_LOWERED_INSTS -> {
+                length_positive && index_instruction.op == |lowered_program|::OP_MOD && |cverdict|::exact_arithmetic_proved_at(verdict, index_slot) && index_range.known && index_range.minimum >= 0i128 && right_operand_id > 0u32 && ((right_operand_id - 1u32) as u64) < (program.inst_count as u64) -> {
                     let right_operand_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (right_operand_id - 1u32) as u64);
                     right_operand_instruction.op == |lowered_program|::OP_COLLECTION_LENGTH && same_extent(
                         program,
@@ -951,7 +951,7 @@ machine index_proved_below_length(
             length_positive: bool8
         ) -> bool8 {
             let slot: u64 = (resolved as u64) -| 1u64;
-            let outcome: bool8 = match resolved == 0u32 || slot >= |lowered_program|::MAX_LOWERED_INSTS || slot >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+            let outcome: bool8 = match resolved == 0u32 || slot >= (program.inst_count as u64) || slot >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                 true -> false,
                 false -> {
                     let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
@@ -963,7 +963,7 @@ machine index_proved_below_length(
                     match {
                         instruction.op == |lowered_program|::OP_SUB ->
                             below_extent(program, facts, workspace, verdict, machine_idx, block_idx, collection_val, resolved, false),
-                        length_positive && instruction.op == |lowered_program|::OP_MOD && |cverdict|::exact_arithmetic_proved_at(verdict, slot) && rng.known && rng.minimum >= 0i128 && right_operand_id > 0u32 && ((right_operand_id - 1u32) as u64) < |lowered_program|::MAX_LOWERED_INSTS -> {
+                        length_positive && instruction.op == |lowered_program|::OP_MOD && |cverdict|::exact_arithmetic_proved_at(verdict, slot) && rng.known && rng.minimum >= 0i128 && right_operand_id > 0u32 && ((right_operand_id - 1u32) as u64) < (program.inst_count as u64) -> {
                             let right_operand_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(
                                 program,
                                 (right_operand_id - 1u32) as u64
@@ -1152,9 +1152,9 @@ machine call_result_below_length(
     idx_range: |cverdict|::Interval
 ) -> bool8 {
     let callee_machine_id: u64 = |lowered_program|::find_machine_by_spec(program, call_inst.arg_a) as u64;
-    let limit: u64 = match program.result_upper_bound_count <= |lowered_program|::MAX_RESULT_UPPER_BOUNDS {
+    let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
         true -> program.result_upper_bound_count,
-        false -> |lowered_program|::MAX_RESULT_UPPER_BOUNDS
+        false -> program.result_upper_bounds.length
     };
     let outcome: bool8 = match call_inst.type_id != |lowered_types|::TYPE_U64 || !idx_range.known || idx_range.minimum < 0i128 || callee_machine_id == 0u64
             || callee_machine_id >(program.machine_count as u64) || callee_machine_id > program.machines.length || callee_machine_id > program.machine_meta.length
@@ -1185,7 +1185,7 @@ machine call_result_below_length(
         index: u64,
         limit: u64
     ) -> bool8
-        requires index <= limit && limit <= |lowered_program|::MAX_RESULT_UPPER_BOUNDS
+        requires index <= limit && limit <= program.result_upper_bounds.length
         terminates by limit - index
     {
         let outcome: bool8 = match index >= limit {
@@ -1365,7 +1365,7 @@ machine array_init_element_range(
     collection_val: u32
 ) -> |cverdict|::Interval {
     let direct_value: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, collection_val);
-    let constructor_value: u32 = match direct_value > 0u32 && ((direct_value - 1u32) as u64) < |lowered_program|::MAX_LOWERED_INSTS && |check_workspace|::val_ctor_origin_at(
+    let constructor_value: u32 = match direct_value > 0u32 && ((direct_value - 1u32) as u64) < (program.inst_count as u64) && |check_workspace|::val_ctor_origin_at(
             workspace,
             (direct_value - 1u32) as u64
         ) != |lowered_program|::VALUE_NONE {
@@ -1373,7 +1373,7 @@ machine array_init_element_range(
         false -> direct_value
     };
     let resolved_value: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, constructor_value);
-    let outcome: |cverdict|::Interval = match resolved_value == 0u32 || ((resolved_value - 1u32) as u64) >= |lowered_program|::MAX_LOWERED_INSTS {
+    let outcome: |cverdict|::Interval = match resolved_value == 0u32 || ((resolved_value - 1u32) as u64) >= (program.inst_count as u64) {
         true -> |cverdict|::Interval { .. },
         false -> {
             let source: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (resolved_value - 1u32) as u64);
@@ -1492,7 +1492,7 @@ machine selected_element_collection_length(
         terminates by fuel
     {
         let value_slot: u64 = (value_id as u64) -| 1u64;
-        let outcome: u32 = match fuel == 0u64 || value_id == 0u32 || value_slot >= program.insts.length {
+        let outcome: u32 = match fuel == 0u64 || value_id == 0u32 || value_id > program.inst_count || value_slot >= program.insts.length {
             true -> 0u32,
             false -> {
                 let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_slot);
@@ -1513,7 +1513,10 @@ machine selected_element_collection_length(
                         let step_b: u32 = match step_a != 0u32 && step_a != value_id {
                             true -> step_a,
                             false ->
-                                match value_slot < |lowered_program|::MAX_LOWERED_INSTS && |check_workspace|::val_ctor_origin_at(workspace, value_slot) != |lowered_program|::VALUE_NONE {
+                                match |check_workspace|::inst_slot_in_window(workspace, value_slot) && |check_workspace|::val_ctor_origin_at(
+                                        workspace,
+                                        value_slot
+                                    ) != |lowered_program|::VALUE_NONE {
                                     true -> |check_workspace|::val_ctor_origin_at(workspace, value_slot),
                                     false -> 0u32
                                 }
@@ -1541,10 +1544,8 @@ machine selected_element_collection_length(
             true -> {
                 let element: u64 = |lowered_program|::args_at(program, argument) as u64;
                 let slot: u64 = element -| 1u64;
-                match element != 0u64 && element < origin && slot < |lowered_program|::MAX_LOWERED_INSTS && slot < program.insts.length && |lowered_program|::insts_at(
-                        program,
-                        slot
-                    ).type_id == element_type {
+                match element != 0u64 && element < origin && element <= (program.inst_count as u64) && |check_workspace|::inst_slot_in_window(workspace, slot)
+                        && slot < program.insts.length && |lowered_program|::insts_at(program, slot).type_id == element_type {
                     true -> |check_workspace|::collection_length_at(workspace, slot),
                     false -> |cverdict|::Interval { .. }
                 }
@@ -2605,7 +2606,7 @@ machine check_index_bounds(
 )
     requires block_local_slot < 4294967294u64
 {
-    match collection_val > 0u32 && ((collection_val - 1u32) as u64) < |lowered_program|::MAX_LOWERED_INSTS && index_val > 0u32 && ((index_val - 1u32) as u64) < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+    match collection_val > 0u32 && ((collection_val - 1u32) as u64) < (program.inst_count as u64) && index_val > 0u32 && ((index_val - 1u32) as u64) < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
         true -> {
             let collection_slot: u64 = (collection_val - 1u32) as u64;
             let length: |cverdict|::Interval = observed_length(program, facts, verdict, machine_idx, workspace, states, block_local_slot, collection_slot);
@@ -3112,7 +3113,7 @@ machine field_bounded_by_receiver_len(
                         0u32,
                         base_local,
                         (frow.arg_b as u64) + 1u64,
-                        |lowered_program|::MAX_LOWERED_INSTS
+                        program.inst_count as u64
                     ) && match group.predicate {
                         |lowered_program|::ScalarGuard::LengthBound { value, collection,.. } ->
                             !value.is_length && value.local == base_local && value.field == frow.arg_b + 1u32 && collection.field == 0u32 && collection.local == receiver,
@@ -3399,7 +3400,7 @@ machine field_length_guard_bounds_index(
                         0u32,
                         base_local,
                         (frow.arg_b as u64) + 1u64,
-                        |lowered_program|::MAX_LOWERED_INSTS
+                        program.inst_count as u64
                     );
                     match !ok_read {
                         true -> false,
@@ -7286,7 +7287,7 @@ machine guarded_mutable_local_below_length(
                     guard_eff,
                     target_local,
                     0u64,
-                    |lowered_program|::MAX_LOWERED_INSTS
+                    program.inst_count as u64
                 )
             }
         };
@@ -10421,10 +10422,7 @@ machine guard_field_bound_below_extent(
         true -> |lowered_program|::first_guard_for_machine(program, machine_idx),
         false -> program.guard_count
     };
-    let budget: u64 = match indexed {
-        true -> |lowered_program|::MAX_ENTRY_GUARDS,
-        false -> program.guard_count
-    };
+    let budget: u64 = program.guard_count;
     transition machine_idx == 0u32 || subj_local == 0u32 || extent_min == 0u64 || program.guard_count == 0u64 {
         true -> false,
         false -> scan_guards(program, facts, machine_idx, subj_local, subj_field_one, extent_min, indexed, first, budget)
@@ -10459,10 +10457,7 @@ machine guard_field_bound_below_extent(
                             true -> |lowered_program|::first_field_bound_for_owner(program, owner),
                             false -> program.field_bound_count
                         };
-                        let fb_budget: u64 = match fb_indexed {
-                            true -> |lowered_program|::MAX_FIELD_BOUNDS,
-                            false -> program.field_bound_count
-                        };
+                        let fb_budget: u64 = program.field_bound_count;
                         scan_fb(program, owner, target_field_zero, extent_min, fb_indexed, fb_first, fb_budget)
                     }
                 }
@@ -10513,10 +10508,7 @@ machine guard_field_bound_below_extent(
             true -> |lowered_program|::first_param_field_bound_for_owner(program, owner),
             false -> program.param_field_bound_count
         };
-        let pfb_budget: u64 = match pfb_indexed {
-            true -> |lowered_program|::MAX_PARAMETER_FIELD_BOUNDS,
-            false -> program.param_field_bound_count
-        };
+        let pfb_budget: u64 = program.param_field_bound_count;
         scan_pfb(program, owner, target_local, target_field_zero, extent_min, pfb_indexed, pfb_first, pfb_budget)
     }
 

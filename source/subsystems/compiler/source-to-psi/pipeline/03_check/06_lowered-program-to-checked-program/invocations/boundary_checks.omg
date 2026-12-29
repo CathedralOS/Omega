@@ -143,7 +143,7 @@ machine is_empty_record_type(
 ) -> bool8 {
     let kind: u8 = |lowered_types|::type_kind(@facts.pool, ty);
     let owner: u64 = |lowered_types|::type_data_a(@facts.pool, ty) as u64;
-    (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && owner > 0u64 && owner <= |lowered_program|::MAX_RECORD_SYMBOLS
+    (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && owner > 0u64 && owner <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT
         && |lowered_program|::is_empty_record(program, owner - 1u64)
 }
 
@@ -309,10 +309,10 @@ machine check_boundary_preconditions(
                     row.kind == |lowered_program|::BOUNDARY_REQ_LENGTH_BOUND -> {
                         let actual: u32 = |lowered_program|::args_at(program, argument_index);
                         let slot: u64 = match actual == 0u32 {
-                            true -> |lowered_program|::MAX_LOWERED_INSTS,
+                            true -> (program.inst_count as u64),
                             false -> (actual - 1u32) as u64
                         };
-                        match slot < |lowered_program|::MAX_LOWERED_INSTS && slot < program.insts.length {
+                        match slot < (program.inst_count as u64) && slot < program.insts.length {
                             false -> false,
                             true -> {
                                 let iv_ws: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, slot);
@@ -369,10 +369,10 @@ machine check_boundary_preconditions(
                                     false -> (actual - 1u32) as u64
                                 };
                                 let other_slot: u64 = match other_actual == 0u32 {
-                                    true -> |lowered_program|::MAX_LOWERED_INSTS,
+                                    true -> (program.inst_count as u64),
                                     false -> (other_actual - 1u32) as u64
                                 };
-                                match slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && other_slot < |lowered_program|::MAX_LOWERED_INSTS && other_slot < program.insts.length {
+                                match slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && other_slot < (program.inst_count as u64) && other_slot < program.insts.length {
                                     false -> false,
                                     true -> {
                                         let iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, slot);
@@ -770,12 +770,12 @@ machine check_boundary_preconditions(
                         match {
                             target.op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL -> true,
                             target.op != |lowered_program|::OP_LOAD_LOCAL || target.arg_a == |lowered_program|::LOCAL_NONE -> false,
-                            block_idx == 0u32 || block_slot >= program.blocks.length || before_inst <= 1u32 || before_slot == 0u64 || before_slot > |lowered_program|::MAX_LOWERED_INSTS ->
+                            block_idx == 0u32 || block_slot >= program.blocks.length || before_inst <= 1u32 || before_slot == 0u64 || before_slot >(program.inst_count as u64) ->
                                 false,
                             _ -> {
                                 let start: u64 = |lowered_program|::blocks_at(program, block_slot).inst_start as u64;
                                 let cursor: u64 = before_slot - 1u64;
-                                match cursor >= |lowered_program|::MAX_LOWERED_INSTS || start > cursor {
+                                match cursor >= program.insts.length || start > cursor {
                                     true -> false,
                                     false -> scan_zero_store(program, start, cursor, target.arg_a, arg_val)
                                 }
@@ -795,11 +795,11 @@ machine check_boundary_preconditions(
         local_id: u32,
         self_borrow_id: u32
     ) -> bool8
-        requires start <= cursor && cursor < |lowered_program|::MAX_LOWERED_INSTS
+        requires start <= cursor && cursor < program.insts.length
         terminates by cursor - start
     {
         let candidate_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
-        let candidate_id: u32 = (cursor + 1u64) as u32;
+        let candidate_id: u64 = cursor + 1u64;
         let outcome: bool8 = match {
             candidate_instruction.op == |lowered_program|::OP_STORE_LOCAL && candidate_instruction.arg_a == local_id -> {
                 let right_operand_slot: u64 = (candidate_instruction.arg_b as u64) -| 1u64;
@@ -807,7 +807,7 @@ machine check_boundary_preconditions(
             },
             candidate_instruction.op == |lowered_program|::OP_FIELD_WRITE || candidate_instruction.op == |lowered_program|::OP_INDEX_WRITE || candidate_instruction.op == |lowered_program|::OP_BYTE_WORD_WRITE || candidate_instruction.op == |lowered_program|::OP_CALL || candidate_instruction.op == |lowered_program|::OP_BOUNDARY_CALL || candidate_instruction.op == |lowered_program|::OP_ATOMIC_OP ->
                 false,
-            candidate_instruction.op == |lowered_program|::OP_BORROW && candidate_id != self_borrow_id -> false,
+            candidate_instruction.op == |lowered_program|::OP_BORROW && candidate_id != (self_borrow_id as u64) -> false,
             cursor == start -> false,
             _ -> scan_zero_store(program, start, cursor - 1u64, local_id, self_borrow_id)
         };

@@ -1844,7 +1844,7 @@ machine build_embed_neq_disjoint_borrow_program(
     // Attach EMBED_REL_NEQ(p_first, p_second) unless mode == 2 (negative twin: missing distinctness proof).
     match mode != 2u8 {
         true -> {
-            mutable terms: [|lpir|::EmbedMonomial; 6];
+            mutable terms: [|lpir|::EmbedMonomial; 2];
             terms[0] = |lpir|::EmbedMonomial {
                 coeff: 1i64,
                 first: |lpir|::EmbedAtom { kind: |lpir|::EMBED_ATOM_NONE, .. },
@@ -1875,9 +1875,9 @@ machine build_embed_neq_disjoint_borrow_program(
                     guard_kind: |lpir|::EMBED_GUARD_NONE,
                     guard_field: 0u32,
                     guard_atom: |lpir|::EmbedAtom { .. },
-                    term_count: 2u8,
-                    terms: terms
+                    ..
                 },
+                @terms[..],
                 9130u32
             ));
         },

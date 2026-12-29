@@ -50,7 +50,7 @@ machine call_param_field_bound_extra(
             let extracted: u32 = extract_nested_init(program, arg_val, bound, bound.depth);
             let init_ok: bool8 = extracted != 0u32 && match bound.is_length {
                 true ->
-                    ((extracted as u64) <= |lowered_program|::MAX_LOWERED_INSTS && |integer_bounds|::within(
+                    ((extracted as u64) <= (program.inst_count as u64) && |integer_bounds|::within(
                         |check_workspace|::collection_length_at(workspace, (extracted as u64) - 1u64),
                         requirement_minimum,
                         requirement_maximum
@@ -199,7 +199,7 @@ machine call_param_field_bound_extra(
                     0u32,
                     root_local,
                     field_one_based,
-                    |lowered_program|::MAX_LOWERED_INSTS
+                    program.inst_count as u64
                 );
                 let glim: u64 = match program.guard_count <= program.guards.length {
                     true -> program.guard_count,
@@ -1272,7 +1272,7 @@ machine pfb_call_result_ensures_holds(
                     false -> |cp_shared|::cp_const_i128(verdict, actual),
                     true -> {
                         let aslot: u64 = (actual as u64) -| 1u64;
-                        match actual != 0u32 && aslot < |lowered_program|::MAX_LOWERED_INSTS && |check_workspace|::collection_length_at(workspace, aslot).known {
+                        match actual != 0u32 && aslot < (program.inst_count as u64) && |check_workspace|::collection_length_at(workspace, aslot).known {
                             true -> {
                                 let interval: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, aslot);
                                 |cp_shared|::CpInterval {

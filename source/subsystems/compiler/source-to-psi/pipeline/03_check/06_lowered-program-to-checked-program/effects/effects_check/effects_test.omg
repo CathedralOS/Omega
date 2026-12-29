@@ -129,8 +129,8 @@ machine run_fx_control_check(
 machine make_effect_branch_block(
     body_must_mask: u8,
     edge_must_mask: u8,
-    succ_start: u32,
-    succ_end: u32
+    succ_start: u64,
+    succ_end: u64
 ) -> |operational|::OpEffectBlock {
     |operational|::OpEffectBlock {
         is_return: false,
@@ -148,8 +148,8 @@ machine make_effect_return_block(
         is_return: true,
         body_must_mask: body_must_mask,
         edge_must_mask: 0u8,
-        succ_start: 0u32,
-        succ_end: 0u32
+        succ_start: 0u64,
+        succ_end: 0u64
     }
 }
 
@@ -315,9 +315,9 @@ public machine test_operational_reachable_return_and_must_effect_dataflow()
     //   3: Return (body_must = 0)
     // Every path to return 3 suspends (bit 0), only one path blocks -> must_mask == 1!
     mutable diamond_blocks: [|operational|::OpEffectBlock; 4] = [
-        make_effect_branch_block(1u8, 0u8, 0u32, 2u32),
-        make_effect_branch_block(2u8, 0u8, 2u32, 3u32),
-        make_effect_branch_block(0u8, 0u8, 3u32, 4u32),
+        make_effect_branch_block(1u8, 0u8, 0u64, 2u64),
+        make_effect_branch_block(2u8, 0u8, 2u64, 3u64),
+        make_effect_branch_block(0u8, 0u8, 3u64, 4u64),
         make_effect_return_block(0u8)
     ];
     let successors: [u32; 4] = [1u32, 2u32, 3u32, 3u32];
@@ -328,7 +328,7 @@ public machine test_operational_reachable_return_and_must_effect_dataflow()
     require_true(run_compute_machine_must(@diamond_blocks[..], @successors[..]) == 1u8);
 
     // If block 2 also blocks (body_must = 2), then BOTH suspend & block are guaranteed (mask = 3)!
-    diamond_blocks[2u64] = make_effect_branch_block(2u8, 0u8, 3u32, 4u32);
+    diamond_blocks[2u64] = make_effect_branch_block(2u8, 0u8, 3u64, 4u64);
     require_true(run_compute_machine_must(@diamond_blocks[..], @successors[..]) == 3u8);
 
     // Entry-return fast path returns true without touching reachable scratch.
@@ -495,8 +495,8 @@ public machine test_effects_check_fail_closed_on_overflow_and_invalid_spans()
 
     // 3. has_reachable_normal_return: 1-slot stack overflowing on a 2-successor branch must conservatively return true.
     let overflow_effect_blocks: [|operational|::OpEffectBlock; 3] = [
-        make_effect_branch_block(1u8, 0u8, 0u32, 2u32),
-        make_effect_branch_block(0u8, 0u8, 0u32, 0u32),
+        make_effect_branch_block(1u8, 0u8, 0u64, 2u64),
+        make_effect_branch_block(0u8, 0u8, 0u64, 0u64),
         make_effect_return_block(0u8)
     ];
     mutable overflow_reachable: [bool8; 3] = [false, false, false];
@@ -511,7 +511,7 @@ public machine test_effects_check_fail_closed_on_overflow_and_invalid_spans()
 
     // 4. compute_machine_must: malformed succ_end > succs.length must conservatively return 0 (MUST_NONE).
     let invalid_span_blocks: [|operational|::OpEffectBlock; 2] = [
-        make_effect_branch_block(3u8, 0u8, 0u32, 9u32),
+        make_effect_branch_block(3u8, 0u8, 0u64, 9u64),
         make_effect_return_block(0u8)
     ];
     require_true(run_compute_machine_must(@invalid_span_blocks[..], @branch_successors[..]) == 0u8);
@@ -695,17 +695,17 @@ public machine test_compute_machine_must_masks_stray_upper_bits()
     // must be masked to `MUST_BOTH` (3u8) so the worklist cannot spend extra pops or leak bits.
     let diamond_successors: [u32; 6] = [1u32, 2u32, 3u32, 4u32, 4u32, 4u32];
     let blocks_with_stray_bits: [|operational|::OpEffectBlock; 5] = [
-        make_effect_branch_block(0u8, 0u8, 0u32, 3u32),
-        make_effect_branch_block(15u8, 0u8, 3u32, 4u32),
-        make_effect_branch_block(5u8, 0u8, 4u32, 5u32),
-        make_effect_branch_block(1u8, 8u8, 5u32, 6u32),
+        make_effect_branch_block(0u8, 0u8, 0u64, 3u64),
+        make_effect_branch_block(15u8, 0u8, 3u64, 4u64),
+        make_effect_branch_block(5u8, 0u8, 4u64, 5u64),
+        make_effect_branch_block(1u8, 8u8, 5u64, 6u64),
         make_effect_return_block(4u8)
     ];
     require_true(run_compute_machine_must(@blocks_with_stray_bits[..], @diamond_successors[..]) == |operational|::MUST_SUSPEND);
 
     // Negative twin: only stray upper bits (`12u8`) yields MUST_NONE (0u8).
     let stray_only_blocks: [|operational|::OpEffectBlock; 2] = [
-        make_effect_branch_block(12u8, 8u8, 0u32, 1u32),
+        make_effect_branch_block(12u8, 8u8, 0u64, 1u64),
         make_effect_return_block(4u8)
     ];
     let single_successor: [u32; 1] = [1u32];

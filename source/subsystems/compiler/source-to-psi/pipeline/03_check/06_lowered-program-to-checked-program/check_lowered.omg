@@ -116,7 +116,7 @@ public machine check_lowered_program(
     reaches |virtual_memory|::OsPageMemory
 {
     let machine_count: u64 = program.machine_count as u64;
-    match admit_tables(program, verdict) && machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lowered_program|::MAX_CRASH_ROUTES {
+    match admit_tables(program, verdict) && program.crash_route_count <= program.crash_routes.length {
         true -> |machine_checks|::check_machines(program, @program.types, machine_count, verdict),
         false -> {}
     };
@@ -131,7 +131,7 @@ public machine check_lowered_program_dynamic_waves(
     reaches |virtual_memory|::OsPageMemory
 {
     let machine_count: u64 = program.machine_count as u64;
-    match admit_tables(program, verdict) && machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lowered_program|::MAX_CRASH_ROUTES {
+    match admit_tables(program, verdict) && program.crash_route_count <= program.crash_routes.length {
         true -> |machine_checks|::check_machines_dynamic(program, @program.types, machine_count, verdict),
         false -> {}
     };
@@ -165,7 +165,7 @@ public machine check_wave(
     match {
         index_expansion_terms == 0u64 || scratch.workspace.proof_index_expansion_terms != index_expansion_terms ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, 0u32, 0u32, 0u32, 0u32),
-        !scratch.active || count != scratch.wave_count || start != scratch.next_machine || start != verdict.checked_machine_count as u64 || start > limit || limit > count || (start == limit && count != 0u64) || start != program.wave_start as u64 || limit != program.wave_end as u64 || count > |lowered_program|::MAX_LOWERED_MACHINES || program.crash_route_count > |lowered_program|::MAX_CRASH_ROUTES || !valid_tables(program) ->
+        !scratch.active || count != scratch.wave_count || start != scratch.next_machine || start != verdict.checked_machine_count as u64 || start > limit || limit > count || (start == limit && count != 0u64) || start != program.wave_start as u64 || limit != program.wave_end as u64 || program.crash_route_count > program.crash_routes.length || !valid_tables(program) ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
         !|cverdict|::is_ok(verdict) -> {},
         _ -> {
@@ -174,7 +174,7 @@ public machine check_wave(
                 true -> |machine_checks|::begin_checks(program, @program.types, count, false, @mutable scratch.workspace, @mutable scratch.waits, verdict),
                 false -> {}
             };
-            match |cverdict|::is_ok(verdict) && start <= limit && limit <= |lowered_program|::MAX_LOWERED_MACHINES {
+            match |cverdict|::is_ok(verdict) && start <= limit && limit <= (program.machine_count as u64) {
                 true -> {
                     let empty: [u8; 1] = [0u8];
                     |machine_checks|::check_machine_wave(
@@ -212,8 +212,8 @@ public machine finish_waves(
     reaches |virtual_memory|::OsPageMemory
 {
     let count: u64 = program.machine_count as u64;
-    match scratch.active && scratch.wave_count == count && scratch.next_machine == count && count == verdict.checked_machine_count as u64 && count <= |lowered_program|::MAX_LOWERED_MACHINES
-            && (!program.summarized || scratch.next_instruction == program.total_instructions) && valid_tables(program) && |cverdict|::is_ok(verdict) {
+    match scratch.active && scratch.wave_count == count && scratch.next_machine == count && count == verdict.checked_machine_count as u64 && (!program.summarized
+            || scratch.next_instruction == program.total_instructions) && valid_tables(program) && |cverdict|::is_ok(verdict) {
         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
         true -> |machine_checks|::finish_checks(program, @program.types, count, false, false, @mutable scratch.workspace, @mutable scratch.waits, verdict)
     };
@@ -225,7 +225,21 @@ public machine valid_tables(
 ) -> bool8 {
     |lowered_program|::is_ok(program) && program.types.symbol_count == (program.types.publication.symbol_count as u64) && program.types.symbol_count <= program.types.sym_types.length
         && program.types.selection_count <= program.types.selections.length && program.types.boundary_count <= program.types.boundary_applications.length
-        && (program.machine_count as u64) <= |lowered_program|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lowered_program|::MAX_CRASH_ROUTES
+        && program.machine_count != 4294967295u32 && (program.machine_count as u64) <= program.machines.length && program.block_count != 4294967295u32
+        && (program.block_count as u64) <= program.blocks.length && program.local_count != 4294967295u32 && (program.local_count as u64) <= program.locals.length
+        && program.inst_count != 4294967295u32 && (program.inst_count as u64) <= program.insts.length && program.arg_count != 4294967295u32 && (program.arg_count as u64) <= program.args.length
+        && program.crash_route_count <= program.crash_routes.length && program.crash_route_count <= 4294967294u64 && program.native_binding_count <= program.native_bindings.length
+        && program.native_binding_bytes_used <= program.native_binding_bytes.length && !program.reach.overflowed && !program.entries.overflowed
+        && !program.requirement_reach.overflowed && program.service_closure_count <= program.service_closures.length && program.field_count <= program.fields.length
+        && program.boundary_result_range_count <= program.boundary_result_ranges.length && (program.field_prefix_count as u64) <= program.field_prefixes.length
+        && program.predicate_summary_count <= program.predicate_summaries.length && program.predicate_conjunct_count <= program.predicate_conjuncts.length
+        && program.result_case_disjunction_count <= program.result_case_disjunctions.length && program.embed_equation_count <= program.embed_equations.length
+        && program.result_upper_bound_count <= program.result_upper_bounds.length && program.result_lower_bound_count <= program.result_lower_bounds.length
+        && program.result_sum_bound_count <= program.result_sum_bounds.length && program.result_bool_guard_count <= program.result_bool_guards.length
+        && program.ensures_comparison_count <= program.ensures_comparisons.length && program.ensures_guard_count <= program.ensures_guards.length
+        && program.comparison_count <= program.comparisons.length && program.guard_count <= program.guards.length && program.domain_element_bound_count <= program.domain_element_bounds.length
+        && program.ensures_field_bound_count <= program.ensures_field_bounds.length && program.param_field_bound_count <= program.param_field_bounds.length
+        && program.field_bound_count <= program.field_bounds.length
 }
 
 public machine check_lowered_program_in_with_policy(
@@ -243,7 +257,7 @@ public machine check_lowered_program_in_with_policy(
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, 0u32, 0u32, 0u32, 0u32);
         },
         false -> {
-            match admit_tables(program, verdict) && machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lowered_program|::MAX_CRASH_ROUTES {
+            match admit_tables(program, verdict) && program.crash_route_count <= program.crash_routes.length {
                 true -> {
                     match scratch.used {
                         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
@@ -312,7 +326,7 @@ public machine check_lowered_program_in_with_deps(
 {
     let empty_hdr: |csr_table|::CsrHeader = |csr_table|::CsrHeader { row_count: 0u32, item_count: 0u32 };
     check_lowered_program_in(program, scratch, verdict);
-    let outcome: |proof_read_deps|::ProofReadFinalizeResult = match |cverdict|::is_ok(verdict) && (program.machine_count as u64) <= |lowered_program|::MAX_LOWERED_MACHINES {
+    let outcome: |proof_read_deps|::ProofReadFinalizeResult = match |cverdict|::is_ok(verdict) && (program.machine_count as u64) <= program.machines.length {
         false -> |proof_read_deps|::ProofReadFinalizeResult {
                 status: |proof_read_deps|::READ_DEP_ERR_COUNT_MISMATCH,
                 rev_csr: empty_hdr
@@ -349,7 +363,7 @@ public machine check_lowered_program_in_with_prior_deps_and_policy(
             }
         },
         false -> {
-            match admit_tables(program, verdict) && machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lowered_program|::MAX_CRASH_ROUTES {
+            match admit_tables(program, verdict) && program.crash_route_count <= program.crash_routes.length {
                 false -> |proof_read_deps|::ProofReadFinalizeResult {
                         status: |proof_read_deps|::READ_DEP_ERR_COUNT_MISMATCH,
                         rev_csr: empty_hdr
@@ -514,8 +528,7 @@ public machine check_lowered_program_with_deps(
     let empty_hdr: |csr_table|::CsrHeader = |csr_table|::CsrHeader { row_count: 0u32, item_count: 0u32 };
     let machine_count: u64 = program.machine_count as u64;
     let admitted_tables: bool8 = admit_tables(program, verdict);
-    let outcome: |proof_read_deps|::ProofReadFinalizeResult = match admitted_tables && machine_count <= |lowered_program|::MAX_LOWERED_MACHINES
-            && program.crash_route_count <= |lowered_program|::MAX_CRASH_ROUTES {
+    let outcome: |proof_read_deps|::ProofReadFinalizeResult = match admitted_tables && program.crash_route_count <= program.crash_routes.length {
         false -> |proof_read_deps|::ProofReadFinalizeResult {
                 status: |proof_read_deps|::READ_DEP_ERR_COUNT_MISMATCH,
                 rev_csr: empty_hdr
@@ -608,7 +621,7 @@ public machine diagnose_bodies(
                 }
             };
             let scanned: bool8 = match {
-                index_expansion_terms == 0 || !admitted_tables || !|cverdict|::is_ok(@verdict) || program.crash_route_count > |lowered_program|::MAX_CRASH_ROUTES ->
+                index_expansion_terms == 0 || !admitted_tables || !|cverdict|::is_ok(@verdict) || program.crash_route_count > program.crash_routes.length ->
                     false,
                 _ ->
                     match machine_check_scratch_create() {

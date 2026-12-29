@@ -17,8 +17,9 @@ public data OpEffectBlock [copy] {
     // Bit 0: block ops/edge guarantee suspend; Bit 1: guarantee block.
     body_must_mask: u8;
     edge_must_mask: u8;
-    succ_start: u32;
-    succ_end: u32;
+    // These are slice offsets. Two successors per block may exceed the block ID range.
+    succ_start: u64;
+    succ_end: u64;
 }
 
 public data ServiceDeclRow [copy] {
@@ -132,8 +133,8 @@ machine dfs_normal_return(
                             match block.is_return {
                                 true -> true,
                                 false -> {
-                                    let ss: u64 = block.succ_start as u64;
-                                    let se: u64 = block.succ_end as u64;
+                                    let ss: u64 = block.succ_start;
+                                    let se: u64 = block.succ_end;
                                     match ss <= se && se <= succs.length {
                                         false -> true,
                                         true -> {
@@ -358,8 +359,8 @@ machine must_worklist_loop(
                             in_worklist[block_index] = false;
                             let block: OpEffectBlock = blocks[block_index];
                             let out_mask: u8 = in_must[block_index] | ((block.body_must_mask | block.edge_must_mask) & MUST_BOTH);
-                            let successor_start: u64 = block.succ_start as u64;
-                            let successor_end: u64 = block.succ_end as u64;
+                            let successor_start: u64 = block.succ_start;
+                            let successor_end: u64 = block.succ_end;
                             match block.is_return {
                                 true ->
                                     must_worklist_loop(budget - 1u64, remaining_length, block_count, blocks, succs, reachable, in_must, in_worklist, worklist),
@@ -466,7 +467,6 @@ public machine compute_machine_must(
     requires block_count <= in_must.length
     requires block_count <= in_worklist.length
     requires block_count <= worklist.length
-    requires block_count <= 4294967294u64
 {
     let selected_outcome: u8 = match entry_idx < block_count && entry_idx < reachable.length && entry_idx < in_must.length && entry_idx < in_worklist.length
             && worklist.length > 0u64 && entry_idx <= 4294967295u64 {
@@ -480,7 +480,7 @@ public machine compute_machine_must(
                     in_must[entry_idx] = 0u8;
                     in_worklist[entry_idx] = true;
                     worklist[0u64] = entry_idx as u32;
-                    let budget: u64 = (block_count * 3u64) + 1u64;
+                    let budget: u64 = (block_count *| 3u64) +| 1u64;
                     let converged: bool8 = must_worklist_loop(budget, 1u64, block_count, blocks, succs, reachable, in_must, in_worklist, worklist);
                     match converged {
                         false -> 0u8,

@@ -3,6 +3,7 @@ use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {lowered_program_names}/lowered_types.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use service_ceilings.omg;
 
@@ -141,7 +142,10 @@ public machine ensure_called_prelude_machines(
                 match slot < resolved.build_prelude_data.length && |resolved_syntax_side_table|::build_prelude_data_get(resolved, slot) && |resolved_syntax_side_table|::symbol_kind_get(
                         resolved,
                         slot
-                    ) == |resolved_syntax_side_table|::KIND_DATA && slot < |lowered_program|::MAX_RECORD_SYMBOLS && (|lowered_program|::record_at(program, slot) in |lowered_program|::SourceRecord::Absent) {
+                    ) == |resolved_syntax_side_table|::KIND_DATA && slot < |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT && (|lowered_program|::record_at(
+                        program,
+                        slot
+                    ) in |lowered_program|::SourceRecord::Absent) {
                     true -> {
                         let owner: u32 = (slot + 1u64) as u32;
                         let case_first: u64 = program.case_count;

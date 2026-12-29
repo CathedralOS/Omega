@@ -240,9 +240,9 @@ machine call_bool_guard_difference_bound(
     want_upper_length: bool8,
     limit: u64
 ) -> DifferenceBound {
-    let guard_limit: u64 = match program.result_bool_guard_count <= |lowered_program|::MAX_RESULT_BOOL_GUARDS {
+    let guard_limit: u64 = match program.result_bool_guard_count <= program.result_bool_guards.length {
         true -> program.result_bool_guard_count,
-        false -> |lowered_program|::MAX_RESULT_BOOL_GUARDS
+        false -> program.result_bool_guards.length
     };
     let capped: u64 = match limit <= branches.length {
         true -> limit,
@@ -358,7 +358,7 @@ machine call_bool_guard_difference_bound(
         want_upper_length: bool8,
         guard_limit: u64
     ) -> DifferenceBound
-        requires guard_limit <= |lowered_program|::MAX_RESULT_BOOL_GUARDS
+        requires guard_limit <= program.result_bool_guards.length
     {
         let cslot: u64 = (call_id as u64) -| 1u64;
         let outcome: DifferenceBound = match call_id == 0u32 || cslot >= program.insts.length || |lowered_program|::insts_at(program, cslot).op != |lowered_program|::OP_CALL {
@@ -431,7 +431,7 @@ machine call_bool_guard_difference_bound(
         index: u64,
         limit: u64
     ) -> DifferenceBound
-        requires index <= limit && limit <= |lowered_program|::MAX_RESULT_BOOL_GUARDS
+        requires index <= limit && limit <= program.result_bool_guards.length
         terminates by limit - index
     {
         let outcome: DifferenceBound = match index >= limit {
@@ -594,7 +594,7 @@ machine call_bool_guard_difference_bound(
         slot: u64,
         capped: u64
     ) -> DifferenceBound
-        requires guard_limit <= |lowered_program|::MAX_RESULT_BOOL_GUARDS && slot <= capped && capped <= branches.length
+        requires guard_limit <= program.result_bool_guards.length && slot <= capped && capped <= branches.length
         terminates by capped - slot
     {
         let outcome: DifferenceBound = match slot >= capped {

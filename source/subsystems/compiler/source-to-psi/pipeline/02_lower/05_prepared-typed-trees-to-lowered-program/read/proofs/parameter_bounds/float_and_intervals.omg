@@ -800,7 +800,7 @@ public machine narrow_boundary_result(
             let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, type_id);
             let width: u64 = integer_bit_width(typed, type_id);
             let scalar_ok: bool8 = (kind == |typed_syntax_side_table|::TY_KIND_INT && width > 0u64 && width <= 64u64) || (!is_ne && kind == |typed_syntax_side_table|::TY_KIND_BOOL);
-            match scalar_ok && program.boundary_result_range_count <= |lowered_program|::MAX_BOUNDARY_RESULT_RANGES {
+            match scalar_ok && program.boundary_result_range_count <= program.boundary_result_ranges.length {
                 false -> false,
                 true -> {
                     let count: u64 = program.boundary_result_range_count;
@@ -818,17 +818,12 @@ public machine narrow_boundary_result(
                         false -> false,
                         true ->
                             match {
-                                found_slot < count && found_slot < |lowered_program|::MAX_BOUNDARY_RESULT_RANGES -> {
-                                    let mutable_slice_1: @mutable [|lowered_program|::BoundaryResultRange] = |lowered_program|::boundary_result_ranges_mut_slice(program);
-                                    match found_slot < mutable_slice_1.length {
-                                        true -> {
-                                            mutable_slice_1[found_slot].range = range;
-                                        },
-                                        false -> {}
-                                    };
+                                found_slot < count && found_slot < program.boundary_result_ranges.length -> {
+                                    let ranges: @mutable [|lowered_program|::BoundaryResultRange] = |lowered_program|::boundary_result_ranges_mut_slice(program);
+                                    ranges[found_slot].range = range;
                                     true
                                 },
-                                count < |lowered_program|::MAX_BOUNDARY_RESULT_RANGES ->
+                                found_slot == count ->
                                     |lowered_program|::append_boundary_result_range(
                                         program,
                                         |lowered_program|::BoundaryResultRange { member: member, range: range, .. }
@@ -848,7 +843,7 @@ public machine narrow_boundary_result(
         index: u64,
         limit: u64
     ) -> u64
-        requires index <= limit && limit <= |lowered_program|::MAX_BOUNDARY_RESULT_RANGES
+        requires index <= limit && limit <= program.boundary_result_ranges.length
     {
         let outcome: u64 = match index == 0u64 && limit == program.boundary_result_range_count && |lowered_program|::boundary_result_range_index_ready(program) {
             true -> find_indexed(program, member, |lowered_program|::first_boundary_result_range_for_member(program, member), limit, limit),
@@ -865,7 +860,7 @@ public machine narrow_boundary_result(
         ) -> u64
             terminates by budget
         {
-            let outcome: u64 = match slot_one_based == 0u64 || budget == 0u64 || slot_one_based > |lowered_program|::MAX_BOUNDARY_RESULT_RANGES {
+            let outcome: u64 = match slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.boundary_result_range_count || slot_one_based > program.boundary_result_ranges.length {
                 true -> best,
                 false -> {
                     let slot: u64 = slot_one_based - 1u64;
@@ -885,7 +880,7 @@ public machine narrow_boundary_result(
             index: u64,
             limit: u64
         ) -> u64
-            requires index <= limit && limit <= |lowered_program|::MAX_BOUNDARY_RESULT_RANGES
+            requires index <= limit && limit <= program.boundary_result_ranges.length
             terminates by limit - index
         {
             let outcome: u64 = match index >= limit {
@@ -938,8 +933,7 @@ public machine narrow(
     let outcome: bool8 = match {
         is_result && (owner >= program.machine_meta.length || returned_owner != target.sym_id) -> false,
         formal_exit && (owner >= program.machine_meta.length || length) -> false,
-        returned && deref && (owner >= |lowered_program|::MAX_ROW_COUNT || local_id == 0 || local_id > program.locals.length || local_id >(program.local_count as u64)) ->
-            false,
+        returned && deref && (owner >= 4294967294u64 || local_id == 0 || local_id > program.locals.length || local_id >(program.local_count as u64)) -> false,
         !is_result && (local_id == 0 || local_id > program.locals.length || local_id >(program.local_count as u64)) -> false,
         _ -> {
             let locs: @[|lowered_program|::LoweredLocal] = |lowered_program|::locals_slice(program);
@@ -972,7 +966,7 @@ public machine narrow(
             let is_float: bool8 = type_id == |typed_syntax_side_table|::TYPE_F32 || type_id == |typed_syntax_side_table|::TYPE_F64;
             let scalar_ok: bool8 = (kind == |typed_syntax_side_table|::TY_KIND_INT && width > 0 && (width <= 64 || width == 128)) || (!length
                 && !(bound in ParameterBound::Exclusion) && (kind == |typed_syntax_side_table|::TY_KIND_BOOL || is_float));
-            let deref_conflict: bool8 = returned && deref && owner < |lowered_program|::MAX_ROW_COUNT && |lowered_program|::deref_ensure_at(program, owner).param_local != 0u32
+            let deref_conflict: bool8 = returned && deref && owner < 4294967294u64 && |lowered_program|::deref_ensure_at(program, owner).param_local != 0u32
                 && (|lowered_program|::deref_ensure_at(program, owner).param_local as u64) != local_id;
             match {
                 (!is_result && !parameter.is_param) || !scalar_ok || deref_conflict -> false,
@@ -980,7 +974,7 @@ public machine narrow(
                     let deref_post: |lowered_program|::DerefPostcondition = |lowered_program|::deref_ensure_at(program, owner);
                     let prior: |lowered_program|::EntryRange = match {
                         is_result && owner < program.machine_meta.length -> |lowered_program|::result_range_at(program, owner),
-                        returned && deref && owner < |lowered_program|::MAX_ROW_COUNT -> deref_post.range,
+                        returned && deref && owner < 4294967294u64 -> deref_post.range,
                         formal_exit -> |lowered_program|::local_restoration_at(program, local_id - 1u64),
                         _ -> |lowered_program|::local_entry_range_at(program, local_id - 1u64)
                     };

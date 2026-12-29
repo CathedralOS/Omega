@@ -194,7 +194,7 @@ machine same_observation(
                                 |projection_bounds|::previous_at(history, receiver),
                                 root,
                                 (first_instruction.arg_b as u64) + 1u64,
-                                |lowered_program|::MAX_LOWERED_INSTS
+                                program.inst_count as u64
                             ),
                         _ -> same_observation(program, history, observation, first_instruction.arg_a, second_instruction.arg_a, depth - 1u64)
                     }
@@ -2244,7 +2244,7 @@ machine visible_definition(
     slot: u64,
     current_block_local: u64
 ) -> u32
-    requires slot < |lowered_program|::MAX_LOWERED_INSTS && current_block_local < 4294967294u64
+    requires current_block_local < 4294967294u64
 {
     let retired_tag: u32 = |check_workspace|::val_retired_in_at(workspace, slot);
     let outcome: u32 = match {
@@ -2307,10 +2307,10 @@ machine check_ssa_use(
     requires current_block_local < 4294967294u64
 {
     let value: u64 = value_id as u64;
-    match workspace.loan_count != 0 && value > 0 && value <= |lowered_program|::MAX_LOWERED_INSTS && |check_workspace|::inst_slot_in_window(
+    match workspace.loan_count != 0 && value > 0 && |check_workspace|::inst_slot_in_window(workspace, value - 1) && |check_workspace|::first_use_at(
             workspace,
             value - 1
-        ) && |check_workspace|::first_use_at(workspace, value - 1) == 0 {
+        ) == 0 {
         true -> {
             |check_workspace|::mark_val_dirty(workspace, value - 1);
             |check_workspace|::set_first_use(workspace, value - 1, current_inst_id);
@@ -2321,7 +2321,7 @@ machine check_ssa_use(
         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, current_inst_id, value_id),
         false -> {}
     };
-    match value_id == |lowered_program|::VALUE_NONE || ((value_id - 1u32) as u64) >= |lowered_program|::MAX_LOWERED_INSTS || moved_on_path(
+    match value_id == |lowered_program|::VALUE_NONE || !|check_workspace|::inst_slot_in_window(workspace, (value_id - 1u32) as u64) || moved_on_path(
             workspace,
             verdict,
             (value_id - 1u32) as u64,
@@ -2368,7 +2368,7 @@ machine check_ssa_use_at_terminator(
         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, 0, value_id),
         false -> {}
     };
-    match value_id == |lowered_program|::VALUE_NONE || ((value_id - 1u32) as u64) >= |lowered_program|::MAX_LOWERED_INSTS || moved_on_path(
+    match value_id == |lowered_program|::VALUE_NONE || !|check_workspace|::inst_slot_in_window(workspace, (value_id - 1u32) as u64) || moved_on_path(
             workspace,
             verdict,
             (value_id - 1u32) as u64,
@@ -2619,7 +2619,7 @@ machine moved_on_path(
     slot: u64,
     current_block_local: u64
 ) -> bool8
-    requires slot < |lowered_program|::MAX_LOWERED_INSTS && current_block_local < 4294967294u64
+    requires current_block_local < 4294967294u64
 {
     let moved: bool8 = |cverdict|::moved_into_argument_at(verdict, slot) != 0u32 || |cverdict|::moved_into_local_at(verdict, slot) != 0u32;
     let outcome: bool8 = match moved {

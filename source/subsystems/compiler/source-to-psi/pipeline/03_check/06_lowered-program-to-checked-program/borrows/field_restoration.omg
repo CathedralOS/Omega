@@ -958,7 +958,7 @@ public machine write(
     inst_base: u64,
     verdict: @|checks|::CheckedProgramVerdict
 )
-    requires id > 0 && (id as u64) <= |lowered_program|::MAX_LOWERED_INSTS
+    requires id > 0
 {
     match program.field_bound_count > 0 && |checks|::is_ok(verdict) {
         true -> {
@@ -1037,7 +1037,7 @@ machine find_store(
             match entry_id > 0 && entry_id <= program.insts.length {
                 true -> {
                     let old: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, entry_id - 1);
-                    match store.imm_u64 == old.imm_u64 && same_place(program, store.arg_a, old.arg_a, |lowered_program|::MAX_LOWERED_INSTS) {
+                    match store.imm_u64 == old.imm_u64 && same_place(program, store.arg_a, old.arg_a, program.inst_count as u64) {
                         true -> index,
                         false -> find_store(program, pending, store, index + 1)
                     }
@@ -1222,7 +1222,7 @@ machine equal_pair(
             let first: u64 = bound.offsets[0] as u64;
             let second: u64 = bound.equal_field -| 1;
             other.op == |lowered_program|::OP_FIELD_WRITE && ((store.imm_u64 == first && other.imm_u64 == second) || (store.imm_u64 == second
-                && other.imm_u64 == first)) && same_place(program, store.arg_a, other.arg_a, |lowered_program|::MAX_LOWERED_INSTS) && equal_values(
+                && other.imm_u64 == first)) && same_place(program, store.arg_a, other.arg_a, program.inst_count as u64) && equal_values(
                 program,
                 pool,
                 store.arg_b,
@@ -2031,7 +2031,7 @@ machine ordered_pair(
                                 program,
                                 store.arg_a,
                                 other.arg_a,
-                                |lowered_program|::MAX_LOWERED_INSTS
+                                program.inst_count as u64
                             ) && (equal_values(program, pool, lower, upper, verdict) || ordered_values(program, pool, lower as u64, upper as u64, verdict)
                                 || branch_pair_le(program, branches_slice, doms, lower, upper, 0u64) || (upper > 0u32 && (upper as u64) <= program.insts.length
                                 && |guards|::immutable_arguments_ordered(
@@ -2365,7 +2365,7 @@ machine ordered_pair(
                                 program,
                                 row.arg_a,
                                 place_id,
-                                |lowered_program|::MAX_LOWERED_INSTS
+                                program.inst_count as u64
                             ),
                         true -> {
                             let mid_unw: u32 = |branches|::unique_immutable_init(program, row.arg_a);
@@ -2373,7 +2373,7 @@ machine ordered_pair(
                             row.op == |lowered_program|::OP_FIELD_READ && row.imm_u64 == 0u64 && (row.arg_b as u64) == inner_off && mid_unw != 0u32
                                 && mid_slot < program.insts.length && |lowered_program|::insts_at(program, mid_slot).op == |lowered_program|::OP_FIELD_READ
                                 && |lowered_program|::insts_at(program, mid_slot).imm_u64 == 0u64 && (|lowered_program|::insts_at(program, mid_slot).arg_b as u64) == outer_off
-                                && same_place(program, |lowered_program|::insts_at(program, mid_slot).arg_a, place_id, |lowered_program|::MAX_LOWERED_INSTS)
+                                && same_place(program, |lowered_program|::insts_at(program, mid_slot).arg_a, place_id, program.inst_count as u64)
                         }
                     }
                 }
@@ -2633,8 +2633,7 @@ machine affected(
     receiver: u64,
     depth: u64
 ) -> bool8
-    requires depth <= |lowered_program|::MAX_LOWERED_INSTS
-    terminates by |lowered_program|::MAX_LOWERED_INSTS - depth
+    terminates by receiver
 {
     let outcome: bool8 = match {
         receiver == 0 || receiver > program.insts.length -> false,
@@ -2650,9 +2649,9 @@ machine affected(
                 owner && (bound.depth == 0 || bound.depth > bound.offsets.length) -> true,
                 owner && depth == 1 && bound.ordered_field != 0 && store.imm_u64 == (bound.ordered_field & 65535u64) -| 1 -> true,
                 owner && depth == 1 && bound.equal_field != 0 && store.imm_u64 == bound.equal_field -| 1 -> true,
-                owner && depth <= bound.depth && bound.depth <= |lowered_program|::MAX_LOWERED_INSTS && path_matches(program, bound, bound.depth - depth, store.imm_u64, store.arg_a as u64) ->
+                owner && depth <= bound.depth && bound.depth <= bound.offsets.length && path_matches(program, bound, bound.depth - depth, store.imm_u64, store.arg_a as u64) ->
                     true,
-                node.op == |lowered_program|::OP_FIELD_READ && (node.arg_a as u64) < receiver && depth < |lowered_program|::MAX_LOWERED_INSTS ->
+                node.op == |lowered_program|::OP_FIELD_READ && (node.arg_a as u64) < receiver && depth < 18446744073709551615u64 ->
                     affected(program, pool, store, bound, node.arg_a as u64, depth + 1),
                 _ -> false
             }
@@ -2669,11 +2668,11 @@ machine path_matches(
     offset: u64,
     receiver: u64
 ) -> bool8
-    requires index <= |lowered_program|::MAX_LOWERED_INSTS
-    terminates by |lowered_program|::MAX_LOWERED_INSTS - index
+    requires index <= bound.offsets.length
+    terminates by bound.offsets.length - index
 {
     let outcome: bool8 = match {
-        index >= |lowered_program|::MAX_LOWERED_INSTS || index >= bound.offsets.length || (bound.offsets[index] as u64) != offset -> false,
+        index >= bound.offsets.length || (bound.offsets[index] as u64) != offset -> false,
         index + 1 == bound.depth -> true,
         receiver == 0 || receiver > program.insts.length -> false,
         _ -> {

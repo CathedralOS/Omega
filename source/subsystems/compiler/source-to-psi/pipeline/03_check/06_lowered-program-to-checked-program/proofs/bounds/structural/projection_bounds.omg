@@ -183,7 +183,7 @@ public machine record(
     slot: u64,
     op: u8
 )
-    requires slot < |lowered_program|::MAX_LOWERED_INSTS
+    requires slot < 4294967295u64
 {
     match slot >= history.inst_base {
         true -> {
@@ -909,7 +909,7 @@ public machine latest_field_write_value_from(
 ) -> u32 {
     transition local == 0u32 || field == 0u64 {
         true -> 0u32,
-        false -> walk(program, facts, history, start_effect, local, field, |lowered_program|::MAX_LOWERED_INSTS)
+        false -> walk(program, facts, history, start_effect, local, field, program.inst_count as u64)
     }
 
     machine walk(
@@ -925,7 +925,7 @@ public machine latest_field_write_value_from(
         terminates by remaining
     {
         let id: u64 = effect as u64;
-        let outcome: u32 = match remaining == 0u64 || id == 0u64 || id > |lowered_program|::MAX_LOWERED_INSTS || id > program.insts.length || id > program.inst_count {
+        let outcome: u32 = match remaining == 0u64 || id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length || id > program.inst_count {
             true -> 0u32,
             false -> {
                 let write: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, id - 1u64);
@@ -969,7 +969,7 @@ public machine latest_mutating_call_for_field_from(
 ) -> u32 {
     transition local == 0u32 || field == 0u64 {
         true -> 0u32,
-        false -> walk(program, facts, history, start_effect, local, field, |lowered_program|::MAX_LOWERED_INSTS)
+        false -> walk(program, facts, history, start_effect, local, field, program.inst_count as u64)
     }
 
     machine walk(
@@ -985,7 +985,7 @@ public machine latest_mutating_call_for_field_from(
         terminates by remaining
     {
         let id: u64 = effect as u64;
-        let outcome: u32 = match remaining == 0u64 || id == 0u64 || id > |lowered_program|::MAX_LOWERED_INSTS || id > program.insts.length || id > program.inst_count {
+        let outcome: u32 = match remaining == 0u64 || id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length || id > program.inst_count {
             true -> 0u32,
             false -> {
                 let eff: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, id - 1u64);
@@ -1048,7 +1048,7 @@ public machine reaching_initializer(
         terminates by limit
     {
         let outcome: u32 = match {
-            effect == 0 || effect >= limit || effect > program.insts.length || effect > |lowered_program|::MAX_LOWERED_INSTS -> 0,
+            effect == 0 || effect >= limit || effect > program.insts.length || effect >(program.inst_count as u64) -> 0,
             _ -> {
                 let step: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, effect - 1);
                 let local: u64 = step.arg_a as u64;
@@ -1401,9 +1401,9 @@ public machine selected_element(
                     previous_at(history, read_id as u64),
                     target_loc,
                     0u64,
-                    |lowered_program|::MAX_LOWERED_INSTS
+                    program.inst_count as u64
                 )),
-            false -> same_path(program, history, ri.arg_a, target_col, 0u64, |lowered_program|::MAX_LOWERED_INSTS)
+            false -> same_path(program, history, ri.arg_a, target_col, 0u64, program.inst_count as u64)
         };
         let idx_ok: bool8 = same_index(program, |bounds|::unique_immutable_init(program, ri.arg_b), |bounds|::unique_immutable_init(program, selector))
             || same_index(program, ri.arg_b, selector);
@@ -1588,7 +1588,7 @@ machine same_index_path(
                         previous_at(history, left_index),
                         raw_left,
                         field,
-                        |lowered_program|::MAX_LOWERED_INSTS
+                        program.inst_count as u64
                     ) && unchanged_with_types(
                         program,
                         facts,
@@ -1597,7 +1597,7 @@ machine same_index_path(
                         previous_at(history, right_index),
                         raw_right,
                         field,
-                        |lowered_program|::MAX_LOWERED_INSTS
+                        program.inst_count as u64
                     )
                 },
                 first_instruction.op != second_instruction.op || first_instruction.type_id != second_instruction.type_id || first_instruction.imm_u64 != second_instruction.imm_u64 ->
@@ -1666,7 +1666,7 @@ public machine same_path_with_types(
                         previous_at(history, left_index),
                         raw_left,
                         field,
-                        |lowered_program|::MAX_LOWERED_INSTS
+                        program.inst_count as u64
                     ) && unchanged_with_types(
                         program,
                         facts,
@@ -1675,7 +1675,7 @@ public machine same_path_with_types(
                         previous_at(history, right_index),
                         raw_right,
                         field,
-                        |lowered_program|::MAX_LOWERED_INSTS
+                        program.inst_count as u64
                     )
                 },
                 first_instruction.op != second_instruction.op || first_instruction.type_id != second_instruction.type_id || first_instruction.imm_u64 != second_instruction.imm_u64 ->
@@ -2065,7 +2065,7 @@ public machine narrow_local_field(
         value: u32
     ) -> bool8 {
         let value_id: u64 = value as u64;
-        let outcome: bool8 = match value_id > 0u64 && value_id <= (program.inst_count as u64) && value_id <= program.insts.length && value_id <= |lowered_program|::MAX_LOWERED_INSTS {
+        let outcome: bool8 = match value_id > 0u64 && value_id <= (program.inst_count as u64) && value_id <= program.insts.length && value_id <= (program.inst_count as u64) {
             false -> false,
             true -> {
                 let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_id - 1u64);
@@ -2078,7 +2078,7 @@ public machine narrow_local_field(
                     previous_at(history, value_id),
                     root_local,
                     (field_offset as u64) + 1u64,
-                    |lowered_program|::MAX_LOWERED_INSTS
+                    program.inst_count as u64
                 ))
             }
         };
@@ -2194,7 +2194,7 @@ machine matches_projected_field_read(
     value: u32
 ) -> bool8 {
     let value_id: u64 = value as u64;
-    let outcome: bool8 = match value_id > 0u64 && value_id <= (program.inst_count as u64) && value_id <= program.insts.length && value_id <= |lowered_program|::MAX_LOWERED_INSTS {
+    let outcome: bool8 = match value_id > 0u64 && value_id <= (program.inst_count as u64) && value_id <= program.insts.length && value_id <= (program.inst_count as u64) {
         false -> false,
         true -> {
             let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_id - 1u64);
@@ -2597,7 +2597,7 @@ public machine guarded_field_length(
         false -> upper as u64
     };
     let outcome: bool8 = match {
-        receiver_local == 0 || field_slot == 0 || field_slot > program.inst_count || field_slot > program.insts.length || field_slot > |lowered_program|::MAX_LOWERED_INSTS ->
+        receiver_local == 0 || field_slot == 0 || field_slot > program.inst_count || field_slot > program.insts.length || field_slot >(program.inst_count as u64) ->
             false,
         !candidate(|lowered_program|::insts_at(program, field_slot - 1).op) -> false,
         _ -> walk(program, facts, history, field_slot as u32, receiver_local, allow_equal, branches, positive, negative, 0)
@@ -2632,8 +2632,7 @@ public machine guarded_field_length(
         let right: u32 = |bounds|::unique_immutable_init(program, right_value);
         let outcome: bool8 = match {
             remaining == 0 || left == 0 || right == 0 || left > program.inst_count || right > program.inst_count -> false,
-            left > program.insts.length || right > program.insts.length || left > |lowered_program|::MAX_LOWERED_INSTS || right > |lowered_program|::MAX_LOWERED_INSTS ->
-                false,
+            left > program.insts.length || right > program.insts.length || left >(program.inst_count as u64) || right >(program.inst_count as u64) -> false,
             _ -> {
                 let second_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (left - 1) as u64);
                 let third_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (right - 1) as u64);
@@ -2656,7 +2655,7 @@ public machine guarded_field_length(
                             previous_at(history, left as u64),
                             local,
                             (second_instruction.arg_b as u64) + 1,
-                            |lowered_program|::MAX_LOWERED_INSTS
+                            program.inst_count as u64
                         ) && unchanged_with_types(
                             program,
                             facts,
@@ -2665,7 +2664,7 @@ public machine guarded_field_length(
                             previous_at(history, right as u64),
                             local,
                             (third_instruction.arg_b as u64) + 1,
-                            |lowered_program|::MAX_LOWERED_INSTS
+                            program.inst_count as u64
                         )))
                     },
                     second_instruction.op == |lowered_program|::OP_CAST && second_instruction.imm_u64 == 0u64 && second_instruction.arg_b == 0u32 && third_instruction.arg_b == 0u32 && second_instruction.selection == third_instruction.selection ->

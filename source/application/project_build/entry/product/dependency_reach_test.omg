@@ -606,14 +606,14 @@ machine run_variable_base_twins_with_scratch(
     program.reach.overflowed = false;
 
     // Positive twin 2: row 0 occupies base 0 (4 slots), row 1 starts at a non-stride base and holds
-    // 36 distinct services (past legacy MAX_SERVICE_REACH = 32); all 36 ceilings admit the crossing.
+    // 36 distinct services (past the old width of 32); all 36 ceilings admit the crossing.
     let first_service: u32 = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_TRAIT, "BaseService");
     expect(|ir|::set_service_row_count(@mutable program.reach, 0, 1));
     expect(|ir|::set_service_row_symbol(@mutable program.reach, 0u64, 0u64, first_service as u64));
     expect(|ir|::set_service_row_count(@mutable program.reach, 1, service_total));
     let last_service: u32 = seed_services(program, graph_buffers, 0u64, service_total, 0u32);
     expect(last_service != 0u32);
-    expect(|ir|::service_row_base(@program.reach, 1u64) != |ir|::MAX_SERVICE_REACH);
+    expect(|ir|::service_row_base(@program.reach, 1u64) != 32u64);
     graph.ceilings.count = service_total;
     graph.ceilings.bound = service_total;
     expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, scratch) in |reach|::Result::Admitted);

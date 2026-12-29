@@ -81,7 +81,7 @@ machine check_preconditions(
                                 block_idx,
                                 inst_id,
                                 |lowered_program|::first_comparison_for_owner(program, index - 1),
-                                |lowered_program|::MAX_PARAMETER_COMPARISONS,
+                                program.comparison_count,
                                 verdict
                             ),
                         false ->
@@ -739,7 +739,7 @@ machine check_preconditions(
                         let parameter_is_collection: bool8 = parameter_kind == |lowered_types|::TY_KIND_SLICE || parameter_kind == |lowered_types|::TY_KIND_ARRAY;
                         let proved: bool8 = match parameter_is_collection {
                             true ->
-                                (slot < |lowered_program|::MAX_LOWERED_INSTS && |integer_bounds|::within(
+                                (slot < (program.inst_count as u64) && |integer_bounds|::within(
                                     |check_workspace|::collection_length_at(workspace, slot),
                                     minimum,
                                     maximum
@@ -1278,9 +1278,9 @@ machine call_any_upper_bound_holds_direct(
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
     let callee_machine_id: u64 = |lowered_program|::find_machine_by_spec(program, call_inst.arg_a) as u64;
-    let limit: u64 = match program.result_upper_bound_count <= |lowered_program|::MAX_RESULT_UPPER_BOUNDS {
+    let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
         true -> program.result_upper_bound_count,
-        false -> |lowered_program|::MAX_RESULT_UPPER_BOUNDS
+        false -> program.result_upper_bounds.length
     };
     let outcome: bool8 = match callee_machine_id == 0u64 || callee_machine_id >(program.machine_count as u64) || callee_machine_id > program.machines.length
             || callee_machine_id > program.machine_meta.length || |lowered_program|::residual_ensures_at(program, callee_machine_id - 1u64) || limit == 0u64 {
@@ -1331,7 +1331,7 @@ machine call_any_upper_bound_holds_direct(
         index: u64,
         limit: u64
     ) -> bool8
-        requires index <= limit && limit <= |lowered_program|::MAX_RESULT_UPPER_BOUNDS
+        requires index <= limit && limit <= program.result_upper_bounds.length
         terminates by limit - index
     {
         let outcome: bool8 = match index >= limit {
@@ -1454,7 +1454,7 @@ machine call_upper_chain_holds_direct(
         index: u64,
         limit: u64
     ) -> u64
-        requires count <= 8u64 && index <= limit && limit <= |lowered_program|::MAX_RESULT_UPPER_BOUNDS
+        requires count <= 8u64 && index <= limit && limit <= program.result_upper_bounds.length
         ensures result <= 8u64
         terminates by limit - index
     {
@@ -1553,9 +1553,9 @@ machine call_upper_chain_holds_direct(
                             true -> true,
                             false -> {
                                 let cid: u64 = |lowered_program|::find_machine_by_spec(program, call_inst.arg_a) as u64;
-                                let limit: u64 = match program.result_upper_bound_count <= |lowered_program|::MAX_RESULT_UPPER_BOUNDS {
+                                let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
                                     true -> program.result_upper_bound_count,
-                                    false -> |lowered_program|::MAX_RESULT_UPPER_BOUNDS
+                                    false -> program.result_upper_bounds.length
                                 };
                                 let next_count: u64 = match cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length
                                         || cid > program.machine_meta.length || |lowered_program|::residual_ensures_at(program, cid - 1u64) || limit == 0u64
@@ -3831,7 +3831,7 @@ public machine inherited_comparison(
                         right_local,
                         right_length,
                         |lowered_program|::first_comparison_for_owner(program, (caller_machine_idx - 1u32) as u64),
-                        |lowered_program|::MAX_PARAMETER_COMPARISONS
+                        program.comparison_count
                     ),
                 false ->
                     scan_caller(
@@ -4979,9 +4979,9 @@ machine call_result_lower_bound_holds(
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
     let right_initializer: u64 = |branch_bounds|::unique_immutable_init(program, right) as u64;
-    let limit: u64 = match program.result_lower_bound_count <= |lowered_program|::MAX_RESULT_LOWER_BOUNDS {
+    let limit: u64 = match program.result_lower_bound_count <= program.result_lower_bounds.length {
         true -> program.result_lower_bound_count,
-        false -> |lowered_program|::MAX_RESULT_LOWER_BOUNDS
+        false -> program.result_lower_bounds.length
     };
     let outcome: bool8 = match right_initializer == 0u64 || right_initializer > program.insts.length || |lowered_program|::insts_at(
             program,
@@ -5040,7 +5040,7 @@ machine call_result_lower_bound_holds(
         index: u64,
         limit: u64
     ) -> bool8
-        requires index <= limit && limit <= |lowered_program|::MAX_RESULT_LOWER_BOUNDS
+        requires index <= limit && limit <= program.result_lower_bounds.length
         terminates by limit - index
     {
         let outcome: bool8 = match index >= limit {
@@ -5185,7 +5185,7 @@ machine collection_length_range_holds(
             let span_ok: bool8 = match {
                 span.kind == WIN_SPAN_CONST -> |integer_bounds|::within(|cverdict|::unsigned_interval(span.const_len, span.const_len), minimum, maximum),
                 span.kind == WIN_SPAN_FULL_BASE ->
-                    span.value_id > 0u32 && ((span.value_id as u64) - 1u64) < |lowered_program|::MAX_LOWERED_INSTS && (|integer_bounds|::within(
+                    span.value_id > 0u32 && ((span.value_id as u64) - 1u64) < (program.inst_count as u64) && (|integer_bounds|::within(
                         |check_workspace|::collection_length_at(workspace, (span.value_id as u64) - 1u64),
                         minimum,
                         maximum
@@ -5625,7 +5625,7 @@ machine branch_tightens_collection_len(
 {
     let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let col_local: u32 = |branch_bounds|::stable_collection_local(program, facts, actual);
-    let base_iv: |cverdict|::Interval = match actual > 0u32 && ((actual as u64) - 1u64) < |lowered_program|::MAX_LOWERED_INSTS {
+    let base_iv: |cverdict|::Interval = match actual > 0u32 && ((actual as u64) - 1u64) < (program.inst_count as u64) {
         true -> |check_workspace|::collection_length_at(workspace, (actual as u64) - 1u64),
         false -> |cverdict|::Interval { .. }
     };

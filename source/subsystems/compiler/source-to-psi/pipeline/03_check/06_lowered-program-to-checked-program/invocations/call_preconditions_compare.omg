@@ -2343,7 +2343,7 @@ machine comparison_pass3_holds(
                 let aiv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, arm.left);
                 let riv: |cp_shared|::CpInterval = match eff_right_length {
                     true ->
-                        match (eff_right as u64) > 0u64 && (eff_right as u64) <= |lowered_program|::MAX_LOWERED_INSTS {
+                        match (eff_right as u64) > 0u64 && (eff_right as u64) <= (program.inst_count as u64) {
                             true -> {
                                 let interval: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, (eff_right as u64) - 1u64);
                                 |cp_shared|::CpInterval {
@@ -3030,17 +3030,17 @@ machine embed_window_proves_call_requires(
     ) -> bool8 {
         // Expect `embed(param_start) + delta <= embed(param_buf.length)` encoded as:
         // `1*param_start + delta*1 - 1*param_buf.length <= 0` (terms in any order, `term_count == 2` or `3`).
-        let ok_le: bool8 = eq_row.relation == |lowered_program|::EMBED_REL_LE && eq_row.guard_kind == |lowered_program|::EMBED_GUARD_NONE && eq_row.term_count >= 2u8
-            && (eq_row.term_count as u64) <= eq_row.terms.length;
-        let ok_eq: bool8 = eq_row.relation == |lowered_program|::EMBED_REL_EQ && eq_row.guard_kind == |lowered_program|::EMBED_GUARD_NONE && eq_row.term_count == 2u8
-            && (eq_row.term_count as u64) <= eq_row.terms.length;
-        let ok_taut: bool8 = eq_row.relation == |lowered_program|::EMBED_REL_EQ && eq_row.guard_kind == |lowered_program|::EMBED_GUARD_NONE && (eq_row.term_count == 0u8
-            || (eq_row.term_count == 1u8 && eq_row.terms[0].first.kind == |lowered_program|::EMBED_ATOM_NONE && eq_row.terms[0].second.kind == |lowered_program|::EMBED_ATOM_NONE
-            && eq_row.terms[0].coeff == 0i64));
+        let terms: @[|lowered_program|::EmbedMonomial] = |lowered_program|::equation_terms(program, eq_row);
+        let equality: bool8 = eq_row.relation == |lowered_program|::EMBED_REL_EQ;
+        let zero: bool8 = terms.length == 0u64 || (terms.length == 1u64 && terms[0].first.kind == |lowered_program|::EMBED_ATOM_NONE && terms[0].second.kind == |lowered_program|::EMBED_ATOM_NONE
+            && terms[0].coeff == 0i64);
         transition {
-            ok_taut -> true,
-            ok_le -> parse_window_eq(program, facts, verdict, caller_machine_idx, callee, arg_base, eq_row, 0u64, eq_row.term_count as u64, 0u32, 0u32, 0i64),
-            ok_eq -> parse_fixed_len_eq(program, facts, callee, arg_base, eq_row),
+            eq_row.guard_kind != |lowered_program|::EMBED_GUARD_NONE || eq_row.term_start > program.embed_terms.length || terms.length != eq_row.term_count ->
+                false,
+            equality && zero -> true,
+            eq_row.relation == |lowered_program|::EMBED_REL_LE && terms.length >= 2u64 ->
+                parse_window_eq(program, facts, verdict, caller_machine_idx, callee, arg_base, terms, 0u64, 0u32, 0u32, 0i64),
+            equality && terms.length == 2u64 -> parse_fixed_len_eq(program, facts, callee, arg_base, terms),
             _ -> false
         }
 
@@ -3049,10 +3049,12 @@ machine embed_window_proves_call_requires(
             facts: @|lowered_types|::LoweredTypes,
             callee: |lowered_program|::LoweredMachine,
             arg_base: u32,
-            eq_row: |lowered_program|::EmbedEquation
-        ) -> bool8 {
-            let first_embed_monomial: |lowered_program|::EmbedMonomial = eq_row.terms[0];
-            let second_embed_monomial: |lowered_program|::EmbedMonomial = eq_row.terms[1];
+            terms: @[|lowered_program|::EmbedMonomial]
+        ) -> bool8
+            requires terms.length == 2u64
+        {
+            let first_embed_monomial: |lowered_program|::EmbedMonomial = terms[0];
+            let second_embed_monomial: |lowered_program|::EmbedMonomial = terms[1];
             let no_sec: bool8 = first_embed_monomial.second.kind == |lowered_program|::EMBED_ATOM_NONE && second_embed_monomial.second.kind == |lowered_program|::EMBED_ATOM_NONE;
             let length_first: bool8 = first_embed_monomial.first.kind == |lowered_program|::EMBED_ATOM_PARAM_LENGTH && first_embed_monomial.first.field == 0u32
                 && second_embed_monomial.first.kind == |lowered_program|::EMBED_ATOM_NONE;
@@ -3102,17 +3104,16 @@ machine embed_window_proves_call_requires(
         caller_machine_idx: u32,
         callee: |lowered_program|::LoweredMachine,
         arg_base: u32,
-        eq_row: |lowered_program|::EmbedEquation,
+        terms: @[|lowered_program|::EmbedMonomial],
         index: u64,
-        count: u64,
         start_param: u32,
         buf_param: u32,
         delta_const: i64
     ) -> bool8
-        requires index <= count && count <= eq_row.terms.length
-        terminates by count - index
+        requires index <= terms.length
+        terminates by terms.length - index
     {
-        let outcome: bool8 = match index == count {
+        let outcome: bool8 = match index == terms.length {
             true ->
                 start_param != 0u32 && buf_param != 0u32 && delta_const > 0i64 && match_caller_window_for_embed(
                     program,
@@ -3126,7 +3127,7 @@ machine embed_window_proves_call_requires(
                     delta_const as u64
                 ),
             false -> {
-                let term: |lowered_program|::EmbedMonomial = eq_row.terms[index];
+                let term: |lowered_program|::EmbedMonomial = terms[index];
                 let no_second: bool8 = term.second.kind == |lowered_program|::EMBED_ATOM_NONE;
                 match {
                     !no_second -> false,
@@ -3138,9 +3139,8 @@ machine embed_window_proves_call_requires(
                             caller_machine_idx,
                             callee,
                             arg_base,
-                            eq_row,
+                            terms,
                             index + 1u64,
-                            count,
                             term.first.local,
                             buf_param,
                             delta_const
@@ -3153,28 +3153,14 @@ machine embed_window_proves_call_requires(
                             caller_machine_idx,
                             callee,
                             arg_base,
-                            eq_row,
+                            terms,
                             index + 1u64,
-                            count,
                             start_param,
                             term.first.local,
                             delta_const
                         ),
                     term.first.kind == |lowered_program|::EMBED_ATOM_NONE && delta_const == 0i64 && term.coeff > 0i64 ->
-                        parse_window_eq(
-                            program,
-                            facts,
-                            verdict,
-                            caller_machine_idx,
-                            callee,
-                            arg_base,
-                            eq_row,
-                            index + 1u64,
-                            count,
-                            start_param,
-                            buf_param,
-                            term.coeff
-                        ),
+                        parse_window_eq(program, facts, verdict, caller_machine_idx, callee, arg_base, terms, index + 1u64, start_param, buf_param, term.coeff),
                     _ -> false
                 }
             }
@@ -4947,7 +4933,7 @@ machine cp_add_window_or_sub_bound_le_target(
         let win_id: u32 = |branch_bounds|::unique_immutable_init(program, window_candidate);
         let win_slot: u64 = (win_id as u64) -| 1u64;
         let win: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, win_id);
-        let admitted_win: bool8 = win_id != 0u32 && win_slot < |lowered_program|::MAX_LOWERED_INSTS && win.op == |lowered_program|::OP_COLLECTION_WINDOW
+        let admitted_win: bool8 = win_id != 0u32 && win_slot < (program.inst_count as u64) && win.op == |lowered_program|::OP_COLLECTION_WINDOW
             && |check_workspace|::collection_length_at(workspace, win_slot).known && win.arg_b != 0u32 && |cp_shared|::cp_same_scalar(
             program,
             facts,
@@ -6816,7 +6802,7 @@ machine cp_unsigned_monotone_cmp_holds(
         idx: u64,
         lim: u64
     ) -> bool8
-        requires idx <= lim && lim <= |lowered_program|::MAX_ENTRY_GUARDS
+        requires idx <= lim && lim <= program.guards.length
         terminates by lim - idx
     {
         let outcome: bool8 = match idx >= lim || cand_loc == 0u32 || right_loc == 0u32 {
@@ -6865,7 +6851,7 @@ machine cp_unsigned_monotone_cmp_holds(
                     false -> |cp_shared|::cp_const_i128(verdict, eff_right),
                     true -> {
                         let r_slot: u64 = (eff_right as u64) -| 1u64;
-                        match eff_right != 0u32 && r_slot < |lowered_program|::MAX_LOWERED_INSTS && |check_workspace|::collection_length_at(workspace, r_slot).known {
+                        match eff_right != 0u32 && r_slot < (program.inst_count as u64) && |check_workspace|::collection_length_at(workspace, r_slot).known {
                             true -> {
                                 let interval: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, r_slot);
                                 |cp_shared|::CpInterval {
@@ -6911,9 +6897,9 @@ machine cp_unsigned_monotone_cmp_holds(
                     true -> program.comparison_count,
                     false -> program.comparisons.length
                 };
-                let guard_limit: u64 = match program.guard_count <= |lowered_program|::MAX_ENTRY_GUARDS {
+                let guard_limit: u64 = match program.guard_count <= program.guards.length {
                     true -> program.guard_count,
-                    false -> |lowered_program|::MAX_ENTRY_GUARDS
+                    false -> program.guards.length
                 };
                 caller_cmp_proves_operand(program, caller_owner, stable_local_id, right_local, eff_right_length, strict, 0u64, comparison_limit)
                     || caller_guard_proves_operand(program, caller_machine_idx, stable_local_id, right_local, eff_right_length, strict, 0u64, guard_limit)
@@ -7101,7 +7087,7 @@ machine cp_conj_branch_proves_eq(
             false -> |cp_shared|::cp_const_i128(verdict, val),
             true -> {
                 let slot: u64 = (val as u64) -| 1u64;
-                match val != 0u32 && slot < |lowered_program|::MAX_LOWERED_INSTS && |check_workspace|::collection_length_at(workspace, slot).known {
+                match val != 0u32 && |check_workspace|::inst_slot_in_window(workspace, slot) && |check_workspace|::collection_length_at(workspace, slot).known {
                     true -> {
                         let interval: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, slot);
                         |cp_shared|::CpInterval {
@@ -7382,9 +7368,9 @@ machine cp_caller_eq_bridge_holds(
     ) -> bool8
         requires clim <= program.comparisons.length
     {
-        let guard_limit: u64 = match program.guard_count <= |lowered_program|::MAX_ENTRY_GUARDS {
+        let guard_limit: u64 = match program.guard_count <= program.guards.length {
             true -> program.guard_count,
-            false -> |lowered_program|::MAX_ENTRY_GUARDS
+            false -> program.guards.length
         };
         scan_ord_cmp(program, caller_owner, lo_loc, lo_len, hi_loc, hi_len, strict, 0u64, clim) || scan_ord_guard(
             program,
@@ -7446,7 +7432,7 @@ machine cp_caller_eq_bridge_holds(
         idx: u64,
         glim: u64
     ) -> bool8
-        requires idx <= glim && glim <= |lowered_program|::MAX_ENTRY_GUARDS
+        requires idx <= glim && glim <= program.guards.length
         terminates by glim - idx
     {
         let outcome: bool8 = match idx >= glim {

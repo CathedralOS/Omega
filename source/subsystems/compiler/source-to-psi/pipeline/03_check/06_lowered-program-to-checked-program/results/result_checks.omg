@@ -124,7 +124,7 @@ machine proves_deref_ensures(
 ) -> bool8 {
     let owner: u64 = machine_id as u64;
     let outcome: bool8 = match {
-        owner == 0 || owner > program.machines.length -> false,
+        owner == 0u64 || owner >(program.machine_count as u64) || owner > program.machines.length -> false,
         !|referent_guarantees|::proves(program, |lowered_program|::machines_at(program, owner - 1), states, |lowered_types|::masked_outputs(@program.types, owner - 1)) ->
             false,
         !proves_parameter_exits(program, states, |lowered_program|::machines_at(program, owner - 1), |lowered_program|::machines_at(program, owner - 1).param_count) ->
@@ -200,7 +200,7 @@ machine apply_call_deref_ensures(
     arg_base: u32,
     states: @mutable |check_workspace|::LocalStateTable
 ) -> bool8 {
-    let applied: bool8 = match callee_slot < program.machines.length {
+    let applied: bool8 = match callee_slot < (program.machine_count as u64) && callee_slot < program.machines.length {
         false -> false,
         true -> {
             apply_domains(program, callee, arg_base, states, 0);
@@ -343,9 +343,9 @@ machine call_result_upper_param_range(
             ),
         false -> |cverdict|::Interval { .. }
     };
-    let limit: u64 = match program.result_upper_bound_count <= |lowered_program|::MAX_RESULT_UPPER_BOUNDS {
+    let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
         true -> program.result_upper_bound_count,
-        false -> |lowered_program|::MAX_RESULT_UPPER_BOUNDS
+        false -> program.result_upper_bounds.length
     };
     scan_ranges(program, facts, callee, callee_slot, inst, workspace, verdict, 0u64, limit, primary)
 
@@ -361,7 +361,7 @@ machine call_result_upper_param_range(
         limit: u64,
         acc: |cverdict|::Interval
     ) -> |cverdict|::Interval
-        requires index <= limit && limit <= |lowered_program|::MAX_RESULT_UPPER_BOUNDS
+        requires index <= limit && limit <= program.result_upper_bounds.length
         terminates by limit - index
     {
         let outcome: |cverdict|::Interval = match index >= limit {
@@ -2727,9 +2727,9 @@ machine proves_all_result_upper_bounds(
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
     let owner: u64 = (machine_id as u64) -| 1u64;
-    let limit: u64 = match program.result_upper_bound_count <= |lowered_program|::MAX_RESULT_UPPER_BOUNDS {
+    let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
         true -> program.result_upper_bound_count,
-        false -> |lowered_program|::MAX_RESULT_UPPER_BOUNDS
+        false -> program.result_upper_bounds.length
     };
     transition machine_id == 0u32 || owner >= program.machines.length || limit == 0u64 {
         true -> true,
@@ -2749,7 +2749,7 @@ machine proves_all_result_upper_bounds(
         index: u64,
         limit: u64
     ) -> bool8
-        requires index <= limit && limit <= |lowered_program|::MAX_RESULT_UPPER_BOUNDS && owner < program.machines.length
+        requires index <= limit && limit <= program.result_upper_bounds.length && owner < program.machines.length
         terminates by limit - index
     {
         let outcome: bool8 = match index >= limit {
@@ -4619,9 +4619,9 @@ machine proves_all_result_bool_guards(
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
     let owner: u64 = (machine_id as u64) -| 1u64;
-    let limit: u64 = match program.result_bool_guard_count <= |lowered_program|::MAX_RESULT_BOOL_GUARDS {
+    let limit: u64 = match program.result_bool_guard_count <= program.result_bool_guards.length {
         true -> program.result_bool_guard_count,
-        false -> |lowered_program|::MAX_RESULT_BOOL_GUARDS
+        false -> program.result_bool_guards.length
     };
     let value_slot: u64 = (value_id as u64) -| 1u64;
     let is_false: bool8 = value_id > 0u32 && value_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, value_slot)
@@ -5157,7 +5157,7 @@ machine proves_all_result_bool_guards(
         goal: |lowered_program|::ResultBoolGuard,
         limit: u64
     ) -> bool8
-        requires limit <= |lowered_program|::MAX_RESULT_BOOL_GUARDS
+        requires limit <= program.result_bool_guards.length
     {
         let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
         let effective_value: u32 = match unwrapped != 0u32 {
@@ -5201,7 +5201,7 @@ machine proves_all_result_bool_guards(
             slot: u64,
             limit: u64
         ) -> bool8
-            requires slot <= limit && limit <= |lowered_program|::MAX_RESULT_BOOL_GUARDS
+            requires slot <= limit && limit <= program.result_bool_guards.length
             terminates by limit - slot
         {
             let outcome: bool8 = match slot == limit {
@@ -5262,7 +5262,7 @@ machine proves_all_result_bool_guards(
         index: u64,
         limit: u64
     ) -> bool8
-        requires block_local_slot < workspace.dominators.length && index <= limit && limit <= |lowered_program|::MAX_RESULT_BOOL_GUARDS
+        requires block_local_slot < workspace.dominators.length && index <= limit && limit <= program.result_bool_guards.length
         terminates by limit - index
     {
         let outcome: bool8 = match index >= limit {
@@ -5374,9 +5374,9 @@ machine proves_ensures_comparisons(
     machine_idx: u32
 ) -> bool8 {
     let owner: u64 = (machine_idx as u64) -| 1u64;
-    let limit: u64 = match program.ensures_comparison_count <= |lowered_program|::MAX_ENSURES_COMPARISONS {
+    let limit: u64 = match program.ensures_comparison_count <= program.ensures_comparisons.length {
         true -> program.ensures_comparison_count,
-        false -> |lowered_program|::MAX_ENSURES_COMPARISONS
+        false -> program.ensures_comparisons.length
     };
     transition machine_idx == 0u32 || owner >= program.machines.length || owner >= (program.machine_count as u64) {
         true -> false,
@@ -5390,7 +5390,7 @@ machine proves_ensures_comparisons(
         index: u64,
         limit: u64
     ) -> bool8
-        requires index <= limit && limit <= |lowered_program|::MAX_ENSURES_COMPARISONS && owner < program.machines.length
+        requires index <= limit && limit <= program.ensures_comparisons.length && owner < program.machines.length
         terminates by limit - index
     {
         let outcome: bool8 = match index >= limit {
@@ -5461,9 +5461,9 @@ machine proves_ensures_guards(
     machine_idx: u32
 ) -> bool8 {
     let owner: u64 = (machine_idx as u64) -| 1u64;
-    let limit: u64 = match program.ensures_guard_count <= |lowered_program|::MAX_ENSURES_GUARDS {
+    let limit: u64 = match program.ensures_guard_count <= program.ensures_guards.length {
         true -> program.ensures_guard_count,
-        false -> |lowered_program|::MAX_ENSURES_GUARDS
+        false -> program.ensures_guards.length
     };
     transition machine_idx == 0u32 || owner >= program.machines.length || owner >= (program.machine_count as u64) {
         true -> false,
@@ -5478,7 +5478,7 @@ machine proves_ensures_guards(
         index: u64,
         limit: u64
     ) -> bool8
-        requires index <= limit && limit <= |lowered_program|::MAX_ENSURES_GUARDS && owner < program.machines.length
+        requires index <= limit && limit <= program.ensures_guards.length && owner < program.machines.length
         terminates by limit - index
     {
         let outcome: bool8 = match index >= limit {
@@ -5627,7 +5627,7 @@ machine proves_ensures_guards(
         idx: u64,
         limit: u64
     ) -> bool8
-        requires idx <= limit && limit <= |lowered_program|::MAX_EMBED_EQUATIONS
+        requires idx <= limit && limit <= program.embed_equations.length
         terminates by limit - idx
     {
         let outcome: bool8 = match idx >= limit {
@@ -5635,7 +5635,7 @@ machine proves_ensures_guards(
             false -> {
                 let first_embed_equation: |lowered_program|::EmbedEquation = |lowered_program|::embed_equations_at(program, idx);
                 let matching_entry_found: bool8 = first_embed_equation.machine_id == machine_idx && !first_embed_equation.is_ensures && first_embed_equation.relation == |lowered_program|::EMBED_REL_EQ
-                    && first_embed_equation.guard_kind == |lowered_program|::EMBED_GUARD_NONE && first_embed_equation.term_count == 3u8 && is_linear_sum_eq(
+                    && first_embed_equation.guard_kind == |lowered_program|::EMBED_GUARD_NONE && is_linear_sum_eq(
                     program,
                     facts,
                     row,
@@ -5666,40 +5666,47 @@ machine proves_ensures_guards(
             l_len: u32,
             r_len: u32
         ) -> bool8 {
-            let first_embed_monomial: |lowered_program|::EmbedMonomial = eq.terms[0];
-            let second_embed_monomial: |lowered_program|::EmbedMonomial = eq.terms[1];
-            let third_embed_monomial: |lowered_program|::EmbedMonomial = eq.terms[2];
-            let outcome: bool8 = match !is_linear_param_term(first_embed_monomial) || !is_linear_param_term(second_embed_monomial) || !is_linear_param_term(third_embed_monomial) {
-                true -> false,
-                false -> {
-                    let c01: bool8 = first_embed_monomial.coeff == second_embed_monomial.coeff && third_embed_monomial.coeff != first_embed_monomial.coeff
-                        && ((first_embed_monomial.second.local == l_len && second_embed_monomial.second.local == r_len) || (first_embed_monomial.second.local == r_len
-                        && second_embed_monomial.second.local == l_len)) && is_immutable_u64_or_addr_param(
-                        program,
-                        facts,
-                        row,
-                        third_embed_monomial.second.local
-                    );
-                    let c02: bool8 = first_embed_monomial.coeff == third_embed_monomial.coeff && second_embed_monomial.coeff != first_embed_monomial.coeff
-                        && ((first_embed_monomial.second.local == l_len && third_embed_monomial.second.local == r_len) || (first_embed_monomial.second.local == r_len
-                        && third_embed_monomial.second.local == l_len)) && is_immutable_u64_or_addr_param(
-                        program,
-                        facts,
-                        row,
-                        second_embed_monomial.second.local
-                    );
-                    let c12: bool8 = second_embed_monomial.coeff == third_embed_monomial.coeff && first_embed_monomial.coeff != second_embed_monomial.coeff
-                        && ((second_embed_monomial.second.local == l_len && third_embed_monomial.second.local == r_len) || (second_embed_monomial.second.local == r_len
-                        && third_embed_monomial.second.local == l_len)) && is_immutable_u64_or_addr_param(
-                        program,
-                        facts,
-                        row,
-                        first_embed_monomial.second.local
-                    );
-                    c01 || c02 || c12
+            let terms: @[|lowered_program|::EmbedMonomial] = |lowered_program|::equation_terms(program, eq);
+            let matched: bool8 = match terms.length == 3u64 {
+                false -> false,
+                true -> {
+                    let first_embed_monomial: |lowered_program|::EmbedMonomial = terms[0];
+                    let second_embed_monomial: |lowered_program|::EmbedMonomial = terms[1];
+                    let third_embed_monomial: |lowered_program|::EmbedMonomial = terms[2];
+                    let outcome: bool8 = match !is_linear_param_term(first_embed_monomial) || !is_linear_param_term(second_embed_monomial) || !is_linear_param_term(third_embed_monomial) {
+                        true -> false,
+                        false -> {
+                            let c01: bool8 = first_embed_monomial.coeff == second_embed_monomial.coeff && third_embed_monomial.coeff != first_embed_monomial.coeff
+                                && ((first_embed_monomial.second.local == l_len && second_embed_monomial.second.local == r_len) || (first_embed_monomial.second.local == r_len
+                                && second_embed_monomial.second.local == l_len)) && is_immutable_u64_or_addr_param(
+                                program,
+                                facts,
+                                row,
+                                third_embed_monomial.second.local
+                            );
+                            let c02: bool8 = first_embed_monomial.coeff == third_embed_monomial.coeff && second_embed_monomial.coeff != first_embed_monomial.coeff
+                                && ((first_embed_monomial.second.local == l_len && third_embed_monomial.second.local == r_len) || (first_embed_monomial.second.local == r_len
+                                && third_embed_monomial.second.local == l_len)) && is_immutable_u64_or_addr_param(
+                                program,
+                                facts,
+                                row,
+                                second_embed_monomial.second.local
+                            );
+                            let c12: bool8 = second_embed_monomial.coeff == third_embed_monomial.coeff && first_embed_monomial.coeff != second_embed_monomial.coeff
+                                && ((second_embed_monomial.second.local == l_len && third_embed_monomial.second.local == r_len) || (second_embed_monomial.second.local == r_len
+                                && third_embed_monomial.second.local == l_len)) && is_immutable_u64_or_addr_param(
+                                program,
+                                facts,
+                                row,
+                                first_embed_monomial.second.local
+                            );
+                            c01 || c02 || c12
+                        }
+                    };
+                    outcome
                 }
             };
-            outcome
+            matched
         }
     }
 
@@ -5712,9 +5719,9 @@ machine proves_ensures_guards(
         len_local: u32,
         strict_u64: bool8
     ) -> bool8 {
-        let eq_limit: u64 = match program.embed_equation_count <= |lowered_program|::MAX_EMBED_EQUATIONS {
+        let eq_limit: u64 = match program.embed_equation_count <= program.embed_equations.length {
             true -> program.embed_equation_count,
-            false -> |lowered_program|::MAX_EMBED_EQUATIONS
+            false -> program.embed_equations.length
         };
         let outcome: bool8 = match strict_u64 || !has_region_five_arg_param(program, facts, row) {
             true -> false,
@@ -5732,23 +5739,24 @@ machine proves_ensures_guards(
             idx: u64,
             limit: u64
         ) -> bool8
-            requires idx <= limit && limit <= |lowered_program|::MAX_EMBED_EQUATIONS
+            requires idx <= limit && limit <= program.embed_equations.length
             terminates by limit - idx
         {
             let outcome: bool8 = match idx >= limit {
                 true -> false,
                 false -> {
                     let second_embed_equation: |lowered_program|::EmbedEquation = |lowered_program|::embed_equations_at(program, idx);
+                    let terms: @[|lowered_program|::EmbedMonomial] = |lowered_program|::equation_terms(program, second_embed_equation);
                     let pair_hit: bool8 = second_embed_equation.machine_id == machine_idx && !second_embed_equation.is_ensures && second_embed_equation.relation == |lowered_program|::EMBED_REL_SPLIT_ADJ
-                        && second_embed_equation.term_count == 4u8 && ((second_embed_equation.terms[0].second.local == base_local && second_embed_equation.terms[1].second.local == len_local)
-                        || (second_embed_equation.terms[2].second.local == base_local && second_embed_equation.terms[3].second.local == len_local));
-                    let check_passed: bool8 = pair_hit && has_sum_eq_for_split(
+                        && terms.length == 4u64 && ((terms[0].second.local == base_local && terms[1].second.local == len_local) || (terms[2].second.local == base_local
+                        && terms[3].second.local == len_local));
+                    let check_passed: bool8 = terms.length == 4u64 && pair_hit && has_sum_eq_for_split(
                         program,
                         facts,
                         row,
                         machine_idx,
-                        second_embed_equation.terms[1].second.local,
-                        second_embed_equation.terms[3].second.local,
+                        terms[1].second.local,
+                        terms[3].second.local,
                         0u64,
                         limit
                     );
@@ -5934,7 +5942,7 @@ machine walk_record_field_path(
             let carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, start_ty);
             let kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier);
             let record_symbol: u64 = |lowered_types|::type_data_a(@facts.pool, carrier) as u64;
-            match (kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE) || record_symbol == 0u64 || record_symbol > |lowered_program|::MAX_RECORD_SYMBOLS {
+            match (kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE) || record_symbol == 0u64 || record_symbol > |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT {
                 true -> FieldWalkResult { .. },
                 false ->
                     match |lowered_program|::record_at(program, record_symbol - 1u64) {
@@ -6227,7 +6235,7 @@ machine proves_byte_domain_ensures(
         index: u64,
         limit: u64
     ) -> bool8
-        requires index <= limit && limit <= |lowered_program|::MAX_ENSURES_FIELD_BOUNDS && arg_depth <= bound.prefix_depth && bound.prefix_depth <= 8u64
+        requires index <= limit && limit <= program.ensures_field_bounds.length && arg_depth <= bound.prefix_depth && bound.prefix_depth <= 8u64
         terminates by limit - index
     {
         let outcome: bool8 = match index >= limit {
@@ -6296,9 +6304,9 @@ machine proves_byte_domain_ensures(
                                                 true,
                                             has_callee && apath.depth <= bound.prefix_depth && callee_slot < program.machine_meta.length && !|lowered_program|::residual_ensures_at(program, callee_slot) -> {
                                                 let formal_u64: u64 = (callee_param_start as u64) +| offset +| 1u64;
-                                                let limit: u64 = match program.ensures_field_bound_count <= |lowered_program|::MAX_ENSURES_FIELD_BOUNDS {
+                                                let limit: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
                                                     true -> program.ensures_field_bound_count,
-                                                    false -> |lowered_program|::MAX_ENSURES_FIELD_BOUNDS
+                                                    false -> program.ensures_field_bounds.length
                                                 };
                                                 formal_u64 <= 4294967295u64 && callee_ensures_byte_domain(
                                                     program,
@@ -6595,9 +6603,9 @@ machine proves_ensures_field_bounds(
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
     let owner: u64 = (machine_idx as u64) -| 1u64;
-    let limit: u64 = match program.ensures_field_bound_count <= |lowered_program|::MAX_ENSURES_FIELD_BOUNDS {
+    let limit: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
         true -> program.ensures_field_bound_count,
-        false -> |lowered_program|::MAX_ENSURES_FIELD_BOUNDS
+        false -> program.ensures_field_bounds.length
     };
     transition machine_idx == 0u32 || owner >= program.machines.length {
         true -> false,
@@ -6611,7 +6619,7 @@ machine proves_ensures_field_bounds(
         index: u64,
         limit: u64
     ) -> bool8
-        requires index <= limit && limit <= |lowered_program|::MAX_ENSURES_FIELD_BOUNDS
+        requires index <= limit && limit <= program.ensures_field_bounds.length
         terminates by limit - index
     {
         let outcome: bool8 = match index >= limit {
@@ -6675,9 +6683,9 @@ machine proves_ensures_field_bounds(
                     false -> false,
                     true -> {
                         let callee_machine_id: u64 = |lowered_program|::find_machine_by_spec(program, instruction.arg_a) as u64;
-                        let bound_limit: u64 = match program.ensures_field_bound_count <= |lowered_program|::MAX_ENSURES_FIELD_BOUNDS {
+                        let bound_limit: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
                             true -> program.ensures_field_bound_count,
-                            false -> |lowered_program|::MAX_ENSURES_FIELD_BOUNDS
+                            false -> program.ensures_field_bounds.length
                         };
                         callee_machine_id > 0u64 && callee_machine_id <= (program.machine_count as u64) && callee_machine_id <= program.machines.length
                             && callee_machine_id <= program.machine_meta.length && !|lowered_program|::residual_ensures_at(program, callee_machine_id - 1u64)
@@ -6793,9 +6801,9 @@ machine proves_ensures_field_bounds(
         bound: |lowered_program|::EnsuresFieldBound
     ) -> bool8 {
         let resolved: u32 = |lowered_program|::find_machine_by_spec(program, call_inst.arg_a);
-        let limit: u64 = match program.ensures_field_bound_count <= |lowered_program|::MAX_ENSURES_FIELD_BOUNDS {
+        let limit: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
             true -> program.ensures_field_bound_count,
-            false -> |lowered_program|::MAX_ENSURES_FIELD_BOUNDS
+            false -> program.ensures_field_bounds.length
         };
         let outcome: bool8 = match resolved == |lowered_program|::MACHINE_NONE || (resolved as u64) > program.machines.length || (resolved as u64) > program.machine_meta.length
                 || |lowered_program|::residual_ensures_at(program, (resolved as u64) - 1u64) {
@@ -6864,7 +6872,7 @@ machine proves_ensures_field_bounds(
             index: u64,
             limit: u64
         ) -> bool8
-            requires index <= limit && limit <= |lowered_program|::MAX_ENSURES_FIELD_BOUNDS
+            requires index <= limit && limit <= program.ensures_field_bounds.length
             terminates by limit - index
         {
             let outcome: bool8 = match index >= limit {
@@ -7332,9 +7340,9 @@ machine proves_ensures_field_bounds(
         bound: |lowered_program|::EnsuresFieldBound
     ) -> bool8 {
         let resolved: u32 = |lowered_program|::find_machine_by_spec(program, call_inst.arg_a);
-        let ensures_field_bound_limit: u64 = match program.ensures_field_bound_count <= |lowered_program|::MAX_ENSURES_FIELD_BOUNDS {
+        let ensures_field_bound_limit: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
             true -> program.ensures_field_bound_count,
-            false -> |lowered_program|::MAX_ENSURES_FIELD_BOUNDS
+            false -> program.ensures_field_bounds.length
         };
         let outcome: bool8 = match resolved == |lowered_program|::MACHINE_NONE || (resolved as u64) > program.machines.length || ensures_field_bound_limit == 0u64 {
             true -> false,
@@ -7376,7 +7384,7 @@ machine proves_ensures_field_bounds(
             index: u64,
             limit: u64
         ) -> bool8
-            requires index <= limit && limit <= |lowered_program|::MAX_ENSURES_FIELD_BOUNDS
+            requires index <= limit && limit <= program.ensures_field_bounds.length
             terminates by limit - index
         {
             let outcome: bool8 = match index >= limit {
@@ -8869,7 +8877,7 @@ machine proves_ensures_field_bounds(
                         instruction.op == |lowered_program|::OP_FIELD_READ && instruction.imm_u64 == 0u64 && instruction.arg_b == field_offset -> {
                             let receiver_local: u32 = |branch_bounds|::loaded_local(program, peel_borrow(program, instruction.arg_a));
                             let same_recv: bool8 = receiver_local != 0u32 && canon_p != 0u32 && |branch_bounds|::canonical_local(program, receiver_local) == canon_p;
-                            match same_recv && eff_id <= |lowered_program|::MAX_LOWERED_INSTS {
+                            match same_recv && eff_id <= (program.inst_count as u64) {
                                 true -> LeOldStep {
                                         next_is_val: false,
                                         next_target: |projection_bounds|::previous_at(history, eff_id),
@@ -8956,7 +8964,7 @@ machine proves_ensures_field_bounds(
                                     );
                                     match {
                                         !step.found || step.delta > budget -> LeOldStep { done: true, .. },
-                                        step.is_same_old && (call_id as u64) <= |lowered_program|::MAX_LOWERED_INSTS ->
+                                        step.is_same_old && (call_id as u64) <= (program.inst_count as u64) ->
                                             LeOldStep {
                                                 next_is_val: false,
                                                 next_target: |projection_bounds|::previous_at(history, call_id as u64),
@@ -8998,7 +9006,7 @@ machine proves_ensures_field_bounds(
                     0u32,
                     param_local,
                     field_1,
-                    |lowered_program|::MAX_LOWERED_INSTS
+                    program.inst_count as u64
                 ) {
                 true -> LeOldStep { done: true, proved: true, .. },
                 false -> {
@@ -9097,7 +9105,7 @@ machine proves_ensures_field_bounds(
             0u32,
             bound.param_local,
             field_1,
-            |lowered_program|::MAX_LOWERED_INSTS
+            program.inst_count as u64
         ) && entry_guard_orders_field_le_param(program, machine_id, bound.param_local, field_1 as u32, bound.value_param, 0u64);
         let written: u32 = match by_entry {
             true -> 0u32,
@@ -9347,7 +9355,7 @@ machine proves_ensures_field_bounds(
             0u32,
             bound.param_local,
             outer_field_1,
-            |lowered_program|::MAX_LOWERED_INSTS
+            program.inst_count as u64
         ) && entry_guard_orders_param_le_field(program, machine_id, bound.value_param, bound.param_local, prefix_1, leaf_field_1 as u32, 0u64);
         let written: u32 = match !by_entry && valid_fields {
             true -> |projection_bounds|::latest_field_write_value(program, facts, @workspace.history, bound.param_local, outer_field_1),
@@ -9822,7 +9830,7 @@ machine proves_ensures_field_bounds(
         index: u64,
         limit: u64
     ) -> bool8
-        requires index <= limit && limit <= |lowered_program|::MAX_ENSURES_FIELD_BOUNDS && owner < program.machines.length
+        requires index <= limit && limit <= program.ensures_field_bounds.length && owner < program.machines.length
         terminates by limit - index
     {
         let outcome: bool8 = match index >= limit {
@@ -9849,7 +9857,7 @@ machine proves_ensures_field_bounds(
                                             0u32,
                                             bound.param_local,
                                             (bound.prefix_offsets[0] as u64) + 1u64,
-                                            |lowered_program|::MAX_LOWERED_INSTS
+                                            program.inst_count as u64
                                         )
                                 }
                         },
@@ -9867,7 +9875,7 @@ machine proves_ensures_field_bounds(
                             false -> proves_mutable_param_field_eq_param_plus(program, facts, bound, workspace, verdict)
                         },
                     bound.result_peer != 0 || (bound.value_param != 0 && bound.upper) ->
-                        |result_field_limit|::proves(program, facts, workspace, verdict, bound, block_idx, block_local_slot, blk.term_val_a) || (owner < |lowered_program|::MAX_ROW_COUNT
+                        |result_field_limit|::proves(program, facts, workspace, verdict, bound, block_idx, block_local_slot, blk.term_val_a) || (owner < 4294967294u64
                             && |embed_equations|::proves_ensures_field_bound(
                             program,
                             facts,
@@ -9887,7 +9895,7 @@ machine proves_ensures_field_bounds(
                             bound,
                             block_idx,
                             blk.term_val_a
-                        ) || (owner < |lowered_program|::MAX_ROW_COUNT && |embed_equations|::proves_ensures_field_bound(
+                        ) || (owner < 4294967294u64 && |embed_equations|::proves_ensures_field_bound(
                             program,
                             facts,
                             verdict,
@@ -9909,7 +9917,7 @@ machine proves_ensures_field_bounds(
                             workspace,
                             verdict
                         ) || |result_field_limit|::proves(program, facts, workspace, verdict, bound, block_idx, block_local_slot, blk.term_val_a)
-                            || (owner < |lowered_program|::MAX_ROW_COUNT && |embed_equations|::proves_ensures_field_bound(
+                            || (owner < 4294967294u64 && |embed_equations|::proves_ensures_field_bound(
                             program,
                             facts,
                             verdict,
@@ -10664,9 +10672,9 @@ machine proves_ensures_field_bounds(
             bound: |lowered_program|::EnsuresFieldBound
         ) -> bool8 {
             let resolved: u32 = |lowered_program|::find_machine_by_spec(program, call_inst.arg_a);
-            let lim: u64 = match program.ensures_field_bound_count <= |lowered_program|::MAX_ENSURES_FIELD_BOUNDS {
+            let lim: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
                 true -> program.ensures_field_bound_count,
-                false -> |lowered_program|::MAX_ENSURES_FIELD_BOUNDS
+                false -> program.ensures_field_bounds.length
             };
             let outcome: bool8 = match resolved == |lowered_program|::MACHINE_NONE || (resolved as u64) > program.machines.length || lim == 0u64 {
                 true -> false,
@@ -10694,7 +10702,7 @@ machine proves_ensures_field_bounds(
                 index: u64,
                 limit: u64
             ) -> bool8
-                requires index <= limit && limit <= |lowered_program|::MAX_ENSURES_FIELD_BOUNDS
+                requires index <= limit && limit <= program.ensures_field_bounds.length
                 terminates by limit - index
             {
                 let outcome: bool8 = match index >= limit {
@@ -11007,41 +11015,35 @@ machine proves_ensures_field_bounds(
 }
 
 machine variant_in_disjunction(
-    disj: |lowered_program|::ResultCaseDisjunction,
+    variants: @[u32],
     variant_sym: u32,
     index: u64
 ) -> bool8
-    requires index <= |lowered_program|::MAX_CASE_DISJUNCTION_VARIANTS
-    terminates by |lowered_program|::MAX_CASE_DISJUNCTION_VARIANTS - index
+    requires index <= variants.length
+    terminates by variants.length - index
 {
-    let limit: u64 = disj.variant_count as u64;
-    let outcome: bool8 = match index >= limit || index >= disj.variants.length {
-        true -> false,
-        false ->
-            match disj.variants[index] == variant_sym {
-                true -> true,
-                false -> variant_in_disjunction(disj, variant_sym, index + 1u64)
-            }
-    };
-    outcome
+    transition {
+        index == variants.length -> false,
+        variants[index] == variant_sym -> true,
+        _ -> variant_in_disjunction(variants, variant_sym, index + 1u64)
+    }
 }
 
 machine disjunction_is_subset(
-    inner: |lowered_program|::ResultCaseDisjunction,
-    outer: |lowered_program|::ResultCaseDisjunction,
+    inner: @[u32],
+    outer: @[u32],
     index: u64
 ) -> bool8
-    requires index <= |lowered_program|::MAX_CASE_DISJUNCTION_VARIANTS
-    terminates by |lowered_program|::MAX_CASE_DISJUNCTION_VARIANTS - index
+    requires index <= inner.length
+    terminates by inner.length - index
 {
-    let limit: u64 = inner.variant_count as u64;
-    let outcome: bool8 = match {
-        limit == 0u64 || limit > |lowered_program|::MAX_CASE_DISJUNCTION_VARIANTS -> false,
-        index >= limit -> true,
-        !variant_in_disjunction(outer, inner.variants[index], 0u64) -> false,
+    let member: bool8 = index < inner.length && variant_in_disjunction(outer, inner[index], 0u64);
+    transition {
+        inner.length == 0 || outer.length == 0 -> false,
+        index == inner.length -> true,
+        !member -> false,
         _ -> disjunction_is_subset(inner, outer, index + 1u64)
-    };
-    outcome
+    }
 }
 
 machine callee_excludes_variant(
@@ -11096,7 +11098,12 @@ machine callee_excludes_variant(
             true -> false,
             false -> {
                 let row: |lowered_program|::ResultCaseDisjunction = |lowered_program|::result_case_disjunctions_at(program, index);
-                match row.owner == callee_slot && row.variant_count > 0u8 && !variant_in_disjunction(row, variant_sym, 0u64) {
+                let variants: @[u32] = |lowered_program|::case_variants(program, row);
+                match row.owner == callee_slot && variants.length != 0 && variants.length == row.variant_count && !variant_in_disjunction(
+                        variants,
+                        variant_sym,
+                        0u64
+                    ) {
                     true -> true,
                     false -> scan_disj_omits(program, callee_slot, variant_sym, index + 1u64, limit)
                 }
@@ -11109,7 +11116,7 @@ machine callee_excludes_variant(
 machine callee_implies_disjunction(
     program: @|lowered_program|::LoweredProgram,
     callee_slot: u64,
-    outer: |lowered_program|::ResultCaseDisjunction
+    outer: @[u32]
 ) -> bool8 {
     let limit: u64 = match program.result_case_disjunction_count <= program.result_case_disjunctions.length {
         true -> program.result_case_disjunction_count,
@@ -11120,7 +11127,7 @@ machine callee_implies_disjunction(
     machine scan_disj(
         program: @|lowered_program|::LoweredProgram,
         callee_slot: u64,
-        outer: |lowered_program|::ResultCaseDisjunction,
+        outer: @[u32],
         index: u64,
         limit: u64
     ) -> bool8
@@ -11131,7 +11138,7 @@ machine callee_implies_disjunction(
             true -> false,
             false -> {
                 let row: |lowered_program|::ResultCaseDisjunction = |lowered_program|::result_case_disjunctions_at(program, index);
-                match row.owner == callee_slot && disjunction_is_subset(row, outer, 0u64) {
+                match row.owner == callee_slot && disjunction_is_subset(|lowered_program|::case_variants(program, row), outer, 0u64) {
                     true -> true,
                     false -> scan_disj(program, callee_slot, outer, index + 1u64, limit)
                 }
@@ -11343,15 +11350,17 @@ machine proves_all_result_case_disjunctions(
     value_id: u32,
     workspace: @|check_workspace|::MachineCheckWorkspace
 ) -> bool8 {
-    let limit: u64 = match program.result_case_disjunction_count <= program.result_case_disjunctions.length {
-        true -> program.result_case_disjunction_count,
-        false -> program.result_case_disjunctions.length
+    let limit: u64 = program.result_case_disjunction_count;
+    let proved: bool8 = match {
+        limit > program.result_case_disjunctions.length -> false,
+        limit == 0 -> true,
+        owner >= program.machines.length -> false,
+        _ -> {
+            let machine_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
+            scan_all(program, owner, machine_row, value_id, workspace, 0u64, limit)
+        }
     };
-    let outcome: bool8 = match limit == 0u64 || owner >= program.machines.length {
-        true -> true,
-        false -> scan_all(program, owner, |lowered_program|::machines_at(program, owner), value_id, workspace, 0u64, limit)
-    };
-    outcome
+    proved
 
     machine scan_all(
         program: @|lowered_program|::LoweredProgram,
@@ -11371,7 +11380,10 @@ machine proves_all_result_case_disjunctions(
                 let row: |lowered_program|::ResultCaseDisjunction = |lowered_program|::result_case_disjunctions_at(program, index);
                 let owner_matches: bool8 = match row.owner != owner {
                     true -> true,
-                    false -> run_disj(program, owner_row, row, value_id, workspace)
+                    false -> {
+                        let variants: @[u32] = |lowered_program|::case_variants(program, row);
+                        variants.length != 0 && variants.length == row.variant_count && run_disj(program, owner_row, variants, value_id, workspace)
+                    }
                 };
                 match owner_matches {
                     true -> scan_all(program, owner, owner_row, value_id, workspace, index + 1u64, limit),
@@ -11385,7 +11397,7 @@ machine proves_all_result_case_disjunctions(
     machine run_disj(
         program: @|lowered_program|::LoweredProgram,
         owner_row: |lowered_program|::LoweredMachine,
-        disj: |lowered_program|::ResultCaseDisjunction,
+        disj: @[u32],
         value_id: u32,
         workspace: @|check_workspace|::MachineCheckWorkspace
     ) -> bool8 {
@@ -11421,7 +11433,7 @@ machine proves_all_result_case_disjunctions(
     machine visit_disj(
         program: @|lowered_program|::LoweredProgram,
         owner_row: |lowered_program|::LoweredMachine,
-        disj: |lowered_program|::ResultCaseDisjunction,
+        disj: @[u32],
         workspace: @|check_workspace|::MachineCheckWorkspace,
         pending: @mutable [u32],
         count: u64,
@@ -12558,9 +12570,9 @@ machine proves_all_result_sum_bounds(
     value_id: u32,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
-    let limit: u64 = match program.result_sum_bound_count <= |lowered_program|::MAX_RESULT_SUM_BOUNDS {
+    let limit: u64 = match program.result_sum_bound_count <= program.result_sum_bounds.length {
         true -> program.result_sum_bound_count,
-        false -> |lowered_program|::MAX_RESULT_SUM_BOUNDS
+        false -> program.result_sum_bounds.length
     };
     transition limit == 0u64 || owner >= program.machines.length || machine_id == 0u32 {
         true -> true,
@@ -12812,7 +12824,7 @@ machine proves_all_result_sum_bounds(
         index: u64,
         limit: u64
     ) -> bool8
-        requires owner < program.machines.length && index <= limit && limit <= |lowered_program|::MAX_RESULT_SUM_BOUNDS
+        requires owner < program.machines.length && index <= limit && limit <= program.result_sum_bounds.length
         terminates by limit - index
     {
         let outcome: bool8 = match index >= limit {
@@ -12853,9 +12865,9 @@ public machine call_result_sum_bound_range(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> |cverdict|::Interval {
-    let limit: u64 = match program.result_sum_bound_count <= |lowered_program|::MAX_RESULT_SUM_BOUNDS {
+    let limit: u64 = match program.result_sum_bound_count <= program.result_sum_bounds.length {
         true -> program.result_sum_bound_count,
-        false -> |lowered_program|::MAX_RESULT_SUM_BOUNDS
+        false -> program.result_sum_bounds.length
     };
     scan(program, callee, callee_slot, call_inst, workspace, verdict, 0u64, limit, |cverdict|::Interval { .. })
 
@@ -12888,7 +12900,7 @@ public machine call_result_sum_bound_range(
         limit: u64,
         acc: |cverdict|::Interval
     ) -> |cverdict|::Interval
-        requires index <= limit && limit <= |lowered_program|::MAX_RESULT_SUM_BOUNDS
+        requires index <= limit && limit <= program.result_sum_bounds.length
         terminates by limit - index
     {
         let outcome: |cverdict|::Interval = match index >= limit {
@@ -13273,9 +13285,9 @@ machine proves_all_result_const_sets(
     value_id: u32,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
-    let limit: u64 = match program.result_bool_guard_count <= |lowered_program|::MAX_RESULT_BOOL_GUARDS {
+    let limit: u64 = match program.result_bool_guard_count <= program.result_bool_guards.length {
         true -> program.result_bool_guard_count,
-        false -> |lowered_program|::MAX_RESULT_BOOL_GUARDS
+        false -> program.result_bool_guards.length
     };
     let outcome: bool8 = match machine_id == 0u32 || owner_slot >= program.machines.length || limit == 0u64 {
         true -> true,
@@ -13441,7 +13453,7 @@ machine proves_all_result_const_sets(
         idx: u64,
         limit: u64
     ) -> bool8
-        requires idx <= limit && limit <= |lowered_program|::MAX_RESULT_BOOL_GUARDS
+        requires idx <= limit && limit <= program.result_bool_guards.length
         terminates by limit - idx
     {
         let outcome: bool8 = match idx >= limit {
@@ -13480,9 +13492,9 @@ public machine call_result_const_set_range(
     program: @|lowered_program|::LoweredProgram,
     callee_slot: u64
 ) -> |cverdict|::Interval {
-    let limit: u64 = match program.result_bool_guard_count <= |lowered_program|::MAX_RESULT_BOOL_GUARDS {
+    let limit: u64 = match program.result_bool_guard_count <= program.result_bool_guards.length {
         true -> program.result_bool_guard_count,
-        false -> |lowered_program|::MAX_RESULT_BOOL_GUARDS
+        false -> program.result_bool_guards.length
     };
     scan(program, callee_slot, 0u64, limit, |cverdict|::Interval { .. })
 
@@ -13521,7 +13533,7 @@ public machine call_result_const_set_range(
         limit: u64,
         acc: |cverdict|::Interval
     ) -> |cverdict|::Interval
-        requires idx <= limit && limit <= |lowered_program|::MAX_RESULT_BOOL_GUARDS
+        requires idx <= limit && limit <= program.result_bool_guards.length
         terminates by limit - idx
     {
         let outcome: |cverdict|::Interval = match idx >= limit {

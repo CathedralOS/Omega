@@ -201,14 +201,7 @@ machine tighten_immutable_param_comparisons(
         false -> {
             let owner: u64 = (machine_idx - 1u32) as u64;
             match |lowered_program|::comparison_index_ready(program) {
-                true ->
-                    walk_chain(
-                        program,
-                        facts,
-                        states,
-                        |lowered_program|::first_comparison_for_owner(program, owner),
-                        |lowered_program|::MAX_PARAMETER_COMPARISONS
-                    ),
+                true -> walk_chain(program, facts, states, |lowered_program|::first_comparison_for_owner(program, owner), program.comparison_count),
                 false -> walk_linear(program, facts, owner, states, program.comparison_count)
             }
         }
@@ -473,7 +466,7 @@ machine tighten_immutable_dominator_branches(
     ) -> u64
         terminates by program.result_bool_guard_count -| slot
     {
-        let outcome: u64 = match slot < program.result_bool_guard_count && slot < |lowered_program|::MAX_RESULT_BOOL_GUARDS {
+        let outcome: u64 = match slot < program.result_bool_guard_count && slot < program.result_bool_guards.length {
             false -> first_pair,
             true -> {
                 let constant: bool8 = |lowered_program|::result_bool_guards_at(program, slot).has_const_bound;
@@ -596,7 +589,7 @@ machine tighten_immutable_dominator_branches(
     ) -> bool8
         terminates by program.result_bool_guard_count -| slot
     {
-        let outcome: bool8 = match slot < program.result_bool_guard_count && slot < |lowered_program|::MAX_RESULT_BOOL_GUARDS {
+        let outcome: bool8 = match slot < program.result_bool_guard_count && slot < program.result_bool_guards.length {
             false -> changed,
             true -> {
                 let narrowed: bool8 = match |parameter_order|::active_order(program, owner, slot, false, edges, positive, negative) {

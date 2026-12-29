@@ -165,9 +165,9 @@ machine scalar_range_via_call_or_mask(
         maximum: i128
     ) -> bool8 {
         let callee_machine_id: u64 = |lowered_program|::find_machine_by_spec(program, call_inst.arg_a) as u64;
-        let limit: u64 = match program.result_upper_bound_count <= |lowered_program|::MAX_RESULT_UPPER_BOUNDS {
+        let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
             true -> program.result_upper_bound_count,
-            false -> |lowered_program|::MAX_RESULT_UPPER_BOUNDS
+            false -> program.result_upper_bounds.length
         };
         let outcome: bool8 = match callee_machine_id == 0u64 || callee_machine_id >(program.machine_count as u64) || callee_machine_id > program.machines.length
                 || callee_machine_id > program.machine_meta.length || |lowered_program|::residual_ensures_at(program, callee_machine_id - 1u64)
@@ -195,7 +195,7 @@ machine scalar_range_via_call_or_mask(
         index: u64,
         limit: u64
     ) -> bool8
-        requires index <= limit && limit <= |lowered_program|::MAX_RESULT_UPPER_BOUNDS
+        requires index <= limit && limit <= program.result_upper_bounds.length
         terminates by limit - index
     {
         let outcome: bool8 = match index >= limit {

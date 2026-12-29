@@ -240,8 +240,8 @@ machine emit_param_embedded_sums(
     first_raw: u64,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool8 {
-    let outcome: bool8 = match machine_slot >= |lowered_program|::MAX_LOWERED_MACHINES {
-        true -> true,
+    let outcome: bool8 = match machine_slot >= program.machine_count as u64 || machine_slot >= program.machines.length || machine_slot >= 4294967294u64 {
+        true -> false,
         false -> {
             let target_id: u32 = (machine_slot + 1u64) as u32;
             match |lowered_program|::guard_index_ready(program) {

@@ -17,7 +17,7 @@ machine collect_contracts(
     limit: u64,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires slot <= limit && limit <= |lowered_program|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lowered_program|::MAX_CRASH_ROUTES
+    requires slot <= limit && limit <= (program.machine_count as u64) && program.crash_route_count <= program.crash_routes.length
     terminates by limit - slot
 {
     match slot < limit && |cverdict|::is_ok(verdict) {
@@ -37,7 +37,8 @@ machine collect_contracts(
         terminates by SMALL_CRASH_ROWS - seen
     {
         let outcome: bool8 = match {
-            slot_one_based == 0u64 || slot_one_based > |lowered_program|::MAX_CRASH_ROUTES -> true,
+            slot_one_based == 0u64 -> true,
+            slot_one_based > program.crash_route_count -> false,
             seen == SMALL_CRASH_ROWS -> false,
             _ -> chain_fits_small(program, |lowered_program|::next_crash_route_for_machine(program, slot_one_based), seen + 1u64)
         };
@@ -49,7 +50,7 @@ machine collect_contracts(
         machine_id: u32,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     ) -> |check_workspace|::CrashContract
-        requires program.crash_route_count <= |lowered_program|::MAX_CRASH_ROUTES
+        requires program.crash_route_count <= program.crash_routes.length
     {
         let outcome: |check_workspace|::CrashContract = match |lowered_program|::crash_route_index_ready(program, false) {
             true -> {
@@ -63,7 +64,7 @@ machine collect_contracts(
                         },
                     chain_fits_small(program, first, 0u64) -> {
                         mutable small_rows: [|s6_crash|::CrashRouteRow; SMALL_CRASH_ROWS];
-                        gather_chain(program, @mutable small_rows[..], first, 0u64, false)
+                        gather_chain(program, @mutable small_rows[..], first, 0u64, false, verdict)
                     },
                     _ -> summarize_large(program, machine_id, true, first, verdict, 0u8)
                 }
@@ -91,7 +92,7 @@ machine collect_contracts(
         verdict: @mutable |cverdict|::CheckedProgramVerdict,
         enter: u8
     ) -> |check_workspace|::CrashContract
-        requires program.crash_route_count <= |lowered_program|::MAX_CRASH_ROUTES && enter <= 1u8
+        requires program.crash_route_count <= program.crash_routes.length && enter <= 1u8
         terminates by 1u8 - enter
     {
         let outcome: |check_workspace|::CrashContract = match enter == 0u8 {
@@ -114,7 +115,7 @@ machine collect_contracts(
                         mutable rows: |dynamic_buffer|::DynamicBuffer<|s6_crash|::CrashRouteRow> = move buffer;
                         let slice: @mutable [|s6_crash|::CrashRouteRow] = |dynamic_buffer|::as_mut_slice::<|s6_crash|::CrashRouteRow>(@mutable rows);
                         let summary: |check_workspace|::CrashContract = match indexed {
-                            true -> gather_chain(program, slice, first, 0u64, false),
+                            true -> gather_chain(program, slice, first, 0u64, false, verdict),
                             false -> gather(program, machine_id, slice, 0, 0, false, verdict)
                         };
                         |dynamic_buffer|::release::<|s6_crash|::CrashRouteRow>(move rows);
@@ -131,19 +132,24 @@ machine collect_contracts(
         rows: @mutable [|s6_crash|::CrashRouteRow],
         slot_one_based: u64,
         count: u64,
-        guaranteed: bool8
+        guaranteed: bool8,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
     ) -> |check_workspace|::CrashContract
         requires count <= rows.length
         terminates by rows.length - count
     {
-        let outcome: |check_workspace|::CrashContract = match slot_one_based == 0u64 || count == rows.length || slot_one_based > |lowered_program|::MAX_CRASH_ROUTES {
-            true ->
+        let outcome: |check_workspace|::CrashContract = match {
+            slot_one_based == 0u64 ->
                 |check_workspace|::CrashContract {
                     trap: |s6_crash|::find_cause_route_summary(@rows[..], count, |lowered_program|::CRASH_TRAP as u64),
                     abort: |s6_crash|::find_cause_route_summary(@rows[..], count, |lowered_program|::CRASH_ABORT as u64),
                     guaranteed: guaranteed
                 },
-            false -> {
+            count >= rows.length || slot_one_based > program.crash_route_count || slot_one_based > program.crash_routes.length -> {
+                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH, 0u32, 0u32, 0u32, 0u32);
+                |check_workspace|::CrashContract { .. }
+            },
+            _ -> {
                 let row: |lowered_program|::LoweredCrashRoute = |lowered_program|::crash_routes_at(program, slot_one_based - 1u64);
                 rows[count] = |s6_crash|::CrashRouteRow {
                     cause: row.cause as u64,
@@ -155,7 +161,8 @@ machine collect_contracts(
                     rows,
                     |lowered_program|::next_crash_route_for_machine(program, slot_one_based),
                     count + 1u64,
-                    guaranteed || row.guaranteed
+                    guaranteed || row.guaranteed,
+                    verdict
                 )
             }
         };
@@ -173,7 +180,7 @@ machine collect_contracts(
     ) -> |check_workspace|::CrashContract
         requires count <= index
             && index <= program.crash_route_count
-            && program.crash_route_count <= |lowered_program|::MAX_CRASH_ROUTES
+            && program.crash_route_count <= program.crash_routes.length
             && program.crash_route_count <= rows.length
         terminates by program.crash_route_count - index
     {
@@ -212,7 +219,7 @@ machine contract_for(
     machine_id: u32
 ) -> |check_workspace|::CrashContract {
     let index: u64 = machine_id as u64;
-    transition index > 0 && index <= |lowered_program|::MAX_LOWERED_MACHINES {
+    transition index > 0 && index <= workspace.contracts.length {
         true -> |check_workspace|::contracts_at(workspace, index - 1),
         false -> |check_workspace|::CrashContract { .. }
     }

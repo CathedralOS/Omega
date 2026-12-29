@@ -6,7 +6,7 @@
 // `self.<field>`, `size_of::<T>()`, `align_of::<T>()`, and integer constants),
 // modulo-alignment predicates (`embed(x) % embed(align_of::<T>()) == 0`), and
 // guarded boolean/zero disjunctions (`!result.ok || ...`, `self.tail_length == 0 || ...`).
-// Fails closed on any unsupported operand, higher degree, or term overflow.
+// Fails closed on any unsupported operand, higher degree, or coefficient overflow.
 
 use read/binary_operators.omg as binary;
 use read/proofs/data_bounds.omg;
@@ -24,8 +24,8 @@ use {system}/virtual_memory/virtual_memory.omg;
 
 data ParsedPoly [copy] {
     valid: bool8;
-    term_count: u8;
-    terms: [|lowered_program|::EmbedMonomial; 6];
+    start: u64;
+    term_count: u64;
 }
 
 public data LayoutQueryInfo [copy] {
@@ -125,121 +125,168 @@ machine same_monomial_vars(
     atom_compare(left.first, right.first) == 0i32 && atom_compare(left.second, right.second) == 0i32
 }
 
+// A parse frame holds a range, never a view into a buffer that can move.
+// New accumulators grow at the tail. Child ranges remain readable while
+// terms are combined and are reclaimed as the expression stack unwinds.
 machine poly_add_term(
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<|lowered_program|::EmbedMonomial>,
     poly: ParsedPoly,
     term: |lowered_program|::EmbedMonomial
-) -> ParsedPoly {
-    transition !poly.valid || term.coeff == 0i64 {
-        true -> poly,
-        false -> merge_loop(poly, term, 0u64)
-    }
-
-    machine merge_loop(
-        poly: ParsedPoly,
-        term: |lowered_program|::EmbedMonomial,
-        index: u64
-    ) -> ParsedPoly
-        requires index <= |lowered_program|::MAX_EMBED_TERMS
-        terminates by |lowered_program|::MAX_EMBED_TERMS - index
-    {
-        let count: u64 = poly.term_count as u64;
-        let outcome: ParsedPoly = match index >= count || index >= |lowered_program|::MAX_EMBED_TERMS {
-            true -> {
-                match count >= |lowered_program|::MAX_EMBED_TERMS {
-                    true -> ParsedPoly { valid: false, .. },
-                    false -> {
-                        mutable next: ParsedPoly = poly;
-                        next.terms[count] = term;
-                        next.term_count = (count + 1u64) as u8;
-                        next
+) -> ParsedPoly
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = match poly.term_count == 0u64 {
+        true -> pool.length,
+        false -> poly.start
+    };
+    let outcome: ParsedPoly = match {
+        !poly.valid || start > pool.length || poly.term_count != pool.length - start -> ParsedPoly { .. },
+        term.coeff == 0i64 -> ParsedPoly { valid: true, start: start, term_count: poly.term_count },
+        _ -> {
+            let terms: @mutable [|lowered_program|::EmbedMonomial] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::EmbedMonomial>(pool);
+            let index: u64 = find_term(@terms[..], term, start);
+            match index < terms.length {
+                false -> {
+                    match poly.term_count < 18446744073709551615u64 && |dynamic_buffer|::push_in_place::<|lowered_program|::EmbedMonomial>(pool, term) {
+                        true -> ParsedPoly {
+                                valid: true,
+                                start: start,
+                                term_count: poly.term_count + 1u64
+                            },
+                        false -> ParsedPoly { .. }
                     }
-                }
-            },
-            false -> {
-                let existing: |lowered_program|::EmbedMonomial = poly.terms[index];
-                match same_monomial_vars(existing, term) {
-                    false -> merge_loop(poly, term, index + 1u64),
-                    true -> {
-                        let sum: i128 = (existing.coeff as i128) + (term.coeff as i128);
-                        match sum < -4611686018427387904i128 || sum > 4611686018427387904i128 {
-                            true -> ParsedPoly { valid: false, .. },
-                            false -> {
-                                mutable next: ParsedPoly = poly;
-                                match sum == 0i128 {
-                                    true -> remove_term(next, index),
-                                    false -> {
-                                        next.terms[index].coeff = sum as i64;
-                                        next
-                                    }
+                },
+                true -> {
+                    let sum: i128 = (terms[index].coeff as i128) + (term.coeff as i128);
+                    match {
+                        sum < -4611686018427387904i128 || sum > 4611686018427387904i128 -> ParsedPoly { .. },
+                        sum == 0i128 -> {
+                            let last: u64 = terms.length - 1u64;
+                            let tail: |lowered_program|::EmbedMonomial = terms[last];
+                            match last >= start {
+                                false -> ParsedPoly { .. },
+                                true -> {
+                                    terms[index] = tail;
+                                    |dynamic_buffer|::truncate::<|lowered_program|::EmbedMonomial>(pool, last);
+                                    ParsedPoly { valid: true, start: start, term_count: last - start }
                                 }
                             }
+                        },
+                        _ -> {
+                            terms[index].coeff = sum as i64;
+                            poly
                         }
                     }
                 }
             }
-        };
-        outcome
-    }
+        }
+    };
+    outcome
 
-    machine remove_term(
-        poly: ParsedPoly,
-        slot: u64
-    ) -> ParsedPoly {
-        let count: u64 = poly.term_count as u64;
-        let outcome: ParsedPoly = match count == 0u64 || slot >= count || count > |lowered_program|::MAX_EMBED_TERMS {
-            true -> poly,
-            false -> {
-                mutable next: ParsedPoly = poly;
-                let last: u64 = count - 1u64;
-                next.terms[slot] = next.terms[last];
-                next.terms[last] = |lowered_program|::EmbedMonomial { .. };
-                next.term_count = last as u8;
-                next
+    machine find_term(
+        terms: @[|lowered_program|::EmbedMonomial],
+        term: |lowered_program|::EmbedMonomial,
+        index: u64
+    ) -> u64
+        requires index <= terms.length
+        terminates by terms.length - index
+    {
+        let found: bool8 = index < terms.length && same_monomial_vars(terms[index], term);
+        transition index < terms.length && !found {
+            true -> find_term(terms, term, index + 1u64),
+            false -> index
+        }
+    }
+}
+
+machine poly_combine(
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<|lowered_program|::EmbedMonomial>,
+    left: ParsedPoly,
+    right: ParsedPoly,
+    right_sign: i64
+) -> ParsedPoly
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ParsedPoly = match !left.valid || !right.valid {
+        true -> ParsedPoly { .. },
+        false -> {
+            let combined: ParsedPoly = step(pool, ParsedPoly { valid: true, start: pool.length,.. }, left, 1i64, 0u64);
+            step(pool, combined, right, right_sign, 0u64)
+        }
+    };
+    outcome
+
+    machine step(
+        pool: @mutable |dynamic_buffer|::DynamicBuffer<|lowered_program|::EmbedMonomial>,
+        accumulator: ParsedPoly,
+        operand: ParsedPoly,
+        sign: i64,
+        index: u64
+    ) -> ParsedPoly
+        reaches |virtual_memory|::OsPageMemory
+        requires index <= operand.term_count
+        terminates by operand.term_count - index
+    {
+        let terms: @mutable [|lowered_program|::EmbedMonomial] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::EmbedMonomial>(pool);
+        let outcome: ParsedPoly = match {
+            !accumulator.valid || index == operand.term_count -> accumulator,
+            operand.start >= terms.length || index >= terms.length - operand.start -> ParsedPoly { .. },
+            _ -> {
+                let term: |lowered_program|::EmbedMonomial = terms[operand.start + index];
+                let scaled: i128 = (term.coeff as i128) * (sign as i128);
+                match scaled < -4611686018427387904i128 || scaled > 4611686018427387904i128 {
+                    true -> ParsedPoly { .. },
+                    false -> {
+                        let next: ParsedPoly = poly_add_term(
+                            pool,
+                            accumulator,
+                            |lowered_program|::EmbedMonomial { coeff: scaled as i64, first: term.first, second: term.second }
+                        );
+                        step(pool, next, operand, sign, index + 1u64)
+                    }
+                }
             }
         };
         outcome
     }
 }
 
-machine poly_combine(
-    left: ParsedPoly,
-    right: ParsedPoly,
-    right_sign: i64
-) -> ParsedPoly {
-    transition !left.valid || !right.valid {
-        true -> ParsedPoly { valid: false, .. },
-        false -> step(left, right, right_sign, 0u64)
-    }
+machine compact_poly(
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<|lowered_program|::EmbedMonomial>,
+    start: u64,
+    poly: ParsedPoly
+) -> ParsedPoly
+    reaches none
+{
+    let terms: @mutable [|lowered_program|::EmbedMonomial] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::EmbedMonomial>(pool);
+    let outcome: ParsedPoly = match poly.valid && start <= poly.start && poly.start <= terms.length && poly.term_count == terms.length - poly.start
+            && poly.term_count <= terms.length - start {
+        false -> ParsedPoly { .. },
+        true -> {
+            move_terms(terms, start, poly.start, poly.term_count, 0u64);
+            |dynamic_buffer|::truncate::<|lowered_program|::EmbedMonomial>(pool, start + poly.term_count);
+            ParsedPoly { valid: true, start: start, term_count: poly.term_count }
+        }
+    };
+    outcome
 
-    machine step(
-        accumulator: ParsedPoly,
-        right: ParsedPoly,
-        right_sign: i64,
+    machine move_terms(
+        terms: @mutable [|lowered_program|::EmbedMonomial],
+        destination: u64,
+        source: u64,
+        count: u64,
         index: u64
-    ) -> ParsedPoly
-        requires index <= |lowered_program|::MAX_EMBED_TERMS
-        terminates by |lowered_program|::MAX_EMBED_TERMS - index
+    )
+        requires index <= count && destination <= source && source <= terms.length && count <= terms.length - source && count <= terms.length - destination
+        terminates by count - index
     {
-        let count: u64 = right.term_count as u64;
-        let outcome: ParsedPoly = match !accumulator.valid || index >= count || index >= |lowered_program|::MAX_EMBED_TERMS {
-            true -> accumulator,
-            false -> {
-                let term: |lowered_program|::EmbedMonomial = right.terms[index];
-                let scaled_i128: i128 = (term.coeff as i128) * (right_sign as i128);
-                match scaled_i128 < -4611686018427387904i128 || scaled_i128 > 4611686018427387904i128 {
-                    true -> ParsedPoly { valid: false, .. },
-                    false -> {
-                        let scaled: |lowered_program|::EmbedMonomial = |lowered_program|::EmbedMonomial {
-                            coeff: scaled_i128 as i64,
-                            first: term.first,
-                            second: term.second
-                        };
-                        step(poly_add_term(accumulator, scaled), right, right_sign, index + 1u64)
-                    }
-                }
+        match index < count {
+            false -> {},
+            true -> {
+                terms[destination + index] = terms[source + index];
+                move_terms(terms, destination, source, count, index + 1u64)
             }
         };
-        outcome
     }
 }
 
@@ -260,6 +307,8 @@ machine monomial_degree(
 }
 
 machine multiply_monomials(
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<|lowered_program|::EmbedMonomial>,
+    accumulator: ParsedPoly,
     left: |lowered_program|::EmbedMonomial,
     right: |lowered_program|::EmbedMonomial
 ) -> ParsedPoly {
@@ -285,53 +334,68 @@ machine multiply_monomials(
                 _ -> empty_atom
             };
             let term: |lowered_program|::EmbedMonomial = canonical_monomial(product_i128 as i64, first_atom, second_atom);
-            poly_add_term(ParsedPoly { valid: true,.. }, term)
+            poly_add_term(pool, accumulator, term)
         }
     };
     outcome
 }
 
 machine poly_multiply(
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<|lowered_program|::EmbedMonomial>,
     left: ParsedPoly,
     right: ParsedPoly
-) -> ParsedPoly {
+) -> ParsedPoly
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = pool.length;
     transition !left.valid || !right.valid {
-        true -> ParsedPoly { valid: false, .. },
-        false -> outer(ParsedPoly { valid: true,.. }, left, right, 0u64)
+        true -> ParsedPoly { .. },
+        false -> outer(pool, ParsedPoly { valid: true, start: start,.. }, left, right, 0u64)
     }
 
     machine outer(
+        pool: @mutable |dynamic_buffer|::DynamicBuffer<|lowered_program|::EmbedMonomial>,
         accumulator: ParsedPoly,
         left: ParsedPoly,
         right: ParsedPoly,
-        left_index: u64
+        index: u64
     ) -> ParsedPoly
-        requires left_index <= |lowered_program|::MAX_EMBED_TERMS
-        terminates by |lowered_program|::MAX_EMBED_TERMS - left_index
+        reaches |virtual_memory|::OsPageMemory
+        requires index <= left.term_count
+        terminates by left.term_count - index
     {
-        let left_count: u64 = left.term_count as u64;
-        let outcome: ParsedPoly = match !accumulator.valid || left_index >= left_count || left_index >= |lowered_program|::MAX_EMBED_TERMS {
-            true -> accumulator,
-            false -> outer(inner(accumulator, left.terms[left_index], right, 0u64), left, right, left_index + 1u64)
+        let terms: @mutable [|lowered_program|::EmbedMonomial] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::EmbedMonomial>(pool);
+        let outcome: ParsedPoly = match {
+            !accumulator.valid || index == left.term_count -> accumulator,
+            left.start >= terms.length || index >= terms.length - left.start -> ParsedPoly { .. },
+            _ -> {
+                let term: |lowered_program|::EmbedMonomial = terms[left.start + index];
+                let next: ParsedPoly = inner(pool, accumulator, term, right, 0u64);
+                outer(pool, next, left, right, index + 1u64)
+            }
         };
         outcome
     }
 
     machine inner(
+        pool: @mutable |dynamic_buffer|::DynamicBuffer<|lowered_program|::EmbedMonomial>,
         accumulator: ParsedPoly,
         left_term: |lowered_program|::EmbedMonomial,
         right: ParsedPoly,
-        right_index: u64
+        index: u64
     ) -> ParsedPoly
-        requires right_index <= |lowered_program|::MAX_EMBED_TERMS
-        terminates by |lowered_program|::MAX_EMBED_TERMS - right_index
+        reaches |virtual_memory|::OsPageMemory
+        requires index <= right.term_count
+        terminates by right.term_count - index
     {
-        let right_count: u64 = right.term_count as u64;
-        let outcome: ParsedPoly = match !accumulator.valid || right_index >= right_count || right_index >= |lowered_program|::MAX_EMBED_TERMS {
-            true -> accumulator,
-            false -> {
-                let single: ParsedPoly = multiply_monomials(left_term, right.terms[right_index]);
-                inner(poly_combine(accumulator, single, 1i64), left_term, right, right_index + 1u64)
+        let terms: @mutable [|lowered_program|::EmbedMonomial] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::EmbedMonomial>(pool);
+        let outcome: ParsedPoly = match {
+            !accumulator.valid || index == right.term_count -> accumulator,
+            right.start >= terms.length || index >= terms.length - right.start -> ParsedPoly { .. },
+            _ -> {
+                let right_term: |lowered_program|::EmbedMonomial = terms[right.start + index];
+                let next: ParsedPoly = multiply_monomials(pool, accumulator, left_term, right_term);
+                inner(pool, next, left_term, right, index + 1u64)
             }
         };
         outcome
@@ -827,7 +891,7 @@ machine parse_embed_arg_poly_leaf(
     record_subject: u32,
     generation: u32,
     arg_slot: u64,
-    program: @|lowered_program|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> ParsedPoly {
     let invalid: ParsedPoly = ParsedPoly { valid: false, .. };
     let natural: i128 = natural_const(prepared, arg_slot);
@@ -835,7 +899,7 @@ machine parse_embed_arg_poly_leaf(
         natural >= 0i128 && natural <= 4611686018427387904i128 -> {
             let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
             let mono: |lowered_program|::EmbedMonomial = |lowered_program|::EmbedMonomial { coeff: natural as i64, first: empty_atom, second: empty_atom };
-            poly_add_term(ParsedPoly { valid: true,.. }, mono)
+            poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, mono)
         },
         _ -> {
             let atom: |lowered_program|::EmbedAtom = parse_embed_arg_atom(
@@ -855,7 +919,7 @@ machine parse_embed_arg_poly_leaf(
             match atom.kind != |lowered_program|::EMBED_ATOM_NONE {
                 true -> {
                     let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
-                    poly_add_term(ParsedPoly { valid: true,.. }, canonical_monomial(1i64, empty_atom, atom))
+                    poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, canonical_monomial(1i64, empty_atom, atom))
                 },
                 false -> invalid
             }
@@ -881,7 +945,7 @@ machine parse_embed_call_poly(
     generation: u32,
     embed_symbol: u32,
     slot: u64,
-    program: @|lowered_program|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> ParsedPoly {
     let invalid: ParsedPoly = ParsedPoly { valid: false, .. };
     let outcome: ParsedPoly = match {
@@ -972,10 +1036,20 @@ machine parse_embed_call_poly(
                                                                         true ->
                                                                             match {
                                                                                 expression.operator in |exprs|::BinaryOperator::Add ->
-                                                                                    poly_combine(left_poly, right_poly, 1i64),
+                                                                                    poly_combine(
+                                                                                        @mutable program.pending_embed_terms,
+                                                                                        left_poly,
+                                                                                        right_poly,
+                                                                                        1i64
+                                                                                    ),
                                                                                 expression.operator in |exprs|::BinaryOperator::Subtract ->
-                                                                                    poly_combine(left_poly, right_poly, -1i64),
-                                                                                _ -> poly_multiply(left_poly, right_poly)
+                                                                                    poly_combine(
+                                                                                        @mutable program.pending_embed_terms,
+                                                                                        left_poly,
+                                                                                        right_poly,
+                                                                                        -1i64
+                                                                                    ),
+                                                                                _ -> poly_multiply(@mutable program.pending_embed_terms, left_poly, right_poly)
                                                                             }
                                                                     }
                                                                 }
@@ -1021,7 +1095,7 @@ machine parse_embed_poly(
     embed_symbol: u32,
     root_slot: u64,
     fuel: u64,
-    program: @|lowered_program|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> ParsedPoly
     reaches |virtual_memory|::OsPageMemory
 {
@@ -1056,31 +1130,26 @@ machine parse_embed_poly(
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_raw } -> {
                     mutable stack_buf: |dynamic_buffer|::DynamicBuffer<PolyFrame> = move stack_raw;
                     let stack_slice: @mutable [PolyFrame] = |dynamic_buffer|::as_mut_slice::<PolyFrame>(@mutable stack_buf);
-                    let parsed: ParsedPoly = match stack_slice.length > 0u64 {
-                        false -> ParsedPoly { valid: false, .. },
-                        true -> {
-                            stack_slice[0] = PolyFrame { slot: root_slot, stage: 0u8, .. };
-                            eval_loop(
-                                tables,
-                                resolved,
-                                typed,
-                                prepared,
-                                owner_is_machine,
-                                machine_index,
-                                is_postcondition,
-                                record_sym,
-                                record_subject,
-                                generation,
-                                embed_symbol,
-                                stack_slice,
-                                1u64,
-                                ParsedPoly { valid: false, .. },
-                                false,
-                                fuel,
-                                program
-                            )
-                        }
-                    };
+                    stack_slice[0] = PolyFrame { slot: root_slot, stage: 0u8, .. };
+                    let parsed: ParsedPoly = eval_loop(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        owner_is_machine,
+                        machine_index,
+                        is_postcondition,
+                        record_sym,
+                        record_subject,
+                        generation,
+                        embed_symbol,
+                        stack_slice,
+                        1u64,
+                        ParsedPoly { valid: false, .. },
+                        false,
+                        fuel,
+                        program
+                    );
                     |dynamic_buffer|::release::<PolyFrame>(move stack_buf);
                     parsed
                 }
@@ -1101,7 +1170,7 @@ machine parse_embed_poly(
         generation: u32,
         embed_symbol: u32,
         slot: u64,
-        program: @|lowered_program|::LoweredProgram
+        program: @mutable |lowered_program|::LoweredProgram
     ) -> ParsedPoly {
         let natural: i128 = match is_address_bound_expr(tables, resolved, slot) {
             true -> 18446744073709551616i128,
@@ -1111,13 +1180,13 @@ machine parse_embed_poly(
             natural >= 0i128 && natural <= 4611686018427387904i128 -> {
                 let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
                 let mono: |lowered_program|::EmbedMonomial = |lowered_program|::EmbedMonomial { coeff: natural as i64, first: empty_atom, second: empty_atom };
-                poly_add_term(ParsedPoly { valid: true,.. }, mono)
+                poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, mono)
             },
             natural > 4611686018427387904i128 && natural <= 18446744073709551616i128 -> {
                 let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
                 let big_atom: |lowered_program|::EmbedAtom = |lowered_program|::embed_atom_big_const(natural);
                 let mono: |lowered_program|::EmbedMonomial = canonical_monomial(1i64, empty_atom, big_atom);
-                poly_add_term(ParsedPoly { valid: true,.. }, mono)
+                poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, mono)
             },
             _ -> {
                 let atom: |lowered_program|::EmbedAtom = parse_embed_call_atom(
@@ -1138,7 +1207,7 @@ machine parse_embed_poly(
                 match atom.kind != |lowered_program|::EMBED_ATOM_NONE {
                     true -> {
                         let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
-                        poly_add_term(ParsedPoly { valid: true,.. }, canonical_monomial(1i64, empty_atom, atom))
+                        poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, canonical_monomial(1i64, empty_atom, atom))
                     },
                     false ->
                         parse_embed_call_poly(
@@ -1211,7 +1280,7 @@ machine parse_embed_poly(
         returned: ParsedPoly,
         has_return: bool8,
         fuel: u64,
-        program: @|lowered_program|::LoweredProgram
+        program: @mutable |lowered_program|::LoweredProgram
     ) -> ParsedPoly
         requires top <= stack.length
         terminates by fuel
@@ -1256,12 +1325,14 @@ machine parse_embed_poly(
                                 }
                             },
                             false -> {
-                                let combined: ParsedPoly = match {
-                                    frame.op in |exprs|::BinaryOperator::Add -> poly_combine(frame.lhs, returned, 1i64),
-                                    frame.op in |exprs|::BinaryOperator::Subtract -> poly_combine(frame.lhs, returned, -1i64),
-                                    frame.op in |exprs|::BinaryOperator::Multiply -> poly_multiply(frame.lhs, returned),
+                                let raw_result: ParsedPoly = match {
+                                    frame.op in |exprs|::BinaryOperator::Add -> poly_combine(@mutable program.pending_embed_terms, frame.lhs, returned, 1i64),
+                                    frame.op in |exprs|::BinaryOperator::Subtract ->
+                                        poly_combine(@mutable program.pending_embed_terms, frame.lhs, returned, -1i64),
+                                    frame.op in |exprs|::BinaryOperator::Multiply -> poly_multiply(@mutable program.pending_embed_terms, frame.lhs, returned),
                                     _ -> ParsedPoly { valid: false, .. }
                                 };
+                                let combined: ParsedPoly = compact_poly(@mutable program.pending_embed_terms, frame.lhs.start, raw_result);
                                 eval_loop(
                                     tables,
                                     resolved,
@@ -1360,6 +1431,19 @@ machine parse_embed_poly(
     }
 }
 
+// Alignment and adjacency have ordered operands. Keep repetitions and
+// positions intact instead of combining equal monomials.
+machine ordered_operands(
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<|lowered_program|::EmbedMonomial>,
+    operands: @[|lowered_program|::EmbedMonomial]
+) -> ParsedPoly
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<|lowered_program|::EmbedMonomial>(pool);
+    let valid: bool8 = |dynamic_buffer|::extend_from_slice_in_place::<|lowered_program|::EmbedMonomial>(pool, operands);
+    ParsedPoly { valid: valid, start: 0u64, term_count: operands.length }
+}
+
 machine emit_equation(
     owner_is_machine: bool8,
     machine_index: u64,
@@ -1397,7 +1481,7 @@ machine emit_equation_guarded(
     poly: ParsedPoly,
     program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
-    let machine_id: u32 = match owner_is_machine && machine_index < |lowered_program|::MAX_ROW_COUNT {
+    let machine_id: u32 = match owner_is_machine && machine_index < 4294967294u64 {
         true -> (machine_index + 1u64) as u32,
         false -> 0u32
     };
@@ -1412,7 +1496,7 @@ machine emit_equation_guarded(
     transition !poly.valid || (owner_is_machine && machine_id == 0u32) || (!owner_is_machine && rec_id == 0u32) {
         true -> false,
         false ->
-            |lowered_program|::append_embed_equation(
+            |lowered_program|::append_pending_embed_equation(
                 program,
                 |lowered_program|::EmbedEquation {
                     machine_id: machine_id,
@@ -1423,7 +1507,7 @@ machine emit_equation_guarded(
                     guard_field: guard_field,
                     guard_atom: guard_atom,
                     term_count: poly.term_count,
-                    terms: poly.terms
+                    term_start: poly.start
                 },
                 related
             )
@@ -1492,9 +1576,10 @@ machine try_mod_zero(
                                 true -> false,
                                 false -> {
                                     let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
-                                    mutable poly: ParsedPoly = ParsedPoly { valid: true, term_count: 2u8, .. };
-                                    poly.terms[0] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty_atom, second: value_atom };
-                                    poly.terms[1] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty_atom, second: align_atom };
+                                    mutable operands: [|lowered_program|::EmbedMonomial; 2];
+                                    operands[0] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty_atom, second: value_atom };
+                                    operands[1] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty_atom, second: align_atom };
+                                    let poly: ParsedPoly = ordered_operands(@mutable program.pending_embed_terms, @operands[..]);
                                     emit_equation(
                                         owner_is_machine,
                                         machine_index,
@@ -1531,7 +1616,7 @@ machine parse_plain_unsigned_term(
     carrier_type: u32,
     allow_unsigned_sub: bool8,
     slot: u64,
-    program: @|lowered_program|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> ParsedPoly {
     let direct_atom: |lowered_program|::EmbedAtom = parse_embed_arg_atom(
         tables,
@@ -1548,7 +1633,12 @@ machine parse_plain_unsigned_term(
         program
     );
     let outcome: ParsedPoly = match direct_atom.kind != |lowered_program|::EMBED_ATOM_NONE {
-        true -> poly_add_term(ParsedPoly { valid: true,.. }, canonical_monomial(1i64, direct_atom, |lowered_program|::EmbedAtom { .. })),
+        true ->
+            poly_add_term(
+                @mutable program.pending_embed_terms,
+                ParsedPoly { valid: true, .. },
+                canonical_monomial(1i64, direct_atom, |lowered_program|::EmbedAtom { .. })
+            ),
         false -> {
             let is_unsigned_int: bool8 = |typed_syntax_side_table|::type_kind(@typed.pool, carrier_type) == |typed_syntax_side_table|::TY_KIND_INT
                 && |typed_syntax_side_table|::type_data_a(@typed.pool, carrier_type) == 0u32;
@@ -1602,14 +1692,16 @@ machine parse_plain_unsigned_term(
                                         true -> ParsedPoly { valid: false, .. },
                                         false -> {
                                             let minuend_poly: ParsedPoly = poly_add_term(
+                                                @mutable program.pending_embed_terms,
                                                 ParsedPoly { valid: true, .. },
                                                 canonical_monomial(1i64, minuend, |lowered_program|::EmbedAtom { .. })
                                             );
                                             let subtrahend_poly: ParsedPoly = poly_add_term(
+                                                @mutable program.pending_embed_terms,
                                                 ParsedPoly { valid: true, .. },
                                                 canonical_monomial(1i64, subtrahend, |lowered_program|::EmbedAtom { .. })
                                             );
-                                            poly_combine(minuend_poly, subtrahend_poly, -1i64)
+                                            poly_combine(@mutable program.pending_embed_terms, minuend_poly, subtrahend_poly, -1i64)
                                         }
                                     }
                                 }
@@ -1645,6 +1737,7 @@ machine retain_plain_field_comparison_guarded(
     guard_atom: |lowered_program|::EmbedAtom,
     program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
+    |dynamic_buffer|::clear::<|lowered_program|::EmbedMonomial>(@mutable program.pending_embed_terms);
     let precondition: bool8 = owner_is_machine && !is_postcondition;
     let is_eq: bool8 = operator in |exprs|::BinaryOperator::Equal;
     let is_le: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
@@ -1695,11 +1788,16 @@ machine retain_plain_field_comparison_guarded(
                 true -> false,
                 false -> {
                     let base_diff: ParsedPoly = match is_ge || is_gt {
-                        true -> poly_combine(right_poly, left_poly, -1i64),
-                        false -> poly_combine(left_poly, right_poly, -1i64)
+                        true -> poly_combine(@mutable program.pending_embed_terms, right_poly, left_poly, -1i64),
+                        false -> poly_combine(@mutable program.pending_embed_terms, left_poly, right_poly, -1i64)
                     };
                     let diff: ParsedPoly = match is_lt || is_gt {
-                        true -> poly_add_term(base_diff, canonical_monomial(1i64, |lowered_program|::EmbedAtom { .. }, |lowered_program|::EmbedAtom { .. })),
+                        true ->
+                            poly_add_term(
+                                @mutable program.pending_embed_terms,
+                                base_diff,
+                                canonical_monomial(1i64, |lowered_program|::EmbedAtom { .. }, |lowered_program|::EmbedAtom { .. })
+                            ),
                         false -> base_diff
                     };
                     let relation: u8 = match is_eq {
@@ -1864,6 +1962,7 @@ public machine retain_plain_ensures_sub_bound(
         strict: bool8,
         program: @mutable |lowered_program|::LoweredProgram
     ) -> bool8 {
+        |dynamic_buffer|::clear::<|lowered_program|::EmbedMonomial>(@mutable program.pending_embed_terms);
         let outcome: bool8 = match sub_slot >= tables.expressions.nodes.length || sub_slot >= typed.expr_types.length || bound_slot >= tables.expressions.nodes.length
                 || bound_slot >= typed.expr_types.length {
             true -> false,
@@ -1935,6 +2034,7 @@ public machine retain_plain_ensures_sub_bound(
                                                                     true -> ParsedPoly { valid: false, .. },
                                                                     false ->
                                                                         poly_add_term(
+                                                                            @mutable program.pending_embed_terms,
                                                                             ParsedPoly { valid: true, .. },
                                                                             |lowered_program|::EmbedMonomial {
                                                                                 coeff: c_nat as i64,
@@ -1961,6 +2061,7 @@ public machine retain_plain_ensures_sub_bound(
                                                                 match bound_ty == sub_ty && c_atom.kind != |lowered_program|::EMBED_ATOM_NONE {
                                                                     true ->
                                                                         poly_add_term(
+                                                                            @mutable program.pending_embed_terms,
                                                                             ParsedPoly { valid: true, .. },
                                                                             canonical_monomial(1i64, empty_atom, c_atom)
                                                                         ),
@@ -1972,19 +2073,37 @@ public machine retain_plain_ensures_sub_bound(
                                                             true -> false,
                                                             false -> {
                                                                 let a_poly: ParsedPoly = poly_add_term(
+                                                                    @mutable program.pending_embed_terms,
                                                                     ParsedPoly { valid: true, .. },
                                                                     canonical_monomial(1i64, empty_atom, a_atom)
                                                                 );
                                                                 let b_poly: ParsedPoly = poly_add_term(
+                                                                    @mutable program.pending_embed_terms,
                                                                     ParsedPoly { valid: true, .. },
                                                                     canonical_monomial(1i64, empty_atom, b_atom)
                                                                 );
-                                                                let no_underflow: ParsedPoly = poly_combine(b_poly, a_poly, -1i64);
-                                                                let sub_poly: ParsedPoly = poly_combine(a_poly, b_poly, -1i64);
-                                                                let base_diff: ParsedPoly = poly_combine(sub_poly, c_poly, -1i64);
+                                                                let no_underflow: ParsedPoly = poly_combine(
+                                                                    @mutable program.pending_embed_terms,
+                                                                    b_poly,
+                                                                    a_poly,
+                                                                    -1i64
+                                                                );
+                                                                let sub_poly: ParsedPoly = poly_combine(
+                                                                    @mutable program.pending_embed_terms,
+                                                                    a_poly,
+                                                                    b_poly,
+                                                                    -1i64
+                                                                );
+                                                                let base_diff: ParsedPoly = poly_combine(
+                                                                    @mutable program.pending_embed_terms,
+                                                                    sub_poly,
+                                                                    c_poly,
+                                                                    -1i64
+                                                                );
                                                                 let cmp_diff: ParsedPoly = match strict {
                                                                     true ->
                                                                         poly_add_term(
+                                                                            @mutable program.pending_embed_terms,
                                                                             base_diff,
                                                                             |lowered_program|::EmbedMonomial {
                                                                                 coeff: 1i64,
@@ -1998,7 +2117,7 @@ public machine retain_plain_ensures_sub_bound(
                                                                     true -> |lowered_program|::EMBED_REL_EQ,
                                                                     false -> |lowered_program|::EMBED_REL_LE
                                                                 };
-                                                                let ok_nu: bool8 = (no_underflow.valid && no_underflow.term_count == 0u8) || emit_equation(
+                                                                let ok_nu: bool8 = (no_underflow.valid && no_underflow.term_count == 0u64) || emit_equation(
                                                                     true,
                                                                     machine_index,
                                                                     true,
@@ -2097,6 +2216,7 @@ machine retain_embed_comparison_guarded(
     guard_atom: |lowered_program|::EmbedAtom,
     program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
+    |dynamic_buffer|::clear::<|lowered_program|::EmbedMonomial>(@mutable program.pending_embed_terms);
     let is_eq: bool8 = operator in |exprs|::BinaryOperator::Equal;
     let is_le: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
     let is_ge: bool8 = operator in |exprs|::BinaryOperator::GreaterOrEqual;
@@ -2157,7 +2277,7 @@ machine retain_embed_comparison_guarded(
                         generation,
                         embed_symbol,
                         left_slot,
-                        48u64,
+                        (tables.expressions.count +| 1u64) *| 3u64,
                         program
                     );
                     let rhs: ParsedPoly = parse_embed_poly(
@@ -2173,15 +2293,15 @@ machine retain_embed_comparison_guarded(
                         generation,
                         embed_symbol,
                         right_slot,
-                        48u64,
+                        (tables.expressions.count +| 1u64) *| 3u64,
                         program
                     );
                     let base_diff: ParsedPoly = match is_ge || is_gt {
-                        true -> poly_combine(rhs, lhs, -1i64),
-                        false -> poly_combine(lhs, rhs, -1i64)
+                        true -> poly_combine(@mutable program.pending_embed_terms, rhs, lhs, -1i64),
+                        false -> poly_combine(@mutable program.pending_embed_terms, lhs, rhs, -1i64)
                     };
                     let diff: ParsedPoly = match is_lt || is_gt {
-                        true -> poly_add_term(base_diff, |lowered_program|::EmbedMonomial { coeff: 1i64,.. }),
+                        true -> poly_add_term(@mutable program.pending_embed_terms, base_diff, |lowered_program|::EmbedMonomial { coeff: 1i64,.. }),
                         false -> base_diff
                     };
                     let relation: u8 = match is_eq {
@@ -2974,11 +3094,12 @@ machine try_split_adj_ordered(
                     true -> false,
                     false -> {
                         let empty: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
-                        mutable poly: ParsedPoly = ParsedPoly { valid: true, term_count: 4u8, .. };
-                        poly.terms[0] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty, second: base_candidate };
-                        poly.terms[1] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty, second: l_len };
-                        poly.terms[2] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty, second: sum_eq.target };
-                        poly.terms[3] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty, second: r_len };
+                        mutable operands: [|lowered_program|::EmbedMonomial; 4];
+                        operands[0] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty, second: base_candidate };
+                        operands[1] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty, second: l_len };
+                        operands[2] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty, second: sum_eq.target };
+                        operands[3] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty, second: r_len };
+                        let poly: ParsedPoly = ordered_operands(@mutable program.pending_embed_terms, @operands[..]);
                         emit_equation(
                             true,
                             machine_index,
@@ -3086,12 +3207,13 @@ machine try_merge_adj_ordered(
                     true -> false,
                     false -> {
                         let empty: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
-                        mutable poly: ParsedPoly = ParsedPoly { valid: true, term_count: 5u8, .. };
-                        poly.terms[0] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty, second: l_base };
-                        poly.terms[1] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty, second: l_len };
-                        poly.terms[2] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty, second: r_base };
-                        poly.terms[3] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty, second: r_len };
-                        poly.terms[4] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty, second: m_base };
+                        mutable operands: [|lowered_program|::EmbedMonomial; 5];
+                        operands[0] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty, second: l_base };
+                        operands[1] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty, second: l_len };
+                        operands[2] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty, second: r_base };
+                        operands[3] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty, second: r_len };
+                        operands[4] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty, second: m_base };
+                        let poly: ParsedPoly = ordered_operands(@mutable program.pending_embed_terms, @operands[..]);
                         emit_equation(
                             true,
                             machine_index,

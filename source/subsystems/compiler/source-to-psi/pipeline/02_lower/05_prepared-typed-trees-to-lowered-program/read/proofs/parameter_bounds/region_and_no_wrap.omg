@@ -77,7 +77,7 @@ machine retain_split_region_no_wrap(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let machine_id: u32 = match machine_index < |lowered_program|::MAX_ROW_COUNT {
+    let machine_id: u32 = match machine_index < 4294967294u64 {
         true -> (machine_index + 1u64) as u32,
         false -> 0u32
     };
@@ -527,11 +527,11 @@ machine retain_region_measure_identity(
         machine_id: u32,
         relation: u8
     ) -> bool8 {
-        let limit: u64 = match program.embed_equation_count <= |lowered_program|::MAX_EMBED_EQUATIONS {
-            true -> program.embed_equation_count,
-            false -> |lowered_program|::MAX_EMBED_EQUATIONS
-        };
-        scan(program, machine_id, relation, 0u64, limit)
+        let limit: u64 = program.embed_equation_count;
+        transition limit <= program.embed_equations.length {
+            true -> scan(program, machine_id, relation, 0u64, limit),
+            false -> false
+        }
 
         machine scan(
             program: @|lowered_program|::LoweredProgram,
@@ -540,7 +540,7 @@ machine retain_region_measure_identity(
             index: u64,
             limit: u64
         ) -> bool8
-            requires index <= limit && limit <= |lowered_program|::MAX_EMBED_EQUATIONS
+            requires index <= limit && limit <= program.embed_equations.length
             terminates by limit - index
         {
             let outcome: bool8 = match index >= limit {
@@ -649,7 +649,7 @@ machine retain_region_measure_identity(
     ) -> bool8
         requires lhs > 0 && rhs > 0
     {
-        let machine_id: u32 = match machine_index < |lowered_program|::MAX_ROW_COUNT {
+        let machine_id: u32 = match machine_index < 4294967294u64 {
             true -> (machine_index + 1u64) as u32,
             false -> 0u32
         };
@@ -747,7 +747,7 @@ machine retain_region_measure_identity(
     ) -> bool8
         requires lhs > 0 && rhs > 0
     {
-        let machine_id: u32 = match machine_index < |lowered_program|::MAX_ROW_COUNT {
+        let machine_id: u32 = match machine_index < 4294967294u64 {
             true -> (machine_index + 1u64) as u32,
             false -> 0u32
         };
@@ -1055,7 +1055,7 @@ machine retain_no_wrap_guard(
             match postcondition {
                 false -> |ensures_and_linear|::retain_guard(program, owner, |typed_syntax_side_table|::TYPE_U64, predicate),
                 true ->
-                    match machine_index < |lowered_program|::MAX_ROW_COUNT {
+                    match machine_index < 4294967294u64 {
                         false -> false,
                         true -> {
                             let machine_id: u32 = (machine_index + 1u64) as u32;

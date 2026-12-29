@@ -1281,18 +1281,11 @@ machine publish_requirement(
     let outcome: bool8 = match {
         requirement == 0 -> true,
         _ -> {
-            let count: u64 = |lowered_program|::service_row_count(rows, requirement - 1);
+            let symbols: @[u64] = |lowered_program|::service_row_symbols(rows, requirement - 1);
             match {
-                count == 0 -> true,
-                requirement > rows.rows.length || count > |lowered_program|::MAX_SERVICE_REACH -> false,
-                _ -> {
-                    mutable row_buffer: [u64; |lowered_program|::MAX_SERVICE_REACH];
-                    let first: u64 = input.boundary_service_id_count;
-                    match !|lowered_program|::copy_service_row(rows, requirement - 1u64, @mutable row_buffer[..]) {
-                        true -> false,
-                        false -> mark_and_append_boundary_services(@row_buffer[..], count, first, resolved, catalog, input)
-                    }
-                }
+                rows.overflowed || symbols.length != |lowered_program|::service_row_count(rows, requirement - 1) -> false,
+                symbols.length == 0 -> true,
+                _ -> mark_and_append_boundary_services(symbols, symbols.length, input.boundary_service_id_count, resolved, catalog, input)
             }
         }
     };
@@ -1310,13 +1303,13 @@ public machine publish_reach(
     input: @mutable |codec|::CanonicalPublishInput,
     slot: u64
 ) -> bool8
-    requires slot <= |lowered_program|::MAX_LOWERED_MACHINES
-    terminates by |lowered_program|::MAX_LOWERED_MACHINES - slot
+    requires slot <= input.machines.length
+    terminates by input.machines.length - slot
 {
     let source: u64 = |machine_order|::original(numbering, slot +| 1) -| 1;
     let outcome: bool8 = match {
         slot == input.machine_count -> publish_parents(program, resolved, catalog, input, 0),
-        source >= |lowered_program|::MAX_LOWERED_MACHINES || slot >= |lowered_program|::MAX_LOWERED_MACHINES || slot >= input.machines.length -> false,
+        source >= program.machine_count as u64 || slot >= input.machine_count || slot >= input.machines.length -> false,
         _ -> {
             let first: u64 = input.machine_service_id_count;
             match !publish_row(@program.reach, resolved, source, slot + 1 == entry, catalog, input) {
@@ -1349,23 +1342,14 @@ machine publish_row(
     root: bool8,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool8
-    requires slot < |lowered_program|::MAX_LOWERED_MACHINES
-{
+) -> bool8 {
+    let symbols: @[u64] = |lowered_program|::service_row_symbols(rows, slot);
     let count: u64 = |lowered_program|::service_row_count(rows, slot);
-    let outcome: bool8 = match {
-        count == 0 -> true,
-        count > |lowered_program|::MAX_SERVICE_REACH -> false,
-        _ -> {
-            mutable row_buffer: [u64; |lowered_program|::MAX_SERVICE_REACH];
-            let first: u64 = input.machine_service_id_count;
-            match !|lowered_program|::copy_service_row(rows, slot, @mutable row_buffer[..]) {
-                true -> false,
-                false -> mark_and_append_services(@row_buffer[..], count, first, root, resolved, catalog, input)
-            }
-        }
-    };
-    outcome
+    transition {
+        rows.overflowed || symbols.length != count -> false,
+        symbols.length == 0 -> true,
+        _ -> mark_and_append_services(symbols, symbols.length, input.machine_service_id_count, root, resolved, catalog, input)
+    }
 }
 
 machine mark_services(
@@ -1453,6 +1437,7 @@ machine publish_parents(
 {
     let applied: bool8 = slot < catalog.owner_receivers.length && catalog.owner_receivers[slot] != 0u32;
     let outcome: bool8 = match {
+        program.service_closure_count > program.service_closures.length -> false,
         program.service_closure_count == 0 || slot == input.service_count -> true,
         slot >= catalog.owners.length || slot >= catalog.owner_receivers.length || slot >= input.services.length -> {
             input.exhausted = true;
@@ -1477,7 +1462,15 @@ machine publish_parents(
                 row == 0 || row > program.service_closures.length -> false,
                 _ -> {
                     let closure_row: |lowered_program|::ServiceClosure = |lowered_program|::service_closures_at(program, row - 1);
-                    match mark_and_append_parents(@closure_row.symbols[..], closure_row.count, slot, resolved, catalog, input) {
+                    let symbols: @[u64] = |lowered_program|::service_closure_symbols(program, closure_row);
+                    match symbols.length != 0 && symbols.length == closure_row.count && mark_and_append_parents(
+                            symbols,
+                            symbols.length,
+                            slot,
+                            resolved,
+                            catalog,
+                            input
+                        ) {
                         false -> false,
                         true -> {
                             input.services[slot].first_parent = first;
@@ -1503,8 +1496,15 @@ machine publish_parents(
             |symbols|::PUB_FLAG_IS_BOUNDARY_TRAIT
         ) && |symbols|::symbol_kind_at(resolved, owner - 1) == |symbols|::KIND_TRAIT && (|symbols|::parameter_count_at(resolved, owner - 1) != 0
             || |symbols|::lifetime_count_at(resolved, owner - 1) != 0);
-        let no_extra_parents: bool8 = row == 0 || (row <= program.service_closures.length && |lowered_program|::service_closures_at(program, row - 1).count == 1
-            && |lowered_program|::service_closures_at(program, row - 1).symbols[0] == owner);
+        let no_extra_parents: bool8 = match {
+            row == 0 -> true,
+            row > program.service_closures.length -> false,
+            _ -> {
+                let closure: |lowered_program|::ServiceClosure = |lowered_program|::service_closures_at(program, row - 1);
+                let symbols: @[u64] = |lowered_program|::service_closure_symbols(program, closure);
+                symbols.length == 1 && symbols[0] == owner
+            }
+        };
         generic_trait && no_extra_parents
     }
 

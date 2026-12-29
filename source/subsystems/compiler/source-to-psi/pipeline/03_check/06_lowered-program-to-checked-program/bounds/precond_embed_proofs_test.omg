@@ -356,38 +356,38 @@ machine build_mul_range_and_ordered_program(
     };
 
     // Always supply count * stride <= upper_bound_limit so OP_MUL itself is proved exact.
-    mutable mul_cap_eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+    let mul_cap_eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
         machine_id: 2u32,
         record_sym: 0u32,
         is_ensures: false,
         relation: |lpir|::EMBED_REL_LE,
         guard_kind: |lpir|::EMBED_GUARD_NONE,
-        term_count: 2u8,
         ..
     };
-    mul_cap_eq.terms[0] = |lpir|::EmbedMonomial { coeff: 1i64, first: count_atom, second: stride_atom };
-    mul_cap_eq.terms[1] = |lpir|::EmbedMonomial {
+    mutable mul_cap_eq_terms: [|lpir|::EmbedMonomial; 2];
+    mul_cap_eq_terms[0] = |lpir|::EmbedMonomial { coeff: 1i64, first: count_atom, second: stride_atom };
+    mul_cap_eq_terms[1] = |lpir|::EmbedMonomial {
         coeff: -upper_bound_limit,
         first: empty_atom,
         second: empty_atom
     };
-    _ = |lpir|::append_embed_equation(program, mul_cap_eq, 912u32);
+    _ = |lpir|::append_embed_equation(program, mul_cap_eq, @mul_cap_eq_terms[..], 912u32);
 
     match test_ordered_guard && include_ordered_embed {
         true -> {
             // count * stride - cap <= 0
-            mutable ordered_eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+            let ordered_eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
                 machine_id: 2u32,
                 record_sym: 0u32,
                 is_ensures: false,
                 relation: |lpir|::EMBED_REL_LE,
                 guard_kind: |lpir|::EMBED_GUARD_NONE,
-                term_count: 2u8,
                 ..
             };
-            ordered_eq.terms[0] = |lpir|::EmbedMonomial { coeff: 1i64, first: count_atom, second: stride_atom };
-            ordered_eq.terms[1] = |lpir|::EmbedMonomial { coeff: -1i64, first: cap_atom, second: empty_atom };
-            _ = |lpir|::append_embed_equation(program, ordered_eq, 912u32);
+            mutable ordered_eq_terms: [|lpir|::EmbedMonomial; 2];
+            ordered_eq_terms[0] = |lpir|::EmbedMonomial { coeff: 1i64, first: count_atom, second: stride_atom };
+            ordered_eq_terms[1] = |lpir|::EmbedMonomial { coeff: -1i64, first: cap_atom, second: empty_atom };
+            _ = |lpir|::append_embed_equation(program, ordered_eq, @ordered_eq_terms[..], 912u32);
         },
         false -> {}
     };
@@ -524,16 +524,16 @@ machine build_ensures_field_and_result_upper_program(
         |fixture|::row(923u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(3u32, 2u32), |fixture|::block_range(2u32, check_block, 1u32))
     );
     let empty_atom: |lpir|::EmbedAtom = |lpir|::EmbedAtom { .. };
-    mutable require_le_eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+    let require_le_eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
         machine_id: 3u32,
         record_sym: 0u32,
         is_ensures: false,
         relation: |lpir|::EMBED_REL_LE,
         guard_kind: |lpir|::EMBED_GUARD_NONE,
-        term_count: 2u8,
         ..
     };
-    require_le_eq.terms[0] = |lpir|::EmbedMonomial {
+    mutable require_le_eq_terms: [|lpir|::EmbedMonomial; 2];
+    require_le_eq_terms[0] = |lpir|::EmbedMonomial {
         coeff: 1i64,
         first: |lpir|::EmbedAtom {
             kind: |lpir|::EMBED_ATOM_PARAM,
@@ -543,7 +543,7 @@ machine build_ensures_field_and_result_upper_program(
         },
         second: empty_atom
     };
-    require_le_eq.terms[1] = |lpir|::EmbedMonomial {
+    require_le_eq_terms[1] = |lpir|::EmbedMonomial {
         coeff: -1i64,
         first: |lpir|::EmbedAtom {
             kind: |lpir|::EMBED_ATOM_PARAM,
@@ -553,7 +553,7 @@ machine build_ensures_field_and_result_upper_program(
         },
         second: empty_atom
     };
-    _ = |lpir|::append_embed_equation(program, require_le_eq, 923u32);
+    _ = |lpir|::append_embed_equation(program, require_le_eq, @require_le_eq_terms[..], 923u32);
 
     // Machine 4 (spec 924): caller wraps make_inner into OuterWrapper and checks read_bounded <= whole.length.
     let caller_whole_local: u32 = |lpir|::append_local(program, 6u32, extent_type, true, false);
@@ -651,17 +651,17 @@ machine build_guarded_atom_and_signed_ne_zero_program(
                 program,
                 |fixture|::row(931u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, callee_block, 1u32))
             );
-            mutable gt_zero_eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+            let gt_zero_eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
                 machine_id: 1u32,
                 record_sym: 0u32,
                 is_ensures: false,
                 relation: |lpir|::EMBED_REL_LE,
                 guard_kind: |lpir|::EMBED_GUARD_NONE,
-                term_count: 2u8,
                 ..
             };
-            gt_zero_eq.terms[0] = |lpir|::EmbedMonomial { coeff: 1i64, first: empty_atom, second: empty_atom };
-            gt_zero_eq.terms[1] = |lpir|::EmbedMonomial {
+            mutable gt_zero_eq_terms: [|lpir|::EmbedMonomial; 2];
+            gt_zero_eq_terms[0] = |lpir|::EmbedMonomial { coeff: 1i64, first: empty_atom, second: empty_atom };
+            gt_zero_eq_terms[1] = |lpir|::EmbedMonomial {
                 coeff: -1i64,
                 first: |lpir|::EmbedAtom {
                     kind: |lpir|::EMBED_ATOM_PARAM,
@@ -671,7 +671,7 @@ machine build_guarded_atom_and_signed_ne_zero_program(
                 },
                 second: empty_atom
             };
-            _ = |lpir|::append_embed_equation(program, gt_zero_eq, 931u32);
+            _ = |lpir|::append_embed_equation(program, gt_zero_eq, @gt_zero_eq_terms[..], 931u32);
 
             // Machine 2 (spec 932): caller branches on `signed_input == 0i64`; on false edge (`signed_input != 0i64`),
             // calls require_gt_zero(signed_input). Signed `!= 0` must NOT prove `> 0`!
@@ -725,7 +725,7 @@ machine build_guarded_atom_and_signed_ne_zero_program(
             _ = |lowered_types|::set_sym_type(@mutable program.types, 13u64, |lowered_types|::TYPE_ADDRESS);
             _ = |lowered_types|::set_sym_type(@mutable program.types, 14u64, |lowered_types|::TYPE_U64);
 
-            mutable inv_nonzero: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+            let inv_nonzero: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
                 machine_id: 0u32,
                 record_sym: 2u32,
                 is_ensures: false,
@@ -737,10 +737,10 @@ machine build_guarded_atom_and_signed_ne_zero_program(
                     field: |lpir|::embed_field_encode_1(1u32),
                     type_id: 0u32
                 },
-                term_count: 2u8,
                 ..
             };
-            inv_nonzero.terms[0] = |lpir|::EmbedMonomial {
+            mutable inv_nonzero_terms: [|lpir|::EmbedMonomial; 2];
+            inv_nonzero_terms[0] = |lpir|::EmbedMonomial {
                 coeff: 1i64,
                 first: |lpir|::EmbedAtom {
                     kind: |lpir|::EMBED_ATOM_SELF,
@@ -750,7 +750,7 @@ machine build_guarded_atom_and_signed_ne_zero_program(
                 },
                 second: empty_atom
             };
-            inv_nonzero.terms[1] = |lpir|::EmbedMonomial {
+            inv_nonzero_terms[1] = |lpir|::EmbedMonomial {
                 coeff: -1i64,
                 first: |lpir|::EmbedAtom {
                     kind: |lpir|::EMBED_ATOM_SELF,
@@ -760,9 +760,9 @@ machine build_guarded_atom_and_signed_ne_zero_program(
                 },
                 second: empty_atom
             };
-            _ = |lpir|::append_embed_equation(program, inv_nonzero, 2u32);
+            _ = |lpir|::append_embed_equation(program, inv_nonzero, @inv_nonzero_terms[..], 2u32);
 
-            mutable inv_zero: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+            let inv_zero: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
                 machine_id: 0u32,
                 record_sym: 2u32,
                 is_ensures: false,
@@ -774,10 +774,10 @@ machine build_guarded_atom_and_signed_ne_zero_program(
                     field: |lpir|::embed_field_encode_1(3u32),
                     type_id: 0u32
                 },
-                term_count: 3u8,
                 ..
             };
-            inv_zero.terms[0] = |lpir|::EmbedMonomial {
+            mutable inv_zero_terms: [|lpir|::EmbedMonomial; 3];
+            inv_zero_terms[0] = |lpir|::EmbedMonomial {
                 coeff: 1i64,
                 first: |lpir|::EmbedAtom {
                     kind: |lpir|::EMBED_ATOM_SELF,
@@ -787,7 +787,7 @@ machine build_guarded_atom_and_signed_ne_zero_program(
                 },
                 second: empty_atom
             };
-            inv_zero.terms[1] = |lpir|::EmbedMonomial {
+            inv_zero_terms[1] = |lpir|::EmbedMonomial {
                 coeff: -1i64,
                 first: |lpir|::EmbedAtom {
                     kind: |lpir|::EMBED_ATOM_SELF,
@@ -797,7 +797,7 @@ machine build_guarded_atom_and_signed_ne_zero_program(
                 },
                 second: empty_atom
             };
-            inv_zero.terms[2] = |lpir|::EmbedMonomial {
+            inv_zero_terms[2] = |lpir|::EmbedMonomial {
                 coeff: -1i64,
                 first: |lpir|::EmbedAtom {
                     kind: |lpir|::EMBED_ATOM_SELF,
@@ -807,7 +807,7 @@ machine build_guarded_atom_and_signed_ne_zero_program(
                 },
                 second: empty_atom
             };
-            _ = |lpir|::append_embed_equation(program, inv_zero, 2u32);
+            _ = |lpir|::append_embed_equation(program, inv_zero, @inv_zero_terms[..], 2u32);
 
             // Machine 1 (spec 931): split_pair(base: address, requested: u64) -> SplitPair
             // Body is opaque (crashes? Trap / zeroed return skipped via stub with matching ensures).
@@ -831,7 +831,7 @@ machine build_guarded_atom_and_signed_ne_zero_program(
             // Notice: split_pair returns rest_base == base and rest_len == 0, so BOTH guarded ensures trivially hold in machine 1!
             match !omit_atom_nonzero_ensures {
                 true -> {
-                    mutable ens_nonzero: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+                    let ens_nonzero: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
                         machine_id: 1u32,
                         record_sym: 0u32,
                         is_ensures: true,
@@ -843,10 +843,10 @@ machine build_guarded_atom_and_signed_ne_zero_program(
                             field: 0u32,
                             type_id: 0u32
                         },
-                        term_count: 2u8,
                         ..
                     };
-                    ens_nonzero.terms[0] = |lpir|::EmbedMonomial {
+                    mutable ens_nonzero_terms: [|lpir|::EmbedMonomial; 2];
+                    ens_nonzero_terms[0] = |lpir|::EmbedMonomial {
                         coeff: 1i64,
                         first: |lpir|::EmbedAtom {
                             kind: |lpir|::EMBED_ATOM_RESULT,
@@ -856,7 +856,7 @@ machine build_guarded_atom_and_signed_ne_zero_program(
                         },
                         second: empty_atom
                     };
-                    ens_nonzero.terms[1] = |lpir|::EmbedMonomial {
+                    ens_nonzero_terms[1] = |lpir|::EmbedMonomial {
                         coeff: -1i64,
                         first: |lpir|::EmbedAtom {
                             kind: |lpir|::EMBED_ATOM_PARAM,
@@ -866,13 +866,13 @@ machine build_guarded_atom_and_signed_ne_zero_program(
                         },
                         second: empty_atom
                     };
-                    _ = |lpir|::append_embed_equation(program, ens_nonzero, 931u32);
+                    _ = |lpir|::append_embed_equation(program, ens_nonzero, @ens_nonzero_terms[..], 931u32);
                 },
                 false -> {}
             };
             match !omit_atom_zero_ensures {
                 true -> {
-                    mutable ens_zero: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+                    let ens_zero: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
                         machine_id: 1u32,
                         record_sym: 0u32,
                         is_ensures: true,
@@ -884,10 +884,10 @@ machine build_guarded_atom_and_signed_ne_zero_program(
                             field: |lpir|::embed_field_encode_1(1u32),
                             type_id: 0u32
                         },
-                        term_count: 3u8,
                         ..
                     };
-                    ens_zero.terms[0] = |lpir|::EmbedMonomial {
+                    mutable ens_zero_terms: [|lpir|::EmbedMonomial; 3];
+                    ens_zero_terms[0] = |lpir|::EmbedMonomial {
                         coeff: 1i64,
                         first: |lpir|::EmbedAtom {
                             kind: |lpir|::EMBED_ATOM_RESULT,
@@ -897,7 +897,7 @@ machine build_guarded_atom_and_signed_ne_zero_program(
                         },
                         second: empty_atom
                     };
-                    ens_zero.terms[1] = |lpir|::EmbedMonomial {
+                    ens_zero_terms[1] = |lpir|::EmbedMonomial {
                         coeff: -1i64,
                         first: |lpir|::EmbedAtom {
                             kind: |lpir|::EMBED_ATOM_PARAM,
@@ -907,7 +907,7 @@ machine build_guarded_atom_and_signed_ne_zero_program(
                         },
                         second: empty_atom
                     };
-                    ens_zero.terms[2] = |lpir|::EmbedMonomial {
+                    ens_zero_terms[2] = |lpir|::EmbedMonomial {
                         coeff: -1i64,
                         first: |lpir|::EmbedAtom {
                             kind: |lpir|::EMBED_ATOM_PARAM,
@@ -917,7 +917,7 @@ machine build_guarded_atom_and_signed_ne_zero_program(
                         },
                         second: empty_atom
                     };
-                    _ = |lpir|::append_embed_equation(program, ens_zero, 931u32);
+                    _ = |lpir|::append_embed_equation(program, ens_zero, @ens_zero_terms[..], 931u32);
                 },
                 false -> {}
             };
