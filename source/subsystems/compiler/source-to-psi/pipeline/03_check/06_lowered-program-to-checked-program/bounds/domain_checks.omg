@@ -817,7 +817,13 @@ machine check_integer_cast(
                     // Only the mathematical interval distinguishes them at a join.
                     let kb_seed: |cverdict|::Interval = match from_untyped {
                         true -> sub_lin_seed,
-                        false -> intersect_cast_with_known_bits(workspace, source, from_width, signed, sub_lin_seed)
+                        false -> {
+                            let kb_first: |cverdict|::Interval = intersect_cast_with_known_bits(workspace, source, from_width, signed, sub_lin_seed);
+                            match peeled_source != source {
+                                true -> intersect_cast_with_known_bits(workspace, peeled_source, from_width, signed, kb_first),
+                                false -> kb_first
+                            }
+                        }
                     };
                     let input: |cverdict|::Interval = refine_cast_operand_interval(
                         program,

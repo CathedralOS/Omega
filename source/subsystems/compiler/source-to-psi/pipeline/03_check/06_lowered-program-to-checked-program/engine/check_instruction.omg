@@ -5017,6 +5017,161 @@ machine normalize_bitwise_kb_width(
 
 // Return the selected callee so the block can refine the normal continuation
 // after releasing the instruction's read-only view of dominance scratch.
+// Compute the sound result interval (and propagate exact KnownBits where
+// defined) for an `OP_CALL` whose callee proved a `ResultBinary` equation
+// without residual postconditions.
+machine call_normal_binary_range(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    current: @|check_workspace|::Dominators,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict,
+    instruction_id: u32,
+    inst_slot: u64,
+    equation: |lowered_program|::LoweredInst,
+    bit_width: u32,
+    is_signed: bool8,
+    carrier: |cverdict|::Interval
+) -> |cverdict|::Interval
+    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS
+{
+    let operation_code: u8 = equation.op;
+    let suffix: u64 = equation.imm_u64;
+    let operands_valid: bool8 = operation_code != |lowered_program|::OP_CALL && bit_width > 0u32 && bit_width <= 64u32 && equation.arg_a > 0u32
+        && equation.arg_b > 0u32 && ((equation.arg_a - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES && ((equation.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES;
+    let outcome: |cverdict|::Interval = match !operands_valid {
+        true -> |cverdict|::Interval { .. },
+        false -> {
+            let left_slot: u64 = (equation.arg_a - 1u32) as u64;
+            let right_slot: u64 = (equation.arg_b - 1u32) as u64;
+            let left_operand: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, equation.arg_a);
+            let right_operand: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, equation.arg_b);
+            let left_range: |cverdict|::Interval = |scalar_facts|::interval(verdict, left_slot, left_operand.range);
+            let right_range: |cverdict|::Interval = |scalar_facts|::interval(verdict, right_slot, right_operand.range);
+            match {
+                operation_code == |lowered_program|::OP_ADD || operation_code == |lowered_program|::OP_SUB || operation_code == |lowered_program|::OP_MUL -> {
+                    let relation: |branch_bounds|::Order = match {
+                        operation_code != |lowered_program|::OP_SUB -> |branch_bounds|::Order { less: true, equal: true, greater: true },
+                        equation.arg_a == equation.arg_b -> |branch_bounds|::Order { equal: true, .. },
+                        _ ->
+                            |branch_bounds|::relative_in_program(
+                                program,
+                                facts,
+                                verdict,
+                                |check_workspace|::branches_slice(workspace),
+                                @current.positive,
+                                @current.negative,
+                                left_operand,
+                                right_operand
+                            )
+                    };
+                    match {
+                        suffix == 0u64 || suffix == 3u64 ->
+                            |integer_bounds|::trapping_normal_arithmetic(operation_code, left_range, right_range, relation, bit_width, is_signed),
+                        suffix == 1u64 || suffix == 2u64 ->
+                            |integer_bounds|::policy_arithmetic(operation_code, suffix, left_range, right_range, relation, bit_width, is_signed),
+                        _ -> |cverdict|::Interval { .. }
+                    }
+                },
+                (operation_code == |lowered_program|::OP_DIV || operation_code == |lowered_program|::OP_MOD) && suffix <= 3u64 ->
+                    |integer_bounds|::division(operation_code, suffix, left_range, right_range, carrier),
+                (operation_code == |lowered_program|::OP_BIT_AND || operation_code == |lowered_program|::OP_BIT_OR || operation_code == |lowered_program|::OP_BIT_XOR) && suffix == 0u64 -> {
+                    let left_kb: |s6_kb|::KnownBits = normalize_bitwise_kb_width(
+                        |scalar_facts|::get_value_kb_with_range(workspace, verdict, equation.arg_a, bit_width),
+                        bit_width
+                    );
+                    let right_kb: |s6_kb|::KnownBits = normalize_bitwise_kb_width(
+                        |scalar_facts|::get_value_kb_with_range(workspace, verdict, equation.arg_b, bit_width),
+                        bit_width
+                    );
+                    let result_kb: |s6_kb|::KnownBits = match {
+                        operation_code == |lowered_program|::OP_BIT_AND -> |s6_kb|::kb_bit_and(left_kb, right_kb),
+                        operation_code == |lowered_program|::OP_BIT_OR -> |s6_kb|::kb_bit_or(left_kb, right_kb),
+                        _ -> |s6_kb|::kb_bit_xor(left_kb, right_kb)
+                    };
+                    |scalar_facts|::store_value_kb(workspace, verdict, instruction_id, result_kb, true, is_signed);
+                    let kb_range: |cverdict|::Interval = |cverdict|::value_range_at(verdict, inst_slot);
+                    match operation_code == |lowered_program|::OP_BIT_AND && !is_signed {
+                        true -> {
+                            let has_left: bool8 = left_range.known && left_range.minimum >= 0i128 && left_range.maximum >= 0i128;
+                            let has_right: bool8 = right_range.known && right_range.minimum >= 0i128 && right_range.maximum >= 0i128;
+                            let upper: i128 = match {
+                                has_left && has_right ->
+                                    match left_range.maximum <= right_range.maximum {
+                                        true -> left_range.maximum,
+                                        false -> right_range.maximum
+                                    },
+                                has_left -> left_range.maximum,
+                                _ -> right_range.maximum
+                            };
+                            match has_left || has_right {
+                                true -> {
+                                    let and_range: |cverdict|::Interval = |cverdict|::Interval { known: true, minimum: 0i128, maximum: upper };
+                                    let merged: |cverdict|::Interval = match kb_range.known {
+                                        true -> |scalar_facts|::intersect_intervals(kb_range, and_range),
+                                        false -> and_range
+                                    };
+                                    match merged.known {
+                                        true -> merged,
+                                        false -> kb_range
+                                    }
+                                },
+                                false -> kb_range
+                            }
+                        },
+                        false -> kb_range
+                    }
+                },
+                (operation_code == |lowered_program|::OP_SHL || operation_code == |lowered_program|::OP_SHR) && suffix <= 3u64 -> {
+                    let count_valid: bool8 = |integer_bounds|::within_extent(right_range, bit_width as u64);
+                    match !count_valid {
+                        true -> |cverdict|::Interval { .. },
+                        false -> {
+                            let shifted_range: |cverdict|::Interval = match suffix == 0u64 || suffix == 3u64 {
+                                true -> |integer_bounds|::shift_image(operation_code, left_range, right_range, bit_width, is_signed),
+                                false -> |integer_bounds|::policy_shift_image(operation_code, suffix, left_range, right_range, bit_width, is_signed)
+                            };
+                            let exact_kb_shift: bool8 = (suffix == 0u64 || suffix == 1u64 || suffix == 3u64) && right_range.minimum == right_range.maximum;
+                            match exact_kb_shift {
+                                true -> {
+                                    let shift_word: u64 = |integer_bounds|::low_word(right_range.maximum);
+                                    match shift_word < (bit_width as u64) && shift_word < 64u64 {
+                                        true -> {
+                                            let left_kb: |s6_kb|::KnownBits = normalize_bitwise_kb_width(
+                                                |scalar_facts|::get_value_kb_with_range(workspace, verdict, equation.arg_a, bit_width),
+                                                bit_width
+                                            );
+                                            let shifted_kb: |s6_kb|::KnownBits = match operation_code == |lowered_program|::OP_SHL {
+                                                true -> |s6_kb|::kb_shl(left_kb, shift_word as u32),
+                                                false -> |s6_kb|::kb_shr(left_kb, shift_word as u32, is_signed)
+                                            };
+                                            |scalar_facts|::store_value_kb(workspace, verdict, instruction_id, shifted_kb, true, is_signed);
+                                            let kb_range: |cverdict|::Interval = |cverdict|::value_range_at(verdict, inst_slot);
+                                            let merged: |cverdict|::Interval = match {
+                                                shifted_range.known && kb_range.known -> |scalar_facts|::intersect_intervals(shifted_range, kb_range),
+                                                shifted_range.known -> shifted_range,
+                                                _ -> kb_range
+                                            };
+                                            match merged.known {
+                                                true -> merged,
+                                                false -> shifted_range
+                                            }
+                                        },
+                                        false -> shifted_range
+                                    }
+                                },
+                                false -> shifted_range
+                            }
+                        }
+                    }
+                },
+                _ -> |cverdict|::Interval { .. }
+            }
+        }
+    };
+    outcome
+}
+
 machine check_instruction(
     program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -7782,7 +7937,12 @@ machine check_instruction(
             let empty: bool8 = instruction.arg_a == 0 && instruction.arg_b == 0 && instruction.imm_u64 == 0;
             let type_kind: u8 = |lowered_types|::type_kind(@facts.pool, instruction.type_id as u32);
             let valid_zero: bool8 = empty && (type_kind == |lowered_types|::TY_KIND_DATA || type_kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE
-                || type_kind == |lowered_types|::TY_KIND_ARRAY) && |instruction_shapes|::can_zero_element_type(program, facts, instruction.type_id as u32, 8u32);
+                || type_kind == |lowered_types|::TY_KIND_ARRAY || type_kind == |lowered_types|::TY_KIND_ATOMIC) && |instruction_shapes|::can_zero_element_type(
+                program,
+                facts,
+                instruction.type_id as u32,
+                8u32
+            );
             match valid_zero {
                 true -> {},
                 false ->
@@ -8420,21 +8580,27 @@ machine check_instruction(
                                                 instruction_id as u64,
                                                 instruction
                                             );
-                                            let binary_range: |cverdict|::Interval = match (equation.op == |lowered_program|::OP_ADD || equation.op == |lowered_program|::OP_SUB)
-                                                    && (equation.imm_u64 == 0 || equation.imm_u64 == 3) && bit_width > 0 && bit_width <= 64 {
-                                                true ->
-                                                    |integer_bounds|::trapping_normal_arithmetic(
-                                                        equation.op,
-                                                        |branch_bounds|::operand(program, facts, verdict, equation.arg_a).range,
-                                                        |branch_bounds|::operand(program, facts, verdict, equation.arg_b).range,
-                                                        |branch_bounds|::Order { less: true, equal: true, greater: true },
-                                                        bit_width,
-                                                        is_signed
-                                                    ),
-                                                false -> |cverdict|::Interval { .. }
-                                            };
+                                            let binary_range: |cverdict|::Interval = call_normal_binary_range(
+                                                program,
+                                                facts,
+                                                current,
+                                                workspace,
+                                                verdict,
+                                                instruction_id,
+                                                inst_slot,
+                                                equation,
+                                                bit_width,
+                                                is_signed,
+                                                carrier
+                                            );
                                             let range_from_embed: |cverdict|::Interval = match actual > 0 && (actual as u64) <= |cverdict|::MAX_CHECKED_VALUES {
-                                                true -> |cverdict|::value_range_at(verdict, (actual as u64) - 1),
+                                                true -> {
+                                                    let raw_embed: |cverdict|::Interval = |cverdict|::value_range_at(verdict, (actual as u64) - 1);
+                                                    match raw_embed.known {
+                                                        true -> raw_embed,
+                                                        false -> |branch_bounds|::operand(program, facts, verdict, actual).range
+                                                    }
+                                                },
                                                 false -> |cverdict|::Interval { .. }
                                             };
                                             match actual > 0 && bit_width > 0 && bit_width <= 64 && (actual as u64) <= program.insts.length && |lowered_program|::insts_at(
@@ -8510,7 +8676,17 @@ machine check_instruction(
                                                 _ -> combined_b
                                             };
                                             match combined.known {
-                                                true -> |cverdict|::set_value_range(verdict, instruction_id, combined),
+                                                true -> {
+                                                    |cverdict|::set_value_range(verdict, instruction_id, combined);
+                                                    match combined.minimum == combined.maximum && bit_width > 0u32 && bit_width <= 64u32 {
+                                                        true -> {
+                                                            let constant_word: u64 = |integer_bounds|::low_word(combined.minimum);
+                                                            let constant_bits: |s6_kb|::KnownBits = |s6_kb|::kb_constant(bit_width, constant_word);
+                                                            |scalar_facts|::store_value_kb(workspace, verdict, instruction_id, constant_bits, false, is_signed);
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                },
                                                 false -> {}
                                             };
                                             let call_len_static: |cverdict|::Interval = |result_checks|::call_result_length_bound(program, callee_slot);
