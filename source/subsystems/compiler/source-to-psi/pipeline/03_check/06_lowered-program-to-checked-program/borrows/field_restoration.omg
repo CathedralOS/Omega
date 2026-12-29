@@ -1,4 +1,6 @@
 use bounds/field_bounds.omg;
+use bounds/index_bounds.omg;
+use bounds/domain_checks.omg;
 use bounds/embed_equations.omg;
 use engine/check_workspace.omg as flow;
 use invocations/entry_guards.omg as guards;
@@ -19,7 +21,8 @@ use {system}/virtual_memory/virtual_memory.omg;
 public machine opaque_owner(
     program: @|lowered_program|::LoweredProgram,
     pool: @|types|::TypePool,
-    receiver: u32
+    receiver: u32,
+    offset: u32
 ) -> u32 {
     let carrier: u32 = |types|::reference_carrier(pool, receiver);
     let kind: u8 = |types|::type_kind(pool, carrier);
@@ -27,15 +30,27 @@ public machine opaque_owner(
         program.field_bound_count == 0 || (kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE) -> 0,
         |lowered_program|::field_bound_index_ready(program) -> {
             let owner: u32 = |types|::type_data_a(pool, carrier);
-            scan_indexed(program, owner, |lowered_program|::first_field_bound_for_owner(program, owner), program.field_bound_count)
+            scan_indexed(program, owner, offset, |lowered_program|::first_field_bound_for_owner(program, owner), program.field_bound_count)
         },
-        _ -> scan(program, |types|::type_data_a(pool, carrier), program.field_bound_count)
+        _ -> scan(program, |types|::type_data_a(pool, carrier), offset, program.field_bound_count)
     };
     outcome
+
+    // Direct field stores prove the qualification on the written value.
+    // An exclusive projection must not transfer the field as a bare scalar
+    // to code that could overwrite it without establishing that predicate.
+    machine needs_preservation(
+        bound: |lowered_program|::FieldBound,
+        offset: u32
+    ) -> bool8 {
+        (bound.depth == 0 && bound.alternative == 0) || bound.depth > bound.offsets.length || bound.upper_value_argument != 0 || (bound.domain_symbol != 0
+            && bound.depth == 1 && bound.offsets[0] == offset)
+    }
 
     machine scan_indexed(
         program: @|lowered_program|::LoweredProgram,
         owner: u32,
+        offset: u32,
         slot_one_based: u64,
         budget: u64
     ) -> u32
@@ -46,9 +61,9 @@ public machine opaque_owner(
             slot_one_based > program.field_bounds.length -> owner,
             _ -> {
                 let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, slot_one_based - 1u64);
-                match bound.owner == owner && ((bound.depth == 0 && bound.alternative == 0) || bound.depth > bound.offsets.length) {
+                match bound.owner == owner && needs_preservation(bound, offset) {
                     true -> owner,
-                    false -> scan_indexed(program, owner, |lowered_program|::next_field_bound_for_owner(program, slot_one_based), budget - 1u64)
+                    false -> scan_indexed(program, owner, offset, |lowered_program|::next_field_bound_for_owner(program, slot_one_based), budget - 1u64)
                 }
             }
         };
@@ -58,6 +73,7 @@ public machine opaque_owner(
     machine scan(
         program: @|lowered_program|::LoweredProgram,
         owner: u32,
+        offset: u32,
         remaining: u64
     ) -> u32
         terminates by remaining
@@ -67,9 +83,9 @@ public machine opaque_owner(
             remaining > program.field_bounds.length -> owner,
             _ -> {
                 let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, remaining - 1);
-                match bound.owner == owner && ((bound.depth == 0 && bound.alternative == 0) || bound.depth > bound.offsets.length) {
+                match bound.owner == owner && needs_preservation(bound, offset) {
                     true -> owner,
-                    false -> scan(program, owner, remaining - 1)
+                    false -> scan(program, owner, offset, remaining - 1)
                 }
             }
         };
@@ -252,6 +268,112 @@ public machine receiver_is_clean(
     }
 }
 
+// An immutable shared parameter carries its owner's standing predicate.
+// A field read alone proves nothing about any other element of the array.
+machine indexed_field_range(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    workspace: @|flow|::MachineCheckWorkspace,
+    verdict: @|checks|::CheckedProgramVerdict,
+    read: |lowered_program|::LoweredInst,
+    carrier: |checks|::Interval,
+    seed: |checks|::Interval
+) -> |checks|::Interval {
+    let base: u64 = read.arg_a as u64;
+    let index: u64 = read.arg_b as u64;
+    let outcome: |checks|::Interval = match {
+        base == 0 || base > program.insts.length || index == 0 || index > program.insts.length || index >(program.inst_count as u64) || !carrier.known || !|lowered_program|::field_bound_index_ready(program) ->
+            seed,
+        _ -> {
+            let field: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, base - 1);
+            let position: |checks|::Interval = |checks|::value_range_at(verdict, index - 1);
+            match field.op == |lowered_program|::OP_FIELD_READ && field.imm_u64 == 0 && field.arg_a > 0 && field.arg_a < read.arg_a && position.known
+                    && position.minimum == position.maximum && position.minimum >= 0 && position.minimum <= 18446744073709551615i128 && receiver_is_clean(
+                    program,
+                    @facts.pool,
+                    @workspace.pending_fields,
+                    field.arg_a
+                ) {
+                false -> seed,
+                true -> {
+                    let receiver: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (field.arg_a - 1) as u64);
+                    let local: u64 = receiver.arg_a as u64;
+                    let reference: u32 = receiver.type_id as u32;
+                    let record: u32 = |types|::type_data_a(@facts.pool, reference);
+                    let owner: u32 = |types|::type_data_a(@facts.pool, record);
+                    match (receiver.op == |lowered_program|::OP_PARAM || receiver.op == |lowered_program|::OP_LOAD_LOCAL) && local > 0 && local <= program.locals.length
+                            && |lowered_program|::locals_at(program, local - 1).is_param && !|lowered_program|::locals_at(program, local - 1).is_mutable
+                            && |types|::type_kind(@facts.pool, reference) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, reference) == |types|::REF_ACCESS_SHARED
+                            && |types|::type_kind(@facts.pool, record) == |types|::TY_KIND_DATA && owner != 0 {
+                        false -> seed,
+                        true ->
+                            scan(
+                                program,
+                                owner,
+                                field.arg_b,
+                                position.minimum as u64,
+                                carrier,
+                                seed,
+                                |lowered_program|::first_field_bound_for_owner(program, owner),
+                                program.field_bound_count
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine scan(
+        program: @|lowered_program|::LoweredProgram,
+        owner: u32,
+        offset: u32,
+        index: u64,
+        carrier: |checks|::Interval,
+        seed: |checks|::Interval,
+        slot: u64,
+        remaining: u64
+    ) -> |checks|::Interval
+        terminates by remaining
+    {
+        let outcome: |checks|::Interval = match {
+            slot == 0 || slot > program.field_bounds.length || remaining == 0 -> seed,
+            _ -> {
+                let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, slot - 1);
+                let next: |checks|::Interval = match bound.owner == owner && bound.array_field != 0 && bound.array_field - 1 == offset && bound.element_index == index
+                        && bound.depth == 0 && bound.sufficient_case == 0 && (bound.lower || bound.upper) {
+                    false -> seed,
+                    true -> {
+                        let base: |checks|::Interval = match seed.known {
+                            true -> seed,
+                            false -> carrier
+                        };
+                        let endpoint: i128 = |lowered_program|::field_bound_endpoint_i128(bound);
+                        let delta: i128 = match bound.strict {
+                            true -> 1i128,
+                            false -> 0i128
+                        };
+                        let minimum: i128 = match bound.lower && endpoint + delta > base.minimum {
+                            true -> endpoint + delta,
+                            false -> base.minimum
+                        };
+                        let maximum: i128 = match bound.upper && endpoint - delta < base.maximum {
+                            true -> endpoint - delta,
+                            false -> base.maximum
+                        };
+                        match minimum <= maximum {
+                            true -> |checks|::Interval { known: true, minimum: minimum, maximum: maximum },
+                            false -> seed
+                        }
+                    }
+                };
+                scan(program, owner, offset, index, carrier, next, |lowered_program|::next_field_bound_for_owner(program, slot), remaining - 1)
+            }
+        };
+        outcome
+    }
+}
+
 // A constructor has no earlier resident to restore. Prove its owner's
 // obligations against its ordered arguments before the result can escape.
 public machine establishes(
@@ -415,6 +537,51 @@ public machine establishes(
     }
 }
 
+// Both the declaration identity and the operand position must identify
+// the same immutable input of this machine.
+machine below_captured_input(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    machine_idx: u32,
+    application: u32,
+    bound: |lowered_program|::FieldBound,
+    value: u32,
+    verdict: @|checks|::CheckedProgramVerdict
+) -> bool8 {
+    let pool: @|types|::TypePool = @facts.pool;
+    let position: u32 = bound.upper_value_argument;
+    let outcome: bool8 = match {
+        machine_idx == 0 || machine_idx > program.machine_count || (machine_idx as u64) > program.machines.length -> false,
+        value == 0 || (value as u64) > program.insts.length || !|types|::valid_data_application(facts, application) -> false,
+        position == 0 || position > |types|::type_data_c(pool, application) || |types|::type_data_a(pool, application) != bound.owner -> false,
+        _ -> {
+            let argument_slot: u64 = (|types|::type_data_b(pool, application) as u64) + ((position - 1u32) as u64);
+            let index: u32 = |types|::pool_arg_at(pool, argument_slot);
+            let owner: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, (machine_idx as u64) - 1u64);
+            let parameter: u32 = |types|::type_data_b(pool, index);
+            let symbol: u32 = |types|::type_data_a(pool, index);
+            let carrier: u32 = |types|::type_data_c(pool, index);
+            let slot: u64 = (owner.param_start as u64) + (parameter as u64);
+            match {
+                |types|::type_kind(pool, index) != |types|::TY_KIND_INPUT_INDEX || symbol == 0 || parameter >= owner.param_count -> false,
+                slot >= program.locals.length || slot >= (program.local_count as u64) || |types|::type_kind(pool, carrier) != |types|::TY_KIND_INT -> false,
+                |lowered_program|::insts_at(program, (value as u64) - 1u64).type_id != carrier -> false,
+                _ -> {
+                    let local: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, slot);
+                    let interval: |checks|::Interval = |checks|::value_range_at(verdict, (value as u64) - 1u64);
+                    local.is_param && !local.is_mutable && local.sym_id == symbol && local.type_id == carrier && interval.known && interval.minimum <= interval.maximum
+                        && match |lowered_program|::local_entry_range_at(program, slot) {
+                        |lowered_program|::EntryRange::Bounded { minimum, maximum } ->
+                            minimum <= maximum && (interval.maximum < minimum || (!bound.strict && interval.maximum == minimum)),
+                        |lowered_program|::EntryRange::Unrestricted -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 // Lowering orders constructor arguments by declaration. FieldBound
 // stores offsets in reverse, so start with the outermost argument.
 machine establishes_path(
@@ -480,7 +647,35 @@ machine establishes_path(
                 }
             }
         },
-        depth == 0 || depth > bound.offsets.length || (!bound.lower && !bound.upper && bound.multiple == 0 && bound.equal_field == 0 && bound.ordered_field == 0) ->
+        bound.array_field != 0 && depth == 0 && inst.op == |lowered_program|::OP_STRUCT_INIT -> {
+            let array: u64 = argument(program, facts, owner, inst, (bound.array_field - 1) as u64) as u64;
+            match array > 0 && array < (id as u64) && array <= program.insts.length {
+                false -> false,
+                true -> {
+                    let init: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, array - 1);
+                    let extent: |checks|::Interval = |index_bounds|::declared_length(facts, init.type_id as u32);
+                    init.op == |lowered_program|::OP_ARRAY_INIT && extent.known && extent.minimum == extent.maximum && extent.minimum == (init.arg_b as i128)
+                        && bound.element_index < (init.arg_b as u64) && proves_interval(
+                        bound,
+                        |index_bounds|::selected_argument(
+                            program,
+                            verdict,
+                            bound.element_index as i128,
+                            init.arg_a as u64,
+                            array,
+                            |types|::type_data_a(pool, init.type_id as u32)
+                        )
+                    )
+                }
+            }
+        },
+        bound.upper_value_argument != 0u32 -> {
+            let value: u32 = argument(program, facts, owner, inst, bound.offsets[0] as u64);
+            depth == 1u64 && bound.depth == depth && inst.op == |lowered_program|::OP_STRUCT_INIT && value < id && !bound.lower && !bound.upper
+                && bound.equal_field == 0u64 && bound.ordered_field == 0u64 && bound.domain_symbol == 0u32 && bound.multiple == 0u64 && bound.sufficient_case == 0u32
+                && below_captured_input(program, facts, machine_idx, inst.type_id as u32, bound, value, verdict)
+        },
+        depth == 0 || depth > bound.offsets.length || (!bound.lower && !bound.upper && bound.domain_symbol == 0 && bound.multiple == 0 && bound.equal_field == 0 && bound.ordered_field == 0) ->
             false,
         inst.op != |lowered_program|::OP_STRUCT_INIT ->
             depth == 1u64 && bound.depth >= 2u64 && bound.equal_field == 0u64 && bound.ordered_field == 0u64 && bound.multiple == 0u64 && (bound.lower
@@ -500,6 +695,7 @@ machine establishes_path(
             let operand: u64 = value as u64;
             match {
                 operand == 0 || operand > program.insts.length || value >= id -> false,
+                bound.domain_symbol != 0u32 -> proves_field_domain(program, facts, bound, value, verdict),
                 bound.equal_field != 0 -> {
                     let sibling: u32 = argument(program, facts, owner, inst, bound.equal_field -| 1);
                     sibling_relation(bound) && sibling < id && equal_values(program, pool, value, sibling, verdict)
@@ -777,50 +973,49 @@ public machine write(
             );
             let index: u64 = find_store(program, pending, store, 0);
             let count: u64 = pending.count;
-            match (valid && index < count && count <= pending.stores.length) {
-                true -> {
-                    pending_set_store(pending, index, pending_store_at(pending, count - 1));
-                    pending.count = count - 1;
-                },
+            match valid {
+                true -> retire_pending(pending, index),
                 false -> {
-                    match (!valid && index < count && index < pending.stores.length) {
-                        true -> {
-                            pending_set_store(pending, index, id);
-                        },
-                        false -> {
-                            match (!valid && index == count && count < pending.stores.length) {
+                    // Replacing a pending write can repair a *second* field too.
+                    // Check both current values before dropping either obligation.
+                    let partner: u64 = repaired_partner(program, facts, site, branches_slice, doms, pending, store, id, masks, bits, inst_base, verdict);
+                    match {
+                        partner < count && partner != index -> {
+                            // Remove the higher slot first so the swap cannot
+                            // change the identity of the other pending write.
+                            match partner > index {
                                 true -> {
-                                    let partner: u64 = repaired_partner(
-                                        program,
-                                        facts,
-                                        site,
-                                        branches_slice,
-                                        doms,
-                                        pending,
-                                        store,
-                                        id,
-                                        masks,
-                                        bits,
-                                        inst_base,
-                                        verdict
-                                    );
-                                    match partner < count {
-                                        true -> {
-                                            pending_set_store(pending, partner, pending_store_at(pending, count - 1));
-                                            pending.count = count - 1;
-                                        },
-                                        false -> {
-                                            pending_set_store(pending, count, id);
-                                            pending.count = count + 1;
-                                        }
-                                    }
+                                    retire_pending(pending, partner);
+                                    retire_pending(pending, index);
                                 },
-                                false -> {}
-                            }
+                                false -> {
+                                    retire_pending(pending, index);
+                                    retire_pending(pending, partner);
+                                }
+                            };
+                        },
+                        index < count -> pending_set_store(pending, index, id),
+                        _ -> {
+                            pending_set_store(pending, count, id);
+                            pending.count = count +| 1u64;
                         }
                     }
                 }
             }
+        },
+        false -> {}
+    };
+}
+
+machine retire_pending(
+    pending: @mutable Pending,
+    index: u64
+) {
+    let count: u64 = pending.count;
+    match index < count && count <= pending.stores.length {
+        true -> {
+            pending_set_store(pending, index, pending_store_at(pending, count - 1u64));
+            pending.count = count - 1u64;
         },
         false -> {}
     };
@@ -941,6 +1136,37 @@ machine previous_write(
                 instruction.op == |lowered_program|::OP_LOAD_LOCAL || instruction.op == |lowered_program|::OP_CONST_UINT || instruction.op == |lowered_program|::OP_CONST_INT ->
                     previous_write(program, cursor - 1),
                 _ -> 0
+            }
+        }
+    };
+    outcome
+}
+
+// A completed read may copy the current scalar contents while a record
+// predicate is open. Only use the actual write, with no intervening effect
+// and no change of receiver, field or carrier.
+machine snapshot_source(
+    program: @|lowered_program|::LoweredProgram,
+    pending: @Pending,
+    read: |lowered_program|::LoweredInst,
+    read_id: u32
+) -> u32 {
+    let previous: u64 = previous_write(program, (read_id as u64) -| 1u64);
+    let outcome: u32 = match {
+        read.op != |lowered_program|::OP_FIELD_READ || read.imm_u64 != 0u64 || previous == 0u64 || previous > program.insts.length ->
+            |lowered_program|::VALUE_NONE,
+        _ -> {
+            let store: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, previous - 1u64);
+            let index: u64 = find_store(program, pending, store, 0u64);
+            let source: u64 = store.arg_b as u64;
+            match index < pending.count && (pending_store_at(pending, index) as u64) == previous && store.imm_u64 == (read.arg_b as u64) && same_place(
+                    program,
+                    store.arg_a,
+                    read.arg_a,
+                    previous
+                ) && source > 0u64 && source < previous && store.type_id == read.type_id && |lowered_program|::insts_at(program, source - 1u64).type_id == read.type_id {
+                true -> store.arg_b,
+                false -> |lowered_program|::VALUE_NONE
             }
         }
     };
@@ -1725,42 +1951,10 @@ machine ordered_pair(
                 store.arg_b,
                 verdict
             );
-            let branch_d1_single: bool8 = child_raw == 0u64 && ((store.imm_u64 == first && (branch_val_le_field_of_place(
-                program,
-                branches_slice,
-                doms,
-                store.arg_b,
-                store.arg_a,
-                first,
-                0u64,
-                false,
-                true,
-                0u64
-            ) || branch_val_le_field_of_place(program, branches_slice, doms, store.arg_b, store.arg_a, second, 0u64, false, true, 0u64))) || (store.imm_u64 == second
-                && (branch_val_le_field_of_place(program, branches_slice, doms, store.arg_b, store.arg_a, second, 0u64, false, false, 0u64) || branch_val_le_field_of_place(
-                program,
-                branches_slice,
-                doms,
-                store.arg_b,
-                store.arg_a,
-                first,
-                0u64,
-                false,
-                false,
-                0u64
-            ))));
-            let branch_d2_single: bool8 = child_raw != 0u64 && store.imm_u64 == first && (branch_val_le_field_of_place(
-                program,
-                branches_slice,
-                doms,
-                store.arg_b,
-                store.arg_a,
-                second,
-                child_offset,
-                true,
-                true,
-                0u64
-            ) || branch_val_le_field_of_place(program, branches_slice, doms, store.arg_b, store.arg_a, first, 0u64, false, true, 0u64));
+            // A dominating comparison observes one version of the field.
+            // A paired update must prove the order of the two final values.
+            let branch_single: bool8 = partner == 0u64 && first != second && (store.imm_u64 == first || (child_raw == 0u64 && store.imm_u64 == second))
+                && guarded_update(program, facts, site, branches_slice, doms, store, first, second, child_raw);
             // The entry domain supplies old_lower <= upper. Decreasing
             // old_lower keeps this order only while both fields still have
             // their entry values. A paired replacement needs its own proof.
@@ -1800,10 +1994,13 @@ machine ordered_pair(
             ) || upper_preserved_local_copy);
             // The right hand field must survive the complete pair. Check the
             // final write separately because the history stops just before it.
-            match zero_d1 || zero_d2 || branch_d1_single || branch_d2_single || decreases_lower || (store.imm_u64 == first && first != second
-                    && (partner == 0u64 || (partner <= program.insts.length && |lowered_program|::insts_at(program, partner - 1u64).imm_u64 != second
-                    && same_place(program, store.arg_a, |lowered_program|::insts_at(program, partner - 1u64).arg_a, |lowered_program|::MAX_LOWERED_INSTS)))
-                    && |guards|::parameter_le_preserved_field(
+            match zero_d1 || zero_d2 || branch_single || decreases_lower || (store.imm_u64 == first && first != second && (partner == 0u64 || (partner <= program.insts.length
+                    && |lowered_program|::insts_at(program, partner - 1u64).imm_u64 != second && same_place(
+                    program,
+                    store.arg_a,
+                    |lowered_program|::insts_at(program, partner - 1u64).arg_a,
+                    program.insts.length
+                ))) && |guards|::parameter_le_preserved_field(
                     program,
                     facts,
                     site.machine_idx,
@@ -1835,14 +2032,9 @@ machine ordered_pair(
                                 store.arg_a,
                                 other.arg_a,
                                 |lowered_program|::MAX_LOWERED_INSTS
-                            ) && (ordered_values(program, pool, lower as u64, upper as u64, verdict) || branch_pair_le(
-                                program,
-                                branches_slice,
-                                doms,
-                                lower,
-                                upper,
-                                0u64
-                            ) || (upper > 0u32 && (upper as u64) <= program.insts.length && |guards|::immutable_arguments_ordered(
+                            ) && (equal_values(program, pool, lower, upper, verdict) || ordered_values(program, pool, lower as u64, upper as u64, verdict)
+                                || branch_pair_le(program, branches_slice, doms, lower, upper, 0u64) || (upper > 0u32 && (upper as u64) <= program.insts.length
+                                && |guards|::immutable_arguments_ordered(
                                 program,
                                 facts,
                                 site.machine_idx,
@@ -2013,6 +2205,70 @@ machine ordered_pair(
             };
             outcome
         }
+    }
+
+    machine guarded_update(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        site: WriteSite,
+        branches_slice: @[|branches|::Branch],
+        doms: @|flow|::Dominators,
+        store: |lowered_program|::LoweredInst,
+        first: u64,
+        second: u64,
+        child: u64
+    ) -> bool8 {
+        let receiver: u32 = |branches|::loaded_local(program, store.arg_a);
+        let lower: bool8 = store.imm_u64 == first;
+        let sibling: u64 = match lower {
+            true -> second,
+            false -> first
+        };
+        let direct: bool8 = branch_val_le_field_of_place(
+            program,
+            branches_slice,
+            doms,
+            store.arg_b,
+            store.arg_a,
+            sibling,
+            child -| 1u64,
+            child != 0u64,
+            lower,
+            0u64
+        );
+        // Comparing to the old value of the written field additionally
+        // depends on the order of the two fields at entry.
+        let transitive: bool8 = !direct && branch_val_le_field_of_place(
+            program,
+            branches_slice,
+            doms,
+            store.arg_b,
+            store.arg_a,
+            store.imm_u64,
+            0u64,
+            false,
+            lower,
+            0u64
+        );
+        receiver != 0u32 && child <= 65535u64 && (direct || transitive) && |field_bounds|::ref_param_path_unmodified(
+            program,
+            facts,
+            site.machine_idx,
+            site.block,
+            site.instruction,
+            receiver,
+            sibling +| 1u64,
+            child as u32
+        ) && (direct || |field_bounds|::ref_param_path_unmodified(
+            program,
+            facts,
+            site.machine_idx,
+            site.block,
+            site.instruction,
+            receiver,
+            store.imm_u64 +| 1u64,
+            0u32
+        ))
     }
 
     // Check dominating branches (unpacking `&&` / `!||`) for `val <= place.f1(.f2)`
@@ -2264,6 +2520,7 @@ machine restored(
             let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, index);
             let valid: bool8 = match {
                 !affected(program, pool, store, bound, store.arg_a as u64, 1) -> true,
+                bound.domain_symbol != 0u32 -> proves_field_domain(program, facts, bound, store.arg_b, verdict),
                 bound.equal_field != 0 -> equal_pair(program, pool, bound, store, partner, verdict),
                 bound.ordered_field != 0 -> ordered_pair(program, facts, site, branches_slice, doms, bound, store, partner, verdict),
                 bound.multiple != 0 && !valid_multiple_store(program, pool, store) -> false,
@@ -2319,6 +2576,25 @@ public machine proves_multiple(
                 false -> false
             }
         }
+    };
+    outcome
+}
+
+// An interval can contain excluded values. Neither a constructor's arithmetic
+// proof nor a later repair can replace the qualification on this field.
+machine proves_field_domain(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    bound: |lowered_program|::FieldBound,
+    value: u32,
+    verdict: @|checks|::CheckedProgramVerdict
+) -> bool8 {
+    let domain: u64 = bound.domain_symbol as u64;
+    let outcome: bool8 = match {
+        bound.depth != 1u64 || value == 0u32 -> false,
+        !|domain_checks|::value_satisfies_domain_tests(program, facts, verdict, domain, value) -> false,
+        bound.lower || bound.upper -> proves_interval(bound, |checks|::value_range_at(verdict, (value - 1u32) as u64)),
+        _ -> |lowered_program|::domain_test_count(program, domain) > 0u64
     };
     outcome
 }

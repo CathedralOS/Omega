@@ -1289,7 +1289,7 @@ public machine lower(
                 definition.supply_mode != |semantics|::SUPPLY_CHECKED_SHAPE || definition.quotient.carrier.arena_index != 0 || definition.access_policy.arena_index != 0 || definition.retired.count != 0 -> {},
                 _ -> {
                     append_fields(tables, resolved, typed, prepared, owner, false, base, count, program);
-                    retain_backed_region_field_no_wrap(tables, resolved, owner, base, 0u64, count, program)
+                    retain_field_constraints(tables, resolved, typed, owner, base, 0u64, count, program)
                 }
             }
         }
@@ -1472,13 +1472,82 @@ machine type_arg_sibling_field_ord(
     outcome
 }
 
-machine try_retain_region_field_no_wrap(
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+// Keep the qualification with the first bound so construction and writes
+// must also prove exclusions or alternatives inside the interval.
+machine retain_integer_field_domain(
+    typed: @|types|::TypedSyntaxSideTable,
     owner: u32,
-    tref: u64,
+    offset: u32,
+    carrier: u32,
+    domain: u32,
     program: @mutable |lowered_program|::LoweredProgram
 ) {
+    let bounds: |lowered_program|::DomainBounds = |lowered_program|::domain_predicate(program, domain as u64);
+    match domain != 0u32 && bounds.complete && bounds.carrier == carrier && |types|::type_kind(@typed.pool, carrier) == |types|::TY_KIND_INT {
+        true ->
+            match bounds.interval {
+                |lowered_program|::EntryRange::Unrestricted -> {
+                    match |lowered_program|::domain_test_count(program, domain as u64) != 0u64 {
+                        true -> retain_endpoint(program, owner, offset, domain, 0i128, false, false),
+                        false -> {}
+                    };
+                },
+                |lowered_program|::EntryRange::Bounded { minimum, maximum } -> {
+                    match minimum <= maximum && minimum >= -18446744073709551615i128 && maximum <= 18446744073709551615i128 {
+                        true -> {
+                            retain_endpoint(program, owner, offset, domain, minimum, true, minimum == maximum);
+                            match minimum < maximum {
+                                true -> retain_endpoint(program, owner, offset, 0u32, maximum, false, true),
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                }
+            },
+        false -> {}
+    };
+
+    machine retain_endpoint(
+        program: @mutable |lowered_program|::LoweredProgram,
+        owner: u32,
+        offset: u32,
+        domain: u32,
+        endpoint: i128,
+        lower: bool8,
+        upper: bool8
+    )
+        requires endpoint >= -18446744073709551615i128 && endpoint <= 18446744073709551615i128
+    {
+        let magnitude: u64 = match endpoint < 0i128 {
+            true -> (0i128 - endpoint) as u64,
+            false -> endpoint as u64
+        };
+        mutable bound: |lowered_program|::FieldBound = |lowered_program|::FieldBound {
+            owner: owner,
+            domain_symbol: domain,
+            depth: 1u64,
+            lower: lower,
+            upper: upper,
+            endpoint_negative: endpoint < 0i128,
+            endpoint: magnitude,
+            ..
+        };
+        bound.offsets[0] = offset;
+        |data_bounds|::retain(program, bound)
+    }
+}
+
+machine retain_declared_constraint(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    owner: u32,
+    offset: u64,
+    field: |declarations|::DataField,
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    let tref: u64 = field.type_reference.arena_index as u64;
     match tref == 0u64 || tref > tables.type_references.nodes.length {
         true -> {},
         false ->
@@ -1487,6 +1556,18 @@ machine try_retain_region_field_no_wrap(
                     let bslot: u64 = base_type.arena_index as u64;
                     let backed_name: u32 = |symbols|::lookup_name_id(@resolved.names, "Backed");
                     let c_start: u64 = constraints.start.arena_index as u64;
+                    let generation: u32 = tables.text.sources[0].generation;
+                    match !field.is_erased && offset <= 4294967295u64 && generation != 0u32 && field.type_reference.generation == generation && tref <= tables.type_references.count
+                            && tref <= typed.type_ref_types.length && constraints.count == 1u32 && constraints.start.generation == generation
+                            && c_start > 0u64 && c_start <= tables.type_references.constraint_count && c_start <= tables.type_references.constraints.length
+                            && |references|::tref_constraints_get(@tables.type_references, c_start - 1u64).arguments.count == 0u32 {
+                        true -> {
+                            let domain: u32 = |symbols|::constraint_symbol(resolved, c_start - 1u64);
+                            let carrier: u32 = |types|::type_ref_types_get(typed, tref - 1u64);
+                            retain_integer_field_domain(typed, owner, offset as u32, carrier, domain, program);
+                        },
+                        false -> {}
+                    };
                     let has_backed: bool8 = c_start > 0u64 && constraints.count > 0u32 && constraint_has_backed(
                         tables,
                         resolved,
@@ -1592,9 +1673,10 @@ machine retain_from_region_generic(
     };
 }
 
-machine retain_backed_region_field_no_wrap(
+machine retain_field_constraints(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
     owner: u32,
     base: u64,
     offset: u64,
@@ -1608,11 +1690,10 @@ machine retain_backed_region_field_no_wrap(
         true -> {},
         false -> {
             match |trees|::tables_data_members_get(tables, base + offset) {
-                |declarations|::DataMember::Field { value } ->
-                    try_retain_region_field_no_wrap(tables, resolved, owner, value.type_reference.arena_index as u64, program),
+                |declarations|::DataMember::Field { value } -> retain_declared_constraint(tables, resolved, typed, owner, offset, value, program),
                 |declarations|::DataMember::Variant { .. } -> {}
             };
-            retain_backed_region_field_no_wrap(tables, resolved, owner, base, offset + 1u64, count, program)
+            retain_field_constraints(tables, resolved, typed, owner, base, offset + 1u64, count, program)
         }
     };
 }

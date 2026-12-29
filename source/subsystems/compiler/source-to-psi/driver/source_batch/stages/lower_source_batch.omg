@@ -2,11 +2,13 @@
 // are shared. Only the syntax-indexed facts change at a page boundary.
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
+use {syntax_trees_text}/declarations.omg as syntax_decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/storage/relocation.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {prepared_typed_trees_to_lowered_program}/read/proofs/parameter_bounds.omg;
 use {prepared_typed_trees_to_lowered_program}/read/proofs/predicate_summaries.omg;
+use {prepared_typed_trees_to_lowered_program}/read/proofs/parameter_bounds/mathematical_order.omg;
 use {prepared_typed_trees_to_lowered_program}/read/proofs/numeric_policy.omg;
 use {prepared_typed_trees_to_lowered_program}/read/proofs/callable_bounds.omg;
 use {syntax_trees_text}/names/identifiers.omg;
@@ -112,50 +114,13 @@ machine bundled_module(
     }
 }
 
-// A body can use a data declaration from a later root or selected file.
-// Keep machine order stable while collecting record layouts first.
+// A domain may call a predicate from a later file, just as a body can
+// depend on a later record. Resolve these dependencies in declaration order
+// within each pass, without changing the order of machine bodies.
 data Pass [copy] {
+    case Predicates;
     case Records;
     case Machines;
-}
-
-machine collect_predicate_summaries(
-    roots: @|parser|::ParsedRootItems,
-    symbols: @[u32],
-    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-    program: @mutable |lowered_program|::LoweredProgram,
-    index: u64
-)
-    requires index <= roots.count && roots.count <= roots.items.length
-    terminates by roots.count - index
-{
-    match index < roots.count && |lowered_program|::is_ok(program) {
-        false -> {},
-        true -> {
-            match |parser|::root_items_get(roots, index) {
-                |parser|::Root::Machine { declaration } -> {
-                    let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_MACHINE);
-                    match symbol != |resolved_syntax_side_table|::SYMBOL_NONE {
-                        true -> |predicate_summaries|::record_predicate_summary(@roots.tables, resolved, typed, prepared, declaration, symbol, program),
-                        false -> {}
-                    };
-                },
-                |parser|::Root::Data { .. } -> {},
-                |parser|::Root::Measure { .. } -> {},
-                |parser|::Root::Mathematical { .. } -> {},
-                |parser|::Root::Domain { .. } -> {},
-                |parser|::Root::Constant { .. } -> {},
-                |parser|::Root::Conformance { .. } -> {},
-                |parser|::Root::Trait { .. } -> {},
-                |parser|::Root::Capability { .. } -> {},
-                |parser|::Root::Package { .. } -> {},
-                |parser|::Root::Use { .. } -> {}
-            };
-            collect_predicate_summaries(roots, symbols, resolved, typed, prepared, program, index + 1u64)
-        }
-    };
 }
 
 machine record_root_const_string(
@@ -217,10 +182,6 @@ machine emit(
     requires index <= roots.count && roots.count <= roots.items.length
     terminates by roots.count - index
 {
-    match index == 0 && pass in Pass::Records && |lowered_program|::is_ok(program) {
-        true -> collect_predicate_summaries(roots, symbols, resolved, typed, prepared, program, 0u64),
-        false -> {}
-    };
     match index == 0 && pass in Pass::Machines && program.record_candidate_count > 0 && |lowered_program|::is_ok(program) {
         true -> |record_storage|::close_records(typed, program),
         false -> {}
@@ -230,6 +191,35 @@ machine emit(
         true -> {
             let root: |parser|::Root = |parser|::root_items_get(roots, index);
             match pass {
+                Pass::Predicates ->
+                    match root {
+                        |parser|::Root::Machine { declaration } -> {
+                            let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_MACHINE);
+                            match symbol != |resolved_syntax_side_table|::SYMBOL_NONE {
+                                true -> |predicate_summaries|::record_predicate_summary(@roots.tables, resolved, typed, prepared, declaration, symbol, program),
+                                false -> {}
+                            };
+                        },
+                        |parser|::Root::Data { .. } -> {},
+                        |parser|::Root::Measure { .. } -> {},
+                        |parser|::Root::Mathematical { declaration } -> {
+                            let symbol: u32 = |typing|::lookup_page_root(
+                                roots,
+                                resolved,
+                                symbols,
+                                index,
+                                |resolved_syntax_side_table|::KIND_MATHEMATICAL_DEFINITION
+                            );
+                            |mathematical_order|::record(@roots.tables, resolved, typed, declaration, symbol, program);
+                        },
+                        |parser|::Root::Domain { .. } -> {},
+                        |parser|::Root::Constant { .. } -> {},
+                        |parser|::Root::Conformance { .. } -> {},
+                        |parser|::Root::Trait { .. } -> {},
+                        |parser|::Root::Capability { .. } -> {},
+                        |parser|::Root::Package { .. } -> {},
+                        |parser|::Root::Use { .. } -> {}
+                    },
                 Pass::Records ->
                     match root {
                         |parser|::Root::Data { item } ->
@@ -324,11 +314,27 @@ machine emit(
                                                 program
                                             );
                                         },
-                                        false ->
-                                            match inherited.complete {
-                                                true -> |lowered_program|::set_domain_bounds(program, symbol, inherited),
+                                        false -> {
+                                            let tag: bool8 = carrier_kind == |typed_syntax_side_table|::TY_KIND_INT && predicate.indices.count == 0u32
+                                                && predicate.facts.count == 0u32 && declaration.requires_facts.count == 0u32 && declaration.index_arguments.count == 0u32
+                                                && declaration.generics.type_parameters.count == 0u32 && declaration.generics.lifetime_parameters.count == 0u32
+                                                && declaration.access_policy.arena_index == 0u32 && declaration.classification in |syntax_decl|::DomainClassification::Absent;
+                                            match inherited.complete || tag {
+                                                true -> {
+                                                    let bounds: |lowered_program|::DomainBounds = match inherited.complete {
+                                                        true -> inherited,
+                                                        false ->
+                                                            |lowered_program|::DomainBounds {
+                                                                carrier: carrier,
+                                                                complete: true,
+                                                                interval: |lowered_program|::EntryRange::Unrestricted
+                                                            }
+                                                    };
+                                                    |lowered_program|::set_domain_bounds(program, symbol, bounds);
+                                                },
                                                 false -> {}
-                                            }
+                                            };
+                                        }
                                     };
                                 },
                                 false -> {}
@@ -1300,6 +1306,7 @@ public machine summarize_prepared_file(
                 |stage05|::ExprValueMapCreateOutcome::Failed -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
                 |stage05|::ExprValueMapCreateOutcome::Ok { values as created_values } -> {
                     mutable values: |stage05|::ExprValueMap = move created_values;
+                    emit(Pass::Predicates, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
                     emit(Pass::Records, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
                     emit(Pass::Machines, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
                     |stage05|::expr_value_map_release(move values);
@@ -1393,6 +1400,7 @@ public machine lower_file_records(
                 |stage05|::ExprValueMapCreateOutcome::Failed -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
                 |stage05|::ExprValueMapCreateOutcome::Ok { values as created_values } -> {
                     mutable values: |stage05|::ExprValueMap = move created_values;
+                    emit(Pass::Predicates, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
                     emit(Pass::Records, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
                     |stage05|::expr_value_map_release(move values);
                     match program.record_candidate_count > 0 && |lowered_program|::is_ok(program) {
@@ -2040,8 +2048,30 @@ machine run_lower_passes(
     requires |packed|::length(additional) == bindings.length && pages.ranges.length > 0
 {
     mutable loaded: |packed|::LoadedSlot;
-    let records: ModuleResult = match program.summarizing {
+    let predicates: ModuleResult = match program.summarizing {
         false -> ModuleResult::Complete,
+        true ->
+            run_pass(
+                Pass::Predicates,
+                source,
+                parsed,
+                entry,
+                bytes,
+                additional,
+                bindings,
+                pages,
+                facts,
+                resolved,
+                typed,
+                prepared,
+                values,
+                program,
+                scratch,
+                @mutable loaded
+            )
+    };
+    let records: ModuleResult = match program.summarizing && predicates in ModuleResult::Complete {
+        false -> predicates,
         true ->
             run_pass(
                 Pass::Records,
@@ -2241,6 +2271,11 @@ machine run_pass(
     ) -> bool8 {
         let bodies: u32 = |packed|::KIND_MACHINE | |packed|::KIND_TRAIT | |packed|::KIND_CONFORMANCE;
         let outcome: bool8 = match pass {
+            Pass::Predicates ->
+                summary.known && offset <= 18446744073709551615u64 - summary.expressions && |packed|::lacks_kinds(
+                    summary,
+                    |packed|::KIND_MACHINE | |packed|::KIND_MATHEMATICAL
+                ),
             Pass::Records -> false,
             Pass::Machines ->
                 summary.known && candidates == 0 && offset <= 18446744073709551615u64 - summary.expressions && ((file_selection && binding.module_scope == |resolved_syntax_side_table|::SYMBOL_NONE)
@@ -2290,6 +2325,7 @@ machine run_pass(
                     |packed|::KIND_DATA | |packed|::KIND_DOMAIN | |packed|::KIND_TRAIT | |packed|::KIND_MACHINE
                 ));
                 let read_mask_bits: u16 = match pass {
+                    Pass::Predicates -> |packed|::MASK_ALL,
                     Pass::Records ->
                         match |packed|::lacks_kinds(summary, |packed|::KIND_HEADER_EXPRS) {
                             true -> |packed|::MASK_NO_EXPR_NO_FLOW,
@@ -2420,20 +2456,11 @@ machine lower_records(
             |prepare|::load_page(facts, prepared);
             let empty: [u8; 0] = [];
             match |resolved_syntax_side_table|::is_ok(resolved) && |typed_syntax_side_table|::is_ok(typed) && |prepared_syntax_side_table|::is_ok(prepared) {
-                true ->
-                    emit(
-                        Pass::Records,
-                        @empty[..],
-                        @empty[..],
-                        roots,
-                        |resolve|::symbols(resolved, binding.root_syms),
-                        resolved,
-                        typed,
-                        prepared,
-                        values,
-                        program,
-                        0
-                    ),
+                true -> {
+                    let symbols: @[u32] = |resolve|::symbols(resolved, binding.root_syms);
+                    emit(Pass::Predicates, @empty[..], @empty[..], roots, symbols, resolved, typed, prepared, values, program, 0);
+                    emit(Pass::Records, @empty[..], @empty[..], roots, symbols, resolved, typed, prepared, values, program, 0);
+                },
                 false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
             };
             |typing|::clear_fixed_rows(typed);

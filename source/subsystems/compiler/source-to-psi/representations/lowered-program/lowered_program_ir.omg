@@ -669,6 +669,11 @@ const BOUNDARY_MEMBER_BUCKETS: u64 = 4096u64;
 const BOUNDARY_MEMBER_BUCKET_MASK: u64 = BOUNDARY_MEMBER_BUCKETS - 1u64;
 
 public data FieldBound [copy] {
+    domain_symbol: u32;
+    // Indexed predicates use a one-based array field and a zero-based
+    // element. They have no scalar projection (depth is zero).
+    array_field: u32;
+    element_index: u64;
     case_group_count: u64;
     alternative: u32;
     owner: u32;
@@ -676,6 +681,9 @@ public data FieldBound [copy] {
     equal_field: u64;
     ordered_field: u64;
     sufficient_case: u32;
+    // One-based argument of the applied record supplying the upper
+    // endpoint. This relation has no constant interval endpoint.
+    upper_value_argument: u32;
     offsets: [u32; 16];
     depth: u64;
     lower: bool8;
@@ -843,8 +851,9 @@ public machine field_range_holds(
     reaches none
 {
     let endpoint: i128 = field_bound_endpoint_i128(bound);
-    bound.multiple == 0u64 && bound.equal_field == 0u64 && low <= high && (!bound.lower || low > endpoint || (!bound.strict && low == endpoint))
-        && (!bound.upper || high < endpoint || (!bound.strict && high == endpoint))
+    bound.array_field == 0u32 && bound.domain_symbol == 0u32 && bound.upper_value_argument == 0u32 && bound.multiple == 0u64 && bound.equal_field == 0u64
+        && low <= high && (!bound.lower || low > endpoint || (!bound.strict && low == endpoint)) && (!bound.upper || high < endpoint || (!bound.strict
+        && high == endpoint))
 }
 
 public const MAX_RECORD_SYMBOLS: u64 = MAX_ROW_COUNT;
@@ -1030,7 +1039,16 @@ public const PRED_KIND_ALWAYS_FALSE: u8 = 2u8;
 public const PRED_KIND_BOOL_PARAM: u8 = 3u8;
 public const PRED_KIND_ELEMENT_BOUNDS: u8 = 4u8;
 
+public const PRED_KIND_SCALAR_COMPARISON: u8 = 5u8;
+public const PRED_KIND_INTEGER_ORDER: u8 = 6u8;
+
 public data PredicateSummary [copy] {
+    result_field: u32;
+    lower: bool8;
+    upper: bool8;
+    strict: bool8;
+    endpoint_negative: bool8;
+    endpoint: u64;
     machine_symbol: u32;
     kind: u8;
     expected_bool: bool8;
@@ -1882,10 +1900,25 @@ machine ir_sparse_range_set(
     stored
 }
 
+// A range is sufficient for interval predicates. Integer exclusions and
+// alternatives are additional conjuncts. Each choice group holds the
+// equalities of one disjunction and is identified by its first row (1-based).
+public data DomainTest [copy] {
+    choice_group: u64;
+    value: i128;
+}
+
+data DomainSummary [copy] {
+    bounds: DomainBounds;
+    first_test: u64;
+    test_count: u64;
+}
+
 data DomainBoundsTable [linear] {
     buckets: |dynamic_buffer|::DynamicBuffer<u32>;
     keys: |dynamic_buffer|::DynamicBuffer<u64>;
-    entries: |dynamic_buffer|::DynamicBuffer<DomainBounds>;
+    entries: |dynamic_buffer|::DynamicBuffer<DomainSummary>;
+    tests: |dynamic_buffer|::DynamicBuffer<DomainTest>;
     overflowed: bool8;
 }
 
@@ -1894,8 +1927,9 @@ machine domain_bounds_release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { buckets, keys, entries, overflowed as _ } = move table;
-    sparse_table_release_buffers::<DomainBounds>(move buckets, move keys, move entries);
+    let { buckets, keys, entries, tests, overflowed as _ } = move table;
+    |dynamic_buffer|::release::<DomainTest>(move tests);
+    sparse_table_release_buffers::<DomainSummary>(move buckets, move keys, move entries);
 }
 
 machine domain_bounds_clear(
@@ -1903,30 +1937,31 @@ machine domain_bounds_clear(
 )
     reaches none
 {
-    sparse_table_clear_buffers::<DomainBounds>(@mutable table.buckets, @mutable table.keys, @mutable table.entries);
+    |dynamic_buffer|::clear::<DomainTest>(@mutable table.tests);
+    sparse_table_clear_buffers::<DomainSummary>(@mutable table.buckets, @mutable table.keys, @mutable table.entries);
     table.overflowed = false;
 }
 
 machine domain_bounds_get(
     table: @DomainBoundsTable,
     symbol: u64
-) -> DomainBounds
+) -> DomainSummary
     reaches none
 {
     transition symbol == 0u64 {
-        true -> DomainBounds { .. },
-        false -> sparse_table_get_key::<DomainBounds>(@table.buckets, @table.keys, @table.entries, symbol)
+        true -> DomainSummary { .. },
+        false -> sparse_table_get_key::<DomainSummary>(@table.buckets, @table.keys, @table.entries, symbol)
     }
 }
 
 machine domain_bounds_set_in(
     table: @mutable DomainBoundsTable,
     symbol: u64,
-    value: DomainBounds
+    value: DomainSummary
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let stored: bool8 = sparse_table_set_key::<DomainBounds>(@mutable table.buckets, @mutable table.keys, @mutable table.entries, symbol, value, false);
+    let stored: bool8 = sparse_table_set_key::<DomainSummary>(@mutable table.buckets, @mutable table.keys, @mutable table.entries, symbol, value, false);
     match stored {
         true -> {},
         false -> {
@@ -2342,17 +2377,17 @@ machine allocate_sparse_bundle(
                     SparseBundleOutcome::Failed
                 },
                 BufferTripleOutcome::Ok { triple as callable_bound_bufs } ->
-                    match allocate_buffer_triple::<u32,
-                u64, DomainBounds>() {
-                    BufferTripleOutcome::Failed -> {
+                    match allocate_buffer_quad::<u32,
+                u64, DomainSummary, DomainTest>() {
+                    BufferQuadOutcome::Failed -> {
                         release_buffer_triple::<u32, u64, CallableBound>(move callable_bound_bufs);
                         release_buffer_triple::<u32, u64, EntryRange>(move sparse_range_bufs);
                         release_buffer_triple::<u32, u64, u64>(move sparse_u64_bufs);
                         SparseBundleOutcome::Failed
                     },
-                    BufferTripleOutcome::Ok { triple as domain_bounds_bufs } -> match allocate_buffer_triple::<u32, u64, SourceRecord>() {
+                    BufferQuadOutcome::Ok { quad as domain_bounds_bufs } -> match allocate_buffer_triple::<u32, u64, SourceRecord>() {
                         BufferTripleOutcome::Failed -> {
-                            release_buffer_triple::<u32, u64, DomainBounds>(move domain_bounds_bufs);
+                            release_buffer_quad::<u32, u64, DomainSummary, DomainTest>(move domain_bounds_bufs);
                             release_buffer_triple::<u32, u64, CallableBound>(move callable_bound_bufs);
                             release_buffer_triple::<u32, u64, EntryRange>(move sparse_range_bufs);
                             release_buffer_triple::<u32, u64, u64>(move sparse_u64_bufs);
@@ -2363,7 +2398,7 @@ machine allocate_sparse_bundle(
                         u64, DerefPostcondition>() {
                             BufferTripleOutcome::Failed -> {
                                 release_buffer_triple::<u32, u64, SourceRecord>(move source_record_bufs);
-                                release_buffer_triple::<u32, u64, DomainBounds>(move domain_bounds_bufs);
+                                release_buffer_quad::<u32, u64, DomainSummary, DomainTest>(move domain_bounds_bufs);
                                 release_buffer_triple::<u32, u64, CallableBound>(move callable_bound_bufs);
                                 release_buffer_triple::<u32, u64, EntryRange>(move sparse_range_bufs);
                                 release_buffer_triple::<u32, u64, u64>(move sparse_u64_bufs);
@@ -2384,7 +2419,8 @@ machine allocate_sparse_bundle(
                                 let {
                                     first as dom_buckets,
                                     second as dom_keys,
-                                    third as dom_entries
+                                    third as dom_entries,
+                                    fourth as dom_tests
                                 } = move domain_bounds_bufs;
                                 let {
                                     first as rec_buckets,
@@ -2420,6 +2456,7 @@ machine allocate_sparse_bundle(
                                             buckets: move dom_buckets,
                                             keys: move dom_keys,
                                             entries: move dom_entries,
+                                            tests: move dom_tests,
                                             overflowed: false
                                         },
                                         records: SparseSourceRecordTable {
@@ -4726,7 +4763,71 @@ public machine domain_bounds(
 ) -> DomainBounds
     reaches none
 {
-    domain_bounds_get(@program.domain_bounds, symbol)
+    // Interval-only consumers must never treat a range with holes as exact.
+    let summary: DomainSummary = domain_bounds_get(@program.domain_bounds, symbol);
+    mutable bounds: DomainBounds = summary.bounds;
+    bounds.complete = bounds.complete && summary.test_count == 0u64;
+    bounds
+}
+
+public machine domain_predicate(
+    program: @LoweredProgram,
+    symbol: u64
+) -> DomainBounds {
+    domain_bounds_get(@program.domain_bounds, symbol).bounds
+}
+
+public machine domain_test_rows(
+    program: @LoweredProgram
+) -> @[DomainTest] {
+    |dynamic_buffer|::as_slice::<DomainTest>(@program.domain_bounds.tests)
+}
+
+public machine domain_test_start(
+    program: @LoweredProgram,
+    symbol: u64
+) -> u64 {
+    domain_bounds_get(@program.domain_bounds, symbol).first_test
+}
+
+public machine domain_test_count(
+    program: @LoweredProgram,
+    symbol: u64
+) -> u64 {
+    domain_bounds_get(@program.domain_bounds, symbol).test_count
+}
+
+public machine append_domain_test(
+    program: @mutable LoweredProgram,
+    symbol: u32,
+    test: DomainTest
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable summary: DomainSummary = domain_bounds_get(@program.domain_bounds, symbol as u64);
+    let slot: u64 = program.domain_bounds.tests.length;
+    let stored: bool8 = match {
+        symbol == 0u32 || summary.bounds.carrier == 0u32 || (summary.test_count > 0u64 && summary.first_test +| summary.test_count != slot) -> {
+            record_refusal(program, LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, symbol);
+            false
+        },
+        !column_write_at_bounded::<DomainTest>(@mutable program.domain_bounds.tests, slot, 18446744073709551615u64, test) -> false,
+        _ -> {
+            match summary.test_count == 0u64 {
+                true -> {
+                    summary.first_test = slot;
+                },
+                false -> {}
+            };
+            summary.test_count = summary.test_count +| 1u64;
+            domain_bounds_set_in(@mutable program.domain_bounds, symbol as u64, summary)
+        }
+    };
+    match !stored && is_ok(program) {
+        true -> record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, symbol),
+        false -> {}
+    };
+    stored
 }
 
 public machine set_domain_bounds(
@@ -4739,7 +4840,9 @@ public machine set_domain_bounds(
     match symbol == 0u32 {
         true -> record_refusal(program, LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, symbol),
         false -> {
-            match domain_bounds_set_in(@mutable program.domain_bounds, symbol as u64, bounds) {
+            mutable summary: DomainSummary = domain_bounds_get(@program.domain_bounds, symbol as u64);
+            summary.bounds = bounds;
+            match domain_bounds_set_in(@mutable program.domain_bounds, symbol as u64, summary) {
                 true -> {},
                 false -> record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, symbol)
             }
@@ -6128,16 +6231,25 @@ public machine find_predicate_summary(
 ) -> PredicateSummary
     reaches none
 {
+    find_projected_predicate(program, machine_symbol, 0u32)
+}
+
+public machine find_projected_predicate(
+    program: @LoweredProgram,
+    machine_symbol: u32,
+    field: u32
+) -> PredicateSummary {
     let rows: @[PredicateSummary] = |dynamic_buffer|::as_slice::<PredicateSummary>(@program.predicate_summaries);
     let limit: u64 = match program.predicate_summary_count <= rows.length {
         true -> program.predicate_summary_count,
         false -> rows.length
     };
-    scan(rows, machine_symbol, 0u64, limit)
+    scan(rows, machine_symbol, field, 0u64, limit)
 
     machine scan(
         rows: @[PredicateSummary],
         target_sym: u32,
+        field: u32,
         index: u64,
         limit: u64
     ) -> PredicateSummary
@@ -6149,9 +6261,9 @@ public machine find_predicate_summary(
             true -> PredicateSummary { .. },
             false -> {
                 let row: PredicateSummary = rows[index];
-                match row.machine_symbol == target_sym {
+                match row.machine_symbol == target_sym && row.result_field == field {
                     true -> row,
-                    false -> scan(rows, target_sym, index + 1u64, limit)
+                    false -> scan(rows, target_sym, field, index + 1u64, limit)
                 }
             }
         };

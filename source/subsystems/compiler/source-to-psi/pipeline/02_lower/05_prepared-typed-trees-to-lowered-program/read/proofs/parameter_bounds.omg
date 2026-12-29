@@ -21,6 +21,7 @@ use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use read/proofs/parameter_bounds/region_and_no_wrap.omg;
+use read/proofs/parameter_bounds/mathematical_order.omg;
 use read/proofs/parameter_bounds/result_bounds.omg;
 use read/proofs/parameter_bounds/boolean_and_domains.omg as pb_bool;
 use read/proofs/parameter_bounds/float_and_intervals.omg;
@@ -158,7 +159,7 @@ machine retain_membership_interval(
         !(|exprs|::expr_nodes_get(@tables.expressions, value - 1) in |exprs|::ExpressionNode::Name) || |resolved_syntax_side_table|::expr_syms_get(resolved, value - 1) != subject ->
             false,
         _ -> {
-            mutable current: |lowered_program|::DomainBounds = |lowered_program|::domain_bounds(program, symbol as u64);
+            mutable current: |lowered_program|::DomainBounds = |lowered_program|::domain_predicate(program, symbol as u64);
             let required: |lowered_program|::DomainBounds = |lowered_program|::domain_bounds(program, target as u64);
             match !required.complete || required.carrier != current.carrier || |typed_syntax_side_table|::type_kind(@typed.pool, current.carrier) != |typed_syntax_side_table|::TY_KIND_INT {
                 true -> false,
@@ -181,7 +182,7 @@ machine retain_membership_interval(
                                 false -> false
                             }
                         },
-                        _ -> false
+                        |lowered_program|::EntryRange::Unrestricted -> true
                     }
             }
         }
@@ -448,7 +449,7 @@ machine retain_residual(
             }
         },
         Target::Domain { symbol,.. } -> {
-            mutable bounds: |lowered_program|::DomainBounds = |lowered_program|::domain_bounds(program, symbol as u64);
+            mutable bounds: |lowered_program|::DomainBounds = |lowered_program|::domain_predicate(program, symbol as u64);
             bounds.complete = false;
             |lowered_program|::set_domain_bounds(program, symbol, bounds);
         },
@@ -477,7 +478,27 @@ machine read_term(
             false
         },
         |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, term_index - 1)) == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_SORT ->
-            |region_and_no_wrap|::retain_math_predicate(source, tables, resolved, typed, prepared, owner, term.generation, term_index - 1, program),
+            match owner {
+                Target::Domain { .. } -> {
+                    let order: |mathematical_order|::Application = |mathematical_order|::lookup(tables, resolved, typed, term, program);
+                    order.valid && (compare(
+                        source,
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        owner,
+                        term_index,
+                        0u32,
+                        order.operator,
+                        order.left,
+                        order.right,
+                        false,
+                        program
+                    ) || compare(source, tables, resolved, typed, prepared, owner, term_index, 0u32, order.operator, order.right, order.left, true, program))
+                },
+                _ -> |region_and_no_wrap|::retain_math_predicate(source, tables, resolved, typed, prepared, owner, term.generation, term_index - 1, program)
+            },
         (|typed_syntax_side_table|::expr_types_get(typed, term_index - 1) == |typed_syntax_side_table|::TYPE_NONE || |typed_syntax_side_table|::is_boolean_type(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, term_index - 1))) && |region_and_no_wrap|::retain_math_predicate(source, tables, resolved, typed, prepared, owner, term.generation, term_index - 1, program) ->
             true,
         _ -> |result_bounds|::constrain(source, tables, resolved, typed, prepared, owner, term.generation, term.arena_index, program)
@@ -903,12 +924,8 @@ public machine collect(
                                         tables,
                                         resolved,
                                         typed,
-                                        prepared,
-                                        target,
                                         machine_index,
-                                        generation,
-                                        left_expression_index - 1,
-                                        right_expression_index - 1,
+                                        id - 1,
                                         program
                                     ) || |ensures_and_linear|::retain_result_case_disjunction(
                                         tables,
@@ -936,7 +953,20 @@ public machine collect(
                                         right_expression_index - 1,
                                         program
                                     )),
-                                _ -> false
+                                Target::Domain { symbol, subject } ->
+                                    retain_domain_choices(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        symbol,
+                                        subject,
+                                        generation,
+                                        id - 1u64,
+                                        |lowered_program|::domain_test_rows(program).length +| 1u64,
+                                        program
+                                    ),
+                                Target::Boundary { .. } -> false
                             },
                         _ -> {
                             let left_operand: u64 = left_expression_index - 1;
@@ -1906,6 +1936,8 @@ machine compare(
         },
         sufficient_case == 0 && comparison > 0 && comparison <= typed.call_targets.length && |typed_syntax_side_table|::call_targets_get(typed, comparison - 1) == 0 && operator in |exprs|::BinaryOperator::Equal && bound.kind == |prepared_syntax_side_table|::CONST_UINT && bound.u64_val == 0 && |exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Binary ->
             |float_and_intervals|::retain_multiple(tables, resolved, typed, prepared, target, variable, program),
+        builtin && sufficient_case == 0u32 && target in Target::Record && bound.kind == |prepared_syntax_side_table|::CONST_NONE && ((!reversed && (operator in |exprs|::BinaryOperator::Less || operator in |exprs|::BinaryOperator::LessOrEqual)) || (reversed && (operator in |exprs|::BinaryOperator::Greater || operator in |exprs|::BinaryOperator::GreaterOrEqual))) && |float_and_intervals|::retain_indexed_field_limit(tables, resolved, typed, prepared, target, variable, constant, operator in |exprs|::BinaryOperator::Less || operator in |exprs|::BinaryOperator::Greater, program) ->
+            true,
         !reversed && comparison > 0 && comparison <= typed.call_targets.length && |typed_syntax_side_table|::call_targets_get(typed, comparison - 1) == 0 && operator in |exprs|::BinaryOperator::LessOrEqual && target in Target::Record && bound.kind == |prepared_syntax_side_table|::CONST_NONE ->
             match target {
                 Target::Record { symbol, subject } ->
@@ -1990,7 +2022,7 @@ machine compare(
             // On the unsigned length carrier, excluding zero is
             // exactly the interval above zero in either operand order.
             let nonempty: bool8 = receiver != 0 && endpoint == 0 && not_equal;
-            let scalar_ne: bool8 = receiver == 0 && not_equal;
+            let scalar_ne: bool8 = builtin && receiver == 0 && not_equal;
             let strict: bool8 = nonempty || (operator in |exprs|::BinaryOperator::Less) || (operator in |exprs|::BinaryOperator::Greater);
             let lower: bool8 = nonempty || equal || greater != reversed;
             let upper: bool8 = !nonempty && (equal || less != reversed);
@@ -2124,7 +2156,47 @@ machine compare_record_target(
                 endpoint: endpoint_mag,
                 ..
             };
-            match |data_bounds|::projection(tables, resolved, typed, prepared, variable, subject, @mutable projected) {
+            let retained: bool8 = match variable < tables.expressions.nodes.length {
+                false -> false,
+                true ->
+                    match |exprs|::expr_nodes_get(@tables.expressions, variable) {
+                        |exprs|::ExpressionNode::Indexed { expression } -> {
+                            let field: u64 = expression.collection.arena_index as u64;
+                            let index: u64 = expression.index.arena_index as u64;
+                            let generation: u32 = tables.text.sources[0].generation;
+                            match sufficient_case == 0 && expression.collection.generation == generation && expression.index.generation == generation
+                                    && field > 0 && field <= variable && field <= typed.expr_types.length && index > 0 && index <= variable && index <= prepared.expr_const.length
+                                    && |typed_syntax_side_table|::type_kind(@typed.pool, variable_type) == |typed_syntax_side_table|::TY_KIND_INT {
+                                false -> false,
+                                true -> {
+                                    let collection: u32 = |typed_syntax_side_table|::expr_types_get(typed, field - 1);
+                                    let position: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::expr_const_get(prepared, index - 1);
+                                    match position.kind == |prepared_syntax_side_table|::CONST_UINT && |typed_syntax_side_table|::type_kind(
+                                            @typed.pool,
+                                            collection
+                                        ) == |typed_syntax_side_table|::TY_KIND_ARRAY && |typed_syntax_side_table|::type_data_a(@typed.pool, collection) == variable_type
+                                            && |data_bounds|::projection(tables, resolved, typed, prepared, field - 1, subject, @mutable projected)
+                                            && projected.depth == 1 && projected.offsets[0] < 4294967295u32 {
+                                        false -> false,
+                                        true ->
+                                            match |typed_syntax_side_table|::array_length(@typed.pool, collection) {
+                                                |typed_syntax_side_table|::FixedArrayLength::Literal { value } if position.u64_val < value -> {
+                                                    projected.array_field = projected.offsets[0] + 1;
+                                                    projected.element_index = position.u64_val;
+                                                    projected.depth = 0;
+                                                    projected.offsets[0] = 0;
+                                                    true
+                                                },
+                                                _ -> false
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> |data_bounds|::projection(tables, resolved, typed, prepared, variable, subject, @mutable projected)
+                    }
+            };
+            match retained {
                 true -> {
                     |data_bounds|::retain(program, projected);
                     true
@@ -2134,6 +2206,127 @@ machine compare_record_target(
         }
     };
     outcome
+}
+
+// Record a whole disjunction as one obligation. An unsupported leaf makes
+// the enclosing predicate incomplete, even if earlier leaves were retained.
+machine retain_domain_choices(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    symbol: u32,
+    subject: u32,
+    generation: u32,
+    slot: u64,
+    group: u64,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> bool8 {
+    let carrier: u32 = |lowered_program|::domain_predicate(program, symbol as u64).carrier;
+    let outcome: bool8 = match |typed_syntax_side_table|::type_kind(@typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_INT && slot < tables.expressions.nodes.length {
+        false -> false,
+        true ->
+            match |dynamic_buffer|::allocate_zeroed::<bool8>(slot + 1u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, symbol);
+                    false
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                    mutable marks: |dynamic_buffer|::DynamicBuffer<bool8> = move buffer;
+                    let pending: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable marks);
+                    pending[slot] = true;
+                    let retained: bool8 = walk(tables, resolved, typed, prepared, symbol, subject, generation, slot + 1u64, group, pending, program);
+                    |dynamic_buffer|::release::<bool8>(move marks);
+                    retained
+                }
+            }
+    };
+    outcome
+
+    machine walk(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        symbol: u32,
+        subject: u32,
+        generation: u32,
+        remaining: u64,
+        group: u64,
+        pending: @mutable [bool8],
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> bool8
+        requires remaining <= pending.length
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let index: u64 = remaining - 1u64;
+                let valid: bool8 = match {
+                    !pending[index] -> true,
+                    index >= tables.expressions.nodes.length || index >= typed.call_targets.length || |typed_syntax_side_table|::call_targets_get(typed, index) != 0u32 ->
+                        false,
+                    _ ->
+                        match |exprs|::expr_nodes_get(@tables.expressions, index) {
+                            |exprs|::ExpressionNode::Binary { expression } -> {
+                                let left: u64 = expression.left.arena_index as u64;
+                                let right: u64 = expression.right.arena_index as u64;
+                                match {
+                                    expression.negation || expression.left.generation != generation || expression.right.generation != generation || left == 0u64 || right == 0u64 || left > index || right > index ->
+                                        false,
+                                    expression.operator in |exprs|::BinaryOperator::Or -> {
+                                        pending[left - 1u64] = true;
+                                        pending[right - 1u64] = true;
+                                        true
+                                    },
+                                    expression.operator in |exprs|::BinaryOperator::Equal ->
+                                        retain_choice(tables, resolved, typed, prepared, symbol, subject, left - 1u64, right - 1u64, group, program)
+                                            || retain_choice(tables, resolved, typed, prepared, symbol, subject, right - 1u64, left - 1u64, group, program),
+                                    _ -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                };
+                match valid {
+                    false -> false,
+                    true -> walk(tables, resolved, typed, prepared, symbol, subject, generation, index, group, pending, program)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine retain_choice(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        symbol: u32,
+        subject: u32,
+        variable: u64,
+        constant: u64,
+        group: u64,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> bool8 {
+        let outcome: bool8 = match {
+            variable >= resolved.expr_syms.length || variable >= tables.expressions.nodes.length || constant >= prepared.expr_const.length -> false,
+            |resolved_syntax_side_table|::expr_syms_get(resolved, variable) != subject || !(|exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Name) ->
+                false,
+            _ -> {
+                let literal: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::expr_const_get(prepared, constant);
+                let integer: bool8 = literal.kind == |prepared_syntax_side_table|::CONST_UINT || literal.kind == |prepared_syntax_side_table|::CONST_INT
+                    || (literal.kind == |prepared_syntax_side_table|::CONST_INTEGER128 && const_i128_fits(typed, constant, literal));
+                integer && |lowered_program|::append_domain_test(
+                    program,
+                    symbol,
+                    |lowered_program|::DomainTest { choice_group: group, value: decode_const_i128(literal) }
+                )
+            }
+        };
+        outcome
+    }
 }
 
 machine compare_domain_target(
@@ -2156,14 +2349,21 @@ machine compare_domain_target(
 {
     let outcome: bool8 = match {
         symbol > 0 && (symbol as u64) <= |lowered_program|::MAX_RECORD_SYMBOLS && |resolved_syntax_side_table|::expr_syms_get(resolved, variable) == subject && |exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Name -> {
-            mutable bounds: |lowered_program|::DomainBounds = |lowered_program|::domain_bounds(program, symbol as u64);
+            mutable bounds: |lowered_program|::DomainBounds = |lowered_program|::domain_predicate(program, symbol as u64);
             let range: |lowered_program|::EntryRange = match scalar_ne {
                 true -> |float_and_intervals|::intersect_ne(typed, bounds.carrier, bounds.interval, endpoint),
                 false -> |float_and_intervals|::intersect(typed, bounds.carrier, bounds.interval, lower, upper, strict, endpoint)
             };
-            bounds.interval = range;
-            |lowered_program|::set_domain_bounds(program, symbol, bounds);
-            range in |lowered_program|::EntryRange::Bounded
+            match {
+                range in |lowered_program|::EntryRange::Bounded -> {
+                    bounds.interval = range;
+                    |lowered_program|::set_domain_bounds(program, symbol, bounds);
+                    true
+                },
+                scalar_ne && |typed_syntax_side_table|::type_kind(@typed.pool, bounds.carrier) == |typed_syntax_side_table|::TY_KIND_INT ->
+                    |lowered_program|::append_domain_test(program, symbol, |lowered_program|::DomainTest { choice_group: 0u64, value: endpoint }),
+                _ -> false
+            }
         },
         !scalar_ne && symbol > 0 && (symbol as u64) <= |lowered_program|::MAX_RECORD_SYMBOLS && |exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Member && (bound.kind == |prepared_syntax_side_table|::CONST_UINT || bound.kind == |prepared_syntax_side_table|::CONST_INT) -> {
             let endpoint_neg: bool8 = bound.kind == |prepared_syntax_side_table|::CONST_INT && bound.i64_val < 0i64;

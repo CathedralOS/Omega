@@ -379,11 +379,17 @@ machine check_block(
     {
         match offset < icount && |cverdict|::is_ok(verdict) {
             true -> {
-                let operation: u8 = |lowered_program|::insts_at(program, ibase + offset).op;
+                let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, ibase + offset);
+                let operation: u8 = instruction.op;
+                // Initializing a new integer binding copies a value. It cannot
+                // transfer custody, expose a reference or overwrite a referent.
+                let snapshot: bool8 = operation == |lowered_program|::OP_STORE_LOCAL && |check_instruction|::initializes_immutable_local(program, instruction)
+                    && |lowered_types|::type_kind(@facts.pool, instruction.type_id as u32) == |lowered_types|::TY_KIND_INT;
                 match operation == |lowered_program|::OP_CALL || operation == |lowered_program|::OP_BOUNDARY_CALL || operation == |lowered_program|::OP_INDIRECT_CALL
                         || operation == |lowered_program|::OP_AUTHORED_ASSEMBLY || operation == |lowered_program|::OP_ATOMIC_OP || operation == |lowered_program|::OP_FLOAT_OPERATION
                         || operation == |lowered_program|::OP_BYTE_PREDICATE || operation == |lowered_program|::OP_BORROW || operation == |lowered_program|::OP_BORROW_AT
-                        || operation == |lowered_program|::OP_UPGRADE_MUTABILITY || operation == |lowered_program|::OP_COLLECTION_WINDOW || operation == |lowered_program|::OP_STORE_LOCAL {
+                        || operation == |lowered_program|::OP_UPGRADE_MUTABILITY || operation == |lowered_program|::OP_COLLECTION_WINDOW || (operation == |lowered_program|::OP_STORE_LOCAL
+                        && !snapshot) {
                     true -> |field_restoration|::finish(@workspace.pending_fields, machine_idx, block_id, verdict),
                     false -> {}
                 };

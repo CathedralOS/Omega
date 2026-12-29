@@ -74,12 +74,89 @@ public machine record_predicate_summary(
                                 false -> {}
                             }
                         },
-                        false -> {}
+                        false -> {
+                            let fields: |relocation|::PageHandleSpan = match slot < tables.expressions.nodes.length {
+                                false -> |relocation|::PageHandleSpan { .. },
+                                true ->
+                                    match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                                        |exprs|::ExpressionNode::StructLiteral { slot as literal } if (literal as u64) < tables.expressions.struct_literals.length ->
+                                            |exprs|::expr_struct_literals_get(@tables.expressions, literal as u64).fields,
+                                        _ -> |relocation|::PageHandleSpan { .. }
+                                    }
+                            };
+                            match fields.start.generation == generation && fields.start.arena_index > 0u32 {
+                                true ->
+                                    record_boolean_fields(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        machine_sym,
+                                        parameter_symbol,
+                                        generation,
+                                        slot,
+                                        (fields.start.arena_index - 1u32) as u64,
+                                        fields.count as u64,
+                                        program
+                                    ),
+                                false -> {}
+                            };
+                        }
                     }
                 }
             }
         }
     };
+
+    // An unconditional record literal can preserve a boolean argument at a
+    // specific field. Match the resolved initializer, never its position.
+    machine record_boolean_fields(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        machine_symbol: u32,
+        parameter: u32,
+        generation: u32,
+        constructor: u64,
+        first: u64,
+        remaining: u64,
+        program: @mutable |lowered_program|::LoweredProgram
+    )
+        terminates by remaining
+    {
+        match remaining > 0u64 && first < tables.expressions.fields.length && first < (tables.expressions.field_count as u64) {
+            true -> {
+                let value: |relocation|::PageHandle = |exprs|::expr_fields_get(@tables.expressions, first).value;
+                let slot: u64 = |exprs|::expression_slot(@tables.expressions, value, generation);
+                match slot < constructor && slot < typed.initializer_fields.length {
+                    true -> {
+                        let field: u32 = |typed_syntax_side_table|::initializer_fields_get(typed, slot);
+                        mutable summary: |lowered_program|::PredicateSummary = boolean_parameter_summary(
+                            tables,
+                            resolved,
+                            typed,
+                            machine_symbol,
+                            parameter,
+                            slot,
+                            true
+                        );
+                        match field != 0u32 && summary.kind == |lowered_program|::PRED_KIND_BOOL_PARAM {
+                            true -> {
+                                summary.result_field = field;
+                                _ = |lowered_program|::append_predicate_summary(program, summary);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+            },
+            false -> {}
+        };
+        transition remaining > 0u64 && first < tables.expressions.fields.length && first < (tables.expressions.field_count as u64) {
+            true -> record_boolean_fields(tables, resolved, typed, machine_symbol, parameter, generation, constructor, first + 1u64, remaining - 1u64, program),
+            false -> {}
+        }
+    }
 
     // A parsed tail value is an unconditional ordinary transition.
     // Never summarize a guarded arm, a continuation or a retired target.
@@ -180,7 +257,18 @@ public machine record_predicate_summary(
                         let operand: u64 = |exprs|::expression_slot(@tables.expressions, expression.operand, generation);
                         boolean_parameter_summary(tables, resolved, typed, machine_sym, param_sym, operand, false)
                     },
-                    |exprs|::ExpressionNode::Binary { .. } -> {
+                    |exprs|::ExpressionNode::Binary { expression } -> {
+                        let scalar: |lowered_program|::PredicateSummary = scalar_comparison(
+                            tables,
+                            resolved,
+                            typed,
+                            prepared,
+                            machine_sym,
+                            param_sym,
+                            expr_slot,
+                            expression,
+                            generation
+                        );
                         let start: u64 = program.predicate_conjunct_count;
                         let need_stack: u64 = tables.expressions.count +| 1u64;
                         let collect_element_conjuncts_succeeded: bool8 = match need_stack <= 16u64 {
@@ -230,16 +318,18 @@ public machine record_predicate_summary(
                                 }
                         };
                         let added: u64 = program.predicate_conjunct_count -| start;
-                        match collect_element_conjuncts_succeeded && added > 0u64 && start <= 4294967295u64 && added <= 4294967295u64 {
-                            true ->
+                        match {
+                            scalar.kind == |lowered_program|::PRED_KIND_SCALAR_COMPARISON -> scalar,
+                            collect_element_conjuncts_succeeded && added > 0u64 && start <= 4294967295u64 && added <= 4294967295u64 ->
                                 |lowered_program|::PredicateSummary {
                                     machine_symbol: machine_sym,
                                     kind: |lowered_program|::PRED_KIND_ELEMENT_BOUNDS,
                                     expected_bool: true,
                                     conjunct_start: start as u32,
-                                    conjunct_count: added as u32
+                                    conjunct_count: added as u32,
+                                    ..
                                 },
-                            false -> {
+                            _ -> {
                                 program.predicate_conjunct_count = start;
                                 |lowered_program|::PredicateSummary { kind: |lowered_program|::PRED_KIND_NONE, .. }
                             }
@@ -250,6 +340,67 @@ public machine record_predicate_summary(
         };
         outcome
     }
+}
+
+machine scalar_comparison(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    machine_symbol: u32,
+    parameter: u32,
+    slot: u64,
+    expression: |exprs|::TableBinaryExpression,
+    generation: u32
+) -> |lowered_program|::PredicateSummary {
+    let left: u64 = |exprs|::expression_slot(@tables.expressions, expression.left, generation);
+    let right: u64 = |exprs|::expression_slot(@tables.expressions, expression.right, generation);
+    let reversed: bool8 = right < resolved.expr_syms.length && |resolved_syntax_side_table|::expr_syms_get(resolved, right) == parameter;
+    let subject: u64 = match reversed {
+        true -> right,
+        false -> left
+    };
+    let constant: u64 = match reversed {
+        true -> left,
+        false -> right
+    };
+    let less: bool8 = expression.operator in |exprs|::BinaryOperator::Less || expression.operator in |exprs|::BinaryOperator::LessOrEqual;
+    let greater: bool8 = expression.operator in |exprs|::BinaryOperator::Greater || expression.operator in |exprs|::BinaryOperator::GreaterOrEqual;
+    let equal: bool8 = expression.operator in |exprs|::BinaryOperator::Equal;
+    let missing: |lowered_program|::PredicateSummary = |lowered_program|::PredicateSummary { .. };
+    let outcome: |lowered_program|::PredicateSummary = match {
+        expression.negation || !(less || greater || equal) || subject >= slot || constant >= slot || subject >= tables.expressions.nodes.length || subject >= resolved.expr_syms.length || subject >= typed.expr_types.length || constant >= prepared.expr_const.length ->
+            missing,
+        |resolved_syntax_side_table|::expr_syms_get(resolved, subject) != parameter || !(|exprs|::expr_nodes_get(@tables.expressions, subject) in |exprs|::ExpressionNode::Name) ->
+            missing,
+        |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, subject)) != |typed_syntax_side_table|::TY_KIND_INT ->
+            missing,
+        _ -> {
+            let literal: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::expr_const_get(prepared, constant);
+            match literal.kind == |prepared_syntax_side_table|::CONST_UINT || literal.kind == |prepared_syntax_side_table|::CONST_INT {
+                false -> missing,
+                true -> {
+                    let negative: bool8 = literal.kind == |prepared_syntax_side_table|::CONST_INT && literal.i64_val < 0i64;
+                    let magnitude: u64 = match {
+                        literal.kind == |prepared_syntax_side_table|::CONST_UINT -> literal.u64_val,
+                        negative -> (0i128 - (literal.i64_val as i128)) as u64,
+                        _ -> literal.i64_val as u64
+                    };
+                    |lowered_program|::PredicateSummary {
+                        machine_symbol: machine_symbol,
+                        kind: |lowered_program|::PRED_KIND_SCALAR_COMPARISON,
+                        lower: equal || greater != reversed,
+                        upper: equal || less != reversed,
+                        strict: expression.operator in |exprs|::BinaryOperator::Less || expression.operator in |exprs|::BinaryOperator::Greater,
+                        endpoint: magnitude,
+                        endpoint_negative: negative,
+                        ..
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }
 
 machine match_elem_cmp(

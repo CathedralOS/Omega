@@ -2471,6 +2471,73 @@ public machine test_specialization_follows_parameter_order_into_locals()
     };
 }
 
+public trait ProjectedDomainTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_domain_uses_the_selected_field_of_a_later_predicate()
+    satisfies ProjectedDomainTests::run
+    crashes? Trap
+{
+    // Load the helper through its import, as in a product. The initializer
+    // order differs from declaration order and only the selected field proves Held.
+    check_projection(
+        "public data Flag [copy] { kept: bool8; other: bool8; } public machine project(value: bool8) -> Flag { Flag { other: true, kept: value } }",
+        true
+    );
+    check_projection(
+        "public data Flag [copy] { kept: bool8; other: bool8; } public machine project(value: bool8) -> Flag { Flag { other: value, kept: false } }",
+        false
+    );
+
+    machine check_projection(
+        helper: @[u8],
+        admitted: bool8
+    )
+        crashes? Trap
+    {
+        let entry: @[u8] = "use marks.omg; domain bool8::Held requires |marks|::project(self).kept; machine main() { let held: bool8 in Held = true as + Held; let result: bool8 = held as - Held; }";
+        let main_path: @[u8] = "app/main.omg";
+        let helper_path: @[u8] = "app/marks.omg";
+        let size: u64 = main_path.length +| entry.length +| helper_path.length +| helper.length;
+        mutable storage: |dynamic_buffer|::DynamicBuffer<u8> = match |dynamic_buffer|::allocate_zeroed::<u8>(size) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer
+        };
+        let pool: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable storage);
+        mutable cursor: u64 = 0;
+        mutable files: [|custody|::SourceFile; 2];
+        files[0] = append_batch_file(pool, @mutable cursor, 0, "app", main_path, entry, |custody|::SOURCE_ORIGIN_USER);
+        files[1] = append_batch_file(pool, @mutable cursor, 1, "app", helper_path, helper, |custody|::SOURCE_ORIGIN_USER);
+        match multi_file_lower_workspace_create() {
+            MultiFileLowerWorkspaceCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            MultiFileLowerWorkspaceCreateOutcome::Ok { work as created } -> {
+                mutable work: MultiFileLowerWorkspace = move created;
+                let lowered: |lower|::ImportedBatchResult = lower_imported_files(entry, @files[..], @pool[..], 5u32, @mutable work);
+                check(lowered in |lower|::ImportedBatchResult::Complete);
+                check(work.program.machine_count > 0);
+                mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
+                    |verdict|::VerdictCreateOutcome::Failed -> {
+                        crash Trap;
+                    },
+                    |verdict|::VerdictCreateOutcome::Ok { verdict as result_verdict } -> move result_verdict
+                };
+                let accepted: bool8 = check_program_page_backed(@work.program, @mutable checked);
+                check(accepted == admitted);
+                check(admitted || checked.refusal.kind == |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+                |verdict|::verdict_release(move checked);
+                multi_file_lower_workspace_release(move work);
+            }
+        };
+        |dynamic_buffer|::release::<u8>(move storage);
+    }
+}
+
 public machine test_closed_call_into_another_page()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
@@ -5969,15 +6036,13 @@ machine check_program_page_backed(
     outcome
 }
 
-// Keep the verdict and publication buffers in a separate frame from the
-// caller's lowering workspace. Only expose the pages in this source set.
-machine publish_imported_files(
+machine lower_imported_files(
     entry: @[u8],
     files: @[|custody|::SourceFile],
     bytes: @[u8],
     first_page: u32,
     work: @mutable MultiFileLowerWorkspace
-) -> |lower|::PublishedBatchResult
+) -> |lower|::ImportedBatchResult
     reaches |vmem|::OsPageMemory
     crashes? Trap
     requires files.length > 0 && files.length <= 5
@@ -5985,7 +6050,6 @@ machine publish_imported_files(
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     check(|batch|::parse_selected(files, bytes, @all, first_page, @mutable work.pages) in |batch|::BatchResult::Complete);
     check(|packed|::read(|packed|::view(@work.pages), 0, @mutable work.entry_page));
-    let custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
     let lowered: |lower|::ImportedBatchResult = |lower|::lower_imported_batch(
         entry,
         files[0],
@@ -6003,6 +6067,24 @@ machine publish_imported_files(
         @mutable work.prepared,
         @mutable work.program
     );
+    lowered
+}
+
+// Keep the verdict and publication buffers in a separate frame from the
+// caller's lowering workspace. Only expose the pages in this source set.
+machine publish_imported_files(
+    entry: @[u8],
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    first_page: u32,
+    work: @mutable MultiFileLowerWorkspace
+) -> |lower|::PublishedBatchResult
+    reaches |vmem|::OsPageMemory
+    crashes? Trap
+    requires files.length > 0 && files.length <= 5
+{
+    let custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
+    let lowered: |lower|::ImportedBatchResult = lower_imported_files(entry, files, bytes, first_page, work);
     let outcome: |lower|::PublishedBatchResult = match lowered {
         |lower|::ImportedBatchResult::Complete { import_count } -> {
             mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {

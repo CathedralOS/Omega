@@ -1214,36 +1214,60 @@ machine tighten_from_linear_guards(
             }
     };
 
+    // A widening preserves the operand. A policy can change the arithmetic
+    // even without a written suffix, so do not invert those sums as exact.
+    machine scalar_term(
+        program: @|lowered_program|::LoweredProgram,
+        states: @|check_workspace|::LocalStateTable,
+        subject: |lowered_program|::GuardSubject,
+        carrier: u32,
+        optional: bool8
+    ) -> bool8 {
+        let index: u64 = subject.local as u64;
+        let valid: bool8 = match {
+            subject.is_length || subject.field != 0u32 -> false,
+            index == 0u64 -> optional,
+            index > program.locals.length || !|check_workspace|::state_slot_in_window(states, index - 1u64) -> false,
+            _ -> {
+                let local: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, index - 1u64);
+                local.is_param && !local.is_mutable && local.numeric_policy == 0u8 && (local.type_id == carrier || (carrier == |lowered_types|::TYPE_U64
+                    && |field_restoration|::unsigned_carrier(@program.types.pool, local.type_id)))
+            }
+        };
+        valid
+    }
+
     machine apply_one_guard(
+        program: @|lowered_program|::LoweredProgram,
         guard: |lowered_program|::EntryGuard,
         machine_idx: u32,
         states: @mutable |check_workspace|::LocalStateTable
     ) {
-        match guard.machine_id == machine_idx && guard.carrier == |lowered_types|::TYPE_U64 {
+        match guard.machine_id == machine_idx {
             true ->
                 match guard.predicate {
                     |lowered_program|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const, equal } ->
-                        match left_a.local != 0 && left_b.local != 0 && left_a.field == 0 && left_b.field == 0 && right.field == 0 && !left_a.is_length
-                                && !left_b.is_length && !right.is_length {
-                            true -> apply_linear_balance(states, left_a.local, left_b.local, right.local, right_const, equal),
-                            false ->
-                                match left_a.local != 0 && left_b.local == 0 && right.local != 0 && left_a.field == 0 && right.field == 0 && !left_a.is_length
-                                        && !right.is_length {
-                                    true -> apply_single_linear_shift(states, left_a.local, right.local, right_const, equal),
-                                    false -> {}
+                        match guard.carrier != |lowered_types|::TYPE_ADDRESS && |field_restoration|::unsigned_carrier(@program.types.pool, guard.carrier)
+                                && scalar_term(program, states, left_a, guard.carrier, false) && (left_b.local != 0u32 || right.local != 0u32)
+                                && scalar_term(program, states, left_b, guard.carrier, true) && scalar_term(program, states, right, guard.carrier, true) {
+                            false -> {},
+                            true ->
+                                match left_b.local != 0u32 {
+                                    true -> apply_linear_balance(states, left_a.local, left_b.local, right.local, right_const, equal),
+                                    false -> apply_single_linear_shift(states, left_a.local, right.local, right_const, equal)
                                 }
                         },
                     |lowered_program|::ScalarGuard::Ordered { .. } -> {},
                     |lowered_program|::ScalarGuard::SubConstUpper { value, upper, delta } ->
-                        match value.local != 0u32 && upper.local != 0u32 && value.field == 0u32 && upper.field == 0u32 && !value.is_length && !upper.is_length
-                                && delta > 0u64 {
+                        match guard.carrier == |lowered_types|::TYPE_U64 && value.local != 0u32 && upper.local != 0u32 && value.field == 0u32
+                                && upper.field == 0u32 && !value.is_length && !upper.is_length && delta > 0u64 {
                             true -> apply_sub_const_upper(states, value.local, upper.local, delta),
                             false -> {}
                         },
                     |lowered_program|::ScalarGuard::QuotientUpper { .. } -> {},
                     |lowered_program|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
-                        match first.local != 0u32 && first.field == 0u32 && !first.is_length && second.local == first.local && second.field == 0u32
-                                && !second.is_length {
+                        match guard.carrier == |lowered_types|::TYPE_U64 && first.local != 0u32 && first.field == 0u32 && !first.is_length && second.local == first.local
+                                && second.field == 0u32 && !second.is_length {
                             true -> {
                                 let capacity_u64: u64 = match first_max >= second_max {
                                     true -> first_max,
@@ -1278,7 +1302,7 @@ machine tighten_from_linear_guards(
         match slot_one_based == 0u64 || remaining == 0u64 || slot_one_based > program.guard_count || slot_one_based > program.guards.length {
             true -> {},
             false -> {
-                apply_one_guard(|lowered_program|::guards_at(program, slot_one_based - 1u64), machine_idx, states);
+                apply_one_guard(program, |lowered_program|::guards_at(program, slot_one_based - 1u64), machine_idx, states);
                 walk_guard_chain(program, machine_idx, states, |lowered_program|::next_guard_for_machine(program, slot_one_based), remaining - 1u64)
             }
         };
@@ -1297,7 +1321,7 @@ machine tighten_from_linear_guards(
         match slot >= limit {
             true -> {},
             false -> {
-                apply_one_guard(|lowered_program|::guards_at(program, slot), machine_idx, states);
+                apply_one_guard(program, |lowered_program|::guards_at(program, slot), machine_idx, states);
                 walk_guard_linear(program, machine_idx, states, slot + 1u64, limit)
             }
         };
