@@ -27,16 +27,16 @@ public const MAX_FRAME_BYTES: u64 = MAX_FRAME_SLOTS * 8u64;
 // Alpha computes every frame displacement with a 64-bit immediate against R1,
 // without AArch64's imm12 ceiling. Keep the frame within 2 GiB so u32 local
 // byte offsets stay representable without wrap.
-public const MAX_ALPHA_FRAME_SLOTS: u64 = 0x1000_0000u64;
-public const MAX_ALPHA_FRAME_BYTES: u64 = MAX_ALPHA_FRAME_SLOTS * 8u64;
+public const ALPHA_FRAME_SLOTS_LIMIT: u64 = 0x1000_0000u64;
+public const ALPHA_FRAME_BYTES_LIMIT: u64 = ALPHA_FRAME_SLOTS_LIMIT * 8u64;
 
 public machine max_frame_slots_for_arch(
     arch: u8
 ) -> u64
-    ensures result <= MAX_ALPHA_FRAME_SLOTS
+    ensures result <= ALPHA_FRAME_SLOTS_LIMIT
 {
     transition arch == BOUND_ARCH_ALPHA {
-        true -> MAX_ALPHA_FRAME_SLOTS,
+        true -> ALPHA_FRAME_SLOTS_LIMIT,
         false -> MAX_FRAME_SLOTS
     }
 }
@@ -44,10 +44,10 @@ public machine max_frame_slots_for_arch(
 public machine max_frame_bytes_for_arch(
     arch: u8
 ) -> u64
-    ensures result <= MAX_ALPHA_FRAME_BYTES
+    ensures result <= ALPHA_FRAME_BYTES_LIMIT
 {
     transition arch == BOUND_ARCH_ALPHA {
-        true -> MAX_ALPHA_FRAME_BYTES,
+        true -> ALPHA_FRAME_BYTES_LIMIT,
         false -> MAX_FRAME_BYTES
     }
 }

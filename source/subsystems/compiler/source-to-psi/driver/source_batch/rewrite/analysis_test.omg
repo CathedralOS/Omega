@@ -733,7 +733,7 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
     prepare_helper(workspace);
     mutable header: [u8; 640];
     let start: u64 = |source_text|::append_bytes(@mutable header[..], 0, "machine helper() ");
-    let count: u64 = |analysis|::MAX_REWRITE_CANDIDATES + 1;
+    let count: u64 = 65u64;
     // The shared page already contains the original helper's terminates clause.
     let first: u32 = workspace.parsed.roots.clauses.used;
     let end: u64 = repeat_clause(@mutable header[..], @mutable workspace.parsed.roots.clauses, start, count);

@@ -22,8 +22,6 @@ public const ROOT_BIND_CAPACITY_EXCEEDED: u8 = 7u8;
 public const ROOT_BIND_INVALID_RANGE: u8 = 8u8;
 public const ROOT_BIND_INVALID_MODE: u8 = 9u8;
 
-public const MAX_ROOT_BINDINGS: u64 = 16u64;
-
 public data MachineBindingCandidate [copy] {
     symbol_id: u64;
     is_selected: bool8;

@@ -171,7 +171,7 @@ public machine test_value_order_and_physical_carrier_encoding(
     let virtual_register: |oft|::PhysicalCarrier = |oft|::physical_carrier_virtual_register(7u32);
     let sel: |oft|::PhysicalCarrier = |oft|::physical_carrier_selected_instruction(9u32);
     let ecls: |oft|::PhysicalCarrier = |oft|::physical_carrier_eclass(11u32);
-    let bad: |oft|::PhysicalCarrier = |oft|::physical_carrier_eclass(|oft|::MAX_CARRIER_HANDLE + 1u32);
+    let bad: |oft|::PhysicalCarrier = |oft|::physical_carrier_eclass(|oft|::CARRIER_HANDLE_30BIT_LIMIT + 1u32);
     require_true(|oft|::physical_carrier_encoded_id(virtual_register) == 7u32);
     require_true(|oft|::physical_carrier_encoded_id(sel) == |oft|::SELECTED_INSTRUCTION_TAG_BITS | 9u32);
     require_true(|oft|::physical_carrier_encoded_id(ecls) == |oft|::ECLASS_TAG_BITS | 11u32);

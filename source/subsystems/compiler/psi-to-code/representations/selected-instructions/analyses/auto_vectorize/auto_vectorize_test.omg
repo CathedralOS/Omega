@@ -1004,12 +1004,12 @@ public machine test_auto_vectorize_model_ops_bases_and_last_uses()
     require_true(!nested.valid);
     let max_sib: |avmod|::BasePointerSourceSpec = |avmod|::BasePointerSourceSpec {
         root_vreg: 3u32,
-        byte_offset: |avmod|::MAX_SIB_BASE_OFFSET,
+        byte_offset: |avmod|::SIB_BASE_OFFSET_DISP32_LIMIT,
         kind: |avmod|::BASE_PTR_FIELD
     };
     let over_sib: |avmod|::BasePointerSourceSpec = |avmod|::BasePointerSourceSpec {
         root_vreg: 3u32,
-        byte_offset: |avmod|::MAX_SIB_BASE_OFFSET + 1u32,
+        byte_offset: |avmod|::SIB_BASE_OFFSET_DISP32_LIMIT + 1u32,
         kind: |avmod|::BASE_PTR_FIELD
     };
     require_true(|auto_vectorize|::an_base_ptr_sib_displacement(max_sib) == 2147483551i32);

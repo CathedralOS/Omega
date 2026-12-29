@@ -328,7 +328,7 @@ public machine test_riscv64_constants_and_abi_helpers()
     // Frame limits match LP64D MAX_FRAME_SLOTS / MAX_FRAME_BYTES (not Alpha 2 GiB).
     require_true(|bound_framed_machine_program|::max_frame_slots_for_arch(|bound_framed_machine_program|::BOUND_ARCH_RISCV64) == |bound_framed_machine_program|::MAX_FRAME_SLOTS);
     require_true(|bound_framed_machine_program|::max_frame_bytes_for_arch(|bound_framed_machine_program|::BOUND_ARCH_RISCV64) == |bound_framed_machine_program|::MAX_FRAME_BYTES);
-    require_true(|bound_framed_machine_program|::max_frame_slots_for_arch(|bound_framed_machine_program|::BOUND_ARCH_ALPHA) == |bound_framed_machine_program|::MAX_ALPHA_FRAME_SLOTS);
+    require_true(|bound_framed_machine_program|::max_frame_slots_for_arch(|bound_framed_machine_program|::BOUND_ARCH_ALPHA) == |bound_framed_machine_program|::ALPHA_FRAME_SLOTS_LIMIT);
 
     // Spill reload/writeback reserves t3..t5 (x28..x30); unknown arch fails closed.
     let rv_spills: |bound_framed_machine_program|::SpillRegisters = |bound_framed_machine_program|::spill_registers(|bound_framed_machine_program|::BOUND_ARCH_RISCV64);

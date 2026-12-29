@@ -1,14 +1,6 @@
 use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 use {function_identity}/function_identity.omg;
 
-// Nominal legacy/test capacities for fixed test workspaces. Runtime
-// compilation in Stage 00 (`admit_pipeline`) and `canonical_native_pipeline`
-// sizes admitted function, block, and operation slices dynamically up to
-// `u32::MAX` (`4294967295u64`) rather than capping programs at these values.
-public const MAX_PROGRAM_BLOCKS: u64 = 32768u64;
-public const MAX_PROGRAM_FUNCTIONS: u64 = MAX_PROGRAM_BLOCKS;
-public const MAX_PROGRAM_OPERATIONS: u64 = 49152u64;
-
 // Scalar inspection has already selected the entry and checked any
 // installed calling policy against its own schema and ABI signatures.
 // A portable program has no target contract (contract_entry is zero).

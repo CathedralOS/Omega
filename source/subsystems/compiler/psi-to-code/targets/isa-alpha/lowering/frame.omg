@@ -226,7 +226,7 @@ public machine enter(
 {
     let function: |bound|::BoundFunctionEntry = bf_functions[index];
     let outcome: bool8 = match {
-        function.parameter_count > |bound|::MAX_PARAMETERS || function.spill_slot_count > |bound|::MAX_ALPHA_FRAME_SLOTS || function.callee_saved_count > 8 || (function.callee_saved_mask & 0x00ff_ffffu32) != 0 ->
+        function.parameter_count > |bound|::MAX_PARAMETERS || function.spill_slot_count > |bound|::ALPHA_FRAME_SLOTS_LIMIT || function.callee_saved_count > 8 || (function.callee_saved_mask & 0x00ff_ffffu32) != 0 ->
             false,
         function.frame_size_bytes > |tape|::HEAP_ORIGIN - |tape|::FRAME_STACK_ORIGIN -> false,
         (function.spill_slot_count +% function.callee_saved_count) *% 8 > function.frame_size_bytes || (function.frame_size_bytes & 15u64) != 0 -> false,

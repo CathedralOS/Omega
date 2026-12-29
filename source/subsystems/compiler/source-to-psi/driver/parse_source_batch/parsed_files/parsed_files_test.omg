@@ -1,5 +1,6 @@
 use {syntax_trees_text}/names/import_qualifiers.omg as imports;
 use parsed_files.omg as files_mod;
+use parsed_unit_table.omg as unit_table;
 
 public trait CompilerDriverParsedFilesTests {
     machine run()
@@ -42,4 +43,18 @@ public machine test_source_import_qualifier_scope_classification()
 
     require_true(|files_mod|::import_requires_build_binding(code_outside_body[0u64..1u64]));
     require_true(|files_mod|::import_used_in_declaration_query(false, code_outside_body[0u64..1u64], |files_mod|::SCOPE_PRODUCT));
+}
+
+public machine test_retained_unit_soft_watermark_reset_for_batch()
+    satisfies CompilerDriverParsedFilesTests::run
+    crashes? Trap
+{
+    let watermark: u64 = |unit_table|::RETAINED_UNIT_SOFT_WATERMARK;
+    // Positive twin: batches at or below the soft retention watermark (or with zero misses) keep retained entries.
+    require_true(!|unit_table|::reset_for_batch(watermark, 0u64));
+    require_true(!|unit_table|::reset_for_batch(watermark - 1u64, 1u64));
+    require_true(!|unit_table|::reset_for_batch(0u64, watermark));
+    // Negative twin: positive misses pushing retained count past the soft watermark trigger cross-batch reset.
+    require_true(|unit_table|::reset_for_batch(watermark, 1u64));
+    require_true(|unit_table|::reset_for_batch(0u64, watermark + 1u64));
 }

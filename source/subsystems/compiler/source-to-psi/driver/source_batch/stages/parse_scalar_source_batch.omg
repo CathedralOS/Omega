@@ -60,7 +60,7 @@ public machine parse_scalar_range_detailed(
     $invalid = first;
     let outcome: BatchResult = match {
         first == 0 || first > files.length -> BatchResult::InvalidSource,
-        files.length > |paging|::MAX_PAGE_ID -> BatchResult::PageCapacity,
+        files.length > |paging|::PAGE_ID_U32_LIMIT -> BatchResult::PageCapacity,
         _ -> {
             match |parser|::parse_scratch_create() {
                 |parser|::ParseScratchCreateOutcome::Failed -> BatchResult::PageCapacity,
@@ -92,7 +92,7 @@ public machine parse_scalar_range_detailed(
     {
         let outcome: BatchResult = match {
             index == files.length -> prior,
-            index >= |paging|::MAX_PAGE_ID -> BatchResult::PageCapacity,
+            index >= |paging|::PAGE_ID_U32_LIMIT -> BatchResult::PageCapacity,
             _ -> {
                 let file: |custody|::SourceFile = files[index];
                 let start: u64 = file.source.start;

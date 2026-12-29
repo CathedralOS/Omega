@@ -51,7 +51,6 @@ public data Selection [copy] {
 
 // Parameter ordinals are local to a syntax page. Retain just the mode
 // needed for checking an entry, without keeping parser pages alive.
-public const ENTRY_CAPACITY: u64 = |bindings|::MAX_ROOT_BINDINGS;
 
 public data Parameters [copy] {
     offset: u64;

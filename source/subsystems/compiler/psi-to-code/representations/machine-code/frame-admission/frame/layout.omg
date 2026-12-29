@@ -6,7 +6,7 @@
 use frame/protocol.omg;
 
 const U64_MAX: u64 = 18446744073709551615u64;
-public const MAX_FRAME_BYTES: u64 = 2147483647u64; // i32::MAX
+public const ADDRESSABLE_FRAME_BYTES_I32_LIMIT: u64 = 2147483647u64; // i32::MAX
 public const WIDE_LOCAL_SLOT_ALIGNMENT_THRESHOLD_BYTES: u32 = 16u32;
 
 // FrameContinuationCustody kinds.
@@ -677,7 +677,7 @@ public machine validate_function_frame_geometry(
 }
 
 // Validates single-function frame geometry and attaches the responsible machine
-// and largest local slot when the frame exceeds `MAX_FRAME_BYTES`.
+// and largest local slot when the frame exceeds `ADDRESSABLE_FRAME_BYTES_I32_LIMIT`.
 public machine validate_function_frame_geometry_with_diagnostic(
     machine_id: u64,
     spec: FrameGeometrySpec,
@@ -711,7 +711,7 @@ machine validate_geometry_body(
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match spec.frame_size_bytes > MAX_FRAME_BYTES {
+    let outcome: u8 = match spec.frame_size_bytes > ADDRESSABLE_FRAME_BYTES_I32_LIMIT {
         true -> FRAME_ERR_EXCEEDS_ADDRESSABLE_EXTENT,
         _ -> {
             let comm: CommittedExtentResult = committed_extent(
