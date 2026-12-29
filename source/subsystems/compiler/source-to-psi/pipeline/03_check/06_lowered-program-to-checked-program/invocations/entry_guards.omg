@@ -2743,7 +2743,7 @@ public machine operand_subject(
     let row: |lowered_program|::LoweredInst = instruction(program, unwrapped);
     let outcome: |lowered_program|::GuardSubject = match unwrapped != 0u32 && row.op == |lowered_program|::OP_COLLECTION_LENGTH {
         true -> {
-            let facts_local: u32 = |bounds|::stable_collection_local(program, facts, row.arg_a);
+            let facts_local: u32 = stable_window_collection_local(program, facts, row.arg_a);
             match facts_local != 0u32 {
                 true -> |lowered_program|::GuardSubject { local: facts_local, field: 0u32, is_length: true },
                 false -> |lowered_program|::GuardSubject { .. }
@@ -3232,7 +3232,7 @@ machine difference_operand(
             let slot: u64 = value_id as u64;
             let interval: |checks|::Interval = len_interval_at(len_known, len_min, len_max, inst_base, slot);
             |bounds|::Operand {
-                local: |bounds|::stable_collection_local(program, facts, value_id),
+                local: stable_window_collection_local(program, facts, value_id),
                 range: interval,
                 ..
             }
@@ -3351,7 +3351,7 @@ machine difference_bound_proved(
     let eff_u_len: bool8 = resolved_u.is_length;
     let v_subj: |lowered_program|::GuardSubject = match eff_v_len {
         true -> |lowered_program|::GuardSubject {
-                local: |bounds|::stable_collection_local(program, facts, eff_v),
+                local: stable_window_collection_local(program, facts, eff_v),
                 field: 0u32,
                 is_length: true
             },
@@ -3359,7 +3359,7 @@ machine difference_bound_proved(
     };
     let l_subj: |lowered_program|::GuardSubject = match eff_l_len {
         true -> |lowered_program|::GuardSubject {
-                local: |bounds|::stable_collection_local(program, facts, eff_l),
+                local: stable_window_collection_local(program, facts, eff_l),
                 field: 0u32,
                 is_length: true
             },
@@ -3367,7 +3367,7 @@ machine difference_bound_proved(
     };
     let u_subj: |lowered_program|::GuardSubject = match eff_u_len {
         true -> |lowered_program|::GuardSubject {
-                local: |bounds|::stable_collection_local(program, facts, eff_u),
+                local: stable_window_collection_local(program, facts, eff_u),
                 field: 0u32,
                 is_length: true
             },
@@ -4445,6 +4445,287 @@ data LinearArg [copy] {
 
 const LIN_OFFSET_LIMIT: i128 = 1000000000000000000000000i128;
 
+data WindowStartConst [copy] {
+    known: bool8;
+    value: i128;
+}
+
+machine window_start_const(
+    program: @|lowered_program|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    start: u32
+) -> WindowStartConst {
+    let outcome: WindowStartConst = match start == 0u32 {
+        true -> WindowStartConst { known: true, value: 0i128 },
+        false -> {
+            let start_init: u32 = |bounds|::unique_immutable_init(program, start);
+            let start_row: |lowered_program|::LoweredInst = instruction(program, start_init);
+            let start_id: u64 = start as u64;
+            match {
+                start_init != 0u32 && start_row.op == |lowered_program|::OP_CONST_UINT && (start_row.imm_u64 as i128) <= LIN_OFFSET_LIMIT ->
+                    WindowStartConst { known: true, value: start_row.imm_u64 as i128 },
+                start_id > 0u64 && start_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, start_id - 1u64) -> {
+                    let start_interval: |checks|::Interval = |checks|::value_range_at(verdict, start_id - 1u64);
+                    match start_interval.known && start_interval.minimum == start_interval.maximum && start_interval.minimum >= 0i128 && start_interval.maximum <= LIN_OFFSET_LIMIT {
+                        true -> WindowStartConst { known: true, value: start_interval.minimum },
+                        false -> WindowStartConst { .. }
+                    }
+                },
+                _ -> WindowStartConst { .. }
+            }
+        }
+    };
+    outcome
+}
+
+machine decompose_linear_step(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    value: u32,
+    is_length: bool8,
+    acc_offset: i128,
+    fb_local: u32,
+    fb_offset: i128,
+    top_range: |checks|::Interval,
+    depth: u64
+) -> LinearArg
+    terminates by depth
+{
+    let value_id: u64 = value as u64;
+    let fallback: LinearArg = LinearArg {
+        exact: fb_local != 0u32,
+        base: |lowered_program|::GuardSubject { local: fb_local, .. },
+        offset: fb_offset,
+        range: top_range
+    };
+    let outcome: LinearArg = match depth == 0u64 || value_id == 0u64 || value_id >(program.inst_count as u64) || value_id > program.insts.length {
+        true -> fallback,
+        false ->
+            match is_length {
+                true -> {
+                    let owner: u32 = |bounds|::stable_collection_local(program, facts, value);
+                    match owner != 0u32 {
+                        true ->
+                            LinearArg {
+                                exact: true,
+                                base: |lowered_program|::GuardSubject { local: owner, is_length: true, .. },
+                                offset: acc_offset,
+                                range: top_range
+                            },
+                        false -> {
+                            let win_val: u32 = |bounds|::unique_immutable_init(program, value);
+                            let win_id: u64 = win_val as u64;
+                            match {
+                                win_id == 0u64 || win_id >(program.inst_count as u64) || win_id > program.insts.length -> fallback,
+                                acc_offset < -LIN_OFFSET_LIMIT || acc_offset > LIN_OFFSET_LIMIT -> fallback,
+                                _ -> {
+                                    let win: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, win_id - 1u64);
+                                    match win.op != |lowered_program|::OP_COLLECTION_WINDOW {
+                                        true -> fallback,
+                                        false -> {
+                                            let start_const: WindowStartConst = window_start_const(program, verdict, win.arg_b);
+                                            let end_u64: u64 = win.imm_u64;
+                                            match end_u64 == 0u64 {
+                                                true -> {
+                                                    // Open-ended slice `@col[..]`, `@col[0..]`, or `@col[K..]`:
+                                                    // Stage 06 already proved `0 <= start <= base.length`.
+                                                    let can_tail: bool8 = start_const.known && start_const.value >= 0i128 && start_const.value <= LIN_OFFSET_LIMIT
+                                                        && win.arg_a != 0u32;
+                                                    let next_offset: i128 = acc_offset -% start_const.value;
+                                                    match can_tail && next_offset >= -LIN_OFFSET_LIMIT && next_offset <= LIN_OFFSET_LIMIT {
+                                                        true ->
+                                                            decompose_linear_step(
+                                                                program,
+                                                                facts,
+                                                                verdict,
+                                                                win.arg_a,
+                                                                true,
+                                                                next_offset,
+                                                                fb_local,
+                                                                fb_offset,
+                                                                top_range,
+                                                                depth - 1u64
+                                                            ),
+                                                        false -> fallback
+                                                    }
+                                                },
+                                                false -> {
+                                                    // Explicit-end slice `@col[..end]`, `@col[0..end]`, `@col[K..end]`, or `@col[pos..pos+delta]`:
+                                                    // require Stage 06 admission (`window_end_at == end`) and u64 end carrier.
+                                                    let end_admitted: bool8 = end_u64 > 0u64 && end_u64 <= (program.inst_count as u64) && end_u64 <= program.insts.length
+                                                        && end_u64 <= 4294967295u64 && (win_id - 1u64) < |checks|::CHECKED_VALUE_HANDLE_LIMIT
+                                                        && (|checks|::window_end_at(verdict, win_id - 1u64) as u64) == end_u64 && |bounds|::unwrap_integer_carrier(
+                                                        facts,
+                                                        |lowered_program|::insts_at(program, end_u64 - 1u64).type_id as u32
+                                                    ) == |types|::TYPE_U64;
+                                                    match {
+                                                        !end_admitted -> fallback,
+                                                        start_const.known && start_const.value >= 0i128 && start_const.value <= LIN_OFFSET_LIMIT -> {
+                                                            let next_offset: i128 = acc_offset -% start_const.value;
+                                                            match next_offset >= -LIN_OFFSET_LIMIT && next_offset <= LIN_OFFSET_LIMIT {
+                                                                true ->
+                                                                    decompose_linear_step(
+                                                                        program,
+                                                                        facts,
+                                                                        verdict,
+                                                                        end_u64 as u32,
+                                                                        false,
+                                                                        next_offset,
+                                                                        fb_local,
+                                                                        fb_offset,
+                                                                        top_range,
+                                                                        depth - 1u64
+                                                                    ),
+                                                                false -> fallback
+                                                            }
+                                                        },
+                                                        _ -> {
+                                                            let resolved: |layout_queries|::SymbolicLength = |layout_queries|::resolve_window_length(
+                                                                program,
+                                                                verdict,
+                                                                value,
+                                                                true,
+                                                                true
+                                                            );
+                                                            match !resolved.is_length && resolved.value != 0u32 && resolved.value != value {
+                                                                true ->
+                                                                    decompose_linear_step(
+                                                                        program,
+                                                                        facts,
+                                                                        verdict,
+                                                                        resolved.value,
+                                                                        false,
+                                                                        acc_offset,
+                                                                        fb_local,
+                                                                        fb_offset,
+                                                                        top_range,
+                                                                        depth - 1u64
+                                                                    ),
+                                                                false -> fallback
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_id - 1u64);
+                    let stable: u32 = |bounds|::stable_local(program, value);
+                    match {
+                        row.op == |lowered_program|::OP_COLLECTION_LENGTH ->
+                            decompose_linear_step(program, facts, verdict, row.arg_a, true, acc_offset, fb_local, fb_offset, top_range, depth - 1u64),
+                        row.op == |lowered_program|::OP_CONST_UINT ->
+                            LinearArg {
+                                exact: true,
+                                base: |lowered_program|::GuardSubject { local: 0u32, .. },
+                                offset: acc_offset +% (row.imm_u64 as i128),
+                                range: top_range
+                            },
+                        stable != 0u32 -> {
+                            let immutable_initializer: u32 = |bounds|::unique_immutable_init(program, value);
+                            let next_fb_local: u32 = match fb_local == 0u32 {
+                                true -> stable,
+                                false -> fb_local
+                            };
+                            let next_fb_offset: i128 = match fb_local == 0u32 {
+                                true -> acc_offset,
+                                false -> fb_offset
+                            };
+                            match immutable_initializer != 0u32 && immutable_initializer != value {
+                                true ->
+                                    decompose_linear_step(
+                                        program,
+                                        facts,
+                                        verdict,
+                                        immutable_initializer,
+                                        false,
+                                        acc_offset,
+                                        next_fb_local,
+                                        next_fb_offset,
+                                        top_range,
+                                        depth - 1u64
+                                    ),
+                                false ->
+                                    LinearArg {
+                                        exact: true,
+                                        base: |lowered_program|::GuardSubject { local: stable, .. },
+                                        offset: acc_offset,
+                                        range: top_range
+                                    }
+                            }
+                        },
+                        (row.op == |lowered_program|::OP_ADD || row.op == |lowered_program|::OP_SUB) && row.imm_u64 == 0u64 && value_id <= |checks|::exact_arithmetic_proved_len(verdict) && |checks|::exact_arithmetic_proved_at(verdict, value_id - 1u64) -> {
+                            let right_instruction: |lowered_program|::LoweredInst = instruction(program, row.arg_b);
+                            let left_instruction: |lowered_program|::LoweredInst = instruction(program, row.arg_a);
+                            match {
+                                right_instruction.op == |lowered_program|::OP_CONST_UINT -> {
+                                    let delta: i128 = match row.op == |lowered_program|::OP_SUB {
+                                        true -> 0i128 -% (right_instruction.imm_u64 as i128),
+                                        false -> right_instruction.imm_u64 as i128
+                                    };
+                                    decompose_linear_step(
+                                        program,
+                                        facts,
+                                        verdict,
+                                        row.arg_a,
+                                        false,
+                                        acc_offset +% delta,
+                                        fb_local,
+                                        fb_offset,
+                                        top_range,
+                                        depth - 1u64
+                                    )
+                                },
+                                row.op == |lowered_program|::OP_ADD && left_instruction.op == |lowered_program|::OP_CONST_UINT ->
+                                    decompose_linear_step(
+                                        program,
+                                        facts,
+                                        verdict,
+                                        row.arg_b,
+                                        false,
+                                        acc_offset +% (left_instruction.imm_u64 as i128),
+                                        fb_local,
+                                        fb_offset,
+                                        top_range,
+                                        depth - 1u64
+                                    ),
+                                _ -> fallback
+                            }
+                        },
+                        row.op == |lowered_program|::OP_CALL -> {
+                            let call_step: CallOffsetStep = find_call_result_offset(program, row, true);
+                            match call_step.found && call_step.offset <= LIN_OFFSET_LIMIT {
+                                true ->
+                                    decompose_linear_step(
+                                        program,
+                                        facts,
+                                        verdict,
+                                        call_step.arg_value,
+                                        false,
+                                        acc_offset +% (call_step.offset as i128),
+                                        fb_local,
+                                        fb_offset,
+                                        top_range,
+                                        depth - 1u64
+                                    ),
+                                false -> fallback
+                            }
+                        },
+                        _ -> fallback
+                    }
+                }
+            }
+    };
+    outcome
+}
+
 machine decompose_linear_arg(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -4461,123 +4742,10 @@ machine decompose_linear_arg(
                 true -> |checks|::value_range_at(verdict, value_id - 1u64),
                 false -> |bounds|::operand(program, facts, verdict, value).range
             };
-            step(program, verdict, value, 0i128, 0u32, 0i128, interval, 16u64)
+            decompose_linear_step(program, facts, verdict, value, false, 0i128, 0u32, 0i128, interval, 16u64)
         }
     };
     outcome
-
-    machine step(
-        program: @|lowered_program|::LoweredProgram,
-        verdict: @|checks|::CheckedProgramVerdict,
-        value: u32,
-        acc_offset: i128,
-        fb_local: u32,
-        fb_offset: i128,
-        top_range: |checks|::Interval,
-        depth: u64
-    ) -> LinearArg
-        terminates by depth
-    {
-        let value_id: u64 = value as u64;
-        let fallback: LinearArg = LinearArg {
-            exact: fb_local != 0u32,
-            base: |lowered_program|::GuardSubject { local: fb_local, .. },
-            offset: fb_offset,
-            range: top_range
-        };
-        let outcome: LinearArg = match depth == 0u64 || value_id == 0u64 || value_id >(program.inst_count as u64) || value_id > program.insts.length {
-            true -> fallback,
-            false -> {
-                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_id - 1u64);
-                let stable: u32 = |bounds|::stable_local(program, value);
-                match {
-                    row.op == |lowered_program|::OP_COLLECTION_LENGTH -> {
-                        let subject: |lowered_program|::GuardSubject = operand_subject(program, @program.types, value);
-                        match subject.is_length && subject.local != 0 {
-                            true -> LinearArg {
-                                    exact: true,
-                                    base: subject,
-                                    offset: acc_offset,
-                                    range: top_range
-                                },
-                            false -> fallback
-                        }
-                    },
-                    row.op == |lowered_program|::OP_CONST_UINT ->
-                        LinearArg {
-                            exact: true,
-                            base: |lowered_program|::GuardSubject { local: 0u32, .. },
-                            offset: acc_offset +% (row.imm_u64 as i128),
-                            range: top_range
-                        },
-                    stable != 0u32 -> {
-                        let immutable_initializer: u32 = |bounds|::unique_immutable_init(program, value);
-                        let next_fb_local: u32 = match fb_local == 0u32 {
-                            true -> stable,
-                            false -> fb_local
-                        };
-                        let next_fb_offset: i128 = match fb_local == 0u32 {
-                            true -> acc_offset,
-                            false -> fb_offset
-                        };
-                        match immutable_initializer != 0u32 && immutable_initializer != value {
-                            true -> step(program, verdict, immutable_initializer, acc_offset, next_fb_local, next_fb_offset, top_range, depth - 1u64),
-                            false -> LinearArg {
-                                    exact: true,
-                                    base: |lowered_program|::GuardSubject { local: stable, .. },
-                                    offset: acc_offset,
-                                    range: top_range
-                                }
-                        }
-                    },
-                    (row.op == |lowered_program|::OP_ADD || row.op == |lowered_program|::OP_SUB) && row.imm_u64 == 0u64 && value_id <= |checks|::exact_arithmetic_proved_len(verdict) && |checks|::exact_arithmetic_proved_at(verdict, value_id - 1u64) -> {
-                        let right_instruction: |lowered_program|::LoweredInst = instruction(program, row.arg_b);
-                        let left_instruction: |lowered_program|::LoweredInst = instruction(program, row.arg_a);
-                        match {
-                            right_instruction.op == |lowered_program|::OP_CONST_UINT -> {
-                                let delta: i128 = match row.op == |lowered_program|::OP_SUB {
-                                    true -> 0i128 -% (right_instruction.imm_u64 as i128),
-                                    false -> right_instruction.imm_u64 as i128
-                                };
-                                step(program, verdict, row.arg_a, acc_offset +% delta, fb_local, fb_offset, top_range, depth - 1u64)
-                            },
-                            row.op == |lowered_program|::OP_ADD && left_instruction.op == |lowered_program|::OP_CONST_UINT ->
-                                step(
-                                    program,
-                                    verdict,
-                                    row.arg_b,
-                                    acc_offset +% (left_instruction.imm_u64 as i128),
-                                    fb_local,
-                                    fb_offset,
-                                    top_range,
-                                    depth - 1u64
-                                ),
-                            _ -> fallback
-                        }
-                    },
-                    row.op == |lowered_program|::OP_CALL -> {
-                        let call_step: CallOffsetStep = find_call_result_offset(program, row, true);
-                        match call_step.found && call_step.offset <= LIN_OFFSET_LIMIT {
-                            true ->
-                                step(
-                                    program,
-                                    verdict,
-                                    call_step.arg_value,
-                                    acc_offset +% (call_step.offset as i128),
-                                    fb_local,
-                                    fb_offset,
-                                    top_range,
-                                    depth - 1u64
-                                ),
-                            false -> fallback
-                        }
-                    },
-                    _ -> fallback
-                }
-            }
-        };
-        outcome
-    }
 }
 
 machine caller_orders_subject(
@@ -4891,16 +5059,11 @@ machine cancel_transfer(
 machine length_argument(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
     range: |checks|::Interval,
     value: u32
 ) -> LinearArg {
-    let owner: u32 = |bounds|::stable_collection_local(program, facts, value);
-    LinearArg {
-        exact: owner != 0,
-        base: |lowered_program|::GuardSubject { local: owner, is_length: true, .. },
-        range: range,
-        ..
-    }
+    decompose_linear_step(program, facts, verdict, value, true, 0i128, 0u32, 0i128, range, 16u64)
 }
 
 // Discharge `a_val + b_val <= right_const` from a dominating comparison branch
@@ -5021,8 +5184,8 @@ machine branch_sum_at_most_const(
             obs_init == 0u32 || act_init == 0u32 || oid > program.insts.length || act_initializer_id > program.insts.length -> false,
             actual_is_length -> {
                 let oi: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, oid - 1u64);
-                let acol: u32 = |bounds|::stable_collection_local(program, facts, actual);
-                oi.op == |lowered_program|::OP_COLLECTION_LENGTH && ((acol != 0u32 && |bounds|::stable_collection_local(program, facts, oi.arg_a) == acol)
+                let acol: u32 = stable_window_collection_local(program, facts, actual);
+                oi.op == |lowered_program|::OP_COLLECTION_LENGTH && ((acol != 0u32 && stable_window_collection_local(program, facts, oi.arg_a) == acol)
                     || |projections|::same_path(program, history, oi.arg_a, actual, 0u64, 16u64))
             },
             same_leaf(program, history, observed, actual) || same_leaf(program, history, obs_init, actual) || same_leaf(program, history, obs_init, act_init) || same_leaf(program, history, |bounds|::before_widening(program, facts, obs_init), |bounds|::before_widening(program, facts, act_init)) ->
@@ -5031,11 +5194,11 @@ machine branch_sum_at_most_const(
                 let oi: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, oid - 1u64);
                 let fifth_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, act_initializer_id - 1u64);
                 let obs_col: u32 = match oi.op == |lowered_program|::OP_COLLECTION_LENGTH {
-                    true -> |bounds|::stable_collection_local(program, facts, oi.arg_a),
+                    true -> stable_window_collection_local(program, facts, oi.arg_a),
                     false -> 0u32
                 };
                 let act_col: u32 = match fifth_instruction.op == |lowered_program|::OP_COLLECTION_LENGTH {
-                    true -> |bounds|::stable_collection_local(program, facts, fifth_instruction.arg_a),
+                    true -> stable_window_collection_local(program, facts, fifth_instruction.arg_a),
                     false -> 0u32
                 };
                 (oi.op == |lowered_program|::OP_COLLECTION_LENGTH && fifth_instruction.op == |lowered_program|::OP_COLLECTION_LENGTH && ((obs_col != 0u32
@@ -5440,8 +5603,8 @@ machine branch_diff_at_most_const(
                 match actual_is_length {
                     true -> {
                         let oi: |lowered_program|::LoweredInst = instruction(program, obs_init);
-                        let target_col: u32 = |bounds|::stable_collection_local(program, facts, peel_borrow(program, actual_val, 4u8));
-                        let obs_col: u32 = |bounds|::stable_collection_local(program, facts, peel_borrow(program, oi.arg_a, 4u8));
+                        let target_col: u32 = stable_window_collection_local(program, facts, peel_borrow(program, actual_val, 4u8));
+                        let obs_col: u32 = stable_window_collection_local(program, facts, peel_borrow(program, oi.arg_a, 4u8));
                         oi.op == |lowered_program|::OP_COLLECTION_LENGTH && target_col != 0u32 && obs_col == target_col
                     },
                     false -> {
@@ -5784,15 +5947,15 @@ machine linear_relation_call_holds(
                 false -> cancel_transfer(program, facts, verdict, a_val, b_val, 4u64)
             };
             let left: LinearArg = match left_a.is_length {
-                true -> length_argument(program, facts, left_a_len_range, terms.first),
+                true -> length_argument(program, facts, verdict, left_a_len_range, terms.first),
                 false -> decompose_linear_arg(program, facts, verdict, terms.first)
             };
             let right_value: LinearArg = match left_b.is_length {
-                true -> length_argument(program, facts, left_b_len_range, terms.second),
+                true -> length_argument(program, facts, verdict, left_b_len_range, terms.second),
                 false -> decompose_linear_arg(program, facts, verdict, terms.second)
             };
             let range_value: LinearArg = match right.is_length {
-                true -> length_argument(program, facts, right_len_range, r_val),
+                true -> length_argument(program, facts, verdict, right_len_range, r_val),
                 false -> decompose_linear_arg(program, facts, verdict, r_val)
             };
             let offsets_safe: bool8 = left.offset >= -LIN_OFFSET_LIMIT && left.offset <= LIN_OFFSET_LIMIT && right_value.offset >= -LIN_OFFSET_LIMIT
@@ -9221,24 +9384,51 @@ machine peel_call_offset_operand(
     }
 }
 
+machine is_zero_window_start(
+    program: @|lowered_program|::LoweredProgram,
+    start: u32
+) -> bool8 {
+    let outcome: bool8 = match start == 0u32 {
+        true -> true,
+        false -> {
+            let start_init: u32 = |bounds|::unique_immutable_init(program, start);
+            let start_row: |lowered_program|::LoweredInst = instruction(program, start_init);
+            start_init != 0u32 && start_row.op == |lowered_program|::OP_CONST_UINT && start_row.imm_u64 == 0u64
+        }
+    };
+    outcome
+}
+
 machine stable_window_collection_local(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     receiver: u32
 ) -> u32 {
-    let direct: u32 = |bounds|::stable_collection_local(program, facts, receiver);
-    let outcome: u32 = match direct != 0u32 {
-        true -> direct,
-        false -> {
-            let immutable_initializer: u32 = |bounds|::unique_immutable_init(program, receiver);
-            let row: |lowered_program|::LoweredInst = instruction(program, immutable_initializer);
-            match row.op == |lowered_program|::OP_COLLECTION_WINDOW && row.arg_b == 0u32 && row.imm_u64 == 0u64 {
-                true -> |bounds|::stable_collection_local(program, facts, row.arg_a),
-                false -> 0u32
+    peel_full_window(program, facts, receiver, 4u8)
+
+    machine peel_full_window(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        current: u32,
+        fuel: u8
+    ) -> u32
+        terminates by fuel
+    {
+        let direct: u32 = |bounds|::stable_collection_local(program, facts, current);
+        let outcome: u32 = match {
+            direct != 0u32 -> direct,
+            fuel == 0u8 || current == 0u32 -> 0u32,
+            _ -> {
+                let immutable_initializer: u32 = |bounds|::unique_immutable_init(program, current);
+                let row: |lowered_program|::LoweredInst = instruction(program, immutable_initializer);
+                match row.op == |lowered_program|::OP_COLLECTION_WINDOW && is_zero_window_start(program, row.arg_b) && row.imm_u64 == 0u64 && row.arg_a != 0u32 {
+                    true -> peel_full_window(program, facts, row.arg_a, fuel - 1u8),
+                    false -> 0u32
+                }
             }
-        }
-    };
-    outcome
+        };
+        outcome
+    }
 }
 
 machine is_len_of_collection_local(
@@ -15414,7 +15604,7 @@ machine eg_fixed_array_len_iv(
             |checks|::Interval { known: true, minimum: n, maximum: n }
         },
         false ->
-            match instruction_row.op == |lowered_program|::OP_COLLECTION_WINDOW && instruction_row.arg_b == 0u32 && instruction_row.imm_u64 == 0u64 {
+            match instruction_row.op == |lowered_program|::OP_COLLECTION_WINDOW && is_zero_window_start(program, instruction_row.arg_b) && instruction_row.imm_u64 == 0u64 {
                 true -> {
                     let base_type: u32 = |types|::reference_carrier(@facts.pool, instruction(program, instruction_row.arg_a).type_id as u32);
                     match |types|::type_kind(@facts.pool, base_type) == |types|::TY_KIND_ARRAY {
@@ -18628,7 +18818,7 @@ machine eg_length_branch_cast_holds(
     need_strict: bool8
 ) -> bool8 {
     let first_stable_local_id: u32 = |bounds|::stable_local(program, eg_peel_int_casts(program, v_arg, 4u8));
-    let first_facts_local: u32 = |bounds|::stable_collection_local(program, facts, c_arg);
+    let first_facts_local: u32 = stable_window_collection_local(program, facts, c_arg);
     scan_set(program, facts, branches, positive, true, v_arg, first_stable_local_id, c_arg, first_facts_local, need_strict, 0u64, positive.limit)
         || scan_set(program, facts, branches, negative, false, v_arg, first_stable_local_id, c_arg, first_facts_local, need_strict, 0u64, negative.limit)
 
@@ -18677,7 +18867,7 @@ machine eg_length_branch_cast_holds(
         let outcome: bool8 = match row.op != |lowered_program|::OP_COLLECTION_LENGTH {
             true -> false,
             false -> {
-                let second_facts_local: u32 = |bounds|::stable_collection_local(program, facts, row.arg_a);
+                let second_facts_local: u32 = stable_window_collection_local(program, facts, row.arg_a);
                 row.arg_a == c_arg || (c_loc != 0u32 && second_facts_local == c_loc)
             }
         };

@@ -1033,6 +1033,21 @@ public machine prove_entry_cond_orders(
         outcome
     }
 
+    machine is_zero_window_start_ext(
+        program: @|lowered_program|::LoweredProgram,
+        start: u32
+    ) -> bool8 {
+        let outcome: bool8 = match start == 0u32 {
+            true -> true,
+            false -> {
+                let start_init: u32 = immutable_origin(program, start, 4u8);
+                let start_row: |lowered_program|::LoweredInst = inst_at(program, start_init);
+                start_init != 0u32 && start_row.op == |lowered_program|::OP_CONST_UINT && start_row.imm_u64 == 0u64
+            }
+        };
+        outcome
+    }
+
     // Slice elements can change through a mutable reference. The length
     // belongs to the stable descriptor, not to any of those elements.
     machine caller_length_subject(
@@ -1040,10 +1055,10 @@ public machine prove_entry_cond_orders(
         facts: @|types|::LoweredTypes,
         collection: u32
     ) -> |lowered_program|::GuardSubject {
-        // Only a window with both endpoints omitted preserves the length
-        // by construction. A subrange needs its own bound.
-        let view: |lowered_program|::LoweredInst = inst_at(program, collection);
-        let base: u32 = match view.op == |lowered_program|::OP_COLLECTION_WINDOW && view.arg_b == 0u32 && view.imm_u64 == 0u64 {
+        // Only a full window (omitted or constant-zero start, omitted end)
+        // preserves the length by construction. A subrange needs its own bound.
+        let view: |lowered_program|::LoweredInst = inst_at(program, immutable_origin(program, collection, 4u8));
+        let base: u32 = match view.op == |lowered_program|::OP_COLLECTION_WINDOW && is_zero_window_start_ext(program, view.arg_b) && view.imm_u64 == 0u64 {
             true -> view.arg_a,
             false -> collection
         };
