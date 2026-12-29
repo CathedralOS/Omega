@@ -165,14 +165,13 @@ machine alloc_admitted_buffers(
     reaches |virtual_memory|::OsPageMemory
 {
     let type_pool_bytes: u64 = clamp_alpha_admitted_cap(BATCH_TYPE_POOL_BYTES, artifact_bytes_len);
-    let literal_pool_bytes: u64 = clamp_alpha_admitted_cap(BATCH_TYPE_POOL_BYTES, artifact_bytes_len *| 4u64);
     let functions_cap: u64 = clamp_alpha_admitted_cap(|abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY, artifact_bytes_len / 64u64);
     let blocks_cap: u64 = clamp_alpha_admitted_cap(|abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY, artifact_bytes_len / 32u64);
     let operations_cap: u64 = clamp_alpha_admitted_cap(|abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY, artifact_bytes_len / 8u64);
     let outcome: AlphaAdmittedBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(type_pool_bytes) {
         |dynamic_buffer|::CreateOutcome::Failed -> AlphaAdmittedBuffersOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_type_buf } ->
-            match |dynamic_buffer|::allocate_zeroed::<u8>(literal_pool_bytes) {
+            match |dynamic_buffer|::allocate::<u8>(0u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<u8>(move raw_type_buf);
                     AlphaAdmittedBuffersOutcome::Failed
@@ -464,7 +463,6 @@ machine compile_with_admitted_buffers(
     reaches |virtual_memory|::OsPageMemory
 {
     let input_types: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable admitted_buffers.type_buf);
-    let input_literals: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable admitted_buffers.literals);
     let input_bindings: @mutable [|abstract_ir|::ScalarBinding] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable admitted_buffers.bindings);
     let input_arguments: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable admitted_buffers.arguments);
     let evidence_indices: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable admitted_buffers.evidence_indices);
@@ -488,19 +486,31 @@ machine compile_with_admitted_buffers(
                 input_functions,
                 input_blocks,
                 input_operations,
-                input_literals
+                @mutable admitted_buffers.literals
             );
             match lowered.ok {
                 false -> failed_alpha(STAGE_DECODE, lowered.error_code, lowered.error_site),
                 true -> {
                     workspace.abstract_batch.admitted = false;
                     workspace.selected_program.admitted = false;
-                    let ext_lit_count: u64 = |abstract_ir|::admitted_external_literal_count(@workspace.input_program);
-                    match ext_lit_count > input_literals.length {
-                        true -> failed_alpha(STAGE_DECODE, |admitted_bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE, ext_lit_count),
-                        false -> {
-                            let valid_status: u32 = |stage00_admit|::validate_input_for_batches(
-                                @workspace.input_program,
+                    let input_literals: @[u8] = |dynamic_buffer|::as_slice::<u8>(@admitted_buffers.literals);
+                    let valid_status: u32 = |stage00_admit|::validate_input_for_batches(
+                        @workspace.input_program,
+                        @input_types[..],
+                        @input_bindings[..],
+                        @input_arguments[..],
+                        @evidence_indices[..],
+                        @evidence_rows[..],
+                        @input_functions[..],
+                        @input_blocks[..],
+                        @input_operations[..],
+                        @mutable workspace.abstract_batch
+                    );
+                    match valid_status != |abstract_ir|::ADMIT_OK {
+                        true -> failed_alpha(STAGE_ADMIT, valid_status, workspace.abstract_batch.refusal_site),
+                        false ->
+                            compile_admitted(
+                                workspace,
                                 @input_types[..],
                                 @input_bindings[..],
                                 @input_arguments[..],
@@ -509,26 +519,9 @@ machine compile_with_admitted_buffers(
                                 @input_functions[..],
                                 @input_blocks[..],
                                 @input_operations[..],
-                                @mutable workspace.abstract_batch
-                            );
-                            match valid_status != |abstract_ir|::ADMIT_OK {
-                                true -> failed_alpha(STAGE_ADMIT, valid_status, workspace.abstract_batch.refusal_site),
-                                false ->
-                                    compile_admitted(
-                                        workspace,
-                                        @input_types[..],
-                                        @input_bindings[..],
-                                        @input_arguments[..],
-                                        @evidence_indices[..],
-                                        @evidence_rows[..],
-                                        @input_functions[..],
-                                        @input_blocks[..],
-                                        @input_operations[..],
-                                        @input_literals[..ext_lit_count],
-                                        image_output
-                                    )
-                            }
-                        }
+                                input_literals,
+                                image_output
+                            )
                     }
                 }
             }
@@ -550,6 +543,7 @@ public machine compile_psiart_v4_to_alpha_with_bufs(
     input_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
     input_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
     input_operations: @mutable [|abstract_ir|::AdmittedOpInput],
+    input_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     batch_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
     batch_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
     batch_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
@@ -601,6 +595,7 @@ public machine compile_psiart_v4_to_alpha_with_bufs(
                 input_functions,
                 input_blocks,
                 input_operations,
+                input_literals,
                 inspection_scratch
             );
             match lowered.ok {
@@ -674,7 +669,6 @@ public machine compile_psiart_v4_to_alpha_with_bufs(
                                                             mutable symbols_buffer: |dynamic_buffer|::DynamicBuffer<|alpha|::AlphaPackageSymbol> = move raw_syms;
                                                             mutable carriers_buffer: |dynamic_buffer|::DynamicBuffer<|selected_ir|::ParameterCarrier> = move raw_carriers;
                                                             mutable alpha_funcs_buffer: |dynamic_buffer|::DynamicBuffer<u64> = move raw_alpha_funcs;
-                                                            let empty_literals: [u8; 0] = [];
                                                             let outcome: AlphaNativeResult = compile_alpha_batches(
                                                                 workspace,
                                                                 bound_functions,
@@ -702,7 +696,7 @@ public machine compile_psiart_v4_to_alpha_with_bufs(
                                                                 @input_functions[..],
                                                                 @input_blocks[..],
                                                                 @input_operations[..],
-                                                                @empty_literals[..],
+                                                                |dynamic_buffer|::as_slice::<u8>(input_literals),
                                                                 batch_functions,
                                                                 batch_blocks,
                                                                 batch_terminators,
@@ -750,7 +744,7 @@ machine decode_artifact(
     input_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
     input_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
     input_operations: @mutable [|abstract_ir|::AdmittedOpInput],
-    input_literals: @mutable [u8]
+    input_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8>
 ) -> |admitted_bridge|::BlockTranslationStatus
     reaches |virtual_memory|::OsPageMemory
     requires input_bindings.length <= ADMITTED_SLICE_U32_LIMIT
@@ -761,7 +755,7 @@ machine decode_artifact(
     requires input_blocks.length <= ADMITTED_SLICE_U32_LIMIT
     requires input_operations.length <= ADMITTED_SLICE_U32_LIMIT
 {
-    |psiart_storage|::inspect_and_lower_to_admitted_hosted_with_literals(
+    |psiart_storage|::inspect_and_lower_to_admitted_hosted(
         artifact_bytes,
         |closed_module|::default_load_limits(),
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
@@ -774,8 +768,7 @@ machine decode_artifact(
         input_functions,
         input_blocks,
         input_operations,
-        input_literals,
-        true
+        input_literals
     )
 }
 
@@ -791,7 +784,7 @@ machine compile_admitted(
     input_functions: @[|abstract_ir|::AdmittedFunctionInput],
     input_blocks: @[|abstract_ir|::AdmittedBlockInput],
     input_operations: @[|abstract_ir|::AdmittedOpInput],
-    external_literals: @[u8],
+    literal_bytes: @[u8],
     image_output: @mutable [u8]
 ) -> AlphaNativeResult
     reaches |virtual_memory|::OsPageMemory
@@ -842,7 +835,7 @@ machine compile_admitted(
                                 input_functions,
                                 input_blocks,
                                 input_operations,
-                                external_literals,
+                                literal_bytes,
                                 image_output,
                                 limit,
                                 total
@@ -870,7 +863,7 @@ machine compile_with_stage_buffers(
     input_functions: @[|abstract_ir|::AdmittedFunctionInput],
     input_blocks: @[|abstract_ir|::AdmittedBlockInput],
     input_operations: @[|abstract_ir|::AdmittedOpInput],
-    external_literals: @[u8],
+    literal_bytes: @[u8],
     image_output: @mutable [u8],
     limit: u64,
     total: u64
@@ -931,7 +924,7 @@ machine compile_with_stage_buffers(
         input_functions,
         input_blocks,
         input_operations,
-        external_literals,
+        literal_bytes,
         batch_functions,
         batch_blocks,
         batch_terminators,
@@ -1252,7 +1245,7 @@ machine emit_alpha_batch(
     bound_terminators: @[|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @[|bound_ir|::TrappingInteger],
     bound_argument_rows: @[|bound_ir|::CallArgument],
-    external_literals: @[u8],
+    literal_bytes: @[u8],
     alpha_labels: @mutable [u64],
     alpha_functions: @mutable [u64],
     alpha_symbols: @mutable [|alpha|::AlphaPackageSymbol],
@@ -1261,7 +1254,7 @@ machine emit_alpha_batch(
     first: u64,
     total: u64
 ) -> AlphaNativeResult {
-    let outcome: |link|::Outcome = |link|::append_with_literals(
+    let outcome: |link|::Outcome = |link|::append(
         @workspace.bound_program,
         bound_functions,
         bound_parameter_moves,
@@ -1270,7 +1263,7 @@ machine emit_alpha_batch(
         bound_terminators,
         bf_trapping,
         bound_argument_rows,
-        external_literals,
+        literal_bytes,
         first,
         total,
         workspace.progress,
@@ -1469,7 +1462,7 @@ machine compile_alpha_batches(
     admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
     admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
     admitted_operations: @[|abstract_ir|::AdmittedOpInput],
-    external_literals: @[u8],
+    literal_bytes: @[u8],
     bt_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
     bt_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
     bt_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
@@ -1560,7 +1553,7 @@ machine compile_alpha_batches(
                         bound_terminators,
                         bf_trapping,
                         bound_argument_rows,
-                        external_literals,
+                        literal_bytes,
                         alpha_labels,
                         alpha_functions,
                         alpha_symbols,
@@ -1618,7 +1611,7 @@ machine compile_alpha_batches(
                                         admitted_functions,
                                         admitted_blocks,
                                         admitted_operations,
-                                        external_literals,
+                                        literal_bytes,
                                         bt_functions,
                                         bt_blocks,
                                         bt_terminators,

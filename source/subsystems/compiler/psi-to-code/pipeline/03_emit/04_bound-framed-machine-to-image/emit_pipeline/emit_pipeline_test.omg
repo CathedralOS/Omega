@@ -127,6 +127,7 @@ machine emit_batch_with_limits(
     requires text_byte_limit <= buffers.workspace.text_bytes.length && output_byte_limit <= buffers.image_output.length
 {
     |emitter|::emit_batch(
+        "",
         @mutable buffers.workspace.text_bytes[..text_byte_limit],
         @buffers.bound,
         @buffers.import_entries[..],
@@ -208,6 +209,7 @@ machine emit_into_mapped_slice_limit(
     requires output_byte_limit <= buffers.image_output.length
 {
     |emitter|::emit_into_mapped_slice(
+        "",
         @mutable buffers.workspace.text_bytes[..],
         @buffers.bound,
         @buffers.import_entries[..],
@@ -298,6 +300,7 @@ machine emit_alpha_batch(
     total_functions: u64
 ) -> |emitter|::EmittedNativeImage {
     |alpha_image|::emit_alpha_batched_image(
+        "",
         @mutable buffers.workspace.text_bytes[..],
         @buffers.bound,
         @buffers.bf_functions[..],
@@ -1335,6 +1338,7 @@ public machine test_streamed_call_images(
         first: u64
     ) -> |emitter|::EmittedNativeImage {
         |emitter|::emit_batch_with_storage(
+            "",
             storage,
             @mutable bufs.workspace.text_bytes[..],
             @bufs.bound,
@@ -4196,6 +4200,7 @@ machine run_alpha_chain_batches(
     };
     seed_alpha_chain_batch(buffers, first_index, batch_count, total_functions);
     let outcome: |emitter|::EmittedNativeImage = |alpha_image|::emit_alpha_batched_image(
+        "",
         text_store,
         @buffers.bound,
         @buffers.bf_functions[..],
@@ -7160,6 +7165,7 @@ public machine test_emit_exceeds_legacy_128_import_and_8kib_ceilings(
         total_fns: u64
     ) -> |emitter|::EmittedNativeImage {
         |emitter|::emit_batch(
+            "",
             @mutable state.workspace.text_bytes[..],
             @state.bound,
             entries,
@@ -7881,6 +7887,7 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
         state.bf_terminators[1] = |test_support|::return_register(0u8);
         state.bf_terminators[2] = |test_support|::return_register(0u8);
         let relaxed_elf: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
+            "",
             @mutable text_slice[..40960u64],
             @state.bound,
             @state.import_entries[..],
@@ -8096,6 +8103,7 @@ public machine test_emit_macho_exceeds_15_dylib_roster_cap(
 
         // Positive twin 1: `macos_x86_64` with 19 distinct Mach-O dylibs (libSystem + 18 imports).
         let x64_macho: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
+            "",
             @mutable state.workspace.text_bytes[..],
             @state.bound,
             @entries[..],
@@ -8159,6 +8167,7 @@ public machine test_emit_macho_exceeds_15_dylib_roster_cap(
         state.bound.target_arch = |bound_ir|::BOUND_ARCH_AARCH64;
         state.bound.abi = 4u8;
         let arm64_macho: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
+            "",
             @mutable state.workspace.text_bytes[..],
             @state.bound,
             @entries[..],
@@ -8211,6 +8220,7 @@ public machine test_emit_macho_exceeds_15_dylib_roster_cap(
         // Fail-closed negative twin: empty library path on the 18th dylib must be refused.
         entries[17].library_len = 0u32;
         let bad_dylib: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
+            "",
             @mutable state.workspace.text_bytes[..],
             @state.bound,
             @entries[..],

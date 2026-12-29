@@ -30,6 +30,7 @@ const ALPHA_INLINE_LABELS: u64 = 64u64;
 const ALPHA_INLINE_FUNCTIONS: u64 = 16u64;
 
 machine encode_alpha_with_scratch(
+    literal_bytes: @[u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
     bound_functions: @[|bound_ir|::BoundFunctionEntry],
     bound_parameter_moves: @[|bound_ir|::ParameterMove],
@@ -44,6 +45,7 @@ machine encode_alpha_with_scratch(
     alpha_functions: @mutable [u64]
 ) -> EmittedNativeImage {
     let outcome: EmittedNativeImage = match |alpha|::encode(
+            literal_bytes,
             bound,
             bound_functions,
             bound_parameter_moves,
@@ -75,6 +77,7 @@ machine encode_alpha_with_scratch(
 }
 
 machine encode_alpha_inline(
+    literal_bytes: @[u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
     bound_functions: @[|bound_ir|::BoundFunctionEntry],
     bound_parameter_moves: @[|bound_ir|::ParameterMove],
@@ -89,6 +92,7 @@ machine encode_alpha_inline(
     mutable alpha_labels: [u64; ALPHA_INLINE_LABELS];
     mutable alpha_functions: [u64; ALPHA_INLINE_FUNCTIONS];
     encode_alpha_with_scratch(
+        literal_bytes,
         bound,
         bound_functions,
         bound_parameter_moves,
@@ -105,6 +109,7 @@ machine encode_alpha_inline(
 }
 
 machine encode_alpha_dynamic(
+    literal_bytes: @[u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
     bound_functions: @[|bound_ir|::BoundFunctionEntry],
     bound_parameter_moves: @[|bound_ir|::ParameterMove],
@@ -138,6 +143,7 @@ machine encode_alpha_dynamic(
                     mutable alpha_labels_buffer: |dynamic_buffer|::DynamicBuffer<u64> = move raw_labels;
                     mutable alpha_functions_buffer: |dynamic_buffer|::DynamicBuffer<u64> = move raw_funcs;
                     let result: EmittedNativeImage = encode_alpha_with_scratch(
+                        literal_bytes,
                         bound,
                         bound_functions,
                         bound_parameter_moves,
@@ -161,6 +167,7 @@ machine encode_alpha_dynamic(
 }
 
 machine encode_alpha_tiered(
+    literal_bytes: @[u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
     bound_functions: @[|bound_ir|::BoundFunctionEntry],
     bound_parameter_moves: @[|bound_ir|::ParameterMove],
@@ -177,6 +184,7 @@ machine encode_alpha_tiered(
     transition bound.block_count <= ALPHA_INLINE_LABELS && bound.function_count <= ALPHA_INLINE_FUNCTIONS {
         true ->
             encode_alpha_inline(
+                literal_bytes,
                 bound,
                 bound_functions,
                 bound_parameter_moves,
@@ -190,6 +198,7 @@ machine encode_alpha_tiered(
             ),
         false ->
             encode_alpha_dynamic(
+                literal_bytes,
                 bound,
                 bound_functions,
                 bound_parameter_moves,
@@ -337,6 +346,7 @@ machine hosted_text_length(
 // A fresh request consumes any pending continuation, even on failure.
 // Keep text and relocations private until every function has an offset.
 public machine emit_batch(
+    literal_bytes: @[u8],
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
     import_entries: @[|publication|::ExternalImportEntry],
@@ -381,6 +391,7 @@ public machine emit_batch(
         |hosted_image|::HostedStorageOutcome::Ok { storage as initial } -> {
             mutable storage: |hosted_image|::HostedStorage = move initial;
             let result: EmittedNativeImage = emit_batch_with_storage(
+                literal_bytes,
                 @mutable storage,
                 text_store,
                 bound,
@@ -427,6 +438,7 @@ public machine emit_batch(
 }
 
 public machine emit_batch_with_storage(
+    literal_bytes: @[u8],
     storage: @mutable |hosted_image|::HostedStorage,
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
@@ -536,6 +548,7 @@ public machine emit_batch_with_storage(
             failed_emit(EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
         first == 0 && total == bound.function_count ->
             encode_alpha_tiered(
+                literal_bytes,
                 bound,
                 bf_functions,
                 bf_parameter_moves,
@@ -716,6 +729,7 @@ public machine link_image(
 // sections, text, and signatures directly into `mapped_output` with zero
 // intermediate full-image staging copy and fails closed on an empty slice.
 public machine emit_into_mapped_slice(
+    literal_bytes: @[u8],
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
     import_entries: @[|publication|::ExternalImportEntry],
@@ -755,6 +769,7 @@ public machine emit_into_mapped_slice(
         true -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
         false ->
             emit_batch(
+                literal_bytes,
                 text_store,
                 bound,
                 import_entries,

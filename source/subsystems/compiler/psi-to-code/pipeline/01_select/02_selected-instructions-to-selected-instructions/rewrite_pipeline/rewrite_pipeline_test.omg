@@ -65,6 +65,7 @@ machine seed_rewrite_program(
     target_architecture: u8
 ) {
     buffers.selected_program.admitted = true;
+    buffers.selected_program.literals.count = 0u64;
     buffers.selected_program.refusal_code = |selected_ir|::SELECT_OK;
     buffers.selected_program.target_arch = target_architecture;
     buffers.selected_program.entry_machine_id = 1u64;
@@ -197,6 +198,7 @@ machine rewrite_program(
     reaches |virtual_memory|::OsPageMemory
 {
     |stage02|::rewrite_selected_instructions(
+        "",
         @mutable buffers.selected_program,
         @mutable buffers.si_functions[..],
         @mutable buffers.si_blocks[..],
@@ -217,6 +219,7 @@ machine rewrite_program_with_workspace(
     reaches |virtual_memory|::OsPageMemory
 {
     |stage02|::rewrite_with_workspace(
+        "",
         @mutable buffers.selected_program,
         @mutable buffers.si_functions[..],
         @mutable buffers.si_blocks[..],
@@ -5195,18 +5198,6 @@ public machine test_address_cse_same_block_guards(
 
     // 6. Positive + negative twin: identical LITERAL_ADDRESS bytes CSE, distinct bytes remain distinct.
     seed_rewrite_program(buffers, |selected_ir|::SEL_ARCH_AARCH64);
-    buffers.selected_program.literals.bytes[0u64] = 97u8;
-    buffers.selected_program.literals.bytes[1u64] = 98u8;
-    buffers.selected_program.literals.bytes[2u64] = 99u8;
-    buffers.selected_program.literals.bytes[3u64] = 100u8;
-    buffers.selected_program.literals.bytes[4u64] = 97u8;
-    buffers.selected_program.literals.bytes[5u64] = 98u8;
-    buffers.selected_program.literals.bytes[6u64] = 99u8;
-    buffers.selected_program.literals.bytes[7u64] = 100u8;
-    buffers.selected_program.literals.bytes[8u64] = 101u8;
-    buffers.selected_program.literals.bytes[9u64] = 102u8;
-    buffers.selected_program.literals.bytes[10u64] = 103u8;
-    buffers.selected_program.literals.bytes[11u64] = 104u8;
     buffers.selected_program.literals.count = 12u64;
     buffers.selected_program.function_count = 1u64;
     buffers.selected_program.block_count = 1u64;
@@ -5221,7 +5212,19 @@ public machine test_address_cse_same_block_guards(
     buffers.si_instructions[4u64] = |support|::store_gpr64(0u16, 8u32, 2u16);
     buffers.si_instructions[5u64] = |support|::store_gpr64(0u16, 16u32, 3u16);
     buffers.si_terminators[0u64] = |support|::return_unit();
-    assert_rewrite_ok(buffers, address_offset_only);
+    let status: u32 = |stage02|::rewrite_selected_instructions(
+        "abcdabcdefgh",
+        @mutable buffers.selected_program,
+        @mutable buffers.si_functions[..],
+        @mutable buffers.si_blocks[..],
+        @mutable buffers.si_instructions[..],
+        @mutable buffers.si_terminators[..],
+        @mutable buffers.si_trapping[..],
+        @mutable buffers.si_arg_vregs[..],
+        @mutable buffers.si_arg_param_bits[..],
+        address_offset_only
+    );
+    |support|::require_true(status == |selected_ir|::REWRITE_OK);
     |support|::require_true(buffers.si_blocks[0u64].instructions_len == 5u64);
     |support|::require_true(buffers.si_instructions[2u64].source_right_vreg == 1u16);
     |support|::require_true(buffers.si_instructions[3u64].source_right_vreg == 1u16);

@@ -1956,3 +1956,31 @@ public machine arithmetic_builders_share_only_the_kernel_term_arena()
     |source_graph|::source_graph_release(move clean_graph);
     |x4_tests_helpers|::require_true(matched);
 }
+
+public machine test_native_literal_storage()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable step: MemoryGraphStep = new_step();
+    add_file(
+        @mutable step,
+        "compiler/psi-to-code/driver/good.omg",
+        "// use_external_literals\nmachine append() { let text: @[u8] = \"machine append_with_literals\"; }"
+    );
+    add_file(@mutable step, "compiler/psi/other.omg", "machine append_with_literals() {}");
+    let clean: bool8 = |text_list|::text_list_count(@step.violations) == 0u64;
+    add_file(@mutable step, "compiler/psi-to-code/driver/admit.omg", "machine admit(use_external_literals: bool8) {}");
+    add_file(@mutable step, "compiler/psi-to-code/targets/link.omg", "machine append_with_literals() {}");
+    add_file(@mutable step, "compiler/psi-to-code/targets/encode.omg", "machine encode_package_relocatable_with_external_literals() {}");
+    add_file(@mutable step, "compiler/psi-to-code/driver/scratch.omg", "machine lower_with_scratch_and_literals() {}");
+    add_file(@mutable step, "compiler/psi-to-code/pipeline/batch.omg", "machine copy() { output.literals . bytes[0] = 1; }");
+    add_file(@mutable step, "compiler/psi-to-code/representations/machine-forms/literals.omg", "data Pool { count: u64; external_count: u64; }");
+    let rejected: bool8 = |text_list|::text_list_count(@step.violations) == 6u64;
+    let MemoryGraphStep { graph, violations } = move step;
+    |source_graph|::source_graph_release(move graph);
+    |text_list|::text_list_release(move violations);
+    |x4_tests_helpers|::require_true(clean && rejected);
+}

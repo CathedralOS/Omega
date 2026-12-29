@@ -520,6 +520,7 @@ public machine test_rewrite_and_dead_code_elimination(
     };
     let all_sel: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK };
     let rewrite_status: u32 = |pipeline|::rewrite_selected_instructions(
+        "",
         @mutable bufs.selected_program,
         @mutable bufs.si_functions[..],
         @mutable bufs.si_blocks[..],
@@ -552,6 +553,7 @@ public machine test_rewrite_and_dead_code_elimination(
     };
     bufs.si_terminators[0u64].condition_vreg = 1u64;
     let dce_status: u32 = |pipeline|::rewrite_selected_instructions(
+        "",
         @mutable bufs.selected_program,
         @mutable bufs.si_functions[..],
         @mutable bufs.si_blocks[..],
@@ -568,6 +570,7 @@ public machine test_rewrite_and_dead_code_elimination(
     // Reject an unadmitted program and an oversized block count.
     bufs.selected_program.block_count = bufs.si_blocks.length + 1u64;
     let bad_span: u32 = |pipeline|::rewrite_selected_instructions(
+        "",
         @mutable bufs.selected_program,
         @mutable bufs.si_functions[..],
         @mutable bufs.si_blocks[..],
@@ -583,6 +586,7 @@ public machine test_rewrite_and_dead_code_elimination(
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.admitted = false;
     require_ok(|pipeline|::rewrite_selected_instructions(
+        "",
         @mutable bufs.selected_program,
         @mutable bufs.si_functions[..],
         @mutable bufs.si_blocks[..],
@@ -1000,6 +1004,7 @@ public machine test_dead_chains_and_return_dependencies(
         ..
     };
     require_ok(|pipeline|::rewrite_selected_instructions(
+        "",
         @mutable bufs.selected_program,
         @mutable bufs.si_functions[..],
         @mutable bufs.si_blocks[..],
@@ -1040,6 +1045,7 @@ public machine test_dead_chains_and_return_dependencies(
     };
     bufs.si_terminators[2] = bufs.si_terminators[1];
     require_ok(|pipeline|::rewrite_selected_instructions(
+        "",
         @mutable bufs.selected_program,
         @mutable bufs.si_functions[..],
         @mutable bufs.si_blocks[..],
@@ -1108,6 +1114,7 @@ public machine test_reject_missing_function_spans_before_rewriting(
     };
     bufs.si_terminators[0] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_CRASH, .. };
     require_ok(|pipeline|::rewrite_selected_instructions(
+        "",
         @mutable bufs.selected_program,
         @mutable bufs.si_functions[..],
         @mutable bufs.si_blocks[..],
@@ -1122,6 +1129,7 @@ public machine test_reject_missing_function_spans_before_rewriting(
     bufs.selected_program.admitted = true;
     bufs.selected_program.function_count = 0;
     require_ok(|pipeline|::rewrite_selected_instructions(
+        "",
         @mutable bufs.selected_program,
         @mutable bufs.si_functions[..],
         @mutable bufs.si_blocks[..],
@@ -1137,6 +1145,7 @@ public machine test_reject_missing_function_spans_before_rewriting(
     bufs.si_functions[0].blocks_len = 1;
     bufs.si_functions[1] = bufs.si_functions[0];
     require_ok(|pipeline|::rewrite_selected_instructions(
+        "",
         @mutable bufs.selected_program,
         @mutable bufs.si_functions[..],
         @mutable bufs.si_blocks[..],
@@ -1150,6 +1159,7 @@ public machine test_reject_missing_function_spans_before_rewriting(
     bufs.selected_program.admitted = true;
     bufs.selected_program.function_count = bufs.si_functions.length + 1;
     require_ok(|pipeline|::rewrite_selected_instructions(
+        "",
         @mutable bufs.selected_program,
         @mutable bufs.si_functions[..],
         @mutable bufs.si_blocks[..],

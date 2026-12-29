@@ -1,3 +1,4 @@
+use {backend_isa_alpha}/tape.omg as alpha_tape;
 use {psi_artifact_codec}/publication/test_publish_storage.omg as pub_test_storage;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -6459,7 +6460,7 @@ public machine test_alpha_byte_views_retain_the_published_literal_pool(
     );
     require_ok(compiled.admitted && compiled.image_byte_length > 0 && compiled.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_batch.literals.count == 4);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_batch.literals.bytes[0] == 97 && bufs.bridge_workspace.pipeline_workspace.abstract_batch.literals.bytes[3] == 33);
+    require_ok(bufs.image_output[|alpha_tape|::ENTRY_STUB_BYTES] == 97 && bufs.image_output[|alpha_tape|::ENTRY_STUB_BYTES + 3u64] == 33);
 }
 
 public machine test_byte_sequence_literal_lowering(

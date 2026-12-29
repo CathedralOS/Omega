@@ -387,6 +387,7 @@ machine ab_alloc(
 }
 
 machine run_riscv64_pipeline(
+    literal_bytes: @[u8],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     admitted_types: @[u8],
     admitted_bindings: @[|abstract_ir|::ScalarBinding],
@@ -402,6 +403,7 @@ machine run_riscv64_pipeline(
 {
     workspace.completed = AllocationSummary { .. };
     let res: CanonicalNativeResult = |riscv64|::compile_riscv64(
+        literal_bytes,
         input,
         admitted_types,
         admitted_bindings,
@@ -427,6 +429,7 @@ machine run_riscv64_pipeline(
 }
 
 machine run_canonical_native_pipeline(
+    literal_bytes: @[u8],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     admitted_types: @[u8],
     admitted_bindings: @[|abstract_ir|::ScalarBinding],
@@ -446,6 +449,7 @@ machine run_canonical_native_pipeline(
     let no_import_entries: [|publication|::ExternalImportEntry; 0] = [];
     let no_import_bytes: [u8; 0] = [];
     run_canonical_native_pipeline_with_imports(
+        literal_bytes,
         input,
         @no_import_entries[..],
         @no_import_bytes[..],
@@ -466,6 +470,7 @@ machine run_canonical_native_pipeline(
 }
 
 machine run_canonical_native_pipeline_with_imports(
+    literal_bytes: @[u8],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     import_entries: @[|publication|::ExternalImportEntry],
     import_names: @[u8],
@@ -490,6 +495,7 @@ machine run_canonical_native_pipeline_with_imports(
     let outcome: CanonicalNativeResult = match |pcc_gate|::profile_requires_native_pcc(selected_profile) {
         false ->
             run_canonical_native_pipeline_no_pcc(
+                literal_bytes,
                 input,
                 admitted_types,
                 admitted_bindings,
@@ -519,6 +525,7 @@ machine run_canonical_native_pipeline_with_imports(
                     },
                 |pcc_psi|::PsiExtractOutcome::Ok { index as owned_index } -> {
                     let verified: CanonicalNativeResult = run_canonical_native_pipeline_with_checked_psi(
+                        literal_bytes,
                         input,
                         import_entries,
                         import_names,
@@ -548,6 +555,7 @@ machine run_canonical_native_pipeline_with_imports(
 }
 
 machine run_canonical_native_pipeline_no_pcc(
+    literal_bytes: @[u8],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     admitted_types: @[u8],
     admitted_bindings: @[|abstract_ir|::ScalarBinding],
@@ -568,6 +576,7 @@ machine run_canonical_native_pipeline_no_pcc(
     let outcome: CanonicalNativeResult = match riscv_target {
         true ->
             run_riscv64_pipeline(
+                literal_bytes,
                 input,
                 admitted_types,
                 admitted_bindings,
@@ -581,6 +590,7 @@ machine run_canonical_native_pipeline_no_pcc(
             ),
         false ->
             run_non_riscv64_pipeline_alpha_or_err(
+                literal_bytes,
                 input,
                 admitted_types,
                 admitted_bindings,
@@ -600,6 +610,7 @@ machine run_canonical_native_pipeline_no_pcc(
 }
 
 machine run_canonical_native_pipeline_with_checked_psi(
+    literal_bytes: @[u8],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     import_entries: @[|publication|::ExternalImportEntry],
     import_names: @[u8],
@@ -626,6 +637,7 @@ machine run_canonical_native_pipeline_with_checked_psi(
     transition riscv_target {
         true ->
             run_riscv64_pipeline(
+                literal_bytes,
                 input,
                 admitted_types,
                 admitted_bindings,
@@ -639,6 +651,7 @@ machine run_canonical_native_pipeline_with_checked_psi(
             ),
         false ->
             run_non_riscv64_pipeline(
+                literal_bytes,
                 input,
                 import_entries,
                 import_names,
@@ -662,6 +675,7 @@ machine run_canonical_native_pipeline_with_checked_psi(
     }
 
     machine run_non_riscv64_pipeline(
+        literal_bytes: @[u8],
         input: @|abstract_ir|::AdmittedNativeInputProgram,
         import_entries: @[|publication|::ExternalImportEntry],
         import_names: @[u8],
@@ -748,6 +762,7 @@ machine run_canonical_native_pipeline_with_checked_psi(
                         mutable result: CanonicalNativeResult = match selected_profile == |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP {
                             true ->
                                 run_alpha_canonical_pipeline(
+                                    literal_bytes,
                                     input,
                                     admitted_types,
                                     admitted_bindings,
@@ -764,6 +779,7 @@ machine run_canonical_native_pipeline_with_checked_psi(
                                 ),
                             false ->
                                 run_hosted_streamed_pipeline(
+                                    literal_bytes,
                                     input,
                                     import_entries,
                                     import_names,
@@ -796,6 +812,7 @@ machine run_canonical_native_pipeline_with_checked_psi(
 }
 
 machine run_non_riscv64_pipeline_alpha_or_err(
+    literal_bytes: @[u8],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     admitted_types: @[u8],
     admitted_bindings: @[|abstract_ir|::ScalarBinding],
@@ -880,6 +897,7 @@ machine run_non_riscv64_pipeline_alpha_or_err(
                     },
                 false -> {
                     mutable result: CanonicalNativeResult = run_alpha_canonical_pipeline(
+                        literal_bytes,
                         input,
                         admitted_types,
                         admitted_bindings,
@@ -2068,6 +2086,7 @@ machine build_hosted_ipra_session(
 // =========================================================================
 
 machine stream_wave_entries(
+    literal_bytes: @[u8],
     storage: @mutable |hosted_image|::HostedStorage,
     ipra_session: @mutable |ipra_pass|::StreamIpraSession,
     sorted_ids: @[u64],
@@ -2130,6 +2149,7 @@ machine stream_wave_entries(
             let wave_entry: |ipra_pass|::StreamWaveEntry = |ipra_pass|::stream_wave_entry(ipra_session, entry_cursor);
             let target_fn: u64 = wave_entry.function_index as u64;
             let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_streamed_function_with_buffers(
+                literal_bytes,
                 carriers,
                 input,
                 ad_types,
@@ -2313,6 +2333,7 @@ machine stream_wave_entries(
                                             },
                                         false ->
                                             stream_wave_entries(
+                                                literal_bytes,
                                                 storage,
                                                 ipra_session,
                                                 sorted_ids,
@@ -2380,6 +2401,7 @@ machine stream_wave_entries(
 }
 
 machine stream_all_waves(
+    literal_bytes: @[u8],
     storage: @mutable |hosted_image|::HostedStorage,
     ipra_session: @mutable |ipra_pass|::StreamIpraSession,
     sorted_ids: @[u64],
@@ -2463,6 +2485,7 @@ machine stream_all_waves(
                     },
                 false -> {
                     let wave_res: StreamPhaseOutcome = stream_wave_entries(
+                        literal_bytes,
                         storage,
                         ipra_session,
                         sorted_ids,
@@ -2513,6 +2536,7 @@ machine stream_all_waves(
                         true -> wave_res,
                         false ->
                             stream_all_waves(
+                                literal_bytes,
                                 storage,
                                 ipra_session,
                                 sorted_ids,
@@ -2876,6 +2900,7 @@ machine alloc_alpha_slabs(
 }
 
 machine run_hosted_stream_encode_phase(
+    literal_bytes: @[u8],
     storage: @mutable |hosted_image|::HostedStorage,
     emit_link: @mutable EmitLinkBufs,
     input: @|abstract_ir|::AdmittedNativeInputProgram,
@@ -2970,6 +2995,7 @@ machine run_hosted_stream_encode_phase(
                                 |ipra_pass|::StreamIpraSessionOutcome::Ready { session as raw_sess } -> {
                                     mutable ipra_session: |ipra_pass|::StreamIpraSession = move raw_sess;
                                     let res_run: StreamPhaseOutcome = run_with_stage_slabs(
+                                        literal_bytes,
                                         storage,
                                         @mutable ipra_session,
                                         @ids_sl[..],
@@ -3010,6 +3036,7 @@ machine run_hosted_stream_encode_phase(
     outcome
 
     machine run_with_stage_slabs(
+        literal_bytes: @[u8],
         storage: @mutable |hosted_image|::HostedStorage,
         ipra_session: @mutable |ipra_pass|::StreamIpraSession,
         sorted_ids: @[u64],
@@ -3058,6 +3085,7 @@ machine run_hosted_stream_encode_phase(
             StreamPhase1SlabsOutcome::Ready { slabs as raw_slabs } -> {
                 mutable slabs: StreamPhase1Slabs = move raw_slabs;
                 let ran: StreamPhaseOutcome = dispatch_stream_phase1(
+                    literal_bytes,
                     @mutable slabs,
                     storage,
                     emit_link,
@@ -3090,6 +3118,7 @@ machine run_hosted_stream_encode_phase(
     }
 
     machine dispatch_stream_phase1(
+        literal_bytes: @[u8],
         slabs: @mutable StreamPhase1Slabs,
         storage: @mutable |hosted_image|::HostedStorage,
         emit_link: @mutable EmitLinkBufs,
@@ -3141,6 +3170,7 @@ machine run_hosted_stream_encode_phase(
         let s_bf_ar: @mutable [|bound_ir|::CallArgument] = |dynamic_buffer|::as_mut_slice::<|bound_ir|::CallArgument>(@mutable slabs.bf_bufs.arguments);
         let wave_count: u64 = |ipra_pass|::stream_wave_count(ipra_session);
         stream_all_waves(
+            literal_bytes,
             storage,
             ipra_session,
             sorted_ids,
@@ -3404,6 +3434,7 @@ machine run_hosted_link_phase(
 }
 
 machine run_hosted_streamed_pipeline(
+    literal_bytes: @[u8],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     import_entries: @[|publication|::ExternalImportEntry],
     import_names: @[u8],
@@ -3460,6 +3491,7 @@ machine run_hosted_streamed_pipeline(
                     workspace.emit_workspace.state.psi_fingerprint = published_pcc.terminal.program_fingerprint;
                     mutable hosted_storage: |hosted_image|::HostedStorage = move raw_storage;
                     let phase1: StreamPhaseOutcome = run_hosted_stream_encode_phase(
+                        literal_bytes,
                         @mutable hosted_storage,
                         @mutable emit_link,
                         input,
@@ -3702,6 +3734,7 @@ machine alpha_canonical_batch_end(
 }
 
 machine run_alpha_canonical_batches(
+    literal_bytes: @[u8],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @[u8],
     ad_bindings: @[|abstract_ir|::ScalarBinding],
@@ -3764,6 +3797,7 @@ machine run_alpha_canonical_batches(
     terminates by remaining
 {
     let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_batch_with_buffers(
+        literal_bytes,
         carriers,
         input,
         ad_types,
@@ -3953,6 +3987,7 @@ machine run_alpha_canonical_batches(
                                 s_bf_tm,
                                 s_bf_tr,
                                 s_bf_ar,
+                                literal_bytes,
                                 first,
                                 total,
                                 progress,
@@ -3981,6 +4016,7 @@ machine run_alpha_canonical_batches(
                                             match next_limit > limit {
                                                 true ->
                                                     run_alpha_canonical_batches(
+                                                        literal_bytes,
                                                         input,
                                                         ad_types,
                                                         ad_bindings,
@@ -4212,6 +4248,7 @@ machine run_alpha_canonical_batches(
 }
 
 machine run_alpha_canonical_pipeline(
+    literal_bytes: @[u8],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @[u8],
     ad_bindings: @[|abstract_ir|::ScalarBinding],
@@ -4254,6 +4291,7 @@ machine run_alpha_canonical_pipeline(
                 AlphaSlabsOutcome::Ready { slabs as raw_slabs } -> {
                     mutable slabs: AlphaSlabs = move raw_slabs;
                     let ran: CanonicalNativeResult = dispatch_alpha_slabs(
+                        literal_bytes,
                         @mutable slabs,
                         input,
                         ad_types,
@@ -4279,6 +4317,7 @@ machine run_alpha_canonical_pipeline(
     compiled
 
     machine dispatch_alpha_slabs(
+        literal_bytes: @[u8],
         slabs: @mutable AlphaSlabs,
         input: @|abstract_ir|::AdmittedNativeInputProgram,
         ad_types: @[u8],
@@ -4365,6 +4404,7 @@ machine run_alpha_canonical_pipeline(
                             bt_ar.length
                         );
                         run_alpha_canonical_batches(
+                            literal_bytes,
                             input,
                             ad_types,
                             ad_bindings,

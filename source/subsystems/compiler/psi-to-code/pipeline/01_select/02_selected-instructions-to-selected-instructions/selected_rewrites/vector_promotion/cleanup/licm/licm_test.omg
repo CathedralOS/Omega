@@ -317,10 +317,17 @@ public machine test_pointer_origins_escapes_and_loop_write_summary()
     ];
 
     mutable pointer_origins: [|write_and_pointer_analysis|::PtrOrigin; 8];
+    let no_images: [|write_and_pointer_analysis|::PublishedLiteralFact; 0] = [];
+    mutable no_interned: [|write_and_pointer_analysis|::LiteralInternerEntry; 0];
+    mutable no_metadata: [u8; 0];
     let pointer_escapes: |write_and_pointer_analysis|::PtrEscapeMasks = |write_and_pointer_analysis|::build_pointer_origins_into(
         @init_origs[..],
         @instructions[..],
         0u64,
+        @no_images[..],
+        "",
+        @mutable no_interned[..],
+        @mutable no_metadata[..],
         @mutable pointer_origins[..]
     );
     require_true(pointer_origins[4u64].root_kind == |write_and_pointer_analysis|::PTR_LOCAL && pointer_origins[4u64].root_id == 3u32 && pointer_origins[4u64].byte_offset == 24u32
@@ -376,6 +383,10 @@ public machine test_pointer_origins_escapes_and_loop_write_summary()
         @empty_init[..],
         @wide_instructions[..],
         0u64,
+        @no_images[..],
+        "",
+        @mutable no_interned[..],
+        @mutable no_metadata[..],
         @mutable wide_origins[..]
     );
     require_true(wide_origins[40u64].root_kind == |write_and_pointer_analysis|::PTR_LOCAL && wide_origins[40u64].root_id == 70u32);
@@ -446,10 +457,17 @@ public machine test_unknown_pointer_writes_and_untracked_copy_escape()
     ];
 
     mutable pointer_origins: [|write_and_pointer_analysis|::PtrOrigin; 8];
+    let no_images: [|write_and_pointer_analysis|::PublishedLiteralFact; 0] = [];
+    mutable no_interned: [|write_and_pointer_analysis|::LiteralInternerEntry; 0];
+    mutable no_metadata: [u8; 0];
     let pointer_escapes: |write_and_pointer_analysis|::PtrEscapeMasks = |write_and_pointer_analysis|::build_pointer_origins_into(
         @init_origs[..],
         @instructions[..],
         1u64 << 3u64,
+        @no_images[..],
+        "",
+        @mutable no_interned[..],
+        @mutable no_metadata[..],
         @mutable pointer_origins[..]
     );
     require_true(pointer_origins[3u64].root_kind == |write_and_pointer_analysis|::PTR_NONE);
@@ -560,10 +578,17 @@ public machine test_licm_untracked_origins_and_convergence()
         make_ptr_inst(2u32, false, |write_and_pointer_analysis|::OP_FRAME_ADDRESS_INCOMING, 2u32, 0u32, false, 0u32, false, 0u32, true, 4u32)
     ];
     let empty_init: [|write_and_pointer_analysis|::PtrOrigin; 0] = [];
+    let no_images: [|write_and_pointer_analysis|::PublishedLiteralFact; 0] = [];
+    mutable no_interned: [|write_and_pointer_analysis|::LiteralInternerEntry; 0];
+    mutable no_metadata: [u8; 0];
     let untracked_esc: |write_and_pointer_analysis|::PtrEscapeMasks = |write_and_pointer_analysis|::build_pointer_origins_into(
         @empty_init[..],
         @untracked_instructions[..],
         0u64,
+        @no_images[..],
+        "",
+        @mutable no_interned[..],
+        @mutable no_metadata[..],
         @mutable small_origins[..]
     );
     require_true((untracked_esc.escaped_locals_mask & (1u64 << 5u64)) != 0u64);
@@ -578,6 +603,10 @@ public machine test_licm_untracked_origins_and_convergence()
         @wide_init[..],
         @no_instructions[..],
         1u64 << 1u64,
+        @no_images[..],
+        "",
+        @mutable no_interned[..],
+        @mutable no_metadata[..],
         @mutable small_origins[..]
     );
     require_true(small_origins[1u64].root_kind == |write_and_pointer_analysis|::PTR_NONE);
@@ -594,6 +623,10 @@ public machine test_licm_untracked_origins_and_convergence()
         @alias_init[..],
         @alias_instructions[..],
         0u64,
+        @no_images[..],
+        "",
+        @mutable no_interned[..],
+        @mutable no_metadata[..],
         @mutable alias_origins[..]
     );
     require_true((alias_escapes.escaped_locals_mask & (1u64 << 6u64)) != 0u64);
@@ -604,6 +637,10 @@ public machine test_licm_untracked_origins_and_convergence()
         @alias_init[..],
         @alias_instructions[..],
         0u64,
+        @no_images[..],
+        "",
+        @mutable no_interned[..],
+        @mutable no_metadata[..],
         @mutable alias_origins[..]
     );
     require_true(clean_escapes.escaped_locals_mask == 0u64);
@@ -969,7 +1006,7 @@ public machine test_unbounded_loop_defs_and_sorted_access_pruning()
     mutable lit_interner: [|write_and_pointer_analysis|::LiteralInternerEntry; 4];
     mutable lit_aligns: [u8; 4];
     mutable lit_origins: [|write_and_pointer_analysis|::PtrOrigin; 4];
-    let lit_esc: |write_and_pointer_analysis|::PtrEscapeMasks = |write_and_pointer_analysis|::build_pointer_origins_with_literals_into(
+    let lit_esc: |write_and_pointer_analysis|::PtrEscapeMasks = |write_and_pointer_analysis|::build_pointer_origins_into(
         @empty_original[..],
         @literal_instructions[..],
         0u64,

@@ -249,21 +249,28 @@ machine cse_block_in_bufs(
 ) -> |same_block_cse|::CseResult
     requires inst_count <= 48u64 && facts_len <= 32u64 && delete_len <= 48u64 && prov_len <= 16u64
 {
+    let no_images: [|same_block_cse|::ImageAddrLiteralFact; 0] = [];
+    mutable no_interned: [|same_block_cse|::LiteralContentInternerEntry; 0];
+    mutable no_metadata: [|same_block_cse|::PreservedImageOwner; 0];
     |same_block_cse|::cse_same_block(
         0u64,
         @mutable bufs.insts[..],
         inst_count,
         @bufs.facts[0u64..facts_len],
         @bufs.vreg_meta[..],
+        @no_images[..],
+        "",
+        @mutable no_interned[..],
         has_settlement,
         @mutable bufs.seen[..],
         @mutable bufs.repl_map[..],
         @mutable bufs.delete_flags[0u64..delete_len],
-        @mutable bufs.prov_moves[0u64..prov_len]
+        @mutable bufs.prov_moves[0u64..prov_len],
+        @mutable no_metadata[..]
     )
 }
 
-machine run_cse_with_literals(
+machine run_image_cse(
     bufs: @mutable TestBufs,
     img_instructions: @mutable [|register_facts|::InstRec],
     img_facts: @[|register_facts|::RegisterFacts],
@@ -272,8 +279,8 @@ machine run_cse_with_literals(
     lit_pool: @[u8],
     lit_interner: @mutable [|same_block_cse|::LiteralContentInternerEntry],
     preserved: @mutable [|same_block_cse|::PreservedImageOwner]
-) -> |same_block_cse|::CseWithLiteralsResult {
-    |same_block_cse|::cse_same_block_with_literals(
+) -> |same_block_cse|::CseResult {
+    |same_block_cse|::cse_same_block(
         0u64,
         img_instructions,
         3u64,
@@ -688,7 +695,7 @@ public machine test_same_block_cse_preserves_fixed_view_and_clobber_constraints(
         make_image_literal_fact(true, 2u32, 20u32, 2u32, 0u64, 4u64, 16u8, 88u32),
         blank_lit
     ];
-    let img_hit: |same_block_cse|::CseWithLiteralsResult = run_cse_with_literals(
+    let img_hit: |same_block_cse|::CseResult = run_image_cse(
         bufs,
         @mutable img_instructions[..],
         @img_facts[..],
@@ -709,7 +716,7 @@ public machine test_same_block_cse_preserves_fixed_view_and_clobber_constraints(
         make_image_literal_fact(true, 2u32, 20u32, 2u32, 4u64, 4u64, 16u8, 88u32),
         blank_lit
     ];
-    let img_diff: |same_block_cse|::CseWithLiteralsResult = run_cse_with_literals(
+    let img_diff: |same_block_cse|::CseResult = run_image_cse(
         bufs,
         @mutable img_instructions[..],
         @img_facts[..],
@@ -727,7 +734,7 @@ public machine test_same_block_cse_preserves_fixed_view_and_clobber_constraints(
         make_image_literal_fact(true, 2u32, 20u32, 2u32, 0u64, 4u64, 16u8, 88u32),
         blank_lit
     ];
-    let img_align: |same_block_cse|::CseWithLiteralsResult = run_cse_with_literals(
+    let img_align: |same_block_cse|::CseResult = run_image_cse(
         bufs,
         @mutable img_instructions[..],
         @img_facts[..],
@@ -743,7 +750,7 @@ public machine test_same_block_cse_preserves_fixed_view_and_clobber_constraints(
         make_image_literal_fact(false, 2u32, 20u32, 2u32, 0u64, 4u64, 16u8, 88u32),
         blank_lit
     ];
-    let img_unpub: |same_block_cse|::CseWithLiteralsResult = run_cse_with_literals(
+    let img_unpub: |same_block_cse|::CseResult = run_image_cse(
         bufs,
         @mutable img_instructions[..],
         @img_facts[..],

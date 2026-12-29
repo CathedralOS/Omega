@@ -688,6 +688,7 @@ machine alloc_stage04_buffers_tail(
 }
 
 public machine stage04_emit_and_verify_native_image(
+    literal_bytes: @[u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
     bf_functions: @[|bound_ir|::BoundFunctionEntry],
     bf_parameter_moves: @[|bound_ir|::ParameterMove],
@@ -714,6 +715,7 @@ public machine stage04_emit_and_verify_native_image(
             let no_import_entries: [|publication|::ExternalImportEntry; 0] = [];
             let no_import_bytes: [u8; 0] = [];
             let emitted: |emit_pipe|::EmittedNativeImage = |emit_pipe|::emit_batch(
+                literal_bytes,
                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.text_bytes),
                 bound,
                 @no_import_entries[..],
@@ -803,6 +805,7 @@ public machine stage04_emit_and_verify_native_image(
 }
 
 public machine stage04_emit_verify_and_publish_executable(
+    literal_bytes: @[u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
     bf_functions: @[|bound_ir|::BoundFunctionEntry],
     bf_parameter_moves: @[|bound_ir|::ParameterMove],
@@ -837,6 +840,7 @@ public machine stage04_emit_verify_and_publish_executable(
     reaches |virtual_memory|::OsPageMemory
 {
     let checked: Stage04VerifiedImage = stage04_emit_and_verify_native_image(
+        literal_bytes,
         bound,
         bf_functions,
         bf_parameter_moves,
