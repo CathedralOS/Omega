@@ -5,20 +5,21 @@ use language_core::atomic::AtomicOrderingPlan;
 
 use access_admission::FieldAccessDescriptor;
 use access_vocabulary::{
-    AccessOperation, AccessPlanDiagnostic, AtomicAccessOperation, BorrowPolarity, ObservationModel,
+    AccessOperation, AccessPlanDiagnostic, AtomicAccessOperation, ObservationModel,
+    extent_contracts::LoanPolarity,
 };
 
 fn validate_descriptor_authorization(
     descriptor: &FieldAccessDescriptor,
-    current_borrow: BorrowPolarity,
-    source_loan: BorrowPolarity,
+    current_borrow: LoanPolarity,
+    source_loan: LoanPolarity,
     operation: AccessOperation,
 ) -> Result<(), AccessPlanDiagnostic> {
     validate_operation_ordering(operation)?;
     let borrow_permits = match operation.receiver_polarity() {
-        BorrowPolarity::Shared => true,
-        BorrowPolarity::Exclusive => {
-            current_borrow == BorrowPolarity::Exclusive && source_loan == BorrowPolarity::Exclusive
+        LoanPolarity::Shared => true,
+        LoanPolarity::Exclusive => {
+            current_borrow == LoanPolarity::Exclusive && source_loan == LoanPolarity::Exclusive
         }
     };
     let perms = descriptor.permissions();
@@ -61,8 +62,8 @@ fn validate_descriptor_authorization(
 
 pub(crate) fn authorize_descriptor(
     descriptor: FieldAccessDescriptor,
-    current_borrow: BorrowPolarity,
-    source_loan: BorrowPolarity,
+    current_borrow: LoanPolarity,
+    source_loan: LoanPolarity,
     operation: AccessOperation,
 ) -> Result<AuthorizedFieldAccess, AccessPlanDiagnostic> {
     validate_descriptor_authorization(&descriptor, current_borrow, source_loan, operation)?;
@@ -101,8 +102,8 @@ pub(crate) fn validate_operation_ordering(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthorizedFieldAccess {
     descriptor: FieldAccessDescriptor, // Admitted field or projected-region transfer descriptor.
-    current_borrow: BorrowPolarity,    // Borrow polarity of the immediate receiver.
-    source_loan: BorrowPolarity,       // Borrow polarity of the underlying source loan.
+    current_borrow: LoanPolarity,      // Borrow polarity of the immediate receiver.
+    source_loan: LoanPolarity,         // Borrow polarity of the underlying source loan.
     operation: AccessOperation,        // Specific operation authorized by this check.
 }
 
@@ -111,11 +112,11 @@ impl AuthorizedFieldAccess {
         &self.descriptor
     }
 
-    pub const fn current_borrow(&self) -> BorrowPolarity {
+    pub const fn current_borrow(&self) -> LoanPolarity {
         self.current_borrow
     }
 
-    pub const fn source_loan(&self) -> BorrowPolarity {
+    pub const fn source_loan(&self) -> LoanPolarity {
         self.source_loan
     }
 
@@ -128,8 +129,8 @@ pub trait AccessAuthorization {
     fn authorize(
         &self,
         key: AccessFieldKey,
-        current_borrow: BorrowPolarity,
-        source_loan: BorrowPolarity,
+        current_borrow: LoanPolarity,
+        source_loan: LoanPolarity,
         operation: AccessOperation,
     ) -> Result<AuthorizedFieldAccess, AccessPlanDiagnostic>;
     fn authorize_region_projection(
@@ -137,8 +138,8 @@ pub trait AccessAuthorization {
         key: AccessFieldKey,
         byte_offset: u64,
         transfer_width_bits: u16,
-        current_borrow: BorrowPolarity,
-        source_loan: BorrowPolarity,
+        current_borrow: LoanPolarity,
+        source_loan: LoanPolarity,
         operation: AccessOperation,
     ) -> Result<AuthorizedFieldAccess, AccessPlanDiagnostic>;
 }
@@ -147,8 +148,8 @@ impl AccessAuthorization for ValidatedAccessFields {
     fn authorize(
         &self,
         key: AccessFieldKey,
-        current_borrow: BorrowPolarity,
-        source_loan: BorrowPolarity,
+        current_borrow: LoanPolarity,
+        source_loan: LoanPolarity,
         operation: AccessOperation,
     ) -> Result<AuthorizedFieldAccess, AccessPlanDiagnostic> {
         let entry = self.field(key).ok_or_else(|| {
@@ -181,8 +182,8 @@ impl AccessAuthorization for ValidatedAccessFields {
         key: AccessFieldKey,
         byte_offset: u64,
         transfer_width_bits: u16,
-        current_borrow: BorrowPolarity,
-        source_loan: BorrowPolarity,
+        current_borrow: LoanPolarity,
+        source_loan: LoanPolarity,
         operation: AccessOperation,
     ) -> Result<AuthorizedFieldAccess, AccessPlanDiagnostic> {
         let descriptor = self.validate_region_projection(key, byte_offset, transfer_width_bits)?;

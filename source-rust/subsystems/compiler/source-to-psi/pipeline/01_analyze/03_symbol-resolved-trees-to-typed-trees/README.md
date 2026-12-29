@@ -21,7 +21,7 @@ Choose the entry by what the caller owns.
 | Caller | Entry | Result |
 | --- | --- | --- |
 | Driver moving a resolved program | `type_resolved_syntax_program` | `TypedSyntaxProgram` |
-| Caller borrowing syntax, index and resolution | `type_resolved_syntax` | `TypedSideTable` |
+| Unit tests borrowing syntax, index and resolution | `type_resolved_syntax` | `TypedSideTable` |
 | Package member description | `type_resolved_member_types` | `TypedMemberTypes` |
 
 The first two entries check declarations before bodies. The member query

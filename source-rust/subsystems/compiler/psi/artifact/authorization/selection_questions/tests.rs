@@ -64,6 +64,33 @@ impl DeclarationSelectionAuthority for PackageEdge {
     }
 }
 
+struct CapturedQuestion {
+    artifact: terminal_codec::TerminalExecutionIdentity,
+    question: SelectionQuestionId,
+}
+impl InvocationSelectionConsent for CapturedQuestion {
+    fn allows_question(
+        &self,
+        artifact: terminal_codec::TerminalExecutionView<'_>,
+        question: SelectionQuestionId,
+    ) -> bool {
+        self.artifact == artifact.custody_identity() && self.question == question
+    }
+}
+
+fn admit_selection_questions<A: DeclarationSelectionAuthority + ?Sized>(
+    module: &TerminalModule,
+    packet: &SelectionQuestions,
+    authorities: &SelectionAuthorities<'_, A>,
+) -> Result<(), String> {
+    admit_questions(
+        module,
+        packet,
+        authorities,
+        None::<(terminal_codec::TerminalExecutionView<'_>, &CapturedQuestion)>,
+    )
+}
+
 #[test]
 fn each_source_question_uses_its_actual_dependency_purpose() {
     let module = TerminalModule::declarations();
@@ -167,19 +194,6 @@ fn deferred_product_inputs_are_inert_and_cannot_be_ordinary_reads() {
 
 #[test]
 fn invocation_consent_is_exact_and_confined_to_build_source_questions() {
-    struct CapturedQuestion {
-        artifact: terminal_codec::TerminalExecutionIdentity,
-        question: SelectionQuestionId,
-    }
-    impl InvocationSelectionConsent for CapturedQuestion {
-        fn allows_question(
-            &self,
-            artifact: terminal_codec::TerminalExecutionView<'_>,
-            question: SelectionQuestionId,
-        ) -> bool {
-            self.artifact == artifact.custody_identity() && self.question == question
-        }
-    }
     let invocation = || {
         let mut module = TerminalModule::declarations();
         module.identities = TerminalIdentityTableBuilder::for_invocation().build();

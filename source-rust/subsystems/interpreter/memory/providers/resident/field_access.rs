@@ -9,8 +9,8 @@ use crate::storage::byte_sequences::storage::ByteSequenceStorage;
 use crate::storage_access::AccessAuthorization;
 use access_admission::EffectiveSupplyKind;
 use access_vocabulary::AccessOperation;
-use access_vocabulary::BorrowPolarity;
 use access_vocabulary::ObservationModel;
+use access_vocabulary::extent_contracts::LoanPolarity;
 use layout_plans::{
     AggregateFieldSchema, LayoutPlacementReport, LayoutPlanReport, ScalarFieldValue,
 };
@@ -50,8 +50,8 @@ impl TerminalExecution<'_> {
             TerminalAccessorKind::Swap => AccessOperation::Swap,
         };
         let source_borrow = match source_access {
-            StructuralAccess::SharedBorrow => BorrowPolarity::Shared,
-            StructuralAccess::MutableBorrow => BorrowPolarity::Exclusive,
+            StructuralAccess::SharedBorrow => LoanPolarity::Shared,
+            StructuralAccess::MutableBorrow => LoanPolarity::Exclusive,
             StructuralAccess::Owned | StructuralAccess::WriteOnlyBorrow => return Err(malformed()),
         };
         let projected = if access.field_region(entry.key()).is_some() {

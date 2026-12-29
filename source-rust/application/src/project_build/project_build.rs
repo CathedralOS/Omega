@@ -465,10 +465,11 @@ pub fn open_verified_proof_ledgers_from_paths(
         .collect()
 }
 
+#[cfg(test)]
 /// Extracts verified [`MappedProofLedger`] handles from explicitly supplied
 /// [`CanonicalTerminalArtifact`]s (such as authorized `ComponentSuppliers`
 /// publications) matching the active compiler.
-pub fn verified_proof_ledgers_from_artifacts<'artifact>(
+fn verified_proof_ledgers_from_artifacts<'artifact>(
     artifacts: impl IntoIterator<Item = &'artifact terminal_codec::CanonicalTerminalArtifact>,
 ) -> Vec<std::sync::Arc<terminal_codec::proof_ledger::MappedProofLedger>> {
     let compiler_id = compiler_identity::compiler_identity();
@@ -485,26 +486,10 @@ pub fn verified_proof_ledgers_from_artifacts<'artifact>(
 /// Returns `Ok(BuiltProject)` only when every target succeeds; otherwise returns
 /// `Err(ProjectBuildFailure)` with the build's diagnostics.
 pub fn build_project(request: &ProjectBuildRequest) -> Result<BuiltProject, ProjectBuildFailure> {
-    build_project_with_proof_ledgers(request, &[])
-}
-
-/// Run a project build with explicitly supplied verified `.psi` proof ledgers
-/// (for workspace dependency proof-certificate reuse with full proof-kernel
-/// verification and zero implicit disk caches).
-pub fn build_project_with_proof_ledgers(
-    request: &ProjectBuildRequest,
-    dependency_ledgers: &[std::sync::Arc<terminal_codec::proof_ledger::MappedProofLedger>],
-) -> Result<BuiltProject, ProjectBuildFailure> {
     let owned = request.clone();
-    let owned_ledgers: Vec<_> = dependency_ledgers.to_vec();
     worker_budget::within_budget(move || {
         let mut collector = CollectingObserver::default();
-        let summary = execute_project_build_with_proof_ledgers(
-            &owned,
-            &ExecutionOptions::default(),
-            &owned_ledgers,
-            &mut collector,
-        );
+        let summary = execute_project_build(&owned, &ExecutionOptions::default(), &mut collector);
         if summary.outcome == CompilerRequestOutcome::Complete
             && collector.preparation_diagnostics.is_empty()
             && collector.target_failures.is_empty()

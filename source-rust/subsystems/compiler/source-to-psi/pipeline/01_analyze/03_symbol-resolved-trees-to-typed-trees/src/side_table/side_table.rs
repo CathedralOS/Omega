@@ -8,7 +8,7 @@
 // and a parallel `refusal_messages` vector kept 1:1 with `typed.refusals()`.
 //
 // Two entry modes share the same typer:
-// - `type_resolved_syntax` / `type_resolved_syntax_program`: full two-pass check over all
+// - `type_resolved_syntax_program`: full two-pass check over all
 //   declarations and machine bodies.
 // - `type_resolved_member_types`: declaration registration plus targeted `TypeReferenceHandle`
 //   lowering for package member descriptions, skipping machine bodies and returning a sealed
@@ -266,7 +266,8 @@ fn is_target_namespace_entry_descriptor(first: Option<&str>, len: usize) -> bool
 
 /// Runs Stage 03 additive typing over a frozen [`SyntaxTrees`], [`DenseSyntaxIndex`], and
 /// Stage 02 [`ResolvedSideTable`], returning the populated [`TypedSideTable`].
-pub fn type_resolved_syntax(
+#[cfg(test)]
+fn type_resolved_syntax(
     ast: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,

@@ -22,7 +22,7 @@ mod fields;
 mod normalized_identity;
 mod observation;
 mod resources;
-pub use access_operations::{AccessOperation, AtomicAccessOperation, BorrowPolarity};
+pub use access_operations::{AccessOperation, AtomicAccessOperation};
 pub use boundary_reach::{BoundaryReach, BoundaryServiceReachId};
 pub use diagnostic::AccessPlanDiagnostic;
 pub use fields::{
