@@ -644,6 +644,11 @@ pub(crate) fn install(
         all_summary_dirty.sort_unstable();
         all_summary_dirty.dedup();
     }
+    // The storage prepass reads detached summaries before the next rebind.
+    if let Some(bundle) = carried.as_mut() {
+        bundle.invalidate_tiles(&all_local_dirty);
+        bundle.invalidate_tiles(&all_summary_dirty);
+    }
     Ok((carried, all_local_dirty, all_summary_dirty))
 }
 

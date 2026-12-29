@@ -160,6 +160,12 @@ pub(crate) struct ModuleWalks<'m> {
 }
 
 impl<'m> ModuleWalks<'m> {
+    pub(crate) fn prepare_tiles(&mut self, parallel: bool) {
+        if let Some(analyses) = &mut self.analyses {
+            analyses.prepare_tiles(parallel);
+        }
+    }
+
     pub(crate) fn into_reusable(self) -> Option<ReusableModuleAnalyses> {
         self.analyses.map(ModuleAnalyses::into_reusable)
     }

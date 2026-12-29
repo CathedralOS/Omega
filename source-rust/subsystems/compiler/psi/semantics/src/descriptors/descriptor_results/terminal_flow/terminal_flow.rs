@@ -58,7 +58,7 @@ pub(crate) fn adapt(
     machine: &TerminalMachine,
     purpose: impl Into<RowPurpose>,
     selected_calls: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
-    _selector_graph: Option<&[DescriptorMachine]>,
+    summary: Option<&crate::module_analyses::MachineSummary>,
     generic_calls: super::GenericCallInputs<'_>,
     zeroed_cases: &crate::module_analyses::ZeroedCases<'_>,
     machine_slots: Option<&crate::module_analyses::MachineSlots>,
@@ -79,6 +79,7 @@ pub(crate) fn adapt(
         machines,
         machine,
         purpose.into(),
+        summary,
         selected_calls,
         generic_calls,
         zeroed_cases,
@@ -291,6 +292,7 @@ fn adapt_flow(
     machines: &[&TerminalMachine],
     machine: &TerminalMachine,
     purpose: RowPurpose,
+    summary: Option<&crate::module_analyses::MachineSummary>,
     selected_calls: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
     generic_calls: super::GenericCallInputs<'_>,
     zeroed_cases: &crate::module_analyses::ZeroedCases<'_>,
@@ -451,7 +453,8 @@ fn adapt_flow(
         failure_successor,
         failure_detail,
     };
-    for block in &machine.blocks {
+    for (block_slot, block) in machine.blocks.iter().enumerate() {
+        let scalar = summary.is_some_and(|row| row.scalar_blocks & (1 << block_slot) != 0);
         if adapter.scalar_premises && !block.parameters.is_empty() {
             adapter.graph.payload_scalar_parameters.insert(
                 block.id,
@@ -459,7 +462,7 @@ fn adapt_flow(
             );
         }
         for (index, operation) in block.operations.iter().enumerate() {
-            adapter.adapt_operation(block, index, operation, &declarations)?;
+            adapter.adapt_operation(block, index, operation, &declarations, scalar)?;
         }
         adapter.adapt_terminator(block)?;
     }

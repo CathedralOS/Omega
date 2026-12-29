@@ -22,7 +22,16 @@ pub(super) fn machine_candidates(
     // Pure scalar or non-borrowed-storage machines without calls cannot produce
     // any reference-end candidates or dependencies; return early before building
     // predecessor CSRs, dead-tail cutoffs, and symmetry tables.
-    if prepared.calls.is_empty() {
+    if prepared.calls.is_empty()
+        && let Some(summary) = analyses
+            .machine_slots()
+            .slot(machine.id)
+            .and_then(|slot| analyses.tile_summary(slot))
+    {
+        if !summary.has_end_work {
+            return Ok(Candidates::default());
+        }
+    } else if prepared.calls.is_empty() {
         let has_borrowed_param = machine.structural_parameters.iter().any(|parameter| {
             parameter.access == StructuralAccess::Owned
                 && type_index.has_borrowed_storage(parameter.structural_type)

@@ -287,3 +287,97 @@ fn shared_claim_catalogue_matches_standalone_across_reusable_and_rejects_duplica
     };
     assert_eq!(format!("{shared_error:?}"), format!("{standalone_error:?}"));
 }
+
+fn assert_tile_parity(module: &TerminalModule, eligible: bool) {
+    let mut analyses = ModuleAnalyses::new(module).unwrap();
+    analyses.prepare_tiles(true);
+    assert_eq!(analyses.tile_summary(0).is_some(), eligible);
+    for kind in super::KINDS {
+        let expected =
+            crate::descriptor_results::terminal_graph_closure(module, [id(ROOT)], kind, &[])
+                .map(|rows| super::shapes(&rows));
+        let actual = analyses
+            .descriptor_closure(kind, [id(ROOT)])
+            .map(|rows| super::shapes(rows.iter()));
+        assert_eq!(actual, expected, "{kind:?}");
+    }
+    assert_eq!(
+        answers(&analyses.affine(id(ROOT)).unwrap()),
+        alone(module, ROOT)
+    );
+}
+
+#[test]
+fn tile_matches_full_descriptor_and_affine_walk_at_place_limit_and_overflow() {
+    for count in [1, 64, 65] {
+        let mut module = affine_module();
+        let root = &mut module.machines[0];
+        let parameter = root.structural_parameters[0].clone();
+        root.contract.structural_parameters = (0..count)
+            .map(|position| StructuralParameterDeclaration {
+                position,
+                place: PlaceId::new(u64::from(position) + 1).unwrap(),
+                ..parameter.clone()
+            })
+            .collect();
+        root.contract.parameter_order = vec![BoundaryParameterKind::Structural; count as usize];
+        root.structural_places = root
+            .structural_parameters
+            .iter()
+            .map(|parameter| StructuralPlaceDeclaration {
+                id: parameter.place,
+                kind: StructuralPlaceKind::Parameter {
+                    position: parameter.position,
+                },
+            })
+            .collect::<Vec<_>>()
+            .into();
+        assert_tile_parity(&module, count <= 64);
+    }
+}
+
+#[test]
+fn tile_matches_full_descriptor_and_affine_walk_at_block_limit_and_overflow() {
+    for count in [64, 65] {
+        let mut module = affine_module();
+        let root = &mut module.machines[0];
+        root.blocks = (1..=count)
+            .map(|raw| {
+                terminal_psi::Block::plain(
+                    semantic_vocabulary::BlockId::new(raw).unwrap(),
+                    Vec::new(),
+                    terminal_psi::Terminator::ReturnUnit {
+                        edge: semantic_vocabulary::EdgeId::new(raw).unwrap(),
+                        cleanup_actions: Default::default(),
+                    },
+                )
+            })
+            .collect::<Vec<_>>()
+            .into();
+        assert_tile_parity(&module, count <= 64);
+    }
+}
+
+#[test]
+fn recursive_and_dynamic_calls_use_general_machine_plan() {
+    let mut module = affine_module();
+    module.machines[1] = machine(SELECTING, vec![call(1, ROOT)]);
+    assert_tile_parity(&module, false);
+    let dynamic = terminal_psi::Operation::unsuspended(
+        semantic_vocabulary::OperationId::new(1).unwrap(),
+        terminal_psi::OperationResult::Unit,
+        terminal_psi::OperationKind::CallMachine {
+            callee: semantic_vocabulary::ValueId::new(1).unwrap(),
+            contract: semantic_vocabulary::CallableContractId::new(1).unwrap(),
+            arguments: Default::default(),
+            erased_arguments: Default::default(),
+            erased_proof_arguments: Default::default(),
+            structural_arguments: Default::default(),
+            claim_transfers: Default::default(),
+            requirement_obligations: Default::default(),
+            crash_continuations: Default::default(),
+        },
+    );
+    module.machines[0] = machine(ROOT, vec![dynamic]);
+    assert_tile_parity(&module, false);
+}

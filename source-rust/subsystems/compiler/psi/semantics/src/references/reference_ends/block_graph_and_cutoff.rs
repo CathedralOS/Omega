@@ -64,6 +64,7 @@ fn active_slots(
     module: &TerminalModule,
     type_index: &StructuralTypeIndex<'_>,
     selected_filter: Option<&[MachineId]>,
+    analyses: Option<&crate::ModuleAnalyses<'_>>,
 ) -> Vec<usize> {
     let has_borrowed_storage =
         |machine| crate::module_analyses::machine_has_borrowed_storage(type_index, machine);
@@ -77,7 +78,14 @@ fn active_slots(
             {
                 return None;
             }
-            (!machine.blocks.is_empty() && has_borrowed_storage(machine)).then_some(slot)
+            (!machine.blocks.is_empty()
+                && analyses
+                    .and_then(|bundle| bundle.tile_summary(slot))
+                    .map_or_else(
+                        || has_borrowed_storage(machine),
+                        |row| row.has_borrowed_storage,
+                    ))
+            .then_some(slot)
         })
         .collect()
 }
@@ -104,9 +112,14 @@ impl<'a> CandidateWave<'a> {
             .filter(|&slot| {
                 let machine = &module.machines[slot];
                 !machine.blocks.is_empty()
-                    && crate::module_analyses::machine_has_borrowed_storage(
-                        analyses.types(),
-                        machine,
+                    && analyses.tile_summary(slot).map_or_else(
+                        || {
+                            crate::module_analyses::machine_has_borrowed_storage(
+                                analyses.types(),
+                                machine,
+                            )
+                        },
+                        |row| row.has_borrowed_storage,
                     )
             })
             .collect();
@@ -222,7 +235,12 @@ pub(super) fn candidates_with(
         sort_dedup_if_needed(&mut sorted);
         sorted
     });
-    let active = active_slots(module, rows.type_index(), selected.as_deref());
+    let active = active_slots(
+        module,
+        rows.type_index(),
+        selected.as_deref(),
+        rows.analyses().ok(),
+    );
     let results = if active.is_empty() {
         Vec::new()
     } else {

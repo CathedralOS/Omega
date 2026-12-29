@@ -84,8 +84,27 @@ pub fn bottom_up_slot_waves(
     slots: &[usize],
     max_wave: usize,
 ) -> Vec<Vec<usize>> {
+    slot_waves(module, slots, max_wave, None)
+}
+
+impl crate::module_analyses::ModuleSummaryTable {
+    pub(crate) fn dependency_waves(
+        module: &terminal_psi::TerminalModule,
+        recursive: &mut [bool],
+    ) -> Vec<Vec<usize>> {
+        let slots: Vec<_> = (0..module.machines.len()).collect();
+        slot_waves(module, &slots, 256, Some(recursive))
+    }
+}
+
+fn slot_waves(
+    module: &terminal_psi::TerminalModule,
+    slots: &[usize],
+    max_wave: usize,
+    mut recursive: Option<&mut [bool]>,
+) -> Vec<Vec<usize>> {
     let max_wave = max_wave.max(1);
-    if slots.len() <= max_wave {
+    if recursive.is_none() && slots.len() <= max_wave {
         return if slots.is_empty() {
             Vec::new()
         } else {
@@ -168,16 +187,25 @@ pub fn bottom_up_slot_waves(
             // Every remaining caller reaches a cycle. A low slot number alone
             // does not make it safe to start there: it could force the entire
             // remaining call chain into the first wave.
-            ready = recursive_call_order(&scheduled, &rev_offsets, &rev_edges);
+            ready = recursive_call_order(
+                &scheduled,
+                &rev_offsets,
+                &rev_edges,
+                recursive.as_deref_mut(),
+            );
         }
         next_ready.clear();
+        let first_wave = waves.len();
         for &local_index in &ready {
             if scheduled[local_index] {
                 continue;
             }
             scheduled[local_index] = true;
             scheduled_count += 1;
-            if waves.is_empty() || waves[waves.len() - 1].len() >= max_wave {
+            if waves.is_empty()
+                || (recursive.is_some() && waves.len() == first_wave)
+                || waves[waves.len() - 1].len() >= max_wave
+            {
                 waves.push(Vec::with_capacity(
                     max_wave.min(local_count - scheduled_count + 1),
                 ));
@@ -212,7 +240,12 @@ pub fn bottom_up_slot_waves(
 /// Path-based SCC traversal of the remaining callee-to-caller edges. Roots
 /// are positions in the active stack. A back edge joins all intervening
 /// components. Reversing the completed components puts callees first.
-fn recursive_call_order(scheduled: &[bool], offsets: &[u32], callers: &[u32]) -> Vec<usize> {
+fn recursive_call_order(
+    scheduled: &[bool],
+    offsets: &[u32],
+    callers: &[u32],
+    mut recursive: Option<&mut [bool]>,
+) -> Vec<usize> {
     let mut complete = scheduled.to_vec();
     let mut positions = vec![usize::MAX; scheduled.len()];
     let mut active = Vec::new();
@@ -251,6 +284,13 @@ fn recursive_call_order(scheduled: &[bool], offsets: &[u32], callers: &[u32]) ->
             if roots.last() == Some(&root) {
                 roots.pop();
                 // Keep input order within a cycle, including when it spans waves.
+                if active.len() - root > 1
+                    && let Some(flags) = recursive.as_deref_mut()
+                {
+                    for &member in &active[root..] {
+                        flags[member] = true;
+                    }
+                }
                 active[root..].sort_unstable();
                 for member in active.drain(root..).rev() {
                     complete[member] = true;
@@ -305,6 +345,12 @@ fn derive_write_frames(
         if !checked_ids.is_empty() {
             checked_provider_slots = vec![false; module.machines.len()];
             for (slot, machine) in module.machines.iter().enumerate() {
+                if analyses
+                    .tile_summary(slot)
+                    .is_some_and(|summary| !summary.has_boundary)
+                {
+                    continue;
+                }
                 if machine.operations().any(|operation| {
                     matches!(
                         &operation.kind,

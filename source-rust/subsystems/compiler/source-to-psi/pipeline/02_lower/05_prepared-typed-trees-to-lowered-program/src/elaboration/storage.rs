@@ -100,6 +100,15 @@ fn finish_storage_inner(
     }
     // Edits below change bodies and contracts but never the type catalogue.
     let case_cleanup = sum_disposal::CaseCleanup::new(&module.types.structural_types)?;
+    let mut walks = lower::machine_order::ModuleWalks::from_reusable_split(
+        module,
+        &elaboration.nominal_calls,
+        carried,
+        &[],
+        &[],
+    );
+    walks.prepare_tiles(parallel);
+    let carried = walks.into_reusable();
     // Run `default_obligations::install` before `ends::install` while
     // `ModuleAnalyses` is still warm from `results::publish`; it edits no
     // machine body and `ObligationKind::DataDomain::precedes_execution()` is
@@ -154,10 +163,12 @@ fn finish_storage_inner(
         })
         .collect();
     let module_has_disposable_type_parameter = type_id_is_disposable_param.iter().any(|&flag| flag);
-    let (type_has_borrowed_storage, displaced_candidates) =
-        collect_displaced_store_candidates(module, finished_slots);
-    let mut summary_changed_machines: Vec<MachineId> = Vec::new();
     let mut carried = carried;
+    let empty = terminal_semantics::module_analyses::ModuleSummaryTable::default();
+    let tiles = carried.as_ref().map_or(&empty, |bundle| bundle.tiles());
+    let (type_has_borrowed_storage, displaced_candidates) =
+        collect_displaced_store_candidates(module, finished_slots, tiles);
+    let mut summary_changed_machines: Vec<MachineId> = Vec::new();
     // `ends::install` only inserts `ReleaseReference` on already-dead owned
     // descriptors and never changes caller-visible summaries, so pass
     // `ends_dirty` as `local_only` to avoid cascading invalidation across all
@@ -178,7 +189,10 @@ fn finish_storage_inner(
     // non-invoking `DiscardRoot`/`RetireHome` rosters are installed, and when
     // the module also has no native-address tracking its descriptor rows and
     // summaries are empty and invariant across those local roster edits.
-    let module_tracks_native_addresses = module.machines.iter().any(|body| {
+    let module_tracks_native_addresses = module.machines.iter().enumerate().any(|(slot, body)| {
+        if let Some(row) = tiles.get(slot) {
+            return row.has_native_address;
+        }
         body.operations()
             .any(|operation| matches!(operation.kind, terminal_psi::OperationKind::BorrowAt { .. }))
     });
@@ -212,7 +226,11 @@ fn finish_storage_inner(
     };
     let machine_has_borrowed_storage: IdTable<MachineId, bool> = {
         let mut table = IdTable::default();
-        for machine in &module.machines {
+        for (slot, machine) in module.machines.iter().enumerate() {
+            if structural_types_dense && let Some(row) = tiles.get(slot) {
+                table.push(row.has_borrowed_storage);
+                continue;
+            }
             let has_borrowed = machine
                 .structural_parameters
                 .iter()
@@ -244,7 +262,7 @@ fn finish_storage_inner(
     // transitively only calling other pure machines). Used to prove when a
     // discarded local on a successor edge carries zero local/parameter lender
     // references and therefore cannot expose a new parent reference end.
-    let pure_literal_or_input_machines = compute_pure_literal_or_input_machines(module);
+    let pure_literal_or_input_machines = compute_pure_literal_or_input_machines(module, tiles);
     let mut settled: IdTable<MachineId, Option<Vec<MachineId>>> = if has_finished {
         let mut table = IdTable::default();
         for (slot, _) in module.machines.iter().enumerate() {
@@ -1018,6 +1036,7 @@ fn install_storage_plan_outcome(
 /// candidates or alter borrowed-storage descriptor dataflow.
 fn compute_pure_literal_or_input_machines(
     module: &terminal_psi::TerminalModule,
+    tiles: &terminal_semantics::module_analyses::ModuleSummaryTable,
 ) -> arena::IdSet<MachineId> {
     let count = module.machines.len();
     let mut ineligible = vec![false; count];
@@ -1029,7 +1048,17 @@ fn compute_pure_literal_or_input_machines(
         }
         let mut local_ok = true;
         let edge_start = reverse_edges.len();
-        for block in &machine.blocks {
+        let summary = tiles.get(slot);
+        if summary
+            .is_some_and(|row| row.has_native_address || row.has_terminal_call || row.has_boundary)
+        {
+            ineligible[slot] = true;
+            continue;
+        }
+        for (block_slot, block) in machine.blocks.iter().enumerate() {
+            if summary.is_some_and(|row| row.invocation_blocks & (1 << block_slot) == 0) {
+                continue;
+            }
             if matches!(
                 block.terminator,
                 terminal_psi::Terminator::InvokeNoNormal { .. }
@@ -1653,6 +1682,7 @@ fn install_storage_plan_detail(
 fn collect_displaced_store_candidates(
     module: &terminal_psi::TerminalModule,
     finished_slots: &[bool],
+    tiles: &terminal_semantics::module_analyses::ModuleSummaryTable,
 ) -> (Vec<bool>, Vec<Vec<Displacement>>) {
     use terminal_psi::{
         OperationKind, StructuralAccess, StructuralMultiplicity, StructuralPathSegment,
@@ -1689,9 +1719,14 @@ fn collect_displaced_store_candidates(
         if finished_slots.get(machine_index).copied().unwrap_or(false) {
             continue;
         }
-        let has_store = machine
-            .operations()
-            .any(|operation| matches!(operation.kind, OperationKind::StoreStructuralField { .. }));
+        let has_store = tiles.get(machine_index).map_or_else(
+            || {
+                machine.operations().any(|operation| {
+                    matches!(operation.kind, OperationKind::StoreStructuralField { .. })
+                })
+            },
+            |row| row.store_blocks != 0,
+        );
         if !has_store {
             continue;
         }

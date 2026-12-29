@@ -13,6 +13,7 @@ impl FlowAdapter<'_> {
         index: usize,
         operation: &Operation,
         declarations: &[terminal_psi::StructuralPlaceDeclaration],
+        scalar_block: bool,
     ) -> Option<()> {
         *self.failure_position = None;
         *self.failure_successor = None;
@@ -20,7 +21,10 @@ impl FlowAdapter<'_> {
         let position = (block.id, u32::try_from(index).ok()?);
         *self.failure_position = Some(position);
 
-        if operation.result.structural().is_none() && is_pure_scalar_operation(&operation.kind) {
+        if scalar_block
+            || (operation.result.structural().is_none()
+                && is_pure_scalar_operation(&operation.kind))
+        {
             if let Some(result) = operation.result.scalar_ref() {
                 if let OperationKind::IntegerConstant {
                     value: semantic_vocabulary::IntegerValue::Unsigned(value),
