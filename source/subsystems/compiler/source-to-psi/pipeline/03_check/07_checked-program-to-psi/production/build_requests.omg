@@ -1147,6 +1147,7 @@ public machine admit_build_unsafe_execution(
                     Request::FilesystemResolveSource -> true,
                     Request::FilesystemResolveOutput -> true,
                     Request::FilesystemCanComplete -> true,
+                    Request::FilesystemForwardDirectory -> true,
                     Request::WriteLog -> true,
                     Request::PrepareService { .. } -> true,
                     Request::DescribeService { .. } -> true,

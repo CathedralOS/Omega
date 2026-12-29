@@ -491,6 +491,40 @@ public machine encode_storage(
     package_application(input, first, key, false)
 }
 
+// Encodes a raw `nominal(package-owner(32:<hex>),path(<path>))` (or
+// `nominal(toolchain-owner,path(<path>))`) declaration coordinate without an
+// enclosing `named(name(...))` wrapper, as required by Psi's `identity_package`
+// check for nominal-cleanup carriers (`closed_conformances.rs:784`).
+public machine encode_nominal_storage(
+    input: @mutable |codec|::CanonicalPublishInput,
+    first: u64,
+    key: @[u8; 32],
+    toolchain: bool8
+) -> bool8 {
+    let end: u64 = input.name_len;
+    let selected_outcome: bool8 = match {
+        first >= end || end > input.name_pool.length -> false,
+        _ -> {
+            mutable declaration: Text = create_text(input.name_pool.length -| first);
+            declaration.writer = |encoding|::start();
+            write_nominal(@mutable declaration, key, @input.name_pool[first..end], toolchain);
+            let outcome: bool8 = match declaration.writer.ok {
+                false -> {
+                    input.exhausted = true;
+                    false
+                },
+                true -> {
+                    input.name_len = first;
+                    |codec|::push_name_bytes(input, text(@declaration)) == first
+                }
+            };
+            release_text(move declaration);
+            outcome
+        }
+    };
+    selected_outcome
+}
+
 public machine encode_toolchain_storage(
     input: @mutable |codec|::CanonicalPublishInput,
     first: u64

@@ -39,6 +39,7 @@ machine make_test_arena(
 machine check(
     valid: bool8
 )
+    ensures valid
     crashes? Trap
 {
     transition valid {
@@ -2160,4 +2161,156 @@ public machine forwarded_callback_crash_narrowing_twins()
             |ir|::lowered_program_release(move program);
         }
     };
+}
+
+public trait NominalCleanupStage07Tests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public machine test_nominal_cleanup_invoke_owned_retire_and_fail_closed_twins()
+    satisfies NominalCleanupStage07Tests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+
+    check(ws.input.structural_types.length >= 3u64 && ws.input.structural_cleanup_consumers.length >= 2u64 && ws.input.structural_places.length >= 3u64
+        && ws.input.structural_params.length >= 3u64 && ws.input.cleanup_actions.length >= 4u64);
+    // Type 1: nominal-cleanup linear record with cleanup_machine = 2 (DroppedBy<callable(drop_ticket)>).
+    ws.input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        owns_linear_claim: true,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        has_nominal_cleanup: true,
+        cleanup_machine: 2u64,
+        first_authorized_consumer: 0u32,
+        authorized_consumer_count: 1u32,
+        ..
+    };
+    // Type 2: nominal-cleanup affine record with cleanup_machine = 3 (DroppedBy<callable(drop_resource)>).
+    ws.input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        has_nominal_cleanup: true,
+        cleanup_machine: 3u64,
+        first_authorized_consumer: 1u32,
+        authorized_consumer_count: 1u32,
+        ..
+    };
+    // Type 3: consumer-only nominal-cleanup linear record with cleanup_machine = 0 (ConsumedBy).
+    ws.input.structural_types[2] = |codec|::PublishedStructuralTypeSpec {
+        id: 3u64,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        owns_linear_claim: true,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        has_nominal_cleanup: true,
+        cleanup_machine: 0u64,
+        first_authorized_consumer: 0u32,
+        authorized_consumer_count: 1u32,
+        ..
+    };
+    ws.input.structural_type_count = 3u64;
+    ws.input.structural_cleanup_consumers[0] = 2u64;
+    ws.input.structural_cleanup_consumers[1] = 3u64;
+    ws.input.structural_cleanup_consumer_count = 2u64;
+    ws.input.machine_count = 3u64;
+
+    ws.input.structural_places[0] = |codec|::PublishedStructuralPlace { place_id: 1u64, .. };
+    ws.input.structural_places[1] = |codec|::PublishedStructuralPlace { place_id: 2u64, .. };
+    ws.input.structural_places[2] = |codec|::PublishedStructuralPlace { place_id: 3u64, .. };
+    ws.input.structural_place_count = 3u64;
+
+    ws.input.structural_params[0] = |codec|::PublishedStructuralParam {
+        place_id: 1u64,
+        structural_type: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        ..
+    };
+    ws.input.structural_params[1] = |codec|::PublishedStructuralParam {
+        place_id: 2u64,
+        structural_type: 2u64,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    ws.input.structural_params[2] = |codec|::PublishedStructuralParam {
+        place_id: 3u64,
+        structural_type: 3u64,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        ..
+    };
+    ws.input.structural_param_count = 3u64;
+
+    match |cleanup|::create(4u64) {
+        |cleanup|::ParameterFlowCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |cleanup|::ParameterFlowCreateOutcome::Ok { flow as f } -> {
+            mutable flow: |cleanup|::ParameterFlow = move f;
+
+            // Positive twin 1: unconsumed DroppedBy linear & affine params emit TAG_CLEANUP_INVOKE_OWNED (3u8).
+            check(|cleanup|::reset(@mutable flow, 1u64, 0u64));
+            let roots1: |cleanup|::BlockRoots = match 0u64 < flow.blocks.length {
+                true -> |cleanup|::enter(@mutable flow, 0u64, 0u64, 2u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(|cleanup|::index_transfers(@ws.input, @mutable flow));
+            check(|cleanup|::return_discards(@mutable ws.input, @roots1, @mutable flow, 0u64, 0u64, 0u64, false));
+            check(ws.input.cleanup_action_count == 2u64);
+            check(ws.input.cleanup_actions[0].tag == 3u8 && ws.input.cleanup_actions[0].place_id == 2u64 && ws.input.cleanup_actions[0].structural_type == 2u64
+                && ws.input.cleanup_actions[0].cleanup_machine == 3u64);
+            check(ws.input.cleanup_actions[1].tag == 3u8 && ws.input.cleanup_actions[1].place_id == 1u64 && ws.input.cleanup_actions[1].structural_type == 1u64
+                && ws.input.cleanup_actions[1].cleanup_machine == 2u64);
+
+            // Positive twin 2: DecomposeStructuralValue (tag 140) on places 1 & 2 marks both decomposed
+            // without falsely marking them transferred, so return_discards emits RetireHome (4u8)!
+            ws.input.cleanup_action_count = 0u64;
+            ws.input.block_ext_count = 0u64;
+            check(|codec|::push_decompose_structural_value(@mutable ws.input, 1u64, 1u64));
+            check(|codec|::push_decompose_structural_value(@mutable ws.input, 2u64, 2u64));
+            check(|cleanup|::reset(@mutable flow, 1u64, 0u64));
+            let roots2: |cleanup|::BlockRoots = match 0u64 < flow.blocks.length {
+                true -> |cleanup|::enter(@mutable flow, 0u64, 0u64, 2u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(|cleanup|::index_transfers(@ws.input, @mutable flow));
+            check(|cleanup|::return_discards(@mutable ws.input, @roots2, @mutable flow, 0u64, 0u64, 0u64, false));
+            check(ws.input.cleanup_action_count == 2u64);
+            check(ws.input.cleanup_actions[0].tag == 4u8 && ws.input.cleanup_actions[0].place_id == 2u64);
+            check(ws.input.cleanup_actions[1].tag == 4u8 && ws.input.cleanup_actions[1].place_id == 1u64);
+
+            |cleanup|::release(move flow);
+
+            // Fail-closed negative twin: unconsumed ConsumedBy (cleanup_machine == 0) is refused!
+            ws.input.cleanup_action_count = 0u64;
+            ws.input.block_ext_count = 0u64;
+            ws.input.struct_op_count = 0u64;
+            ws.input.struct_arg_count = 0u64;
+            ws.input.op_count = 0u64;
+            mutable flow3: |cleanup|::ParameterFlow = make_flow();
+            check(|cleanup|::reset(@mutable flow3, 1u64, 0u64));
+            let roots3: |cleanup|::BlockRoots = match 0u64 < flow3.blocks.length {
+                true -> |cleanup|::enter(@mutable flow3, 0u64, 2u64, 3u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(|cleanup|::index_transfers(@ws.input, @mutable flow3));
+            check(!|cleanup|::return_discards(@mutable ws.input, @roots3, @mutable flow3, 0u64, 0u64, 0u64, false));
+            |cleanup|::release(move flow3);
+        }
+    };
+    |publisher|::release_arena(move arena);
 }

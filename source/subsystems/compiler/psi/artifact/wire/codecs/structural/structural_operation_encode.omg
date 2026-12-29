@@ -83,6 +83,7 @@ public const OP_BYTE_SEQUENCE_LENGTH: u8 = 115u8;
 public const OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED: u8 = 116u8;
 public const OP_ESTABLISH_PRIMITIVE_LOCAL: u8 = 117u8;
 public const OP_MOVE_STRUCTURAL_VALUE: u8 = 124u8;
+public const OP_DECOMPOSE_STRUCTURAL_VALUE: u8 = 140u8;
 public const OP_STORAGE_ADDRESS: u8 = 123u8;
 public const OP_STORAGE_ALIGNMENT: u8 = 141u8;
 public const OP_FIXED_ARRAY_LENGTH: u8 = 147u8;
@@ -1844,6 +1845,18 @@ public machine encode_move_structural_value(
     source: @|operands|::StructuralArgument
 ) -> u8 {
     encode_single_argument(writer, buffer, OP_MOVE_STRUCTURAL_VALUE, source)
+}
+
+// Encodes `OperationKind::DecomposeStructuralValue` (tag 140): `subject` (Owned).
+public machine encode_decompose_structural_value(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    subject: @|operands|::StructuralArgument
+) -> u8 {
+    transition {
+        subject.access != |tags|::ACCESS_OWNED -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ -> encode_single_argument(writer, buffer, OP_DECOMPOSE_STRUCTURAL_VALUE, subject)
+    }
 }
 
 public machine is_structural_measure(

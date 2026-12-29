@@ -1205,6 +1205,45 @@ public machine test_collection_lengths_retain_the_structural_argument()
 // Negative Test 4: Encoder Fail-Closed Refusals (Zero Partial Bytes Written!)
 // ============================================================================
 
+public machine test_decompose_structural_value_tag140_roundtrip_and_refusals()
+    satisfies StructuralOperationEncodeTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 256];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 14u64, 1u64, 1u32);
+
+    mutable subject: |operands|::StructuralArgument;
+    subject.place = 5u64;
+    subject.access = |tags|::ACCESS_OWNED;
+    subject.path.len = 0u64;
+
+    write_op_prefix_unit(@mutable writer, @mutable buf[..], 1u64);
+    let op_start: u64 = writer.offset;
+    require_ok(|structural_operation_encode|::encode_decompose_structural_value(@mutable writer, @mutable buf[..], @subject));
+    // Tag 140 (1B) + place_id (8B) + path_len=0 (4B) + access=Owned (1B) = 14B.
+    require_delta_and_tag(@buf[..], op_start, writer.offset, 14u64, |structural_operation_encode|::OP_DECOMPOSE_STRUCTURAL_VALUE);
+    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    let end: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 101u64);
+    verify_decoded_machine_body(@buf[..], end, 14u64, 1u64, 1u64);
+
+    // Fail-closed negative twin: non-Owned access must fail and write zero bytes.
+    mutable neg_buf: [u8; 64];
+    fill_bytes(@mutable neg_buf[..], 165u8, 0u64);
+    mutable neg_writer: |wire|::WireWriter = |wire|::WireWriter { offset: 4u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    subject.access = |tags|::ACCESS_SHARED_BORROW;
+    require_true(|structural_operation_encode|::encode_decompose_structural_value(@mutable neg_writer, @mutable neg_buf[..], @subject) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(neg_writer.offset == 4u64);
+    require_true(all_bytes_equal(@neg_buf[..], 165u8, 0u64));
+
+    // Fail-closed negative twin: zero place_id must fail and write zero bytes.
+    subject.access = |tags|::ACCESS_OWNED;
+    subject.place = 0u64;
+    require_true(|structural_operation_encode|::encode_decompose_structural_value(@mutable neg_writer, @mutable neg_buf[..], @subject) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(neg_writer.offset == 4u64);
+    require_true(all_bytes_equal(@neg_buf[..], 165u8, 0u64));
+}
+
 public machine test_encoder_refusals_zero_partial_writes()
     satisfies StructuralOperationEncodeTests::run
     crashes? Trap

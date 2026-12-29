@@ -316,6 +316,11 @@ machine encode_struct_op_move_ref_view(
                 true -> |structural_operation_encode|::encode_move_structural_value(writer, output_bytes, @sarg),
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
+        sop.op_tag == |structural_operation_encode|::OP_DECOMPOSE_STRUCTURAL_VALUE ->
+            match |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg) {
+                true -> |structural_operation_encode|::encode_decompose_structural_value(writer, output_bytes, @sarg),
+                false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
+            },
         sop.op_tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || sop.op_tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || sop.op_tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING ->
             match |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path) && |operand_paths|::materialize_struct_arg(
                     input,

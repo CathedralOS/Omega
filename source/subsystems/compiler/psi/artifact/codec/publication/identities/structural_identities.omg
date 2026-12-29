@@ -279,6 +279,63 @@ machine validate_record(
     }
 }
 
+machine validate_nominal_cleanup_consumers(
+    consumers: @[u64],
+    end: u64,
+    index: u64,
+    previous: u64,
+    machine_count: u64,
+    cleanup_machine: u64,
+    saw_cleanup: bool8
+) -> bool8
+    requires index <= end, end <= consumers.length
+    terminates by end - index
+{
+    let outcome: bool8 = match index == end {
+        true -> cleanup_machine == 0u64 || saw_cleanup,
+        false -> {
+            let consumer_id: u64 = consumers[index];
+            match consumer_id > previous && consumer_id <= machine_count {
+                false -> false,
+                true ->
+                    validate_nominal_cleanup_consumers(
+                        consumers,
+                        end,
+                        index + 1u64,
+                        consumer_id,
+                        machine_count,
+                        cleanup_machine,
+                        saw_cleanup || (cleanup_machine != 0u64 && consumer_id == cleanup_machine)
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_nominal_cleanup(
+    input: @|canon|::CanonicalPublishInput,
+    spec: |canon|::PublishedStructuralTypeSpec
+) -> bool8 {
+    let outcome: bool8 = match !spec.has_nominal_cleanup {
+        true -> spec.cleanup_machine == 0u64 && spec.first_authorized_consumer == 0u32 && spec.authorized_consumer_count == 0u32,
+        false -> {
+            let first: u64 = spec.first_authorized_consumer as u64;
+            let count: u64 = spec.authorized_consumer_count as u64;
+            let end: u64 = first +| count;
+            let shape_allowed: bool8 = spec.shape_tag == |stype|::TAG_RECORD_PACKED || spec.shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT || spec.shape_tag == |stype|::TAG_SUM;
+            let cleanup_ok: bool8 = spec.cleanup_machine == 0u64 || (spec.cleanup_machine <= input.machine_count && spec.multiplicity != 1u8);
+            let consumers: @[u64] = @input.structural_cleanup_consumers[..];
+            match shape_allowed && !spec.no_code_affine_cleanup && !spec.descriptor_cleanup && cleanup_ok && first <= end && end <= input.structural_cleanup_consumer_count
+                    && end <= consumers.length {
+                false -> false,
+                true -> validate_nominal_cleanup_consumers(consumers, end, first, 0u64, input.machine_count, spec.cleanup_machine, false)
+            }
+        }
+    };
+    outcome
+}
+
 machine walk_structural_types(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
@@ -350,7 +407,8 @@ machine walk_structural_types(
                         _ -> false
                     };
                     let lifetime_ok: bool8 = !spec.has_erased_lifetimes || is_record || spec.shape_tag == |stype|::TAG_SUM;
-                    match name_id != 0u32 && !duplicate && shape_ok && lifetime_ok {
+                    let nominal_cleanup_ok: bool8 = validate_nominal_cleanup(input, spec);
+                    match name_id != 0u32 && !duplicate && shape_ok && lifetime_ok && nominal_cleanup_ok {
                         true -> walk_structural_types(input, scratch, type_index + 1u64, spec.id, next_records),
                         _ -> false
                     }

@@ -2827,3 +2827,48 @@ public machine test_structural_store_and_nested_data_requirement_obligation_owne
         inspect_published_program_native(test_bufs, published.written)
     }
 }
+
+public machine test_nominal_cleanup_header_and_decompose_tag140_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap
+{
+    // Positive twin: push_structural_cleanup_consumer + push_decompose_structural_value
+    // encode tag 140 cleanly and pass codec validation.
+    |canon|::reset_publish_input(@mutable buffers.input);
+    buffers.input.machine_count = 2u64;
+    require_ok(|canon|::push_structural_cleanup_consumer(@mutable buffers.input, 2u64));
+    require_ok(buffers.input.structural_cleanup_consumer_count == 1u64 && buffers.input.structural_cleanup_consumers.length >= 1u64);
+    require_ok(buffers.input.structural_cleanup_consumers[0] == 2u64);
+    require_ok(|canon|::push_decompose_structural_value(@mutable buffers.input, 7u64, 3u64));
+    require_ok(buffers.input.struct_op_count == 1u64 && buffers.input.struct_ops.length >= 1u64);
+    require_ok(buffers.input.struct_ops[0].op_tag == |tags|::OP_DECOMPOSE_STRUCTURAL_VALUE);
+    require_ok(buffers.input.struct_ops[0].result_kind == |block|::TAG_OP_RESULT_UNIT);
+    require_ok(buffers.input.struct_arg_count == 1u64 && buffers.input.struct_args.length >= 1u64);
+    require_ok(buffers.input.struct_args[0].place_id == 3u64);
+    require_ok(buffers.input.struct_args[0].access == |access|::ACCESS_OWNED);
+    buffers.input.path_seg_count = 0u64;
+    buffers.input.struct_id_count = 0u64;
+    buffers.input.name_len = 0u64;
+
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let dec_op: |canon|::PublishedStructOp = buffers.input.struct_ops[0];
+    require_ok(|encoding|::encode_struct_op_move_ref_view(@buffers.input, @mutable buffers.artifact[..], @mutable writer, dec_op) == |error|::CODEC_OK);
+    require_ok(writer.offset == 14u64 && buffers.artifact[0] == |tags|::OP_DECOMPOSE_STRUCTURAL_VALUE);
+
+    // Fail-closed negative twin: zero machine id consumer refused.
+    require_ok(!|canon|::push_structural_cleanup_consumer(@mutable buffers.input, 0u64));
+    // Fail-closed negative twin: zero op_id or place_id decompose refused.
+    require_ok(!|canon|::push_decompose_structural_value(@mutable buffers.input, 0u64, 3u64));
+    require_ok(!|canon|::push_decompose_structural_value(@mutable buffers.input, 8u64, 0u64));
+    // Fail-closed negative twin: non-Owned access on DecomposeStructuralValue refused by encoder.
+    require_ok(buffers.input.struct_args.length >= 1u64 && buffers.input.struct_arg_count <= buffers.input.struct_args.length);
+    buffers.input.struct_args[0].access = |access|::ACCESS_SHARED_BORROW;
+    buffers.input.path_seg_count = 0u64;
+    buffers.input.struct_id_count = 0u64;
+    buffers.input.name_len = 0u64;
+    writer.offset = 0u64;
+    require_ok(|encoding|::encode_struct_op_move_ref_view(@buffers.input, @mutable buffers.artifact[..], @mutable writer, dec_op) != |error|::CODEC_OK);
+    require_ok(writer.offset == 0u64);
+}

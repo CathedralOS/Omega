@@ -62,6 +62,7 @@ public data PlaceUse [copy] {
     linear_retirable: bool8;
     decomposed: bool8;
     structural_type: u64;
+    nominal_cleanup_machine: u64;
 }
 
 public data RetireNode [copy] {
@@ -358,6 +359,30 @@ public machine index_transfers(
                             }
                         }
                     },
+                    row.op_tag == |structural|::OP_DECOMPOSE_STRUCTURAL_VALUE -> {
+                        let at: u64 = row.first_a as u64;
+                        match {
+                            row.count_a != 1 || at >= input.struct_arg_count || at >= input.struct_args.length -> false,
+                            _ -> {
+                                let subject: |codec|::PublishedStructArg = input.struct_args[at];
+                                match subject.place_id == 0 || subject.place_id > places.length || subject.access != |tags|::ACCESS_OWNED {
+                                    true -> false,
+                                    false -> {
+                                        let key: u64 = subject.place_id - 1;
+                                        places[key].decomposed = true;
+                                        match places[key].owned == at + 1 {
+                                            true -> {
+                                                places[key].owned = places[key].previous;
+                                                places[key].previous = 0;
+                                            },
+                                            false -> {}
+                                        };
+                                        operations(input, places, slot + 1, end)
+                                    }
+                                }
+                            }
+                        }
+                    },
                     row.op_tag == |structural|::OP_RELEASE_REFERENCE -> {
                         let released_place: u64 = row.id_a;
                         match released_place == 0u64 || released_place > places.length {
@@ -587,6 +612,23 @@ public machine jump_discards_for_edge(
     outcome
 }
 
+public machine nominal_cleanup_machine_for_type(
+    input: @|codec|::CanonicalPublishInput,
+    type_id: u64
+) -> u64 {
+    let outcome: u64 = match type_id == 0u64 || type_id > input.structural_type_count || type_id > input.structural_types.length {
+        true -> 0u64,
+        false -> {
+            let spec: |codec|::PublishedStructuralTypeSpec = input.structural_types[type_id - 1u64];
+            match spec.id == type_id && spec.has_nominal_cleanup && spec.cleanup_machine != 0u64 && spec.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED {
+                true -> spec.cleanup_machine,
+                false -> 0u64
+            }
+        }
+    };
+    outcome
+}
+
 public machine is_affine_discardable_type(
     input: @|codec|::CanonicalPublishInput,
     type_id: u64
@@ -637,6 +679,28 @@ public machine is_linear_retirable_type(
     outcome
 }
 
+machine place_structural_type(
+    places: @[PlaceUse],
+    place: u64
+) -> u64 {
+    let key: u64 = place -| 1u64;
+    transition place > 0u64 && key < places.length {
+        true -> places[key].structural_type,
+        false -> 0u64
+    }
+}
+
+machine place_nominal_cleanup_machine(
+    places: @[PlaceUse],
+    place: u64
+) -> u64 {
+    let key: u64 = place -| 1u64;
+    transition place > 0u64 && key < places.length {
+        true -> places[key].nominal_cleanup_machine,
+        false -> 0u64
+    }
+}
+
 machine place_discard_tag(
     places: @[PlaceUse],
     place: u64
@@ -645,12 +709,20 @@ machine place_discard_tag(
         true -> 0u8,
         false -> {
             let mark: PlaceUse = places[place - 1u64];
-            match mark.affine_discardable {
-                true -> 1u8,
+            match mark.decomposed {
+                true -> 4u8,
                 false ->
-                    match mark.linear_retirable {
-                        true -> 4u8,
-                        false -> 0u8
+                    match mark.nominal_cleanup_machine != 0u64 {
+                        true -> 3u8,
+                        false ->
+                            match mark.affine_discardable {
+                                true -> 1u8,
+                                false ->
+                                    match mark.linear_retirable {
+                                        true -> 4u8,
+                                        false -> 0u8
+                                    }
+                            }
                     }
             }
         }
@@ -669,6 +741,7 @@ machine place_reconcilable_for_join(
             let mark: PlaceUse = places[place - 1u64];
             match {
                 mark.affine_discardable -> true,
+                mark.nominal_cleanup_machine != 0u64 -> true,
                 mark.linear_retirable && mark.structural_type > 0u64 && mark.structural_type <= input.structural_type_count && mark.structural_type <= input.structural_types.length ->
                     input.structural_types[mark.structural_type - 1u64].shape_tag == |types|::TAG_SUM,
                 _ -> false
@@ -741,15 +814,38 @@ machine copy_cleanup_slice(
     outcome
 }
 
+machine make_cleanup_action(
+    place: u64,
+    action_tag: u8,
+    structural_type: u64,
+    cleanup_machine: u64
+) -> |codec|::PublishedCleanupAction {
+    transition action_tag == 3u8 {
+        true ->
+            |codec|::PublishedCleanupAction {
+                tag: 3u8,
+                access: |tags|::ACCESS_OWNED,
+                place_id: place,
+                structural_type: structural_type,
+                cleanup_machine: cleanup_machine,
+                ..
+            },
+        false -> |codec|::PublishedCleanupAction { tag: action_tag, place_id: place, .. }
+    }
+}
+
 machine append_ext_discard(
     input: @mutable |codec|::CanonicalPublishInput,
     ext_index: u64,
     is_false: bool8,
     place: u64,
-    action_tag: u8
+    action_tag: u8,
+    structural_type: u64,
+    cleanup_machine: u64
 ) -> bool8 {
+    let action_valid: bool8 = action_tag == 1u8 || action_tag == 4u8 || (action_tag == 3u8 && structural_type != 0u64 && cleanup_machine != 0u64);
     let outcome: bool8 = match {
-        (action_tag != 1u8 && action_tag != 4u8) || place == 0u64 || ext_index >= input.block_ext_count || ext_index >= input.block_exts.length -> false,
+        !action_valid || place == 0u64 || ext_index >= input.block_ext_count || ext_index >= input.block_exts.length -> false,
         input.cleanup_action_count > input.cleanup_actions.length -> false,
         input.block_exts[ext_index].term_kind != 0u8 -> false,
         _ -> {
@@ -773,7 +869,7 @@ machine append_ext_discard(
                             false
                         },
                         _ -> {
-                            input.cleanup_actions[tail] = |codec|::PublishedCleanupAction { tag: action_tag, place_id: place, .. };
+                            input.cleanup_actions[tail] = make_cleanup_action(place, action_tag, structural_type, cleanup_machine);
                             input.cleanup_action_count = tail + 1u64;
                             input.block_exts[ext_index].has_cleanup_override = true;
                             match is_false {
@@ -798,7 +894,7 @@ machine append_ext_discard(
                             false
                         },
                         _ -> {
-                            input.cleanup_actions[tail] = |codec|::PublishedCleanupAction { tag: action_tag, place_id: place, .. };
+                            input.cleanup_actions[tail] = make_cleanup_action(place, action_tag, structural_type, cleanup_machine);
                             input.cleanup_action_count = tail + 1u64;
                             input.block_exts[ext_index].has_cleanup_override = true;
                             match is_false {
@@ -823,7 +919,7 @@ machine append_ext_discard(
                         },
                         _ -> {
                             _ = copy_cleanup_slice(@mutable input.cleanup_actions[..], current_first, tail, 0u64, current_count);
-                            input.cleanup_actions[tail + current_count] = |codec|::PublishedCleanupAction { tag: action_tag, place_id: place, .. };
+                            input.cleanup_actions[tail + current_count] = make_cleanup_action(place, action_tag, structural_type, cleanup_machine);
                             input.cleanup_action_count = tail + current_count + 1u64;
                             input.block_exts[ext_index].has_cleanup_override = true;
                             match is_false {
@@ -852,16 +948,19 @@ machine append_edge_discard(
     block_index: u64,
     is_false: bool8,
     place: u64,
-    action_tag: u8
+    action_tag: u8,
+    structural_type: u64,
+    cleanup_machine: u64
 ) -> bool8 {
+    let action_valid: bool8 = action_tag == 1u8 || action_tag == 4u8 || (action_tag == 3u8 && structural_type != 0u64 && cleanup_machine != 0u64);
     let outcome: bool8 = match {
-        (action_tag != 1u8 && action_tag != 4u8) || block_index > 4294967295u64 || place == 0u64 || first_extension > input.block_ext_count || input.block_ext_count > input.block_exts.length ->
+        !action_valid || block_index > 4294967295u64 || place == 0u64 || first_extension > input.block_ext_count || input.block_ext_count > input.block_exts.length ->
             false,
         input.cleanup_action_count > input.cleanup_actions.length -> false,
         _ -> {
             let found: u64 = find_block_ext_for_slot(input, first_extension, block_index, input.block_ext_count);
             match found != 0u64 {
-                true -> append_ext_discard(input, found - 1u64, is_false, place, action_tag),
+                true -> append_ext_discard(input, found - 1u64, is_false, place, action_tag, structural_type, cleanup_machine),
                 false -> {
                     let ext_slot: u64 = input.block_ext_count;
                     let cleanup_slot: u64 = input.cleanup_action_count;
@@ -872,7 +971,7 @@ machine append_edge_discard(
                             false
                         },
                         _ -> {
-                            input.cleanup_actions[cleanup_slot] = |codec|::PublishedCleanupAction { tag: action_tag, place_id: place, .. };
+                            input.cleanup_actions[cleanup_slot] = make_cleanup_action(place, action_tag, structural_type, cleanup_machine);
                             input.cleanup_action_count = cleanup_slot + 1u64;
                             input.block_exts[ext_slot] = |codec|::PublishedBlockExt {
                                 block_slot: block_index as u32,
@@ -1753,8 +1852,11 @@ machine carry_edge(
                             param_slot >= input.structural_param_count || param_slot >= input.structural_params.length -> false,
                             _ -> {
                                 let param: |codec|::PublishedStructuralParam = input.structural_params[param_slot];
-                                let affine_ok: bool8 = param.access == |tags|::ACCESS_OWNED && param.multiplicity == |tags|::MULTIPLICITY_AFFINE
-                                    && is_affine_discardable_type(input, param.structural_type);
+                                let affine_ok: bool8 = param.access == |tags|::ACCESS_OWNED && ((param.multiplicity == |tags|::MULTIPLICITY_AFFINE
+                                    && is_affine_discardable_type(input, param.structural_type)) || nominal_cleanup_machine_for_type(
+                                    input,
+                                    param.structural_type
+                                ) != 0u64);
                                 let edge_ok: bool8 = match in_prior {
                                     true -> param.place_id != jump_arg_place,
                                     false -> prior_edges_clear_of_place(input, first_extension, links, prior_edge_head, param.place_id, links.length)
@@ -1791,6 +1893,8 @@ machine carry_edge(
         edge_id: u32,
         place: u64,
         action_tag: u8,
+        structural_type: u64,
+        cleanup_machine: u64,
         remaining: u64
     ) -> bool8
         terminates by remaining
@@ -1800,9 +1904,20 @@ machine carry_edge(
             remaining == 0u64 || (edge_id as u64) > links.length -> false,
             _ -> {
                 let edge: IncomingEdge = links[(edge_id as u64) - 1u64];
-                match append_edge_discard(input, first_extension, edge.block_slot as u64, edge.is_false, place, action_tag) {
+                match append_edge_discard(input, first_extension, edge.block_slot as u64, edge.is_false, place, action_tag, structural_type, cleanup_machine) {
                     false -> false,
-                    true -> discard_on_prior_edges(input, first_extension, links, edge.previous, place, action_tag, remaining - 1u64)
+                    true ->
+                        discard_on_prior_edges(
+                            input,
+                            first_extension,
+                            links,
+                            edge.previous,
+                            place,
+                            action_tag,
+                            structural_type,
+                            cleanup_machine,
+                            remaining - 1u64
+                        )
                 }
             }
         };
@@ -1831,10 +1946,12 @@ machine carry_edge(
                 let place: u64 = entries[slot] as u64;
                 let in_prior: bool8 = find_entry_index(entries, prior_list, place, 0u64) < prior_list.count;
                 let tag: u8 = place_discard_tag(places, place);
+                let stype_id: u64 = place_structural_type(places, place);
+                let cmachine: u64 = place_nominal_cleanup_machine(places, place);
                 match {
                     in_prior ->
                         apply_self_inherited_discards(input, first_extension, entries, places, prior_list, pending_list, block_index, is_false, offset + 1u64),
-                    !append_edge_discard(input, first_extension, block_index, is_false, place, tag) -> false,
+                    !append_edge_discard(input, first_extension, block_index, is_false, place, tag, stype_id, cmachine) -> false,
                     _ -> apply_self_inherited_discards(input, first_extension, entries, places, prior_list, pending_list, block_index, is_false, offset + 1u64)
                 }
             }
@@ -1864,10 +1981,12 @@ machine carry_edge(
                 let place: u64 = entries[slot] as u64;
                 let in_pending: bool8 = find_entry_index(entries, pending_list, place, 0u64) < pending_list.count;
                 let tag: u8 = place_discard_tag(places, place);
+                let stype_id: u64 = place_structural_type(places, place);
+                let cmachine: u64 = place_nominal_cleanup_machine(places, place);
                 match {
                     in_pending ->
                         apply_prior_inherited_discards(input, first_extension, entries, places, links, prior_edge_head, prior_list, pending_list, offset + 1u64),
-                    !discard_on_prior_edges(input, first_extension, links, prior_edge_head, place, tag, links.length) -> false,
+                    !discard_on_prior_edges(input, first_extension, links, prior_edge_head, place, tag, stype_id, cmachine, links.length) -> false,
                     _ ->
                         apply_prior_inherited_discards(input, first_extension, entries, places, links, prior_edge_head, prior_list, pending_list, offset + 1u64)
                 }
@@ -1915,10 +2034,27 @@ machine carry_edge(
                         match param_slot >= input.structural_param_count || param_slot >= input.structural_params.length {
                             true -> false,
                             false -> {
-                                let place: u64 = input.structural_params[param_slot].place_id;
+                                let p_row: |codec|::PublishedStructuralParam = input.structural_params[param_slot];
+                                let place: u64 = p_row.place_id;
+                                let cmachine: u64 = nominal_cleanup_machine_for_type(input, p_row.structural_type);
+                                let p_tag: u8 = match cmachine != 0u64 {
+                                    true -> 3u8,
+                                    false -> 1u8
+                                };
                                 let applied: bool8 = match in_prior {
-                                    true -> append_edge_discard(input, first_extension, block_index, is_false, place, 1u8),
-                                    false -> discard_on_prior_edges(input, first_extension, links, prior_edge_head, place, 1u8, links.length)
+                                    true -> append_edge_discard(input, first_extension, block_index, is_false, place, p_tag, p_row.structural_type, cmachine),
+                                    false ->
+                                        discard_on_prior_edges(
+                                            input,
+                                            first_extension,
+                                            links,
+                                            prior_edge_head,
+                                            place,
+                                            p_tag,
+                                            p_row.structural_type,
+                                            cmachine,
+                                            links.length
+                                        )
                                 };
                                 match applied {
                                     false -> false,
@@ -2361,11 +2497,11 @@ public machine branch_discards(
                                 true -> {
                                     let yes_ok: bool8 = match crash_yes {
                                         true -> true,
-                                        false -> append_edge_discard(input, first_extension, block_index, false, place, 4u8)
+                                        false -> append_edge_discard(input, first_extension, block_index, false, place, 4u8, 0u64, 0u64)
                                     };
                                     let no_ok: bool8 = match !yes_ok || crash_no {
                                         true -> yes_ok,
-                                        false -> append_edge_discard(input, first_extension, block_index, true, place, 4u8)
+                                        false -> append_edge_discard(input, first_extension, block_index, true, place, 4u8, 0u64, 0u64)
                                     };
                                     no_ok
                                 }
@@ -2543,7 +2679,8 @@ public machine settle_edge(
                     released_reference -> append_retired(input, places, retired, transferred_place, ext_index, offset + 1u64),
                     place == transferred_place -> append_retired(input, places, retired, transferred_place, ext_index, offset + 1u64),
                     tag == 0u8 -> false,
-                    !append_ext_discard(input, ext_index, false, place, tag) -> false,
+                    !append_ext_discard(input, ext_index, false, place, tag, place_structural_type(places, place), place_nominal_cleanup_machine(places, place)) ->
+                        false,
                     _ -> append_retired(input, places, retired, transferred_place, ext_index, offset + 1u64)
                 }
             }
@@ -2670,11 +2807,19 @@ machine settle_inherited_places(
                 },
                 _ -> {
                     let has_typed_place: bool8 = has_place_entry && places[place_key].structural_type != 0u64;
+                    let stype_id: u64 = match has_place_entry {
+                        true -> places[place_key].structural_type,
+                        false -> 0u64
+                    };
+                    let cmachine: u64 = match has_place_entry {
+                        true -> places[place_key].nominal_cleanup_machine,
+                        false -> 0u64
+                    };
                     let discard_tag: u8 = place_discard_tag(places, place);
                     let decomposed_retirable: bool8 = has_typed_place && discard_tag == 0u8 && places[place_key].decomposed && plain_linear_retirable(
                         input,
                         types,
-                        places[place_key].structural_type,
+                        stype_id,
                         true
                     );
                     match has_typed_place && !allow_deferred_linear && discard_tag == 0u8 && !decomposed_retirable {
@@ -2688,7 +2833,7 @@ machine settle_inherited_places(
                                         false -> 1u8
                                     }
                             };
-                            input.cleanup_actions[entry_position] = |codec|::PublishedCleanupAction { tag: action_tag, place_id: place, .. };
+                            input.cleanup_actions[entry_position] = make_cleanup_action(place, action_tag, stype_id, cmachine);
                             input.cleanup_action_count = entry_position + 1;
                             settle_inherited_places(input, inherited, places, types, first_arg, returned, for_branch, allow_deferred_linear, index + 1)
                         }
@@ -2850,11 +2995,16 @@ machine discard_result(
                                 place_decomposed
                             ) || sum_has_claimless_case(input, @mutable flow.types, entry_id));
                             let exact_discardable: bool8 = home.multiplicity == |tags|::MULTIPLICITY_AFFINE && is_affine_discardable_type(input, entry_id);
+                            let nom_cleanup: u64 = match !place_decomposed {
+                                true -> nominal_cleanup_machine_for_type(input, entry_id),
+                                false -> 0u64
+                            };
                             let discarded: bool8 = discard_root(
                                 input,
                                 home.place_id,
                                 entry_id,
                                 home.multiplicity,
+                                place_decomposed,
                                 exact_retirable,
                                 exact_discardable,
                                 allow_deferred_linear,
@@ -2868,6 +3018,7 @@ machine discard_result(
                                             mutable_places[key].structural_type = entry_id;
                                             mutable_places[key].affine_discardable = exact_discardable;
                                             mutable_places[key].linear_retirable = exact_retirable;
+                                            mutable_places[key].nominal_cleanup_machine = nom_cleanup;
                                         },
                                         false -> {}
                                     };
@@ -3121,6 +3272,7 @@ machine discard_root(
     place: u64,
     id: u64,
     multiplicity: u8,
+    place_decomposed: bool8,
     exact_retirable: bool8,
     exact_discardable: bool8,
     allow_deferred_linear: bool8,
@@ -3131,6 +3283,33 @@ machine discard_root(
         multiplicity != |tags|::MULTIPLICITY_AFFINE && multiplicity != |tags|::MULTIPLICITY_LINEAR -> true,
         place == 0 || id == 0 || id > input.structural_types.length || id > input.structural_type_count -> false,
         published_structural_type_specification.id != id -> false,
+        place_decomposed && (published_structural_type_specification.shape_tag == |types|::TAG_RECORD_PACKED || published_structural_type_specification.shape_tag == |types|::TAG_RECORD_TARGET_LAYOUT || published_structural_type_specification.shape_tag == |types|::TAG_SUM) -> {
+            match entry_position >= input.cleanup_actions.length {
+                true -> {
+                    input.exhausted = true;
+                    false
+                },
+                false -> {
+                    input.cleanup_actions[entry_position] = |codec|::PublishedCleanupAction { tag: 4u8, place_id: place, .. };
+                    input.cleanup_action_count = entry_position + 1u64;
+                    true
+                }
+            }
+        },
+        published_structural_type_specification.has_nominal_cleanup -> {
+            match {
+                published_structural_type_specification.cleanup_machine == 0u64 -> allow_deferred_linear,
+                entry_position >= input.cleanup_actions.length -> {
+                    input.exhausted = true;
+                    false
+                },
+                _ -> {
+                    input.cleanup_actions[entry_position] = make_cleanup_action(place, 3u8, id, published_structural_type_specification.cleanup_machine);
+                    input.cleanup_action_count = entry_position + 1u64;
+                    true
+                }
+            }
+        },
         multiplicity == |tags|::MULTIPLICITY_LINEAR -> {
             match {
                 !exact_retirable && !allow_deferred_linear -> false,
@@ -3220,6 +3399,7 @@ machine parameters(
                             parameter.place_id,
                             parameter.structural_type,
                             parameter.multiplicity,
+                            param_decomposed,
                             param_retirable,
                             param_discardable,
                             false,
@@ -3296,7 +3476,7 @@ machine complement_place(
             let index: u64 = prefix.u64_a -| 1;
             match {
                 parent.id != entry_id -> false,
-                parent.multiplicity != |tags|::MULTIPLICITY_LINEAR && (parent.multiplicity != |tags|::MULTIPLICITY_AFFINE || parent.owns_linear_claim || !parent.no_code_affine_cleanup || !parent.descriptor_cleanup) ->
+                parent.multiplicity != |tags|::MULTIPLICITY_LINEAR && (parent.multiplicity != |tags|::MULTIPLICITY_AFFINE || parent.owns_linear_claim || parent.has_nominal_cleanup) ->
                     false,
                 input.path_segs[leaf].tag != |tags|::SEG_FIELD -> false,
                 moved.seg_count == 1 ->
@@ -3344,7 +3524,7 @@ machine can_complement_place(
             let index: u64 = prefix.u64_a -| 1;
             match {
                 parent.id != entry_id -> false,
-                parent.multiplicity != |tags|::MULTIPLICITY_LINEAR && (parent.multiplicity != |tags|::MULTIPLICITY_AFFINE || parent.owns_linear_claim || !parent.no_code_affine_cleanup || !parent.descriptor_cleanup) ->
+                parent.multiplicity != |tags|::MULTIPLICITY_LINEAR && (parent.multiplicity != |tags|::MULTIPLICITY_AFFINE || parent.owns_linear_claim || parent.has_nominal_cleanup) ->
                     false,
                 input.path_segs[leaf].tag != |tags|::SEG_FIELD -> false,
                 moved.seg_count == 1 ->

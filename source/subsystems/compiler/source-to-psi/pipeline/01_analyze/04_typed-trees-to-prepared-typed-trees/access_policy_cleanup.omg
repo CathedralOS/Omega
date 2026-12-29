@@ -1,0 +1,630 @@
+// Stage 04 extraction of `allow_consumers` and `auto_cleanup` rules from
+// `AccessPolicy::plan` conformance bodies into `PreparedSyntaxSideTable`.
+
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/storage/relocation.omg;
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_table}/resolved_syntax_side_table.omg;
+use {prepared_source}/prepared_syntax_side_table.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool8
+    requires index <= left.length
+    terminates by left.length - index
+{
+    transition {
+        left.length != right.length -> false,
+        index == left.length -> true,
+        left[index] != right[index] -> false,
+        _ -> bytes_equal(left, right, index + 1u64)
+    }
+}
+
+machine identifier_bytes(
+    tables: @|trees|::SyntaxTreeTables,
+    identifier: |identifiers|::Identifier
+) -> @[u8] {
+    let start: u64 = match identifier.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED {
+        true -> identifier.source_span.span.start as u64,
+        false -> 0u64
+    };
+    let end: u64 = match identifier.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED {
+        true -> identifier.source_span.span.end as u64,
+        false -> 0u64
+    };
+    |spelling_pool|::spelling(@tables.spellings, start, end)
+}
+
+machine name_expr_last_identifier(
+    tables: @|trees|::SyntaxTreeTables,
+    members: |relocation|::PageHandleSpan,
+    extra: u32
+) -> |identifiers|::Identifier {
+    let outcome: |identifiers|::Identifier = match {
+        extra > 0u32 && (extra as u64) <= tables.expressions.name_extras.length ->
+            |exprs|::expr_name_extras_get(@tables.expressions, (extra - 1u32) as u64).name,
+        members.count > 0u32 && members.start.arena_index > 0u32 -> {
+            let last_index: u64 = ((members.start.arena_index - 1u32) as u64) + ((members.count - 1u32) as u64);
+            match last_index < tables.expressions.path_members.length && last_index < (tables.expressions.path_count as u64) {
+                true -> |exprs|::expr_path_members_get(@tables.expressions, last_index),
+                false -> |identifiers|::ident_missing()
+            }
+        },
+        _ -> |identifiers|::ident_missing()
+    };
+    outcome
+}
+
+machine resolve_callable_target_machine(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    scope_sym: u32,
+    expr_handle: |relocation|::PageHandle
+) -> u32 {
+    let generation: u32 = tables.text.sources[0].generation;
+    let slot: u64 = (expr_handle.arena_index as u64) -| 1u64;
+    let candidate: u32 = match expr_handle.arena_index == 0u32 || expr_handle.generation != generation || slot >= (tables.expressions.count as u64)
+            || slot >= tables.expressions.nodes.length {
+        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        false -> {
+            let pre_resolved: u32 = match slot < resolved.expr_syms.length {
+                true -> |resolved_syntax_side_table|::expr_syms_get(resolved, slot),
+                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+            };
+            match pre_resolved != |resolved_syntax_side_table|::SYMBOL_NONE {
+                true -> pre_resolved,
+                false ->
+                    match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                        |exprs|::ExpressionNode::Name { members, extra } -> {
+                            let has_static_app: bool8 = extra > 0u32 && (extra as u64) <= tables.expressions.name_extras.length && |exprs|::has_application(|exprs|::expr_name_extras_get(
+                                @tables.expressions,
+                                (extra - 1u32) as u64
+                            ).application);
+                            match {
+                                has_static_app -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                members.count == 1u32 && extra == 0u32 -> {
+                                    let leaf: |identifiers|::Identifier = name_expr_last_identifier(tables, members, 0u32);
+                                    let name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, identifier_bytes(tables, leaf));
+                                    match name_id == 0u32 {
+                                        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                        false ->
+                                            |resolved_syntax_side_table|::lookup_lexical(resolved, scope_sym, name_id, |resolved_syntax_side_table|::NS_VALUE)
+                                    }
+                                },
+                                members.count == 2u32 && members.start.arena_index > 0u32 -> {
+                                    let first_index: u64 = (members.start.arena_index - 1u32) as u64;
+                                    match first_index + 1u64 < tables.expressions.path_members.length && first_index + 1u64 < (tables.expressions.path_count as u64) {
+                                        false -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                        true -> {
+                                            let head_ident: |identifiers|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, first_index);
+                                            let leaf_ident: |identifiers|::Identifier = name_expr_last_identifier(tables, members, extra);
+                                            let head_bytes: @[u8] = identifier_bytes(tables, head_ident);
+                                            let leaf_bytes: @[u8] = identifier_bytes(tables, leaf_ident);
+                                            let is_module_head: bool8 = head_bytes.length >= 3u64 && head_bytes[0] == 124u8 && head_bytes[head_bytes.length - 1u64] == 124u8;
+                                            let head_id: u32 = match is_module_head {
+                                                true ->
+                                                    |resolved_syntax_side_table|::lookup_name_id(@resolved.names, @head_bytes[1u64..head_bytes.length - 1u64]),
+                                                false -> |resolved_syntax_side_table|::lookup_name_id(@resolved.names, head_bytes)
+                                            };
+                                            let leaf_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, leaf_bytes);
+                                            let owner_sym: u32 = match head_id == 0u32 || leaf_id == 0u32 {
+                                                true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                                false ->
+                                                    |resolved_syntax_side_table|::lookup_lexical(
+                                                        resolved,
+                                                        scope_sym,
+                                                        head_id,
+                                                        |resolved_syntax_side_table|::NS_TYPE | |resolved_syntax_side_table|::NS_VALUE
+                                                    )
+                                            };
+                                            match owner_sym == |resolved_syntax_side_table|::SYMBOL_NONE {
+                                                true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                                false ->
+                                                    |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                                                        resolved,
+                                                        owner_sym,
+                                                        leaf_id,
+                                                        |resolved_syntax_side_table|::KIND_MACHINE
+                                                    )
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> |resolved_syntax_side_table|::SYMBOL_NONE
+                            }
+                        },
+                        _ -> |resolved_syntax_side_table|::SYMBOL_NONE
+                    }
+            }
+        }
+    };
+    let valid_machine: bool8 = candidate != |resolved_syntax_side_table|::SYMBOL_NONE && (candidate as u64) <= (resolved.symbol_count as u64)
+        && ((candidate - 1u32) as u64) < resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(resolved, (candidate - 1u32) as u64) == |resolved_syntax_side_table|::KIND_MACHINE;
+    transition valid_machine {
+        true -> candidate,
+        false -> |resolved_syntax_side_table|::SYMBOL_NONE
+    }
+}
+
+machine extract_callable_sym(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    scope_sym: u32,
+    expr_handle: |relocation|::PageHandle
+) -> u32 {
+    let generation: u32 = tables.text.sources[0].generation;
+    let slot: u64 = (expr_handle.arena_index as u64) -| 1u64;
+    let outcome: u32 = match expr_handle.arena_index == 0u32 || expr_handle.generation != generation || slot >= (tables.expressions.count as u64)
+            || slot >= tables.expressions.nodes.length {
+        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        false ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Call { slot as call_slot } ->
+                    match (call_slot as u64) >= tables.expressions.call_expressions.length {
+                        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                        false -> {
+                            let call_expr: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
+                            let callee_slot: u64 = (call_expr.callee.arena_index as u64) -| 1u64;
+                            let valid: bool8 = call_expr.callee.arena_index > 0u32 && call_expr.callee.generation == generation && call_expr.machine_arguments.count == 0u32
+                                && call_expr.lifetime_arguments.count == 0u32 && call_expr.arguments.count == 1u32 && call_expr.arguments.start.arena_index > 0u32
+                                && call_expr.arguments.start.generation == generation && callee_slot < (tables.expressions.count as u64) && callee_slot < tables.expressions.nodes.length;
+                            match valid {
+                                false -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                true ->
+                                    match |exprs|::expr_nodes_get(@tables.expressions, callee_slot) {
+                                        |exprs|::ExpressionNode::Name { members, extra } -> {
+                                            let ident: |identifiers|::Identifier = name_expr_last_identifier(tables, members, extra);
+                                            let arg_index: u64 = (call_expr.arguments.start.arena_index - 1u32) as u64;
+                                            match bytes_equal(identifier_bytes(tables, ident), "callable", 0u64) && arg_index < (tables.expressions.handle_count as u64)
+                                                    && arg_index < tables.expressions.expression_handles.length {
+                                                false -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                                true ->
+                                                    resolve_callable_target_machine(
+                                                        tables,
+                                                        resolved,
+                                                        scope_sym,
+                                                        |exprs|::expr_expression_handles_get(@tables.expressions, arg_index)
+                                                    )
+                                            }
+                                        },
+                                        _ -> |resolved_syntax_side_table|::SYMBOL_NONE
+                                    }
+                            }
+                        }
+                    },
+                _ -> |resolved_syntax_side_table|::SYMBOL_NONE
+            }
+    };
+    outcome
+}
+
+machine slice_contains_u32(
+    values: @[u32],
+    count: u64,
+    needle: u32,
+    index: u64
+) -> bool8
+    requires index <= count && count <= values.length
+    terminates by count - index
+{
+    transition {
+        index == count -> false,
+        values[index] == needle -> true,
+        _ -> slice_contains_u32(values, count, needle, index + 1u64)
+    }
+}
+
+data PlanCleanupState [linear] {
+    has_consumer_rules: bool8;
+    auto_cleanup_sym: u32;
+    malformed: bool8;
+    effective: |dynamic_buffer|::DynamicBuffer<u32>;
+    effective_count: u64;
+    scratch: |dynamic_buffer|::DynamicBuffer<u32>;
+    scratch_count: u64;
+}
+
+machine collect_array_callables(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    scope_sym: u32,
+    elements: |relocation|::PageHandleSpan,
+    offset: u32,
+    out_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    out_count: @mutable u64
+) -> bool8
+    requires offset <= elements.count
+    terminates by elements.count - offset
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match offset == elements.count {
+        true -> true,
+        false -> {
+            let elem_index: u64 = ((elements.start.arena_index -| 1u32) as u64) + (offset as u64);
+            match elements.start.arena_index == 0u32 || elem_index >= (tables.expressions.handle_count as u64) || elem_index >= tables.expressions.expression_handles.length {
+                true -> false,
+                false -> {
+                    let elem: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, elem_index);
+                    let target: u32 = extract_callable_sym(tables, resolved, scope_sym, elem);
+                    match target == |resolved_syntax_side_table|::SYMBOL_NONE {
+                        true -> false,
+                        false -> {
+                            let existing_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(out_buf);
+                            let count_now: u64 = $out_count;
+                            let already: bool8 = count_now <= existing_slice.length && slice_contains_u32(existing_slice, count_now, target, 0u64);
+                            let added: bool8 = match already {
+                                true -> true,
+                                false ->
+                                    match count_now < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(out_buf, count_now + 1u64) {
+                                        false -> false,
+                                        true -> {
+                                            let mutable_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(out_buf);
+                                            mutable_slice[count_now] = target;
+                                            $out_count = count_now + 1u64;
+                                            true
+                                        }
+                                    }
+                            };
+                            match added {
+                                true -> collect_array_callables(tables, resolved, scope_sym, elements, offset + 1u32, out_buf, out_count),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine intersect_effective_with_scratch(
+    effective: @mutable [u32],
+    effective_count: u64,
+    scratch: @[u32],
+    scratch_count: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires read_index <= effective_count && write_index <= read_index && effective_count <= effective.length && scratch_count <= scratch.length
+    terminates by effective_count - read_index
+{
+    let outcome: u64 = match read_index == effective_count {
+        true -> write_index,
+        false -> {
+            let sym: u32 = effective[read_index];
+            match slice_contains_u32(scratch, scratch_count, sym, 0u64) {
+                true -> {
+                    effective[write_index] = sym;
+                    intersect_effective_with_scratch(effective, effective_count, scratch, scratch_count, read_index + 1u64, write_index + 1u64)
+                },
+                false -> intersect_effective_with_scratch(effective, effective_count, scratch, scratch_count, read_index + 1u64, write_index)
+            }
+        }
+    };
+    outcome
+}
+
+machine copy_scratch_to_effective(
+    state: @mutable PlanCleanupState,
+    index: u64
+) -> bool8
+    requires index <= state.scratch_count
+    terminates by state.scratch_count - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match index == state.scratch_count {
+        true -> true,
+        false -> {
+            let src: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.scratch);
+            match index >= src.length {
+                true -> false,
+                false -> {
+                    let sym: u32 = src[index];
+                    let pos: u64 = state.effective_count;
+                    match pos < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable state.effective, pos + 1u64) {
+                        false -> false,
+                        true -> {
+                            let dst: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.effective);
+                            dst[pos] = sym;
+                            state.effective_count = pos + 1u64;
+                            copy_scratch_to_effective(state, index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine inspect_call_expression(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    scope_sym: u32,
+    expr_handle: |relocation|::PageHandle,
+    state: @mutable PlanCleanupState
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let generation: u32 = tables.text.sources[0].generation;
+    let slot: u64 = (expr_handle.arena_index as u64) -| 1u64;
+    match expr_handle.arena_index == 0u32 || expr_handle.generation != generation || slot >= (tables.expressions.count as u64) || slot >= tables.expressions.nodes.length {
+        true -> {},
+        false -> {
+            let _handled_call: bool8 = match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+                    match (call_slot as u64) >= tables.expressions.call_expressions.length {
+                        true -> {},
+                        false -> {
+                            let call_expr: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
+                            let callee_slot: u64 = (call_expr.callee.arena_index as u64) -| 1u64;
+                            match call_expr.callee.arena_index > 0u32 && call_expr.callee.generation == generation && callee_slot < (tables.expressions.count as u64)
+                                    && callee_slot < tables.expressions.nodes.length {
+                                false -> {},
+                                true -> {
+                                    let _handled_callee: bool8 = match |exprs|::expr_nodes_get(@tables.expressions, callee_slot) {
+                                        |exprs|::ExpressionNode::Name { members, extra } -> {
+                                            let callee_ident: |identifiers|::Identifier = name_expr_last_identifier(tables, members, extra);
+                                            let callee_bytes: @[u8] = identifier_bytes(tables, callee_ident);
+                                            let is_allow_consumers: bool8 = bytes_equal(callee_bytes, "allow_consumers", 0u64);
+                                            let is_auto_cleanup: bool8 = bytes_equal(callee_bytes, "auto_cleanup", 0u64);
+                                            let _handled_rule: bool8 = match {
+                                                is_allow_consumers -> {
+                                                    let arg1_index: u64 = ((call_expr.arguments.start.arena_index -| 1u32) as u64) + 1u64;
+                                                    match call_expr.arguments.count == 2u32 && call_expr.arguments.start.arena_index > 0u32 && call_expr.arguments.start.generation == generation
+                                                            && arg1_index < (tables.expressions.handle_count as u64) && arg1_index < tables.expressions.expression_handles.length {
+                                                        false -> {
+                                                            state.malformed = true;
+                                                        },
+                                                        true -> {
+                                                            let list_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(
+                                                                @tables.expressions,
+                                                                arg1_index
+                                                            );
+                                                            let list_slot: u64 = (list_handle.arena_index as u64) -| 1u64;
+                                                            match list_handle.arena_index > 0u32 && list_handle.generation == generation && list_slot < (tables.expressions.count as u64)
+                                                                    && list_slot < tables.expressions.nodes.length {
+                                                                false -> {
+                                                                    state.malformed = true;
+                                                                },
+                                                                true ->
+                                                                    match |exprs|::expr_nodes_get(@tables.expressions, list_slot) {
+                                                                        |exprs|::ExpressionNode::ArrayLiteral { elements } -> {
+                                                                            state.scratch_count = 0u64;
+                                                                            match collect_array_callables(
+                                                                                    tables,
+                                                                                    resolved,
+                                                                                    scope_sym,
+                                                                                    elements,
+                                                                                    0u32,
+                                                                                    @mutable state.scratch,
+                                                                                    @mutable state.scratch_count
+                                                                                ) {
+                                                                                false -> {
+                                                                                    state.malformed = true;
+                                                                                },
+                                                                                true ->
+                                                                                    match !state.has_consumer_rules {
+                                                                                        true -> {
+                                                                                            state.has_consumer_rules = true;
+                                                                                            state.effective_count = 0u64;
+                                                                                            match !copy_scratch_to_effective(state, 0u64) {
+                                                                                                true -> {
+                                                                                                    state.malformed = true;
+                                                                                                },
+                                                                                                false -> {}
+                                                                                            };
+                                                                                        },
+                                                                                        false -> {
+                                                                                            let eff_count: u64 = state.effective_count;
+                                                                                            let scr_count: u64 = state.scratch_count;
+                                                                                            let eff_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.effective);
+                                                                                            let scr_ref: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.scratch);
+                                                                                            match eff_count <= eff_mut.length && scr_count <= scr_ref.length {
+                                                                                                true -> {
+                                                                                                    state.effective_count = intersect_effective_with_scratch(
+                                                                                                        eff_mut,
+                                                                                                        eff_count,
+                                                                                                        scr_ref,
+                                                                                                        scr_count,
+                                                                                                        0u64,
+                                                                                                        0u64
+                                                                                                    );
+                                                                                                },
+                                                                                                false -> {
+                                                                                                    state.malformed = true;
+                                                                                                }
+                                                                                            };
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                        },
+                                                                        _ -> {
+                                                                            state.malformed = true;
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    };
+                                                    true
+                                                },
+                                                is_auto_cleanup -> {
+                                                    let arg1_index: u64 = ((call_expr.arguments.start.arena_index -| 1u32) as u64) + 1u64;
+                                                    match state.auto_cleanup_sym == 0u32 && call_expr.arguments.count == 2u32 && call_expr.arguments.start.arena_index > 0u32
+                                                            && call_expr.arguments.start.generation == generation && arg1_index < (tables.expressions.handle_count as u64)
+                                                            && arg1_index < tables.expressions.expression_handles.length {
+                                                        false -> {
+                                                            state.malformed = true;
+                                                        },
+                                                        true -> {
+                                                            let target_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(
+                                                                @tables.expressions,
+                                                                arg1_index
+                                                            );
+                                                            let cleanup_sym: u32 = extract_callable_sym(tables, resolved, scope_sym, target_handle);
+                                                            match cleanup_sym == |resolved_syntax_side_table|::SYMBOL_NONE {
+                                                                true -> {
+                                                                    state.malformed = true;
+                                                                },
+                                                                false -> {
+                                                                    state.auto_cleanup_sym = cleanup_sym;
+                                                                }
+                                                            };
+                                                        }
+                                                    };
+                                                    true
+                                                },
+                                                _ -> false
+                                            };
+                                            true
+                                        },
+                                        _ -> false
+                                    };
+                                }
+                            };
+                        }
+                    };
+                    true
+                },
+                _ -> false
+            };
+        }
+    };
+}
+
+machine walk_plan_statements(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    scope_sym: u32,
+    statements: |relocation|::PageHandleSpan,
+    offset: u32,
+    state: @mutable PlanCleanupState
+)
+    requires offset <= statements.count
+    terminates by statements.count - offset
+    reaches |virtual_memory|::OsPageMemory
+{
+    match offset == statements.count || statements.start.arena_index == 0u32 {
+        true -> {},
+        false -> {
+            let handle_index: u64 = ((statements.start.arena_index - 1u32) as u64) + (offset as u64);
+            match handle_index < (tables.statements.handle_count as u64) && handle_index < tables.statements.handles.length {
+                false -> {},
+                true -> {
+                    let stmt_handle: |relocation|::PageHandle = |flow|::stmt_handles_get(@tables.statements, handle_index);
+                    let stmt_slot: u64 = (stmt_handle.arena_index as u64) -| 1u64;
+                    match stmt_handle.arena_index > 0u32 && stmt_slot < (tables.statements.count as u64) && stmt_slot < tables.statements.statements.length {
+                        false -> {},
+                        true -> {
+                            let _handled_stmt: bool8 = match |flow|::stmt_statements_get(@tables.statements, stmt_slot) {
+                                |flow|::StatementNode::Call { value } -> {
+                                    inspect_call_expression(tables, resolved, scope_sym, value.expression, state);
+                                    true
+                                },
+                                |flow|::StatementNode::Expression { expression } -> {
+                                    inspect_call_expression(tables, resolved, scope_sym, expression, state);
+                                    true
+                                },
+                                _ -> false
+                            };
+                        }
+                    };
+                }
+            };
+            walk_plan_statements(tables, resolved, scope_sym, statements, offset + 1u32, state)
+        }
+    };
+}
+
+machine flush_consumers_to_prepared(
+    values: @[u32],
+    count: u64,
+    index: u64,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) -> bool8
+    requires index <= count && count <= values.length
+    terminates by count - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match index == count {
+        true -> true,
+        false ->
+            match |prepared_syntax_side_table|::push_policy_cleanup_consumer(prepared, values[index]) {
+                true -> flush_consumers_to_prepared(values, count, index + 1u64, prepared),
+                false -> false
+            }
+    };
+    outcome
+}
+
+public machine record_access_policy_cleanup(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    statements: |relocation|::PageHandleSpan,
+    policy_sym: u32,
+    scope_sym: u32,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {},
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as eff } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move eff);
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as scr } -> {
+                    mutable state: PlanCleanupState = PlanCleanupState {
+                        has_consumer_rules: false,
+                        auto_cleanup_sym: 0u32,
+                        malformed: false,
+                        effective: move eff,
+                        effective_count: 0u64,
+                        scratch: move scr,
+                        scratch_count: 0u64
+                    };
+                    walk_plan_statements(tables, resolved, scope_sym, statements, 0u32, @mutable state);
+                    let eff_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.effective);
+                    let auto_authorized: bool8 = state.auto_cleanup_sym == 0u32 || (state.has_consumer_rules && state.effective_count <= eff_slice.length
+                        && slice_contains_u32(eff_slice, state.effective_count, state.auto_cleanup_sym, 0u64));
+                    let consumer_start: u64 = prepared.policy_cleanups.consumer_count;
+                    let flushed: bool8 = !state.malformed && auto_authorized && consumer_start <= 4294967295u64 && state.effective_count <= 4294967295u64
+                        && state.effective_count <= eff_slice.length && flush_consumers_to_prepared(eff_slice, state.effective_count, 0u64, prepared);
+                    let summary: |prepared_syntax_side_table|::AccessPolicyCleanupSummary = match flushed {
+                        true ->
+                            |prepared_syntax_side_table|::AccessPolicyCleanupSummary {
+                                policy_sym: policy_sym,
+                                has_consumer_rules: state.has_consumer_rules,
+                                auto_cleanup_sym: state.auto_cleanup_sym,
+                                consumer_start: consumer_start as u32,
+                                consumer_count: state.effective_count as u32,
+                                malformed: false
+                            },
+                        false ->
+                            |prepared_syntax_side_table|::AccessPolicyCleanupSummary {
+                                policy_sym: policy_sym,
+                                has_consumer_rules: state.has_consumer_rules,
+                                auto_cleanup_sym: state.auto_cleanup_sym,
+                                consumer_start: 0u32,
+                                consumer_count: 0u32,
+                                malformed: true
+                            }
+                    };
+                    _ = |prepared_syntax_side_table|::record_policy_cleanup_summary(prepared, summary);
+                    let { effective as eff_rel, scratch as scr_rel, .. } = move state;
+                    |dynamic_buffer|::release::<u32>(move scr_rel);
+                    |dynamic_buffer|::release::<u32>(move eff_rel);
+                }
+            }
+    };
+}

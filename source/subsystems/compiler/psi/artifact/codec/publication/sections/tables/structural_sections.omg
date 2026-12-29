@@ -205,12 +205,30 @@ machine write_structural_types(
                 hdr.descriptor_cleanup = spec.descriptor_cleanup;
                 hdr.has_erased_lifetimes = spec.has_erased_lifetimes;
                 hdr.multiplicity = spec.multiplicity;
-                hdr.has_nominal_cleanup = false;
-                hdr.cleanup_declaration = 0u32;
-                hdr.cleanup_machine = 0u64;
+                hdr.has_nominal_cleanup = spec.has_nominal_cleanup;
+                hdr.cleanup_declaration = match spec.has_nominal_cleanup {
+                    true -> tid,
+                    false -> 0u32
+                };
+                hdr.cleanup_machine = spec.cleanup_machine;
                 hdr.authorized_consumers_offset = 0u64;
-                hdr.authorized_consumer_count = 0u64;
-                let s0: u8 = |stype|::encode_declaration_header(writer, @mutable scratch.encode_arena[..], @hdr);
+                hdr.authorized_consumer_count = spec.authorized_consumer_count as u64;
+                let consumer_start: u64 = spec.first_authorized_consumer as u64;
+                let consumer_end: u64 = consumer_start +| (spec.authorized_consumer_count as u64);
+                let s0: u8 = match spec.has_nominal_cleanup {
+                    false -> |stype|::encode_declaration_header(writer, @mutable scratch.encode_arena[..], @hdr),
+                    true ->
+                        match consumer_start <= consumer_end && consumer_end <= input.structural_cleanup_consumer_count && consumer_end <= input.structural_cleanup_consumers.length {
+                            true ->
+                                |stype|::encode_declaration_header_with_consumers(
+                                    writer,
+                                    @mutable scratch.encode_arena[..],
+                                    @hdr,
+                                    @input.structural_cleanup_consumers[consumer_start..consumer_end]
+                                ),
+                            false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
+                        }
+                };
                 // A record wraps the storage tag. A sum replaces its tag.
                 // Both carry the ordered list after the entire shape.
                 let s1: u8 = match {

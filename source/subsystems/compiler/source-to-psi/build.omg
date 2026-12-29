@@ -51,6 +51,7 @@ use source-syntax/tests/expressions/compound_assignment_test.omg;
 use source-syntax/tests/control_flow/locals_test.omg;
 use source-syntax/tests/expressions/float_test.omg;
 use driver/source_batch/tests/declarations/domain_policy_test.omg;
+use driver/source_batch/tests/declarations/nominal_cleanup_e2e_test.omg;
 use source-syntax/tests/declarations/domain_suffix_test.omg;
 use source-syntax/tests/declarations/generic_types_test.omg;
 use source-syntax/tests/declarations/generic_parameters_test.omg;
@@ -265,6 +266,7 @@ machine build(
     _ = builder.tests.group::<|locals_test|::LocalTests::run>();
     _ = builder.tests.group::<|float_test|::FloatTests::run>();
     _ = builder.tests.group::<|domain_policy_test|::DomainPolicyTests::run>();
+    _ = builder.tests.group::<|nominal_cleanup_e2e_test|::NominalCleanupE2ETests::run, |nominal_cleanup_e2e_test|::with_nominal_cleanup_pub>();
     _ = builder.tests.group::<|domain_suffix_test|::DomainSuffixTests::run>();
     _ = builder.tests.group::<|generic_types_test|::GenericTypeTests::run>();
     _ = builder.tests.group::<|generic_parameters_test|::GenericParameterTests::run>();

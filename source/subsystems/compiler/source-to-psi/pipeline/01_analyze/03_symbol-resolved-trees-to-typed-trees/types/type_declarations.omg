@@ -28,6 +28,7 @@ use {stage03_items_and_atomics}/items.omg as item_rules;
 use types/values/build_prelude_types.omg as build_prelude;
 use types/checks/type_packages_and_borrows.omg;
 use types/values/implementation_values.omg;
+use types/data_access_policy.omg;
 
 // Each reference and static argument can be expanded and finished.
 machine type_steps(
@@ -3730,6 +3731,7 @@ machine retain_access_policy(
                                 |typed_syntax_side_table|::AccessPolicySelection { application: selection, subject: subject }
                             );
                             |typed_syntax_side_table|::mark_symbol_dirty(typed, |typed_syntax_side_table|::COLD_ACCESS_POLICIES, policy_slot);
+                            |data_access_policy|::record_data_access_policy(tables, resolved, selection, owner, typed);
                         }
                     }
                 },

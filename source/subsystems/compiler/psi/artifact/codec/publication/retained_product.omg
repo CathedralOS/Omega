@@ -100,6 +100,7 @@ public machine copy_declarations(
     target.param_count = source.param_count;
     target.name_len = source.name_len;
     target.structural_type_count = source.structural_type_count;
+    target.structural_cleanup_consumer_count = source.structural_cleanup_consumer_count;
     target.requirement_list_count = source.requirement_list_count;
     target.structural_field_count = source.structural_field_count;
     target.structural_case_count = source.structural_case_count;
@@ -135,7 +136,8 @@ public machine copy_declarations(
         @source.structural_types[..],
         @mutable target.structural_types[..],
         source.structural_type_count
-    ) && copy_rows::<|canon|::StructuralRequirementList>(@source.requirement_lists[..], @mutable target.requirement_lists[..], source.requirement_list_count)
+    ) && copy_rows::<u64>(@source.structural_cleanup_consumers[..], @mutable target.structural_cleanup_consumers[..], source.structural_cleanup_consumer_count)
+        && copy_rows::<|canon|::StructuralRequirementList>(@source.requirement_lists[..], @mutable target.requirement_lists[..], source.requirement_list_count)
         && copy_bytes(@source.requirement_bytes[..], @mutable target.requirement_bytes[..], required) && copy_rows::<|canon|::PublishedStructuralField>(
         @source.structural_fields[..],
         @mutable target.structural_fields[..],

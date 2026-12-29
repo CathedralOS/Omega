@@ -1,0 +1,154 @@
+// Stage 05 freezing of `data ... access <Policy>` nominal cleanup selections
+// from Stage 03 (`TypedSyntaxSideTable.data_cleanups`) and Stage 04
+// (`PreparedSyntaxSideTable.policy_cleanups`) into frozen `LoweredTypes`.
+
+use {symbol_table}/resolved_syntax_side_table.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+use {prepared_source}/prepared_syntax_side_table.omg;
+use {lowered_program_names}/lowered_types.omg as frozen_types;
+use {system}/virtual_memory/virtual_memory.omg;
+
+machine copy_consumer_range(
+    source: @[u32],
+    start: u64,
+    count: u64,
+    offset: u64,
+    output: @mutable |frozen_types|::LoweredTypes
+) -> bool8
+    requires offset <= count && start <= source.length && count <= source.length - start
+    terminates by count - offset
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match offset == count {
+        true -> true,
+        false ->
+            match |frozen_types|::push_nominal_cleanup_consumer(output, source[start + offset]) {
+                true -> copy_consumer_range(source, start, count, offset + 1u64, output),
+                false -> false
+            }
+    };
+    outcome
+}
+
+public machine freeze_data_cleanup_policies(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    output: @mutable |frozen_types|::LoweredTypes
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let specs: @[|typed_syntax_side_table|::DataCleanupSpec] = |typed_syntax_side_table|::data_cleanup_specs_slice(typed);
+    let spec_count: u64 = match typed.data_cleanups.spec_count <= specs.length {
+        true -> typed.data_cleanups.spec_count,
+        false -> specs.length
+    };
+    walk(resolved, typed, prepared, specs, 0u64, spec_count, output)
+
+    machine walk(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        specs: @[|typed_syntax_side_table|::DataCleanupSpec],
+        index: u64,
+        limit: u64,
+        output: @mutable |frozen_types|::LoweredTypes
+    ) -> bool8
+        requires index <= limit && limit <= specs.length
+        terminates by limit - index
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match index == limit {
+            true -> true,
+            false -> {
+                let spec: |typed_syntax_side_table|::DataCleanupSpec = specs[index];
+                let slot: u64 = (spec.owner_sym as u64) -| 1u64;
+                let step_ok: bool8 = match spec.owner_sym == 0u32 || slot >= (resolved.symbol_count as u64) {
+                    true -> true,
+                    false ->
+                        match spec.kind {
+                            |typed_syntax_side_table|::DATA_CLEANUP_ISSUANCE_ONLY -> |frozen_types|::set_has_cleanup(output, slot, false),
+                            |typed_syntax_side_table|::DATA_CLEANUP_AUTO -> {
+                                let dst_start: u64 = output.nominal_cleanups.consumer_count;
+                                let src_consumers: @[u32] = |typed_syntax_side_table|::data_cleanup_consumers_slice(typed);
+                                let src_start: u64 = spec.consumer_start as u64;
+                                let src_count: u64 = spec.consumer_count as u64;
+                                let copied: bool8 = dst_start <= 4294967295u64 && src_start <= src_consumers.length && src_count <= src_consumers.length - src_start
+                                    && copy_consumer_range(src_consumers, src_start, src_count, 0u64, output);
+                                copied && |frozen_types|::set_has_cleanup(output, slot, true) && |frozen_types|::record_nominal_cleanup_policy(
+                                    output,
+                                    |frozen_types|::NominalCleanupPolicy {
+                                        owner_sym: spec.owner_sym,
+                                        cleanup_machine_sym: spec.cleanup_machine_sym,
+                                        consumer_start: dst_start as u32,
+                                        consumer_count: spec.consumer_count,
+                                        malformed: false
+                                    }
+                                )
+                            },
+                            |typed_syntax_side_table|::DATA_CLEANUP_CONSUMERS -> {
+                                let dst_start: u64 = output.nominal_cleanups.consumer_count;
+                                let src_consumers: @[u32] = |typed_syntax_side_table|::data_cleanup_consumers_slice(typed);
+                                let src_start: u64 = spec.consumer_start as u64;
+                                let src_count: u64 = spec.consumer_count as u64;
+                                let copied: bool8 = dst_start <= 4294967295u64 && src_start <= src_consumers.length && src_count <= src_consumers.length - src_start
+                                    && copy_consumer_range(src_consumers, src_start, src_count, 0u64, output);
+                                copied && |frozen_types|::set_has_cleanup(output, slot, true) && |frozen_types|::record_nominal_cleanup_policy(
+                                    output,
+                                    |frozen_types|::NominalCleanupPolicy {
+                                        owner_sym: spec.owner_sym,
+                                        cleanup_machine_sym: 0u32,
+                                        consumer_start: dst_start as u32,
+                                        consumer_count: spec.consumer_count,
+                                        malformed: false
+                                    }
+                                )
+                            },
+                            |typed_syntax_side_table|::DATA_CLEANUP_NAMED_POLICY -> {
+                                let summary: |prepared_syntax_side_table|::AccessPolicyCleanupSummary = |prepared_syntax_side_table|::find_policy_cleanup_summary(
+                                    prepared,
+                                    spec.policy_sym
+                                );
+                                match {
+                                    summary.policy_sym == 0u32 || summary.malformed ->
+                                        |frozen_types|::set_has_cleanup(output, slot, true) && |frozen_types|::record_nominal_cleanup_policy(
+                                            output,
+                                            |frozen_types|::NominalCleanupPolicy { owner_sym: spec.owner_sym, malformed: true, .. }
+                                        ),
+                                    !summary.has_consumer_rules && summary.auto_cleanup_sym == 0u32 -> |frozen_types|::set_has_cleanup(output, slot, false),
+                                    _ -> {
+                                        let dst_start: u64 = output.nominal_cleanups.consumer_count;
+                                        let src_consumers: @[u32] = |prepared_syntax_side_table|::policy_cleanup_consumers_slice(prepared);
+                                        let src_start: u64 = summary.consumer_start as u64;
+                                        let src_count: u64 = summary.consumer_count as u64;
+                                        let copied: bool8 = dst_start <= 4294967295u64 && src_start <= src_consumers.length && src_count <= src_consumers.length - src_start
+                                            && copy_consumer_range(src_consumers, src_start, src_count, 0u64, output);
+                                        copied && |frozen_types|::set_has_cleanup(output, slot, true) && |frozen_types|::record_nominal_cleanup_policy(
+                                            output,
+                                            |frozen_types|::NominalCleanupPolicy {
+                                                owner_sym: spec.owner_sym,
+                                                cleanup_machine_sym: summary.auto_cleanup_sym,
+                                                consumer_start: dst_start as u32,
+                                                consumer_count: summary.consumer_count,
+                                                malformed: false
+                                            }
+                                        )
+                                    }
+                                }
+                            },
+                            _ ->
+                                |frozen_types|::set_has_cleanup(output, slot, true) && |frozen_types|::record_nominal_cleanup_policy(
+                                    output,
+                                    |frozen_types|::NominalCleanupPolicy { owner_sym: spec.owner_sym, malformed: true, .. }
+                                )
+                        }
+                };
+                match step_ok {
+                    true -> walk(resolved, typed, prepared, specs, index + 1u64, limit, output),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+}

@@ -1,0 +1,491 @@
+// Stage 03 extraction of `data ... access <Policy>` nominal cleanup specs.
+//
+// Captures core layout policy selections (`DroppedBy`, `ConsumedBy`,
+// `ConsumedByAny`, `IssuedBy`, `IssuedByAny`) and named `AccessPolicy`
+// conformance references into `TypedSyntaxSideTable.data_cleanups` while the
+// defining file's `SyntaxTreeTables` are live, so Stage 05 can freeze them
+// linearly across multi-file packages without touching syntax trees again.
+
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/storage/relocation.omg;
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg;
+use {symbol_table}/resolved_syntax_side_table.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool8
+    requires index <= left.length
+    terminates by left.length - index
+{
+    transition {
+        left.length != right.length -> false,
+        index == left.length -> true,
+        left[index] != right[index] -> false,
+        _ -> bytes_equal(left, right, index + 1u64)
+    }
+}
+
+machine identifier_bytes(
+    tables: @|trees|::SyntaxTreeTables,
+    identifier: |identifiers|::Identifier
+) -> @[u8] {
+    let start: u64 = match identifier.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED {
+        true -> identifier.source_span.span.start as u64,
+        false -> 0u64
+    };
+    let end: u64 = match identifier.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED {
+        true -> identifier.source_span.span.end as u64,
+        false -> 0u64
+    };
+    |spelling_pool|::spelling(@tables.spellings, start, end)
+}
+
+machine name_expr_last_identifier(
+    tables: @|trees|::SyntaxTreeTables,
+    members: |relocation|::PageHandleSpan,
+    extra: u32
+) -> |identifiers|::Identifier {
+    let outcome: |identifiers|::Identifier = match {
+        extra > 0u32 && (extra as u64) <= tables.expressions.name_extras.length ->
+            |exprs|::expr_name_extras_get(@tables.expressions, (extra - 1u32) as u64).name,
+        members.count > 0u32 && members.start.arena_index > 0u32 -> {
+            let last_index: u64 = ((members.start.arena_index - 1u32) as u64) + ((members.count - 1u32) as u64);
+            match last_index < tables.expressions.path_members.length && last_index < (tables.expressions.path_count as u64) {
+                true -> |exprs|::expr_path_members_get(@tables.expressions, last_index),
+                false -> |identifiers|::ident_missing()
+            }
+        },
+        _ -> |identifiers|::ident_missing()
+    };
+    outcome
+}
+
+machine resolve_callable_target_name(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    scope_sym: u32,
+    expr_handle: |relocation|::PageHandle
+) -> u32 {
+    let generation: u32 = tables.text.sources[0].generation;
+    let slot: u64 = (expr_handle.arena_index as u64) -| 1u64;
+    let outcome: u32 = match expr_handle.arena_index == 0u32 || expr_handle.generation != generation || slot >= (tables.expressions.count as u64)
+            || slot >= tables.expressions.nodes.length {
+        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        false -> {
+            let pre_resolved: u32 = match slot < resolved.expr_syms.length {
+                true -> |resolved_syntax_side_table|::expr_syms_get(resolved, slot),
+                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+            };
+            match pre_resolved != |resolved_syntax_side_table|::SYMBOL_NONE {
+                true -> pre_resolved,
+                false ->
+                    match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                        |exprs|::ExpressionNode::Name { members, extra } -> {
+                            let has_static_app: bool8 = extra > 0u32 && (extra as u64) <= tables.expressions.name_extras.length && |exprs|::has_application(|exprs|::expr_name_extras_get(
+                                @tables.expressions,
+                                (extra - 1u32) as u64
+                            ).application);
+                            match {
+                                has_static_app -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                members.count == 1u32 && extra == 0u32 -> {
+                                    let leaf: |identifiers|::Identifier = name_expr_last_identifier(tables, members, 0u32);
+                                    let spelling: @[u8] = identifier_bytes(tables, leaf);
+                                    let name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, spelling);
+                                    match name_id == 0u32 {
+                                        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                        false ->
+                                            |resolved_syntax_side_table|::lookup_lexical(resolved, scope_sym, name_id, |resolved_syntax_side_table|::NS_VALUE)
+                                    }
+                                },
+                                members.count == 2u32 && members.start.arena_index > 0u32 -> {
+                                    let first_index: u64 = (members.start.arena_index - 1u32) as u64;
+                                    match first_index + 1u64 < tables.expressions.path_members.length && first_index + 1u64 < (tables.expressions.path_count as u64) {
+                                        false -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                        true -> {
+                                            let head_ident: |identifiers|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, first_index);
+                                            let leaf_ident: |identifiers|::Identifier = name_expr_last_identifier(tables, members, extra);
+                                            let head_bytes: @[u8] = identifier_bytes(tables, head_ident);
+                                            let leaf_bytes: @[u8] = identifier_bytes(tables, leaf_ident);
+                                            let leaf_name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, leaf_bytes);
+                                            let is_module_head: bool8 = head_bytes.length >= 3u64 && head_bytes[0] == 124u8 && head_bytes[head_bytes.length - 1u64] == 124u8;
+                                            let head_name_id: u32 = match is_module_head {
+                                                true ->
+                                                    |resolved_syntax_side_table|::lookup_name_id(@resolved.names, @head_bytes[1u64..head_bytes.length - 1u64]),
+                                                false -> |resolved_syntax_side_table|::lookup_name_id(@resolved.names, head_bytes)
+                                            };
+                                            let owner_sym: u32 = match head_name_id == 0u32 || leaf_name_id == 0u32 {
+                                                true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                                false ->
+                                                    match is_module_head {
+                                                        true ->
+                                                            |resolved_syntax_side_table|::lookup_lexical(
+                                                                resolved,
+                                                                scope_sym,
+                                                                head_name_id,
+                                                                |resolved_syntax_side_table|::NS_TYPE | |resolved_syntax_side_table|::NS_VALUE
+                                                            ),
+                                                        false ->
+                                                            |resolved_syntax_side_table|::lookup_lexical(
+                                                                resolved,
+                                                                scope_sym,
+                                                                head_name_id,
+                                                                |resolved_syntax_side_table|::NS_TYPE | |resolved_syntax_side_table|::NS_VALUE
+                                                            )
+                                                    }
+                                            };
+                                            match owner_sym == |resolved_syntax_side_table|::SYMBOL_NONE {
+                                                true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                                false ->
+                                                    |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                                                        resolved,
+                                                        owner_sym,
+                                                        leaf_name_id,
+                                                        |resolved_syntax_side_table|::KIND_MACHINE
+                                                    )
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> |resolved_syntax_side_table|::SYMBOL_NONE
+                            }
+                        },
+                        _ -> |resolved_syntax_side_table|::SYMBOL_NONE
+                    }
+            }
+        }
+    };
+    let validated: u32 = match outcome != |resolved_syntax_side_table|::SYMBOL_NONE && (outcome as u64) <= (resolved.symbol_count as u64) && ((outcome - 1u32) as u64) < resolved.symbol_kind.length
+            && |resolved_syntax_side_table|::symbol_kind_get(resolved, (outcome - 1u32) as u64) == |resolved_syntax_side_table|::KIND_MACHINE {
+        true -> outcome,
+        false -> |resolved_syntax_side_table|::SYMBOL_NONE
+    };
+    validated
+}
+
+// Parse `|reflect|::callable(target_machine)` or `callable(target_machine)` -> target KIND_MACHINE symbol.
+machine extract_callable_machine_sym(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    scope_sym: u32,
+    expr_handle: |relocation|::PageHandle
+) -> u32 {
+    let generation: u32 = tables.text.sources[0].generation;
+    let slot: u64 = (expr_handle.arena_index as u64) -| 1u64;
+    let outcome: u32 = match expr_handle.arena_index == 0u32 || expr_handle.generation != generation || slot >= (tables.expressions.count as u64)
+            || slot >= tables.expressions.nodes.length {
+        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        false ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Call { slot as call_slot } ->
+                    match (call_slot as u64) >= tables.expressions.call_expressions.length {
+                        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                        false -> {
+                            let call_expr: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
+                            let callee_slot: u64 = (call_expr.callee.arena_index as u64) -| 1u64;
+                            let callee_ok: bool8 = call_expr.callee.arena_index > 0u32 && call_expr.callee.generation == generation && call_expr.machine_arguments.count == 0u32
+                                && call_expr.lifetime_arguments.count == 0u32 && call_expr.arguments.count == 1u32 && call_expr.arguments.start.arena_index > 0u32
+                                && call_expr.arguments.start.generation == generation && callee_slot < (tables.expressions.count as u64) && callee_slot < tables.expressions.nodes.length;
+                            match callee_ok {
+                                false -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                true ->
+                                    match |exprs|::expr_nodes_get(@tables.expressions, callee_slot) {
+                                        |exprs|::ExpressionNode::Name { members, extra } -> {
+                                            let callee_ident: |identifiers|::Identifier = name_expr_last_identifier(tables, members, extra);
+                                            let arg_index: u64 = (call_expr.arguments.start.arena_index - 1u32) as u64;
+                                            match bytes_equal(identifier_bytes(tables, callee_ident), "callable", 0u64) && arg_index < (tables.expressions.handle_count as u64)
+                                                    && arg_index < tables.expressions.expression_handles.length {
+                                                false -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                                true ->
+                                                    resolve_callable_target_name(
+                                                        tables,
+                                                        resolved,
+                                                        scope_sym,
+                                                        |exprs|::expr_expression_handles_get(@tables.expressions, arg_index)
+                                                    )
+                                            }
+                                        },
+                                        _ -> |resolved_syntax_side_table|::SYMBOL_NONE
+                                    }
+                            }
+                        }
+                    },
+                _ -> |resolved_syntax_side_table|::SYMBOL_NONE
+            }
+    };
+    outcome
+}
+
+machine static_arg_const_expression(
+    tables: @|trees|::SyntaxTreeTables,
+    arg_index: u64,
+    generation: u32
+) -> |relocation|::PageHandle {
+    let outcome: |relocation|::PageHandle = match arg_index >= (tables.expressions.static_count as u64) || arg_index >= tables.expressions.static_arguments.length {
+        true -> |relocation|::PageHandle { .. },
+        false ->
+            match |exprs|::expr_static_arguments_get(@tables.expressions, arg_index) {
+                |exprs|::StaticMachineArgument::TypeReference { type_reference } -> {
+                    let ty_slot: u64 = (type_reference.arena_index as u64) -| 1u64;
+                    match type_reference.arena_index > 0u32 && type_reference.generation == generation && ty_slot < tables.type_references.count
+                            && ty_slot < tables.type_references.nodes.length {
+                        false -> |relocation|::PageHandle { .. },
+                        true ->
+                            match |types|::tref_nodes_get(@tables.type_references, ty_slot) {
+                                |types|::TypeReferenceNode::ConstExpression { expression } -> expression,
+                                _ -> |relocation|::PageHandle { .. }
+                            }
+                    }
+                },
+                _ -> |relocation|::PageHandle { .. }
+            }
+    };
+    outcome
+}
+
+machine push_consumer_array(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    scope_sym: u32,
+    elements: |relocation|::PageHandleSpan,
+    offset: u32,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) -> bool8
+    requires offset <= elements.count
+    terminates by elements.count - offset
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match offset == elements.count {
+        true -> true,
+        false -> {
+            let elem_index: u64 = ((elements.start.arena_index -| 1u32) as u64) + (offset as u64);
+            match elements.start.arena_index == 0u32 || elem_index >= (tables.expressions.handle_count as u64) || elem_index >= tables.expressions.expression_handles.length {
+                true -> false,
+                false -> {
+                    let elem_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, elem_index);
+                    let target_sym: u32 = extract_callable_machine_sym(tables, resolved, scope_sym, elem_handle);
+                    match target_sym != |resolved_syntax_side_table|::SYMBOL_NONE && |typed_syntax_side_table|::push_data_cleanup_consumer(typed, target_sym) {
+                        true -> push_consumer_array(tables, resolved, scope_sym, elements, offset + 1u32, typed),
+                        false -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine record_data_access_policy(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    selection: |relocation|::PageHandle,
+    owner: u32,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let owner_slot: u64 = (owner as u64) -| 1u64;
+    let index: u64 = selection.arena_index as u64;
+    let generation: u32 = tables.text.sources[0].generation;
+    match owner == 0u32 || owner_slot >= resolved.symbol_kind.length || |resolved_syntax_side_table|::symbol_kind_get(resolved, owner_slot) != |resolved_syntax_side_table|::KIND_DATA
+            || index == 0u64 || index >(tables.expressions.static_count as u64) || index > tables.expressions.static_arguments.length || index > resolved.static_syms.length
+            || selection.generation != generation {
+        true -> {},
+        false -> {
+            let policy_sym: u32 = |resolved_syntax_side_table|::static_syms_get(resolved, index - 1u64);
+            let policy_slot: u64 = (policy_sym as u64) -| 1u64;
+            let policy_valid: bool8 = policy_sym != |resolved_syntax_side_table|::SYMBOL_NONE && (policy_sym as u64) <= (resolved.symbol_count as u64)
+                && policy_slot < resolved.symbol_name.length;
+            let spec: |typed_syntax_side_table|::DataCleanupSpec = match policy_valid {
+                false -> |typed_syntax_side_table|::DataCleanupSpec {
+                        owner_sym: owner,
+                        kind: |typed_syntax_side_table|::DATA_CLEANUP_MALFORMED,
+                        ..
+                    },
+                true ->
+                    match |exprs|::expr_static_arguments_get(@tables.expressions, index - 1u64) {
+                        |exprs|::StaticMachineArgument::Name { application,.. } -> {
+                            let policy_name: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, policy_slot);
+                            let arg_count: u32 = application.arguments.count;
+                            let no_member_or_lifetimes: bool8 = application.member.arena_index == 0u32 && application.lifetime_arguments.count == 0u32;
+                            match {
+                                arg_count == 0u32 && no_member_or_lifetimes ->
+                                    |typed_syntax_side_table|::DataCleanupSpec {
+                                        owner_sym: owner,
+                                        policy_sym: policy_sym,
+                                        kind: |typed_syntax_side_table|::DATA_CLEANUP_NAMED_POLICY,
+                                        ..
+                                    },
+                                !no_member_or_lifetimes ->
+                                    |typed_syntax_side_table|::DataCleanupSpec {
+                                        owner_sym: owner,
+                                        policy_sym: policy_sym,
+                                        kind: |typed_syntax_side_table|::DATA_CLEANUP_MALFORMED,
+                                        ..
+                                    },
+                                arg_count == 1u32 && |resolved_syntax_side_table|::name_equals(@resolved.names, policy_name, "DroppedBy") -> {
+                                    let arg0_idx: u64 = (application.arguments.start.arena_index -| 1u32) as u64;
+                                    let expr0: |relocation|::PageHandle = match application.arguments.start.arena_index > 0u32 && application.arguments.start.generation == generation {
+                                        true -> static_arg_const_expression(tables, arg0_idx, generation),
+                                        false -> |relocation|::PageHandle { .. }
+                                    };
+                                    let cleanup_sym: u32 = extract_callable_machine_sym(tables, resolved, owner, expr0);
+                                    let start: u64 = typed.data_cleanups.consumer_count;
+                                    match cleanup_sym != |resolved_syntax_side_table|::SYMBOL_NONE && start <= 4294967295u64 && |typed_syntax_side_table|::push_data_cleanup_consumer(
+                                            typed,
+                                            cleanup_sym
+                                        ) {
+                                        true ->
+                                            |typed_syntax_side_table|::DataCleanupSpec {
+                                                owner_sym: owner,
+                                                policy_sym: policy_sym,
+                                                kind: |typed_syntax_side_table|::DATA_CLEANUP_AUTO,
+                                                cleanup_machine_sym: cleanup_sym,
+                                                consumer_start: start as u32,
+                                                consumer_count: 1u32
+                                            },
+                                        false ->
+                                            |typed_syntax_side_table|::DataCleanupSpec {
+                                                owner_sym: owner,
+                                                policy_sym: policy_sym,
+                                                kind: |typed_syntax_side_table|::DATA_CLEANUP_MALFORMED,
+                                                ..
+                                            }
+                                    }
+                                },
+                                arg_count == 1u32 && |resolved_syntax_side_table|::name_equals(@resolved.names, policy_name, "ConsumedBy") -> {
+                                    let arg0_idx: u64 = (application.arguments.start.arena_index -| 1u32) as u64;
+                                    let expr0: |relocation|::PageHandle = match application.arguments.start.arena_index > 0u32 && application.arguments.start.generation == generation {
+                                        true -> static_arg_const_expression(tables, arg0_idx, generation),
+                                        false -> |relocation|::PageHandle { .. }
+                                    };
+                                    let consumer_sym: u32 = extract_callable_machine_sym(tables, resolved, owner, expr0);
+                                    let start: u64 = typed.data_cleanups.consumer_count;
+                                    match consumer_sym != |resolved_syntax_side_table|::SYMBOL_NONE && start <= 4294967295u64 && |typed_syntax_side_table|::push_data_cleanup_consumer(
+                                            typed,
+                                            consumer_sym
+                                        ) {
+                                        true ->
+                                            |typed_syntax_side_table|::DataCleanupSpec {
+                                                owner_sym: owner,
+                                                policy_sym: policy_sym,
+                                                kind: |typed_syntax_side_table|::DATA_CLEANUP_CONSUMERS,
+                                                cleanup_machine_sym: 0u32,
+                                                consumer_start: start as u32,
+                                                consumer_count: 1u32
+                                            },
+                                        false ->
+                                            |typed_syntax_side_table|::DataCleanupSpec {
+                                                owner_sym: owner,
+                                                policy_sym: policy_sym,
+                                                kind: |typed_syntax_side_table|::DATA_CLEANUP_MALFORMED,
+                                                ..
+                                            }
+                                    }
+                                },
+                                arg_count == 2u32 && |resolved_syntax_side_table|::name_equals(@resolved.names, policy_name, "ConsumedByAny") -> {
+                                    let arg0_idx: u64 = (application.arguments.start.arena_index -| 1u32) as u64;
+                                    let arg1_idx: u64 = arg0_idx + 1u64;
+                                    let valid_args: bool8 = application.arguments.start.arena_index > 0u32 && application.arguments.start.generation == generation
+                                        && arg1_idx < (tables.expressions.static_count as u64) && arg1_idx < tables.expressions.static_arguments.length;
+                                    match valid_args {
+                                        false ->
+                                            |typed_syntax_side_table|::DataCleanupSpec {
+                                                owner_sym: owner,
+                                                policy_sym: policy_sym,
+                                                kind: |typed_syntax_side_table|::DATA_CLEANUP_MALFORMED,
+                                                ..
+                                            },
+                                        true ->
+                                            match |exprs|::expr_static_arguments_get(@tables.expressions, arg0_idx) {
+                                                |exprs|::StaticMachineArgument::ConstLiteral { value,.. } -> {
+                                                    let list_expr: |relocation|::PageHandle = static_arg_const_expression(tables, arg1_idx, generation);
+                                                    let list_slot: u64 = (list_expr.arena_index as u64) -| 1u64;
+                                                    match !value.negative && !value.is_large && list_expr.arena_index > 0u32 && list_expr.generation == generation
+                                                            && list_slot < (tables.expressions.count as u64) && list_slot < tables.expressions.nodes.length {
+                                                        false ->
+                                                            |typed_syntax_side_table|::DataCleanupSpec {
+                                                                owner_sym: owner,
+                                                                policy_sym: policy_sym,
+                                                                kind: |typed_syntax_side_table|::DATA_CLEANUP_MALFORMED,
+                                                                ..
+                                                            },
+                                                        true ->
+                                                            match |exprs|::expr_nodes_get(@tables.expressions, list_slot) {
+                                                                |exprs|::ExpressionNode::ArrayLiteral { elements } -> {
+                                                                    let start: u64 = typed.data_cleanups.consumer_count;
+                                                                    match (elements.count as u64) == value.magnitude && start <= 4294967295u64
+                                                                            && push_consumer_array(tables, resolved, owner, elements, 0u32, typed) {
+                                                                        true ->
+                                                                            |typed_syntax_side_table|::DataCleanupSpec {
+                                                                                owner_sym: owner,
+                                                                                policy_sym: policy_sym,
+                                                                                kind: |typed_syntax_side_table|::DATA_CLEANUP_CONSUMERS,
+                                                                                cleanup_machine_sym: 0u32,
+                                                                                consumer_start: start as u32,
+                                                                                consumer_count: elements.count
+                                                                            },
+                                                                        false ->
+                                                                            |typed_syntax_side_table|::DataCleanupSpec {
+                                                                                owner_sym: owner,
+                                                                                policy_sym: policy_sym,
+                                                                                kind: |typed_syntax_side_table|::DATA_CLEANUP_MALFORMED,
+                                                                                ..
+                                                                            }
+                                                                    }
+                                                                },
+                                                                _ ->
+                                                                    |typed_syntax_side_table|::DataCleanupSpec {
+                                                                        owner_sym: owner,
+                                                                        policy_sym: policy_sym,
+                                                                        kind: |typed_syntax_side_table|::DATA_CLEANUP_MALFORMED,
+                                                                        ..
+                                                                    }
+                                                            }
+                                                    }
+                                                },
+                                                _ ->
+                                                    |typed_syntax_side_table|::DataCleanupSpec {
+                                                        owner_sym: owner,
+                                                        policy_sym: policy_sym,
+                                                        kind: |typed_syntax_side_table|::DATA_CLEANUP_MALFORMED,
+                                                        ..
+                                                    }
+                                            }
+                                    }
+                                },
+                                (arg_count == 1u32 && |resolved_syntax_side_table|::name_equals(@resolved.names, policy_name, "IssuedBy")) || (arg_count == 2u32 && |resolved_syntax_side_table|::name_equals(@resolved.names, policy_name, "IssuedByAny")) ->
+                                    |typed_syntax_side_table|::DataCleanupSpec {
+                                        owner_sym: owner,
+                                        policy_sym: policy_sym,
+                                        kind: |typed_syntax_side_table|::DATA_CLEANUP_ISSUANCE_ONLY,
+                                        ..
+                                    },
+                                _ ->
+                                    |typed_syntax_side_table|::DataCleanupSpec {
+                                        owner_sym: owner,
+                                        policy_sym: policy_sym,
+                                        kind: |typed_syntax_side_table|::DATA_CLEANUP_MALFORMED,
+                                        ..
+                                    }
+                            }
+                        },
+                        _ ->
+                            |typed_syntax_side_table|::DataCleanupSpec {
+                                owner_sym: owner,
+                                policy_sym: policy_sym,
+                                kind: |typed_syntax_side_table|::DATA_CLEANUP_MALFORMED,
+                                ..
+                            }
+                    }
+            };
+            _ = |typed_syntax_side_table|::record_data_cleanup_spec(typed, spec);
+        }
+    };
+}

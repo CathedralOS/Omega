@@ -14,6 +14,7 @@ use production/stored_views.omg as views;
 use production/selected_layouts.omg as selected;
 use production/boundary_identity.omg as identities;
 use production/type_requirements.omg;
+use production/machines/machine_order.omg;
 use applied_storage.omg as applications;
 use constant_storage.omg as constants;
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -1051,6 +1052,8 @@ public data TypeMap [linear] {
     bounds: |dynamic_buffer|::DynamicBuffer<BoundIndex>;
     ids: |dynamic_buffer|::DynamicBuffer<u64>;
     pending: |dynamic_buffer|::DynamicBuffer<Frame>;
+    numbering: |machine_order|::Numbering;
+    package_key: [u8; 32];
 }
 
 public data TypeMapCreateOutcome {
@@ -1084,7 +1087,7 @@ public machine create_type_map(
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as bounds } ->
                             TypeMapCreateOutcome::Ok {
-                                map: TypeMap { ids: move ids, pending: move pending, bounds: move bounds }
+                                map: TypeMap { ids: move ids, pending: move pending, bounds: move bounds, .. }
                             }
                     }
             }
@@ -1097,7 +1100,7 @@ public machine release_type_map(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { ids, pending, bounds } = move map;
+    let { ids, pending, bounds, .. } = move map;
     |dynamic_buffer|::release::<BoundIndex>(move bounds);
     |dynamic_buffer|::release::<Frame>(move pending);
     |dynamic_buffer|::release::<u64>(move ids);
@@ -1661,7 +1664,7 @@ machine visit(
                     }
                 },
                 owner == 0 || owner > resolved.symbol_count || index >= resolved.symbol_kind.length -> Declaration::Unsupported,
-                |resolved_table|::symbol_kind_at(resolved, index) != |resolved_table|::KIND_DATA || !|applications|::known_owner(resolved, owner) || |typed_table|::has_cleanup_at(typed, index) ->
+                |resolved_table|::symbol_kind_at(resolved, index) != |resolved_table|::KIND_DATA || !|applications|::known_owner(resolved, owner) ->
                     Declaration::Unsupported,
                 row.shape_tag == |type_wire|::TAG_OPAQUE && (kind != |typed_table|::TY_KIND_DATA || |resolved_table|::data_lifetime_count_at(resolved, index) != 0 || |resolved_table|::parameter_count_at(resolved, index) != 0) ->
                     Declaration::Unsupported,
@@ -1743,6 +1746,360 @@ machine visit(
     outcome
 }
 
+machine machine_belongs_to_consumer(
+    resolved: @|resolved_table|::Publication,
+    machine_sym: u32,
+    authorized_sym: u32,
+    fuel: u64
+) -> bool8
+    terminates by fuel
+{
+    let slot: u64 = (machine_sym as u64) -| 1u64;
+    let outcome: bool8 = match {
+        machine_sym == 0u32 || authorized_sym == 0u32 -> false,
+        machine_sym == authorized_sym -> true,
+        fuel == 0u64 || machine_sym > resolved.symbol_count || slot >= resolved.symbol_parent.length -> false,
+        _ -> machine_belongs_to_consumer(resolved, |resolved_table|::symbol_parent_at(resolved, slot), authorized_sym, fuel - 1u64)
+    };
+    outcome
+}
+
+machine any_consumer_authorizes(
+    resolved: @|resolved_table|::Publication,
+    consumers: @[u32],
+    start: u64,
+    count: u64,
+    offset: u64,
+    machine_sym: u32
+) -> bool8
+    requires offset <= count && start <= consumers.length && count <= consumers.length - start
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset == count {
+        true -> false,
+        false ->
+            match machine_belongs_to_consumer(resolved, machine_sym, consumers[start + offset], resolved.symbol_count as u64) {
+                true -> true,
+                false -> any_consumer_authorizes(resolved, consumers, start, count, offset + 1u64, machine_sym)
+            }
+    };
+    outcome
+}
+
+machine cleanup_machine_signature_valid(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    machine_row: |lowered_ir|::LoweredMachine,
+    receiver: u32
+) -> bool8 {
+    let p_start: u64 = machine_row.param_start as u64;
+    let p_count: u64 = machine_row.param_count as u64;
+    let ret_ok: bool8 = machine_row.return_type == 0u32 || |typed_table|::type_kind(@typed.pool, machine_row.return_type) == |typed_table|::TY_KIND_UNIT;
+    let param_ok: bool8 = match p_count == 1u64 && p_start < (program.local_count as u64) && p_start < program.locals.length {
+        false -> false,
+        true -> {
+            let p_ty: u32 = |lowered_ir|::locals_at(program, p_start).type_id as u32;
+            p_ty == receiver || (|typed_table|::type_kind(@typed.pool, p_ty) == |typed_table|::type_kind(@typed.pool, receiver) && |typed_table|::type_data_a(
+                @typed.pool,
+                p_ty
+            ) == |typed_table|::type_data_a(@typed.pool, receiver) && |typed_table|::type_data_b(@typed.pool, p_ty) == |typed_table|::type_data_b(
+                @typed.pool,
+                receiver
+            ) && |typed_table|::type_data_c(@typed.pool, p_ty) == |typed_table|::type_data_c(@typed.pool, receiver))
+        }
+    };
+    ret_ok && param_ok
+}
+
+machine insert_sorted_unique_u64(
+    consumers: @mutable [u64],
+    first: u64,
+    count: u64,
+    value: u64
+) -> u64 {
+    let pos: u64 = find_insert_pos(consumers, first, count, 0u64, value);
+    let end_slot: u64 = first +| count;
+    let target_slot: u64 = first +| pos;
+    let outcome: u64 = match {
+        pos < count && target_slot < consumers.length && consumers[target_slot] == value -> count,
+        end_slot >= consumers.length || target_slot >= consumers.length -> count,
+        pos > count -> count,
+        _ -> {
+            shift_right(consumers, first, pos, count);
+            consumers[target_slot] = value;
+            count +| 1u64
+        }
+    };
+    outcome
+
+    machine find_insert_pos(
+        consumers: @mutable [u64],
+        first: u64,
+        count: u64,
+        offset: u64,
+        value: u64
+    ) -> u64
+        requires offset <= count
+        terminates by count - offset
+    {
+        let idx: u64 = first +| offset;
+        transition {
+            offset == count -> count,
+            idx >= consumers.length -> count,
+            consumers[idx] >= value -> offset,
+            _ -> find_insert_pos(consumers, first, count, offset + 1u64, value)
+        }
+    }
+
+    machine shift_right(
+        consumers: @mutable [u64],
+        first: u64,
+        pos: u64,
+        cursor: u64
+    )
+        requires pos <= cursor
+        terminates by cursor - pos
+    {
+        match cursor == pos {
+            true -> {},
+            false -> {
+                let dst: u64 = first +| cursor;
+                let src: u64 = dst -| 1u64;
+                match dst < consumers.length && src < consumers.length {
+                    true -> {
+                        consumers[dst] = consumers[src];
+                    },
+                    false -> {}
+                };
+                shift_right(consumers, first, pos, cursor - 1u64)
+            }
+        };
+    }
+}
+
+machine slice_contains_u64(
+    values: @[u64],
+    first: u64,
+    end: u64,
+    index: u64,
+    target: u64
+) -> bool8
+    requires first <= index && index <= end && end <= values.length
+    terminates by end - index
+{
+    transition {
+        index == end -> false,
+        values[index] == target -> true,
+        _ -> slice_contains_u64(values, first, end, index + 1u64, target)
+    }
+}
+
+machine resolve_nominal_cleanup_for_spec(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    receiver: u32,
+    owner: u32,
+    multiplicity: u8,
+    map: @TypeMap,
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    spec: @mutable |canonical_publish|::PublishedStructuralTypeSpec
+) -> Declaration {
+    let policy: |typed_table|::NominalCleanupPolicy = |typed_table|::find_nominal_cleanup_policy(typed, owner);
+    let src_consumers: @[u32] = |typed_table|::nominal_cleanup_consumers_slice(typed);
+    let src_start: u64 = policy.consumer_start as u64;
+    let src_count: u64 = policy.consumer_count as u64;
+    let machine_count: u64 = program.machine_count as u64;
+    let first_out: u64 = input.structural_cleanup_consumer_count;
+    let outcome: Declaration = match {
+        policy.owner_sym != owner || policy.malformed -> Declaration::Unsupported,
+        src_start > src_consumers.length || src_count > src_consumers.length - src_start -> Declaration::Unsupported,
+        policy.cleanup_machine_sym != 0u32 && multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED -> Declaration::Unsupported,
+        first_out > 4294967295u64 -> Declaration::Full,
+        machine_count > program.machines.length -> Declaration::Unsupported,
+        _ -> {
+            mutable cleanup_id: u64 = 0u64;
+            mutable cleanup_ambiguous: bool8 = false;
+            mutable cleanup_sig_invalid: bool8 = false;
+            mutable capacity_hit: bool8 = false;
+            mutable out_count: u64 = 0u64;
+            scan_machines(
+                resolved,
+                typed,
+                program,
+                receiver,
+                policy,
+                src_consumers,
+                src_start,
+                src_count,
+                map.numbering,
+                0u64,
+                machine_count,
+                first_out,
+                input,
+                @mutable cleanup_id,
+                @mutable cleanup_ambiguous,
+                @mutable cleanup_sig_invalid,
+                @mutable capacity_hit,
+                @mutable out_count
+            );
+            let end_out: u64 = first_out +| out_count;
+            let consumers_view: @[u64] = @input.structural_cleanup_consumers[..];
+            match {
+                capacity_hit -> Declaration::Full,
+                cleanup_ambiguous || cleanup_sig_invalid -> Declaration::Unsupported,
+                policy.cleanup_machine_sym != 0u32 && cleanup_id == 0u64 -> Declaration::Unsupported,
+                out_count > 4294967295u64 -> Declaration::Full,
+                first_out > end_out || end_out > consumers_view.length -> Declaration::Full,
+                cleanup_id != 0u64 && !slice_contains_u64(consumers_view, first_out, end_out, first_out, cleanup_id) -> Declaration::Unsupported,
+                _ -> {
+                    input.structural_cleanup_consumer_count = end_out;
+                    spec.has_nominal_cleanup = true;
+                    spec.cleanup_machine = cleanup_id;
+                    spec.first_authorized_consumer = first_out as u32;
+                    spec.authorized_consumer_count = out_count as u32;
+                    spec.no_code_affine_cleanup = false;
+                    spec.descriptor_cleanup = false;
+                    Declaration::Ready { id: 1u64 }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine scan_machines(
+        resolved: @|resolved_table|::Publication,
+        typed: @|typed_table|::LoweredTypes,
+        program: @|lowered_ir|::LoweredProgram,
+        receiver: u32,
+        policy: |typed_table|::NominalCleanupPolicy,
+        src_consumers: @[u32],
+        src_start: u64,
+        src_count: u64,
+        numbering: |machine_order|::Numbering,
+        index: u64,
+        limit: u64,
+        first_out: u64,
+        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        cleanup_id: @mutable u64,
+        cleanup_ambiguous: @mutable bool8,
+        cleanup_sig_invalid: @mutable bool8,
+        capacity_hit: @mutable bool8,
+        out_count: @mutable u64
+    )
+        requires index <= limit && limit <= program.machines.length && src_start <= src_consumers.length && src_count <= src_consumers.length - src_start
+        terminates by limit - index
+    {
+        match index == limit || $capacity_hit {
+            true -> {},
+            false -> {
+                let row: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(program, index);
+                let pub_id: u64 = |machine_order|::published(numbering, index + 1u64);
+                let is_cleanup_match: bool8 = policy.cleanup_machine_sym != 0u32 && row.sym_id == policy.cleanup_machine_sym;
+                match is_cleanup_match {
+                    false -> {},
+                    true ->
+                        match !cleanup_machine_signature_valid(typed, program, row, receiver) {
+                            true -> {
+                                $cleanup_sig_invalid = true;
+                            },
+                            false ->
+                                match $cleanup_id != 0u64 && $cleanup_id != pub_id {
+                                    true -> {
+                                        $cleanup_ambiguous = true;
+                                    },
+                                    false -> {
+                                        $cleanup_id = pub_id;
+                                    }
+                                }
+                        }
+                };
+                let is_authorized: bool8 = is_cleanup_match || any_consumer_authorizes(resolved, src_consumers, src_start, src_count, 0u64, row.sym_id);
+                match is_authorized && pub_id != 0u64 {
+                    false -> {},
+                    true -> {
+                        let cur_count: u64 = $out_count;
+                        let cur_end: u64 = first_out +| cur_count;
+                        let c_view: @[u64] = @input.structural_cleanup_consumers[..];
+                        let already: bool8 = first_out <= cur_end && cur_end <= c_view.length && slice_contains_u64(
+                            c_view,
+                            first_out,
+                            cur_end,
+                            first_out,
+                            pub_id
+                        );
+                        match already {
+                            true -> {},
+                            false ->
+                                match cur_end >= input.structural_cleanup_consumers.length {
+                                    true -> {
+                                        input.exhausted = true;
+                                        $capacity_hit = true;
+                                    },
+                                    false -> {
+                                        $out_count = insert_sorted_unique_u64(@mutable input.structural_cleanup_consumers[..], first_out, cur_count, pub_id);
+                                    }
+                                }
+                        };
+                    }
+                };
+                scan_machines(
+                    resolved,
+                    typed,
+                    program,
+                    receiver,
+                    policy,
+                    src_consumers,
+                    src_start,
+                    src_count,
+                    numbering,
+                    index + 1u64,
+                    limit,
+                    first_out,
+                    input,
+                    cleanup_id,
+                    cleanup_ambiguous,
+                    cleanup_sig_invalid,
+                    capacity_hit,
+                    out_count
+                )
+            }
+        };
+    }
+}
+
+machine nominal_cleanup_name(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    owner: u32,
+    arg_count: u64,
+    receiver: u32,
+    map: @TypeMap,
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) -> Name {
+    let start: u64 = input.name_len;
+    let outcome: Name = match arg_count == 0u64 {
+        true -> {
+            let path: Name = push_declaration_path(resolved, owner, input);
+            let encoded: bool8 = match !path.full && path.len > 0u64 {
+                false -> false,
+                true -> {
+                    let key: [u8; 32] = declaration_key(path, map.package_key);
+                    let toolchain: bool8 = path.owner in |resolved_table|::FileOwner::Toolchain;
+                    |identities|::encode_nominal_storage(input, path.start, @key, toolchain)
+                }
+            };
+            match {
+                path.full || input.exhausted -> Name { full: true, .. },
+                !encoded -> Name { .. },
+                _ -> Name { start: start, len: input.name_len -| start, .. }
+            }
+        },
+        false -> application_name(resolved, typed, owner, arg_count, receiver, map, input)
+    };
+    outcome
+}
+
 // records.rs compares the declaration's regions with those used by its
 // fields across all alternatives. When a lifetime-bearing declaration does not
 // directly witness a single binder, mark `has_erased_lifetimes` conservatively.
@@ -1779,12 +2136,16 @@ machine aggregate(
                 _ -> 0
             };
             let linear: bool8 = multiplicity == |declaration|::MULTIPLICITY_LINEAR;
+            let has_nominal_cleanup: bool8 = |typed_table|::has_cleanup_at(typed, index);
             let argument_count: u64 = |applications|::argument_count(resolved, typed, receiver);
-            let coordinate: bool8 = |resolved_table|::parameter_count_at(resolved, index) != 0 || |resolved_table|::build_prelude_data_at(resolved, index)
-                || |resolved_table|::symbol_parent_at(resolved, index) != |resolved_table|::ROOT_SYMBOL || |applications|::installed_record(resolved, owner);
-            let name: Name = match coordinate {
-                true -> application_name(resolved, typed, owner, argument_count, receiver, map, input),
-                false -> push_name(resolved, owner, "root::", input)
+            let coordinate: bool8 = has_nominal_cleanup || |resolved_table|::parameter_count_at(resolved, index) != 0 || |resolved_table|::build_prelude_data_at(
+                resolved,
+                index
+            ) || |resolved_table|::symbol_parent_at(resolved, index) != |resolved_table|::ROOT_SYMBOL || |applications|::installed_record(resolved, owner);
+            let name: Name = match {
+                has_nominal_cleanup -> nominal_cleanup_name(resolved, typed, owner, argument_count, receiver, map, input),
+                coordinate -> application_name(resolved, typed, owner, argument_count, receiver, map, input),
+                _ -> push_name(resolved, owner, "root::", input)
             };
             mutable spec: |canonical_publish|::PublishedStructuralTypeSpec = |canonical_publish|::PublishedStructuralTypeSpec {
                 id: slot + 1,
@@ -1794,8 +2155,8 @@ machine aggregate(
                 shape_tag: row.shape_tag,
                 multiplicity: multiplicity,
                 owns_linear_claim: linear,
-                no_code_affine_cleanup: !linear,
-                descriptor_cleanup: !linear,
+                no_code_affine_cleanup: !linear && !has_nominal_cleanup,
+                descriptor_cleanup: !linear && !has_nominal_cleanup,
                 first_field: first,
                 field_count: fields.length,
                 ..
@@ -1867,8 +2228,27 @@ machine aggregate(
                                     ),
                                 _ -> result
                             };
-                            match !(requirement_status in Declaration::Ready) {
+                            let cleanup_status: Declaration = match !(requirement_status in Declaration::Ready) {
                                 true -> requirement_status,
+                                false ->
+                                    match has_nominal_cleanup {
+                                        false -> result,
+                                        true ->
+                                            resolve_nominal_cleanup_for_spec(
+                                                resolved,
+                                                typed,
+                                                program,
+                                                receiver,
+                                                owner,
+                                                spec.multiplicity,
+                                                map,
+                                                input,
+                                                @mutable spec
+                                            )
+                                    }
+                            };
+                            match !(cleanup_status in Declaration::Ready) {
+                                true -> cleanup_status,
                                 false -> {
                                     input.structural_types[slot] = spec;
                                     input.structural_type_count = slot + 1;

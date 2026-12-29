@@ -731,8 +731,25 @@ machine emit_one_inst(
                                     state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
                                 },
                                 false -> {
-                                    workspace.value_places_dirty = true;
-                                    |arenas_mod|::set_value_places(arenas, instruction_slot, place);
+                                    let needs_decompose_op: bool8 = place.storage > 0u64 && place.storage <= workspace.input.structural_type_count
+                                        && place.storage <= workspace.input.structural_types.length && workspace.input.structural_types[place.storage - 1u64].has_nominal_cleanup;
+                                    match needs_decompose_op {
+                                        false -> {
+                                            workspace.value_places_dirty = true;
+                                            |arenas_mod|::set_value_places(arenas, instruction_slot, place);
+                                        },
+                                        true ->
+                                            match |canonical_publish|::push_decompose_structural_value(@mutable workspace.input, state.next_op_id, place.id) {
+                                                false -> {
+                                                    state.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
+                                                },
+                                                true -> {
+                                                    state.next_op_id = state.next_op_id +| 1u64;
+                                                    workspace.value_places_dirty = true;
+                                                    |arenas_mod|::set_value_places(arenas, instruction_slot, place);
+                                                }
+                                            }
+                                    };
                                 }
                             };
                         }
