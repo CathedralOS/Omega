@@ -1,9 +1,7 @@
 // Full optimization selection set, phase projections, post-Terminal vocabulary, and identity.
-// Mirrors `source-rust/subsystems/compiler/foundation/optimization-selections/{optimization_selections,post_terminal}.rs` 1:1.
 
 use {wire}/hashes/digest_encoder.omg;
 use optimization-selections/catalog.omg as cat;
-use optimization-selections/psi_selections.omg as psi;
 
 public const OPT_SEL_OK: u8 = 0u8;
 public const OPT_SEL_ERR_UNKNOWN_TAG: u8 = 1u8;
@@ -35,11 +33,6 @@ public data OptimizationPhaseRequireResult [copy] {
     expected: u8;
     actual: u8;
     selected: OptimizationSelections;
-}
-
-public data PsiOptimizationSelectionProjection [copy] {
-    complete_selection: [u8; 32];
-    selected: |psi|::PsiOptimizationSelections;
 }
 
 public data PostTerminalOptimizationSelections [copy] {
@@ -310,44 +303,29 @@ public machine opt_phase_require_phase(
     outcome
 }
 
-public machine opt_selections_project_psi(
-    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
-    optimization_selections: OptimizationSelections
-) -> PsiOptimizationSelectionProjection {
-    let complete: [u8; 32] = opt_selections_identity(domain_digest_encoder, optimization_selections);
-    let psi_mask: u16 = opt_selections_psi_mask(optimization_selections);
-    PsiOptimizationSelectionProjection {
-        complete_selection: complete,
-        selected: |psi|::PsiOptimizationSelections { mask: psi_mask }
-    }
-}
-
-// Pass execution uses the publication projection before the complete
-// selection is settled and needs no digest.
+// Psi tags 1 through 6 already occupy the corresponding Build bits.
+// The remaining Psi rules are interspersed with native rules.
 public machine opt_selections_psi_mask(
     optimization_selections: OptimizationSelections
 ) -> u16 {
-    let psi_bits: u128 = optimization_selections.mask & |cat|::OPT_PHASE_MASK_PSI;
-    let outcome: u16 = match psi_bits == 0u128 {
-        true -> 0u16,
-        false -> {
-            let low_six: u16 = (psi_bits & 126u128) as u16;
-            let bit_state: u16 = match (psi_bits & |cat|::opt_bit(|cat|::OPT_STATE_SPECIALIZATION)) != 0u128 {
-                true -> |psi|::psi_opt_bit(|psi|::PSI_OPT_STATE_SPECIALIZATION),
-                false -> 0u16
-            };
-            let bit_repr: u16 = match (psi_bits & |cat|::opt_bit(|cat|::OPT_REPRESENTATION_SPECIALIZATION)) != 0u128 {
-                true -> |psi|::psi_opt_bit(|psi|::PSI_OPT_REPRESENTATION_SPECIALIZATION),
-                false -> 0u16
-            };
-            let bit_licm: u16 = match (psi_bits & |cat|::opt_bit(|cat|::OPT_LOOP_INVARIANT_SCALAR_MOTION)) != 0u128 {
-                true -> |psi|::psi_opt_bit(|psi|::PSI_OPT_LOOP_INVARIANT_SCALAR_MOTION),
-                false -> 0u16
-            };
-            low_six | bit_state | bit_repr | bit_licm
-        }
-    };
-    outcome
+    let bits: u128 = optimization_selections.mask & |cat|::OPT_PHASE_MASK_PSI;
+    ((bits & 126u128) as u16) | selected_bit(bits, |cat|::OPT_STATE_SPECIALIZATION) | selected_bit(bits, |cat|::OPT_REPRESENTATION_SPECIALIZATION) | selected_bit(
+        bits,
+        |cat|::OPT_LOOP_INVARIANT_SCALAR_MOTION
+    )
+
+    machine selected_bit(
+        bits: u128,
+        rule: u8
+    ) -> u16
+        requires rule >= 1u8 && rule <= 77u8
+    {
+        let bit: u16 = match (bits & |cat|::opt_bit(rule)) != 0u128 {
+            true -> 1u16 <<% (|cat|::opt_psi_tag(rule) as u16),
+            false -> 0u16
+        };
+        bit
+    }
 }
 
 public machine post_terminal_selections_new(

@@ -417,6 +417,26 @@ public machine test_published_optimization_report(
         @mutable buffers.text_out[..]
     );
     assert_true(empty.ok && empty.len == 0);
+    let invalid: |optimization_requests|::OptimizationReport = |optimization_requests|::OptimizationReport::Published {
+        psi_mask: 1024u16,
+        changed: false,
+        record_bytes: 103u64,
+        native: false,
+        selected: |osel|::opt_selections_empty()
+    };
+    assert_true(!|optimization_requests|::format_optimization_report(invalid, @mutable buffers.text_out[..]).ok);
+    let all_passes: |optimization_requests|::OptimizationReport = |optimization_requests|::OptimizationReport::Published {
+        psi_mask: |osel|::opt_selections_psi_mask(|osel|::OptimizationSelections { mask: |cat|::OPT_PHASE_MASK_PSI }),
+        changed: false,
+        record_bytes: 111u64,
+        native: false,
+        selected: |osel|::opt_selections_empty()
+    };
+    check_line(
+        all_passes,
+        "optimizer: psi_passes=9 psi_rules=[ControlFlowCleanup, SparseConditionalConstantPropagation, CopyPropagation, GlobalValueNumbering, DeadPureScalarElimination, ProofCheckElision, StateSpecialization, RepresentationSpecialization, LoopInvariantScalarMotion] psi_changed=false record_bytes=111",
+        @mutable buffers.text_out[..]
+    );
     let portable: |optimization_requests|::OptimizationReport = |optimization_requests|::OptimizationReport::Published {
         psi_mask: 0u16,
         changed: false,

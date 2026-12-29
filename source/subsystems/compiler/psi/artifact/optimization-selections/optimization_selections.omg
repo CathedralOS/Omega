@@ -1,11 +1,13 @@
 // Canonical target-neutral Psi optimization request records, wire codec, and
 // BLAKE3 domain-separated identity digest.
-// Mirrors `source-rust/subsystems/compiler/psi/artifact/optimization-selections/src/lib.rs` 1:1.
+// Wire format and identity follow `source-rust/subsystems/compiler/psi/artifact/optimization-selections/src/lib.rs` 1:1.
 
 use {wire}/codec_bytes.omg;
 use {wire}/hashes/digest_encoder.omg;
 
 public const PSI_OPT_COUNT: u64 = 9u64;
+// Bit zero is reserved. Each of the nine pass tags selects its own bit.
+public const PSI_OPT_ALL_MASK: u16 = 1022u16;
 public const PSI_OPT_ENCODING_VERSION: u32 = 1u32;
 public const PSI_OPT_HEADER_LEN: u64 = 16u64;
 public const PSI_OPT_MAX_ENCODED_LEN: u64 = 25u64;
@@ -33,8 +35,6 @@ public const PSI_OPT_DEC_TRAILING_BYTES: u8 = 7u8;
 
 public data PsiOptimizationSelections [copy] {
     mask: u16;
-    len: u8;
-    selected: [u8; 9];
 }
 
 public data PsiOptBuildResult [copy] {
@@ -72,11 +72,7 @@ public machine psi_opt_bit(
 
 public machine psi_opt_sel_empty(
 ) -> PsiOptimizationSelections {
-    PsiOptimizationSelections {
-        mask: 0u16,
-        len: 0u8,
-        selected: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
-    }
+    PsiOptimizationSelections { mask: 0u16 }
 }
 
 public machine psi_opt_sel_is_empty(
@@ -85,57 +81,11 @@ public machine psi_opt_sel_is_empty(
     psi_optimization_selections.mask == 0u16
 }
 
-public machine psi_opt_sel_len(
-    psi_optimization_selections: PsiOptimizationSelections
-) -> u64 {
-    psi_optimization_selections.len as u64
-}
-
 public machine psi_opt_sel_contains(
     psi_optimization_selections: PsiOptimizationSelections,
     tag: u8
 ) -> bool8 {
     (psi_optimization_selections.mask & psi_opt_bit(tag)) != 0u16
-}
-
-public machine psi_opt_sel_eq(
-    left: PsiOptimizationSelections,
-    right: PsiOptimizationSelections
-) -> bool8 {
-    left.mask == right.mask
-}
-
-// Materializes canonical ascending-tag selections from a valid bitmask.
-machine psi_opt_sel_from_mask(
-    mask: u16
-) -> PsiOptimizationSelections {
-    mutable sel: PsiOptimizationSelections = psi_opt_sel_empty();
-    sel.mask = mask;
-    fill(@mutable sel, mask, 1u8, 0u64);
-    sel
-
-    machine fill(
-        sel: @mutable PsiOptimizationSelections,
-        mask: u16,
-        tag: u8,
-        output_index: u64
-    )
-        requires tag >= 1u8 && tag <= 10u8 && output_index <= PSI_OPT_COUNT
-        terminates by 10u8 - tag
-    {
-        match tag <= 9u8 {
-            true ->
-                match (mask & psi_opt_bit(tag)) != 0u16 && output_index < PSI_OPT_COUNT {
-                    true -> {
-                        sel.selected[output_index] = tag;
-                        sel.len = (output_index + 1u64) as u8;
-                        fill(sel, mask, tag + 1u8, output_index + 1u64)
-                    },
-                    false -> fill(sel, mask, tag + 1u8, output_index)
-                },
-            false -> {}
-        };
-    }
 }
 
 // Finds the lowest set tag bit in a non-zero duplicate mask (matches `trailing_zeros`).
@@ -208,7 +158,7 @@ public machine psi_opt_sel_new(
                     false -> PsiOptBuildResult {
                             ok: true,
                             duplicate_tag: 0u8,
-                            selections: psi_opt_sel_from_mask(mask)
+                            selections: PsiOptimizationSelections { mask: mask }
                         }
                 }
         };
@@ -219,119 +169,74 @@ public machine psi_opt_sel_new(
 // Encodes `sel` into canonical wire bytes (`PSIOPT\0\0` + version + count + ascending tags).
 public machine psi_opt_sel_encode(
     sel: PsiOptimizationSelections
-) -> PsiOptEncodeResult {
-    mutable out: PsiOptEncodeResult = PsiOptEncodeResult {
-        len: 0u64,
-        bytes: [
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
-        ]
-    };
-    let tag_count: u64 = match (sel.len as u64) <= PSI_OPT_COUNT {
-        true -> sel.len as u64,
-        false -> PSI_OPT_COUNT
-    };
-    // Magic "PSIOPT\0\0"
+) -> PsiOptEncodeResult
+    ensures result.len <= PSI_OPT_MAX_ENCODED_LEN
+{
+    mutable out: PsiOptEncodeResult = PsiOptEncodeResult { .. };
     out.bytes[0] = 80u8;
     out.bytes[1] = 83u8;
     out.bytes[2] = 73u8;
     out.bytes[3] = 79u8;
     out.bytes[4] = 80u8;
     out.bytes[5] = 84u8;
-    out.bytes[6] = 0u8;
-    out.bytes[7] = 0u8;
-    let ver: [u8; 4] = |codec_bytes|::u32_to_le_bytes(PSI_OPT_ENCODING_VERSION);
-    out.bytes[8] = ver[0];
-    out.bytes[9] = ver[1];
-    out.bytes[10] = ver[2];
-    out.bytes[11] = ver[3];
-    let count: [u8; 4] = |codec_bytes|::u32_to_le_bytes(tag_count as u32);
-    out.bytes[12] = count[0];
-    out.bytes[13] = count[1];
-    out.bytes[14] = count[2];
-    out.bytes[15] = count[3];
-    copy_tags(@mutable out, sel, 0u64, tag_count);
-    out.len = PSI_OPT_HEADER_LEN + tag_count;
+    let version: [u8; 4] = |codec_bytes|::u32_to_le_bytes(PSI_OPT_ENCODING_VERSION);
+    out.bytes[8] = version[0];
+    out.bytes[9] = version[1];
+    out.bytes[10] = version[2];
+    out.bytes[11] = version[3];
+    let count: u64 = emit(@mutable out, sel, 0u64, 0u64);
+    out.bytes[12] = count as u8;
+    out.len = PSI_OPT_HEADER_LEN + count;
     out
 
-    machine copy_tags(
+    machine emit(
         out: @mutable PsiOptEncodeResult,
         sel: PsiOptimizationSelections,
-        tag_index: u64,
-        tag_count: u64
-    )
-        requires tag_index <= tag_count && tag_count <= PSI_OPT_COUNT
-        terminates by tag_count - tag_index
+        index: u64,
+        count: u64
+    ) -> u64
+        requires count <= index && index <= PSI_OPT_COUNT
+        ensures result <= PSI_OPT_COUNT
+        terminates by PSI_OPT_COUNT - index
     {
-        match tag_index < tag_count {
+        let result: u64 = match index < PSI_OPT_COUNT {
+            false -> count,
             true -> {
-                out.bytes[PSI_OPT_HEADER_LEN + tag_index] = sel.selected[tag_index];
-                copy_tags(out, sel, tag_index + 1u64, tag_count)
-            },
-            false -> {}
+                let tag: u8 = (index + 1) as u8;
+                match psi_opt_sel_contains(sel, tag) {
+                    true -> {
+                        out.bytes[PSI_OPT_HEADER_LEN + count] = tag;
+                        emit(out, sel, index + 1, count + 1)
+                    },
+                    false -> emit(out, sel, index + 1, count)
+                }
+            }
         };
+        result
     }
 }
 
-// Decodes canonical wire bytes, enforcing magic, version, exact length,
-// known tags, uniqueness, and strictly ascending tag order.
+// Strictly ascending tags make order and uniqueness local to each pair.
 public machine psi_opt_sel_decode(
     encoded: @[u8]
 ) -> PsiOptDecodeResult {
-    let outcome: PsiOptDecodeResult = match encoded.length < PSI_OPT_HEADER_LEN {
-        true -> PsiOptDecodeResult {
-                status: PSI_OPT_DEC_TRUNCATED,
-                detail_u32: 0u32,
-                detail_u8: 0u8,
-                selections: psi_opt_sel_empty()
-            },
-        false -> {
-            let magic_ok: bool8 = encoded[0] == 80u8 && encoded[1] == 83u8 && encoded[2] == 73u8 && encoded[3] == 79u8 && encoded[4] == 80u8 && encoded[5] == 84u8
-                && encoded[6] == 0u8 && encoded[7] == 0u8;
-            match !magic_ok {
-                true -> PsiOptDecodeResult {
-                        status: PSI_OPT_DEC_WRONG_MAGIC,
-                        detail_u32: 0u32,
-                        detail_u8: 0u8,
-                        selections: psi_opt_sel_empty()
+    let outcome: PsiOptDecodeResult = match {
+        encoded.length < PSI_OPT_HEADER_LEN -> PsiOptDecodeResult { status: PSI_OPT_DEC_TRUNCATED, .. },
+        encoded[0] != 80u8 || encoded[1] != 83u8 || encoded[2] != 73u8 || encoded[3] != 79u8 || encoded[4] != 80u8 || encoded[5] != 84u8 || encoded[6] != 0u8 || encoded[7] != 0u8 ->
+            PsiOptDecodeResult { status: PSI_OPT_DEC_WRONG_MAGIC, .. },
+        _ -> {
+            let version: u32 = |codec_bytes|::u32_from_le_bytes(encoded[8], encoded[9], encoded[10], encoded[11]);
+            let count: u32 = |codec_bytes|::u32_from_le_bytes(encoded[12], encoded[13], encoded[14], encoded[15]);
+            let expected: u64 = PSI_OPT_HEADER_LEN + (count as u64);
+            match {
+                version != PSI_OPT_ENCODING_VERSION -> PsiOptDecodeResult {
+                        status: PSI_OPT_DEC_UNSUPPORTED_VERSION,
+                        detail_u32: version,
+                        ..
                     },
-                false -> {
-                    let ver: u32 = |codec_bytes|::u32_from_le_bytes(encoded[8], encoded[9], encoded[10], encoded[11]);
-                    match ver != PSI_OPT_ENCODING_VERSION {
-                        true -> PsiOptDecodeResult {
-                                status: PSI_OPT_DEC_UNSUPPORTED_VERSION,
-                                detail_u32: ver,
-                                detail_u8: 0u8,
-                                selections: psi_opt_sel_empty()
-                            },
-                        false -> {
-                            let count_u32: u32 = |codec_bytes|::u32_from_le_bytes(encoded[12], encoded[13], encoded[14], encoded[15]);
-                            let count: u64 = count_u32 as u64;
-                            let expected: u64 = PSI_OPT_HEADER_LEN + count;
-                            match encoded.length < expected {
-                                true -> PsiOptDecodeResult {
-                                        status: PSI_OPT_DEC_TRUNCATED,
-                                        detail_u32: 0u32,
-                                        detail_u8: 0u8,
-                                        selections: psi_opt_sel_empty()
-                                    },
-                                false ->
-                                    match encoded.length > expected {
-                                        true ->
-                                            PsiOptDecodeResult {
-                                                status: PSI_OPT_DEC_TRAILING_BYTES,
-                                                detail_u32: 0u32,
-                                                detail_u8: 0u8,
-                                                selections: psi_opt_sel_empty()
-                                            },
-                                        false -> {
-                                            mutable sel: PsiOptimizationSelections = psi_opt_sel_empty();
-                                            decode_tags(encoded, count, @mutable sel, 0u64, 0u8)
-                                        }
-                                    }
-                            }
-                        }
-                    }
-                }
+                encoded.length < expected -> PsiOptDecodeResult { status: PSI_OPT_DEC_TRUNCATED, .. },
+                encoded.length > expected -> PsiOptDecodeResult { status: PSI_OPT_DEC_TRAILING_BYTES, .. },
+                _ -> decode_tags(encoded, PSI_OPT_HEADER_LEN, 0u8, 0u16)
             }
         }
     };
@@ -339,61 +244,28 @@ public machine psi_opt_sel_decode(
 
     machine decode_tags(
         encoded: @[u8],
-        tag_count: u64,
-        sel: @mutable PsiOptimizationSelections,
-        tag_index: u64,
-        previous_tag: u8
+        position: u64,
+        previous: u8,
+        mask: u16
     ) -> PsiOptDecodeResult
-        requires encoded.length >= PSI_OPT_HEADER_LEN && tag_count == encoded.length - PSI_OPT_HEADER_LEN && tag_index <= tag_count
-        terminates by tag_count - tag_index
+        requires position <= encoded.length
+        terminates by encoded.length - position
     {
-        let outcome: PsiOptDecodeResult = match tag_index < tag_count {
-            true -> {
-                let tag: u8 = encoded[PSI_OPT_HEADER_LEN + tag_index];
-                match {
-                    !psi_opt_is_valid_tag(tag) ->
-                        PsiOptDecodeResult {
-                            status: PSI_OPT_DEC_UNKNOWN_TAG,
-                            detail_u32: 0u32,
-                            detail_u8: tag,
-                            selections: psi_opt_sel_empty()
-                        },
-                    tag == previous_tag ->
-                        PsiOptDecodeResult {
-                            status: PSI_OPT_DEC_DUPLICATE,
-                            detail_u32: 0u32,
-                            detail_u8: tag,
-                            selections: psi_opt_sel_empty()
-                        },
-                    tag < previous_tag ->
-                        PsiOptDecodeResult {
-                            status: PSI_OPT_DEC_NON_CANONICAL_ORDER,
-                            detail_u32: 0u32,
-                            detail_u8: tag,
-                            selections: psi_opt_sel_empty()
-                        },
-                    tag_index >= PSI_OPT_COUNT ->
-                        PsiOptDecodeResult {
-                            status: PSI_OPT_DEC_UNKNOWN_TAG,
-                            detail_u32: 0u32,
-                            detail_u8: tag,
-                            selections: psi_opt_sel_empty()
-                        },
-                    _ -> {
-                        sel.mask = sel.mask | psi_opt_bit(tag);
-                        sel.selected[tag_index] = tag;
-                        sel.len = (tag_index + 1u64) as u8;
-                        decode_tags(encoded, tag_count, sel, tag_index + 1u64, tag)
-                    }
-                }
-            },
-            false ->
-                PsiOptDecodeResult {
+        let outcome: PsiOptDecodeResult = match position < encoded.length {
+            false -> PsiOptDecodeResult {
                     status: PSI_OPT_DEC_OK,
-                    detail_u32: 0u32,
-                    detail_u8: 0u8,
-                    selections: PsiOptimizationSelections { mask: sel.mask, len: sel.len, selected: sel.selected }
+                    selections: PsiOptimizationSelections { mask: mask },
+                    ..
+                },
+            true -> {
+                let tag: u8 = encoded[position];
+                match {
+                    !psi_opt_is_valid_tag(tag) -> PsiOptDecodeResult { status: PSI_OPT_DEC_UNKNOWN_TAG, detail_u8: tag, .. },
+                    tag == previous -> PsiOptDecodeResult { status: PSI_OPT_DEC_DUPLICATE, detail_u8: tag, .. },
+                    tag < previous -> PsiOptDecodeResult { status: PSI_OPT_DEC_NON_CANONICAL_ORDER, detail_u8: tag, .. },
+                    _ -> decode_tags(encoded, position + 1, tag, mask | psi_opt_bit(tag))
                 }
+            }
         };
         outcome
     }
@@ -407,11 +279,7 @@ public machine psi_opt_sel_identity(
 ) -> [u8; 32] {
     let domain: [u8; 31] = "psi.optimization-selections.v1\0";
     let wire: PsiOptEncodeResult = psi_opt_sel_encode(psi_optimization_selections);
-    let length: u64 = match wire.len <= PSI_OPT_MAX_ENCODED_LEN {
-        true -> wire.len,
-        false -> PSI_OPT_MAX_ENCODED_LEN
-    };
     |digest_encoder|::dde_init(domain_digest_encoder, @domain[..]);
-    |digest_encoder|::dde_bytes(domain_digest_encoder, @wire.bytes[0u64..length]);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, @wire.bytes[..wire.len]);
     |digest_encoder|::dde_finish(domain_digest_encoder)
 }

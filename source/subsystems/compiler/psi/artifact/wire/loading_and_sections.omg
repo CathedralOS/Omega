@@ -491,6 +491,12 @@ public machine opt_exec_record_new(
                 trailing: 0u64,
                 record: opt_exec_record_empty()
             },
+        (selections.mask & |optsel|::PSI_OPT_ALL_MASK) != selections.mask ->
+            OptExecRecordResult {
+                status: OPT_EXEC_ERR_SELECTION_DECODE,
+                detail_u16: selections.mask,
+                ..
+            },
         |optsel|::psi_opt_sel_is_empty(selections) && !terminal_psi_identity_eq(input_semantic, output_semantic) ->
             OptExecRecordResult {
                 status: OPT_EXEC_ERR_IDENTITY_STAGE_CHANGED,
@@ -543,10 +549,7 @@ public machine opt_exec_record_encode(
     mutable out_bytes: [u8; 111];
     zero_111(@mutable out_bytes[..], 0u64);
     let sel_wire: |optsel|::PsiOptEncodeResult = |optsel|::psi_opt_sel_encode(record.selections);
-    let selection_byte_length: u64 = match sel_wire.len <= |optsel|::PSI_OPT_MAX_ENCODED_LEN {
-        true -> sel_wire.len,
-        false -> |optsel|::PSI_OPT_MAX_ENCODED_LEN
-    };
+    let selection_byte_length: u64 = sel_wire.len;
     // Magic "PSIOEXE\0"
     out_bytes[0] = 80u8;
     out_bytes[1] = 83u8;

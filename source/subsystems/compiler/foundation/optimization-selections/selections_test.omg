@@ -1,17 +1,11 @@
 // Unit tests for `source/subsystems/compiler/foundation/optimization-selections/`.
-// Ports unit tests from `psi/artifact/optimization-selections/src/lib.rs`
-// and `compiler/foundation/optimization-selections/tests.rs`.
-
 use {wire}/hashes/digest_encoder.omg;
-use optimization-selections/psi_selections.omg as psi;
 use optimization-selections/catalog.omg as cat;
 use optimization-selections/selections.omg;
 
 public data OptSelTestBufs {
     dde: |digest_encoder|::DomainDigestEncoder;
     tags: [u8; 77];
-    tags9: [u8; 9];
-    enc_buf: [u8; 32];
     name_buf: [u8; 128];
 }
 
@@ -126,91 +120,7 @@ machine tags_eq(
     }
 }
 
-// 1. Psi optimization vocabulary, round-trip encode/decode, identity, and invalid encodings.
-public machine test_psi_selections_codec_and_errors(
-    buffers: @mutable OptSelTestBufs
-)
-    satisfies OptSelTests::run
-    crashes? Trap
-{
-    // Empty round-trip.
-    let empty: |psi|::PsiOptimizationSelections = |psi|::psi_selections_empty();
-    require_true(|psi|::psi_selections_is_empty(empty));
-    let enc_e: |psi|::PsiEncodeResult = |psi|::psi_selections_encode(empty, @mutable buffers.enc_buf[..]);
-    require_true(enc_e.ok && enc_e.written == 16u64);
-    let dec_e: |psi|::PsiDecodeResult = |psi|::psi_selections_decode(@buffers.enc_buf[..16u64]);
-    require_true(dec_e.status == |psi|::PSI_DEC_OK);
-    require_true(|psi|::psi_selections_eq(dec_e.selections, empty));
-    let id_e1: [u8; 32] = |psi|::psi_selections_identity(@mutable buffers.dde, empty);
-    let id_e2: [u8; 32] = |psi|::psi_selections_identity(@mutable buffers.dde, dec_e.selections);
-    require_true(digest_eq(id_e1, id_e2));
-
-    // Non-empty unsorted input sorts canonically and round-trips.
-    let raw_pair: [u8; 2] = [
-        |psi|::PSI_OPT_PROOF_CHECK_ELISION,
-        |psi|::PSI_OPT_CONTROL_FLOW_CLEANUP
-    ];
-    let built: |psi|::PsiSelectionsBuildResult = |psi|::psi_selections_from_tags(@raw_pair[..]);
-    require_true(built.status == |psi|::PSI_SEL_OK);
-    require_true(|psi|::psi_selections_contains(built.selections, |psi|::PSI_OPT_CONTROL_FLOW_CLEANUP));
-    require_true(|psi|::psi_selections_contains(built.selections, |psi|::PSI_OPT_PROOF_CHECK_ELISION));
-    require_true(!|psi|::psi_selections_contains(built.selections, |psi|::PSI_OPT_COPY_PROPAGATION));
-    let enc_p: |psi|::PsiEncodeResult = |psi|::psi_selections_encode(built.selections, @mutable buffers.enc_buf[..]);
-    require_true(enc_p.ok && enc_p.written == 18u64);
-    let dec_p: |psi|::PsiDecodeResult = |psi|::psi_selections_decode(@buffers.enc_buf[..18u64]);
-    require_true(dec_p.status == |psi|::PSI_DEC_OK);
-    require_true(|psi|::psi_selections_eq(dec_p.selections, built.selections));
-    let id_p1: [u8; 32] = |psi|::psi_selections_identity(@mutable buffers.dde, built.selections);
-    let id_p2: [u8; 32] = |psi|::psi_selections_identity(@mutable buffers.dde, dec_p.selections);
-    require_true(digest_eq(id_p1, id_p2));
-    require_true(!digest_eq(id_e1, id_p1));
-
-    // Duplicate rejects.
-    let dup_pair: [u8; 2] = [
-        |psi|::PSI_OPT_COPY_PROPAGATION,
-        |psi|::PSI_OPT_COPY_PROPAGATION
-    ];
-    let duplicate_result: |psi|::PsiSelectionsBuildResult = |psi|::psi_selections_from_tags(@dup_pair[..]);
-    require_true(duplicate_result.status == |psi|::PSI_SEL_ERR_DUPLICATE);
-    require_true(duplicate_result.bad_tag == |psi|::PSI_OPT_COPY_PROPAGATION);
-
-    // Non-canonical order rejects.
-    buffers.enc_buf[16u64] = |psi|::PSI_OPT_COPY_PROPAGATION;
-    buffers.enc_buf[17u64] = |psi|::PSI_OPT_CONTROL_FLOW_CLEANUP;
-    let non_canon: |psi|::PsiDecodeResult = |psi|::psi_selections_decode(@buffers.enc_buf[..18u64]);
-    require_true(non_canon.status == |psi|::PSI_DEC_NON_CANONICAL_ORDER);
-
-    // Duplicate tag in wire stream rejects.
-    buffers.enc_buf[16u64] = |psi|::PSI_OPT_COPY_PROPAGATION;
-    buffers.enc_buf[17u64] = |psi|::PSI_OPT_COPY_PROPAGATION;
-    let wire_dup: |psi|::PsiDecodeResult = |psi|::psi_selections_decode(@buffers.enc_buf[..18u64]);
-    require_true(wire_dup.status == |psi|::PSI_DEC_DUPLICATE);
-    require_true(wire_dup.bad_tag == |psi|::PSI_OPT_COPY_PROPAGATION);
-
-    // Unknown tag rejects.
-    let enc_u: |psi|::PsiEncodeResult = |psi|::psi_selections_encode(empty, @mutable buffers.enc_buf[..]);
-    require_true(enc_u.ok && enc_u.written == 16u64);
-    buffers.enc_buf[12u64] = 1u8;
-    buffers.enc_buf[16u64] = 255u8;
-    let unk: |psi|::PsiDecodeResult = |psi|::psi_selections_decode(@buffers.enc_buf[..17u64]);
-    require_true(unk.status == |psi|::PSI_DEC_UNKNOWN_TAG && unk.bad_tag == 255u8);
-
-    // Trailing bytes reject.
-    let enc_t: |psi|::PsiEncodeResult = |psi|::psi_selections_encode(empty, @mutable buffers.enc_buf[..]);
-    require_true(enc_t.ok && enc_t.written == 16u64);
-    buffers.enc_buf[16u64] = 0u8;
-    let trail: |psi|::PsiDecodeResult = |psi|::psi_selections_decode(@buffers.enc_buf[..17u64]);
-    require_true(trail.status == |psi|::PSI_DEC_TRAILING_BYTES);
-
-    // Truncated and wrong magic reject.
-    let trunc: |psi|::PsiDecodeResult = |psi|::psi_selections_decode(@buffers.enc_buf[..15u64]);
-    require_true(trunc.status == |psi|::PSI_DEC_TRUNCATED);
-    buffers.enc_buf[0u64] = 0u8;
-    let wrong: |psi|::PsiDecodeResult = |psi|::psi_selections_decode(@buffers.enc_buf[..16u64]);
-    require_true(wrong.status == |psi|::PSI_DEC_WRONG_MAGIC);
-}
-
-// 2. Authoritative 77-rule vocabulary has unique nonempty names and round-trips by name.
+// Authoritative 77-rule vocabulary has unique nonempty names and round-trips by name.
 public machine test_authoritative_vocabulary(
     bufs: @mutable OptSelTestBufs
 )
@@ -255,17 +165,16 @@ public machine test_authoritative_vocabulary(
             require_true(|cat|::phase_is_valid(|cat|::opt_execution_phase(tag)));
             let ptag: u8 = |cat|::opt_psi_tag(tag);
             let is_psi: bool8 = |cat|::opt_execution_phase(tag) == |cat|::OPT_PHASE_PSI;
-            require_true(|psi|::psi_opt_valid(ptag) == is_psi);
             match is_psi {
                 true -> require_true(|cat|::opt_from_psi_tag(ptag) == tag),
-                _ -> {}
+                false -> require_true(ptag == 0u8)
             };
             check_all(bufs, tag + 1u8)
         }
     }
 }
 
-// 3. Selections sort in catalog order, duplicates reject, and identity ignores request order.
+// Selections sort in catalog order, duplicates reject, and identity ignores request order.
 public machine test_catalog_order_duplicates_and_identity(
     buffers: @mutable OptSelTestBufs
 )
@@ -328,7 +237,7 @@ public machine test_catalog_order_duplicates_and_identity(
     require_true(!digest_eq(id_fwd, id_one));
 }
 
-// 4. Phase projection, Psi projection, and post-Terminal projection + validation.
+// Phase projection, Psi projection, and post-Terminal projection + validation.
 public machine test_phase_psi_and_post_terminal_projections(
     buffers: @mutable OptSelTestBufs
 )
@@ -384,16 +293,8 @@ public machine test_phase_psi_and_post_terminal_projections(
     );
     require_true(!rejected_phase_requirement.ok && rejected_phase_requirement.expected == |cat|::OPT_PHASE_PRE_ALLOCATION && rejected_phase_requirement.actual == |cat|::OPT_PHASE_PSI);
 
-    // Psi projection is target-neutral and bound to complete policy.
-    let psi_proj: |selections|::PsiOptimizationSelectionProjection = |selections|::opt_selections_project_psi(@mutable buffers.dde, built.selections);
-    require_true(digest_eq(psi_proj.complete_selection, full_id));
-    let pn: u64 = |psi|::psi_selections_to_tags(psi_proj.selected, @mutable buffers.tags9[..]);
-    let exp_psi_tags: [u8; 2] = [
-        |psi|::PSI_OPT_SPARSE_CONDITIONAL_CONSTANT_PROPAGATION,
-        |psi|::PSI_OPT_COPY_PROPAGATION
-    ];
-    require_true(pn == 2u64 && tags_eq(@buffers.tags9[..2u64], @exp_psi_tags[..]));
-    require_true(!|psi|::psi_selections_contains(psi_proj.selected, |psi|::PSI_OPT_PROOF_CHECK_ELISION));
+    // SCCP and copy propagation are canonical Psi tags 2 and 3.
+    require_true(|selections|::opt_selections_psi_mask(phase_proj.selected) == 12u16);
 
     // Post-terminal projection excludes Psi phase and retains complete identity.
     let mix_tags: [u8; 2] = [
@@ -411,7 +312,7 @@ public machine test_phase_psi_and_post_terminal_projections(
     let ptn: u64 = |selections|::opt_selections_to_tags(pt_proj.selected.selected, @mutable buffers.tags[..]);
     require_true(ptn == 1u64 && buffers.tags[0u64] == |cat|::OPT_SELECTED_INCOMING_U12_EXACT_ADD_IMMEDIATE);
 
-    // O(1) Psi bit-packing covers high-tag Psi rules (42, 43, 52) as well as low-tag rules (1..6).
+    // Project non-contiguous Build tags in canonical Psi order.
     let high_psi_tags: [u8; 4] = [
         |cat|::OPT_CONTROL_FLOW_CLEANUP,
         |cat|::OPT_STATE_SPECIALIZATION,
@@ -420,15 +321,8 @@ public machine test_phase_psi_and_post_terminal_projections(
     ];
     let high_psi: |selections|::OptimizationSelectionsBuildResult = |selections|::opt_selections_from_tags(@high_psi_tags[..]);
     require_true(high_psi.status == |selections|::OPT_SEL_OK && |selections|::opt_selections_count(high_psi.selections) == 4u64);
-    let high_proj: |selections|::PsiOptimizationSelectionProjection = |selections|::opt_selections_project_psi(@mutable buffers.dde, high_psi.selections);
-    let exp_high_psi: [u8; 4] = [
-        |psi|::PSI_OPT_CONTROL_FLOW_CLEANUP,
-        |psi|::PSI_OPT_STATE_SPECIALIZATION,
-        |psi|::PSI_OPT_REPRESENTATION_SPECIALIZATION,
-        |psi|::PSI_OPT_LOOP_INVARIANT_SCALAR_MOTION
-    ];
-    let hpn: u64 = |psi|::psi_selections_to_tags(high_proj.selected, @mutable buffers.tags9[..]);
-    require_true(hpn == 4u64 && tags_eq(@buffers.tags9[..4u64], @exp_high_psi[..]));
+    // The corresponding wire tags are 1, 7, 8 and 9.
+    require_true(|selections|::opt_selections_psi_mask(high_psi.selections) == 898u16);
     require_true(|selections|::opt_selections_count(|selections|::opt_selections_empty()) == 0u64);
 
     // Partition subtract separates removed vs remaining selections.
@@ -524,7 +418,7 @@ public machine test_every_rule_phase_projection(
             let psi_tag: u8 = |cat|::opt_psi_tag(tag);
             let projected: u16 = |selections|::opt_selections_psi_mask(single);
             match psi_tag >= 1u8 && psi_tag <= 9u8 {
-                true -> require_true(phase == |cat|::OPT_PHASE_PSI && projected == |psi|::psi_opt_bit(psi_tag)),
+                true -> require_true(phase == |cat|::OPT_PHASE_PSI && projected == (1u16 << (psi_tag as u16))),
                 false -> require_true(phase != |cat|::OPT_PHASE_PSI && psi_tag == 0u8 && projected == 0u16)
             };
             check_rule(tag + 1u8, bit +% bit)
