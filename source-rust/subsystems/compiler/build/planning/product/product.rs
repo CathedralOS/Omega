@@ -1236,8 +1236,14 @@ impl compiler::ComponentSuppliers for ProductStage<'_> {
         stage.proof_index_expansion_terms = stage
             .proof_index_expansion_terms
             .min(self.proof_index_expansion_terms);
-        let published =
-            source_compiler::compile_for_target(stage.source(), profile.target_name(), None)?;
+        let proof_session =
+            source_compiler::ProofSession::new(compiler_identity::compiler_identity(), None);
+        let published = source_compiler::compile_for_target_with_proof_session(
+            stage.source(),
+            profile.target_name(),
+            Some(&proof_session),
+            None,
+        )?;
         if published.subject() != Some(package) {
             return Err(vec![
                 Diagnostic::error("independent supplier has a different package owner")

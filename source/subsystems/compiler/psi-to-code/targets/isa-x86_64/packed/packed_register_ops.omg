@@ -3704,7 +3704,7 @@ machine append_shift_lanes_16x8_right_and_select(
     outcome
 }
 
-// Mirrors `PackedClmulStepU64x2Reg` (picks scratch in xmm0..xmm1; rejects destination aliasing left or right).
+// Mirrors `PackedClmulStepU64x2Reg` (picks scratch in xmm0..xmm3 disjoint from left, right, destination).
 public machine encode_packed_clmul_step_u64x2_reg(
     left_xmm: u8,
     right_xmm: u8,
@@ -3713,14 +3713,10 @@ public machine encode_packed_clmul_step_u64x2_reg(
 ) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= output.length
 {
-    let valid: bool8 = left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 && destination_xmm != left_xmm && destination_xmm != right_xmm;
-    let outcome: |selected_form_encoding|::AppendResult = match valid {
+    let outcome: |selected_form_encoding|::AppendResult = match left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 {
         false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
-            let scratch_xmm: u8 = match destination_xmm == 0u8 {
-                true -> 1u8,
-                false -> 0u8
-            };
+            let scratch_xmm: u8 = pick_first_free_below_four(left_xmm, right_xmm, destination_xmm);
             |packed_simd|::encode_carryless_fold(left_xmm, right_xmm, destination_xmm, scratch_xmm, output)
         }
     };

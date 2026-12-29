@@ -859,9 +859,9 @@ public machine encode_carryless_fold(
     ensures result.next_len <= out.length
 {
     let seq: [VexSpec; 3] = [
-        vex_reg_bin_imm(false, VEX_MAP_0F3A, VEX_PP_66, false, 68u8, destination, left, right, 0u8),
-        vex_reg_bin_imm(false, VEX_MAP_0F3A, VEX_PP_66, false, 68u8, scratch, left, right, 17u8),
-        vex_reg_bin(false, VEX_MAP_0F, VEX_PP_66, false, 239u8, destination, destination, scratch)
+        vex_reg_bin_imm(false, VEX_MAP_0F3A, VEX_PP_66, false, 68u8, scratch, left, right, 0u8),
+        vex_reg_bin_imm(false, VEX_MAP_0F3A, VEX_PP_66, false, 68u8, destination, left, right, 17u8),
+        vex_reg_bin(false, VEX_MAP_0F, VEX_PP_66, false, 239u8, destination, scratch, destination)
     ];
     append_vex_list_loop(out, 0u64, @seq[..], 0u64, 3u64)
 }

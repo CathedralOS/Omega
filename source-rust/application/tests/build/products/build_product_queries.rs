@@ -42,8 +42,15 @@ fn supplied_product(
     let stage = product
         .product_stage(&[target_profile])
         .map_err(|errors| format!("{errors:?}"))?;
-    let compiled = compiler::compile(CompileRequest::Psi(stage.source()), Default::default())
-        .map_err(|errors| format!("{errors:?}"))?;
+    let proof_session = compiler::ProofSession::new(compiler_identity::compiler_identity(), None);
+    let compiled = compiler::compile(
+        CompileRequest::Psi(stage.source()),
+        compiler::CompileOptions {
+            proof_session: Some(&proof_session),
+            ..Default::default()
+        },
+    )
+    .map_err(|errors| format!("{errors:?}"))?;
     let Artifact::Psi(artifact) = compiled.artifact else {
         panic!("requested Psi");
     };

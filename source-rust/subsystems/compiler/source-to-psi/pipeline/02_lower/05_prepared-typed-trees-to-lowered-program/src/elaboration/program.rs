@@ -367,8 +367,22 @@ pub(super) fn lower_program(
             declaration.declaration_identity = qualifications.identities.intern(&entry.declaration);
             match &mut declaration.shape {
                 terminal_psi::StructuralTypeShape::Record { fields, .. } => {
-                    for (field, field_name) in fields.iter_mut().zip(entry.field_names.iter()) {
-                        field.declaration_identity = qualifications.identities.intern(field_name);
+                    let mut relevant_names = entry.field_names.iter();
+                    for field in fields.iter_mut() {
+                        if field.relevance.is_erased() {
+                            if let Some(raw_name) = qualifications
+                                .identities
+                                .text(field.identity)
+                                .map(str::to_owned)
+                            {
+                                field.declaration_identity = qualifications
+                                    .identities
+                                    .intern(&format!("{}::{raw_name}", entry.declaration));
+                            }
+                        } else if let Some(field_name) = relevant_names.next() {
+                            field.declaration_identity =
+                                qualifications.identities.intern(field_name);
+                        }
                     }
                 }
                 terminal_psi::StructuralTypeShape::Sum { cases, .. } => {

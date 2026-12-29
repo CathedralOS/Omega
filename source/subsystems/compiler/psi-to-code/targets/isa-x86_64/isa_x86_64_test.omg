@@ -2924,8 +2924,9 @@ public machine test_packed_128_reg_catalog_and_composites(
     |support|::assert_rejected(|packed_registers|::encode_packed_shift_lanes_16x8_reg(true, 16u8, 1u8, 2u8, @mutable buffers.scan_buf[..]));
 
     |support|::assert_length(|packed_registers|::encode_packed_clmul_step_u64x2_reg(1u8, 2u8, 0u8, @mutable buffers.sel_buf[..]), 16u64);
-    |support|::assert_rejected(|packed_registers|::encode_packed_clmul_step_u64x2_reg(1u8, 2u8, 1u8, @mutable buffers.sel_buf[..]));
-    |support|::assert_rejected(|packed_registers|::encode_packed_clmul_step_u64x2_reg(1u8, 2u8, 2u8, @mutable buffers.sel_buf[..]));
+    |support|::assert_length(|packed_registers|::encode_packed_clmul_step_u64x2_reg(1u8, 2u8, 1u8, @mutable buffers.sel_buf[..]), 16u64);
+    |support|::assert_length(|packed_registers|::encode_packed_clmul_step_u64x2_reg(1u8, 2u8, 2u8, @mutable buffers.sel_buf[..]), 16u64);
+    |support|::assert_rejected(|packed_registers|::encode_packed_clmul_step_u64x2_reg(16u8, 2u8, 0u8, @mutable buffers.sel_buf[..]));
     |support|::assert_length(|packed_registers|::encode_packed_abs_diff_i16x8_reg(0u8, 1u8, 2u8, @mutable buffers.sel_buf[..]), 16u64);
     |support|::assert_rejected(|packed_registers|::encode_packed_abs_diff_i16x8_reg(16u8, 1u8, 2u8, @mutable buffers.sel_buf[..]));
 

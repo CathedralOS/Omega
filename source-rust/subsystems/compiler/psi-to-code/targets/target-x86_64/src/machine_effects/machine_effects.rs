@@ -607,7 +607,7 @@ fn encoded_and_size(
                 effects.implicit_unit_clobbers = units_of(&["rax", "rcx", "rdx", "condition_flags"]);
                 (effects, if semantic == Semantic::CountOnesU64 { bound(80, 104) } else { bound(40, 60) })
             };
-            [PackedClmulStepU64x2Reg] => (clobber(vec![0, 1], vec![2], cached.xmm0_1), bound(16, 17));
+            [PackedClmulStepU64x2Reg] => (clobber(vec![0, 1], vec![2], cached.xmm0_3), bound(16, 17));
             [PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg] => (clobber(vec![0, 1], vec![2], cached.xmm0_1), bound(22, 33));
             [PackedClmulXorU64x2Reg] => (clobber(vec![0, 1, 2], vec![3], cached.xmm0_5), bound(20, 22));
             [PackedTableLookup2U8x16Reg] => (clobber(vec![0, 1, 2], vec![3], cached.xmm0_5), bound(80, 120));

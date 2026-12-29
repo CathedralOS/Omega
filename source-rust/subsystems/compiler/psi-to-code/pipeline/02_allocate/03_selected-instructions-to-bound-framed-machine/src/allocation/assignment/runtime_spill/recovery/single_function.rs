@@ -190,6 +190,7 @@ struct RecoveryPassOptions<'a> {
     callees: Callees<'a>,
     allow_shared: bool, // False on the final fallback retry so every spilled value gets a private slot.
     priorities: &'a [VirtualRegisterId], // Non-empty only during frontier-search trials, which also activates `trial_limit`.
+    step_limit: Option<usize>, // Optional minimum step budget derived from the completed ordinary pass.
     search: selected_instruction_analyses::RecoverySearch,
 }
 
@@ -268,24 +269,28 @@ fn try_scopes(
     scratch: &mut SingleFunctionRecoveryScratch,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
     let pending_pressure = &input.pending_pressure;
-    let mut try_pass =
-        |scope, allow_shared, priorities: &[VirtualRegisterId], skipped: Option<&mut bool>| {
-            let mut spilled = false;
-            let result = recover_single_function_pass(
-                input.clone(),
-                RecoveryPassOptions {
-                    scope,
-                    callees,
-                    allow_shared,
-                    priorities,
-                    search,
-                },
-                &mut spilled,
-                skipped,
-                scratch,
-            );
-            (result, spilled)
-        };
+    let mut try_pass = |scope,
+                        allow_shared,
+                        priorities: &[VirtualRegisterId],
+                        step_limit: Option<usize>,
+                        skipped: Option<&mut bool>| {
+        let mut spilled = false;
+        let result = recover_single_function_pass(
+            input.clone(),
+            RecoveryPassOptions {
+                scope,
+                callees,
+                allow_shared,
+                priorities,
+                step_limit,
+                search,
+            },
+            &mut spilled,
+            skipped,
+            scratch,
+        );
+        (result, spilled)
+    };
     let mut try_recovery = |scope, allow_shared, mut skipped: Option<&mut bool>| {
         // Large backlogs often need the interfering-domain retry. Each
         // scope must score its own ordinary run before considering a plan.
@@ -303,10 +308,18 @@ fn try_scopes(
                 pending_pressure,
                 input.environment,
                 callees,
-                |priorities| try_pass(scope, allow_shared, priorities, skipped.as_deref_mut()),
+                |priorities, step_limit| {
+                    try_pass(
+                        scope,
+                        allow_shared,
+                        priorities,
+                        step_limit,
+                        skipped.as_deref_mut(),
+                    )
+                },
             );
         }
-        try_pass(scope, allow_shared, &[], skipped)
+        try_pass(scope, allow_shared, &[], None, skipped)
     };
     // Rewriting neighbors of several failed homes can leave every original
     // failure in place. Try splitting or rematerializing their members first.
@@ -518,14 +531,16 @@ fn recover_single_function_pass(
         callees,
         allow_shared,
         priorities,
+        step_limit,
         search,
     } = options;
     scratch.reset_for_pass(search.ipra, search.post_coloring_coalescing);
     let home_reuse = &mut scratch.home_reuse;
     let mut recorded = Vec::new();
-    // Allow a trial to resolve the initial backlog, but bound additional
-    // rewrites. The ordinary pass remains the fallback.
-    let trial_limit = frontier::MAX_STEPS + pending_pressure.len().min(512);
+    // Allow a trial to resolve the initial backlog and match the completed
+    // ordinary pass's rewrite count with bounded headroom.
+    let base_trial_limit = frontier::MAX_STEPS + pending_pressure.len().min(512);
+    let trial_limit = step_limit.map_or(base_trial_limit, |limit| base_trial_limit.max(limit));
     let mut progress = frontier::SharedSpillProgress::default();
     let mut failure = initial_failure;
     let mut current = RuntimeSpillStepRewrite::Merged(initial_program);

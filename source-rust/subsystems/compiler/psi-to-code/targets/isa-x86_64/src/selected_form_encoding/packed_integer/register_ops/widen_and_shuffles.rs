@@ -2,9 +2,9 @@ use calling_conventions::MachineRegister;
 
 use super::super::{
     Error, Family, Insn, Kind, MachineAlternativeKey, PackedSpec, RegisterViewId,
-    ValidatedPhysicalRegisterModel, XMM0_TO_3, XMM0_TO_4, XMM0_TO_5, XMM01, carryless_fold,
-    check_alt, pick_xmm_scratches, pure_spec, resolve_xmms, signed_word_distance,
-    table_lookup_2_u8x16_seq, table_selectors, width_changes,
+    ValidatedPhysicalRegisterModel, XMM0_TO_3, XMM0_TO_4, XMM0_TO_5, carryless_fold, check_alt,
+    pick_xmm_scratches, pure_spec, resolve_xmms, signed_word_distance, table_lookup_2_u8x16_seq,
+    table_selectors, width_changes,
 };
 
 pub(super) fn try_spec(
@@ -21,16 +21,13 @@ pub(super) fn try_spec(
             Kind::PackedClmulStepU64x2Reg => {
                 check_alt(physical, alternative, Family::PackedClmulStepU64x2Reg)?;
                 let [left, right, result] = resolve_xmms::<3>(physical, operands)?;
-                if result == left || result == right {
-                    return Err(Error::EncodedFormMismatch);
-                }
-                let scratch = u8::from(result == 0);
+                let [scratch] = pick_xmm_scratches::<1>(4, &[left, right, result]);
                 Ok(pure_spec(
                     carryless_fold(left, right, result, scratch).to_vec(),
                     operands,
                     2,
                 )
-                .with_regs(XMM01))
+                .with_regs(XMM0_TO_3))
             }
             Kind::PackedClmulXorU64x2Reg => {
                 check_alt(physical, alternative, Family::PackedClmulXorU64x2Reg)?;

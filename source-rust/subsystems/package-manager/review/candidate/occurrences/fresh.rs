@@ -115,6 +115,7 @@ impl PackageReviewRound<'_> {
             semantic_bindings,
             semantic_binding_candidates: checked.semantic_binding_candidates,
             build_handoff,
+            native_bindings: checked.native_bindings,
             policy: checked.policy,
             policy_rows: policy.rows,
             policy_commitment: policy.commitment,
