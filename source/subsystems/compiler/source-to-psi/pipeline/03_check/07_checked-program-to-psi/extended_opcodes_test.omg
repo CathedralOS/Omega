@@ -1723,21 +1723,28 @@ public machine bucket2_interned_scalars_and_atomics()
     types.pool.length_count = 1u32;
     _ = |typed_table|::set_pool_length_at(@mutable types.pool, 0u64, |typed_table|::FixedArrayLength::Literal { value: 4u64 });
 
-    // 1. Interned fixed-width storage scalars (bool8, u128, i128) + negative twins (bool16, u256, f16).
-    types.pool.count = 40u32;
+    // 1. Interned fixed-width storage scalars (bool8, u128, i128, bool16, bool32, bool64, bool4096)
+    //    + negative twins (bool0, bool4097, u256, f16).
+    types.pool.count = 44u32;
     seed_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_BOOL, 0u32, 8u32);
     seed_pool_type(@mutable types, 21u32, |typed_table|::TY_KIND_INT, 0u32, 128u32);
     seed_pool_type(@mutable types, 22u32, |typed_table|::TY_KIND_INT, 1u32, 128u32);
     seed_pool_type(@mutable types, 23u32, |typed_table|::TY_KIND_BOOL, 0u32, 16u32);
     seed_pool_type(@mutable types, 24u32, |typed_table|::TY_KIND_INT, 0u32, 256u32);
     seed_pool_type(@mutable types, 25u32, |typed_table|::TY_KIND_FLOAT, 0u32, 16u32);
+    seed_pool_type(@mutable types, 41u32, |typed_table|::TY_KIND_BOOL, 0u32, 0u32);
+    seed_pool_type(@mutable types, 42u32, |typed_table|::TY_KIND_BOOL, 0u32, 4096u32);
+    seed_pool_type(@mutable types, 43u32, |typed_table|::TY_KIND_BOOL, 0u32, 4097u32);
 
     check(|applications|::is_fixed_storage_scalar(@types.pool, 20u32));
     check(|applications|::is_fixed_storage_scalar(@types.pool, 21u32));
     check(|applications|::is_fixed_storage_scalar(@types.pool, 22u32));
-    check(!|applications|::is_fixed_storage_scalar(@types.pool, 23u32));
+    check(|applications|::is_fixed_storage_scalar(@types.pool, 23u32));
+    check(|applications|::is_fixed_storage_scalar(@types.pool, 42u32));
     check(!|applications|::is_fixed_storage_scalar(@types.pool, 24u32));
     check(!|applications|::is_fixed_storage_scalar(@types.pool, 25u32));
+    check(!|applications|::is_fixed_storage_scalar(@types.pool, 41u32));
+    check(!|applications|::is_fixed_storage_scalar(@types.pool, 43u32));
 
     // Slice views over u128, bool8, and invalid u256.
     seed_pool_type(@mutable types, 26u32, |typed_table|::TY_KIND_SLICE, 21u32, 0u32);
@@ -6906,6 +6913,625 @@ public machine test_dynamic_callable_values_and_indirect_calls_twins()
         @mutable workspace,
         @mutable arenas
     ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    |arenas_mod|::release(move arenas);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+public machine test_wide_boolean_element_views_and_width_identity_twins()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+
+    // Seed builtin types + width-indexed Booleans (bool8, bool16, bool32, bool64, bool0, bool4097),
+    // fixed arrays ([bool16; 3], [bool32; 2]), and shared/mutable element views.
+    seed_pool_type(@mutable types, |typed_table|::TYPE_BOOL, |typed_table|::TY_KIND_BOOL, 0u32, 8u32);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U8, |typed_table|::TY_KIND_INT, 0u32, 8u32);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U64, |typed_table|::TY_KIND_INT, 0u32, 64u32);
+    types.pool.length_count = 2u32;
+    _ = |typed_table|::set_pool_length_at(@mutable types.pool, 0u64, |typed_table|::FixedArrayLength::Literal { value: 3u64 });
+    _ = |typed_table|::set_pool_length_at(@mutable types.pool, 1u64, |typed_table|::FixedArrayLength::Literal { value: 2u64 });
+
+    types.pool.count = 44u32;
+    // 20: bool16, 21: bool32, 22: bool64, 23: bool0 (invalid), 24: bool4097 (invalid)
+    seed_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_BOOL, 0u32, 16u32);
+    seed_pool_type(@mutable types, 21u32, |typed_table|::TY_KIND_BOOL, 0u32, 32u32);
+    seed_pool_type(@mutable types, 22u32, |typed_table|::TY_KIND_BOOL, 0u32, 64u32);
+    seed_pool_type(@mutable types, 23u32, |typed_table|::TY_KIND_BOOL, 0u32, 0u32);
+    seed_pool_type(@mutable types, 24u32, |typed_table|::TY_KIND_BOOL, 0u32, 4097u32);
+
+    // 25: [bool16; 3], 26: [bool16], 27: @[bool16], 28: @mutable [bool16]
+    seed_pool_type(@mutable types, 25u32, |typed_table|::TY_KIND_ARRAY, 20u32, 1u32);
+    seed_pool_type(@mutable types, 26u32, |typed_table|::TY_KIND_SLICE, 20u32, 0u32);
+    seed_pool_type(@mutable types, 27u32, |typed_table|::TY_KIND_REFERENCE, 26u32, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(@mutable types, 28u32, |typed_table|::TY_KIND_REFERENCE, 26u32, |typed_table|::REF_ACCESS_MUTABLE);
+
+    // 29: [bool32; 2], 30: [bool32], 31: @mutable [bool32]
+    seed_pool_type(@mutable types, 29u32, |typed_table|::TY_KIND_ARRAY, 21u32, 2u32);
+    seed_pool_type(@mutable types, 30u32, |typed_table|::TY_KIND_SLICE, 21u32, 0u32);
+    seed_pool_type(@mutable types, 31u32, |typed_table|::TY_KIND_REFERENCE, 30u32, |typed_table|::REF_ACCESS_MUTABLE);
+
+    // 32: [bool64], 33: @[bool64]
+    seed_pool_type(@mutable types, 32u32, |typed_table|::TY_KIND_SLICE, 22u32, 0u32);
+    seed_pool_type(@mutable types, 33u32, |typed_table|::TY_KIND_REFERENCE, 32u32, |typed_table|::REF_ACCESS_SHARED);
+
+    // 34: [bool8], 35: @[bool8] (for width-mismatch negative twin)
+    seed_pool_type(@mutable types, 34u32, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_BOOL, 0u32);
+    seed_pool_type(@mutable types, 35u32, |typed_table|::TY_KIND_REFERENCE, 34u32, |typed_table|::REF_ACCESS_SHARED);
+
+    // 36: [bool0], 37: @[bool0], 38: [bool4097], 39: @[bool4097] (invalid widths)
+    seed_pool_type(@mutable types, 36u32, |typed_table|::TY_KIND_SLICE, 23u32, 0u32);
+    seed_pool_type(@mutable types, 37u32, |typed_table|::TY_KIND_REFERENCE, 36u32, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(@mutable types, 38u32, |typed_table|::TY_KIND_SLICE, 24u32, 0u32);
+    seed_pool_type(@mutable types, 39u32, |typed_table|::TY_KIND_REFERENCE, 38u32, |typed_table|::REF_ACCESS_SHARED);
+
+    // Positive twins: scalar_slice + declare_scalar_slice preserve distinct BooleanBits widths.
+    check(|collection_views|::scalar_slice(@types.pool, 27u32));
+    check(|collection_views|::scalar_slice(@types.pool, 28u32));
+    check(|collection_views|::scalar_slice(@types.pool, 31u32));
+    check(|collection_views|::scalar_slice(@types.pool, 33u32));
+    check(!|collection_views|::scalar_slice(@types.pool, 37u32));
+    check(!|collection_views|::scalar_slice(@types.pool, 39u32));
+
+    let bool8_slice_id: u64 = |collection_views|::declare_scalar_slice(@types, 35u32, @mutable arenas.storage_types, @mutable workspace.input);
+    let bool16_slice_id: u64 = |collection_views|::declare_scalar_slice(@types, 27u32, @mutable arenas.storage_types, @mutable workspace.input);
+    let bool32_slice_id: u64 = |collection_views|::declare_scalar_slice(@types, 31u32, @mutable arenas.storage_types, @mutable workspace.input);
+    let bool64_slice_id: u64 = |collection_views|::declare_scalar_slice(@types, 33u32, @mutable arenas.storage_types, @mutable workspace.input);
+    check(bool8_slice_id != 0u64 && bool16_slice_id != 0u64 && bool32_slice_id != 0u64 && bool64_slice_id != 0u64);
+    check(bool16_slice_id <= workspace.input.structural_types.length && bool32_slice_id <= workspace.input.structural_types.length && bool64_slice_id <= workspace.input.structural_types.length);
+    check(bool8_slice_id != bool16_slice_id && bool16_slice_id != bool32_slice_id && bool32_slice_id != bool64_slice_id);
+
+    // Verify each element view targets a distinct PrimitiveScalar with exact wire width identity.
+    let bool16_elem_id: u64 = workspace.input.structural_types[bool16_slice_id - 1u64].target_type;
+    let bool32_elem_id: u64 = workspace.input.structural_types[bool32_slice_id - 1u64].target_type;
+    let bool64_elem_id: u64 = workspace.input.structural_types[bool64_slice_id - 1u64].target_type;
+    check(bool16_elem_id > 0u64 && bool16_elem_id <= workspace.input.structural_types.length && |scalar_body|::same_type(
+        |scalar_body|::admitted_type(workspace.input.structural_types[bool16_elem_id - 1u64].primitive_scalar),
+        |scalar_body|::boolean_storage_type(16u64)
+    ));
+    check(bool32_elem_id > 0u64 && bool32_elem_id <= workspace.input.structural_types.length && |scalar_body|::same_type(
+        |scalar_body|::admitted_type(workspace.input.structural_types[bool32_elem_id - 1u64].primitive_scalar),
+        |scalar_body|::boolean_storage_type(32u64)
+    ));
+    check(bool64_elem_id > 0u64 && bool64_elem_id <= workspace.input.structural_types.length && |scalar_body|::same_type(
+        |scalar_body|::admitted_type(workspace.input.structural_types[bool64_elem_id - 1u64].primitive_scalar),
+        |scalar_body|::boolean_storage_type(64u64)
+    ));
+
+    // Positive twin (Issue #29388 Case 4):
+    //   let flags: [bool16; 3] = [true, false, true];
+    //   let view: @[bool16] = @flags[..];
+    //   view.length, view[0], !view[1], and bool32 element write on @mutable [bool32].
+    program.inst_count = 17u32;
+
+    // Slots 0..2: true/false/true constants typed as bool16.
+    _ = |lowered_program|::set_insts_at(
+        @mutable program,
+        0u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_CONST_BOOL,
+            type_id: 20u32,
+            imm_u64: 1u64,
+            ..
+        }
+    );
+    _ = |lowered_program|::set_insts_at(
+        @mutable program,
+        1u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_CONST_BOOL,
+            type_id: 20u32,
+            imm_u64: 0u64,
+            ..
+        }
+    );
+    _ = |lowered_program|::set_insts_at(
+        @mutable program,
+        2u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_CONST_BOOL,
+            type_id: 20u32,
+            imm_u64: 1u64,
+            ..
+        }
+    );
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    _ = |lowered_program|::append_arg(@mutable program, 2u32);
+    _ = |lowered_program|::append_arg(@mutable program, 3u32);
+    // Slot 3: OP_ARRAY_INIT [bool16; 3]
+    _ = |lowered_program|::set_insts_at(
+        @mutable program,
+        3u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_ARRAY_INIT,
+            type_id: 25u32,
+            arg_a: 0u32,
+            arg_b: 3u32,
+            imm_u64: 3u64,
+            ..
+        }
+    );
+    // Slot 4: OP_COLLECTION_WINDOW @flags[..] -> @[bool16]
+    _ = |lowered_program|::set_insts_at(
+        @mutable program,
+        4u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_COLLECTION_WINDOW,
+            type_id: 27u32,
+            arg_a: 4u32,
+            ..
+        }
+    );
+    // Slot 5: OP_COLLECTION_LENGTH view.length -> u64
+    _ = |lowered_program|::set_insts_at(
+        @mutable program,
+        5u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_COLLECTION_LENGTH,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: 5u32,
+            ..
+        }
+    );
+    // Slot 6: index 1u64 (with checked singleton range [1, 1])
+    _ = |lowered_program|::set_insts_at(
+        @mutable program,
+        6u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_CONST_UINT,
+            type_id: |typed_table|::TYPE_U64,
+            imm_u64: 1u64,
+            ..
+        }
+    );
+    |cverdict|::set_value_range_slot(@mutable verdict, 6u64, |cverdict|::Interval { known: true, minimum: 1i128, maximum: 1i128 });
+    // Slot 7: view[1] -> bool16
+    _ = |lowered_program|::set_insts_at(
+        @mutable program,
+        7u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_INDEX_READ,
+            type_id: 20u32,
+            arg_a: 5u32,
+            arg_b: 7u32,
+            ..
+        }
+    );
+    |cverdict|::set_index_minimum_length(@mutable verdict, 7u64, 3u64);
+    // Slot 8: !view[1] -> bool16
+    _ = |lowered_program|::set_insts_at(
+        @mutable program,
+        8u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_LOG_NOT,
+            type_id: 20u32,
+            arg_a: 8u32,
+            ..
+        }
+    );
+    // Slot 9: @mutable [bool32] parameter placeholder
+    _ = |lowered_program|::set_insts_at(@mutable program, 9u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 31u32,.. });
+    // Slot 10: bool32 constant true
+    _ = |lowered_program|::set_insts_at(
+        @mutable program,
+        10u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_CONST_BOOL,
+            type_id: 21u32,
+            imm_u64: 1u64,
+            ..
+        }
+    );
+    // Slot 11: mut_flags[1] = true (bool32)
+    _ = |lowered_program|::set_insts_at(
+        @mutable program,
+        11u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_INDEX_WRITE,
+            type_id: 21u32,
+            arg_a: 10u32,
+            arg_b: 7u32,
+            imm_u64: 11u64,
+            ..
+        }
+    );
+    |cverdict|::set_index_minimum_length(@mutable verdict, 11u64, 2u64);
+
+    // Negative twin slots:
+    // Slot 12: width-mismatch OP_COLLECTION_WINDOW borrowing [bool16; 3] as @[bool8]
+    _ = |lowered_program|::set_insts_at(
+        @mutable program,
+        12u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_COLLECTION_WINDOW,
+            type_id: 35u32,
+            arg_a: 4u32,
+            ..
+        }
+    );
+    // Slot 13: width-mismatch OP_INDEX_READ claiming bool8 from @[bool16]
+    _ = |lowered_program|::set_insts_at(
+        @mutable program,
+        13u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_INDEX_READ,
+            type_id: |typed_table|::TYPE_BOOL,
+            arg_a: 5u32,
+            arg_b: 7u32,
+            ..
+        }
+    );
+    |cverdict|::set_index_minimum_length(@mutable verdict, 13u64, 3u64);
+    // Slot 14: bool8 constant true for write width-mismatch test
+    _ = |lowered_program|::set_insts_at(
+        @mutable program,
+        14u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_CONST_BOOL,
+            type_id: |typed_table|::TYPE_BOOL,
+            imm_u64: 1u64,
+            ..
+        }
+    );
+    // Slot 15: width-mismatch OP_INDEX_WRITE storing bool8 into @mutable [bool32]
+    _ = |lowered_program|::set_insts_at(
+        @mutable program,
+        15u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_INDEX_WRITE,
+            type_id: 21u32,
+            arg_a: 10u32,
+            arg_b: 7u32,
+            imm_u64: 15u64,
+            ..
+        }
+    );
+    |cverdict|::set_index_minimum_length(@mutable verdict, 15u64, 2u64);
+    // Slot 16: OP_INDEX_WRITE into shared @[bool16]
+    _ = |lowered_program|::set_insts_at(
+        @mutable program,
+        16u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_INDEX_WRITE,
+            type_id: 20u32,
+            arg_a: 5u32,
+            arg_b: 7u32,
+            imm_u64: 1u64,
+            ..
+        }
+    );
+    |cverdict|::set_index_minimum_length(@mutable verdict, 16u64, 3u64);
+
+    mutable block_state_cur: |block_state|::MachineBlockState = fresh_state();
+    match |build_requests|::companion_name_pools_create() {
+        |build_requests|::CompanionNamePoolsOutcome::Failed -> {
+            |arenas_mod|::release(move arenas);
+            |cverdict|::verdict_release(move verdict);
+            |lowered_program|::lowered_program_release(move program);
+            |resolved_table|::publication_release(move resolved);
+            |typed_table|::lowered_types_release(move types);
+            crash Trap;
+        },
+        |build_requests|::CompanionNamePoolsOutcome::Ok { pools as owned_pools } -> {
+            mutable companion_names: |build_requests|::CompanionNamePools = move owned_pools;
+            // Emit slots 0..8 (positive Case 4 path).
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::insts_at(@program, 0u64),
+                0u64,
+                0u64,
+                16u64,
+                0u64,
+                0u64,
+                @mutable block_state_cur,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(block_state_cur.error_code == |publisher|::CANONICAL_PUB_OK);
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::insts_at(@program, 1u64),
+                1u64,
+                0u64,
+                16u64,
+                0u64,
+                0u64,
+                @mutable block_state_cur,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(block_state_cur.error_code == |publisher|::CANONICAL_PUB_OK);
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::insts_at(@program, 2u64),
+                2u64,
+                0u64,
+                16u64,
+                0u64,
+                0u64,
+                @mutable block_state_cur,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(block_state_cur.error_code == |publisher|::CANONICAL_PUB_OK);
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::insts_at(@program, 3u64),
+                3u64,
+                0u64,
+                16u64,
+                0u64,
+                0u64,
+                @mutable block_state_cur,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(block_state_cur.error_code == |publisher|::CANONICAL_PUB_OK);
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::insts_at(@program, 4u64),
+                4u64,
+                0u64,
+                16u64,
+                0u64,
+                0u64,
+                @mutable block_state_cur,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(block_state_cur.error_code == |publisher|::CANONICAL_PUB_OK);
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::insts_at(@program, 5u64),
+                5u64,
+                0u64,
+                16u64,
+                0u64,
+                0u64,
+                @mutable block_state_cur,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(block_state_cur.error_code == |publisher|::CANONICAL_PUB_OK);
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::insts_at(@program, 6u64),
+                6u64,
+                0u64,
+                16u64,
+                0u64,
+                0u64,
+                @mutable block_state_cur,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(block_state_cur.error_code == |publisher|::CANONICAL_PUB_OK);
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::insts_at(@program, 7u64),
+                7u64,
+                0u64,
+                16u64,
+                0u64,
+                0u64,
+                @mutable block_state_cur,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(block_state_cur.error_code == |publisher|::CANONICAL_PUB_OK);
+            let read_scalar: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::val_types_at(@arenas, 7u64));
+            check(read_scalar.tag == 5u8 && read_scalar.width == 16u16);
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::insts_at(@program, 8u64),
+                8u64,
+                0u64,
+                16u64,
+                0u64,
+                0u64,
+                @mutable block_state_cur,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(block_state_cur.error_code == |publisher|::CANONICAL_PUB_OK);
+            let negated_scalar: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::val_types_at(@arenas, 8u64));
+            check(negated_scalar.tag == 5u8 && negated_scalar.width == 16u16);
+
+            // Seed @mutable [bool32] parameter place at slot 9 and emit positive element write (slots 10..11).
+            |arenas_mod|::set_value_places(
+                @mutable arenas,
+                9u64,
+                |projection|::Place {
+                    id: 90u64,
+                    storage: bool32_slice_id,
+                    access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+                    ..
+                }
+            );
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::insts_at(@program, 10u64),
+                10u64,
+                0u64,
+                16u64,
+                0u64,
+                0u64,
+                @mutable block_state_cur,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(block_state_cur.error_code == |publisher|::CANONICAL_PUB_OK);
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::insts_at(@program, 11u64),
+                11u64,
+                0u64,
+                16u64,
+                0u64,
+                0u64,
+                @mutable block_state_cur,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(block_state_cur.error_code == |publisher|::CANONICAL_PUB_OK);
+
+            // Emit slot 14 (bool8 constant true) before testing negative width-mismatch twins.
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::insts_at(@program, 14u64),
+                14u64,
+                0u64,
+                16u64,
+                0u64,
+                0u64,
+                @mutable block_state_cur,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(block_state_cur.error_code == |publisher|::CANONICAL_PUB_OK);
+
+            // Negative twin 1: borrowing [bool16; 3] as @[bool8] fails closed.
+            mutable bad_borrow_state: |block_state|::MachineBlockState = block_state_cur;
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::insts_at(@program, 12u64),
+                12u64,
+                0u64,
+                16u64,
+                0u64,
+                0u64,
+                @mutable bad_borrow_state,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(bad_borrow_state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+            // Negative twin 2: OP_INDEX_READ claiming bool8 from @[bool16] fails closed.
+            mutable bad_read_state: |block_state|::MachineBlockState = block_state_cur;
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::insts_at(@program, 13u64),
+                13u64,
+                0u64,
+                16u64,
+                0u64,
+                0u64,
+                @mutable bad_read_state,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(bad_read_state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+            // Negative twin 3: OP_INDEX_WRITE storing bool8 into @mutable [bool32] fails closed.
+            mutable bad_write_state: |block_state|::MachineBlockState = block_state_cur;
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::insts_at(@program, 15u64),
+                15u64,
+                0u64,
+                16u64,
+                0u64,
+                0u64,
+                @mutable bad_write_state,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(bad_write_state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+            // Negative twin 4: OP_INDEX_WRITE into shared @[bool16] fails closed.
+            mutable bad_mut_state: |block_state|::MachineBlockState = block_state_cur;
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::insts_at(@program, 16u64),
+                16u64,
+                0u64,
+                17u64,
+                0u64,
+                0u64,
+                @mutable bad_mut_state,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(bad_mut_state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+            |build_requests|::companion_name_pools_release(move companion_names);
+        }
+    };
 
     |arenas_mod|::release(move arenas);
     |cverdict|::verdict_release(move verdict);

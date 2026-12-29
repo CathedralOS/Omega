@@ -357,10 +357,10 @@ machine validate_all_machines(
             let spec: |canon|::PublishedMachineSpec = input.machines[machine_index];
             let places: u64 = spec.first_structural_place as u64;
             let extensions: u64 = spec.first_block_ext as u64;
-            let ranges_ok: bool8 = spec.entry_block != 0 && spec.block_count != 0 && spec.id == machine_index + 1 && places <= input.structural_place_count
-                && spec.structural_place_count as u64 <= input.structural_place_count - places && extensions <= input.block_ext_count && spec.block_ext_count as u64 <= input.block_ext_count - extensions
-                && spec.first_block <= input.blocks.count && spec.block_count <= input.blocks.count - spec.first_block && spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE
-                && spec.first_service_reach <= input.machine_service_id_count && spec.service_reach_count <= input.machine_service_id_count - spec.first_service_reach
+            let ranges_ok: bool8 = spec.entry_block != 0 && spec.block_count != 0 && spec.id == machine_index + 1 && spec.assembly_target <= 2u8
+                && places <= input.structural_place_count && spec.structural_place_count as u64 <= input.structural_place_count - places && extensions <= input.block_ext_count
+                && spec.block_ext_count as u64 <= input.block_ext_count - extensions && spec.first_block <= input.blocks.count && spec.block_count <= input.blocks.count - spec.first_block
+                && spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE && spec.first_service_reach <= input.machine_service_id_count && spec.service_reach_count <= input.machine_service_id_count - spec.first_service_reach
                 && spec.first_synchronous_entry <= input.machine_service_id_count && spec.synchronous_entry_count <= input.machine_service_id_count - spec.first_synchronous_entry
                 && spec.synchronous_entry_count <= |canon|::CANONICAL_MAX_SERVICES && spec.service_reach_count <= |canon|::CANONICAL_MAX_SERVICES
                 && spec.first_ranked_component <= input.ranked_component_count && spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component;

@@ -39,7 +39,7 @@ public machine fixed_storage_scalar(
 }
 
 // Covers both pre-seeded builtin scalar IDs and interned fixed scalars
-// (e.g. `bool8`, `u128`, `i128`, interned fixed-width integers and floats).
+// (e.g. width-indexed `bool1`..`bool4096`, `u128`, `i128`, fixed-width integers and floats).
 public machine is_fixed_storage_scalar(
     pool: @|types|::TypePool,
     element: u32
@@ -48,7 +48,7 @@ public machine is_fixed_storage_scalar(
     let data_a: u32 = |types|::type_data_a(pool, element);
     let data_b: u32 = |types|::type_data_b(pool, element);
     let bool_bits: u64 = |types|::boolean_width(pool, element);
-    fixed_storage_scalar(element) != |types|::TYPE_NONE || (kind == |types|::TY_KIND_BOOL && (bool_bits == 1u64 || bool_bits == 8u64)) || (kind == |types|::TY_KIND_INT
+    fixed_storage_scalar(element) != |types|::TYPE_NONE || (kind == |types|::TY_KIND_BOOL && bool_bits > 0u64 && bool_bits <= 4096u64) || (kind == |types|::TY_KIND_INT
         && data_a <= 1u32 && data_b > 0u32 && (data_b <= 64u32 || data_b == 128u32)) || (kind == |types|::TY_KIND_FLOAT && (data_a == 32u32 || data_a == 64u32))
 }
 
