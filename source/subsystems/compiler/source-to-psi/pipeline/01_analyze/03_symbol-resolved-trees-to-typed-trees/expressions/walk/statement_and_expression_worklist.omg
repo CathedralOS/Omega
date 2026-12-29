@@ -10,6 +10,7 @@ use types/values/record_fields.omg as records;
 use types/checks/type_compatibility.omg as compatibility;
 use types/values/value_destinations.omg as destinations;
 use expressions/walk/work_stack.omg as work;
+use declarations/saved_subjects.omg;
 use expressions/projection_embeddings.omg as projections;
 use type_syntax.omg as entry;
 use types/values/input_indices.omg;
@@ -632,12 +633,24 @@ machine expand_expression(
                                 false -> 0u32
                             };
                             let r_slot: u64 = (expression.right.arena_index -| 1u32) as u64;
-                            match expression.right.arena_index == 0u32 || r_slot >= |typed_syntax_side_table|::PAGE_ROW_LIMIT || |typed_syntax_side_table|::expr_types_get(
-                                    typed,
-                                    r_slot
-                                ) == |typed_syntax_side_table|::TYPE_NONE {
-                                true -> |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.right, right_expected, item.index, typed),
-                                false -> {}
+                            let right_needs_expand: bool8 = expression.right.arena_index == 0u32 || r_slot >= |typed_syntax_side_table|::PAGE_ROW_LIMIT
+                                || |typed_syntax_side_table|::expr_types_get(typed, r_slot) == |typed_syntax_side_table|::TYPE_NONE;
+                            let narrow_rhs: bool8 = right_needs_expand && expression.operator in |exprs|::BinaryOperator::And && !expression.negation
+                                && symbol == |resolved_syntax_side_table|::SYMBOL_NONE && expression.left.arena_index != 0u32 && |members|::has_variant_membership_candidate(
+                                @tables.expressions,
+                                expression.left
+                            );
+                            match narrow_rhs {
+                                true -> {
+                                    |work|::push_expr_work(stack, WORK_NARROW_POP, expression.left, 0u32, 0u32, typed);
+                                    |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.right, right_expected, item.index, typed);
+                                    |work|::push_expr_work(stack, WORK_NARROW_PUSH_GUARD, expression.left, 0u32, 0u32, typed);
+                                },
+                                false ->
+                                    match right_needs_expand {
+                                        true -> |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.right, right_expected, item.index, typed),
+                                        false -> {}
+                                    }
                             };
                             let l_slot: u64 = (expression.left.arena_index -| 1u32) as u64;
                             match expression.left.arena_index == 0u32 || l_slot >= |typed_syntax_side_table|::PAGE_ROW_LIMIT || |typed_syntax_side_table|::expr_types_get(
@@ -747,7 +760,7 @@ machine expand_expression(
                                 typed
                             );
                         },
-                        |exprs|::ExpressionNode::Match { value } -> |work|::push_match_children(tables, value, expected, stack, typed),
+                        |exprs|::ExpressionNode::Match { value } -> push_match_children_narrowed(tables, value, expected, stack, typed),
                         |exprs|::ExpressionNode::RequirementBinding { slot as binding_slot } ->
                             match (binding_slot as u64) < tables.expressions.requirement_bindings.length {
                                 true ->
@@ -856,6 +869,10 @@ machine schedule_call(
     };
 }
 
+const WORK_NARROW_PUSH_GUARD: u8 = 19u8;
+const WORK_NARROW_PUSH_PATTERN: u8 = 20u8;
+const WORK_NARROW_POP: u8 = 21u8;
+
 machine drain_expr_worklist(
     source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
@@ -864,6 +881,55 @@ machine drain_expr_worklist(
     stack: @mutable |work|::ExprWorkStack,
     local_ctx: @mutable |work|::LocalTypeContext,
     pending: @mutable [|entry|::PendingConstant],
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    fuel: u64
+) {
+    match |dynamic_buffer|::allocate_zeroed::<|members|::VariantNarrowEntry>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed ->
+            |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as entries_buf } ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|members|::VariantNarrowEntry>(move entries_buf);
+                    |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32);
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as frames_buf } -> {
+                    mutable narrow_state: |members|::VariantNarrowInline = |members|::VariantNarrowInline { .. };
+                    mutable overflow_entries: |dynamic_buffer|::DynamicBuffer<|members|::VariantNarrowEntry> = move entries_buf;
+                    mutable overflow_frames: |dynamic_buffer|::DynamicBuffer<u64> = move frames_buf;
+                    let step_budget: u64 = fuel +| (fuel / 2u64);
+                    drain_expr_worklist_loop(
+                        source,
+                        tables,
+                        resolved,
+                        parameters,
+                        stack,
+                        local_ctx,
+                        pending,
+                        @mutable narrow_state,
+                        @mutable overflow_entries,
+                        @mutable overflow_frames,
+                        typed,
+                        step_budget
+                    );
+                    |dynamic_buffer|::release::<|members|::VariantNarrowEntry>(move overflow_entries);
+                    |dynamic_buffer|::release::<u64>(move overflow_frames);
+                }
+            }
+    };
+}
+
+machine drain_expr_worklist_loop(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    parameters: @[|machines|::StateParameterNode],
+    stack: @mutable |work|::ExprWorkStack,
+    local_ctx: @mutable |work|::LocalTypeContext,
+    pending: @mutable [|entry|::PendingConstant],
+    narrow_state: @mutable |members|::VariantNarrowInline,
+    overflow_entries: @mutable |dynamic_buffer|::DynamicBuffer<|members|::VariantNarrowEntry>,
+    overflow_frames: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     fuel: u64
 )
@@ -886,7 +952,18 @@ machine drain_expr_worklist(
                     match {
                         work.kind == |work|::WORK_EXPR_EXPAND -> expand_expression(source, tables, resolved, work, local_ctx, pending, stack, typed),
                         work.kind == |work|::WORK_EXPR_FINISH -> {
-                            |finish|::finish_expression_type(source, tables, resolved, parameters, work, local_ctx, typed);
+                            |finish|::finish_expression_type_with_narrowing(
+                                source,
+                                tables,
+                                resolved,
+                                parameters,
+                                work,
+                                local_ctx,
+                                @narrow_state.inline_entries[..],
+                                |dynamic_buffer|::as_slice::<|members|::VariantNarrowEntry>(overflow_entries),
+                                narrow_state.entry_count,
+                                typed
+                            );
                             match work.write_target.arena_index != 0 {
                                 true -> |input_indices|::invalidate_place(@tables.expressions, resolved, work.write_target, typed),
                                 false -> {}
@@ -933,7 +1010,18 @@ machine drain_expr_worklist(
                                 },
                                 TypeWorkKind::ExprOrPatternExpand -> expand_expression(source, tables, resolved, work, local_ctx, pending, stack, typed),
                                 TypeWorkKind::ExprOrPatternFinish -> {
-                                    |finish|::finish_expression_type(source, tables, resolved, parameters, work, local_ctx, typed);
+                                    |finish|::finish_expression_type_with_narrowing(
+                                        source,
+                                        tables,
+                                        resolved,
+                                        parameters,
+                                        work,
+                                        local_ctx,
+                                        @narrow_state.inline_entries[..],
+                                        |dynamic_buffer|::as_slice::<|members|::VariantNarrowEntry>(overflow_entries),
+                                        narrow_state.entry_count,
+                                        typed
+                                    );
                                     match work.write_target.arena_index != 0 {
                                         true -> |input_indices|::invalidate_place(@tables.expressions, resolved, work.write_target, typed),
                                         false -> {}
@@ -1122,7 +1210,7 @@ machine drain_expr_worklist(
                                                                 @tables.statements,
                                                                 trans_slot as u64
                                                             );
-                                                            |work|::push_exit(
+                                                            push_exit_narrowed(
                                                                 tables,
                                                                 resolved,
                                                                 value.guard,
@@ -1177,7 +1265,7 @@ machine drain_expr_worklist(
                                     };
                                 },
                                 TypeWorkKind::CheckPattern -> |patterns|::check_pattern(source, tables, resolved, parameters, work, typed),
-                                TypeWorkKind::DispatchArm -> |work|::expand_dispatch_arm(tables, resolved, work, local_ctx.machine_symbol, stack, typed),
+                                TypeWorkKind::DispatchArm -> expand_dispatch_arm_narrowed(tables, resolved, work, local_ctx.machine_symbol, stack, typed),
                                 TypeWorkKind::CheckErasedInput -> {
                                     let actual: u32 = |queries|::get_expr_type(typed, work.handle);
                                     match actual == 0 || actual != work.expected_type {
@@ -1417,6 +1505,21 @@ machine drain_expr_worklist(
                                     };
                                 },
                                 TypeWorkKind::CheckBool -> check_bool_condition(tables, resolved, work.handle, typed),
+                                TypeWorkKind::NarrowPushGuard ->
+                                    |members|::push_guard_narrowings(tables, resolved, typed, work.handle, narrow_state, overflow_entries, overflow_frames),
+                                TypeWorkKind::NarrowPushPattern ->
+                                    |members|::push_pattern_narrowing(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        work.expected_domain != 0u32,
+                                        work.handle,
+                                        work.index,
+                                        narrow_state,
+                                        overflow_entries,
+                                        overflow_frames
+                                    ),
+                                TypeWorkKind::NarrowPop -> |members|::pop_narrow_frame(narrow_state, overflow_frames),
                                 TypeWorkKind::Other -> {}
                             }
                     };
@@ -1434,7 +1537,20 @@ machine drain_expr_worklist(
                 },
                 false -> {}
             };
-            drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, pending, typed, fuel - 1u64)
+            drain_expr_worklist_loop(
+                source,
+                tables,
+                resolved,
+                parameters,
+                stack,
+                local_ctx,
+                pending,
+                narrow_state,
+                overflow_entries,
+                overflow_frames,
+                typed,
+                fuel - 1u64
+            )
         }
     };
 
@@ -1542,6 +1658,9 @@ data TypeWorkKind [copy] {
     case CheckAssign;
     case CheckReturn;
     case CheckBool;
+    case NarrowPushGuard;
+    case NarrowPushPattern;
+    case NarrowPop;
     case Other;
 }
 
@@ -1563,6 +1682,9 @@ machine decode_type_work_kind(
         kind == |work|::WORK_CHECK_ASSIGN -> TypeWorkKind::CheckAssign,
         kind == |work|::WORK_CHECK_RETURN -> TypeWorkKind::CheckReturn,
         kind == |work|::WORK_CHECK_BOOL -> TypeWorkKind::CheckBool,
+        kind == WORK_NARROW_PUSH_GUARD -> TypeWorkKind::NarrowPushGuard,
+        kind == WORK_NARROW_PUSH_PATTERN -> TypeWorkKind::NarrowPushPattern,
+        kind == WORK_NARROW_POP -> TypeWorkKind::NarrowPop,
         _ -> TypeWorkKind::Other
     }
 }
@@ -1741,6 +1863,334 @@ machine check_bool_condition(
                 expected_type,
                 condition_type
             );
+        }
+    };
+}
+
+machine push_exit_narrowed(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    guard: |flow|::TransitionGuardNode,
+    target: |relocation|::PageHandle,
+    expected: u32,
+    machine_symbol: u32,
+    stack: @mutable |work|::ExprWorkStack,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) {
+    match guard {
+        |flow|::TransitionGuardNode::When { condition } ->
+            match condition.arena_index != 0u32 && |members|::has_variant_membership_candidate(@tables.expressions, condition) {
+                true -> {
+                    |work|::push_expr_work(stack, WORK_NARROW_POP, condition, 0u32, 0u32, typed);
+                    |work|::push_exit(tables, resolved, |flow|::TransitionGuardNode::Always, target, expected, machine_symbol, stack, typed);
+                    |work|::push_expr_work(stack, WORK_NARROW_PUSH_GUARD, condition, 0u32, 0u32, typed);
+                    |work|::push_condition(condition, stack, typed);
+                },
+                false -> |work|::push_exit(tables, resolved, guard, target, expected, machine_symbol, stack, typed)
+            },
+        |flow|::TransitionGuardNode::Always -> |work|::push_exit(tables, resolved, guard, target, expected, machine_symbol, stack, typed)
+    };
+}
+
+// Push matching WORK_NARROW_POP sentinels before an arm body for every
+// destructure pattern head and pattern guard that will open a narrowing frame.
+machine push_pattern_narrowing_pops(
+    tables: @|trees|::SyntaxTreeTables,
+    terminal: bool8,
+    subjects: |relocation|::PageHandleSpan,
+    patterns: |relocation|::PageHandleSpan,
+    remaining: u32,
+    stack: @mutable |work|::ExprWorkStack,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+)
+    terminates by remaining
+{
+    match remaining > 0u32 && |typed_syntax_side_table|::is_ok(typed) {
+        false -> {},
+        true -> {
+            let entry_index: u64 = |saved_subjects|::slot(patterns.start, remaining - 1u32);
+            let capture: u64 = |saved_subjects|::slot(subjects.start, remaining - 1u32);
+            let entry: |trees|::PatternEntry = |trees|::pattern_at(tables, terminal, entry_index);
+            let original: |relocation|::PageHandle = |trees|::subject_at(tables, terminal, capture);
+            match patterns.count == subjects.count && subjects.start.generation == patterns.start.generation && entry.found && entry_index <= 4294967295u64
+                    && original.arena_index != 0u32 && original.generation == subjects.start.generation {
+                true ->
+                    match entry.pattern {
+                        |exprs|::MatchPattern::Destructure { pattern } -> {
+                            match pattern.head.arena_index != 0u32 {
+                                true -> |work|::push_expr_work(stack, WORK_NARROW_POP, original, 0u32, 0u32, typed),
+                                false -> {}
+                            };
+                            match pattern.guard.arena_index != 0u32 && |members|::has_variant_membership_candidate(@tables.expressions, pattern.guard) {
+                                true -> |work|::push_expr_work(stack, WORK_NARROW_POP, pattern.guard, 0u32, 0u32, typed),
+                                false -> {}
+                            };
+                        },
+                        |exprs|::MatchPattern::Value { .. } -> {},
+                        |exprs|::MatchPattern::Wildcard -> {}
+                    },
+                false -> {}
+            };
+            push_pattern_narrowing_pops(tables, terminal, subjects, patterns, remaining - 1u32, stack, typed)
+        }
+    };
+}
+
+// Mirror work_stack::push_patterns while opening variant narrowing frames for
+// destructure heads (before pattern.guard) and pattern guards (before arm body).
+machine push_patterns_narrowed(
+    tables: @|trees|::SyntaxTreeTables,
+    terminal: bool8,
+    subjects: |relocation|::PageHandleSpan,
+    patterns: |relocation|::PageHandleSpan,
+    remaining: u32,
+    stack: @mutable |work|::ExprWorkStack,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+)
+    terminates by remaining
+{
+    match remaining > 0u32 && |typed_syntax_side_table|::is_ok(typed) {
+        false -> {},
+        true -> {
+            let entry_index: u64 = |saved_subjects|::slot(patterns.start, remaining - 1u32);
+            let capture: u64 = |saved_subjects|::slot(subjects.start, remaining - 1u32);
+            let entry: |trees|::PatternEntry = |trees|::pattern_at(tables, terminal, entry_index);
+            let original: |relocation|::PageHandle = |trees|::subject_at(tables, terminal, capture);
+            match {
+                patterns.count != subjects.count || subjects.start.generation != patterns.start.generation || !entry.found || entry_index > 4294967295u64 || original.arena_index == 0u32 || original.generation != subjects.start.generation ->
+                    |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+                _ -> {
+                    let kind: u8 = match terminal {
+                        true -> |work|::WORK_CHECK_DISPATCH_PATTERN,
+                        false -> |work|::WORK_CHECK_MATCH_PATTERN
+                    };
+                    let terminal_flag: u32 = match terminal {
+                        true -> 1u32,
+                        false -> 0u32
+                    };
+                    match entry.pattern {
+                        |exprs|::MatchPattern::Destructure { pattern } -> {
+                            match pattern.guard.arena_index != 0u32 && |members|::has_variant_membership_candidate(@tables.expressions, pattern.guard) {
+                                true -> |work|::push_expr_work(stack, WORK_NARROW_PUSH_GUARD, pattern.guard, 0u32, 0u32, typed),
+                                false -> {}
+                            };
+                            |work|::push_expr_work(stack, kind, original, 0u32, entry_index as u32, typed);
+                            |work|::push_condition(pattern.guard, stack, typed);
+                            |work|::push_condition(pattern.condition, stack, typed);
+                            match pattern.head.arena_index != 0u32 {
+                                true -> |work|::push_expected_work(stack, WORK_NARROW_PUSH_PATTERN, original, 0u32, terminal_flag, entry_index as u32, typed),
+                                false -> {}
+                            };
+                        },
+                        |exprs|::MatchPattern::Value { value } -> {
+                            |work|::push_expr_work(stack, kind, original, 0u32, entry_index as u32, typed);
+                            |work|::push_expr_work(stack, |work|::WORK_PATTERN_EXPAND, value, 0u32, 0u32, typed);
+                        },
+                        |exprs|::MatchPattern::Wildcard -> |work|::push_expr_work(stack, kind, original, 0u32, entry_index as u32, typed)
+                    };
+                    push_patterns_narrowed(tables, terminal, subjects, patterns, remaining - 1u32, stack, typed)
+                }
+            }
+        }
+    };
+}
+
+machine match_arm_needs_narrowing(
+    tables: @|trees|::SyntaxTreeTables,
+    arm: |exprs|::TableMatchArm
+) -> bool8 {
+    let guard_needs: bool8 = arm.guard.arena_index != 0u32 && |members|::has_variant_membership_candidate(@tables.expressions, arm.guard);
+    transition guard_needs {
+        true -> true,
+        false -> patterns_need_narrowing(tables, false, arm.patterns, arm.patterns.count)
+    }
+}
+
+machine patterns_need_narrowing(
+    tables: @|trees|::SyntaxTreeTables,
+    terminal: bool8,
+    patterns: |relocation|::PageHandleSpan,
+    remaining: u32
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u32 {
+        true -> false,
+        false -> {
+            let entry_index: u64 = |saved_subjects|::slot(patterns.start, remaining - 1u32);
+            let entry: |trees|::PatternEntry = |trees|::pattern_at(tables, terminal, entry_index);
+            let needs: bool8 = match entry.found {
+                false -> false,
+                true ->
+                    match entry.pattern {
+                        |exprs|::MatchPattern::Destructure { pattern } ->
+                            pattern.head.arena_index != 0u32 || (pattern.guard.arena_index != 0u32 && |members|::has_variant_membership_candidate(
+                                @tables.expressions,
+                                pattern.guard
+                            )),
+                        |exprs|::MatchPattern::Value { .. } -> false,
+                        |exprs|::MatchPattern::Wildcard -> false
+                    }
+            };
+            match needs {
+                true -> true,
+                false -> patterns_need_narrowing(tables, terminal, patterns, remaining - 1u32)
+            }
+        }
+    };
+    outcome
+}
+
+machine any_match_arm_needs_narrowing(
+    tables: @|trees|::SyntaxTreeTables,
+    base: u64,
+    offset: u64,
+    count: u64
+) -> bool8
+    requires offset <= count && base <= tables.expressions.arms.length && count <= tables.expressions.arms.length - base
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset < count {
+        false -> false,
+        true ->
+            match match_arm_needs_narrowing(tables, |exprs|::expr_arms_get(@tables.expressions, base + offset)) {
+                true -> true,
+                false -> any_match_arm_needs_narrowing(tables, base, offset + 1u64, count)
+            }
+    };
+    outcome
+}
+
+machine push_match_children_narrowed(
+    tables: @|trees|::SyntaxTreeTables,
+    match_expression: |exprs|::TableMatchExpression,
+    expected: u32,
+    stack: @mutable |work|::ExprWorkStack,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) {
+    let arms: |relocation|::PageHandleSpan = match_expression.arms;
+    let first_arm: u64 = arms.start.arena_index as u64;
+    let arm_count: u64 = arms.count as u64;
+    let valid_arms: bool8 = arm_count > 0u64 && first_arm > 0u64 && first_arm - 1u64 + arm_count <= (tables.expressions.arm_count as u64) && first_arm <= tables.expressions.arms.length
+        && arm_count <= tables.expressions.arms.length - (first_arm - 1u64);
+    match valid_arms && any_match_arm_needs_narrowing(tables, first_arm - 1u64, 0u64, arm_count) {
+        false -> |work|::push_match_children(tables, match_expression, expected, stack, typed),
+        true -> {
+            push_arms(tables, match_expression.subjects, first_arm - 1u64, 0u64, arm_count, expected, stack, typed);
+            let subjects: |relocation|::PageHandleSpan = match_expression.subjects;
+            let first_subject: u64 = subjects.start.arena_index as u64;
+            let subject_count: u64 = subjects.count as u64;
+            match {
+                subject_count == 0u64 -> {},
+                first_subject > 0u64 && first_subject - 1u64 + subject_count <= (tables.expressions.subject_count as u64) && first_subject <= tables.expressions.subjects.length && subject_count <= tables.expressions.subjects.length - (first_subject - 1u64) ->
+                    push_subjects(tables, first_subject - 1u64, 0u64, subject_count, stack, typed),
+                _ -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            };
+        }
+    };
+
+    machine push_subjects(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        offset: u64,
+        count: u64,
+        stack: @mutable |work|::ExprWorkStack,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    )
+        requires offset <= count && base <= tables.expressions.subjects.length && count <= tables.expressions.subjects.length - base
+        terminates by count - offset
+    {
+        match offset < count && |typed_syntax_side_table|::is_ok(typed) {
+            true -> {
+                |work|::push_expr_work(
+                    stack,
+                    |work|::WORK_EXPR_EXPAND,
+                    |exprs|::expr_subjects_get(@tables.expressions, base + offset).subject,
+                    0u32,
+                    0u32,
+                    typed
+                );
+                push_subjects(tables, base, offset + 1u64, count, stack, typed)
+            },
+            false -> {}
+        };
+    }
+
+    machine push_arms(
+        tables: @|trees|::SyntaxTreeTables,
+        subjects: |relocation|::PageHandleSpan,
+        base: u64,
+        offset: u64,
+        count: u64,
+        expected: u32,
+        stack: @mutable |work|::ExprWorkStack,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    )
+        requires offset <= count && base <= tables.expressions.arms.length && count <= tables.expressions.arms.length - base
+        terminates by count - offset
+    {
+        match offset < count && |typed_syntax_side_table|::is_ok(typed) {
+            true -> {
+                let arm: |exprs|::TableMatchArm = |exprs|::expr_arms_get(@tables.expressions, base + offset);
+                push_pattern_narrowing_pops(tables, false, subjects, arm.patterns, arm.patterns.count, stack, typed);
+                let narrow_guard: bool8 = arm.guard.arena_index != 0u32 && |members|::has_variant_membership_candidate(@tables.expressions, arm.guard);
+                match narrow_guard {
+                    true -> {
+                        |work|::push_expr_work(stack, WORK_NARROW_POP, arm.guard, 0u32, 0u32, typed);
+                        |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, arm.value, expected, 0u32, typed);
+                        |work|::push_expr_work(stack, WORK_NARROW_PUSH_GUARD, arm.guard, 0u32, 0u32, typed);
+                        |work|::push_condition(arm.guard, stack, typed);
+                    },
+                    false -> {
+                        |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, arm.value, expected, 0u32, typed);
+                        |work|::push_condition(arm.guard, stack, typed);
+                    }
+                };
+                push_patterns_narrowed(tables, false, subjects, arm.patterns, arm.patterns.count, stack, typed);
+                push_arms(tables, subjects, base, offset + 1u64, count, expected, stack, typed)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine expand_dispatch_arm_narrowed(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    work: |work|::ExprWorkItem,
+    machine_symbol: u32,
+    stack: @mutable |work|::ExprWorkStack,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) {
+    let entry_slot: u64 = |saved_subjects|::slot(work.handle, 0u32);
+    match entry_slot < tables.statements.dispatches.used.count as u64 && entry_slot < tables.statements.dispatches.items.length {
+        false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+        true -> {
+            let dispatch: |flow|::TableDispatch = |flow|::disp_items_get(@tables.statements.dispatches, entry_slot);
+            let entry_index: u64 = |saved_subjects|::slot(dispatch.arms.start, work.index);
+            match work.index < dispatch.arms.count && entry_index < tables.statements.dispatches.used.arms as u64 && entry_index < tables.statements.dispatches.arms.length {
+                false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+                true -> {
+                    let arm: |flow|::DispatchArm = |flow|::disp_arms_get(@tables.statements.dispatches, entry_index);
+                    let guard_needs: bool8 = match arm.guard {
+                        |flow|::TransitionGuardNode::When { condition } ->
+                            condition.arena_index != 0u32 && |members|::has_variant_membership_candidate(@tables.expressions, condition),
+                        |flow|::TransitionGuardNode::Always -> false
+                    };
+                    match guard_needs || patterns_need_narrowing(tables, true, arm.patterns, arm.patterns.count) {
+                        false -> |work|::expand_dispatch_arm(tables, resolved, work, machine_symbol, stack, typed),
+                        true -> {
+                            match work.index + 1u32 < dispatch.arms.count {
+                                true -> |work|::push_expr_work(stack, |work|::WORK_DISPATCH_ARM, work.handle, work.expected_type, work.index + 1u32, typed),
+                                false -> {}
+                            };
+                            push_pattern_narrowing_pops(tables, true, dispatch.subjects, arm.patterns, arm.patterns.count, stack, typed);
+                            push_exit_narrowed(tables, resolved, arm.guard, arm.target, work.expected_type, machine_symbol, stack, typed);
+                            push_patterns_narrowed(tables, true, dispatch.subjects, arm.patterns, arm.patterns.count, stack, typed);
+                        }
+                    }
+                }
+            }
         }
     };
 }

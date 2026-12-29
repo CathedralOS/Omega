@@ -7,6 +7,7 @@ use declaration_context_test.omg as context;
 use expressions/inferred_call_types_test.omg as inferred;
 use side_table_fnv_lookups_test.omg as fnv_lookups_test;
 use semantic_fixes_test.omg as semantic_fixes;
+use wc_s03_guard_narrow_test.omg as wc_s03_guard_narrow;
 
 machine build(
     builder: @mutable BuildPlan
@@ -84,4 +85,5 @@ machine build(
     _ = builder.tests.group::<|type_tests|::ViewRecastTests::run>();
     _ = builder.tests.group::<|semantic_fixes|::SemanticFixesTests::run>();
     _ = builder.tests.group::<|semantic_fixes|::ConstTraitRequirementTests::run>();
+    _ = builder.tests.group::<|wc_s03_guard_narrow|::WcS03GuardNarrowTests::run>();
 }

@@ -165,6 +165,22 @@ machine finish_expression_type(
     local_ctx: @|work|::LocalTypeContext,
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) {
+    let empty_narrow: [|members|::VariantNarrowEntry; 0] = [];
+    finish_expression_type_with_narrowing(source, tables, resolved, parameters, work, local_ctx, @empty_narrow[..], @empty_narrow[..], 0u64, typed);
+}
+
+machine finish_expression_type_with_narrowing(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    parameters: @[|machines|::StateParameterNode],
+    work: |work|::ExprWorkItem,
+    local_ctx: @|work|::LocalTypeContext,
+    narrow_inline: @[|members|::VariantNarrowEntry],
+    narrow_overflow: @[|members|::VariantNarrowEntry],
+    narrow_count: u64,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) {
     let handle: |relocation|::PageHandle = work.handle;
     let expected_type: u32 = work.expected_type;
     let contract_embed: u32 = work.index;
@@ -1177,8 +1193,27 @@ machine finish_expression_type(
                                                 value.member
                                             );
                                             let direct: u32 = |saved_subjects|::select_field(resolved, owner, value.selector, mname_id);
+                                            let narrowed_variant: u32 = match owner == data_symbol && narrow_count > 0u64 && value.selector.tag == |semantics|::PATTERN_SELECTOR_NAME
+                                                    && value.qualifier.end == 0u32 && value.file_qualifier.end == 0u32 {
+                                                true ->
+                                                    |members|::lookup_narrowed_variant(
+                                                        @tables.expressions,
+                                                        resolved,
+                                                        typed,
+                                                        narrow_inline,
+                                                        narrow_overflow,
+                                                        narrow_count,
+                                                        value.receiver,
+                                                        data_symbol
+                                                    ),
+                                                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                                            };
                                             let field_symbol: u32 = match {
                                                 direct != |resolved_syntax_side_table|::SYMBOL_NONE -> direct,
+                                                // Once narrowed to a specific variant, fail closed when that variant does
+                                                // not declare the field rather than falling through to another case.
+                                                narrowed_variant != |resolved_syntax_side_table|::SYMBOL_NONE ->
+                                                    |saved_subjects|::select_field(resolved, narrowed_variant, value.selector, mname_id),
                                                 owner == data_symbol && local_ctx.predicate.arena_index != 0 ->
                                                     |saved_subjects|::predicate_field(
                                                         @tables.expressions,

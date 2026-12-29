@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {omega}/language/core/collections/slice.omg as slice_ops;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use expressions/walk/expression_queries.omg as queries;
@@ -640,4 +641,834 @@ machine is_reflection_declaration_primitive(
     let entry: |vocabulary|::CoreVocabularyResult = |resolved_syntax_side_table|::symbol_vocabulary(resolved, symbol);
     entry.found && entry.vocab.tag == |vocabulary|::CV_REFLECTION && (entry.vocab.sub == |vocabulary|::REFL_CALLABLE || entry.vocab.sub == |vocabulary|::REFL_FIELD
         || entry.vocab.sub == |vocabulary|::REFL_PARAMETER || entry.vocab.sub == |vocabulary|::REFL_CASE_OF)
+}
+
+// Flow-sensitive variant narrowing for `x in Enum::Variant` guards, `&&`
+// right-hand operands, and destructure patterns. Inline storage covers common
+// nesting depths without heap traffic, spilling seamlessly to DynamicBuffer.
+public const INLINE_NARROW_CAPACITY: u64 = 32u64;
+
+public data VariantNarrowEntry [copy] {
+    receiver_expr: |relocation|::PageHandle;
+    owner_symbol: u32;
+    variant_symbol: u32;
+}
+
+public data VariantNarrowInline [copy] {
+    inline_entries: [VariantNarrowEntry; INLINE_NARROW_CAPACITY];
+    entry_count: u64;
+    inline_frames: [u64; INLINE_NARROW_CAPACITY];
+    frame_count: u64;
+}
+
+machine push_narrow_frame(
+    state: @mutable VariantNarrowInline,
+    overflow_frames: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) {
+    let saved_entries: u64 = state.entry_count;
+    let index: u64 = state.frame_count;
+    match index < INLINE_NARROW_CAPACITY {
+        true -> {
+            state.inline_frames[index] = saved_entries;
+            state.frame_count = index + 1u64;
+        },
+        false -> {
+            let overflow_index: u64 = index - INLINE_NARROW_CAPACITY;
+            match index < 18446744073709551615u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(overflow_frames, overflow_index + 1u64) {
+                false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                true -> {
+                    let view: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(overflow_frames);
+                    view[overflow_index] = saved_entries;
+                    state.frame_count = index + 1u64;
+                }
+            };
+        }
+    };
+}
+
+machine pop_narrow_frame(
+    state: @mutable VariantNarrowInline,
+    overflow_frames: @|dynamic_buffer|::DynamicBuffer<u64>
+) {
+    match state.frame_count > 0u64 {
+        false -> {},
+        true -> {
+            let top: u64 = state.frame_count - 1u64;
+            state.frame_count = top;
+            let saved: u64 = match top < INLINE_NARROW_CAPACITY {
+                true -> state.inline_frames[top],
+                false -> {
+                    let overflow_index: u64 = top - INLINE_NARROW_CAPACITY;
+                    let view: @[u64] = |dynamic_buffer|::as_slice::<u64>(overflow_frames);
+                    match overflow_index < view.length {
+                        true -> view[overflow_index],
+                        false -> 0u64
+                    }
+                }
+            };
+            match saved <= state.entry_count {
+                true -> {
+                    state.entry_count = saved;
+                },
+                false -> {
+                    state.entry_count = 0u64;
+                }
+            };
+        }
+    };
+}
+
+machine push_narrow_entry(
+    state: @mutable VariantNarrowInline,
+    overflow_entries: @mutable |dynamic_buffer|::DynamicBuffer<VariantNarrowEntry>,
+    entry: VariantNarrowEntry,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) {
+    let index: u64 = state.entry_count;
+    match index < INLINE_NARROW_CAPACITY {
+        true -> {
+            state.inline_entries[index] = entry;
+            state.entry_count = index + 1u64;
+        },
+        false -> {
+            let overflow_index: u64 = index - INLINE_NARROW_CAPACITY;
+            match index < 18446744073709551615u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<VariantNarrowEntry>(overflow_entries, overflow_index + 1u64) {
+                false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                true -> {
+                    let view: @mutable [VariantNarrowEntry] = |dynamic_buffer|::as_mut_slice::<VariantNarrowEntry>(overflow_entries);
+                    view[overflow_index] = entry;
+                    state.entry_count = index + 1u64;
+                }
+            };
+        }
+    };
+}
+
+data ConjunctionWorkInline [copy] {
+    inline_items: [|relocation|::PageHandle; INLINE_NARROW_CAPACITY];
+    count: u64;
+}
+
+machine push_conjunction_handle(
+    state: @mutable ConjunctionWorkInline,
+    overflow_items: @mutable |dynamic_buffer|::DynamicBuffer<|relocation|::PageHandle>,
+    handle: |relocation|::PageHandle
+) -> bool8 {
+    let index: u64 = state.count;
+    let outcome: bool8 = match index < INLINE_NARROW_CAPACITY {
+        true -> {
+            state.inline_items[index] = handle;
+            state.count = index + 1u64;
+            true
+        },
+        false -> {
+            let overflow_index: u64 = index - INLINE_NARROW_CAPACITY;
+            match index < 18446744073709551615u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<|relocation|::PageHandle>(
+                    overflow_items,
+                    overflow_index + 1u64
+                ) {
+                false -> false,
+                true -> {
+                    let view: @mutable [|relocation|::PageHandle] = |dynamic_buffer|::as_mut_slice::<|relocation|::PageHandle>(overflow_items);
+                    view[overflow_index] = handle;
+                    state.count = index + 1u64;
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine pop_conjunction_handle(
+    state: @mutable ConjunctionWorkInline,
+    overflow_items: @|dynamic_buffer|::DynamicBuffer<|relocation|::PageHandle>
+) -> |relocation|::PageHandle {
+    let outcome: |relocation|::PageHandle = match state.count > 0u64 {
+        false -> |relocation|::PageHandle { .. },
+        true -> {
+            let top: u64 = state.count - 1u64;
+            state.count = top;
+            match top < INLINE_NARROW_CAPACITY {
+                true -> state.inline_items[top],
+                false -> {
+                    let overflow_index: u64 = top - INLINE_NARROW_CAPACITY;
+                    let view: @[|relocation|::PageHandle] = |dynamic_buffer|::as_slice::<|relocation|::PageHandle>(overflow_items);
+                    match overflow_index < view.length {
+                        true -> view[overflow_index],
+                        false -> |relocation|::PageHandle { .. }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Syntactic pre-check so guards and conjunctions without any `in` test pay zero
+// worklist push/pop overhead. Walks only positive `&&` conjunctions iteratively.
+machine has_variant_membership_candidate(
+    table: @|exprs|::ExpressionTable,
+    handle: |relocation|::PageHandle
+) -> bool8 {
+    let outcome: bool8 = match handle.arena_index == 0u32 {
+        true -> false,
+        false -> {
+            let fast_slot: u64 = (handle.arena_index - 1u32) as u64;
+            match fast_slot < table.count && fast_slot < table.nodes.length {
+                false -> false,
+                true ->
+                    match |exprs|::expr_nodes_get(table, fast_slot) {
+                        |exprs|::ExpressionNode::Membership { .. } -> true,
+                        |exprs|::ExpressionNode::Binary { expression } ->
+                            match expression.operator in |exprs|::BinaryOperator::And && !expression.negation {
+                                false -> false,
+                                true ->
+                                    match |dynamic_buffer|::allocate_zeroed::<|relocation|::PageHandle>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as overflow_buf } -> {
+                                            mutable work_state: ConjunctionWorkInline = ConjunctionWorkInline { .. };
+                                            mutable overflow_items: |dynamic_buffer|::DynamicBuffer<|relocation|::PageHandle> = move overflow_buf;
+                                            _ = push_conjunction_handle(@mutable work_state, @mutable overflow_items, expression.right);
+                                            _ = push_conjunction_handle(@mutable work_state, @mutable overflow_items, expression.left);
+                                            let found: bool8 = scan(table, @mutable work_state, @mutable overflow_items, table.count);
+                                            |dynamic_buffer|::release::<|relocation|::PageHandle>(move overflow_items);
+                                            found
+                                        }
+                                    }
+                            },
+                        |exprs|::ExpressionNode::Name { .. } -> false,
+                        |exprs|::ExpressionNode::Integer { .. } -> false,
+                        |exprs|::ExpressionNode::Float { .. } -> false,
+                        |exprs|::ExpressionNode::UndeterminedNaN { .. } -> false,
+                        |exprs|::ExpressionNode::String { .. } -> false,
+                        |exprs|::ExpressionNode::Boolean { .. } -> false,
+                        |exprs|::ExpressionNode::Unary { .. } -> false,
+                        |exprs|::ExpressionNode::Borrow { .. } -> false,
+                        |exprs|::ExpressionNode::Cast { .. } -> false,
+                        |exprs|::ExpressionNode::Call { .. } -> false,
+                        |exprs|::ExpressionNode::Member { .. } -> false,
+                        |exprs|::ExpressionNode::StructLiteral { .. } -> false,
+                        |exprs|::ExpressionNode::Indexed { .. } -> false,
+                        |exprs|::ExpressionNode::ArrayLiteral { .. } -> false,
+                        |exprs|::ExpressionNode::Range { .. } -> false,
+                        |exprs|::ExpressionNode::Block { .. } -> false,
+                        |exprs|::ExpressionNode::Match { .. } -> false,
+                        |exprs|::ExpressionNode::RequirementBinding { .. } -> false,
+                        |exprs|::ExpressionNode::ZeroValue { .. } -> false,
+                        |exprs|::ExpressionNode::TypeExpression { .. } -> false,
+                        |exprs|::ExpressionNode::SavedSubject { .. } -> false
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine scan(
+        table: @|exprs|::ExpressionTable,
+        work_state: @mutable ConjunctionWorkInline,
+        overflow_items: @mutable |dynamic_buffer|::DynamicBuffer<|relocation|::PageHandle>,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 || work_state.count == 0u64 {
+            true -> false,
+            false -> {
+                let current: |relocation|::PageHandle = pop_conjunction_handle(work_state, overflow_items);
+                let found: bool8 = match current.arena_index == 0u32 {
+                    true -> false,
+                    false -> {
+                        let slot: u64 = (current.arena_index - 1u32) as u64;
+                        match slot < table.count && slot < table.nodes.length {
+                            false -> false,
+                            true ->
+                                match |exprs|::expr_nodes_get(table, slot) {
+                                    |exprs|::ExpressionNode::Membership { .. } -> true,
+                                    |exprs|::ExpressionNode::Binary { expression } -> {
+                                        match expression.operator in |exprs|::BinaryOperator::And && !expression.negation {
+                                            true -> {
+                                                _ = push_conjunction_handle(work_state, overflow_items, expression.right);
+                                                _ = push_conjunction_handle(work_state, overflow_items, expression.left);
+                                            },
+                                            false -> {}
+                                        };
+                                        false
+                                    },
+                                    |exprs|::ExpressionNode::Name { .. } -> false,
+                                    |exprs|::ExpressionNode::Integer { .. } -> false,
+                                    |exprs|::ExpressionNode::Float { .. } -> false,
+                                    |exprs|::ExpressionNode::UndeterminedNaN { .. } -> false,
+                                    |exprs|::ExpressionNode::String { .. } -> false,
+                                    |exprs|::ExpressionNode::Boolean { .. } -> false,
+                                    |exprs|::ExpressionNode::Unary { .. } -> false,
+                                    |exprs|::ExpressionNode::Borrow { .. } -> false,
+                                    |exprs|::ExpressionNode::Cast { .. } -> false,
+                                    |exprs|::ExpressionNode::Call { .. } -> false,
+                                    |exprs|::ExpressionNode::Member { .. } -> false,
+                                    |exprs|::ExpressionNode::StructLiteral { .. } -> false,
+                                    |exprs|::ExpressionNode::Indexed { .. } -> false,
+                                    |exprs|::ExpressionNode::ArrayLiteral { .. } -> false,
+                                    |exprs|::ExpressionNode::Range { .. } -> false,
+                                    |exprs|::ExpressionNode::Block { .. } -> false,
+                                    |exprs|::ExpressionNode::Match { .. } -> false,
+                                    |exprs|::ExpressionNode::RequirementBinding { .. } -> false,
+                                    |exprs|::ExpressionNode::ZeroValue { .. } -> false,
+                                    |exprs|::ExpressionNode::TypeExpression { .. } -> false,
+                                    |exprs|::ExpressionNode::SavedSubject { .. } -> false
+                                }
+                        }
+                    }
+                };
+                match found {
+                    true -> true,
+                    false -> scan(table, work_state, overflow_items, remaining - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine peel_dereference_expr(
+    table: @|exprs|::ExpressionTable,
+    handle: |relocation|::PageHandle,
+    remaining: u64
+) -> |relocation|::PageHandle
+    terminates by remaining
+{
+    let outcome: |relocation|::PageHandle = match remaining == 0u64 || handle.arena_index == 0u32 {
+        true -> handle,
+        false -> {
+            let slot: u64 = (handle.arena_index - 1u32) as u64;
+            match slot < table.count && slot < table.nodes.length {
+                false -> handle,
+                true ->
+                    match |exprs|::expr_nodes_get(table, slot) {
+                        |exprs|::ExpressionNode::Unary { expression } ->
+                            match expression.operator {
+                                |exprs|::UnaryOperator::Dereference -> peel_dereference_expr(table, expression.operand, remaining - 1u64),
+                                |exprs|::UnaryOperator::LogicalNot -> handle,
+                                |exprs|::UnaryOperator::BitwiseNot -> handle
+                            },
+                        |exprs|::ExpressionNode::Name { .. } -> handle,
+                        |exprs|::ExpressionNode::Integer { .. } -> handle,
+                        |exprs|::ExpressionNode::Float { .. } -> handle,
+                        |exprs|::ExpressionNode::UndeterminedNaN { .. } -> handle,
+                        |exprs|::ExpressionNode::String { .. } -> handle,
+                        |exprs|::ExpressionNode::Boolean { .. } -> handle,
+                        |exprs|::ExpressionNode::Binary { .. } -> handle,
+                        |exprs|::ExpressionNode::Borrow { .. } -> handle,
+                        |exprs|::ExpressionNode::Cast { .. } -> handle,
+                        |exprs|::ExpressionNode::Call { .. } -> handle,
+                        |exprs|::ExpressionNode::Member { .. } -> handle,
+                        |exprs|::ExpressionNode::StructLiteral { .. } -> handle,
+                        |exprs|::ExpressionNode::Indexed { .. } -> handle,
+                        |exprs|::ExpressionNode::ArrayLiteral { .. } -> handle,
+                        |exprs|::ExpressionNode::Range { .. } -> handle,
+                        |exprs|::ExpressionNode::Membership { .. } -> handle,
+                        |exprs|::ExpressionNode::Block { .. } -> handle,
+                        |exprs|::ExpressionNode::Match { .. } -> handle,
+                        |exprs|::ExpressionNode::RequirementBinding { .. } -> handle,
+                        |exprs|::ExpressionNode::ZeroValue { .. } -> handle,
+                        |exprs|::ExpressionNode::TypeExpression { .. } -> handle,
+                        |exprs|::ExpressionNode::SavedSubject { .. } -> handle
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine is_narrowable_binding(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool8 {
+    let slot: u64 = (symbol -| 1u32) as u64;
+    symbol != |resolved_syntax_side_table|::SYMBOL_NONE && slot < (resolved.symbol_count as u64) && slot < resolved.symbol_kind.length && (|resolved_syntax_side_table|::symbol_kind_get(
+        resolved,
+        slot
+    ) == |resolved_syntax_side_table|::KIND_LOCAL || |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_PARAMETER)
+}
+
+machine narrowed_place_valid(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    handle: |relocation|::PageHandle,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let peeled: |relocation|::PageHandle = peel_dereference_expr(table, handle, remaining);
+    let outcome: bool8 = match remaining == 0u64 || peeled.arena_index == 0u32 {
+        true -> false,
+        false -> {
+            let slot: u64 = (peeled.arena_index - 1u32) as u64;
+            match slot < table.count && slot < table.nodes.length {
+                false -> false,
+                true ->
+                    match |exprs|::expr_nodes_get(table, slot) {
+                        |exprs|::ExpressionNode::Name { .. } ->
+                            slot < resolved.expr_syms.length && is_narrowable_binding(resolved, |resolved_syntax_side_table|::expr_syms_get(resolved, slot)),
+                        |exprs|::ExpressionNode::Member { slot as member_slot } ->
+                            match slot < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, slot) != |resolved_syntax_side_table|::SYMBOL_NONE
+                                    && (member_slot as u64) < table.member_expressions.length {
+                                true ->
+                                    narrowed_place_valid(
+                                        table,
+                                        resolved,
+                                        typed,
+                                        |exprs|::expr_member_expressions_get(table, member_slot as u64).receiver,
+                                        remaining - 1u64
+                                    ),
+                                false -> false
+                            },
+                        |exprs|::ExpressionNode::Integer { .. } -> false,
+                        |exprs|::ExpressionNode::Float { .. } -> false,
+                        |exprs|::ExpressionNode::UndeterminedNaN { .. } -> false,
+                        |exprs|::ExpressionNode::String { .. } -> false,
+                        |exprs|::ExpressionNode::Boolean { .. } -> false,
+                        |exprs|::ExpressionNode::Unary { .. } -> false,
+                        |exprs|::ExpressionNode::Binary { .. } -> false,
+                        |exprs|::ExpressionNode::Borrow { .. } -> false,
+                        |exprs|::ExpressionNode::Cast { .. } -> false,
+                        |exprs|::ExpressionNode::Call { .. } -> false,
+                        |exprs|::ExpressionNode::StructLiteral { .. } -> false,
+                        |exprs|::ExpressionNode::Indexed { .. } -> false,
+                        |exprs|::ExpressionNode::ArrayLiteral { .. } -> false,
+                        |exprs|::ExpressionNode::Range { .. } -> false,
+                        |exprs|::ExpressionNode::Membership { .. } -> false,
+                        |exprs|::ExpressionNode::Block { .. } -> false,
+                        |exprs|::ExpressionNode::Match { .. } -> false,
+                        |exprs|::ExpressionNode::RequirementBinding { .. } -> false,
+                        |exprs|::ExpressionNode::ZeroValue { .. } -> false,
+                        |exprs|::ExpressionNode::TypeExpression { .. } -> false,
+                        |exprs|::ExpressionNode::SavedSubject { .. } -> false
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine same_narrowed_place(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    left_handle: |relocation|::PageHandle,
+    right_handle: |relocation|::PageHandle,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let left_peeled: |relocation|::PageHandle = peel_dereference_expr(table, left_handle, remaining);
+    let right_peeled: |relocation|::PageHandle = peel_dereference_expr(table, right_handle, remaining);
+    let outcome: bool8 = match remaining == 0u64 || left_peeled.arena_index == 0u32 || right_peeled.arena_index == 0u32 {
+        true -> false,
+        false -> {
+            let left_slot: u64 = (left_peeled.arena_index - 1u32) as u64;
+            let right_slot: u64 = (right_peeled.arena_index - 1u32) as u64;
+            match left_slot < table.count && left_slot < table.nodes.length && right_slot < table.count && right_slot < table.nodes.length {
+                false -> false,
+                true ->
+                    match |exprs|::expr_nodes_get(table, left_slot) {
+                        |exprs|::ExpressionNode::Name { .. } ->
+                            match |exprs|::expr_nodes_get(table, right_slot) {
+                                |exprs|::ExpressionNode::Name { .. } ->
+                                    match left_slot < resolved.expr_syms.length && right_slot < resolved.expr_syms.length {
+                                        false -> false,
+                                        true -> {
+                                            let left_sym: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, left_slot);
+                                            let right_sym: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, right_slot);
+                                            left_sym == right_sym && is_narrowable_binding(resolved, left_sym)
+                                        }
+                                    },
+                                |exprs|::ExpressionNode::Integer { .. } -> false,
+                                |exprs|::ExpressionNode::Float { .. } -> false,
+                                |exprs|::ExpressionNode::UndeterminedNaN { .. } -> false,
+                                |exprs|::ExpressionNode::String { .. } -> false,
+                                |exprs|::ExpressionNode::Boolean { .. } -> false,
+                                |exprs|::ExpressionNode::Unary { .. } -> false,
+                                |exprs|::ExpressionNode::Binary { .. } -> false,
+                                |exprs|::ExpressionNode::Borrow { .. } -> false,
+                                |exprs|::ExpressionNode::Cast { .. } -> false,
+                                |exprs|::ExpressionNode::Call { .. } -> false,
+                                |exprs|::ExpressionNode::Member { .. } -> false,
+                                |exprs|::ExpressionNode::StructLiteral { .. } -> false,
+                                |exprs|::ExpressionNode::Indexed { .. } -> false,
+                                |exprs|::ExpressionNode::ArrayLiteral { .. } -> false,
+                                |exprs|::ExpressionNode::Range { .. } -> false,
+                                |exprs|::ExpressionNode::Membership { .. } -> false,
+                                |exprs|::ExpressionNode::Block { .. } -> false,
+                                |exprs|::ExpressionNode::Match { .. } -> false,
+                                |exprs|::ExpressionNode::RequirementBinding { .. } -> false,
+                                |exprs|::ExpressionNode::ZeroValue { .. } -> false,
+                                |exprs|::ExpressionNode::TypeExpression { .. } -> false,
+                                |exprs|::ExpressionNode::SavedSubject { .. } -> false
+                            },
+                        |exprs|::ExpressionNode::Member { slot as left_member_slot } ->
+                            match |exprs|::expr_nodes_get(table, right_slot) {
+                                |exprs|::ExpressionNode::Member { slot as right_member_slot } ->
+                                    match left_slot < typed.member_fields.length && right_slot < typed.member_fields.length && (left_member_slot as u64) < table.member_expressions.length
+                                            && (right_member_slot as u64) < table.member_expressions.length {
+                                        false -> false,
+                                        true -> {
+                                            let left_field: u32 = |typed_syntax_side_table|::member_fields_get(typed, left_slot);
+                                            let right_field: u32 = |typed_syntax_side_table|::member_fields_get(typed, right_slot);
+                                            match left_field != |resolved_syntax_side_table|::SYMBOL_NONE && left_field == right_field {
+                                                true ->
+                                                    same_narrowed_place(
+                                                        table,
+                                                        resolved,
+                                                        typed,
+                                                        |exprs|::expr_member_expressions_get(table, left_member_slot as u64).receiver,
+                                                        |exprs|::expr_member_expressions_get(table, right_member_slot as u64).receiver,
+                                                        remaining - 1u64
+                                                    ),
+                                                false -> false
+                                            }
+                                        }
+                                    },
+                                |exprs|::ExpressionNode::Name { .. } -> false,
+                                |exprs|::ExpressionNode::Integer { .. } -> false,
+                                |exprs|::ExpressionNode::Float { .. } -> false,
+                                |exprs|::ExpressionNode::UndeterminedNaN { .. } -> false,
+                                |exprs|::ExpressionNode::String { .. } -> false,
+                                |exprs|::ExpressionNode::Boolean { .. } -> false,
+                                |exprs|::ExpressionNode::Unary { .. } -> false,
+                                |exprs|::ExpressionNode::Binary { .. } -> false,
+                                |exprs|::ExpressionNode::Borrow { .. } -> false,
+                                |exprs|::ExpressionNode::Cast { .. } -> false,
+                                |exprs|::ExpressionNode::Call { .. } -> false,
+                                |exprs|::ExpressionNode::StructLiteral { .. } -> false,
+                                |exprs|::ExpressionNode::Indexed { .. } -> false,
+                                |exprs|::ExpressionNode::ArrayLiteral { .. } -> false,
+                                |exprs|::ExpressionNode::Range { .. } -> false,
+                                |exprs|::ExpressionNode::Membership { .. } -> false,
+                                |exprs|::ExpressionNode::Block { .. } -> false,
+                                |exprs|::ExpressionNode::Match { .. } -> false,
+                                |exprs|::ExpressionNode::RequirementBinding { .. } -> false,
+                                |exprs|::ExpressionNode::ZeroValue { .. } -> false,
+                                |exprs|::ExpressionNode::TypeExpression { .. } -> false,
+                                |exprs|::ExpressionNode::SavedSubject { .. } -> false
+                            },
+                        |exprs|::ExpressionNode::Integer { .. } -> false,
+                        |exprs|::ExpressionNode::Float { .. } -> false,
+                        |exprs|::ExpressionNode::UndeterminedNaN { .. } -> false,
+                        |exprs|::ExpressionNode::String { .. } -> false,
+                        |exprs|::ExpressionNode::Boolean { .. } -> false,
+                        |exprs|::ExpressionNode::Unary { .. } -> false,
+                        |exprs|::ExpressionNode::Binary { .. } -> false,
+                        |exprs|::ExpressionNode::Borrow { .. } -> false,
+                        |exprs|::ExpressionNode::Cast { .. } -> false,
+                        |exprs|::ExpressionNode::Call { .. } -> false,
+                        |exprs|::ExpressionNode::StructLiteral { .. } -> false,
+                        |exprs|::ExpressionNode::Indexed { .. } -> false,
+                        |exprs|::ExpressionNode::ArrayLiteral { .. } -> false,
+                        |exprs|::ExpressionNode::Range { .. } -> false,
+                        |exprs|::ExpressionNode::Membership { .. } -> false,
+                        |exprs|::ExpressionNode::Block { .. } -> false,
+                        |exprs|::ExpressionNode::Match { .. } -> false,
+                        |exprs|::ExpressionNode::RequirementBinding { .. } -> false,
+                        |exprs|::ExpressionNode::ZeroValue { .. } -> false,
+                        |exprs|::ExpressionNode::TypeExpression { .. } -> false,
+                        |exprs|::ExpressionNode::SavedSubject { .. } -> false
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine record_narrowed_subject(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    subject_handle: |relocation|::PageHandle,
+    variant_symbol: u32,
+    narrow_state: @mutable VariantNarrowInline,
+    overflow_entries: @mutable |dynamic_buffer|::DynamicBuffer<VariantNarrowEntry>
+) {
+    match |typed_syntax_side_table|::is_variant(typed, variant_symbol) && variant_symbol > 0u32 && (variant_symbol as u64) <= resolved.symbol_parent.length {
+        false -> {},
+        true -> {
+            let owner_symbol: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, (variant_symbol - 1u32) as u64);
+            let owner_is_data: bool8 = owner_symbol != |resolved_syntax_side_table|::SYMBOL_NONE && |type_declarations|::lookup_symbol_kind(
+                resolved,
+                owner_symbol
+            ) == |resolved_syntax_side_table|::KIND_DATA;
+            let raw_subject_type: u32 = |queries|::get_expr_type(typed, subject_handle);
+            let base_subject_type: u32 = |typed_syntax_side_table|::reference_carrier(@typed.pool, raw_subject_type);
+            let storage_carrier: u32 = layout_storage_carrier_type(resolved, @typed.pool, base_subject_type);
+            let carrier_type: u32 = match storage_carrier != |typed_syntax_side_table|::TYPE_NONE {
+                true -> |typed_syntax_side_table|::reference_carrier(@typed.pool, storage_carrier),
+                false -> base_subject_type
+            };
+            let carrier_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, carrier_type);
+            let carrier_matches: bool8 = (carrier_kind == |typed_syntax_side_table|::TY_KIND_DATA || carrier_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE)
+                && |typed_syntax_side_table|::type_data_a(@typed.pool, carrier_type) == owner_symbol;
+            match owner_is_data && carrier_matches && narrowed_place_valid(@tables.expressions, resolved, typed, subject_handle, tables.expressions.count) {
+                true ->
+                    push_narrow_entry(
+                        narrow_state,
+                        overflow_entries,
+                        VariantNarrowEntry {
+                            receiver_expr: subject_handle,
+                            owner_symbol: owner_symbol,
+                            variant_symbol: variant_symbol
+                        },
+                        typed
+                    ),
+                false -> {}
+            };
+        }
+    };
+}
+
+// Always opens a narrowing frame so every WORK_NARROW_PUSH_GUARD pairs 1:1 with
+// WORK_NARROW_POP. Collects only positive conjunctive `x in Enum::Variant`
+// tests (never `||`, `!`, or overloaded operators).
+machine push_guard_narrowings(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    guard_handle: |relocation|::PageHandle,
+    narrow_state: @mutable VariantNarrowInline,
+    overflow_entries: @mutable |dynamic_buffer|::DynamicBuffer<VariantNarrowEntry>,
+    overflow_frames: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) {
+    push_narrow_frame(narrow_state, overflow_frames, typed);
+    match guard_handle.arena_index != 0u32 && |typed_syntax_side_table|::is_ok(typed) {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate_zeroed::<|relocation|::PageHandle>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed ->
+                    |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as overflow_buf } -> {
+                    mutable work_state: ConjunctionWorkInline = ConjunctionWorkInline { .. };
+                    mutable overflow_items: |dynamic_buffer|::DynamicBuffer<|relocation|::PageHandle> = move overflow_buf;
+                    match push_conjunction_handle(@mutable work_state, @mutable overflow_items, guard_handle) {
+                        true ->
+                            collect(
+                                tables,
+                                resolved,
+                                typed,
+                                @mutable work_state,
+                                @mutable overflow_items,
+                                tables.expressions.count,
+                                narrow_state,
+                                overflow_entries
+                            ),
+                        false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
+                    };
+                    |dynamic_buffer|::release::<|relocation|::PageHandle>(move overflow_items);
+                }
+            }
+    };
+
+    machine collect(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        work_state: @mutable ConjunctionWorkInline,
+        overflow_items: @mutable |dynamic_buffer|::DynamicBuffer<|relocation|::PageHandle>,
+        remaining: u64,
+        narrow_state: @mutable VariantNarrowInline,
+        overflow_entries: @mutable |dynamic_buffer|::DynamicBuffer<VariantNarrowEntry>
+    )
+        terminates by remaining
+    {
+        match remaining == 0u64 || work_state.count == 0u64 || !|typed_syntax_side_table|::is_ok(typed) {
+            true -> {},
+            false -> {
+                let current: |relocation|::PageHandle = pop_conjunction_handle(work_state, overflow_items);
+                match current.arena_index > 0u32 {
+                    false -> {},
+                    true -> {
+                        let slot: u64 = (current.arena_index - 1u32) as u64;
+                        match slot < tables.expressions.count && slot < tables.expressions.nodes.length {
+                            false -> {},
+                            true ->
+                                match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                                    |exprs|::ExpressionNode::Membership { slot as mem_slot } ->
+                                        match (mem_slot as u64) < tables.expressions.membership_expressions.length && slot < resolved.expr_syms.length
+                                                && slot < typed.expr_types.length && |typed_syntax_side_table|::expr_types_get(typed, slot) == |typed_syntax_side_table|::TYPE_BOOL {
+                                            true -> {
+                                                let variant_symbol: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, slot);
+                                                let expression: |exprs|::TableMembershipExpression = |exprs|::expr_membership_expressions_get(
+                                                    @tables.expressions,
+                                                    mem_slot as u64
+                                                );
+                                                record_narrowed_subject(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    expression.value,
+                                                    variant_symbol,
+                                                    narrow_state,
+                                                    overflow_entries
+                                                );
+                                            },
+                                            false -> {}
+                                        },
+                                    |exprs|::ExpressionNode::Binary { expression } ->
+                                        match expression.operator in |exprs|::BinaryOperator::And && !expression.negation && slot < resolved.expr_syms.length
+                                                && |resolved_syntax_side_table|::expr_syms_get(resolved, slot) == |resolved_syntax_side_table|::SYMBOL_NONE {
+                                            true -> {
+                                                match push_conjunction_handle(work_state, overflow_items, expression.right) && push_conjunction_handle(
+                                                        work_state,
+                                                        overflow_items,
+                                                        expression.left
+                                                    ) {
+                                                    true -> {},
+                                                    false ->
+                                                        |typed_syntax_side_table|::record_refusal(
+                                                            typed,
+                                                            |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY,
+                                                            0u64,
+                                                            0u64,
+                                                            0u32,
+                                                            0u32
+                                                        )
+                                                };
+                                            },
+                                            false -> {}
+                                        },
+                                    |exprs|::ExpressionNode::Name { .. } -> {},
+                                    |exprs|::ExpressionNode::Integer { .. } -> {},
+                                    |exprs|::ExpressionNode::Float { .. } -> {},
+                                    |exprs|::ExpressionNode::UndeterminedNaN { .. } -> {},
+                                    |exprs|::ExpressionNode::String { .. } -> {},
+                                    |exprs|::ExpressionNode::Boolean { .. } -> {},
+                                    |exprs|::ExpressionNode::Unary { .. } -> {},
+                                    |exprs|::ExpressionNode::Borrow { .. } -> {},
+                                    |exprs|::ExpressionNode::Cast { .. } -> {},
+                                    |exprs|::ExpressionNode::Call { .. } -> {},
+                                    |exprs|::ExpressionNode::Member { .. } -> {},
+                                    |exprs|::ExpressionNode::StructLiteral { .. } -> {},
+                                    |exprs|::ExpressionNode::Indexed { .. } -> {},
+                                    |exprs|::ExpressionNode::ArrayLiteral { .. } -> {},
+                                    |exprs|::ExpressionNode::Range { .. } -> {},
+                                    |exprs|::ExpressionNode::Block { .. } -> {},
+                                    |exprs|::ExpressionNode::Match { .. } -> {},
+                                    |exprs|::ExpressionNode::RequirementBinding { .. } -> {},
+                                    |exprs|::ExpressionNode::ZeroValue { .. } -> {},
+                                    |exprs|::ExpressionNode::TypeExpression { .. } -> {},
+                                    |exprs|::ExpressionNode::SavedSubject { .. } -> {}
+                                }
+                        };
+                    }
+                };
+                collect(tables, resolved, typed, work_state, overflow_items, remaining - 1u64, narrow_state, overflow_entries)
+            }
+        };
+    }
+}
+
+// Always opens a narrowing frame so every WORK_NARROW_PUSH_PATTERN pairs 1:1
+// with WORK_NARROW_POP. Records the matched variant head for a destructure
+// pattern before its pattern guard, arm guard, and arm body run.
+machine push_pattern_narrowing(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    terminal: bool8,
+    subject_handle: |relocation|::PageHandle,
+    pattern_index: u32,
+    narrow_state: @mutable VariantNarrowInline,
+    overflow_entries: @mutable |dynamic_buffer|::DynamicBuffer<VariantNarrowEntry>,
+    overflow_frames: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) {
+    push_narrow_frame(narrow_state, overflow_frames, typed);
+    let entry: |trees|::PatternEntry = |trees|::pattern_at(tables, terminal, pattern_index as u64);
+    match entry.found {
+        false -> {},
+        true ->
+            match entry.pattern {
+                |exprs|::MatchPattern::Destructure { pattern } ->
+                    match pattern.head.arena_index > 0u32 {
+                        true -> {
+                            let head_slot: u64 = (pattern.head.arena_index - 1u32) as u64;
+                            match head_slot < resolved.expr_syms.length {
+                                true ->
+                                    record_narrowed_subject(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        subject_handle,
+                                        |resolved_syntax_side_table|::expr_syms_get(resolved, head_slot),
+                                        narrow_state,
+                                        overflow_entries
+                                    ),
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    },
+                |exprs|::MatchPattern::Value { .. } -> {},
+                |exprs|::MatchPattern::Wildcard -> {}
+            }
+    };
+}
+
+// Search active variant narrowings newest-first for a matching place on
+// `data_symbol`. Returns SYMBOL_NONE when the receiver is not actively narrowed.
+machine lookup_narrowed_variant(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    inline_entries: @[VariantNarrowEntry],
+    overflow_entries: @[VariantNarrowEntry],
+    entry_count: u64,
+    receiver_handle: |relocation|::PageHandle,
+    data_symbol: u32
+) -> u32 {
+    scan(table, resolved, typed, inline_entries, overflow_entries, receiver_handle, data_symbol, entry_count)
+
+    machine scan(
+        table: @|exprs|::ExpressionTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        inline_entries: @[VariantNarrowEntry],
+        overflow_entries: @[VariantNarrowEntry],
+        receiver_handle: |relocation|::PageHandle,
+        data_symbol: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        let outcome: u32 = match remaining == 0u64 {
+            true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+            false -> {
+                let index: u64 = remaining - 1u64;
+                let has_entry: bool8 = match index < INLINE_NARROW_CAPACITY {
+                    true -> index < inline_entries.length,
+                    false -> (index - INLINE_NARROW_CAPACITY) < overflow_entries.length
+                };
+                match has_entry {
+                    false -> scan(table, resolved, typed, inline_entries, overflow_entries, receiver_handle, data_symbol, remaining - 1u64),
+                    true -> {
+                        let entry: VariantNarrowEntry = match index < INLINE_NARROW_CAPACITY {
+                            true -> inline_entries[index],
+                            false -> overflow_entries[index - INLINE_NARROW_CAPACITY]
+                        };
+                        match entry.owner_symbol == data_symbol && same_narrowed_place(
+                                table,
+                                resolved,
+                                typed,
+                                receiver_handle,
+                                entry.receiver_expr,
+                                table.count
+                            ) {
+                            true -> entry.variant_symbol,
+                            false -> scan(table, resolved, typed, inline_entries, overflow_entries, receiver_handle, data_symbol, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
