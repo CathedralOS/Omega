@@ -1096,7 +1096,7 @@ machine OmegaScalarCompiler::retain_construction_data_fields(@mutable self, sour
         }
     }
     machine payload(saved_unit: i32, owner_unit: i32, case_idx: i32, case_limit: i32, index: i32, limit: i32) {
-        self.retain_construction_field(source, 65536 + index, self.parser.data_payload_fields[index].type_reference);
+        self.retain_record_field(source, 65536 + index, self.parser.data_payload_fields[index]);
         transition true { true -> payloads(saved_unit, owner_unit, case_idx, case_limit, index + 1, limit) }
     }
     machine restore_saved(saved_unit: i32) {

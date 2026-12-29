@@ -466,9 +466,19 @@ machine OmegaScalarCompiler::capture_generic_data_template(
         let pdst: i32 = self.mono_data_payload_count;
         self.mono_data_payloads[pdst].name = pf.name;
         self.mono_data_payloads[pdst].is_erased = pf.is_erased;
-        self.mono_data_payloads[pdst].type_node = self.capture_mono_type_node(
-            source, pf.type_reference, row.first_static_parameter, row.static_parameter_count, 0);
         self.mono_data_payload_count = pdst + 1;
+        transition pf.is_erased {
+            1 -> capture_payload_erased(row, id, case_off, crow, poff, pdst)
+            _ -> capture_payload_runtime(row, id, case_off, crow, poff, pdst, pf.type_reference)
+        }
+    }
+    machine capture_payload_erased(row: OmegaDataSyntax, id: i32, case_off: i32, crow: OmegaDataCaseSyntax, poff: i32, pdst: i32) {
+        self.mono_data_payloads[pdst].type_node = self.alloc_mono_type_node(OmegaMonoTypeNodeKind::Erased, 0, 0, 0);
+        transition true { true -> capture_payloads(row, id, case_off, crow, poff + 1) }
+    }
+    machine capture_payload_runtime(row: OmegaDataSyntax, id: i32, case_off: i32, crow: OmegaDataCaseSyntax, poff: i32, pdst: i32, type_ref: i32) {
+        self.mono_data_payloads[pdst].type_node = self.capture_mono_type_node(
+            source, type_ref, row.first_static_parameter, row.static_parameter_count, 0);
         transition self.mono_data_payloads[pdst].type_node >= 0 {
             true -> capture_payloads(row, id, case_off, crow, poff + 1)
             _ -> unsupported(row.start)
@@ -861,7 +871,14 @@ machine OmegaScalarCompiler::intern_generic_data(
         self.parser.data_payload_fields[pdst].name = pf.name;
         self.parser.data_payload_fields[pdst].is_erased = pf.is_erased;
         self.parser.data_payload_fields[pdst].type_reference = -1;
-        let kind: i32 = self.eval_mono_type_node(source, pf.type_node, first_type_argument, second_type_argument, third_type_argument, fourth_type_argument, arity);
+        transition pf.is_erased {
+            1 -> store_payload(tmpl, slot, first, case_off, ct, pfirst, poff, pdst, 0)
+            _ -> set_payload_runtime(tmpl, slot, first, case_off, ct, pfirst, poff, pdst, pf.type_node)
+        }
+    }
+    machine set_payload_runtime(tmpl: OmegaMonoDataTemplate, slot: i32, first: i32, case_off: i32,
+        ct: OmegaMonoDataCaseTemplate, pfirst: i32, poff: i32, pdst: i32, type_node: i32) {
+        let kind: i32 = self.eval_mono_type_node(source, type_node, first_type_argument, second_type_argument, third_type_argument, fourth_type_argument, arity);
         transition kind > 0 {
             true -> store_payload(tmpl, slot, first, case_off, ct, pfirst, poff, pdst, kind)
             _ -> 0

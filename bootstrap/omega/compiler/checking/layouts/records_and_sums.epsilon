@@ -337,15 +337,15 @@ machine OmegaScalarCompiler::linear_payload_fields(
         }
     }
     machine member(offset: i32, size: i32, item: OmegaDataFieldSyntax) {
-        transition self.template_type(source, index, -1, item.type_reference, 0) {
-            OmegaTypeVisibility::Public -> storage(offset, size, item)
-            _ -> 0
-        }
-    }
-    machine storage(offset: i32, size: i32, item: OmegaDataFieldSyntax) {
         transition item.is_erased {
             1 -> field(offset + 1, size)
-            _ -> named(offset, size, self.parser.type_references[item.type_reference])
+            _ -> visible(offset, size, item)
+        }
+    }
+    machine visible(offset: i32, size: i32, item: OmegaDataFieldSyntax) {
+        transition self.template_type(source, index, -1, item.type_reference, 0) {
+            OmegaTypeVisibility::Public -> named(offset, size, self.parser.type_references[item.type_reference])
+            _ -> 0
         }
     }
     machine named(offset: i32, size: i32, ref: OmegaTypeReferenceSyntax) {
@@ -416,9 +416,20 @@ machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], o
     }
     machine name(slot: i32, limit: i32, size: i32, item: OmegaDataFieldSyntax) {
         transition self.resolve_payload_field(source, case_slot, item.name.start, item.name.end) == 65536 + slot {
-            true -> payload_type(slot, limit, size, item.type_reference)
+            true -> payload_relevance(slot, limit, size, item)
             _ -> duplicate(item.name.start)
         }
+    }
+    machine payload_relevance(slot: i32, limit: i32, size: i32, item: OmegaDataFieldSyntax) {
+        transition item.is_erased {
+            1 -> erased_payload(slot, limit, size)
+            _ -> payload_type(slot, limit, size, item.type_reference)
+        }
+    }
+    machine erased_payload(slot: i32, limit: i32, size: i32) {
+        self.field_types[65536 + slot] = 0;
+        self.field_offsets[65536 + slot] = -1;
+        transition true { true -> field(slot + 1, limit, size) }
     }
     machine payload_type(slot: i32, limit: i32, size: i32, type_index: i32) {
         transition (self.construction.active == 1) || (owner >= self.parser.data_count) {
@@ -824,27 +835,10 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         }
     }
     machine erased_field(offset: i32, size: i32, slot: i32) {
-        transition index < self.parser.data_count {
-            true -> witness(offset, size, slot)
-            _ -> no_storage(offset, size, slot)
-        }
+        // Erased witness fields occupy zero runtime storage; Omega-in-Omega
+        // proves their dependent region and obligation types statically.
+        transition true { true -> no_storage(offset, size, slot) }
     }
-    // An erased field participates in name and type checking but has no
-    // place in the input loan. Its syntax belongs to the declaring file.
-    machine witness(offset: i32, size: i32, slot: i32) {
-        transition self.select_construction_unit(source, self.construction.types[index].unit) {
-            1 -> witness_type(offset, size, slot, self.parser.data_fields[slot])
-            _ -> 0
-        }
-    }
-    machine witness_type(offset: i32, size: i32, slot: i32, row: OmegaDataFieldSyntax) {
-        transition self.template_type(source, index, -1, row.type_reference, 0) {
-            OmegaTypeVisibility::Public -> no_storage(offset, size, slot)
-            OmegaTypeVisibility::Unsupported -> unsupported()
-            _ -> invalid_witness(row.start)
-        }
-    }
-    machine invalid_witness(start: i32) { self.record_reject(-1, 4, start); return 0; }
     machine no_storage(offset: i32, size: i32, slot: i32) {
         self.field_types[slot] = 0;
         self.field_offsets[slot] = -1;
