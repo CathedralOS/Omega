@@ -375,10 +375,6 @@ impl CheckedProgram {
         )
     }
 
-    pub fn publish(&self) -> Result<RoutePublication, PublicationError> {
-        self.prepare_publication()?.publish()
-    }
-
     /// Opt-in Stage 06 -> Stage 07 boundary accounting against an actually
     /// published `CanonicalTerminalArtifact`.
     pub fn account_publication_boundary(
@@ -496,15 +492,6 @@ impl<Input: CompilationForPublication> CheckedPublication<Input> {
     }
 }
 
-/// Published Terminal Psi artifact paired with its in-memory proof seals and
-/// preserved Stage 06 semantic facts for downstream checking.
-#[derive(Debug)]
-pub struct RoutePublication<Artifact = terminal_codec::CanonicalTerminalArtifact> {
-    pub artifact: Artifact,
-    pub seals: terminal_codec::DeferredEvidence,
-    pub semantic_facts: Option<Arc<CheckedSemanticFacts>>,
-}
-
 /// Why an accepted closure could not be published.
 #[derive(Debug)]
 pub enum PublicationError {
@@ -546,7 +533,16 @@ impl CheckedPublicationModule {
         self.semantic_facts.as_ref()
     }
 
-    pub fn publish(self) -> Result<RoutePublication, PublicationError> {
+    pub fn publish(
+        self,
+    ) -> Result<
+        (
+            terminal_codec::CanonicalTerminalArtifact,
+            terminal_codec::DeferredEvidence,
+            Option<Arc<CheckedSemanticFacts>>,
+        ),
+        PublicationError,
+    > {
         let Self {
             module,
             seals,
@@ -557,16 +553,19 @@ impl CheckedPublicationModule {
         let artifact =
             terminal_codec::CanonicalTerminalArtifact::from_checked_output(module, optimization)
                 .map_err(PublicationError::Artifact)?;
-        Ok(RoutePublication {
-            artifact,
-            seals,
-            semantic_facts,
-        })
+        Ok((artifact, seals, semantic_facts))
     }
 
     pub fn publish_invocation(
         self,
-    ) -> Result<RoutePublication<terminal_codec::InvocationTerminalCode>, PublicationError> {
+    ) -> Result<
+        (
+            terminal_codec::InvocationTerminalCode,
+            terminal_codec::DeferredEvidence,
+            Option<Arc<CheckedSemanticFacts>>,
+        ),
+        PublicationError,
+    > {
         if self.purpose != PublicationPurpose::Program {
             return Err(PublicationError::Semantic(
                 "package review cannot issue invocation code".into(),
@@ -586,11 +585,7 @@ impl CheckedPublicationModule {
         }
         let artifact = terminal_codec::InvocationTerminalCode::from_closed_module(module)
             .map_err(PublicationError::Seals)?;
-        Ok(RoutePublication {
-            artifact,
-            seals,
-            semantic_facts,
-        })
+        Ok((artifact, seals, semantic_facts))
     }
 }
 
@@ -1557,8 +1552,8 @@ mod tests {
                     consumer,
                 )
                 .expect("owned portable publication succeeds");
-            let published = prepared_pub.publish().expect("publish");
-            assert_eq!(published.artifact.view().identity(), pre_emit_identity);
+            let (artifact, _, _) = prepared_pub.publish().expect("publish");
+            assert_eq!(artifact.view().identity(), pre_emit_identity);
             assert!(remainder.elaboration.sources.is_empty());
             assert!(remainder.elaboration.names.is_empty());
         }

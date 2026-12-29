@@ -1029,28 +1029,27 @@ impl PreparedTerminalPublication {
             || {
                 let published = match self.kind {
                     terminal_codec::TerminalPublication::Portable => {
-                        self.module.publish().map(|publication| {
-                            (
-                                terminal_codec::TerminalProgramProduct::Portable(
-                                    publication.artifact,
-                                ),
-                                publication.seals,
-                                publication.semantic_facts,
-                            )
-                        })
+                        self.module
+                            .publish()
+                            .map(|(artifact, seals, semantic_facts)| {
+                                (
+                                    terminal_codec::TerminalProgramProduct::Portable(artifact),
+                                    seals,
+                                    semantic_facts,
+                                )
+                            })
                     }
                     terminal_codec::TerminalPublication::Invocation
-                    | terminal_codec::TerminalPublication::LayoutPolicyInvocation => {
-                        self.module.publish_invocation().map(|publication| {
+                    | terminal_codec::TerminalPublication::LayoutPolicyInvocation => self
+                        .module
+                        .publish_invocation()
+                        .map(|(artifact, seals, semantic_facts)| {
                             (
-                                terminal_codec::TerminalProgramProduct::Invocation(
-                                    publication.artifact,
-                                ),
-                                publication.seals,
-                                publication.semantic_facts,
+                                terminal_codec::TerminalProgramProduct::Invocation(artifact),
+                                seals,
+                                semantic_facts,
                             )
-                        })
-                    }
+                        }),
                 };
                 published.map_err(publication_failure)
             },

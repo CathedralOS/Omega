@@ -7,9 +7,8 @@
 // - `backing` pairs a logical `Lineage` with its sorted family of
 //   `CapturedRegion`s so overlap and containment stay sound across joins and
 //   loop reentry without conflating independent captures.
-// - `origin_algebra` normalizes provenance into sorted, deduplicated
-//   `OriginSet`s closed under `project`, `join`, and `call_transfer`, and
-//   decides inductive reborrow coverage.
+// - `origin_algebra` decides inductive backing reborrow containment and
+//   captured-window extension checks over storage backings.
 // - `byte_views` checks view formation, `WholeRepresentation` tiling,
 //   subslices, fixed-array conversions, extent equations, and rank stability.
 // - `byte_predicates` checks primitive byte-domain establishments, evaluates
@@ -41,8 +40,7 @@ pub(super) mod view_writes;
 
 pub(super) use backing::Backing;
 pub(super) use origin_algebra::{
-    OriginAtom, OriginPermission, OriginSet, backing_covered_by_owners, backing_owner_covers_any,
-    projection_extends_window,
+    backing_covered_by_owners, backing_owner_covers_any, projection_extends_window,
 };
 
 use super::Storage;

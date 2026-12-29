@@ -32,53 +32,6 @@ pub(super) struct CapturedRegion {
     pub(super) index_can_change_on_reentry: bool,
 }
 
-impl CapturedRegion {
-    pub(super) fn capture_position(
-        &self,
-    ) -> Option<terminal_semantics::descriptor_lifetimes::DescriptorPosition> {
-        self.window_projection
-            .as_ref()
-            .and_then(|window| window.projection.captured_at)
-            .or(match &self.origin {
-                Some(DescriptorCallOrigin::Argument { projection, .. }) => projection.captured_at,
-                _ => None,
-            })
-    }
-
-    pub(super) fn runtime_index_captures(
-        &self,
-    ) -> std::vec::IntoIter<Option<terminal_semantics::descriptor_lifetimes::DescriptorPosition>>
-    {
-        let captures = match &self.origin {
-            Some(DescriptorCallOrigin::Argument { projection, .. }) => projection
-                .index_captures()
-                .map(|(_, position)| Some(position))
-                .collect(),
-            _ => Vec::new(),
-        };
-        captures.into_iter()
-    }
-
-    pub(super) fn subslice_window(
-        &self,
-    ) -> Option<(
-        ValueId,
-        ValueId,
-        Option<terminal_semantics::descriptor_lifetimes::DescriptorPosition>,
-    )> {
-        let projection = self
-            .window_projection
-            .as_ref()
-            .map(|window| &window.projection)
-            .or(match &self.origin {
-                Some(DescriptorCallOrigin::Argument { projection, .. }) => Some(projection),
-                _ => None,
-            })?;
-        let (start, end) = projection.window?;
-        Some((start, end, projection.captured_at))
-    }
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct Backing {
     // One address can keep the existing canonical value lookup. Otherwise
@@ -694,18 +647,6 @@ impl Backing {
 
     pub(super) fn regions_slice(&self) -> &[CapturedRegion] {
         &self.regions
-    }
-
-    pub(in crate::storage::places) fn to_origin_set(
-        &self,
-        permission: super::OriginPermission,
-    ) -> super::OriginSet {
-        let atoms = self
-            .regions
-            .iter()
-            .map(|region| super::OriginAtom::storage_from_region(region, permission))
-            .collect();
-        super::OriginSet::normalize(atoms)
     }
 
     /// Check the physical projections after the descriptor flow has proved

@@ -902,16 +902,23 @@ mod tests {
         ])
         .unwrap()
         .closure;
-        let published = closure.publish_invocation().unwrap();
-        assert_eq!(
-            published.artifact.view().module(),
-            &closure.elaboration().module
-        );
-        assert_eq!(published.seals.module, published.artifact.view().identity());
-        assert_eq!(published.seals.seals, closure.seals());
-        assert!(closure.publish().is_err());
+        let (artifact, seals, _) = closure
+            .prepare_publication()
+            .unwrap()
+            .publish_invocation()
+            .unwrap();
+        assert_eq!(artifact.view().module(), &closure.elaboration().module);
+        assert_eq!(seals.module, artifact.view().identity());
+        assert_eq!(seals.seals, closure.seals());
+        assert!(closure.prepare_publication().unwrap().publish().is_err());
         let portable = accept_compilation(vec![Ok(accepted())]).unwrap().closure;
-        assert!(portable.publish_invocation().is_err());
+        assert!(
+            portable
+                .prepare_publication()
+                .unwrap()
+                .publish_invocation()
+                .is_err()
+        );
     }
 
     #[test]
@@ -923,8 +930,12 @@ mod tests {
             let RouteVerdict::Accepted(closure) = crate::judge(Ok(stated)).unwrap() else {
                 panic!("the call and its normal successor must check together");
             };
-            let invocation = closure.publish_invocation().unwrap();
-            let view = invocation.artifact.view();
+            let (artifact, _, _) = closure
+                .prepare_publication()
+                .unwrap()
+                .publish_invocation()
+                .unwrap();
+            let view = artifact.view();
             let entry = &view.module().machines[0];
             let (block, call) = entry
                 .blocks

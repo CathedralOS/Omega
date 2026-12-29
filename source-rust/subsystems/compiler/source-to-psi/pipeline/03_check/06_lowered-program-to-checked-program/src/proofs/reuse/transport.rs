@@ -23,92 +23,85 @@ pub fn reverify(
             "no such machine",
         )
     })?;
-    let prepared = crate::prepare(formed, machine, tables)?;
-    let row = *terminal_check_tables::row(
-        &tables.obligations,
-        obligation,
+    let inhabitation = crate::discharge::prepare_inhabitation(module, machine)?;
+    crate::discharge::with_prepared_machine(
+        formed,
+        None,
+        None,
+        None,
+        false,
         machine,
-        Construct::Obligation(obligation),
-    )?;
-    let lowered = crate::terminal_machine(&module.machines, machine, machine)?;
-    let mut references = prepared.references(&module.types.structural_types);
-    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
-        &module.types.structural_types,
-    );
-    let storage = crate::places::Storage::new(
-        machine,
-        lowered,
-        module,
-        formed.nominal_calls(),
-        &prepared.branch_inputs.graph,
         tables,
-        &prepared.types,
-        &type_index,
-        &mut references,
-    )?;
-    let goal = {
-        let mut goal_ctx = crate::discharge::GoalBuildContext {
-            module,
-            lowered,
-            storage: &storage,
-            references: &mut references,
-            id: machine,
-            tables,
-            types: &prepared.types,
-            ranking_bindings: &prepared.ranking_bindings,
-            join_predicates: None,
-        };
-        crate::goal(&mut goal_ctx, obligation, &row.kind)?
-    };
-    let hypotheses = crate::hypotheses(
-        &prepared.branch_inputs.graph,
-        tables,
-        machine,
-        obligation,
-        row.created_at,
-    )?;
-    // `decide_indexed` tries the goal's backward cone first (`narrowed_cone`),
-    // while undirected paths narrow to the goal's connected component
-    // (`connected`) and fallbacks use the full context. Reconstruct the same
-    // premise view from the consumer's available rows.
-    let mut knowledge = crate::KnowledgeIndex::new(&prepared.branch_inputs.graph, tables)?;
-    if let crate::NarrowedKnowledge::Narrowed(cone) = knowledge.narrowed_cone(
-        &prepared.branch_inputs.graph,
-        tables,
-        machine,
-        Construct::Obligation(obligation),
-        row.created_at,
-        &goal,
-    )? && let Ok(evidence) = crate::verify(
-        &prepared.branch_inputs.context,
-        machine,
-        obligation,
-        goal.clone(),
-        cone,
-        saved.clone(),
-    ) {
-        return Ok(evidence);
-    }
-    if let Some(narrowed) = crate::connected(&goal, &hypotheses)
-        && let Ok(evidence) = crate::verify(
-            &prepared.branch_inputs.context,
-            machine,
-            obligation,
-            goal.clone(),
-            narrowed,
-            saved.clone(),
-        )
-    {
-        return Ok(evidence);
-    }
-    crate::verify(
-        &prepared.branch_inputs.context,
-        machine,
-        obligation,
-        goal,
-        hypotheses,
-        saved.clone(),
+        &inhabitation,
+        crate::minted::ClaimRows::Alone,
+        |prepared, tables| {
+            let row = *terminal_check_tables::row(
+                &tables.obligations,
+                obligation,
+                machine,
+                Construct::Obligation(obligation),
+            )?;
+            let goal = {
+                let mut goal_ctx = crate::discharge::GoalBuildContext {
+                    module: prepared.module,
+                    lowered: prepared.lowered,
+                    storage: prepared.storage,
+                    references: prepared.references,
+                    id: machine,
+                    tables,
+                    types: prepared.types,
+                    ranking_bindings: prepared.ranking_bindings,
+                    join_predicates: None,
+                };
+                crate::goal(&mut goal_ctx, obligation, &row.kind)?
+            };
+            let hypotheses =
+                crate::hypotheses(prepared.graph, tables, machine, obligation, row.created_at)?;
+            // `decide_indexed` tries the goal's backward cone first (`narrowed_cone`),
+            // while undirected paths narrow to the goal's connected component
+            // (`connected`) and fallbacks use the full context. Reconstruct the same
+            // premise view from the consumer's available rows.
+            let mut knowledge = crate::KnowledgeIndex::new(prepared.graph, tables)?;
+            if let crate::NarrowedKnowledge::Narrowed(cone) = knowledge.narrowed_cone(
+                prepared.graph,
+                tables,
+                machine,
+                Construct::Obligation(obligation),
+                row.created_at,
+                &goal,
+            )? && let Ok(evidence) = crate::verify(
+                prepared.context,
+                machine,
+                obligation,
+                goal.clone(),
+                cone,
+                saved.clone(),
+            ) {
+                return Ok(evidence);
+            }
+            if let Some(narrowed) = crate::connected(&goal, &hypotheses)
+                && let Ok(evidence) = crate::verify(
+                    prepared.context,
+                    machine,
+                    obligation,
+                    goal.clone(),
+                    narrowed,
+                    saved.clone(),
+                )
+            {
+                return Ok(evidence);
+            }
+            crate::verify(
+                prepared.context,
+                machine,
+                obligation,
+                goal,
+                hypotheses,
+                saved.clone(),
+            )
+        },
     )
+    .map(|(_, evidence, _)| evidence)
 }
 
 /// A guarantee proved once over a callee's formals, re-verified at one call.

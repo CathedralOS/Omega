@@ -150,8 +150,8 @@ ensures result <= 300u32
 
     // Accepted publication passes canonical encoding and execution sealing.
     let accepted = assert_accepted(positive);
-    let published = accepted.publish().unwrap();
-    let bytes = terminal_codec::encode_module(published.artifact.view().module()).unwrap();
+    let (artifact, _, _) = accepted.prepare_publication().unwrap().publish().unwrap();
+    let bytes = terminal_codec::encode_module(artifact.view().module()).unwrap();
     let decoded = terminal_codec::decode_module(&bytes).unwrap();
     terminal_codec::sealing::prepare_received_execution(&decoded)
         .expect("sealed invocation must pass execution preparation");
