@@ -318,8 +318,24 @@ machine compute_function_frame_bytes(
         false -> 0u64
     };
     let saved_register_count: u64 = |frames|::count_callee_saved_regs(target_arch, function.callee_saved_mask);
-    let min_slots: u64 = function.spill_slot_count + lr_slots + saved_register_count;
-    let min_frame_bytes: u64 = ((min_slots + 1u64) >> 1u64) << 4u64;
+    let vec_saved_count: u64 = |frames|::count_callee_saved_vec_regs(target_arch, function.callee_saved_vec_mask);
+    let min_frame_bytes: u64 = match function.vec_spill_slot_count == 0u64 && vec_saved_count == 0u64 {
+        true -> {
+            let min_slots: u64 = function.spill_slot_count + lr_slots + saved_register_count;
+            ((min_slots + 1u64) >> 1u64) << 4u64
+        },
+        false -> {
+            let vec_spill_base: u64 = |frames|::vec_spill_base_bytes(function.spill_slot_count);
+            let vec_spill_bytes: u64 = function.vec_spill_slot_count *| 16u64;
+            let vec_save_bytes: u64 = match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                true -> vec_saved_count *| 16u64,
+                false -> vec_saved_count *| 8u64
+            };
+            let gpr_save_bytes: u64 = (lr_slots +| saved_register_count) *| 8u64;
+            let raw_min: u64 = vec_spill_base +| vec_spill_bytes +| vec_save_bytes +| gpr_save_bytes;
+            ((raw_min +| 15u64) >> 4u64) << 4u64
+        }
+    };
     let aligned_frame: u64 = match function.frame_size_bytes >= min_frame_bytes {
         true -> function.frame_size_bytes,
         false -> min_frame_bytes
@@ -365,7 +381,15 @@ machine compute_pe_unwind_step_budget(
                     let frame_bytes: u64 = compute_function_frame_bytes(target_arch, profile, function.machine_id == entry_machine_id, function);
                     let need: u64 = match frame_bytes > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT {
                         true -> 18446744073709551615u64,
-                        false -> |frames|::count_prologue_step_budget(target_arch, frame_bytes, probe_interval, function.has_calls, function.callee_saved_mask)
+                        false ->
+                            |frames|::count_prologue_step_budget(
+                                target_arch,
+                                frame_bytes,
+                                probe_interval,
+                                function.has_calls,
+                                function.callee_saved_mask,
+                                function.callee_saved_vec_mask
+                            )
                     };
                     match need > 18446744073709551615u64 - total_steps {
                         true -> 18446744073709551615u64,
@@ -1864,8 +1888,10 @@ machine emit_hosted_image_impl(
                                             frame_bytes,
                                             probe_interval,
                                             spill_slots,
+                                            function.vec_spill_slot_count,
                                             function.has_calls,
                                             function.callee_saved_mask,
+                                            function.callee_saved_vec_mask,
                                             cursor.text_len,
                                             ws,
                                             unwind_steps,
@@ -1918,9 +1944,11 @@ machine emit_hosted_image_impl(
                                             prog.target_arch,
                                             profile,
                                             frame_bytes,
+                                            spill_slots,
                                             probe_interval,
                                             function.has_calls,
                                             function.callee_saved_mask,
+                                            function.callee_saved_vec_mask,
                                             saved_entry,
                                             after_parameters,
                                             after_pro
@@ -1936,7 +1964,8 @@ machine emit_hosted_image_impl(
                                             false -> {}
                                         };
                                         let use_cfg_live: bool8 = !function.assembly_verbatim && prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64
-                                            && spill_slots == 0u64 && blen >= 2u64 && blen <= 4294967294u64 && |selections|::opt_selections_contains(
+                                            && spill_slots == 0u64 && function.vec_spill_slot_count == 0u64 && function.callee_saved_vec_mask == 0u32
+                                            && blen >= 2u64 && blen <= 4294967294u64 && |selections|::opt_selections_contains(
                                             ws.selections,
                                             |catalog|::OPT_POST_ALLOC_PEEPHOLE
                                         );
@@ -1986,8 +2015,10 @@ machine emit_hosted_image_impl(
                                                     function.assembly_verbatim,
                                                     frame_bytes,
                                                     spill_slots,
+                                                    function.vec_spill_slot_count,
                                                     function.has_calls,
                                                     function.callee_saved_mask,
+                                                    function.callee_saved_vec_mask,
                                                     bstart,
                                                     0u64,
                                                     blen,
@@ -2029,8 +2060,10 @@ machine emit_hosted_image_impl(
                                                     function.assembly_verbatim,
                                                     frame_bytes,
                                                     spill_slots,
+                                                    function.vec_spill_slot_count,
                                                     function.has_calls,
                                                     function.callee_saved_mask,
+                                                    function.callee_saved_vec_mask,
                                                     bstart,
                                                     0u64,
                                                     blen,
@@ -2205,6 +2238,30 @@ machine emit_hosted_image_impl(
         };
     }
 
+    machine block_has_extended_ops(
+        instructions: @[|bound_ir|::BoundInstructionEntry],
+        start: u64,
+        offset: u64,
+        count: u64
+    ) -> bool8
+        requires start <= instructions.length && count <= instructions.length - start && offset <= count
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset >= count {
+            true -> false,
+            false -> {
+                let row: @|bound_ir|::BoundInstructionEntry = @instructions[start + offset];
+                let is_ext: bool8 = row.register_class == |machine_forms|::REG_CLASS_VEC128 || row.opcode == |machine_forms|::OP_CPU_SUPPORTS
+                    || |machine_forms|::is_atomic_opcode(row.opcode) || |machine_forms|::is_packed_simd_opcode(row.opcode) || row.source_third_spill_slot != |bound_ir|::SPILL_SLOT_NONE;
+                match is_ext {
+                    true -> true,
+                    false -> block_has_extended_ops(instructions, start, offset + 1u64, count)
+                }
+            }
+        };
+        outcome
+    }
+
     machine encode_function_blocks(
         storage: @mutable BlockStorage,
         pcc: @mutable |pcc_witness|::PccWitnessCapture,
@@ -2223,8 +2280,10 @@ machine emit_hosted_image_impl(
         assembly_verbatim: bool8,
         frame_bytes: u64,
         spill_slot_count: u64,
+        vec_spill_slot_count: u64,
         has_calls: bool8,
         callee_saved_mask: u32,
+        callee_saved_vec_mask: u32,
         bstart: u64,
         boffset: u64,
         blen: u64,
@@ -2297,8 +2356,12 @@ machine emit_hosted_image_impl(
                             true -> ilen,
                             false -> 0u64
                         };
-                        let run_x86_peephole: bool8 = !assembly_verbatim && prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && spill_slot_count == 0u64
-                            && ilen >= 2u64 && |selections|::opt_selections_contains(ws.selections, |catalog|::OPT_POST_ALLOC_PEEPHOLE);
+                        let has_ext_ops: bool8 = block_has_extended_ops(bound_instructions, istart, 0u64, ilen);
+                        let run_x86_peephole: bool8 = !assembly_verbatim && !has_ext_ops && prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64
+                            && spill_slot_count == 0u64 && vec_spill_slot_count == 0u64 && callee_saved_vec_mask == 0u32 && ilen >= 2u64 && |selections|::opt_selections_contains(
+                            ws.selections,
+                            |catalog|::OPT_POST_ALLOC_PEEPHOLE
+                        );
                         let live_gpr_at_end: u16 = match run_x86_peephole {
                             true ->
                                 match boffset < cfg_live_out.length {
@@ -2313,7 +2376,8 @@ machine emit_hosted_image_impl(
                             @flag_events[..events_length],
                             dead,
                             live_gpr_at_end,
-                            assembly_verbatim,
+                            profile,
+                            assembly_verbatim || has_ext_ops,
                             run_x86_peephole,
                             call_patches_before,
                             prog,
@@ -2326,6 +2390,7 @@ machine emit_hosted_image_impl(
                             bf_trapping,
                             bf_argument_rows,
                             spill_slot_count,
+                            vec_spill_slot_count,
                             istart,
                             ilen,
                             cursor.text_len,
@@ -2342,8 +2407,8 @@ machine emit_hosted_image_impl(
                                 mutable term_entry: |bound_ir|::BoundTerminatorEntry = bound_terminators[bslot];
                                 let term_spilled: bool8 = term_entry.condition_preg == |bound_ir|::PHYS_REG_NONE && term_entry.condition_spill_slot != |bound_ir|::SPILL_SLOT_NONE
                                     && (term_entry.condition_spill_slot as u64) <= spill_slot_count;
-                                let folded_len: u64 = match !assembly_verbatim && prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && ws.call_patch_count == call_patches_before
-                                        && !term_spilled && !term_entry.high_result.present && term_entry.terminator_kind == |machine_forms|::TERM_FUSED_CMP_BRANCH
+                                let folded_len: u64 = match !assembly_verbatim && !has_ext_ops && prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64
+                                        && ws.call_patch_count == call_patches_before && !term_spilled && !term_entry.high_result.present && term_entry.terminator_kind == |machine_forms|::TERM_FUSED_CMP_BRANCH
                                         && (term_entry.branch_condition_kind == 2u64 || term_entry.branch_condition_kind == 3u64) {
                                     true ->
                                         try_fold_a64_sub_cmp_zero(
@@ -2438,8 +2503,10 @@ machine emit_hosted_image_impl(
                                             is_entry_function,
                                             frame_bytes,
                                             spill_slot_count,
+                                            vec_spill_slot_count,
                                             has_calls,
                                             callee_saved_mask,
+                                            callee_saved_vec_mask,
                                             boffset + 1u64,
                                             has_next_block,
                                             next_block_id,
@@ -2481,8 +2548,10 @@ machine emit_hosted_image_impl(
                                             assembly_verbatim,
                                             frame_bytes,
                                             spill_slot_count,
+                                            vec_spill_slot_count,
                                             has_calls,
                                             callee_saved_mask,
+                                            callee_saved_vec_mask,
                                             bstart,
                                             boffset + 1u64,
                                             blen,
@@ -2520,6 +2589,7 @@ machine emit_hosted_image_impl(
         events: @[u8],
         flags_dead_at_end: bool8,
         live_gpr_at_end: u16,
+        profile: u8,
         assembly_verbatim: bool8,
         run_x86_peephole: bool8,
         call_patches_before: u64,
@@ -2533,6 +2603,7 @@ machine emit_hosted_image_impl(
         bf_trapping: @[|bound_ir|::TrappingInteger],
         bf_argument_rows: @[|bound_ir|::CallArgument],
         spill_slot_count: u64,
+        vec_spill_slot_count: u64,
         istart: u64,
         ilen: u64,
         text_length: u64,
@@ -2573,6 +2644,7 @@ machine emit_hosted_image_impl(
                             text_store,
                             events,
                             flags_dead_at_end,
+                            profile,
                             @mutable scratch_sl[0u64],
                             @mutable ends_sl[..ilen],
                             prog,
@@ -2585,6 +2657,7 @@ machine emit_hosted_image_impl(
                             bf_trapping,
                             bf_argument_rows,
                             spill_slot_count,
+                            vec_spill_slot_count,
                             istart,
                             0u64,
                             ilen,
@@ -2645,6 +2718,7 @@ machine emit_hosted_image_impl(
                             text_store,
                             events,
                             flags_dead_at_end,
+                            profile,
                             @mutable scratch_sl[0u64],
                             @mutable ends_sl[..ilen],
                             prog,
@@ -2657,6 +2731,7 @@ machine emit_hosted_image_impl(
                             bf_trapping,
                             bf_argument_rows,
                             spill_slot_count,
+                            vec_spill_slot_count,
                             istart,
                             0u64,
                             ilen,
@@ -2695,6 +2770,7 @@ machine emit_hosted_image_impl(
         text_store: @mutable [u8],
         events: @[u8],
         flags_dead_at_end: bool8,
+        profile: u8,
         block_scratch: @mutable BlockScratch,
         instruction_ends: @mutable [u64],
         prog: @|bound_ir|::BoundFramedMachineProgram,
@@ -2707,6 +2783,7 @@ machine emit_hosted_image_impl(
         bf_trapping: @[|bound_ir|::TrappingInteger],
         bf_argument_rows: @[|bound_ir|::CallArgument],
         spill_slot_count: u64,
+        vec_spill_slot_count: u64,
         istart: u64,
         ioffset: u64,
         ilen: u64,
@@ -2778,17 +2855,120 @@ machine emit_hosted_image_impl(
                         let instruction: @|bound_ir|::BoundInstructionEntry = @bound_instructions[islot];
                         let operands: |batch|::Operands = block_scratch.tile.operands[slot];
                         let row: |batch|::Encoding = block_scratch.tile.rows[slot];
+                        let is_vec_inst: bool8 = instruction.register_class == |machine_forms|::REG_CLASS_VEC128;
+                        let is_atomic_cas: bool8 = instruction.opcode == |machine_forms|::OP_ATOMIC_CAS;
+                        let is_x86_win64: bool8 = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && (profile == |target_profile_mod|::PROFILE_WINDOWS_X64
+                            || profile == |target_profile_mod|::PROFILE_UEFI_X64);
+                        let vec_s0: u8 = match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                            true ->
+                                match is_x86_win64 {
+                                    true -> 3u8,
+                                    false -> 13u8
+                                },
+                            false -> 29u8
+                        };
+                        let vec_s1: u8 = match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                            true ->
+                                match is_x86_win64 {
+                                    true -> 4u8,
+                                    false -> 14u8
+                                },
+                            false -> 30u8
+                        };
+                        let vec_s2: u8 = match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                            true ->
+                                match is_x86_win64 {
+                                    true -> 5u8,
+                                    false -> 15u8
+                                },
+                            false -> 31u8
+                        };
+                        let gpr_scratch: |bound_ir|::SpillRegisters = |bound_ir|::spill_registers(prog.target_arch);
+                        let vec_left_kind: bool8 = is_vec_inst && (|machine_forms|::is_packed_simd_opcode(instruction.opcode) || instruction.opcode == |machine_forms|::OP_COPY_I64);
+                        let vec_right_kind: bool8 = is_vec_inst && ((|machine_forms|::is_packed_simd_opcode(instruction.opcode) && |machine_forms|::packed_simd_arity(instruction.opcode) >= 2u8)
+                            || instruction.opcode == |machine_forms|::OP_STORE_MEM);
+                        let vec_third_kind: bool8 = is_vec_inst && |machine_forms|::is_packed_simd_opcode(instruction.opcode) && |machine_forms|::packed_simd_arity(instruction.opcode) == 3u8;
+                        let vec_dst_kind: bool8 = is_vec_inst && (|machine_forms|::is_packed_simd_opcode(instruction.opcode) || instruction.opcode == |machine_forms|::OP_LOAD_MEM
+                            || instruction.opcode == |machine_forms|::OP_COPY_I64 || instruction.opcode == |machine_forms|::OP_MOV_IMM64);
+                        let vec_reload_left: bool8 = vec_left_kind && instruction.source_left_preg == |bound_ir|::PHYS_REG_NONE && instruction.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE;
+                        let vec_reload_right: bool8 = vec_right_kind && instruction.source_right_preg == |bound_ir|::PHYS_REG_NONE && instruction.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE;
+                        let vec_reload_third: bool8 = vec_third_kind && instruction.source_third_preg == |bound_ir|::PHYS_REG_NONE && instruction.source_third_spill_slot != |bound_ir|::SPILL_SLOT_NONE;
+                        let vec_store_dst: bool8 = vec_dst_kind && instruction.destination_preg == |bound_ir|::PHYS_REG_NONE && instruction.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE;
+                        let cas_reload_left: bool8 = is_atomic_cas && instruction.source_left_preg == |bound_ir|::PHYS_REG_NONE && instruction.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE;
+                        let cas_reload_right: bool8 = is_atomic_cas && instruction.source_right_preg == |bound_ir|::PHYS_REG_NONE && instruction.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE;
+                        let cas_reload_third: bool8 = is_atomic_cas && instruction.source_third_preg == |bound_ir|::PHYS_REG_NONE && instruction.source_third_spill_slot != |bound_ir|::SPILL_SLOT_NONE;
+                        let cas_store_dst: bool8 = is_atomic_cas && instruction.destination_preg == |bound_ir|::PHYS_REG_NONE && instruction.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE;
+                        let vec_slots_ok: bool8 = (!vec_reload_left || (instruction.source_left_spill_slot as u64) <= vec_spill_slot_count) && (!vec_reload_right
+                            || (instruction.source_right_spill_slot as u64) <= vec_spill_slot_count) && (!vec_reload_third || (instruction.source_third_spill_slot as u64) <= vec_spill_slot_count)
+                            && (!vec_store_dst || (instruction.destination_spill_slot as u64) <= vec_spill_slot_count);
+                        let cas_slots_ok: bool8 = (!cas_reload_left || (instruction.source_left_spill_slot as u64) <= spill_slot_count) && (!cas_reload_right
+                            || (instruction.source_right_spill_slot as u64) <= spill_slot_count) && (!cas_reload_third || (instruction.source_third_spill_slot as u64) <= spill_slot_count)
+                            && (!cas_store_dst || (instruction.destination_spill_slot as u64) <= spill_slot_count);
+                        let third_unhandled: bool8 = instruction.source_third_spill_slot != |bound_ir|::SPILL_SLOT_NONE && !vec_reload_third && !cas_reload_third;
                         let spill_left: bool8 = operands.reload_left;
                         let spill_right: bool8 = operands.reload_right;
                         let spill_destination: bool8 = operands.store_result;
-                        let low: u8 = operands.destination;
-                        let after_left: u64 = match spill_left {
-                            true -> |batch|::append(text_store, text_length, block_scratch.tile.left_loads[slot]),
-                            false -> text_length
+                        let low: u8 = match {
+                            vec_store_dst -> vec_s0,
+                            cas_store_dst -> gpr_scratch.result,
+                            _ -> operands.destination
                         };
-                        let after_right: u64 = match spill_right {
-                            true -> |batch|::append(text_store, after_left, block_scratch.tile.right_loads[slot]),
-                            false -> after_left
+                        let after_left: u64 = match {
+                            !vec_slots_ok || !cas_slots_ok || third_unhandled -> |text|::INVALID_OFFSET,
+                            spill_left -> |batch|::append(text_store, text_length, block_scratch.tile.left_loads[slot]),
+                            vec_reload_left ->
+                                |frames|::emit_vec128_spill_load(
+                                    text_store,
+                                    prog.target_arch,
+                                    vec_s0,
+                                    spill_slot_count,
+                                    instruction.source_left_spill_slot,
+                                    text_length,
+                                    ws
+                                ),
+                            cas_reload_left ->
+                                |frames|::emit_spill_load(text_store, prog.target_arch, gpr_scratch.left, instruction.source_left_spill_slot, text_length, ws),
+                            _ -> text_length
+                        };
+                        let after_right_pre: u64 = match {
+                            after_left > |text|::REL32_SPAN -> after_left,
+                            spill_right -> |batch|::append(text_store, after_left, block_scratch.tile.right_loads[slot]),
+                            vec_reload_right ->
+                                |frames|::emit_vec128_spill_load(
+                                    text_store,
+                                    prog.target_arch,
+                                    vec_s1,
+                                    spill_slot_count,
+                                    instruction.source_right_spill_slot,
+                                    after_left,
+                                    ws
+                                ),
+                            cas_reload_right ->
+                                |frames|::emit_spill_load(text_store, prog.target_arch, gpr_scratch.result, instruction.source_right_spill_slot, after_left, ws),
+                            _ -> after_left
+                        };
+                        let after_right: u64 = match {
+                            after_right_pre > |text|::REL32_SPAN -> after_right_pre,
+                            vec_reload_third ->
+                                |frames|::emit_vec128_spill_load(
+                                    text_store,
+                                    prog.target_arch,
+                                    vec_s2,
+                                    spill_slot_count,
+                                    instruction.source_third_spill_slot,
+                                    after_right_pre,
+                                    ws
+                                ),
+                            cas_reload_third ->
+                                |frames|::emit_spill_load(
+                                    text_store,
+                                    prog.target_arch,
+                                    gpr_scratch.right,
+                                    instruction.source_third_spill_slot,
+                                    after_right_pre,
+                                    ws
+                                ),
+                            _ -> after_right_pre
                         };
                         let is_external_call: bool8 = instruction.opcode == |machine_forms|::OP_CALL_EXTERNAL;
                         let external_import_index: u64 = instruction.call_target_id;
@@ -2857,7 +3037,9 @@ machine emit_hosted_image_impl(
                                     text_len: after_call_marshal,
                                     encoded_count: encoded_count
                                 };
-                                let reloaded: bool8 = spill_left || spill_right || spill_destination || instruction.high_result.present || is_external_float_return;
+                                let reloaded: bool8 = spill_left || spill_right || spill_destination || vec_reload_left || vec_reload_right || vec_reload_third
+                                    || vec_store_dst || cas_reload_left || cas_reload_right || cas_reload_third || cas_store_dst || instruction.high_result.present
+                                    || is_external_float_return;
                                 let encoded_cursor: |text|::EncodeCursor = match {
                                     row.handled -> |batch|::publish(text_store, row, pre_cursor, islot),
                                     reloaded -> {
@@ -2869,16 +3051,58 @@ machine emit_hosted_image_impl(
                                                 resolved.source_left_preg = operands.left;
                                                 resolved.source_left_spill_slot = |bound_ir|::SPILL_SLOT_NONE;
                                             },
-                                            false -> {}
+                                            false ->
+                                                match vec_reload_left {
+                                                    true -> {
+                                                        resolved.source_left_preg = vec_s0;
+                                                        resolved.source_left_spill_slot = |bound_ir|::SPILL_SLOT_NONE;
+                                                    },
+                                                    false ->
+                                                        match cas_reload_left {
+                                                            true -> {
+                                                                resolved.source_left_preg = gpr_scratch.left;
+                                                                resolved.source_left_spill_slot = |bound_ir|::SPILL_SLOT_NONE;
+                                                            },
+                                                            false -> {}
+                                                        }
+                                                }
                                         };
                                         match spill_right {
                                             true -> {
                                                 resolved.source_right_preg = operands.right;
                                                 resolved.source_right_spill_slot = |bound_ir|::SPILL_SLOT_NONE;
                                             },
-                                            false -> {}
+                                            false ->
+                                                match vec_reload_right {
+                                                    true -> {
+                                                        resolved.source_right_preg = vec_s1;
+                                                        resolved.source_right_spill_slot = |bound_ir|::SPILL_SLOT_NONE;
+                                                    },
+                                                    false ->
+                                                        match cas_reload_right {
+                                                            true -> {
+                                                                resolved.source_right_preg = gpr_scratch.result;
+                                                                resolved.source_right_spill_slot = |bound_ir|::SPILL_SLOT_NONE;
+                                                            },
+                                                            false -> {}
+                                                        }
+                                                }
                                         };
-                                        match spill_destination {
+                                        match vec_reload_third {
+                                            true -> {
+                                                resolved.source_third_preg = vec_s2;
+                                                resolved.source_third_spill_slot = |bound_ir|::SPILL_SLOT_NONE;
+                                            },
+                                            false ->
+                                                match cas_reload_third {
+                                                    true -> {
+                                                        resolved.source_third_preg = gpr_scratch.right;
+                                                        resolved.source_third_spill_slot = |bound_ir|::SPILL_SLOT_NONE;
+                                                    },
+                                                    false -> {}
+                                                }
+                                        };
+                                        match spill_destination || vec_store_dst || cas_store_dst {
                                             true -> {
                                                 resolved.destination_spill_slot = |bound_ir|::SPILL_SLOT_NONE;
                                             },
@@ -2890,6 +3114,7 @@ machine emit_hosted_image_impl(
                                         };
                                         encode_resolved(
                                             text_store,
+                                            profile,
                                             prog,
                                             import_entries,
                                             bound_functions,
@@ -2914,6 +3139,7 @@ machine emit_hosted_image_impl(
                                     _ ->
                                         encode_resolved(
                                             text_store,
+                                            profile,
                                             prog,
                                             import_entries,
                                             bound_functions,
@@ -2967,9 +3193,29 @@ machine emit_hosted_image_impl(
                                                     ws
                                                 )
                                         };
-                                        let final_length: u64 = match spill_destination {
-                                            true -> |batch|::append(text_store, after_pair, block_scratch.tile.result_stores[slot]),
-                                            false -> after_pair
+                                        let final_length: u64 = match {
+                                            after_pair > |text|::REL32_SPAN -> after_pair,
+                                            spill_destination -> |batch|::append(text_store, after_pair, block_scratch.tile.result_stores[slot]),
+                                            vec_store_dst ->
+                                                |frames|::emit_vec128_spill_store(
+                                                    text_store,
+                                                    prog.target_arch,
+                                                    vec_s0,
+                                                    spill_slot_count,
+                                                    instruction.destination_spill_slot,
+                                                    after_pair,
+                                                    ws
+                                                ),
+                                            cas_store_dst ->
+                                                |frames|::emit_spill_store(
+                                                    text_store,
+                                                    prog.target_arch,
+                                                    gpr_scratch.result,
+                                                    instruction.destination_spill_slot,
+                                                    after_pair,
+                                                    ws
+                                                ),
+                                            _ -> after_pair
                                         };
                                         match final_length > |text|::REL32_SPAN {
                                             true ->
@@ -2984,6 +3230,7 @@ machine emit_hosted_image_impl(
                                                     text_store,
                                                     events,
                                                     flags_dead_at_end,
+                                                    profile,
                                                     block_scratch,
                                                     instruction_ends,
                                                     prog,
@@ -2996,6 +3243,7 @@ machine emit_hosted_image_impl(
                                                     bf_trapping,
                                                     bf_argument_rows,
                                                     spill_slot_count,
+                                                    vec_spill_slot_count,
                                                     istart,
                                                     ioffset + 1u64,
                                                     ilen,
@@ -3022,6 +3270,7 @@ machine emit_hosted_image_impl(
     // before the call and a spilled result is stored after it.
     machine encode_resolved(
         text_store: @mutable [u8],
+        profile: u8,
         prog: @|bound_ir|::BoundFramedMachineProgram,
         import_entries: @[|publication|::ExternalImportEntry],
         bound_functions: @[|bound_ir|::BoundFunctionEntry],
@@ -3107,6 +3356,7 @@ machine emit_hosted_image_impl(
                     import_entries,
                     @prog.trapping,
                     bf_trapping,
+                    profile,
                     text_store,
                     instruction,
                     islot,

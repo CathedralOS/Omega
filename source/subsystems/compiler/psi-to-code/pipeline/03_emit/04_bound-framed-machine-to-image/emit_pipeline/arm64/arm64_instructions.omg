@@ -13,6 +13,7 @@ use lowering/frames.omg;
 use lowering/conditions.omg;
 use lowering/instruction_forms.omg as forms;
 use arm64/arm64_integer.omg;
+use arm64/arm64_simd_atomics.omg;
 use {native_machine_forms}/arithmetic.omg;
 use {native_machine_forms}/opcodes.omg as machine_forms;
 use {native_machine_forms}/aarch64_logical_immediate.omg as a64_imm;
@@ -23,6 +24,7 @@ machine encode_aarch64_instruction(
     import_entries: @[|publication|::ExternalImportEntry],
     trapping_table: @|bound_ir|::BoundTrappingTable,
     bf_trapping: @[|bound_ir|::TrappingInteger],
+    profile: u8,
     text_store: @mutable [u8],
     instruction: @|bound_ir|::BoundInstructionEntry,
     site: u64,
@@ -37,6 +39,11 @@ machine encode_aarch64_instruction(
     let left_operand: u8 = instruction.source_left_preg;
     let right_operand: u8 = instruction.source_right_preg;
     let outcome: |text|::EncodeCursor = match {
+        |machine_forms|::is_packed_simd_opcode(operation) -> |arm64_simd_atomics|::encode_aarch64_packed_simd(text_store, instruction, site, cursor),
+        instruction.register_class == |machine_forms|::REG_CLASS_VEC128 ->
+            |arm64_simd_atomics|::encode_aarch64_vec128_misc(text_store, instruction, site, cursor),
+        operation == |machine_forms|::OP_CPU_SUPPORTS -> |arm64_simd_atomics|::encode_aarch64_cpu_supports(text_store, profile, instruction, site, cursor),
+        |machine_forms|::is_atomic_opcode(operation) -> |arm64_simd_atomics|::encode_aarch64_atomic(text_store, instruction, site, cursor),
         operation == |machine_forms|::OP_MOV_IMM64 && instruction.immediate_value > 65535 -> {
             match destination > 30u8 {
                 true -> |text|::EncodeCursor {

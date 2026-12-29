@@ -6,6 +6,7 @@ use image/patches.omg;
 use x86/x86_memory_forms.omg as x86_bytes;
 use lowering/conditions.omg;
 use x86/x86_integer.omg;
+use x86/x86_simd_atomics.omg;
 use lowering/instruction_forms.omg as forms;
 use {native_machine_forms}/arithmetic.omg;
 use {native_machine_forms}/opcodes.omg as machine_forms;
@@ -72,6 +73,11 @@ machine encode_x86_64_instruction(
     let left_operand: u8 = instruction.source_left_preg;
     let right_operand: u8 = instruction.source_right_preg;
     let outcome: |text|::EncodeCursor = match {
+        |machine_forms|::is_packed_simd_opcode(operation) -> |x86_simd_atomics|::encode_x86_64_packed_simd(text_store, instruction, site, cursor),
+        instruction.register_class == |machine_forms|::REG_CLASS_VEC128 ->
+            |x86_simd_atomics|::encode_x86_64_vec128_misc(text_store, instruction, site, cursor, workspace),
+        operation == |machine_forms|::OP_CPU_SUPPORTS -> |x86_simd_atomics|::encode_x86_64_cpu_supports(text_store, instruction, site, cursor),
+        |machine_forms|::is_atomic_opcode(operation) -> |x86_simd_atomics|::encode_x86_64_atomic(text_store, instruction, site, cursor, workspace),
         |machine_forms|::packed_memory(operation, instruction.memory_width_bytes) ->
             match flags_dead {
                 true -> |forms|::packed_transfer(text_store, |bound_ir|::BOUND_ARCH_X86_64, instruction, cursor, site),

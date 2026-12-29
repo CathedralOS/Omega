@@ -24,6 +24,8 @@ const MAX_U32_SENTINEL: u32 = 4294967295u32;
 // Win64:      RBX(3), RBP(5), RSI(6), RDI(7), R12..R15(12..15) = 0xF0E8.
 const X86_SYSV_CALLEE_SAVED_GPR_MASK: u32 = 0xf028u32;
 const X86_WIN64_CALLEE_SAVED_GPR_MASK: u32 = 0xf0e8u32;
+const X86_WIN64_CALLEE_SAVED_VEC_MASK: u32 = 0xffc0u32;
+const AARCH64_CALLEE_SAVED_VEC_MASK: u32 = 0xff00u32;
 
 public data TerminatorPccMarks [copy] {
     is_return_or_exit: bool8;
@@ -66,6 +68,8 @@ public data PccWitnessCapture [linear] {
     fn_committed_frame: u32;
     fn_probe_touches: u32;
     fn_callee_gpr_mask: u32;
+    fn_callee_vec_mask: u32;
+    fn_vec_spill_base: u64;
     fn_flags: u16;
 }
 
@@ -130,6 +134,8 @@ public machine pcc_witness_create(
                                                     fn_committed_frame: 0u32,
                                                     fn_probe_touches: 0u32,
                                                     fn_callee_gpr_mask: 0u32,
+                                                    fn_callee_vec_mask: 0u32,
+                                                    fn_vec_spill_base: 0u64,
                                                     fn_flags: 0u16
                                                 }
                                             }
@@ -163,6 +169,8 @@ public machine pcc_witness_release(
         fn_committed_frame as _,
         fn_probe_touches as _,
         fn_callee_gpr_mask as _,
+        fn_callee_vec_mask as _,
+        fn_vec_spill_base as _,
         fn_flags as _
     } = move capture;
     |dynamic_buffer|::release::<|witness|::ObligationEntry>(move fn_obligations);
@@ -253,21 +261,25 @@ machine compute_probe_touches(
     frame_bytes: u64,
     probe_interval: u64,
     has_calls: bool8,
-    callee_saved_mask: u32
+    callee_saved_mask: u32,
+    callee_saved_vec_mask: u32
 ) -> u32
     reaches none
 {
     let touches_u64: u64 = match frame_bytes == 0u64 || probe_interval == 0u64 || frame_bytes <= probe_interval {
         true -> 0u64,
         false -> {
-            let extent: u64 = match target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && profile == |target_profile_mod|::PROFILE_WINDOWS_ARM64 {
+            let total_slots: u64 = frame_bytes >> 3u64;
+            let use_split: bool8 = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && (profile == |target_profile_mod|::PROFILE_WINDOWS_ARM64 || (callee_saved_vec_mask != 0u32
+                && total_slots > 4096u64));
+            let extent: u64 = match use_split {
                 true -> {
                     let saved_count: u64 = |frames|::count_callee_saved_regs(target_arch, callee_saved_mask) + (
                         match has_calls {
                             true -> 1u64,
                             false -> 0u64
                         }
-                    );
+                    ) + |frames|::count_callee_saved_vec_regs(target_arch, callee_saved_vec_mask);
                     let split_bytes: u64 = |frames|::arm64_split_saved_bytes(frame_bytes, saved_count);
                     frame_bytes -| split_bytes
                 },
@@ -302,6 +314,23 @@ machine compute_callee_gpr_mask(
         target_arch == |bound_ir|::BOUND_ARCH_X86_64 -> callee_saved_mask & X86_SYSV_CALLEE_SAVED_GPR_MASK,
         has_calls -> (callee_saved_mask & 0x3fff_ffffu32) | (1u32 << 30u32),
         _ -> callee_saved_mask & 0x3fff_ffffu32
+    }
+}
+
+machine compute_callee_vec_mask(
+    target_arch: u8,
+    profile: u8,
+    frame_bytes: u64,
+    callee_saved_vec_mask: u32
+) -> u32
+    reaches none
+{
+    transition {
+        frame_bytes == 0u64 -> 0u32,
+        target_arch == |bound_ir|::BOUND_ARCH_X86_64 && (profile == |target_profile_mod|::PROFILE_WINDOWS_X64 || profile == |target_profile_mod|::PROFILE_UEFI_X64) ->
+            callee_saved_vec_mask & X86_WIN64_CALLEE_SAVED_VEC_MASK,
+        target_arch == |bound_ir|::BOUND_ARCH_X86_64 -> 0u32,
+        _ -> callee_saved_vec_mask & AARCH64_CALLEE_SAVED_VEC_MASK
     }
 }
 
@@ -385,9 +414,11 @@ public machine pcc_begin_function(
     target_arch: u8,
     profile: u8,
     frame_bytes: u64,
+    spill_slot_count: u64,
     probe_interval: u64,
     has_calls: bool8,
     callee_saved_mask: u32,
+    callee_saved_vec_mask: u32,
     saved_entry: u64,
     after_parameters: u64,
     after_pro: u64
@@ -409,8 +440,18 @@ public machine pcc_begin_function(
                 true -> frame_bytes as u32,
                 false -> MAX_U32_SENTINEL
             };
-            capture.fn_probe_touches = compute_probe_touches(target_arch, profile, frame_bytes, probe_interval, has_calls, callee_saved_mask);
+            capture.fn_probe_touches = compute_probe_touches(
+                target_arch,
+                profile,
+                frame_bytes,
+                probe_interval,
+                has_calls,
+                callee_saved_mask,
+                callee_saved_vec_mask
+            );
             capture.fn_callee_gpr_mask = compute_callee_gpr_mask(target_arch, profile, frame_bytes, has_calls, callee_saved_mask);
+            capture.fn_callee_vec_mask = compute_callee_vec_mask(target_arch, profile, frame_bytes, callee_saved_vec_mask);
+            capture.fn_vec_spill_base = |frames|::vec_spill_base_bytes(spill_slot_count);
             capture.fn_flags = match has_calls {
                 true -> |witness|::FUNCTION_FLAG_CONTAINS_CALL,
                 false -> 0u16
@@ -689,21 +730,38 @@ machine push_result_home(
         false ->
             match inst.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE {
                 true -> {
-                    let pushed_spill: bool8 = |dynamic_buffer|::push_in_place::<|witness|::HomeEntry>(
-                        @mutable capture.fn_homes,
-                        |witness|::HomeEntry {
-                            psi_value_id: inst.psi_result_value,
-                            home_kind: |witness|::HOME_KIND_STACK_SLOT_SCALED8,
-                            home_flags: |witness|::HOME_FLAG_OP_RESULT | |witness|::HOME_FLAG_SPILLED,
-                            reg_or_slot: inst.destination_spill_slot,
-                            live_start: rel_start,
-                            live_end: rel_end
-                        }
-                    );
-                    match pushed_spill {
-                        true -> {},
-                        false -> {
+                    let is_vec_spill: bool8 = inst.register_class == |machine_forms|::REG_CLASS_VEC128;
+                    let home_kind: u8 = match is_vec_spill {
+                        true -> |witness|::HOME_KIND_STACK_SLOT_BYTES,
+                        false -> |witness|::HOME_KIND_STACK_SLOT_SCALED8
+                    };
+                    let vec_offset_u64: u64 = capture.fn_vec_spill_base +| (((inst.destination_spill_slot - 1u16) as u64) *| 16u64);
+                    match is_vec_spill && vec_offset_u64 > 65535u64 {
+                        true -> {
                             capture.failed = true;
+                        },
+                        false -> {
+                            let slot_value: u16 = match is_vec_spill {
+                                true -> vec_offset_u64 as u16,
+                                false -> inst.destination_spill_slot
+                            };
+                            let pushed_spill: bool8 = |dynamic_buffer|::push_in_place::<|witness|::HomeEntry>(
+                                @mutable capture.fn_homes,
+                                |witness|::HomeEntry {
+                                    psi_value_id: inst.psi_result_value,
+                                    home_kind: home_kind,
+                                    home_flags: |witness|::HOME_FLAG_OP_RESULT | |witness|::HOME_FLAG_SPILLED,
+                                    reg_or_slot: slot_value,
+                                    live_start: rel_start,
+                                    live_end: rel_end
+                                }
+                            );
+                            match !pushed_spill {
+                                true -> {
+                                    capture.failed = true;
+                                },
+                                false -> {}
+                            };
                         }
                     };
                 },
@@ -1274,7 +1332,7 @@ public machine pcc_finish_function(
                 red_zone_bytes: 0u16,
                 stack_probe_touches: capture.fn_probe_touches,
                 callee_saved_gpr_mask: capture.fn_callee_gpr_mask,
-                callee_saved_vec_mask: 0u32,
+                callee_saved_vec_mask: capture.fn_callee_vec_mask,
                 function_flags: capture.fn_flags
             };
             let push_err: |witness|::WitnessCodecError = |witness|::witness_builder_push_function(

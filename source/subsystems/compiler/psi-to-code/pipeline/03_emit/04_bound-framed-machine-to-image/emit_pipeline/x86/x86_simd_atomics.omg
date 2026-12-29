@@ -1,0 +1,1645 @@
+// x86-64 machine codegen for OP_CPU_SUPPORTS (66), OP_PACKED_* SIMD (67..72),
+// REG_CLASS_VEC128 memory/move forms, and OP_ATOMIC_* (73..78).
+//
+// All emitted sequences obey baseline x86-64 SSE2/SSSE3/SSE4.1 (plus FMA3 for
+// FmaF32x4/FmaF64x2), preserve live GPRs/XMMs and Win64 callee-saved XMM6..XMM15,
+// keep $body_sp == 0 across every branch and OpSpan boundary for Native PCC, and
+// fail closed on any invalid selector, width, ordering, arch, or register.
+
+use emit_pipeline.omg as pipeline;
+use image/text_buffer.omg as text;
+use x86/x86_memory_forms.omg as x86_bytes;
+use {native_machine_forms}/opcodes.omg as machine_forms;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {backend_isa_x86_64}/encoding/selected_form_encoding.omg as x86_selected;
+use {backend_isa_x86_64}/encoding/cpu_features_encoding.omg as x86_cpu;
+use {backend_isa_x86_64}/packed/packed_simd.omg as x86_psimd;
+use {backend_isa_x86_64}/packed/packed_register_ops.omg as x86_preg;
+
+const X86_UNSUPPORTED_ENCODING_BYTE: u8 = 255u8;
+
+machine fail_cursor(
+    status: u32,
+    site: u64,
+    cursor: |text|::EncodeCursor
+) -> |text|::EncodeCursor {
+    |text|::EncodeCursor {
+        status: status,
+        site: site,
+        text_len: 0u64,
+        encoded_count: cursor.encoded_count
+    }
+}
+
+machine pick_volatile_gpr(
+    excluded_a: u8,
+    excluded_b: u8,
+    excluded_c: u8,
+    excluded_d: u8,
+    excluded_e: u8
+) -> u8 {
+    // Volatiles on both SysV AMD64 and Win64 (never RSP=4 or callee-saved RBX/RBP/RSI/RDI/R12..R15).
+    transition {
+        10u8 != excluded_a && 10u8 != excluded_b && 10u8 != excluded_c && 10u8 != excluded_d && 10u8 != excluded_e -> 10u8,
+        11u8 != excluded_a && 11u8 != excluded_b && 11u8 != excluded_c && 11u8 != excluded_d && 11u8 != excluded_e -> 11u8,
+        1u8 != excluded_a && 1u8 != excluded_b && 1u8 != excluded_c && 1u8 != excluded_d && 1u8 != excluded_e -> 1u8,
+        2u8 != excluded_a && 2u8 != excluded_b && 2u8 != excluded_c && 2u8 != excluded_d && 2u8 != excluded_e -> 2u8,
+        8u8 != excluded_a && 8u8 != excluded_b && 8u8 != excluded_c && 8u8 != excluded_d && 8u8 != excluded_e -> 8u8,
+        9u8 != excluded_a && 9u8 != excluded_b && 9u8 != excluded_c && 9u8 != excluded_d && 9u8 != excluded_e -> 9u8,
+        0u8 != excluded_a && 0u8 != excluded_b && 0u8 != excluded_c && 0u8 != excluded_d && 0u8 != excluded_e -> 0u8,
+        _ -> 255u8
+    }
+}
+
+machine pick_volatile_xmm(
+    excluded_a: u8,
+    excluded_b: u8,
+    excluded_c: u8
+) -> u8 {
+    // XMM0..XMM5 are volatile on both SysV AMD64 and Win64 (never touches Win64 XMM6..XMM15).
+    transition {
+        0u8 != excluded_a && 0u8 != excluded_b && 0u8 != excluded_c -> 0u8,
+        1u8 != excluded_a && 1u8 != excluded_b && 1u8 != excluded_c -> 1u8,
+        2u8 != excluded_a && 2u8 != excluded_b && 2u8 != excluded_c -> 2u8,
+        3u8 != excluded_a && 3u8 != excluded_b && 3u8 != excluded_c -> 3u8,
+        4u8 != excluded_a && 4u8 != excluded_b && 4u8 != excluded_c -> 4u8,
+        _ -> 5u8
+    }
+}
+
+machine append_mov_r32_zero(
+    text_store: @mutable [u8],
+    destination: u8,
+    start: u64
+) -> u64 {
+    let outcome: u64 = match destination >= 16u8 || destination == 4u8 || start > |text|::REL32_SPAN {
+        true -> |text|::INVALID_OFFSET,
+        false ->
+            match destination >= 8u8 {
+                true -> {
+                    let bytes: [u8; 6] = [0x41u8, (0xb8u8 | (destination & 7u8)), 0u8, 0u8, 0u8, 0u8];
+                    |text|::append_text_slice(@bytes[..], 6u64, start, text_store)
+                },
+                false -> {
+                    let bytes: [u8; 5] = [(0xb8u8 | (destination & 7u8)), 0u8, 0u8, 0u8, 0u8];
+                    |text|::append_text_slice(@bytes[..], 5u64, start, text_store)
+                }
+            }
+    };
+    outcome
+}
+
+machine append_push_gpr(
+    text_store: @mutable [u8],
+    gpr: u8,
+    start: u64
+) -> u64 {
+    let outcome: u64 = match gpr >= 16u8 || gpr == 4u8 || start > |text|::REL32_SPAN {
+        true -> |text|::INVALID_OFFSET,
+        false ->
+            match gpr >= 8u8 {
+                true -> {
+                    let bytes: [u8; 2] = [0x41u8, (0x50u8 | (gpr & 7u8))];
+                    |text|::append_text_slice(@bytes[..], 2u64, start, text_store)
+                },
+                false -> {
+                    let bytes: [u8; 1] = [0x50u8 | (gpr & 7u8)];
+                    |text|::append_text_slice(@bytes[..], 1u64, start, text_store)
+                }
+            }
+    };
+    outcome
+}
+
+machine append_pop_gpr(
+    text_store: @mutable [u8],
+    gpr: u8,
+    start: u64
+) -> u64 {
+    let outcome: u64 = match gpr >= 16u8 || gpr == 4u8 || start > |text|::REL32_SPAN {
+        true -> |text|::INVALID_OFFSET,
+        false ->
+            match gpr >= 8u8 {
+                true -> {
+                    let bytes: [u8; 2] = [0x41u8, (0x58u8 | (gpr & 7u8))];
+                    |text|::append_text_slice(@bytes[..], 2u64, start, text_store)
+                },
+                false -> {
+                    let bytes: [u8; 1] = [0x58u8 | (gpr & 7u8)];
+                    |text|::append_text_slice(@bytes[..], 1u64, start, text_store)
+                }
+            }
+    };
+    outcome
+}
+
+machine append_sub_or_add_rsp_16(
+    text_store: @mutable [u8],
+    is_add: bool8,
+    start: u64
+) -> u64 {
+    let outcome: u64 = match start > |text|::REL32_SPAN {
+        true -> |text|::INVALID_OFFSET,
+        false -> {
+            let modrm: u8 = match is_add {
+                true -> 0xc4u8,
+                false -> 0xecu8
+            };
+            let bytes: [u8; 4] = [0x48u8, 0x83u8, modrm, 16u8];
+            |text|::append_text_slice(@bytes[..], 4u64, start, text_store)
+        }
+    };
+    outcome
+}
+
+machine append_movq_xmm_gpr(
+    text_store: @mutable [u8],
+    to_gpr: bool8,
+    xmm_reg: u8,
+    gpr_reg: u8,
+    start: u64
+) -> u64 {
+    let outcome: u64 = match xmm_reg >= 16u8 || gpr_reg >= 16u8 || start > |text|::REL32_SPAN {
+        true -> |text|::INVALID_OFFSET,
+        false -> {
+            let rex: u8 = 0x48u8 | ((xmm_reg >> 3u8) << 2u8) | (gpr_reg >> 3u8);
+            let opcode: u8 = match to_gpr {
+                true -> 0x7eu8,
+                false -> 0x6eu8
+            };
+            let modrm: u8 = 0xc0u8 | ((xmm_reg & 7u8) << 3u8) | (gpr_reg & 7u8);
+            let bytes: [u8; 5] = [0x66u8, rex, 0x0fu8, opcode, modrm];
+            |text|::append_text_slice(@bytes[..], 5u64, start, text_store)
+        }
+    };
+    outcome
+}
+
+machine append_movdqu_rsp0(
+    text_store: @mutable [u8],
+    is_load: bool8,
+    xmm_reg: u8,
+    start: u64
+) -> u64 {
+    let outcome: u64 = match xmm_reg >= 16u8 || start > |text|::REL32_SPAN {
+        true -> |text|::INVALID_OFFSET,
+        false -> {
+            let opcode: u8 = match is_load {
+                true -> 0x6fu8,
+                false -> 0x7fu8
+            };
+            let modrm: u8 = ((xmm_reg & 7u8) << 3u8) | 4u8;
+            match xmm_reg >= 8u8 {
+                true -> {
+                    let bytes: [u8; 6] = [0xf3u8, 0x44u8, 0x0fu8, opcode, modrm, 0x24u8];
+                    |text|::append_text_slice(@bytes[..], 6u64, start, text_store)
+                },
+                false -> {
+                    let bytes: [u8; 5] = [0xf3u8, 0x0fu8, opcode, modrm, 0x24u8];
+                    |text|::append_text_slice(@bytes[..], 5u64, start, text_store)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine append_sse_reg(
+    text_store: @mutable [u8],
+    prefix: u8,
+    has_0f38: bool8,
+    opcode: u8,
+    reg_field: u8,
+    rm_field: u8,
+    has_imm8: bool8,
+    imm8: u8,
+    start: u64
+) -> u64 {
+    let outcome: u64 = match reg_field >= 16u8 || rm_field >= 16u8 || start > |text|::REL32_SPAN {
+        true -> |text|::INVALID_OFFSET,
+        false -> {
+            mutable scratch: [u8; 16];
+            let res: |x86_selected|::AppendResult = |x86_psimd|::append_legacy_sse_reg(
+                @mutable scratch[..],
+                0u64,
+                prefix,
+                has_0f38,
+                opcode,
+                reg_field,
+                rm_field,
+                has_imm8,
+                imm8
+            );
+            match res.ok && res.next_len <= 16u64 {
+                true -> |text|::append_text_slice(@scratch[..], res.next_len, start, text_store),
+                false -> |text|::INVALID_OFFSET
+            }
+        }
+    };
+    outcome
+}
+
+machine append_sse_0f3a_reg(
+    text_store: @mutable [u8],
+    prefix: u8,
+    opcode: u8,
+    reg_field: u8,
+    rm_field: u8,
+    imm8: u8,
+    start: u64
+) -> u64 {
+    let outcome: u64 = match reg_field >= 16u8 || rm_field >= 16u8 || start > |text|::REL32_SPAN {
+        true -> |text|::INVALID_OFFSET,
+        false -> {
+            mutable buf: [u8; 8];
+            let after_pre: u64 = match prefix != 0u8 {
+                true -> {
+                    buf[0u64] = prefix;
+                    1u64
+                },
+                false -> 0u64
+            };
+            let rex: u8 = 0x40u8 | ((reg_field >> 3u8) << 2u8) | (rm_field >> 3u8);
+            let after_rex: u64 = match rex != 0x40u8 {
+                true -> {
+                    buf[after_pre] = rex;
+                    after_pre + 1u64
+                },
+                false -> after_pre
+            };
+            buf[after_rex] = 0x0fu8;
+            buf[after_rex + 1u64] = 0x3au8;
+            buf[after_rex + 2u64] = opcode;
+            buf[after_rex + 3u64] = 0xc0u8 | ((reg_field & 7u8) << 3u8) | (rm_field & 7u8);
+            buf[after_rex + 4u64] = imm8;
+            |text|::append_text_slice(@buf[..], after_rex + 5u64, start, text_store)
+        }
+    };
+    outcome
+}
+
+machine append_movdqa_reg(
+    text_store: @mutable [u8],
+    destination: u8,
+    source: u8,
+    start: u64
+) -> u64 {
+    transition destination == source {
+        true -> start,
+        false -> append_sse_reg(text_store, 0x66u8, false, 0x6fu8, destination, source, false, 0u8, start)
+    }
+}
+
+// ============================================================================
+// 1. OP_CPU_SUPPORTS (66)
+// ============================================================================
+machine encode_x86_64_cpu_supports(
+    text_store: @mutable [u8],
+    instruction: @|bound_ir|::BoundInstructionEntry,
+    site: u64,
+    cursor: |text|::EncodeCursor
+) -> |text|::EncodeCursor {
+    let destination: u8 = instruction.destination_preg;
+    let encoded_query: u64 = instruction.immediate_value;
+    let arch: u8 = ((encoded_query >> 8u64) & 0xffu64) as u8;
+    let feature: u8 = (encoded_query & 0xffu64) as u8;
+    let outcome: |text|::EncodeCursor = match {
+        destination >= 16u8 || destination == 4u8 -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+        instruction.register_class != |machine_forms|::REG_CLASS_GPR64 || !|machine_forms|::valid_cpu_supports_encoded(encoded_query) || instruction.auxiliary_kind != arch ->
+            fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor),
+        arch != |machine_forms|::CPU_FEATURE_ARCH_X86_64 ->
+            |text|::finish_instruction(append_mov_r32_zero(text_store, destination, cursor.text_len), cursor, site),
+        _ -> {
+            mutable probe_bytes: [u8; |x86_cpu|::X86_CPU_PROBE_MAX_BYTES];
+            let encoded: |x86_selected|::AppendResult = |x86_cpu|::encode_x86_64_cpu_feature_probe(feature, destination, @mutable probe_bytes[..]);
+            match encoded.ok && encoded.next_len > 0u64 && encoded.next_len <= |x86_cpu|::X86_CPU_PROBE_MAX_BYTES {
+                true -> |text|::finish_instruction(|text|::append_text_slice(@probe_bytes[..], encoded.next_len, cursor.text_len, text_store), cursor, site),
+                false -> fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor)
+            }
+        }
+    };
+    outcome
+}
+
+// ============================================================================
+// 2. OP_ATOMIC_{LOAD,STORE,RMW,SWAP,CAS,FENCE} (73..78)
+// ============================================================================
+machine append_x86_atomic_prefixes(
+    text_store: @mutable [u8],
+    width_bytes: u8,
+    locked: bool8,
+    operand_16_prefix: bool8,
+    wide_64: bool8,
+    reg_field: u8,
+    base_field: u8,
+    start: u64
+) -> u64 {
+    let outcome: u64 = match reg_field >= 16u8 || base_field >= 16u8 || start > |text|::REL32_SPAN {
+        true -> |text|::INVALID_OFFSET,
+        false -> {
+            mutable buf: [u8; 4];
+            let has_lock: bool8 = locked;
+            let has_66: bool8 = operand_16_prefix && width_bytes == 2u8;
+            let rex: u8 = 0x40u8 | (
+                match wide_64 {
+                    true -> 0x08u8,
+                    false -> 0u8
+                }
+            ) | ((reg_field >> 3u8) << 2u8) | (base_field >> 3u8);
+            let has_rex: bool8 = rex != 0x40u8 || width_bytes == 1u8;
+            let len1: u64 = match has_lock {
+                true -> {
+                    buf[0u64] = 0xf0u8;
+                    1u64
+                },
+                false -> 0u64
+            };
+            let len2: u64 = match has_66 {
+                true -> {
+                    buf[len1] = 0x66u8;
+                    len1 + 1u64
+                },
+                false -> len1
+            };
+            let len3: u64 = match has_rex {
+                true -> {
+                    buf[len2] = rex;
+                    len2 + 1u64
+                },
+                false -> len2
+            };
+            match len3 == 0u64 {
+                true -> start,
+                false -> |text|::append_text_slice(@buf[..], len3, start, text_store)
+            }
+        }
+    };
+    outcome
+}
+
+machine append_x86_mem_zero_disp(
+    text_store: @mutable [u8],
+    reg_field: u8,
+    base_field: u8,
+    start: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64
+    requires reg_field < 16u8 && base_field < 16u8
+{
+    |x86_bytes|::append_x86_mem_modrm_disp32(text_store, reg_field, base_field, 0u32, start, workspace)
+}
+
+machine append_x86_atomic_load_raw(
+    text_store: @mutable [u8],
+    width_bytes: u8,
+    destination: u8,
+    address: u8,
+    start: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64
+    requires destination < 16u8 && address < 16u8
+{
+    let after_pre: u64 = append_x86_atomic_prefixes(text_store, width_bytes, false, false, width_bytes != 4u8, destination, address, start);
+    let after_op: u64 = match {
+        after_pre > |text|::REL32_SPAN -> after_pre,
+        width_bytes == 1u8 -> {
+            let bytes: [u8; 2] = [0x0fu8, 0xb6u8];
+            |text|::append_text_slice(@bytes[..], 2u64, after_pre, text_store)
+        },
+        width_bytes == 2u8 -> {
+            let bytes: [u8; 2] = [0x0fu8, 0xb7u8];
+            |text|::append_text_slice(@bytes[..], 2u64, after_pre, text_store)
+        },
+        _ -> {
+            let bytes: [u8; 1] = [0x8bu8];
+            |text|::append_text_slice(@bytes[..], 1u64, after_pre, text_store)
+        }
+    };
+    let outcome: u64 = match after_op > |text|::REL32_SPAN {
+        true -> after_op,
+        false -> append_x86_mem_zero_disp(text_store, destination, address, after_op, workspace)
+    };
+    outcome
+}
+
+machine append_x86_atomic_store_raw(
+    text_store: @mutable [u8],
+    width_bytes: u8,
+    address: u8,
+    value_reg: u8,
+    emit_mfence: bool8,
+    start: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64
+    requires address < 16u8 && value_reg < 16u8
+{
+    let after_pre: u64 = append_x86_atomic_prefixes(text_store, width_bytes, false, true, width_bytes == 8u8, value_reg, address, start);
+    let op_byte: [u8; 1] = [match width_bytes == 1u8 { true -> 0x88u8, false -> 0x89u8 }];
+    let after_op: u64 = match after_pre > |text|::REL32_SPAN {
+        true -> after_pre,
+        false -> |text|::append_text_slice(@op_byte[..], 1u64, after_pre, text_store)
+    };
+    let after_mem: u64 = match after_op > |text|::REL32_SPAN {
+        true -> after_op,
+        false -> append_x86_mem_zero_disp(text_store, value_reg, address, after_op, workspace)
+    };
+    let outcome: u64 = match !emit_mfence || after_mem > |text|::REL32_SPAN {
+        true -> after_mem,
+        false -> {
+            let mfence: [u8; 3] = [0x0fu8, 0xaeu8, 0xf0u8];
+            |text|::append_text_slice(@mfence[..], 3u64, after_mem, text_store)
+        }
+    };
+    outcome
+}
+
+machine append_x86_zero_extend_in_place(
+    text_store: @mutable [u8],
+    width_bytes: u8,
+    gpr: u8,
+    start: u64
+) -> u64 {
+    let outcome: u64 = match {
+        start > |text|::REL32_SPAN || gpr >= 16u8 -> |text|::INVALID_OFFSET,
+        width_bytes == 8u8 || width_bytes == 4u8 -> start,
+        width_bytes == 1u8 -> {
+            let rex: u8 = 0x40u8 | ((gpr >> 3u8) << 2u8) | (gpr >> 3u8);
+            let modrm: u8 = 0xc0u8 | ((gpr & 7u8) << 3u8) | (gpr & 7u8);
+            let bytes: [u8; 4] = [rex, 0x0fu8, 0xb6u8, modrm];
+            |text|::append_text_slice(@bytes[..], 4u64, start, text_store)
+        },
+        width_bytes == 2u8 -> {
+            let rex: u8 = 0x40u8 | ((gpr >> 3u8) << 2u8) | (gpr >> 3u8);
+            let modrm: u8 = 0xc0u8 | ((gpr & 7u8) << 3u8) | (gpr & 7u8);
+            match rex != 0x40u8 {
+                true -> {
+                    let bytes: [u8; 4] = [rex, 0x0fu8, 0xb7u8, modrm];
+                    |text|::append_text_slice(@bytes[..], 4u64, start, text_store)
+                },
+                false -> {
+                    let bytes: [u8; 3] = [0x0fu8, 0xb7u8, modrm];
+                    |text|::append_text_slice(@bytes[..], 3u64, start, text_store)
+                }
+            }
+        },
+        _ -> |text|::INVALID_OFFSET
+    };
+    outcome
+}
+
+machine append_x86_neg_width(
+    text_store: @mutable [u8],
+    width_bytes: u8,
+    gpr: u8,
+    start: u64
+) -> u64 {
+    let after_pre: u64 = append_x86_atomic_prefixes(text_store, width_bytes, false, true, width_bytes == 8u8, 0u8, gpr, start);
+    let neg_op: u8 = match width_bytes == 1u8 {
+        true -> 0xf6u8,
+        false -> 0xf7u8
+    };
+    let bytes: [u8; 2] = [neg_op, (0xd8u8 | (gpr & 7u8))];
+    let outcome: u64 = match after_pre > |text|::REL32_SPAN {
+        true -> after_pre,
+        false -> |text|::append_text_slice(@bytes[..], 2u64, after_pre, text_store)
+    };
+    outcome
+}
+
+machine append_x86_alu64_rr(
+    text_store: @mutable [u8],
+    opcode: u8,
+    destination: u8,
+    source: u8,
+    start: u64
+) -> u64 {
+    let outcome: u64 = match destination >= 16u8 || source >= 16u8 || start > |text|::REL32_SPAN {
+        true -> |text|::INVALID_OFFSET,
+        false -> {
+            let rex: u8 = 0x48u8 | ((source >> 3u8) << 2u8) | (destination >> 3u8);
+            let modrm: u8 = 0xc0u8 | ((source & 7u8) << 3u8) | (destination & 7u8);
+            let bytes: [u8; 3] = [rex, opcode, modrm];
+            |text|::append_text_slice(@bytes[..], 3u64, start, text_store)
+        }
+    };
+    outcome
+}
+
+machine append_x86_lock_cmpxchg_raw(
+    text_store: @mutable [u8],
+    width_bytes: u8,
+    address: u8,
+    desired: u8,
+    start: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64
+    requires address < 16u8 && desired < 16u8
+{
+    let after_pre: u64 = append_x86_atomic_prefixes(text_store, width_bytes, true, true, width_bytes == 8u8, desired, address, start);
+    let opc: [u8; 2] = [
+        0x0fu8,
+        match width_bytes == 1u8 {
+            true -> 0xb0u8,
+            false -> 0xb1u8
+        }
+    ];
+    let after_op: u64 = match after_pre > |text|::REL32_SPAN {
+        true -> after_pre,
+        false -> |text|::append_text_slice(@opc[..], 2u64, after_pre, text_store)
+    };
+    let outcome: u64 = match after_op > |text|::REL32_SPAN {
+        true -> after_op,
+        false -> append_x86_mem_zero_disp(text_store, desired, address, after_op, workspace)
+    };
+    outcome
+}
+
+machine encode_x86_atomic_swap_or_xadd(
+    text_store: @mutable [u8],
+    width_bytes: u8,
+    is_swap: bool8,
+    is_sub: bool8,
+    address: u8,
+    value_reg: u8,
+    destination: u8,
+    start: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64
+    requires address < 16u8 && value_reg < 16u8 && destination < 16u8
+{
+    let aliased_addr: bool8 = destination == address;
+    let work_reg: u8 = match aliased_addr {
+        false -> destination,
+        true -> pick_volatile_gpr(address, value_reg, destination, 4u8, 4u8)
+    };
+    let outcome: u64 = match work_reg >= 16u8 {
+        true -> |text|::INVALID_OFFSET,
+        false -> {
+            let after_push: u64 = match aliased_addr {
+                true -> append_push_gpr(text_store, work_reg, start),
+                false -> start
+            };
+            let after_copy: u64 = match after_push > |text|::REL32_SPAN {
+                true -> after_push,
+                false -> |x86_bytes|::append_x86_copy_i64(text_store, work_reg, value_reg, after_push, workspace)
+            };
+            let after_neg: u64 = match is_sub && after_copy <= |text|::REL32_SPAN {
+                true -> append_x86_neg_width(text_store, width_bytes, work_reg, after_copy),
+                false -> after_copy
+            };
+            let after_pre: u64 = match after_neg > |text|::REL32_SPAN {
+                true -> after_neg,
+                false -> append_x86_atomic_prefixes(text_store, width_bytes, !is_swap, true, width_bytes == 8u8, work_reg, address, after_neg)
+            };
+            let after_op: u64 = match {
+                after_pre > |text|::REL32_SPAN -> after_pre,
+                is_swap -> {
+                    let bytes: [u8; 1] = [match width_bytes == 1u8 { true -> 0x86u8, false -> 0x87u8 }];
+                    |text|::append_text_slice(@bytes[..], 1u64, after_pre, text_store)
+                },
+                _ -> {
+                    let bytes: [u8; 2] = [
+                        0x0fu8,
+                        match width_bytes == 1u8 {
+                            true -> 0xc0u8,
+                            false -> 0xc1u8
+                        }
+                    ];
+                    |text|::append_text_slice(@bytes[..], 2u64, after_pre, text_store)
+                }
+            };
+            let after_mem: u64 = match after_op > |text|::REL32_SPAN {
+                true -> after_op,
+                false -> append_x86_mem_zero_disp(text_store, work_reg, address, after_op, workspace)
+            };
+            let after_zext: u64 = match after_mem > |text|::REL32_SPAN {
+                true -> after_mem,
+                false -> append_x86_zero_extend_in_place(text_store, width_bytes, work_reg, after_mem)
+            };
+            match !aliased_addr || after_zext > |text|::REL32_SPAN {
+                true -> after_zext,
+                false -> {
+                    let after_move: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, work_reg, after_zext, workspace);
+                    match after_move > |text|::REL32_SPAN {
+                        true -> after_move,
+                        false -> append_pop_gpr(text_store, work_reg, after_move)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Bitwise atomic RMW (FETCH_AND/OR/XOR) via LOCK CMPXCHG retry loop with $body_sp == 0
+// on every instruction (including backward `jne retry`). Temporary volatile GPRs are
+// preserved across the loop in volatile XMM3..XMM5 (volatile on both SysV and Win64).
+machine encode_x86_atomic_bitwise_rmw(
+    text_store: @mutable [u8],
+    width_bytes: u8,
+    rmw_op: u8,
+    address: u8,
+    mask_reg: u8,
+    destination: u8,
+    start: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64
+    requires address < 16u8 && mask_reg < 16u8 && destination < 16u8
+{
+    let alu_opcode: u8 = match {
+        rmw_op == |machine_forms|::ATOMIC_RMW_FETCH_AND -> 0x21u8,
+        rmw_op == |machine_forms|::ATOMIC_RMW_FETCH_OR -> 0x09u8,
+        rmw_op == |machine_forms|::ATOMIC_RMW_FETCH_XOR -> 0x31u8,
+        _ -> X86_UNSUPPORTED_ENCODING_BYTE
+    };
+    let save_rax: bool8 = destination != 0u8;
+    let addr_needs_stage: bool8 = address == 0u8;
+    let mask_needs_stage: bool8 = mask_reg == 0u8;
+    let staged_addr: u8 = match addr_needs_stage {
+        false -> address,
+        true -> pick_volatile_gpr(0u8, mask_reg, destination, 4u8, 4u8)
+    };
+    let staged_mask: u8 = match mask_needs_stage {
+        false -> mask_reg,
+        true ->
+            match address == mask_reg {
+                true -> staged_addr,
+                false -> pick_volatile_gpr(0u8, staged_addr, destination, 4u8, 4u8)
+            }
+    };
+    let new_val_reg: u8 = match destination != 0u8 && destination != staged_addr && destination != staged_mask {
+        true -> destination,
+        false -> pick_volatile_gpr(0u8, staged_addr, staged_mask, destination, 4u8)
+    };
+    let save_staged_addr: bool8 = addr_needs_stage && staged_addr != destination;
+    let save_staged_mask: bool8 = mask_needs_stage && staged_mask != staged_addr && staged_mask != destination;
+    let save_new_val: bool8 = new_val_reg != destination;
+    let outcome: u64 = match alu_opcode == X86_UNSUPPORTED_ENCODING_BYTE || staged_addr >= 16u8 || staged_mask >= 16u8 || new_val_reg >= 16u8 {
+        true -> |text|::INVALID_OFFSET,
+        false -> {
+            let p0: u64 = match save_rax {
+                true -> append_movq_xmm_gpr(text_store, false, 5u8, 0u8, start),
+                false -> start
+            };
+            let p1: u64 = match save_staged_addr && p0 <= |text|::REL32_SPAN {
+                true -> append_movq_xmm_gpr(text_store, false, 3u8, staged_addr, p0),
+                false -> p0
+            };
+            let p2: u64 = match save_staged_mask && p1 <= |text|::REL32_SPAN {
+                true -> append_movq_xmm_gpr(text_store, false, 4u8, staged_mask, p1),
+                false -> p1
+            };
+            let p3: u64 = match save_new_val && p2 <= |text|::REL32_SPAN {
+                true -> append_movq_xmm_gpr(text_store, false, 2u8, new_val_reg, p2),
+                false -> p2
+            };
+            let p4: u64 = match addr_needs_stage && p3 <= |text|::REL32_SPAN {
+                true -> |x86_bytes|::append_x86_copy_i64(text_store, staged_addr, 0u8, p3, workspace),
+                false -> p3
+            };
+            let p5: u64 = match mask_needs_stage && staged_mask != staged_addr && p4 <= |text|::REL32_SPAN {
+                true -> |x86_bytes|::append_x86_copy_i64(text_store, staged_mask, 0u8, p4, workspace),
+                false -> p4
+            };
+            let retry_pos: u64 = match p5 > |text|::REL32_SPAN {
+                true -> p5,
+                false -> append_x86_atomic_load_raw(text_store, width_bytes, 0u8, staged_addr, p5, workspace)
+            };
+            let after_mov_new: u64 = match retry_pos > |text|::REL32_SPAN {
+                true -> retry_pos,
+                false -> |x86_bytes|::append_x86_copy_i64(text_store, new_val_reg, 0u8, retry_pos, workspace)
+            };
+            let after_alu: u64 = match after_mov_new > |text|::REL32_SPAN {
+                true -> after_mov_new,
+                false -> append_x86_alu64_rr(text_store, alu_opcode, new_val_reg, staged_mask, after_mov_new)
+            };
+            let after_cas: u64 = match after_alu > |text|::REL32_SPAN {
+                true -> after_alu,
+                false -> append_x86_lock_cmpxchg_raw(text_store, width_bytes, staged_addr, new_val_reg, after_alu, workspace)
+            };
+            let after_jne: u64 = match after_cas > |text|::REL32_SPAN || after_cas < retry_pos || (after_cas - retry_pos) > 125u64 {
+                true -> |text|::INVALID_OFFSET,
+                false -> {
+                    let disp8: u8 = ((0u64 -% ((after_cas - retry_pos) + 2u64)) & 255u64) as u8;
+                    let jne_bytes: [u8; 2] = [0x75u8, disp8];
+                    |text|::append_text_slice(@jne_bytes[..], 2u64, after_cas, text_store)
+                }
+            };
+            let after_zext: u64 = match after_jne > |text|::REL32_SPAN {
+                true -> after_jne,
+                false -> append_x86_zero_extend_in_place(text_store, width_bytes, 0u8, after_jne)
+            };
+            let r0: u64 = match save_new_val && after_zext <= |text|::REL32_SPAN {
+                true -> append_movq_xmm_gpr(text_store, true, 2u8, new_val_reg, after_zext),
+                false -> after_zext
+            };
+            let r1: u64 = match save_staged_mask && r0 <= |text|::REL32_SPAN {
+                true -> append_movq_xmm_gpr(text_store, true, 4u8, staged_mask, r0),
+                false -> r0
+            };
+            let r2: u64 = match save_staged_addr && r1 <= |text|::REL32_SPAN {
+                true -> append_movq_xmm_gpr(text_store, true, 3u8, staged_addr, r1),
+                false -> r1
+            };
+            let r3: u64 = match destination != 0u8 && r2 <= |text|::REL32_SPAN {
+                true -> |x86_bytes|::append_x86_copy_i64(text_store, destination, 0u8, r2, workspace),
+                false -> r2
+            };
+            match save_rax && r3 <= |text|::REL32_SPAN {
+                true -> append_movq_xmm_gpr(text_store, true, 5u8, 0u8, r3),
+                false -> r3
+            }
+        }
+    };
+    outcome
+}
+
+// Atomic CAS via single LOCK CMPXCHG (zero branches). Returns zero-extended observed old value.
+machine encode_x86_atomic_cas(
+    text_store: @mutable [u8],
+    width_bytes: u8,
+    address: u8,
+    expected: u8,
+    desired: u8,
+    destination: u8,
+    start: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64
+    requires address < 16u8 && expected < 16u8 && desired < 16u8 && destination < 16u8
+{
+    let addr_is_rax: bool8 = address == 0u8;
+    let desired_is_rax: bool8 = desired == 0u8;
+    let staged_addr: u8 = match addr_is_rax {
+        false -> address,
+        true -> pick_volatile_gpr(0u8, expected, desired, destination, 4u8)
+    };
+    let staged_desired: u8 = match desired_is_rax {
+        false -> desired,
+        true ->
+            match address == desired {
+                true -> staged_addr,
+                false -> pick_volatile_gpr(0u8, staged_addr, expected, destination, 4u8)
+            }
+    };
+    let push_addr_tmp: bool8 = addr_is_rax && staged_addr != destination;
+    let push_desired_tmp: bool8 = desired_is_rax && staged_desired != staged_addr && staged_desired != destination;
+    let outcome: u64 = match staged_addr >= 16u8 || staged_desired >= 16u8 {
+        true -> |text|::INVALID_OFFSET,
+        false -> {
+            let p0: u64 = match push_addr_tmp {
+                true -> append_push_gpr(text_store, staged_addr, start),
+                false -> start
+            };
+            let p1: u64 = match push_desired_tmp && p0 <= |text|::REL32_SPAN {
+                true -> append_push_gpr(text_store, staged_desired, p0),
+                false -> p0
+            };
+            let p2: u64 = match addr_is_rax && p1 <= |text|::REL32_SPAN {
+                true -> |x86_bytes|::append_x86_copy_i64(text_store, staged_addr, 0u8, p1, workspace),
+                false -> p1
+            };
+            let p3: u64 = match desired_is_rax && staged_desired != staged_addr && p2 <= |text|::REL32_SPAN {
+                true -> |x86_bytes|::append_x86_copy_i64(text_store, staged_desired, 0u8, p2, workspace),
+                false -> p2
+            };
+            let p4: u64 = match p3 > |text|::REL32_SPAN {
+                true -> p3,
+                false -> |x86_bytes|::append_x86_copy_i64(text_store, 0u8, expected, p3, workspace)
+            };
+            let p5: u64 = match p4 > |text|::REL32_SPAN {
+                true -> p4,
+                false -> append_x86_lock_cmpxchg_raw(text_store, width_bytes, staged_addr, staged_desired, p4, workspace)
+            };
+            let p6: u64 = match p5 > |text|::REL32_SPAN {
+                true -> p5,
+                false -> append_x86_zero_extend_in_place(text_store, width_bytes, 0u8, p5)
+            };
+            let p7: u64 = match destination != 0u8 && p6 <= |text|::REL32_SPAN {
+                true -> |x86_bytes|::append_x86_copy_i64(text_store, destination, 0u8, p6, workspace),
+                false -> p6
+            };
+            let p8: u64 = match push_desired_tmp && p7 <= |text|::REL32_SPAN {
+                true -> append_pop_gpr(text_store, staged_desired, p7),
+                false -> p7
+            };
+            match push_addr_tmp && p8 <= |text|::REL32_SPAN {
+                true -> append_pop_gpr(text_store, staged_addr, p8),
+                false -> p8
+            }
+        }
+    };
+    outcome
+}
+
+machine encode_x86_64_atomic(
+    text_store: @mutable [u8],
+    instruction: @|bound_ir|::BoundInstructionEntry,
+    site: u64,
+    cursor: |text|::EncodeCursor,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> |text|::EncodeCursor {
+    let operation: u8 = instruction.opcode;
+    let width_bytes: u8 = instruction.memory_width_bytes;
+    let ord_a: u8 = (instruction.immediate_value & 0xffu64) as u8;
+    let ord_b: u8 = ((instruction.immediate_value >> 8u64) & 0xffu64) as u8;
+    let hi_zero: bool8 = (instruction.immediate_value >> 16u64) == 0u64;
+    let destination: u8 = instruction.destination_preg;
+    let left: u8 = instruction.source_left_preg;
+    let right: u8 = instruction.source_right_preg;
+    let third: u8 = instruction.source_third_preg;
+    let outcome: |text|::EncodeCursor = match instruction.register_class != |machine_forms|::REG_CLASS_GPR64 || !hi_zero {
+        true -> fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor),
+        false ->
+            match {
+                operation == |machine_forms|::OP_ATOMIC_FENCE ->
+                    match width_bytes != 0u8 || ord_b != 0u8 || instruction.auxiliary_kind != ord_a || !|machine_forms|::valid_atomic_fence_ordering(ord_a) {
+                        true -> fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor),
+                        false -> {
+                            let fence_kind: u8 = match {
+                                ord_a == |machine_forms|::ATOMIC_FENCE_RECEIVE -> |x86_selected|::FENCE_LOAD,
+                                ord_a == |machine_forms|::ATOMIC_FENCE_PUBLISH -> |x86_selected|::FENCE_STORE,
+                                ord_a == |machine_forms|::ATOMIC_FENCE_RECEIVE_PUBLISH -> |x86_selected|::FENCE_FULL,
+                                _ -> 255u8
+                            };
+                            let form: |x86_selected|::SmallForm = |x86_selected|::encode_memory_fence(fence_kind);
+                            match form.ok && (form.len as u64) <= form.bytes.length {
+                                true ->
+                                    |text|::finish_instruction(
+                                        |text|::append_text_slice(@form.bytes[..], form.len as u64, cursor.text_len, text_store),
+                                        cursor,
+                                        site
+                                    ),
+                                false -> fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor)
+                            }
+                        }
+                    },
+                operation == |machine_forms|::OP_ATOMIC_LOAD ->
+                    match {
+                        destination >= 16u8 || destination == 4u8 || left >= 16u8 -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                        instruction.auxiliary_kind != 0u8 || ord_b != 0u8 || !|machine_forms|::valid_atomic_width(width_bytes) || !|machine_forms|::valid_atomic_load_ordering(ord_a) ->
+                            fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor),
+                        _ ->
+                            |text|::finish_instruction(
+                                append_x86_atomic_load_raw(text_store, width_bytes, destination, left, cursor.text_len, workspace),
+                                cursor,
+                                site
+                            )
+                    },
+                operation == |machine_forms|::OP_ATOMIC_STORE ->
+                    match {
+                        left >= 16u8 || right >= 16u8 -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                        instruction.auxiliary_kind != 0u8 || ord_b != 0u8 || !|machine_forms|::valid_atomic_width(width_bytes) || !|machine_forms|::valid_atomic_store_ordering(ord_a) ->
+                            fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor),
+                        _ ->
+                            |text|::finish_instruction(
+                                append_x86_atomic_store_raw(
+                                    text_store,
+                                    width_bytes,
+                                    left,
+                                    right,
+                                    ord_a == |machine_forms|::ATOMIC_ORD_GLOBAL_ORDER,
+                                    cursor.text_len,
+                                    workspace
+                                ),
+                                cursor,
+                                site
+                            )
+                    },
+                operation == |machine_forms|::OP_ATOMIC_SWAP ->
+                    match {
+                        destination >= 16u8 || destination == 4u8 || left >= 16u8 || right >= 16u8 ->
+                            fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                        instruction.auxiliary_kind != 0u8 || ord_b != 0u8 || !|machine_forms|::valid_atomic_width(width_bytes) || !|machine_forms|::valid_atomic_memory_ordering(ord_a) ->
+                            fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor),
+                        _ ->
+                            |text|::finish_instruction(
+                                encode_x86_atomic_swap_or_xadd(text_store, width_bytes, true, false, left, right, destination, cursor.text_len, workspace),
+                                cursor,
+                                site
+                            )
+                    },
+                operation == |machine_forms|::OP_ATOMIC_RMW ->
+                    match {
+                        destination >= 16u8 || destination == 4u8 || left >= 16u8 || right >= 16u8 ->
+                            fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                        ord_b != 0u8 || !|machine_forms|::valid_atomic_width(width_bytes) || !|machine_forms|::valid_atomic_rmw_op(instruction.auxiliary_kind) || !|machine_forms|::valid_atomic_memory_ordering(ord_a) ->
+                            fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor),
+                        instruction.auxiliary_kind == |machine_forms|::ATOMIC_RMW_FETCH_ADD || instruction.auxiliary_kind == |machine_forms|::ATOMIC_RMW_FETCH_SUB ->
+                            |text|::finish_instruction(
+                                encode_x86_atomic_swap_or_xadd(
+                                    text_store,
+                                    width_bytes,
+                                    false,
+                                    instruction.auxiliary_kind == |machine_forms|::ATOMIC_RMW_FETCH_SUB,
+                                    left,
+                                    right,
+                                    destination,
+                                    cursor.text_len,
+                                    workspace
+                                ),
+                                cursor,
+                                site
+                            ),
+                        _ ->
+                            |text|::finish_instruction(
+                                encode_x86_atomic_bitwise_rmw(
+                                    text_store,
+                                    width_bytes,
+                                    instruction.auxiliary_kind,
+                                    left,
+                                    right,
+                                    destination,
+                                    cursor.text_len,
+                                    workspace
+                                ),
+                                cursor,
+                                site
+                            )
+                    },
+                operation == |machine_forms|::OP_ATOMIC_CAS ->
+                    match {
+                        destination >= 16u8 || destination == 4u8 || left >= 16u8 || right >= 16u8 || third >= 16u8 ->
+                            fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                        instruction.auxiliary_kind != 0u8 || !|machine_forms|::valid_atomic_width(width_bytes) || !|machine_forms|::valid_atomic_cas_orderings(ord_a, ord_b) ->
+                            fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor),
+                        _ ->
+                            |text|::finish_instruction(
+                                encode_x86_atomic_cas(text_store, width_bytes, left, right, third, destination, cursor.text_len, workspace),
+                                cursor,
+                                site
+                            )
+                    },
+                _ -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor)
+            }
+    };
+    outcome
+}
+
+// ============================================================================
+// 3. REG_CLASS_VEC128 memory/copy/zero/imm64 forms
+// ============================================================================
+machine append_x86_vec_mem(
+    text_store: @mutable [u8],
+    is_load: bool8,
+    width_bytes: u8,
+    xmm_reg: u8,
+    base_gpr: u8,
+    offset: u32,
+    start: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64 {
+    let eff_width: u8 = match width_bytes == 0u8 {
+        true -> 16u8,
+        false -> width_bytes
+    };
+    let outcome: u64 = match xmm_reg >= 16u8 || base_gpr >= 16u8 || start > |text|::REL32_SPAN {
+        true -> |text|::INVALID_OFFSET,
+        false -> {
+            let prefix: u8 = match {
+                eff_width == 16u8 -> 0xf3u8,
+                eff_width == 8u8 && is_load -> 0xf3u8,
+                eff_width == 8u8 -> 0x66u8,
+                eff_width == 4u8 -> 0x66u8,
+                _ -> X86_UNSUPPORTED_ENCODING_BYTE
+            };
+            let opcode: u8 = match {
+                eff_width == 16u8 && is_load -> 0x6fu8,
+                eff_width == 16u8 -> 0x7fu8,
+                eff_width == 8u8 && is_load -> 0x7eu8,
+                eff_width == 8u8 -> 0xd6u8,
+                eff_width == 4u8 && is_load -> 0x6eu8,
+                eff_width == 4u8 -> 0x7eu8,
+                _ -> X86_UNSUPPORTED_ENCODING_BYTE
+            };
+            match prefix == X86_UNSUPPORTED_ENCODING_BYTE || opcode == X86_UNSUPPORTED_ENCODING_BYTE {
+                true -> |text|::INVALID_OFFSET,
+                false -> {
+                    let rex: u8 = 0x40u8 | ((xmm_reg >> 3u8) << 2u8) | (base_gpr >> 3u8);
+                    let after_pre: u64 = match rex != 0x40u8 {
+                        true -> {
+                            let bytes: [u8; 4] = [prefix, rex, 0x0fu8, opcode];
+                            |text|::append_text_slice(@bytes[..], 4u64, start, text_store)
+                        },
+                        false -> {
+                            let bytes: [u8; 3] = [prefix, 0x0fu8, opcode];
+                            |text|::append_text_slice(@bytes[..], 3u64, start, text_store)
+                        }
+                    };
+                    match after_pre > |text|::REL32_SPAN {
+                        true -> after_pre,
+                        false -> |x86_bytes|::append_x86_mem_modrm_disp32(text_store, xmm_reg, base_gpr, offset, after_pre, workspace)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine encode_x86_64_vec128_misc(
+    text_store: @mutable [u8],
+    instruction: @|bound_ir|::BoundInstructionEntry,
+    site: u64,
+    cursor: |text|::EncodeCursor,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> |text|::EncodeCursor {
+    let operation: u8 = instruction.opcode;
+    let destination: u8 = instruction.destination_preg;
+    let left: u8 = instruction.source_left_preg;
+    let right: u8 = instruction.source_right_preg;
+    let outcome: |text|::EncodeCursor = match {
+        operation == |machine_forms|::OP_LOAD_MEM ->
+            match destination >= 16u8 || left >= 16u8 {
+                true -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                false ->
+                    |text|::finish_instruction(
+                        append_x86_vec_mem(
+                            text_store,
+                            true,
+                            instruction.memory_width_bytes,
+                            destination,
+                            left,
+                            instruction.memory_offset,
+                            cursor.text_len,
+                            workspace
+                        ),
+                        cursor,
+                        site
+                    )
+            },
+        operation == |machine_forms|::OP_STORE_MEM ->
+            match left >= 16u8 || right >= 16u8 {
+                true -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                false ->
+                    |text|::finish_instruction(
+                        append_x86_vec_mem(
+                            text_store,
+                            false,
+                            instruction.memory_width_bytes,
+                            right,
+                            left,
+                            instruction.memory_offset,
+                            cursor.text_len,
+                            workspace
+                        ),
+                        cursor,
+                        site
+                    )
+            },
+        operation == |machine_forms|::OP_COPY_I64 ->
+            match destination >= 16u8 || left >= 16u8 {
+                true -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                false -> |text|::finish_instruction(append_movdqa_reg(text_store, destination, left, cursor.text_len), cursor, site)
+            },
+        operation == |machine_forms|::OP_MOV_IMM64 ->
+            match destination >= 16u8 {
+                true -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                false ->
+                    match instruction.immediate_value == 0u64 {
+                        true ->
+                            |text|::finish_instruction(
+                                append_sse_reg(text_store, 0x66u8, false, 0xefu8, destination, destination, false, 0u8, cursor.text_len),
+                                cursor,
+                                site
+                            ),
+                        false -> {
+                            // Materialize 64-bit immediate into low lane of destination without clobbering any GPR.
+                            let p0: u64 = append_push_gpr(text_store, 10u8, cursor.text_len);
+                            let movabs: [u8; 10] = |x86_psimd|::encode_movabs_gpr_imm64(10u8, instruction.immediate_value);
+                            let p1: u64 = match p0 > |text|::REL32_SPAN {
+                                true -> p0,
+                                false -> |text|::append_text_slice(@movabs[..], 10u64, p0, text_store)
+                            };
+                            let p2: u64 = match p1 > |text|::REL32_SPAN {
+                                true -> p1,
+                                false -> append_movq_xmm_gpr(text_store, false, destination, 10u8, p1)
+                            };
+                            let p3: u64 = match p2 > |text|::REL32_SPAN {
+                                true -> p2,
+                                false -> append_pop_gpr(text_store, 10u8, p2)
+                            };
+                            |text|::finish_instruction(p3, cursor, site)
+                        }
+                    }
+            },
+        _ -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor)
+    };
+    outcome
+}
+
+// ============================================================================
+// 4. OP_PACKED_{INTEGER,FLOAT}_{UNARY,BINARY,TERNARY} (67..72)
+// ============================================================================
+data SseBinarySpec [copy] {
+    valid: bool8;
+    prefix: u8;
+    map: u8; // 0 = 0F, 1 = 0F 38, 2 = 0F 3A
+    opcode: u8;
+    commutative: bool8;
+    has_imm8: bool8;
+    imm8: u8;
+}
+
+machine invalid_sse_bin(
+) -> SseBinarySpec {
+    SseBinarySpec { valid: false, .. }
+}
+
+machine sse_bin_0f(
+    prefix: u8,
+    opcode: u8,
+    commutative: bool8
+) -> SseBinarySpec {
+    SseBinarySpec {
+        valid: true,
+        prefix: prefix,
+        map: 0u8,
+        opcode: opcode,
+        commutative: commutative,
+        has_imm8: false,
+        imm8: 0u8
+    }
+}
+
+machine sse_bin_0f38(
+    opcode: u8,
+    commutative: bool8
+) -> SseBinarySpec {
+    SseBinarySpec {
+        valid: true,
+        prefix: 0x66u8,
+        map: 1u8,
+        opcode: opcode,
+        commutative: commutative,
+        has_imm8: false,
+        imm8: 0u8
+    }
+}
+
+machine sse_bin_0f_imm(
+    prefix: u8,
+    opcode: u8,
+    commutative: bool8,
+    imm8: u8
+) -> SseBinarySpec {
+    SseBinarySpec {
+        valid: true,
+        prefix: prefix,
+        map: 0u8,
+        opcode: opcode,
+        commutative: commutative,
+        has_imm8: true,
+        imm8: imm8
+    }
+}
+
+machine append_sse_bin_step(
+    text_store: @mutable [u8],
+    spec: SseBinarySpec,
+    destination: u8,
+    source: u8,
+    start: u64
+) -> u64 {
+    transition {
+        spec.map == 2u8 -> append_sse_0f3a_reg(text_store, spec.prefix, spec.opcode, destination, source, spec.imm8, start),
+        _ -> append_sse_reg(text_store, spec.prefix, spec.map == 1u8, spec.opcode, destination, source, spec.has_imm8, spec.imm8, start)
+    }
+}
+
+// 3-operand legacy SSE binary emitter handling arbitrary aliasing with zero live XMM clobber.
+machine emit_sse_binary_3op(
+    text_store: @mutable [u8],
+    spec: SseBinarySpec,
+    destination: u8,
+    left: u8,
+    right: u8,
+    start: u64
+) -> u64 {
+    let outcome: u64 = match {
+        !spec.valid -> |text|::INVALID_OFFSET,
+        destination == left -> append_sse_bin_step(text_store, spec, destination, right, start),
+        destination != right -> {
+            let after_copy: u64 = append_movdqa_reg(text_store, destination, left, start);
+            append_sse_bin_step(text_store, spec, destination, right, after_copy)
+        },
+        spec.commutative -> append_sse_bin_step(text_store, spec, destination, left, start),
+        _ -> {
+            // Non-commutative with destination == right != left: preserve volatile tmp on stack ($body_sp == 0 at end).
+            let scratch: u8 = pick_volatile_xmm(destination, left, 255u8);
+            let p0: u64 = append_sub_or_add_rsp_16(text_store, false, start);
+            let p1: u64 = append_movdqu_rsp0(text_store, false, scratch, p0);
+            let p2: u64 = append_movdqa_reg(text_store, scratch, left, p1);
+            let p3: u64 = append_sse_bin_step(text_store, spec, scratch, right, p2);
+            let p4: u64 = append_movdqa_reg(text_store, destination, scratch, p3);
+            let p5: u64 = append_movdqu_rsp0(text_store, true, scratch, p4);
+            append_sub_or_add_rsp_16(text_store, true, p5)
+        }
+    };
+    outcome
+}
+
+machine resolve_x86_packed_int_binary(
+    selector: u8,
+    immediate: u64
+) -> SseBinarySpec {
+    transition {
+        selector == 0u8 -> sse_bin_0f(0x66u8, 0xfdu8, true), // WrappingAddI16x8 (paddw)
+        selector == 1u8 -> sse_bin_0f(0x66u8, 0xf9u8, false), // WrappingSubI16x8 (psubw)
+        selector == 3u8 -> sse_bin_0f(0x66u8, 0xfcu8, true), // WrappingAddU8x16 (paddb)
+        selector == 4u8 -> sse_bin_0f(0x66u8, 0xeau8, true), // MinI16x8 (pminsw)
+        selector == 5u8 -> sse_bin_0f(0x66u8, 0x65u8, false), // CmpGtI16x8 (pcmpgtw)
+        selector == 6u8 || selector == 24u8 || selector == 25u8 || selector == 72u8 || selector == 78u8 || selector == 82u8 -> sse_bin_0f(0x66u8, 0xdbu8, true), // BitAnd* (pand)
+        selector == 7u8 || selector == 26u8 || selector == 73u8 || selector == 79u8 || selector == 83u8 || selector == 86u8 -> sse_bin_0f(0x66u8, 0xdfu8, false), // BitAndNot* (pandn: (~lhs) & rhs)
+        selector == 8u8 || selector == 16u8 -> sse_bin_0f(0x66u8, 0xfeu8, true), // WrappingAdd{U32,I32}x4 (paddd)
+        selector == 10u8 || selector == 27u8 || selector == 75u8 || selector == 77u8 || selector == 81u8 || selector == 85u8 -> sse_bin_0f(0x66u8, 0xefu8, true), // BitXor* (pxor)
+        selector == 11u8 -> SseBinarySpec {
+                valid: true,
+                prefix: 0x66u8,
+                map: 2u8,
+                opcode: 0x44u8,
+                commutative: true,
+                has_imm8: true,
+                imm8: 0u8
+            }, // ClmulStepU64x2 (pclmulqdq imm=0)
+        selector == 13u8 -> sse_bin_0f(0x66u8, 0xd5u8, true), // WrappingMulI16x8 (pmullw)
+        selector == 14u8 -> sse_bin_0f38(0x00u8, false), // ShuffleBytesU8x16 (pshufb)
+        selector == 15u8 || selector == 28u8 || selector == 74u8 || selector == 76u8 || selector == 80u8 || selector == 84u8 -> sse_bin_0f(0x66u8, 0xebu8, true), // BitOr* (por)
+        selector == 17u8 -> sse_bin_0f38(0x40u8, true), // WrappingMulI32x4 (pmulld)
+        selector == 18u8 || selector == 44u8 -> sse_bin_0f(0x66u8, 0xfau8, false), // WrappingSub{I32,U32}x4 (psubd)
+        selector == 19u8 -> sse_bin_0f(0x66u8, 0x6bu8, false), // PackI32x4PairToI16x8Saturating (packssdw)
+        selector == 20u8 || selector == 31u8 || selector == 70u8 || selector == 156u8 -> sse_bin_0f(0x66u8, 0x6cu8, false), // ConcatU8x8 / UnpackLowQuadwords* (punpcklqdq)
+        selector == 21u8 -> sse_bin_0f(0x66u8, 0x67u8, false), // NarrowPairI16x8ToU8x16Saturating (packuswb)
+        selector == 22u8 -> sse_bin_0f(0x66u8, 0x74u8, true), // CmpEqU8x16 (pcmpeqb)
+        selector == 23u8 -> sse_bin_0f(0x66u8, 0x64u8, false), // CmpGtI8x16 (pcmpgtb)
+        selector == 29u8 || selector == 68u8 || selector == 154u8 -> sse_bin_0f(0x66u8, 0x62u8, false), // UnpackLowDoublewords* (punpckldq)
+        selector == 30u8 || selector == 69u8 || selector == 155u8 -> sse_bin_0f(0x66u8, 0x6au8, false), // UnpackHighDoublewords* (punpckhdq)
+        selector == 32u8 || selector == 71u8 || selector == 157u8 -> sse_bin_0f(0x66u8, 0x6du8, false), // UnpackHighQuadwords* (punpckhqdq)
+        selector == 33u8 -> sse_bin_0f(0x66u8, 0xf8u8, false), // WrappingSubU8x16 (psubb)
+        selector == 34u8 -> sse_bin_0f(0x66u8, 0xdau8, true), // MinU8x16 (pminub)
+        selector == 35u8 -> sse_bin_0f(0x66u8, 0xdeu8, true), // MaxU8x16 (pmaxub)
+        selector == 36u8 -> sse_bin_0f(0x66u8, 0x76u8, true), // CmpEqU32x4 (pcmpeqd)
+        selector == 37u8 -> sse_bin_0f(0x66u8, 0x66u8, false), // CmpGtI32x4 (pcmpgtd)
+        selector == 38u8 -> sse_bin_0f(0x66u8, 0xe5u8, true), // MulHighI16x8 (pmulhw)
+        selector == 39u8 -> sse_bin_0f38(0x0bu8, true), // MulHighRoundScaleI16x8 (pmulhrsw)
+        selector == 40u8 -> sse_bin_0f(0x66u8, 0xd4u8, true), // WrappingAddU64x2 (paddq)
+        selector == 41u8 -> sse_bin_0f(0x66u8, 0xfbu8, false), // WrappingSubU64x2 (psubq)
+        selector == 42u8 -> sse_bin_0f(0x66u8, 0xeeu8, true), // MaxI16x8 (pmaxsw)
+        selector == 43u8 -> sse_bin_0f(0x66u8, 0x75u8, true), // CmpEqI16x8 (pcmpeqw)
+        selector == 45u8 -> sse_bin_0f(0x66u8, 0xdcu8, true), // SaturatingAddU8x16 (paddusb)
+        selector == 46u8 -> sse_bin_0f(0x66u8, 0xd8u8, false), // SaturatingSubU8x16 (psubusb)
+        selector == 47u8 -> sse_bin_0f(0x66u8, 0xecu8, true), // SaturatingAddI8x16 (paddsb)
+        selector == 48u8 -> sse_bin_0f(0x66u8, 0xe8u8, false), // SaturatingSubI8x16 (psubsb)
+        selector == 49u8 -> sse_bin_0f(0x66u8, 0xedu8, true), // SaturatingAddI16x8 (paddsw)
+        selector == 50u8 -> sse_bin_0f(0x66u8, 0xe9u8, false), // SaturatingSubI16x8 (psubsw)
+        selector == 51u8 -> sse_bin_0f(0x66u8, 0xddu8, true), // SaturatingAddU16x8 (paddusw)
+        selector == 52u8 -> sse_bin_0f(0x66u8, 0xd9u8, false), // SaturatingSubU16x8 (psubusw)
+        selector == 53u8 -> sse_bin_0f38(0x38u8, true), // MinI8x16 (pminsb)
+        selector == 54u8 -> sse_bin_0f38(0x3cu8, true), // MaxI8x16 (pmaxsb)
+        selector == 55u8 -> sse_bin_0f38(0x3au8, true), // MinU16x8 (pminuw)
+        selector == 56u8 -> sse_bin_0f38(0x3eu8, true), // MaxU16x8 (pmaxuw)
+        selector == 57u8 -> sse_bin_0f38(0x39u8, true), // MinI32x4 (pminsd)
+        selector == 58u8 -> sse_bin_0f38(0x3du8, true), // MaxI32x4 (pmaxsd)
+        selector == 59u8 -> sse_bin_0f38(0x3bu8, true), // MinU32x4 (pminud)
+        selector == 60u8 -> sse_bin_0f38(0x3fu8, true), // MaxU32x4 (pmaxud)
+        selector == 61u8 || selector == 87u8 -> sse_bin_0f(0x66u8, 0xe0u8, true), // AvgU8x16 / AvgU8x8 (pavgb)
+        selector == 62u8 -> sse_bin_0f(0x66u8, 0xe3u8, true), // AvgU16x8 (pavgw)
+        selector == 63u8 -> sse_bin_0f(0x66u8, 0xe4u8, true), // MulHighU16x8 (pmulhuw)
+        selector == 64u8 -> sse_bin_0f(0x66u8, 0xf5u8, true), // MulAddWordsToI32x4 (pmaddwd)
+        selector == 65u8 -> sse_bin_0f38(0x29u8, true), // CmpEqU64x2 (pcmpeqq)
+        selector == 66u8 -> sse_bin_0f38(0x37u8, false), // CmpGtI64x2 (pcmpgtq)
+        selector == 67u8 && immediate < 16u64 ->
+            SseBinarySpec {
+                valid: true,
+                prefix: 0x66u8,
+                map: 2u8,
+                opcode: 0x0fu8,
+                commutative: false,
+                has_imm8: true,
+                imm8: (immediate & 15u64) as u8
+            }, // AlignRightBytesU8x16 (palignr)
+        selector == 146u8 -> sse_bin_0f38(0x04u8, false), // MulAddBytesU8x16I8x16SaturatingToI16x8 (pmaddubsw)
+        selector == 150u8 -> sse_bin_0f(0x66u8, 0x60u8, false), // UnpackLowBytesU8x16 (punpcklbw)
+        selector == 151u8 -> sse_bin_0f(0x66u8, 0x68u8, false), // UnpackHighBytesU8x16 (punpckhbw)
+        selector == 152u8 -> sse_bin_0f(0x66u8, 0x61u8, false), // UnpackLowWordsU8x16 (punpcklwd)
+        selector == 153u8 -> sse_bin_0f(0x66u8, 0x69u8, false), // UnpackHighWordsU8x16 (punpckhwd)
+        _ -> invalid_sse_bin()
+    }
+}
+
+machine resolve_x86_packed_float_binary(
+    selector: u8
+) -> SseBinarySpec {
+    transition {
+        selector == 0u8 -> sse_bin_0f(0u8, 0x58u8, true), // AddF32x4 (addps)
+        selector == 1u8 -> sse_bin_0f(0u8, 0x5cu8, false), // SubF32x4 (subps)
+        selector == 2u8 -> sse_bin_0f(0u8, 0x59u8, true), // MulF32x4 (mulps)
+        selector == 8u8 -> sse_bin_0f(0u8, 0x5eu8, false), // DivF32x4 (divps)
+        selector == 9u8 -> sse_bin_0f(0x66u8, 0x58u8, true), // AddF64x2 (addpd)
+        selector == 10u8 -> sse_bin_0f(0x66u8, 0x5cu8, false), // SubF64x2 (subpd)
+        selector == 11u8 -> sse_bin_0f(0x66u8, 0x59u8, true), // MulF64x2 (mulpd)
+        selector == 12u8 -> sse_bin_0f(0x66u8, 0x5eu8, false), // DivF64x2 (divpd)
+        selector == 13u8 -> sse_bin_0f_imm(0u8, 0xc2u8, true, 0u8), // CmpEqF32x4 (cmpps eq)
+        selector == 14u8 -> sse_bin_0f_imm(0u8, 0xc2u8, false, 1u8), // CmpLtF32x4 (cmpps lt)
+        selector == 15u8 -> sse_bin_0f_imm(0u8, 0xc2u8, false, 2u8), // CmpLeF32x4 (cmpps le)
+        selector == 16u8 -> sse_bin_0f_imm(0x66u8, 0xc2u8, true, 0u8), // CmpEqF64x2 (cmppd eq)
+        selector == 17u8 -> sse_bin_0f_imm(0x66u8, 0xc2u8, false, 1u8), // CmpLtF64x2 (cmppd lt)
+        selector == 18u8 -> sse_bin_0f_imm(0x66u8, 0xc2u8, false, 2u8), // CmpLeF64x2 (cmppd le)
+        selector == 19u8 -> sse_bin_0f(0u8, 0x5du8, false), // MinF32x4 (minps)
+        selector == 20u8 -> sse_bin_0f(0u8, 0x5fu8, false), // MaxF32x4 (maxps)
+        selector == 21u8 -> sse_bin_0f(0x66u8, 0x5du8, false), // MinF64x2 (minpd)
+        selector == 22u8 -> sse_bin_0f(0x66u8, 0x5fu8, false), // MaxF64x2 (maxpd)
+        _ -> invalid_sse_bin()
+    }
+}
+
+machine encode_x86_packed_int_unary(
+    text_store: @mutable [u8],
+    selector: u8,
+    immediate: u64,
+    destination: u8,
+    left: u8,
+    start: u64
+) -> u64 {
+    let imm8: u8 = (immediate & 255u64) as u8;
+    let outcome: u64 = match {
+        // Pure bitcasts between 128-bit integer views: copy register.
+        (selector == 62u8 || selector == 63u8 || selector == 64u8 || selector == 65u8 || selector == 76u8 || selector == 77u8) && immediate == 0u64 ->
+            append_movdqa_reg(text_store, destination, left, start),
+        // Immediate shifts (SSE2 66 0F 71/72/73 /ext imm8, destination-in-place).
+        selector == 0u8 && immediate < 16u64 -> {
+            let p0: u64 = append_movdqa_reg(text_store, destination, left, start);
+            append_sse_reg(text_store, 0x66u8, false, 0x71u8, 4u8, destination, true, imm8, p0) // psraw
+        },
+        selector == 7u8 && immediate < 32u64 -> {
+            let p0: u64 = append_movdqa_reg(text_store, destination, left, start);
+            append_sse_reg(text_store, 0x66u8, false, 0x72u8, 4u8, destination, true, imm8, p0) // psrad
+        },
+        (selector == 20u8 || selector == 32u8) && immediate < 32u64 -> {
+            let p0: u64 = append_movdqa_reg(text_store, destination, left, start);
+            append_sse_reg(text_store, 0x66u8, false, 0x72u8, 6u8, destination, true, imm8, p0) // pslld
+        },
+        (selector == 21u8 || selector == 33u8) && immediate < 32u64 -> {
+            let p0: u64 = append_movdqa_reg(text_store, destination, left, start);
+            append_sse_reg(text_store, 0x66u8, false, 0x72u8, 2u8, destination, true, imm8, p0) // psrld
+        },
+        selector == 23u8 && immediate < 16u64 -> {
+            let p0: u64 = append_movdqa_reg(text_store, destination, left, start);
+            append_sse_reg(text_store, 0x66u8, false, 0x71u8, 6u8, destination, true, imm8, p0) // psllw
+        },
+        selector == 24u8 && immediate < 16u64 -> {
+            let p0: u64 = append_movdqa_reg(text_store, destination, left, start);
+            append_sse_reg(text_store, 0x66u8, false, 0x71u8, 2u8, destination, true, imm8, p0) // psrlw
+        },
+        selector == 25u8 && immediate < 64u64 -> {
+            let p0: u64 = append_movdqa_reg(text_store, destination, left, start);
+            append_sse_reg(text_store, 0x66u8, false, 0x73u8, 6u8, destination, true, imm8, p0) // psllq
+        },
+        selector == 26u8 && immediate < 64u64 -> {
+            let p0: u64 = append_movdqa_reg(text_store, destination, left, start);
+            append_sse_reg(text_store, 0x66u8, false, 0x73u8, 2u8, destination, true, imm8, p0) // psrlq
+        },
+        selector == 29u8 && immediate < 16u64 -> {
+            let p0: u64 = append_movdqa_reg(text_store, destination, left, start);
+            append_sse_reg(text_store, 0x66u8, false, 0x73u8, 7u8, destination, true, imm8, p0) // pslldq
+        },
+        selector == 30u8 && immediate < 16u64 -> {
+            let p0: u64 = append_movdqa_reg(text_store, destination, left, start);
+            append_sse_reg(text_store, 0x66u8, false, 0x73u8, 3u8, destination, true, imm8, p0) // psrldq
+        },
+        // Shuffle / abs / widens / narrows (SSE2/SSSE3/SSE4.1).
+        selector == 31u8 && immediate <= 255u64 -> append_sse_reg(text_store, 0x66u8, false, 0x70u8, destination, left, true, imm8, start), // pshufd
+        selector == 27u8 && immediate == 0u64 -> append_sse_reg(text_store, 0x66u8, true, 0x1cu8, destination, left, false, 0u8, start), // AbsI8x16 (pabsb)
+        selector == 6u8 && immediate == 0u64 -> append_sse_reg(text_store, 0x66u8, true, 0x1du8, destination, left, false, 0u8, start), // AbsI16x8 (pabsw)
+        selector == 28u8 && immediate == 0u64 -> append_sse_reg(text_store, 0x66u8, true, 0x1eu8, destination, left, false, 0u8, start), // AbsI32x4 (pabsd)
+        selector == 1u8 && immediate == 0u64 -> append_sse_reg(text_store, 0x66u8, true, 0x30u8, destination, left, false, 0u8, start), // WidenU8x8ToI16x8 (pmovzxbw)
+        (selector == 8u8 || selector == 16u8) && immediate == 0u64 -> append_sse_reg(text_store, 0x66u8, true, 0x23u8, destination, left, false, 0u8, start), // Widen{I16x4,LowI16x8}ToI32x4 (pmovsxwd)
+        selector == 17u8 && immediate == 0u64 -> {
+            // WidenHighI16x8ToI32x4: punpckhqdq dst, left; pmovsxwd dst, dst
+            let p0: u64 = append_movdqa_reg(text_store, destination, left, start);
+            let p1: u64 = append_sse_reg(text_store, 0x66u8, false, 0x6du8, destination, destination, false, 0u8, p0);
+            append_sse_reg(text_store, 0x66u8, true, 0x23u8, destination, destination, false, 0u8, p1)
+        },
+        (selector == 2u8 || selector == 5u8) && immediate == 0u64 -> {
+            // NarrowI16x8ToU8x{8,4}Saturating: packuswb dst, dst (after copying left -> dst)
+            let p0: u64 = append_movdqa_reg(text_store, destination, left, start);
+            append_sse_reg(text_store, 0x66u8, false, 0x67u8, destination, destination, false, 0u8, p0)
+        },
+        selector == 9u8 && immediate == 0u64 -> {
+            // NarrowI32x4ToI16x4Saturating: packssdw dst, dst
+            let p0: u64 = append_movdqa_reg(text_store, destination, left, start);
+            append_sse_reg(text_store, 0x66u8, false, 0x6bu8, destination, destination, false, 0u8, p0)
+        },
+        _ -> |text|::INVALID_OFFSET
+    };
+    outcome
+}
+
+machine encode_x86_packed_float_unary(
+    text_store: @mutable [u8],
+    selector: u8,
+    immediate: u64,
+    destination: u8,
+    left: u8,
+    start: u64
+) -> u64 {
+    let outcome: u64 = match {
+        selector == 2u8 -> append_sse_reg(text_store, 0u8, false, 0x51u8, destination, left, false, 0u8, start), // SqrtF32x4 (sqrtps)
+        selector == 3u8 -> append_sse_reg(text_store, 0x66u8, false, 0x51u8, destination, left, false, 0u8, start), // SqrtF64x2 (sqrtpd)
+        selector == 4u8 -> append_sse_reg(text_store, 0u8, false, 0x5bu8, destination, left, false, 0u8, start), // ConvertI32x4ToF32x4 (cvtdq2ps)
+        selector == 5u8 -> append_sse_reg(text_store, 0xf3u8, false, 0x5bu8, destination, left, false, 0u8, start), // ConvertF32x4ToI32x4Saturating (cvttps2dq)
+        selector == 7u8 && immediate <= 255u64 -> {
+            // ShuffleF32x4: shufps dst, dst, imm8 (after copying left -> dst)
+            let p0: u64 = append_movdqa_reg(text_store, destination, left, start);
+            append_sse_reg(text_store, 0u8, false, 0xc6u8, destination, destination, true, (immediate & 255u64) as u8, p0)
+        },
+        selector == 6u8 || selector == 8u8 || selector == 9u8 || selector == 10u8 -> {
+            // Neg/Abs F32x4/F64x2 via pure SSE2 bitmask in stack-preserved volatile scratch XMM.
+            let is_f64: bool8 = selector == 9u8 || selector == 10u8;
+            let is_abs: bool8 = selector == 8u8 || selector == 9u8;
+            let scratch: u8 = pick_volatile_xmm(destination, left, 255u8);
+            let p0: u64 = append_sub_or_add_rsp_16(text_store, false, start);
+            let p1: u64 = append_movdqu_rsp0(text_store, false, scratch, p0);
+            let p2: u64 = append_sse_reg(text_store, 0x66u8, false, 0x76u8, scratch, scratch, false, 0u8, p1); // pcmpeqd scratch, scratch (all 1s)
+            let p3: u64 = match is_f64 {
+                true ->
+                    match is_abs {
+                        true -> append_sse_reg(text_store, 0x66u8, false, 0x73u8, 2u8, scratch, true, 1u8, p2), // psrlq scratch, 1
+                        false -> append_sse_reg(text_store, 0x66u8, false, 0x73u8, 6u8, scratch, true, 63u8, p2) // psllq scratch, 63
+                    },
+                false ->
+                    match is_abs {
+                        true -> append_sse_reg(text_store, 0x66u8, false, 0x72u8, 2u8, scratch, true, 1u8, p2), // psrld scratch, 1
+                        false -> append_sse_reg(text_store, 0x66u8, false, 0x72u8, 6u8, scratch, true, 31u8, p2) // pslld scratch, 31
+                    }
+            };
+            let p4: u64 = append_movdqa_reg(text_store, destination, left, p3);
+            let bit_op: u8 = match is_abs {
+                true -> 0xdbu8, // pand
+                false -> 0xefu8 // pxor
+            };
+            let p5: u64 = append_sse_reg(text_store, 0x66u8, false, bit_op, destination, scratch, false, 0u8, p4);
+            let p6: u64 = append_movdqu_rsp0(text_store, true, scratch, p5);
+            append_sub_or_add_rsp_16(text_store, true, p6)
+        },
+        _ -> |text|::INVALID_OFFSET
+    };
+    outcome
+}
+
+machine encode_x86_packed_int_ternary(
+    text_store: @mutable [u8],
+    selector: u8,
+    destination: u8,
+    left: u8,
+    right: u8,
+    third: u8,
+    start: u64
+) -> u64 {
+    let outcome: u64 = match selector == 1u8 || selector == 2u8 {
+        // MulAddI16x8 (1): third + (left * right); MulSubI16x8 (2): third - (left * right).
+        true -> {
+            let add_or_sub: u8 = match selector == 1u8 {
+                true -> 0xfdu8, // paddw
+                false -> 0xf9u8 // psubw
+            };
+            let scratch: u8 = pick_volatile_xmm(destination, third, left);
+            let p0: u64 = append_sub_or_add_rsp_16(text_store, false, start);
+            let p1: u64 = append_movdqu_rsp0(text_store, false, scratch, p0);
+            let p2: u64 = append_movdqa_reg(text_store, scratch, left, p1);
+            let p3: u64 = append_sse_reg(text_store, 0x66u8, false, 0xd5u8, scratch, right, false, 0u8, p2); // pmullw scratch, right
+            let p4: u64 = append_movdqa_reg(text_store, destination, third, p3);
+            let p5: u64 = append_sse_reg(text_store, 0x66u8, false, add_or_sub, destination, scratch, false, 0u8, p4);
+            let p6: u64 = append_movdqu_rsp0(text_store, true, scratch, p5);
+            append_sub_or_add_rsp_16(text_store, true, p6)
+        },
+        false -> |text|::INVALID_OFFSET
+    };
+    outcome
+}
+
+machine encode_x86_packed_float_ternary(
+    text_store: @mutable [u8],
+    selector: u8,
+    destination: u8,
+    left: u8,
+    right: u8,
+    third: u8,
+    start: u64
+) -> u64 {
+    let outcome: u64 = match {
+        selector == 0u8 || selector == 5u8 -> {
+            // FmaF32x4 (0) / FmaF64x2 (5): left * right + third via `encode_fma_128_reg`.
+            mutable fma_buf: [u8; 32];
+            let res: |x86_selected|::AppendResult = |x86_preg|::encode_fma_128_reg(selector == 5u8, left, right, third, destination, @mutable fma_buf[..]);
+            match res.ok && res.next_len <= 32u64 {
+                true -> |text|::append_text_slice(@fma_buf[..], res.next_len, start, text_store),
+                false -> |text|::INVALID_OFFSET
+            }
+        },
+        selector == 6u8 -> {
+            // BitSelectF32x4: (mask & if_true) | (~mask & if_false) using pure SSE2 + stack-preserved volatile scratch.
+            let scratch: u8 = pick_volatile_xmm(destination, left, right);
+            let scratch_b: u8 = pick_volatile_xmm(destination, left, scratch);
+            let p0: u64 = append_sub_or_add_rsp_16(text_store, false, start);
+            let p1: u64 = append_movdqu_rsp0(text_store, false, scratch, p0);
+            let p2: u64 = append_sub_or_add_rsp_16(text_store, false, p1);
+            let p3: u64 = append_movdqu_rsp0(text_store, false, scratch_b, p2);
+            let p4: u64 = append_movdqa_reg(text_store, scratch, left, p3);
+            let p5: u64 = append_sse_reg(text_store, 0x66u8, false, 0xdbu8, scratch, right, false, 0u8, p4); // pand scratch, if_true
+            let p6: u64 = append_movdqa_reg(text_store, scratch_b, left, p5);
+            let p7: u64 = append_sse_reg(text_store, 0x66u8, false, 0xdfu8, scratch_b, third, false, 0u8, p6); // pandn scratch_b, if_false
+            let p8: u64 = append_sse_reg(text_store, 0x66u8, false, 0xebu8, scratch, scratch_b, false, 0u8, p7); // por scratch, scratch_b
+            let p9: u64 = append_movdqa_reg(text_store, destination, scratch, p8);
+            let p10: u64 = append_movdqu_rsp0(text_store, true, scratch_b, p9);
+            let p11: u64 = append_sub_or_add_rsp_16(text_store, true, p10);
+            let p12: u64 = append_movdqu_rsp0(text_store, true, scratch, p11);
+            append_sub_or_add_rsp_16(text_store, true, p12)
+        },
+        _ -> |text|::INVALID_OFFSET
+    };
+    outcome
+}
+
+machine encode_x86_64_packed_simd(
+    text_store: @mutable [u8],
+    instruction: @|bound_ir|::BoundInstructionEntry,
+    site: u64,
+    cursor: |text|::EncodeCursor
+) -> |text|::EncodeCursor {
+    let operation: u8 = instruction.opcode;
+    let arity: u8 = |machine_forms|::packed_simd_arity(operation);
+    let destination: u8 = instruction.destination_preg;
+    let left: u8 = instruction.source_left_preg;
+    let right: u8 = instruction.source_right_preg;
+    let third: u8 = instruction.source_third_preg;
+    let selector: u8 = instruction.auxiliary_kind;
+    let regs_valid: bool8 = destination < 16u8 && left < 16u8 && (arity < 2u8 || right < 16u8) && (arity < 3u8 || third < 16u8);
+    let outcome: |text|::EncodeCursor = match {
+        !regs_valid -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+        instruction.register_class != |machine_forms|::REG_CLASS_VEC128 || !|machine_forms|::valid_packed_selector(operation, selector, instruction.immediate_value) ->
+            fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor),
+        operation == |machine_forms|::OP_PACKED_INTEGER_BINARY -> {
+            let next_len: u64 = match selector == 12u8 {
+                true -> {
+                    // AbsDiffI16x8: pmaxsw(l,r) - pminsw(l,r) via pure SSE2.
+                    let scratch: u8 = pick_volatile_xmm(destination, left, right);
+                    let p0: u64 = append_sub_or_add_rsp_16(text_store, false, cursor.text_len);
+                    let p1: u64 = append_movdqu_rsp0(text_store, false, scratch, p0);
+                    let p2: u64 = append_movdqa_reg(text_store, scratch, left, p1);
+                    let p3: u64 = append_sse_reg(text_store, 0x66u8, false, 0xeeu8, scratch, right, false, 0u8, p2); // pmaxsw
+                    let p4: u64 = emit_sse_binary_3op(text_store, sse_bin_0f(0x66u8, 0xeau8, true), destination, left, right, p3); // pminsw
+                    let p5: u64 = append_sse_reg(text_store, 0x66u8, false, 0xf9u8, scratch, destination, false, 0u8, p4); // psubw
+                    let p6: u64 = append_movdqa_reg(text_store, destination, scratch, p5);
+                    let p7: u64 = append_movdqu_rsp0(text_store, true, scratch, p6);
+                    append_sub_or_add_rsp_16(text_store, true, p7)
+                },
+                false -> {
+                    let spec: SseBinarySpec = resolve_x86_packed_int_binary(selector, instruction.immediate_value);
+                    emit_sse_binary_3op(text_store, spec, destination, left, right, cursor.text_len)
+                }
+            };
+            match next_len > |text|::REL32_SPAN {
+                true -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor),
+                false -> |text|::finish_instruction(next_len, cursor, site)
+            }
+        },
+        operation == |machine_forms|::OP_PACKED_FLOAT_BINARY -> {
+            let spec: SseBinarySpec = resolve_x86_packed_float_binary(selector);
+            let next_len: u64 = emit_sse_binary_3op(text_store, spec, destination, left, right, cursor.text_len);
+            match next_len > |text|::REL32_SPAN {
+                true -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor),
+                false -> |text|::finish_instruction(next_len, cursor, site)
+            }
+        },
+        operation == |machine_forms|::OP_PACKED_INTEGER_UNARY -> {
+            let next_len: u64 = encode_x86_packed_int_unary(text_store, selector, instruction.immediate_value, destination, left, cursor.text_len);
+            match next_len > |text|::REL32_SPAN {
+                true -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor),
+                false -> |text|::finish_instruction(next_len, cursor, site)
+            }
+        },
+        operation == |machine_forms|::OP_PACKED_FLOAT_UNARY -> {
+            let next_len: u64 = encode_x86_packed_float_unary(text_store, selector, instruction.immediate_value, destination, left, cursor.text_len);
+            match next_len > |text|::REL32_SPAN {
+                true -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor),
+                false -> |text|::finish_instruction(next_len, cursor, site)
+            }
+        },
+        operation == |machine_forms|::OP_PACKED_INTEGER_TERNARY -> {
+            let next_len: u64 = encode_x86_packed_int_ternary(text_store, selector, destination, left, right, third, cursor.text_len);
+            match next_len > |text|::REL32_SPAN {
+                true -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor),
+                false -> |text|::finish_instruction(next_len, cursor, site)
+            }
+        },
+        operation == |machine_forms|::OP_PACKED_FLOAT_TERNARY -> {
+            let next_len: u64 = encode_x86_packed_float_ternary(text_store, selector, destination, left, right, third, cursor.text_len);
+            match next_len > |text|::REL32_SPAN {
+                true -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor),
+                false -> |text|::finish_instruction(next_len, cursor, site)
+            }
+        },
+        _ -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor)
+    };
+    outcome
+}

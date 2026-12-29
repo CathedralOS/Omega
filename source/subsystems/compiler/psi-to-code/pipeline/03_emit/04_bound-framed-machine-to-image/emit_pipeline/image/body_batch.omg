@@ -758,11 +758,16 @@ machine resolve_operands(
     spill_count: u64,
     flags_dead: bool8
 ) -> Operands {
-    let reload_left: bool8 = instruction.source_left_preg == |bound|::PHYS_REG_NONE && instruction.source_left_spill_slot != |bound|::SPILL_SLOT_NONE
+    let is_vec: bool8 = instruction.register_class == |forms|::REG_CLASS_VEC128;
+    let is_atomic_cas: bool8 = instruction.opcode == |forms|::OP_ATOMIC_CAS;
+    let left_is_gpr: bool8 = !is_atomic_cas && (!is_vec || instruction.opcode == |forms|::OP_LOAD_MEM || instruction.opcode == |forms|::OP_STORE_MEM);
+    let right_is_gpr: bool8 = !is_atomic_cas && !is_vec;
+    let dst_is_gpr: bool8 = !is_atomic_cas && !is_vec;
+    let reload_left: bool8 = left_is_gpr && instruction.source_left_preg == |bound|::PHYS_REG_NONE && instruction.source_left_spill_slot != |bound|::SPILL_SLOT_NONE
         && (instruction.source_left_spill_slot as u64) <= spill_count;
-    let reload_right: bool8 = instruction.source_right_preg == |bound|::PHYS_REG_NONE && instruction.source_right_spill_slot != |bound|::SPILL_SLOT_NONE
+    let reload_right: bool8 = right_is_gpr && instruction.source_right_preg == |bound|::PHYS_REG_NONE && instruction.source_right_spill_slot != |bound|::SPILL_SLOT_NONE
         && (instruction.source_right_spill_slot as u64) <= spill_count;
-    let store_result: bool8 = instruction.destination_preg == |bound|::PHYS_REG_NONE && instruction.destination_spill_slot != |bound|::SPILL_SLOT_NONE
+    let store_result: bool8 = dst_is_gpr && instruction.destination_preg == |bound|::PHYS_REG_NONE && instruction.destination_spill_slot != |bound|::SPILL_SLOT_NONE
         && (instruction.destination_spill_slot as u64) <= spill_count;
     let fixed: bool8 = packed || instruction.opcode == |forms|::OP_TRAPPING_INTEGER || instruction.opcode == |forms|::OP_SATURATING_INTEGER || (x86
         && |forms|::word_division(instruction.opcode));
@@ -908,8 +913,11 @@ public machine encode_tile(
                     operands.destination,
                     instruction.destination_spill_slot
                 ));
+                let deferred_ext: bool8 = instruction.register_class == |forms|::REG_CLASS_VEC128 || instruction.opcode == |forms|::OP_CPU_SUPPORTS
+                    || |forms|::is_atomic_opcode(instruction.opcode) || |forms|::is_packed_simd_opcode(instruction.opcode) || instruction.source_third_spill_slot != |bound|::SPILL_SLOT_NONE;
                 let queued: bool8 = match {
                     !transfers -> false,
+                    deferred_ext -> deferred(@mutable tile.rows, index),
                     instruction.opcode == |forms|::OP_COPY_BYTES ->
                         copy_bytes(@mutable tile.rows, @mutable groups.copies, index, x86, operands, instruction.immediate_value),
                     instruction.opcode == |forms|::OP_FRAME_ADDRESS ->
