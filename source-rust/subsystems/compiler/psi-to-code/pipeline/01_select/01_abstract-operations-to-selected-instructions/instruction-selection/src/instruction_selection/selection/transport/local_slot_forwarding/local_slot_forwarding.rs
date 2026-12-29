@@ -54,13 +54,16 @@ struct SlotDominatorSafety {
     write_block: SlotWriteBlock,
 }
 
-fn compute_multi_pred_slot_safety(
+fn compute_multi_pred_slot_safety_into(
     function: &SelectedFunction,
     inst_accesses: &InstructionAccessIndex,
     usage: &RegisterUsage,
     local_addr: &[Option<(LocalStorageSlotId, u32)>],
-) -> Vec<SlotDominatorSafety> {
-    let mut slots: Vec<LocalStorageSlotId> = Vec::new();
+    slots: &mut Vec<LocalStorageSlotId>,
+    summaries: &mut Vec<SlotDominatorSafety>,
+) {
+    slots.clear();
+    summaries.clear();
     for block in &function.blocks {
         for inst in &block.instructions {
             if let Some(slot) = inst.kind.local_slot() {
@@ -69,7 +72,7 @@ fn compute_multi_pred_slot_safety(
         }
     }
     if slots.is_empty() {
-        return Vec::new();
+        return;
     }
     if slots.len() > 1 {
         if !slots.is_sorted() {
@@ -77,16 +80,18 @@ fn compute_multi_pred_slot_safety(
         }
         slots.dedup();
     }
-    let mut summaries: Vec<SlotDominatorSafety> = slots
-        .iter()
-        .map(|&slot| SlotDominatorSafety {
-            slot,
-            escaped: false,
-            write_block: SlotWriteBlock::Unwritten,
-        })
-        .collect();
-    let slot_index_of =
-        |slot: LocalStorageSlotId| -> Option<usize> { slots.binary_search(&slot).ok() };
+    summaries.extend(slots.iter().map(|&slot| SlotDominatorSafety {
+        slot,
+        escaped: false,
+        write_block: SlotWriteBlock::Unwritten,
+    }));
+    let slot_index_of = |slot: LocalStorageSlotId| -> Option<usize> {
+        if slots.len() <= 8 {
+            slots.iter().position(|&candidate| candidate == slot)
+        } else {
+            slots.binary_search(&slot).ok()
+        }
+    };
     let lookup_addr = |register: VirtualRegisterId| -> Option<(usize, u32)> {
         let (slot, byte_offset) = local_addr.get(register.0 as usize).copied().flatten()?;
         Some((slot_index_of(slot)?, byte_offset))
@@ -129,10 +134,10 @@ fn compute_multi_pred_slot_safety(
 
     for (block_index, block) in function.blocks.iter().enumerate() {
         let Ok(block_index_u32) = u32::try_from(block_index) else {
-            for summary in &mut summaries {
+            for summary in summaries.iter_mut() {
                 summary.escaped = true;
             }
-            return summaries;
+            return;
         };
         for inst in &block.instructions {
             let mut recognized = false;
@@ -513,7 +518,6 @@ fn compute_multi_pred_slot_safety(
             }
         }
     }
-    summaries
 }
 
 #[derive(Clone, Copy)]
@@ -643,9 +647,12 @@ pub(super) struct LocalSlotScratch {
     known_zero_ext_bytes: Vec<u8>,
     copy_edges: Vec<(VirtualRegisterId, VirtualRegisterId)>,
     in_worklist: Vec<bool>,
-    non_return_fixed: Vec<bool>,
-    return_fixed_uses: Vec<u32>,
     fixed_use_assigned: Vec<bool>,
+    slot_safety: Vec<SlotDominatorSafety>,
+    block_has_call: Vec<bool>,
+    call_reach_mark: Vec<u32>,
+    call_reach_stack: Vec<u32>,
+    stored_pool: Vec<Vec<TrackedLocalValue>>,
     fwd_local_addr: Vec<Option<(LocalStorageSlotId, u32)>>,
     param_ptr: Vec<bool>,
     addr_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)>,
@@ -928,44 +935,6 @@ fn can_take_return_fixed_use(
     )
 }
 
-/// Counts fixed-view uses of each register inside `SelectedTerminator::Return`
-/// and marks registers that have any fixed-view operand outside `Return`.
-fn analyze_fixed_uses_into(
-    function: &SelectedFunction,
-    non_return_fixed: &mut Vec<bool>,
-    return_fixed_uses: &mut Vec<u32>,
-) {
-    let virtual_register_count = function.virtual_registers.len();
-    non_return_fixed.clear();
-    non_return_fixed.resize(virtual_register_count, false);
-    return_fixed_uses.clear();
-    return_fixed_uses.resize(virtual_register_count, 0);
-    for block in &function.blocks {
-        for inst in &block.instructions {
-            for op in &inst.operands {
-                if op.fixed_view.is_some()
-                    && let Some(slot) = non_return_fixed.get_mut(op.virtual_register.0 as usize)
-                {
-                    *slot = true;
-                }
-            }
-        }
-        let is_return = matches!(block.terminator, SelectedTerminator::Return { .. });
-        for op in &terminator_instruction(&block.terminator).operands {
-            if op.fixed_view.is_some() {
-                let idx = op.virtual_register.0 as usize;
-                if idx < virtual_register_count {
-                    if is_return && op.access == RegisterOperandAccess::Use {
-                        return_fixed_uses[idx] = return_fixed_uses[idx].saturating_add(1);
-                    } else {
-                        non_return_fixed[idx] = true;
-                    }
-                }
-            }
-        }
-    }
-}
-
 fn invalidate_range(
     stored: &mut Vec<TrackedLocalValue>,
     slot: LocalStorageSlotId,
@@ -1080,37 +1049,7 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
     }
 
     let mut indexes = index_pool.take_or_rebuild(function);
-    let _ = indexes.origin_index(function);
-    let inst_accesses = &indexes.inst_accesses;
     let usage = &indexes.usage;
-    let origin_index = &indexes.origin_index;
-    if has_narrow_load {
-        compute_known_zero_extended_bytes_into(
-            function,
-            usage,
-            &mut scratch.known_zero_ext_bytes,
-            &mut scratch.copy_edges,
-            &mut scratch.in_worklist,
-            &mut scratch.worklist,
-            &mut scratch.csr_offsets,
-            &mut scratch.csr_cursor,
-            &mut scratch.csr_edge_indices,
-        );
-    } else {
-        scratch.known_zero_ext_bytes.clear();
-    }
-    let known_zero_ext_bytes = scratch.known_zero_ext_bytes.as_slice();
-    analyze_fixed_uses_into(
-        function,
-        &mut scratch.non_return_fixed,
-        &mut scratch.return_fixed_uses,
-    );
-    let non_return_fixed = scratch.non_return_fixed.as_slice();
-    let return_fixed_uses = scratch.return_fixed_uses.as_slice();
-    let fixed_use_assigned = &mut scratch.fixed_use_assigned;
-    fixed_use_assigned.clear();
-    fixed_use_assigned
-        .extend((0..vreg_count).map(|i| usage.has_fixed_operand(VirtualRegisterId(i as u32))));
 
     // Map every SSA `FrameAddress { slot: Local(slot), byte_offset }` (and SSA
     // `CopyI64` / `AddressOffset` derivations of it) to `(slot, byte_offset)`,
@@ -1341,20 +1280,57 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
         }
     }
 
+    if !has_local_addr_root {
+        index_pool.store_valid(indexes);
+        return false;
+    }
+
+    if has_narrow_load {
+        compute_known_zero_extended_bytes_into(
+            function,
+            usage,
+            &mut scratch.known_zero_ext_bytes,
+            &mut scratch.copy_edges,
+            &mut scratch.in_worklist,
+            &mut scratch.worklist,
+            &mut scratch.csr_offsets,
+            &mut scratch.csr_cursor,
+            &mut scratch.csr_edge_indices,
+        );
+    } else {
+        scratch.known_zero_ext_bytes.clear();
+    }
+    let known_zero_ext_bytes = scratch.known_zero_ext_bytes.as_slice();
+    let fixed_use_assigned = &mut scratch.fixed_use_assigned;
+    fixed_use_assigned.clear();
+    fixed_use_assigned
+        .extend((0..vreg_count).map(|i| usage.has_fixed_operand(VirtualRegisterId(i as u32))));
+
     let cfg = shared_cfg.get_or_insert_with(|| {
         CfgDominators::compute_with_scratch(function, reusable_cfg.take(), cfg_scratch)
     });
     let has_multi_pred_block = (0..function.blocks.len())
         .any(|idx| Some(idx) != cfg.entry_idx && cfg.edge_pred_count(idx) > 1);
-    let slot_safety = if has_multi_pred_block {
-        compute_multi_pred_slot_safety(function, inst_accesses, usage, local_addr)
+    if has_multi_pred_block {
+        compute_multi_pred_slot_safety_into(
+            function,
+            &indexes.inst_accesses,
+            &indexes.usage,
+            local_addr,
+            &mut scratch.candidate_slots,
+            &mut scratch.slot_safety,
+        );
     } else {
-        Vec::new()
-    };
-    let mut block_has_call = Vec::new();
+        scratch.slot_safety.clear();
+    }
+    let slot_safety = scratch.slot_safety.as_slice();
+    let block_has_call = &mut scratch.block_has_call;
+    block_has_call.clear();
     let mut any_block_has_call = false;
-    let mut call_reach_mark = Vec::new();
-    let mut call_reach_stack = Vec::new();
+    let call_reach_mark = &mut scratch.call_reach_mark;
+    call_reach_mark.clear();
+    let call_reach_stack = &mut scratch.call_reach_stack;
+    call_reach_stack.clear();
     let mut call_reach_epoch = 0u32;
     if has_multi_pred_block && !slot_safety.is_empty() {
         block_has_call.reserve(function.blocks.len());
@@ -1371,7 +1347,6 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
         }
         if any_block_has_call {
             call_reach_mark.resize(function.blocks.len(), 0u32);
-            call_reach_stack.reserve(function.blocks.len().min(32));
         }
     }
 
@@ -1385,12 +1360,8 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
 
     struct ForwardCtx<'a> {
         function: &'a SelectedFunction,
-        inst_accesses: &'a InstructionAccessIndex,
-        usage: &'a RegisterUsage,
-        origin_index: &'a selected_instructions::compaction::OriginInstructionIndex,
+        indexes: &'a mut super::SharedCleanupIndexes,
         known_zero_ext_bytes: &'a [u8],
-        non_return_fixed: &'a [bool],
-        return_fixed_uses: &'a [u32],
         fixed_use_assigned: &'a mut [bool],
         local_addr: &'a [Option<(LocalStorageSlotId, u32)>],
         param_ptr: &'a [bool],
@@ -1406,6 +1377,7 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
         deleted: &'a mut Vec<bool>,
         merged_term_prov: &'a mut Vec<Option<selected_instructions::SelectedInstructionProvenance>>,
         provenance_prefix: &'a mut ProvenanceBarrierPrefix,
+        stored_pool: &'a mut Vec<Vec<TrackedLocalValue>>,
         any_forwarded: &'a mut bool,
     }
 
@@ -1458,6 +1430,10 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
         let can_transfer_edges_to_term = term_accepts_prov
             && matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. })
             && matches!(block.terminator, SelectedTerminator::Jump { .. });
+        let mut stored_reg_bloom: u64 = 0;
+        for entry in stored.iter() {
+            stored_reg_bloom |= 1u64 << (entry.register.0 & 63);
+        }
         ctx.provenance_prefix.reset_block();
         for (pos, inst) in block.instructions.iter().enumerate() {
             #[allow(
@@ -1485,12 +1461,13 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                                 inst.operands[0].virtual_register,
                                 ctx.substitutions,
                             );
-                            if ctx.usage.is_ssa_value(val)
+                            if ctx.indexes.usage.is_ssa_value(val)
                                 && !is_entry_fixed(ctx.function, val)
-                                && !ctx.usage.has_tied_use(val)
-                                && !ctx.usage.has_fixed_operand(val)
-                                && ctx.usage.is_not_edge_transported(val)
+                                && !ctx.indexes.usage.has_tied_use(val)
+                                && !ctx.indexes.usage.has_fixed_operand(val)
+                                && ctx.indexes.usage.is_not_edge_transported(val)
                             {
+                                stored_reg_bloom |= 1u64 << (val.0 & 63);
                                 stored.push(TrackedLocalValue {
                                     slot,
                                     offset: byte_offset,
@@ -1533,12 +1510,13 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                                 inst.operands[1].virtual_register,
                                 ctx.substitutions,
                             );
-                            if ctx.usage.is_ssa_value(val)
+                            if ctx.indexes.usage.is_ssa_value(val)
                                 && !is_entry_fixed(ctx.function, val)
-                                && !ctx.usage.has_tied_use(val)
-                                && !ctx.usage.has_fixed_operand(val)
-                                && ctx.usage.is_not_edge_transported(val)
+                                && !ctx.indexes.usage.has_tied_use(val)
+                                && !ctx.indexes.usage.has_fixed_operand(val)
+                                && ctx.indexes.usage.is_not_edge_transported(val)
                             {
+                                stored_reg_bloom |= 1u64 << (val.0 & 63);
                                 stored.push(TrackedLocalValue {
                                     slot,
                                     offset: total_off,
@@ -1574,74 +1552,25 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                     ctx.local_addr.get(base.0 as usize).copied().flatten()
                     && let Some(total_off) = addr_off.checked_add(load_off)
                 {
-                    let dst_return_fixed_uses = ctx
-                        .return_fixed_uses
-                        .get(dst.0 as usize)
-                        .copied()
-                        .unwrap_or(0);
+                    let dst_return_fixed_uses = ctx.indexes.usage.return_fixed_uses(dst);
                     let dst_only_unfixed_or_single_return_fixed =
-                        ctx.non_return_fixed.get(dst.0 as usize) == Some(&false)
-                            && dst_return_fixed_uses <= 1;
-                    let inst_has_work = !inst.provenance.work.is_empty();
-                    let inst_has_obl = inst.provenance.has_any_obligations();
-                    let has_obligation_access = ctx.inst_accesses.of(inst.id).iter().any(|&idx| {
-                        is_obligation_memory_role(&ctx.function.memory_accesses[idx as usize].role)
-                    });
-                    let is_edge_structural_observation =
-                        matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. })
-                            && matches!(
-                                ctx.function
-                                    .virtual_registers
-                                    .get(dst.0 as usize)
-                                    .map(|vreg| vreg.origin),
-                                Some(VirtualRegisterOrigin::StructuralObservation { .. })
-                            );
-                    let can_forward = (inst.provenance.edges.is_empty()
-                        || can_transfer_edges_to_term)
-                        && !is_edge_structural_observation
-                        && !has_obligation_access
-                        && (term_accepts_prov
-                            || (inst.provenance.operations.is_empty()
-                                && inst.provenance.values.is_empty()
-                                && inst.provenance.edges.is_empty()
-                                && !inst_has_work
-                                && !inst_has_obl))
-                        && ctx.provenance_prefix.can_move_between(
-                            block,
-                            &ctx.function.boundary_settlements,
-                            pos,
-                            block.instructions.len(),
-                            inst_has_work,
-                            inst_has_obl,
-                        )
-                        && ctx.usage.is_ssa_value(dst)
-                        && !is_entry_fixed(ctx.function, dst)
-                        && !ctx.origin_index.has_other(inst.id, dst)
-                        && !ctx.usage.has_tied_use(dst)
-                        && dst_only_unfixed_or_single_return_fixed
-                        && ctx.usage.is_not_edge_transported(dst);
+                        !ctx.indexes.usage.is_non_return_fixed(dst) && dst_return_fixed_uses <= 1;
                     let needs_return_fixed = dst_return_fixed_uses > 0;
-                    let foreign_call_load_allowed =
-                        !inst_belongs_to_foreign_call(ctx.sorted_foreign_ops, inst)
-                            || (matches!(slot, LocalStorageSlotId::Structural { .. })
-                                && inst.provenance.values.is_empty()
-                                && matches!(
-                                    ctx.function
-                                        .virtual_registers
-                                        .get(dst.0 as usize)
-                                        .map(|vreg| vreg.origin),
-                                    Some(VirtualRegisterOrigin::AbiTransport { .. })
-                                ));
-                    if can_forward
-                        && foreign_call_load_allowed
-                        && let Some(entry) = stored.iter().copied().find(|entry| {
+                    let matched_entry = if !stored.is_empty()
+                        && ctx.indexes.usage.is_ssa_value(dst)
+                        && !is_entry_fixed(ctx.function, dst)
+                        && !ctx.indexes.usage.has_tied_use(dst)
+                        && dst_only_unfixed_or_single_return_fixed
+                        && ctx.indexes.usage.is_not_edge_transported(dst)
+                    {
+                        stored.iter().copied().find(|entry| {
                             entry.slot == slot
                                 && entry.offset == total_off
                                 && entry.size == load_size
                                 && same_register_class_and_type(ctx.function, entry.register, dst)
                                 && preserves_exact_arithmetic_provenance(
                                     ctx.function,
-                                    ctx.usage,
+                                    &ctx.indexes.usage,
                                     dst,
                                     entry.register,
                                 )
@@ -1658,42 +1587,96 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                                         && ctx.fixed_use_assigned.get(entry.register.0 as usize)
                                             == Some(&false)))
                         })
-                    {
-                        if ctx.substitutions.is_empty() {
-                            ctx.substitutions
-                                .resize(ctx.function.virtual_registers.len(), None);
-                            ctx.deleted.resize(ctx.usage.instruction_bound, false);
-                            ctx.merged_term_prov.resize(ctx.function.blocks.len(), None);
-                        }
-                        if !term_accepts_prov
-                            || try_stage_merged_provenance(
-                                &mut ctx.merged_term_prov[block_idx],
-                                &terminator_instruction(&block.terminator).provenance,
-                                inst,
+                    } else {
+                        None
+                    };
+                    if let Some(entry) = matched_entry {
+                        let inst_has_work = !inst.provenance.work.is_empty();
+                        let inst_has_obl = inst.provenance.has_any_obligations();
+                        let has_obligation_access =
+                            ctx.indexes.inst_accesses.of(inst.id).iter().any(|&idx| {
+                                is_obligation_memory_role(
+                                    &ctx.function.memory_accesses[idx as usize].role,
+                                )
+                            });
+                        let is_edge_structural_observation =
+                            matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. })
+                                && matches!(
+                                    ctx.function
+                                        .virtual_registers
+                                        .get(dst.0 as usize)
+                                        .map(|vreg| vreg.origin),
+                                    Some(VirtualRegisterOrigin::StructuralObservation { .. })
+                                );
+                        let can_forward = (inst.provenance.edges.is_empty()
+                            || can_transfer_edges_to_term)
+                            && !is_edge_structural_observation
+                            && !has_obligation_access
+                            && (term_accepts_prov
+                                || (inst.provenance.operations.is_empty()
+                                    && inst.provenance.values.is_empty()
+                                    && inst.provenance.edges.is_empty()
+                                    && !inst_has_work
+                                    && !inst_has_obl))
+                            && ctx.provenance_prefix.can_move_between(
+                                block,
+                                &ctx.function.boundary_settlements,
+                                pos,
+                                block.instructions.len(),
+                                inst_has_work,
+                                inst_has_obl,
                             )
-                        {
-                            if needs_return_fixed
-                                && let Some(flag) =
-                                    ctx.fixed_use_assigned.get_mut(entry.register.0 as usize)
-                            {
-                                *flag = true;
+                            && (!inst_belongs_to_foreign_call(ctx.sorted_foreign_ops, inst)
+                                || (matches!(slot, LocalStorageSlotId::Structural { .. })
+                                    && inst.provenance.values.is_empty()
+                                    && matches!(
+                                        ctx.function
+                                            .virtual_registers
+                                            .get(dst.0 as usize)
+                                            .map(|vreg| vreg.origin),
+                                        Some(VirtualRegisterOrigin::AbiTransport { .. })
+                                    )))
+                            && !ctx
+                                .indexes
+                                .origin_index_has_other(ctx.function, inst.id, dst);
+                        if can_forward {
+                            if ctx.substitutions.is_empty() {
+                                ctx.substitutions
+                                    .resize(ctx.function.virtual_registers.len(), None);
+                                ctx.deleted
+                                    .resize(ctx.indexes.usage.instruction_bound, false);
+                                ctx.merged_term_prov.resize(ctx.function.blocks.len(), None);
                             }
-                            ctx.substitutions[dst.0 as usize] = Some(entry.register);
-                            ctx.deleted[inst.id.0 as usize] = true;
-                            *ctx.any_forwarded = true;
-                            continue;
+                            if !term_accepts_prov
+                                || try_stage_merged_provenance(
+                                    &mut ctx.merged_term_prov[block_idx],
+                                    &terminator_instruction(&block.terminator).provenance,
+                                    inst,
+                                )
+                            {
+                                if needs_return_fixed
+                                    && let Some(flag) =
+                                        ctx.fixed_use_assigned.get_mut(entry.register.0 as usize)
+                                {
+                                    *flag = true;
+                                }
+                                ctx.substitutions[dst.0 as usize] = Some(entry.register);
+                                ctx.deleted[inst.id.0 as usize] = true;
+                                *ctx.any_forwarded = true;
+                                continue;
+                            }
                         }
                     }
                     // Record unforwarded local loads so later identical reads in
                     // the same block or single-predecessor children reuse `dst`.
-                    if !stored.is_empty() {
+                    if !stored.is_empty() && (stored_reg_bloom & (1u64 << (dst.0 & 63))) != 0 {
                         stored.retain(|entry| entry.register != dst);
                     }
-                    if ctx.usage.is_ssa_value(dst)
+                    if ctx.indexes.usage.is_ssa_value(dst)
                         && !is_entry_fixed(ctx.function, dst)
-                        && !ctx.usage.has_tied_use(dst)
-                        && !ctx.usage.has_fixed_operand(dst)
-                        && ctx.usage.is_not_edge_transported(dst)
+                        && !ctx.indexes.usage.has_tied_use(dst)
+                        && !ctx.indexes.usage.has_fixed_operand(dst)
+                        && ctx.indexes.usage.is_not_edge_transported(dst)
                     {
                         if !stored.is_empty() {
                             stored.retain(|entry| {
@@ -1702,6 +1685,7 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                                     && entry.size == load_size)
                             });
                         }
+                        stored_reg_bloom |= 1u64 << (dst.0 & 63);
                         stored.push(TrackedLocalValue {
                             slot,
                             offset: total_off,
@@ -1721,7 +1705,8 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                 if matches!(
                     op.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                ) {
+                ) && (stored_reg_bloom & (1u64 << (op.virtual_register.0 & 63))) != 0
+                {
                     stored.retain(|entry| entry.register != op.virtual_register);
                 }
             }
@@ -1748,7 +1733,7 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                     continue;
                 }
             }
-            let indices = ctx.inst_accesses.of(inst.id);
+            let indices = ctx.indexes.inst_accesses.of(inst.id);
             if !is_plain_store_with_explicit_writes(
                 inst.kind,
                 &ctx.function.memory_accesses,
@@ -1804,6 +1789,10 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
         visited[block_idx] = true;
         scan_block(block_idx, &mut stored, ctx);
         if ctx.cfg.dom_children(block_idx).is_empty() {
+            if stored.capacity() > 0 {
+                stored.clear();
+                ctx.stored_pool.push(stored);
+            }
             return;
         }
         let block = &ctx.function.blocks[block_idx];
@@ -1816,7 +1805,7 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
         let can_propagate = !stored.is_empty()
             && terminator_is_pure_transfer(&block.terminator)
             && term.clobbers.is_empty()
-            && ctx.inst_accesses.of(term.id).is_empty();
+            && ctx.indexes.inst_accesses.of(term.id).is_empty();
         if can_propagate {
             for op in &term.operands {
                 if matches!(
@@ -1847,7 +1836,10 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                     let mut next = if child_pos + 1 == child_count {
                         std::mem::take(&mut stored)
                     } else {
-                        stored.clone()
+                        let mut buf = ctx.stored_pool.pop().unwrap_or_default();
+                        buf.clear();
+                        buf.extend_from_slice(&stored);
+                        buf
                     };
                     for binding in &succ.bindings {
                         if let SelectedValueTransport::Registers { parameter, .. } =
@@ -1892,59 +1884,71 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                     // modified on any such path, and tracked SSA registers cannot be
                     // redefined on edges. Avoiding cross-call propagation prevents
                     // extending local-slot live ranges across caller-saved clobbers.
-                    stored
-                        .iter()
-                        .copied()
-                        .filter(|entry| {
+                    let mut buf = ctx.stored_pool.pop().unwrap_or_default();
+                    buf.clear();
+                    for &entry in &stored {
+                        let summary_idx = if ctx.slot_safety.len() <= 8 {
+                            ctx.slot_safety
+                                .iter()
+                                .position(|summary| summary.slot == entry.slot)
+                        } else {
                             ctx.slot_safety
                                 .binary_search_by_key(&entry.slot, |summary| summary.slot)
                                 .ok()
-                                .is_some_and(|summary_idx| {
-                                    let summary = ctx.slot_safety[summary_idx];
-                                    !summary.escaped
-                                        && match summary.write_block {
-                                            SlotWriteBlock::Unwritten => true,
-                                            SlotWriteBlock::SingleBlock(write_block) => {
-                                                ctx.cfg.dominates(write_block as usize, block_idx)
-                                            }
-                                            SlotWriteBlock::MultipleBlocks => false,
-                                        }
-                                })
-                        })
-                        .collect()
+                        };
+                        if summary_idx.is_some_and(|idx| {
+                            let summary = ctx.slot_safety[idx];
+                            !summary.escaped
+                                && match summary.write_block {
+                                    SlotWriteBlock::Unwritten => true,
+                                    SlotWriteBlock::SingleBlock(write_block) => {
+                                        ctx.cfg.dominates(write_block as usize, block_idx)
+                                    }
+                                    SlotWriteBlock::MultipleBlocks => false,
+                                }
+                        }) {
+                            buf.push(entry);
+                        }
+                    }
+                    buf
                 } else {
-                    Vec::new()
+                    let mut buf = ctx.stored_pool.pop().unwrap_or_default();
+                    buf.clear();
+                    buf
                 }
             } else {
-                Vec::new()
+                let mut buf = ctx.stored_pool.pop().unwrap_or_default();
+                buf.clear();
+                buf
             };
             walk_dom_tree(child_idx, child_stored, ctx, visited);
+        }
+        if stored.capacity() > 0 {
+            stored.clear();
+            ctx.stored_pool.push(stored);
         }
     }
 
     let mut ctx = ForwardCtx {
         function,
-        inst_accesses,
-        usage,
-        origin_index,
+        indexes: &mut indexes,
         known_zero_ext_bytes,
-        non_return_fixed,
-        return_fixed_uses,
         fixed_use_assigned,
         local_addr,
         param_ptr,
         sorted_foreign_ops,
         cfg,
-        slot_safety: slot_safety.as_slice(),
+        slot_safety,
         any_block_has_call,
         block_has_call: block_has_call.as_slice(),
         call_reach_mark: call_reach_mark.as_mut_slice(),
-        call_reach_stack: &mut call_reach_stack,
+        call_reach_stack,
         call_reach_epoch: &mut call_reach_epoch,
         substitutions,
         deleted,
         merged_term_prov,
         provenance_prefix: &mut scratch.provenance_prefix,
+        stored_pool: &mut scratch.stored_pool,
         any_forwarded: &mut any_forwarded,
     };
 
@@ -1952,12 +1956,19 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
     visited.clear();
     visited.resize(function.blocks.len(), false);
     if let Some(entry_idx) = cfg.entry_idx {
-        walk_dom_tree(entry_idx, Vec::new(), &mut ctx, visited);
+        let mut root_buf = ctx.stored_pool.pop().unwrap_or_default();
+        root_buf.clear();
+        walk_dom_tree(entry_idx, root_buf, &mut ctx, visited);
     }
     for (block_idx, &was_visited) in visited.iter().enumerate() {
         if !was_visited {
-            let mut stored = Vec::new();
+            let mut stored = ctx.stored_pool.pop().unwrap_or_default();
+            stored.clear();
             scan_block(block_idx, &mut stored, &mut ctx);
+            if stored.capacity() > 0 {
+                stored.clear();
+                ctx.stored_pool.push(stored);
+            }
         }
     }
 
@@ -1974,8 +1985,8 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
     }
     apply_substitutions(function, substitutions);
     flush_merged_terminator_provenance(function, merged_term_prov);
-    remove_deleted_instructions(function, deleted);
-    index_pool.store_reusable(indexes);
+    let accesses_changed = remove_deleted_instructions(function, deleted);
+    index_pool.store_after_mutation(indexes, accesses_changed);
     true
 }
 

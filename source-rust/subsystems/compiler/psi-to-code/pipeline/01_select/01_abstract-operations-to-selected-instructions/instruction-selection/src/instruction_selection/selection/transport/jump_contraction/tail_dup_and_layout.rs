@@ -656,7 +656,10 @@ pub(super) fn tail_duplicate_empty_returns(
 /// double-hop `A -> b E -> mov -> b B` transfers into inline `mov; b B` (or
 /// zero-jump straight-line fallthrough when `B` is also unplaced) without
 /// disturbing `EdgeTransfer` ownership or spill-recovery invariants.
-pub(super) fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> bool {
+pub(super) fn order_blocks_for_fallthrough(
+    function: &mut SelectedFunction,
+    scratch: &mut super::FallthroughOrderScratch,
+) -> bool {
     const NONE_POS: u32 = u32::MAX;
     let count = function.blocks.len();
     if count <= 1 || count >= NONE_POS as usize {
@@ -668,7 +671,9 @@ pub(super) fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> b
         .map(|block| block.id.0 as usize)
         .max()
         .unwrap_or(0);
-    let mut id_to_pos = vec![NONE_POS; max_block_id + 1];
+    scratch.id_to_pos.reset();
+    scratch.id_to_pos.resize(max_block_id + 1, NONE_POS);
+    let id_to_pos = &mut *scratch.id_to_pos;
     for (block_pos, block) in function.blocks.iter().enumerate() {
         let slot = &mut id_to_pos[block.id.0 as usize];
         if *slot != NONE_POS {
@@ -685,8 +690,12 @@ pub(super) fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> b
     }
     let entry_pos = entry_pos_u32 as usize;
 
-    let mut ft_next = vec![NONE_POS; count];
-    let mut ft_prev = vec![NONE_POS; count];
+    scratch.ft_next.reset();
+    scratch.ft_next.resize(count, NONE_POS);
+    let ft_next = &mut *scratch.ft_next;
+    scratch.ft_prev.reset();
+    scratch.ft_prev.resize(count, NONE_POS);
+    let ft_prev = &mut *scratch.ft_prev;
     for (block_pos, block) in function.blocks.iter().enumerate() {
         if !is_conditional_branch(&block.terminator) {
             continue;
@@ -715,8 +724,10 @@ pub(super) fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> b
 
     // Decompose into atomic conditional-fallthrough chains and verify every
     // block belongs to an acyclic chain (matching Stage 12 `derive_order`).
-    let mut visited = vec![false; count];
-    let mut chain_tail = vec![NONE_POS; count];
+    let visited = scratch.visited.zeroed(count);
+    scratch.chain_tail.reset();
+    scratch.chain_tail.resize(count, NONE_POS);
+    let chain_tail = &mut *scratch.chain_tail;
     let mut visited_count = 0usize;
     for root in 0..count {
         if ft_prev[root] != NONE_POS {
@@ -744,8 +755,10 @@ pub(super) fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> b
 
     // Record each chain's preferred next root when its tail ends in an
     // unconditional `Jump` to another chain root.
-    let mut jump_next_root = vec![NONE_POS; count];
-    let mut remaining_jump_preds = vec![0u32; count];
+    scratch.jump_next_root.reset();
+    scratch.jump_next_root.resize(count, NONE_POS);
+    let jump_next_root = &mut *scratch.jump_next_root;
+    let remaining_jump_preds = scratch.remaining_jump_preds.zeroed(count);
     for root in 0..count {
         if ft_prev[root] != NONE_POS {
             continue;
@@ -768,15 +781,16 @@ pub(super) fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> b
         }
     }
 
-    let mut order = Vec::with_capacity(count);
-    let mut root_placed = vec![false; count];
+    scratch.order.reset();
+    let order = &mut scratch.order;
+    let root_placed = scratch.root_placed.zeroed(count);
     // Whenever `emit_chain` decrements `remaining_jump_preds[next_root]`, it
     // immediately places `next_root` if unplaced, so no unplaced root behind
     // `min_ready_root_hint` can ever transition to `remaining_jump_preds == 0`.
     let mut min_ready_root_hint = 0usize;
     let mut min_unplaced_root_hint = 0usize;
     let emit_chain = |start_root: usize,
-                      order: &mut Vec<usize>,
+                      order: &mut crate::graph_scratch::Slab<usize>,
                       root_placed: &mut [bool],
                       remaining_jump_preds: &mut [u32]| {
         let mut cur_root = start_root;
@@ -801,12 +815,7 @@ pub(super) fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> b
         }
     };
 
-    emit_chain(
-        entry_pos,
-        &mut order,
-        &mut root_placed,
-        &mut remaining_jump_preds,
-    );
+    emit_chain(entry_pos, order, root_placed, remaining_jump_preds);
     while order.len() < count {
         // Prefer an unplaced root with no unplaced predecessor chain jumping
         // to it (so an `EdgeTransfer` block stays paired after its source).
@@ -828,12 +837,7 @@ pub(super) fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> b
         let Some(next_root) = next_root else {
             return false;
         };
-        emit_chain(
-            next_root,
-            &mut order,
-            &mut root_placed,
-            &mut remaining_jump_preds,
-        );
+        emit_chain(next_root, order, root_placed, remaining_jump_preds);
     }
 
     if order
@@ -845,7 +849,7 @@ pub(super) fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> b
     }
 
     // Apply `order` in-place via cycle decomposition (`new[i] = old[order[i]]`).
-    let mut done = vec![false; count];
+    let done = scratch.done.zeroed(count);
     let mut rows: Vec<&mut selected_instructions::SelectedBlock> =
         function.blocks.iter_mut().collect();
     for start in 0..count {

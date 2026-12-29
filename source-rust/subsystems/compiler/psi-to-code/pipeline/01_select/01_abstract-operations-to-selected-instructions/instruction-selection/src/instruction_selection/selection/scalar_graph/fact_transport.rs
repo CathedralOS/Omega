@@ -270,6 +270,32 @@ impl SelectedPredecessorsCsr {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct FactTransportScratch {
+    definition_summaries: crate::graph_scratch::Slab<RegisterDefinitionSummary>,
+    pre_trap_check_registers: crate::graph_scratch::Slab<bool>,
+    trapping_reads: Vec<(VirtualRegisterId, ValueId, usize)>,
+    unnormalized: crate::graph_scratch::Slab<bool>,
+    taint_edges: crate::graph_scratch::Slab<(u32, u32)>,
+    canonical: crate::graph_scratch::Slab<bool>,
+    copy_edges: crate::graph_scratch::Slab<(u32, u32)>,
+    param_edges: crate::graph_scratch::Slab<(u32, u32)>,
+    remaining_incoming: crate::graph_scratch::Slab<u32>,
+    immediate_ready: crate::graph_scratch::Slab<u32>,
+    csr_offsets_a: crate::graph_scratch::Slab<u32>,
+    csr_targets_a: crate::graph_scratch::Slab<u32>,
+    csr_offsets_b: crate::graph_scratch::Slab<u32>,
+    csr_targets_b: crate::graph_scratch::Slab<u32>,
+    csr_cursors: crate::graph_scratch::Slab<u32>,
+    worklist: crate::graph_scratch::Slab<u32>,
+    single_def_registers: Vec<(VirtualRegisterId, ValueId)>,
+    source_blocks: Vec<BlockId>,
+    source_block_counts: Vec<(BlockId, u32)>,
+    registers_by_value: Vec<(ValueId, VirtualRegisterId)>,
+    block_slice_scratch: Vec<(VirtualRegisterId, ValueRange)>,
+}
+
+#[cfg(test)]
 pub(crate) fn project_function_selection_transport(
     selected: &SelectedFunction,
     source: &LegalizedScalarFunction,
@@ -278,9 +304,30 @@ pub(crate) fn project_function_selection_transport(
     normalize_entry_integers: bool,
     tracking: &SelectionFactTracking,
 ) -> FunctionSelectionTransport {
+    let mut scratch = FactTransportScratch::default();
+    project_function_selection_transport_with_scratch(
+        selected,
+        source,
+        scoped_ranges,
+        proved_value_ranges,
+        normalize_entry_integers,
+        tracking,
+        &mut scratch,
+    )
+}
+
+pub(crate) fn project_function_selection_transport_with_scratch(
+    selected: &SelectedFunction,
+    source: &LegalizedScalarFunction,
+    scoped_ranges: &ScopedValueRanges,
+    proved_value_ranges: &ProvedValueRanges,
+    normalize_entry_integers: bool,
+    tracking: &SelectionFactTracking,
+    scratch: &mut FactTransportScratch,
+) -> FunctionSelectionTransport {
     let register_count = selected.virtual_registers.len();
-    let mut definition_summaries = vec![RegisterDefinitionSummary::default(); register_count];
-    let mut pre_trap_check_registers = vec![false; register_count];
+    let definition_summaries = scratch.definition_summaries.zeroed(register_count);
+    let pre_trap_check_registers = scratch.pre_trap_check_registers.zeroed(register_count);
 
     for register in &selected.virtual_registers {
         let slot = register.id.0 as usize;
@@ -291,7 +338,8 @@ pub(crate) fn project_function_selection_transport(
             register.origin.is_entry_defined() || register.entry_fixed_view.is_some();
     }
 
-    let mut trapping_reads: Vec<(VirtualRegisterId, ValueId, usize)> = Vec::new();
+    let trapping_reads = &mut scratch.trapping_reads;
+    trapping_reads.clear();
     for block in &selected.blocks {
         let last_trapping_index = block
             .instructions
@@ -403,17 +451,43 @@ pub(crate) fn project_function_selection_transport(
         }
     }
 
-    let unnormalized_registers =
-        compute_unnormalized_entry_taint(selected, normalize_entry_integers);
-
-    let canonical_registers = propagate_canonical_registers(
+    let has_unnormalized = compute_unnormalized_entry_taint_into(
         selected,
-        &definition_summaries,
-        &tracking.canonical_registers,
-        &pre_trap_check_registers,
+        normalize_entry_integers,
+        &mut scratch.unnormalized,
+        &mut scratch.taint_edges,
+        &mut scratch.csr_offsets_a,
+        &mut scratch.csr_cursors,
+        &mut scratch.csr_targets_a,
+        &mut scratch.worklist,
     );
 
-    let mut single_def_registers: Vec<(VirtualRegisterId, ValueId)> = Vec::new();
+    propagate_canonical_registers_into(
+        selected,
+        definition_summaries,
+        &tracking.canonical_registers,
+        pre_trap_check_registers,
+        &mut scratch.canonical,
+        &mut scratch.copy_edges,
+        &mut scratch.param_edges,
+        &mut scratch.remaining_incoming,
+        &mut scratch.immediate_ready,
+        &mut scratch.csr_offsets_a,
+        &mut scratch.csr_targets_a,
+        &mut scratch.csr_offsets_b,
+        &mut scratch.csr_targets_b,
+        &mut scratch.csr_cursors,
+        &mut scratch.worklist,
+    );
+    let unnormalized_registers: &[bool] = if has_unnormalized {
+        &scratch.unnormalized
+    } else {
+        &[]
+    };
+    let canonical_registers: &[bool] = &scratch.canonical;
+
+    let single_def_registers = &mut scratch.single_def_registers;
+    single_def_registers.clear();
     let mut register_ranges: Vec<(VirtualRegisterId, ValueRange)> = Vec::new();
 
     for register in &selected.virtual_registers {
@@ -424,7 +498,7 @@ pub(crate) fn project_function_selection_transport(
         if !canonical_registers[slot] || pre_trap_check_registers[slot] {
             continue;
         }
-        if normalize_entry_integers && unnormalized_registers[slot] {
+        if has_unnormalized && unnormalized_registers[slot] {
             continue;
         }
         let summary = definition_summaries[slot];
@@ -449,8 +523,12 @@ pub(crate) fn project_function_selection_transport(
         scoped_ranges,
         proved_value_ranges,
         register_ranges,
-        &single_def_registers,
+        single_def_registers,
         &tracking.disqualified_refinement_blocks,
+        &mut scratch.source_blocks,
+        &mut scratch.source_block_counts,
+        &mut scratch.registers_by_value,
+        &mut scratch.block_slice_scratch,
     );
 
     FunctionSelectionTransport {
@@ -473,40 +551,52 @@ fn register_semantic_source_value(register: &VirtualRegister) -> Option<ValueId>
     }
 }
 
-fn build_u32_csr(node_count: usize, edges: &[(u32, u32)]) -> (Vec<u32>, Vec<u32>) {
+fn build_u32_csr_into(
+    node_count: usize,
+    edges: &[(u32, u32)],
+    offsets: &mut crate::graph_scratch::Slab<u32>,
+    cursors: &mut crate::graph_scratch::Slab<u32>,
+    targets: &mut crate::graph_scratch::Slab<u32>,
+) {
+    offsets.reset();
+    targets.reset();
     if edges.is_empty() {
-        return (Vec::new(), Vec::new());
+        return;
     }
-    let mut offsets = vec![0u32; node_count + 1];
+    let offsets_slice = offsets.zeroed(node_count + 1);
     for &(source, _) in edges {
-        offsets[source as usize + 1] += 1;
+        offsets_slice[source as usize + 1] += 1;
     }
     let mut running = 0u32;
-    for offset in &mut offsets[1..] {
+    for offset in &mut offsets_slice[1..] {
         running += *offset;
         *offset = running;
     }
-    let mut cursors = offsets[..node_count].to_vec();
-    let mut targets = vec![0u32; edges.len()];
+    let cursors_slice = cursors.zeroed(node_count);
+    cursors_slice.copy_from_slice(&offsets_slice[..node_count]);
+    let targets_slice = targets.zeroed(edges.len());
     for &(source, destination) in edges {
         let slot = source as usize;
-        let write_index = cursors[slot] as usize;
-        targets[write_index] = destination;
-        cursors[slot] = (write_index + 1) as u32;
+        let write_index = cursors_slice[slot] as usize;
+        targets_slice[write_index] = destination;
+        cursors_slice[slot] = (write_index + 1) as u32;
     }
-    (offsets, targets)
 }
 
-fn compute_unnormalized_entry_taint(
+fn compute_unnormalized_entry_taint_into(
     selected: &SelectedFunction,
     normalize_entry_integers: bool,
-) -> Vec<bool> {
-    let register_count = selected.virtual_registers.len();
-    let mut unnormalized = vec![false; register_count];
+    unnormalized_slab: &mut crate::graph_scratch::Slab<bool>,
+    edges: &mut crate::graph_scratch::Slab<(u32, u32)>,
+    offsets: &mut crate::graph_scratch::Slab<u32>,
+    cursors: &mut crate::graph_scratch::Slab<u32>,
+    targets: &mut crate::graph_scratch::Slab<u32>,
+    worklist: &mut crate::graph_scratch::Slab<u32>,
+) -> bool {
     if !normalize_entry_integers {
-        return unnormalized;
+        return false;
     }
-
+    let register_count = selected.virtual_registers.len();
     let mut has_tainted_seed = false;
     for register in &selected.virtual_registers {
         let slot = register.id.0 as usize;
@@ -517,15 +607,28 @@ fn compute_unnormalized_entry_taint(
             )
             && is_narrow_or_boolean_entry_scalar(register.scalar_type)
         {
-            unnormalized[slot] = true;
             has_tainted_seed = true;
+            break;
         }
     }
     if !has_tainted_seed {
-        return unnormalized;
+        return false;
+    }
+    let unnormalized = unnormalized_slab.zeroed(register_count);
+    for register in &selected.virtual_registers {
+        let slot = register.id.0 as usize;
+        if slot < register_count
+            && matches!(
+                register.origin,
+                VirtualRegisterOrigin::EntryParameter { .. }
+            )
+            && is_narrow_or_boolean_entry_scalar(register.scalar_type)
+        {
+            unnormalized[slot] = true;
+        }
     }
 
-    let mut edges: Vec<(u32, u32)> = Vec::new();
+    edges.reset();
     for block in &selected.blocks {
         let terminator = terminator_instruction(&block.terminator);
         for instruction in block.instructions.iter().chain(std::iter::once(terminator)) {
@@ -592,9 +695,9 @@ fn compute_unnormalized_entry_taint(
         }
     }
 
-    let (offsets, targets) = build_u32_csr(register_count, &edges);
+    build_u32_csr_into(register_count, edges, offsets, cursors, targets);
     if !targets.is_empty() {
-        let mut worklist: Vec<u32> = Vec::new();
+        worklist.reset();
         for (slot, &is_tainted) in unnormalized.iter().enumerate() {
             if is_tainted && offsets[slot] < offsets[slot + 1] {
                 worklist.push(slot as u32);
@@ -615,17 +718,29 @@ fn compute_unnormalized_entry_taint(
         }
     }
 
-    unnormalized
+    true
 }
 
-fn propagate_canonical_registers(
+#[allow(clippy::too_many_arguments)]
+fn propagate_canonical_registers_into(
     selected: &SelectedFunction,
     definition_summaries: &[RegisterDefinitionSummary],
     seeded_canonical: &[bool],
     pre_trap_check_registers: &[bool],
-) -> Vec<bool> {
+    canonical_slab: &mut crate::graph_scratch::Slab<bool>,
+    copy_edges: &mut crate::graph_scratch::Slab<(u32, u32)>,
+    param_edges: &mut crate::graph_scratch::Slab<(u32, u32)>,
+    remaining_incoming: &mut crate::graph_scratch::Slab<u32>,
+    immediate_ready: &mut crate::graph_scratch::Slab<u32>,
+    copy_offsets: &mut crate::graph_scratch::Slab<u32>,
+    copy_targets: &mut crate::graph_scratch::Slab<u32>,
+    param_offsets: &mut crate::graph_scratch::Slab<u32>,
+    param_targets: &mut crate::graph_scratch::Slab<u32>,
+    csr_cursors: &mut crate::graph_scratch::Slab<u32>,
+    worklist: &mut crate::graph_scratch::Slab<u32>,
+) {
     let register_count = selected.virtual_registers.len();
-    let mut canonical = vec![false; register_count];
+    let canonical = canonical_slab.zeroed(register_count);
     for (slot, &is_canonical) in seeded_canonical.iter().enumerate().take(register_count) {
         if is_canonical && !pre_trap_check_registers[slot] {
             canonical[slot] = true;
@@ -650,7 +765,7 @@ fn propagate_canonical_registers(
         None
     };
 
-    let mut copy_edges: Vec<(u32, u32)> = Vec::new();
+    copy_edges.reset();
     for block in &selected.blocks {
         for instruction in &block.instructions {
             if instruction.kind != SelectedInstructionKind::CopyI64 {
@@ -700,9 +815,9 @@ fn propagate_canonical_registers(
         }
     }
 
-    let mut param_edges: Vec<(u32, u32)> = Vec::new();
-    let mut remaining_incoming: Vec<u32> = Vec::new();
-    let mut immediate_ready: Vec<u32> = Vec::new();
+    param_edges.reset();
+    remaining_incoming.reset();
+    immediate_ready.reset();
     if let Some(incoming_csr) = &block_parameter_incoming {
         for register in &selected.virtual_registers {
             let slot = register.id.0 as usize;
@@ -753,18 +868,30 @@ fn propagate_canonical_registers(
     }
 
     if copy_edges.is_empty() && param_edges.is_empty() && immediate_ready.is_empty() {
-        return canonical;
+        return;
     }
 
-    let (copy_offsets, copy_targets) = build_u32_csr(register_count, &copy_edges);
-    let (param_offsets, param_targets) = build_u32_csr(register_count, &param_edges);
-    let mut worklist: Vec<u32> = Vec::new();
+    build_u32_csr_into(
+        register_count,
+        copy_edges,
+        copy_offsets,
+        csr_cursors,
+        copy_targets,
+    );
+    build_u32_csr_into(
+        register_count,
+        param_edges,
+        param_offsets,
+        csr_cursors,
+        param_targets,
+    );
+    worklist.reset();
     for (slot, &is_canonical) in canonical.iter().enumerate() {
         if is_canonical && !copy_targets.is_empty() && copy_offsets[slot] < copy_offsets[slot + 1] {
             worklist.push(slot as u32);
         }
     }
-    for slot in immediate_ready {
+    for &slot in immediate_ready.iter() {
         let index = slot as usize;
         if !canonical[index] {
             canonical[index] = true;
@@ -799,8 +926,6 @@ fn propagate_canonical_registers(
             }
         }
     }
-
-    canonical
 }
 
 // Fail closed on any non-64-bit scalar (including non-integer types) so raw
@@ -1114,6 +1239,7 @@ fn block_refinement_cfg_is_sound(
     true
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_selected_value_ranges(
     selected: &SelectedFunction,
     source: &LegalizedScalarFunction,
@@ -1122,6 +1248,10 @@ fn build_selected_value_ranges(
     register_ranges: Vec<(VirtualRegisterId, ValueRange)>,
     single_def_registers: &[(VirtualRegisterId, ValueId)],
     disqualified_refinement_blocks: &[BlockId],
+    source_blocks: &mut Vec<BlockId>,
+    source_block_counts: &mut Vec<(BlockId, u32)>,
+    registers_by_value: &mut Vec<(ValueId, VirtualRegisterId)>,
+    block_slice_scratch: &mut Vec<(VirtualRegisterId, ValueRange)>,
 ) -> Option<Arc<SelectedValueRanges>> {
     let mut block_offsets = Vec::new();
     let mut block_entries = Vec::new();
@@ -1137,19 +1267,21 @@ fn build_selected_value_ranges(
         && let Some(selected_predecessors) =
             SelectedPredecessorsCsr::build(selected, source.entry_block)
     {
-        let mut source_blocks: Vec<BlockId> = selected
-            .blocks
-            .iter()
-            .filter_map(|block| match block.origin {
-                SelectedBlockOrigin::Source(source_block_id) => Some(source_block_id),
-                SelectedBlockOrigin::Operation { .. }
-                | SelectedBlockOrigin::CaseDispatch { .. }
-                | SelectedBlockOrigin::EdgeTransfer { .. } => None,
-            })
-            .collect();
+        source_blocks.clear();
+        source_blocks.extend(
+            selected
+                .blocks
+                .iter()
+                .filter_map(|block| match block.origin {
+                    SelectedBlockOrigin::Source(source_block_id) => Some(source_block_id),
+                    SelectedBlockOrigin::Operation { .. }
+                    | SelectedBlockOrigin::CaseDispatch { .. }
+                    | SelectedBlockOrigin::EdgeTransfer { .. } => None,
+                }),
+        );
         source_blocks.sort_unstable();
-        let mut source_block_counts: Vec<(BlockId, u32)> = Vec::new();
-        for source_block_id in source_blocks {
+        source_block_counts.clear();
+        for &source_block_id in source_blocks.iter() {
             if let Some(last) = source_block_counts
                 .last_mut()
                 .filter(|(candidate, _)| *candidate == source_block_id)
@@ -1167,14 +1299,14 @@ fn build_selected_value_ranges(
         }
         let source_edges = collect_sorted_source_edges(source);
 
-        let mut registers_by_value: Vec<(ValueId, VirtualRegisterId)> = single_def_registers
-            .iter()
-            .filter_map(|&(register_id, source_value)| {
+        registers_by_value.clear();
+        registers_by_value.extend(single_def_registers.iter().filter_map(
+            |&(register_id, source_value)| {
                 let register = selected.virtual_register(register_id)?;
                 is_ranged_selected_scalar(register.scalar_type)
                     .then_some((source_value, register_id))
-            })
-            .collect();
+            },
+        ));
         registers_by_value.sort_unstable();
         // A parameter can have both its ABI register and a working copy.
         // Both passed the canonical, single-definition and normalization
@@ -1207,7 +1339,7 @@ fn build_selected_value_ranges(
         };
 
         let mut offsets_scratch: Vec<u32> = Vec::with_capacity(selected.blocks.len() + 1);
-        let mut block_slice_scratch: Vec<(VirtualRegisterId, ValueRange)> = Vec::new();
+        block_slice_scratch.clear();
         let mut overflowed_offsets = false;
 
         for block in &selected.blocks {
@@ -1224,7 +1356,7 @@ fn build_selected_value_ranges(
                     source,
                     block.id,
                     source_block_id,
-                    &source_block_counts,
+                    source_block_counts,
                     &disqualified_blocks,
                     &source_edges,
                     &selected_predecessors,
@@ -1284,7 +1416,7 @@ fn build_selected_value_ranges(
                 }
                 block_slice_scratch.truncate(write_index);
             }
-            block_entries.extend_from_slice(&block_slice_scratch);
+            block_entries.extend_from_slice(block_slice_scratch);
         }
 
         if !overflowed_offsets && (!block_entries.is_empty() || !orders.is_empty()) {

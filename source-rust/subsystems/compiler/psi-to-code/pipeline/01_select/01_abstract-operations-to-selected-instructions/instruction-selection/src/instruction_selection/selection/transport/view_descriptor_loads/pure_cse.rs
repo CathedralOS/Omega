@@ -757,8 +757,8 @@ impl PureCseScratch {
             return false;
         }
 
-        let mut indexes = index_pool.take_or_rebuild(function);
-        let _ = indexes.origin_index(function);
+        let has_memory_accesses = !function.memory_accesses.is_empty();
+        let mut indexes = index_pool.take_or_rebuild_with(function, has_memory_accesses);
         let cfg = shared_cfg.get_or_insert_with(|| {
             CfgDominators::compute_with_scratch(function, reusable_cfg.take(), cfg_scratch)
         });
@@ -874,13 +874,14 @@ impl PureCseScratch {
                     continue;
                 }
 
-                if ctx.inst_accesses.of(inst.id).is_empty()
-                    && let Some((expr, dst)) = pure_expr_of(inst, ctx.usage, &ctx.work.vregs)
+                if let Some((expr, dst)) = pure_expr_of(inst, &ctx.indexes.usage, &ctx.work.vregs)
+                    && (!ctx.has_memory_accesses
+                        || ctx.indexes.inst_accesses.of(inst.id).is_empty())
                     && !inst_in_sorted_foreign_call_ops(ctx.foreign_call_ops, inst)
-                    && ctx.usage.is_ssa_value(dst)
+                    && ctx.indexes.usage.is_ssa_value(dst)
                     && !is_entry_fixed(ctx.function, dst)
-                    && !ctx.usage.has_tied_use(dst)
-                    && !ctx.usage.has_fixed_operand(dst)
+                    && !ctx.indexes.usage.has_tied_use(dst)
+                    && !ctx.indexes.usage.has_fixed_operand(dst)
                 {
                     if ctx.max_cross_call_fp_consts > 0
                         && let PureExpr::MaterializeI64(bits) = expr
@@ -974,12 +975,11 @@ impl PureCseScratch {
                     let inst_has_work = !inst.provenance.work.is_empty();
                     let inst_has_obl = inst.provenance.has_any_obligations();
                     if let Some(prev_reg) = existing
-                        && ctx.usage.is_not_edge_transported(dst)
-                        && !ctx.origin_index.has_other(inst.id, dst)
+                        && ctx.indexes.usage.is_not_edge_transported(dst)
                         && same_register_class_and_type(ctx.function, prev_reg, dst)
                         && preserves_exact_arithmetic_provenance(
                             ctx.function,
-                            ctx.usage,
+                            &ctx.indexes.usage,
                             dst,
                             prev_reg,
                         )
@@ -997,6 +997,9 @@ impl PureCseScratch {
                             inst_has_work,
                             inst_has_obl,
                         )
+                        && !ctx
+                            .indexes
+                            .origin_index_has_other(ctx.function, inst.id, dst)
                     {
                         if ctx.work.deleted.is_empty() {
                             if ctx.work.vregs.len() < ctx.function.virtual_registers.len() {
@@ -1005,7 +1008,9 @@ impl PureCseScratch {
                                     PureCseVregSlot::default(),
                                 );
                             }
-                            ctx.work.deleted.resize(ctx.usage.instruction_bound, false);
+                            ctx.work
+                                .deleted
+                                .resize(ctx.indexes.usage.instruction_bound, false);
                         }
                         if term_accepts_prov
                             && !try_stage_merged_provenance(
@@ -1029,7 +1034,7 @@ impl PureCseScratch {
                         continue;
                     }
 
-                    if ctx.usage.is_not_edge_transported(dst) {
+                    if ctx.indexes.usage.is_not_edge_transported(dst) {
                         if let Some(fp_key) = fp_const_key
                             && !cross_call_fp_consts.iter().any(|&(k, r, _)| {
                                 k == fp_key && same_register_class_and_type(ctx.function, r, dst)
@@ -1076,9 +1081,8 @@ impl PureCseScratch {
         let mut ctx = CseContext {
             function,
             foreign_call_ops,
-            inst_accesses: &indexes.inst_accesses,
-            usage: &indexes.usage,
-            origin_index: &indexes.origin_index,
+            indexes: &mut indexes,
+            has_memory_accesses,
             cfg,
             any_block_has_call,
             max_cross_call_fp_consts,
@@ -1109,12 +1113,13 @@ impl PureCseScratch {
         }
         apply_vreg_slot_substitutions(function, &scratch.work.vregs);
         flush_merged_terminator_provenance_slots(function, &mut scratch.work.blocks);
-        remove_deleted_instructions(function, &scratch.work.deleted);
+        let accesses_changed = remove_deleted_instructions(function, &scratch.work.deleted);
+        indexes.invalidate_after_mutation(accesses_changed);
 
         // Clean up any pure `MaterializeI64` instructions that became dead after
         // reusing downstream `BitsToFloat32`/`BitsToFloat64` constants.
-        delete_dead_pure_materializations(function, foreign_call_ops);
-        index_pool.store_reusable(indexes);
+        delete_dead_pure_materializations_with_indexes(function, foreign_call_ops, &mut indexes);
+        index_pool.store_valid(indexes);
         true
     }
 }

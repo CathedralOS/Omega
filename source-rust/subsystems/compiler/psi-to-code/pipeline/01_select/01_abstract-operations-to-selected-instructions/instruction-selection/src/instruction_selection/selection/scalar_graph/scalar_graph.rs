@@ -1739,13 +1739,14 @@ pub(crate) fn select_function(
         &vector_ssa,
         environment,
     )?;
-    let transport = fact_transport::project_function_selection_transport(
+    let transport = fact_transport::project_function_selection_transport_with_scratch(
         &selected,
         source,
         immediate_constants.scoped_ranges(),
         proved_ranges,
         normalize_entry_integers,
         &fact_tracking,
+        &mut cleanup_scratch.fact_transport,
     );
     #[cfg(debug_assertions)]
     if let Some(selected_ranges) = transport.selected_value_ranges.as_deref() {
@@ -2162,10 +2163,15 @@ impl Builder<'_> {
         provenance
     }
 
+    #[inline]
     pub(crate) fn settle_provenance(
         &mut self,
         mut provenance: SelectedInstructionProvenance,
     ) -> SelectedInstructionProvenance {
+        if self.inlined_origins.is_none() && self.pending_provenance.is_empty() {
+            self.pending_attributed_obligations = 0;
+            return provenance;
+        }
         attribute_inlined_obligations(
             self.source_machine,
             self.inlined_origins,
@@ -2838,12 +2844,18 @@ impl Builder<'_> {
             if self.pending_result_origins.is_empty() {
                 continue;
             }
-            let Some(position) = self
-                .pending_result_origins
-                .iter()
-                .position(|register| *register == operand.virtual_register)
-            else {
-                continue;
+            let position = if self.pending_result_origins.last() == Some(&operand.virtual_register)
+            {
+                self.pending_result_origins.len() - 1
+            } else {
+                let Some(position) = self
+                    .pending_result_origins
+                    .iter()
+                    .position(|register| *register == operand.virtual_register)
+                else {
+                    continue;
+                };
+                position
             };
             let register = &mut self.registers[operand.virtual_register.0 as usize];
             let VirtualRegisterOrigin::InstructionResult {

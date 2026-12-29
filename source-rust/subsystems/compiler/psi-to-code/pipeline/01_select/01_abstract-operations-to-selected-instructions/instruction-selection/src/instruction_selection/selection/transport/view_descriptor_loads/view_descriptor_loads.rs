@@ -7,7 +7,9 @@ mod float_constant_hoist;
 #[path = "../local_slot_forwarding/local_slot_forwarding.rs"]
 mod local_slot_forwarding;
 
-use float_constant_hoist::{delete_dead_pure_materializations, hoist_loop_float_constants};
+use float_constant_hoist::{
+    delete_dead_pure_materializations_with_indexes, hoist_loop_float_constants,
+};
 use local_slot_forwarding::{
     LocalSlotScratch, eliminate_dead_local_slot_stores_with_indexes,
     forward_local_slot_loads_with_cfg_scratch,
@@ -175,6 +177,8 @@ pub(crate) struct CleanupScratch {
     available_words: Vec<(DescriptorWordKey, VirtualRegisterId)>,
     local_slot: LocalSlotScratch,
     pure_cse: PureCseScratch,
+    pub(crate) fact_transport:
+        crate::instruction_selection::selection::scalar_graph::fact_transport::FactTransportScratch,
     pub(crate) compaction: selected_instructions::compaction::CompactionScratch,
 }
 
@@ -200,39 +204,50 @@ pub(crate) struct ViewDescriptorCleanupContext<'a> {
 //    constant hoisting.
 #[derive(Default)]
 pub(super) struct CleanupIndexPool {
-    valid: Option<SharedCleanupIndexes>,
-    reusable: Option<SharedCleanupIndexes>,
+    indexes: Option<SharedCleanupIndexes>,
 }
 
 impl CleanupIndexPool {
     pub(super) fn from_reusable(reusable: Option<SharedCleanupIndexes>) -> Self {
-        Self {
-            valid: None,
-            reusable,
-        }
+        let indexes = reusable.map(|mut reused| {
+            reused.invalidate_all();
+            reused
+        });
+        Self { indexes }
     }
 
     pub(super) fn take_or_rebuild(&mut self, function: &SelectedFunction) -> SharedCleanupIndexes {
-        if let Some(valid) = self.valid.take() {
-            return valid;
-        }
-        if let Some(mut reused) = self.reusable.take() {
-            reused.rebuild(function);
-            return reused;
-        }
-        SharedCleanupIndexes::new(function)
+        self.take_or_rebuild_with(function, true)
+    }
+
+    pub(super) fn take_or_rebuild_with(
+        &mut self,
+        function: &SelectedFunction,
+        need_accesses: bool,
+    ) -> SharedCleanupIndexes {
+        let mut indexes = self
+            .indexes
+            .take()
+            .unwrap_or_else(SharedCleanupIndexes::empty);
+        indexes.ensure(function, need_accesses);
+        indexes
     }
 
     pub(super) fn store_valid(&mut self, indexes: SharedCleanupIndexes) {
-        self.valid = Some(indexes);
+        self.indexes = Some(indexes);
     }
 
-    pub(super) fn store_reusable(&mut self, indexes: SharedCleanupIndexes) {
-        self.reusable = Some(indexes);
+    pub(super) fn store_after_mutation(
+        &mut self,
+        mut indexes: SharedCleanupIndexes,
+        accesses_changed: bool,
+    ) {
+        indexes.invalidate_after_mutation(accesses_changed);
+        self.indexes = Some(indexes);
     }
 
     pub(super) fn into_reusable(self) -> Option<SharedCleanupIndexes> {
-        self.valid.or(self.reusable)
+        self.indexes
     }
 }
 
@@ -240,22 +255,61 @@ pub(super) struct SharedCleanupIndexes {
     pub(super) inst_accesses: InstructionAccessIndex,
     pub(super) usage: RegisterUsage,
     origin_index: selected_instructions::compaction::OriginInstructionIndex,
+    usage_valid: bool,
+    accesses_valid: bool,
     origins_valid: bool,
 }
 
 impl SharedCleanupIndexes {
+    #[cfg(test)]
     pub(super) fn new(function: &SelectedFunction) -> Self {
+        let mut indexes = Self::empty();
+        indexes.rebuild(function);
+        indexes
+    }
+
+    pub(super) fn empty() -> Self {
         Self {
-            inst_accesses: InstructionAccessIndex::new(function),
-            usage: RegisterUsage::new(function),
+            inst_accesses: InstructionAccessIndex::empty(),
+            usage: RegisterUsage::empty(),
             origin_index: Default::default(),
+            usage_valid: false,
+            accesses_valid: false,
             origins_valid: false,
         }
+    }
+
+    pub(super) fn ensure(&mut self, function: &SelectedFunction, need_accesses: bool) {
+        if !self.usage_valid {
+            self.usage.rebuild(function);
+            self.usage_valid = true;
+            self.origins_valid = false;
+        }
+        if need_accesses && !self.accesses_valid {
+            self.inst_accesses.rebuild(function);
+            self.accesses_valid = true;
+        }
+    }
+
+    pub(super) fn invalidate_after_mutation(&mut self, accesses_changed: bool) {
+        self.usage_valid = false;
+        self.origins_valid = false;
+        if accesses_changed {
+            self.accesses_valid = false;
+        }
+    }
+
+    pub(super) fn invalidate_all(&mut self) {
+        self.usage_valid = false;
+        self.accesses_valid = false;
+        self.origins_valid = false;
     }
 
     fn rebuild(&mut self, function: &SelectedFunction) {
         self.inst_accesses.rebuild(function);
         self.usage.rebuild(function);
+        self.usage_valid = true;
+        self.accesses_valid = true;
         self.origins_valid = false;
     }
 
@@ -275,6 +329,21 @@ impl SharedCleanupIndexes {
             self.origins_valid = true;
         }
         &self.origin_index
+    }
+
+    #[inline]
+    pub(super) fn origin_index_has_other(
+        &mut self,
+        function: &SelectedFunction,
+        instruction: SelectedInstructionId,
+        register: VirtualRegisterId,
+    ) -> bool {
+        if !self.origins_valid {
+            self.origin_index
+                .rebuild_from_references(function, self.usage.referenced());
+            self.origins_valid = true;
+        }
+        self.origin_index.has_other(instruction, register)
     }
 }
 
@@ -564,8 +633,8 @@ pub(crate) fn cleanup(
 
         if any_deleted {
             flush_merged_terminator_provenance_slots(function, blocks);
-            remove_deleted_instructions(function, deleted);
-            index_pool.store_reusable(indexes);
+            let accesses_changed = remove_deleted_instructions(function, deleted);
+            index_pool.store_after_mutation(indexes, accesses_changed);
             any_changed = true;
         } else {
             index_pool.store_valid(indexes);
@@ -644,14 +713,16 @@ pub(crate) fn cleanup(
     );
 }
 
-fn remove_deleted_instructions(function: &mut SelectedFunction, deleted: &[bool]) {
+fn remove_deleted_instructions(function: &mut SelectedFunction, deleted: &[bool]) -> bool {
     let is_deleted =
         |id: SelectedInstructionId| deleted.get(id.0 as usize).copied().unwrap_or(false);
 
     let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+    let prev_access_len = contracts.memory_accesses.len();
     contracts
         .memory_accesses
         .retain(|access| !is_deleted(access.instruction));
+    let accesses_changed = contracts.memory_accesses.len() != prev_access_len;
     let has_settlements = !contracts.boundary_settlements.is_empty();
 
     let mut settlement_remaps: Vec<(SelectedBlockId, Vec<u32>)> = Vec::new();
@@ -689,6 +760,7 @@ fn remove_deleted_instructions(function: &mut SelectedFunction, deleted: &[bool]
             }
         }
     }
+    accesses_changed
 }
 
 pub(super) fn entry_block_without_predecessors(function: &SelectedFunction) -> Option<usize> {
@@ -980,11 +1052,15 @@ pub(super) struct InstructionAccessIndex {
 }
 
 impl InstructionAccessIndex {
-    fn new(function: &SelectedFunction) -> Self {
-        let mut index = Self {
+    fn empty() -> Self {
+        Self {
             data: Vec::new(),
             offsets_len: 0,
-        };
+        }
+    }
+
+    fn new(function: &SelectedFunction) -> Self {
+        let mut index = Self::empty();
         index.rebuild(function);
         index
     }
@@ -1299,13 +1375,16 @@ fn compute_base_views(
     base_view
 }
 
-const REG_USAGE_USE_DEF: u8 = 1 << 0;
-const REG_USAGE_TIED_USE: u8 = 1 << 1;
-const REG_USAGE_FIXED_OPERAND: u8 = 1 << 2;
-const REG_USAGE_EDGE_TRANSPORTED: u8 = 1 << 3;
-const REG_USAGE_EXACT_ARITHMETIC: u8 = 1 << 4;
+const REG_USAGE_USE_DEF: u16 = 1 << 0;
+const REG_USAGE_TIED_USE: u16 = 1 << 1;
+const REG_USAGE_FIXED_OPERAND: u16 = 1 << 2;
+const REG_USAGE_EDGE_TRANSPORTED: u16 = 1 << 3;
+const REG_USAGE_EXACT_ARITHMETIC: u16 = 1 << 4;
 // Entry definitions and spill metadata alone do not anchor an instruction.
-const REG_USAGE_REFERENCED: u8 = 1 << 5;
+const REG_USAGE_REFERENCED: u16 = 1 << 5;
+const REG_USAGE_NON_RETURN_FIXED: u16 = 1 << 6;
+const REG_USAGE_RETURN_FIXED_ONE: u16 = 1 << 7;
+const REG_USAGE_RETURN_FIXED_MULTI: u16 = 1 << 8;
 
 #[derive(Clone, Copy, Default)]
 struct RegisterUsageSlot {
@@ -1313,7 +1392,7 @@ struct RegisterUsageSlot {
     inst_defs: u32,
     edge_defs: u32,
     uses: u32,
-    flags: u8,
+    flags: u16,
 }
 
 pub(super) struct RegisterUsage {
@@ -1322,13 +1401,27 @@ pub(super) struct RegisterUsage {
 }
 
 impl RegisterUsage {
+    fn empty() -> Self {
+        Self {
+            regs: Vec::new(),
+            instruction_bound: 0,
+        }
+    }
+
+    fn new(function: &SelectedFunction) -> Self {
+        let mut usage = Self::empty();
+        usage.rebuild(function);
+        usage
+    }
+
     fn record_inst(
         &mut self,
         operands: &[selected_instructions::SelectedOperand],
         is_exact_arithmetic: bool,
+        is_return_terminator: bool,
     ) {
         for operand in operands {
-            self.record_op(operand, is_exact_arithmetic);
+            self.record_op(operand, is_exact_arithmetic, is_return_terminator);
             if let Some(tied_idx) = operand.tied_to
                 && let Some(target) = operands
                     .get(tied_idx as usize)
@@ -1345,6 +1438,7 @@ impl RegisterUsage {
         &mut self,
         operand: &selected_instructions::SelectedOperand,
         is_exact_arithmetic: bool,
+        is_return_terminator: bool,
     ) {
         let Some(slot) = self.regs.get_mut(operand.virtual_register.0 as usize) else {
             return;
@@ -1352,6 +1446,15 @@ impl RegisterUsage {
         slot.flags |= REG_USAGE_REFERENCED;
         if operand.fixed_view.is_some() {
             slot.flags |= REG_USAGE_FIXED_OPERAND;
+            if is_return_terminator && operand.access == RegisterOperandAccess::Use {
+                if slot.flags & REG_USAGE_RETURN_FIXED_ONE != 0 {
+                    slot.flags |= REG_USAGE_RETURN_FIXED_MULTI;
+                } else {
+                    slot.flags |= REG_USAGE_RETURN_FIXED_ONE;
+                }
+            } else {
+                slot.flags |= REG_USAGE_NON_RETURN_FIXED;
+            }
         }
         if is_exact_arithmetic && !matches!(operand.access, RegisterOperandAccess::Def) {
             slot.flags |= REG_USAGE_EXACT_ARITHMETIC;
@@ -1371,15 +1474,6 @@ impl RegisterUsage {
                 slot.flags |= REG_USAGE_USE_DEF;
             }
         }
-    }
-
-    fn new(function: &SelectedFunction) -> Self {
-        let mut usage = Self {
-            regs: Vec::new(),
-            instruction_bound: 0,
-        };
-        usage.rebuild(function);
-        usage
     }
 
     fn rebuild(&mut self, function: &SelectedFunction) {
@@ -1410,9 +1504,20 @@ impl RegisterUsage {
         for block in &function.blocks {
             for inst in &block.instructions {
                 self.instruction_bound = self.instruction_bound.max(inst.id.0 as usize + 1);
-                self.record_inst(&inst.operands, is_exact_arithmetic_instruction(&inst.kind));
+                self.record_inst(
+                    &inst.operands,
+                    is_exact_arithmetic_instruction(&inst.kind),
+                    false,
+                );
             }
-            self.record_inst(&terminator_instruction(&block.terminator).operands, false);
+            self.record_inst(
+                &terminator_instruction(&block.terminator).operands,
+                false,
+                matches!(
+                    block.terminator,
+                    selected_instructions::SelectedTerminator::Return { .. }
+                ),
+            );
             for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
                 for binding in &succ.bindings {
                     if let SelectedValueTransport::Registers {
@@ -1534,6 +1639,28 @@ impl RegisterUsage {
         self.regs
             .get(virtual_register_id.0 as usize)
             .is_none_or(|slot| slot.flags & REG_USAGE_FIXED_OPERAND != 0)
+    }
+
+    #[inline]
+    pub(super) fn is_non_return_fixed(&self, virtual_register_id: VirtualRegisterId) -> bool {
+        self.regs
+            .get(virtual_register_id.0 as usize)
+            .is_none_or(|slot| slot.flags & REG_USAGE_NON_RETURN_FIXED != 0)
+    }
+
+    #[inline]
+    pub(super) fn return_fixed_uses(&self, virtual_register_id: VirtualRegisterId) -> u32 {
+        self.regs
+            .get(virtual_register_id.0 as usize)
+            .map_or(0, |slot| {
+                if slot.flags & REG_USAGE_RETURN_FIXED_MULTI != 0 {
+                    2
+                } else if slot.flags & REG_USAGE_RETURN_FIXED_ONE != 0 {
+                    1
+                } else {
+                    0
+                }
+            })
     }
 
     pub(super) fn is_not_edge_transported(&self, virtual_register_id: VirtualRegisterId) -> bool {
@@ -2226,11 +2353,9 @@ struct CseContext<'a> {
 
     foreign_call_ops: &'a [semantic_vocabulary::OperationId],
 
-    inst_accesses: &'a InstructionAccessIndex,
+    indexes: &'a mut SharedCleanupIndexes,
 
-    usage: &'a RegisterUsage,
-
-    origin_index: &'a selected_instructions::compaction::OriginInstructionIndex,
+    has_memory_accesses: bool,
 
     cfg: &'a CfgDominators,
 

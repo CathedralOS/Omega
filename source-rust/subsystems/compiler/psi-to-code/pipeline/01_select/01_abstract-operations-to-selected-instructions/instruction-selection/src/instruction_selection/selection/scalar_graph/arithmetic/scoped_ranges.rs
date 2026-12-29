@@ -115,9 +115,25 @@ impl ScopedValueRanges {
         let boolean_guards = BooleanGuards::analyze(source);
 
         // Compute RPO, reachability (`dfs_state[b] != 0`), and loop headers via indexed DFS from `entry_idx`.
-        let dfs_state = compute_cfg_order_into(source, entry_idx, scratch);
-        let rpo = &scratch.rpo;
-        let is_loop_header = &scratch.is_loop_header;
+        compute_cfg_order_into(source, entry_idx, scratch);
+        let ScopedRangesScratch {
+            rpo,
+            is_loop_header,
+            value_entries,
+            dfs_state,
+            outgoing_offsets,
+            outgoing_edges,
+            edge_bindings,
+            incoming_offsets,
+            edge_binding_ranges,
+            visited_block,
+            refined_scratch,
+            next_refinements_scratch,
+            ..
+        } = scratch;
+        let dfs_state: &[u8] = dfs_state;
+        let rpo = &*rpo;
+        let is_loop_header = &*is_loop_header;
         let any_loop_header = is_loop_header.iter().any(|&is_header| is_header);
 
         // Single fused pass over RPO collecting condition definitions, sealed
@@ -127,7 +143,6 @@ impl ScopedValueRanges {
             .unwrap_or_default();
         let mut analysis = Self::default();
         let mut cond_defs: Vec<(ValueId, ConditionDef)> = Vec::new();
-        let value_entries = &mut scratch.value_entries;
         value_entries.clear();
         for parameter in &source.parameters {
             if let Some(carrier) = carrier_range(parameter.scalar_type) {
@@ -321,12 +336,11 @@ impl ScopedValueRanges {
 
         // Build flat CSR outgoing/incoming edge tables and flat edge bindings.
         let mut guards = GuardComparisons::default();
-        let mut outgoing_offsets: Vec<u32> = Vec::with_capacity(num_blocks + 1);
+        outgoing_offsets.reset();
         outgoing_offsets.push(0);
-        let mut outgoing_edges: Vec<OutgoingEdge> =
-            Vec::with_capacity(num_blocks.saturating_mul(2));
-        let mut edge_bindings: Vec<(ValueId, ValueId)> = Vec::new();
-        let mut incoming_offsets: Vec<u32> = vec![0u32; num_blocks + 1];
+        outgoing_edges.clear();
+        edge_bindings.clear();
+        let incoming_offsets = incoming_offsets.zeroed(num_blocks + 1);
         let mut any_edge_guard = false;
 
         for (b_idx, block) in source.blocks.iter().enumerate() {
@@ -458,10 +472,10 @@ impl ScopedValueRanges {
             machine: source.machine,
             contracts: all_proved_ranges,
             guards: &guards,
-            incoming_offsets: &incoming_offsets,
+            incoming_offsets,
             incoming_edges: &incoming_edges,
-            outgoing_edges: &outgoing_edges,
-            edge_bindings: &edge_bindings,
+            outgoing_edges,
+            edge_bindings,
             loop_headers: is_loop_header,
             entry: entry_u32,
         }
@@ -472,16 +486,17 @@ impl ScopedValueRanges {
         } else {
             Vec::new()
         };
-        let mut edge_binding_ranges: Vec<Option<ValueRange>> = vec![None; edge_bindings.len()];
+        edge_binding_ranges.clear();
+        edge_binding_ranges.resize(edge_bindings.len(), None);
 
         let mut block_refinements: Vec<InlineRefinements> = if any_edge_guard {
             vec![InlineRefinements::Empty; num_blocks]
         } else {
             Vec::new()
         };
-        let mut visited_block = vec![false; num_blocks];
-        let mut refined_scratch: Vec<(ValueId, ValueRange)> = Vec::new();
-        let mut next_refinements_scratch: Vec<(ValueId, ValueRange)> = Vec::new();
+        let visited_block = visited_block.zeroed(num_blocks);
+        refined_scratch.clear();
+        next_refinements_scratch.clear();
 
         // Phase 1: Forward fixpoint with widening on loop headers.
         // On an acyclic reachable CFG (`!any_loop_header`), RPO is a topological
@@ -515,16 +530,16 @@ impl ScopedValueRanges {
                         block,
                         RangeJoinState {
                             incoming: incoming_slice,
-                            outgoing_edges: &outgoing_edges,
-                            edge_bindings: &edge_bindings,
-                            visited_block: &visited_block,
+                            outgoing_edges,
+                            edge_bindings,
+                            visited_block,
                             edge_refinements: &edge_refinements,
-                            edge_binding_ranges: &edge_binding_ranges,
+                            edge_binding_ranges,
                             value_slots: &value_slots,
                         },
                         value_entries,
                         current_refinements,
-                        &mut next_refinements_scratch,
+                        next_refinements_scratch,
                         JoinMode::Standard,
                         None,
                     );
@@ -552,7 +567,7 @@ impl ScopedValueRanges {
                     update_outgoing_edges(
                         OutgoingEdgeInputs {
                             outgoing: &outgoing_edges[edge_start..edge_end],
-                            edge_bindings: &edge_bindings,
+                            edge_bindings,
                             block_refinements: block_ref_slice,
                             guards: &guards,
                             value_slots: &value_slots,
@@ -563,8 +578,8 @@ impl ScopedValueRanges {
                         } else {
                             &mut []
                         },
-                        &mut edge_binding_ranges,
-                        &mut refined_scratch,
+                        edge_binding_ranges,
+                        refined_scratch,
                         None,
                     );
                 }
@@ -581,9 +596,9 @@ impl ScopedValueRanges {
                 source,
                 rpo,
                 RangeEdgeGraph {
-                    outgoing_offsets: &outgoing_offsets,
-                    outgoing_edges: &outgoing_edges,
-                    edge_bindings: &edge_bindings,
+                    outgoing_offsets,
+                    outgoing_edges,
+                    edge_bindings,
                     guards: &guards,
                 },
                 &value_slots,
@@ -612,16 +627,16 @@ impl ScopedValueRanges {
                         block,
                         RangeJoinState {
                             incoming: incoming_slice,
-                            outgoing_edges: &outgoing_edges,
-                            edge_bindings: &edge_bindings,
-                            visited_block: &visited_block,
+                            outgoing_edges,
+                            edge_bindings,
+                            visited_block,
                             edge_refinements: &edge_refinements,
-                            edge_binding_ranges: &edge_binding_ranges,
+                            edge_binding_ranges,
                             value_slots: &value_slots,
                         },
                         value_entries,
                         current_refinements,
-                        &mut next_refinements_scratch,
+                        next_refinements_scratch,
                         JoinMode::Standard,
                         Some(&mut changed_slots),
                     );
@@ -651,7 +666,7 @@ impl ScopedValueRanges {
                     update_outgoing_edges(
                         OutgoingEdgeInputs {
                             outgoing: &outgoing_edges[edge_start..edge_end],
-                            edge_bindings: &edge_bindings,
+                            edge_bindings,
                             block_refinements: block_ref_slice,
                             guards: &guards,
                             value_slots: &value_slots,
@@ -662,8 +677,8 @@ impl ScopedValueRanges {
                         } else {
                             &mut []
                         },
-                        &mut edge_binding_ranges,
-                        &mut refined_scratch,
+                        edge_binding_ranges,
+                        refined_scratch,
                         Some(&mut changed_targets),
                     );
                 }
@@ -706,16 +721,16 @@ impl ScopedValueRanges {
                                 block,
                                 RangeJoinState {
                                     incoming: incoming_slice,
-                                    outgoing_edges: &outgoing_edges,
-                                    edge_bindings: &edge_bindings,
-                                    visited_block: &visited_block,
+                                    outgoing_edges,
+                                    edge_bindings,
+                                    visited_block,
                                     edge_refinements: &edge_refinements,
-                                    edge_binding_ranges: &edge_binding_ranges,
+                                    edge_binding_ranges,
                                     value_slots: &value_slots,
                                 },
                                 value_entries,
                                 current_refinements,
-                                &mut next_refinements_scratch,
+                                next_refinements_scratch,
                                 if widen_here {
                                     JoinMode::Widen
                                 } else {
@@ -749,7 +764,7 @@ impl ScopedValueRanges {
                             update_outgoing_edges(
                                 OutgoingEdgeInputs {
                                     outgoing: &outgoing_edges[edge_start..edge_end],
-                                    edge_bindings: &edge_bindings,
+                                    edge_bindings,
                                     block_refinements: block_ref_slice,
                                     guards: &guards,
                                     value_slots: &value_slots,
@@ -760,8 +775,8 @@ impl ScopedValueRanges {
                                 } else {
                                     &mut []
                                 },
-                                &mut edge_binding_ranges,
-                                &mut refined_scratch,
+                                edge_binding_ranges,
+                                refined_scratch,
                                 Some(&mut changed_targets),
                             );
                         }
@@ -822,16 +837,16 @@ impl ScopedValueRanges {
                         block,
                         RangeJoinState {
                             incoming: incoming_slice,
-                            outgoing_edges: &outgoing_edges,
-                            edge_bindings: &edge_bindings,
-                            visited_block: &visited_block,
+                            outgoing_edges,
+                            edge_bindings,
+                            visited_block,
                             edge_refinements: &edge_refinements,
-                            edge_binding_ranges: &edge_binding_ranges,
+                            edge_binding_ranges,
                             value_slots: &value_slots,
                         },
                         value_entries,
                         current_refinements,
-                        &mut next_refinements_scratch,
+                        next_refinements_scratch,
                         JoinMode::Standard,
                         None,
                     );
@@ -860,7 +875,7 @@ impl ScopedValueRanges {
                     update_outgoing_edges(
                         OutgoingEdgeInputs {
                             outgoing: &outgoing_edges[edge_start..edge_end],
-                            edge_bindings: &edge_bindings,
+                            edge_bindings,
                             block_refinements: block_ref_slice,
                             guards: &guards,
                             value_slots: &value_slots,
@@ -871,8 +886,8 @@ impl ScopedValueRanges {
                         } else {
                             &mut []
                         },
-                        &mut edge_binding_ranges,
-                        &mut refined_scratch,
+                        edge_binding_ranges,
+                        refined_scratch,
                         None,
                     );
                 }
@@ -911,16 +926,16 @@ impl ScopedValueRanges {
                             block,
                             RangeJoinState {
                                 incoming: incoming_slice,
-                                outgoing_edges: &outgoing_edges,
-                                edge_bindings: &edge_bindings,
-                                visited_block: &visited_block,
+                                outgoing_edges,
+                                edge_bindings,
+                                visited_block,
                                 edge_refinements: &edge_refinements,
-                                edge_binding_ranges: &edge_binding_ranges,
+                                edge_binding_ranges,
                                 value_slots: &value_slots,
                             },
                             value_entries,
                             current_refinements,
-                            &mut next_refinements_scratch,
+                            next_refinements_scratch,
                             JoinMode::Narrow,
                             Some(&mut changed_slots),
                         );
@@ -948,7 +963,7 @@ impl ScopedValueRanges {
                         update_outgoing_edges(
                             OutgoingEdgeInputs {
                                 outgoing: &outgoing_edges[edge_start..edge_end],
-                                edge_bindings: &edge_bindings,
+                                edge_bindings,
                                 block_refinements: block_ref_slice,
                                 guards: &guards,
                                 value_slots: &value_slots,
@@ -959,8 +974,8 @@ impl ScopedValueRanges {
                             } else {
                                 &mut []
                             },
-                            &mut edge_binding_ranges,
-                            &mut refined_scratch,
+                            edge_binding_ranges,
+                            refined_scratch,
                             Some(&mut changed_targets),
                         );
                     }
@@ -1001,7 +1016,7 @@ impl ScopedValueRanges {
                                 refined_scratch.push((value_id, range));
                             }
                         }
-                        block_refinements[b_idx].replace_from_slice(&refined_scratch);
+                        block_refinements[b_idx].replace_from_slice(refined_scratch);
                     }
                     if !block_refinements[b_idx].is_empty() {
                         total_refinement_entries += block_refinements[b_idx].len();
@@ -1631,17 +1646,28 @@ pub(crate) struct ScopedRangesScratch {
     rpo: Vec<u32>,
     is_loop_header: Vec<bool>,
     value_entries: Vec<ValueSlotEntry>,
+    dfs_state: crate::graph_scratch::Slab<u8>,
+    dfs_stack: crate::graph_scratch::Slab<(u32, u32)>,
+    outgoing_offsets: crate::graph_scratch::Slab<u32>,
+    outgoing_edges: Vec<OutgoingEdge>,
+    edge_bindings: Vec<(ValueId, ValueId)>,
+    incoming_offsets: crate::graph_scratch::Slab<u32>,
+    edge_binding_ranges: Vec<Option<ValueRange>>,
+    visited_block: crate::graph_scratch::Slab<bool>,
+    refined_scratch: Vec<(ValueId, ValueRange)>,
+    next_refinements_scratch: Vec<(ValueId, ValueRange)>,
 }
 
 fn compute_cfg_order_into(
     source: &LegalizedScalarFunction,
     entry_index: usize,
     scratch: &mut ScopedRangesScratch,
-) -> Vec<u8> {
+) {
     let block_count = source.blocks.len();
     let entry_u32 = entry_index as u32;
     scratch.rpo.clear();
     scratch.is_loop_header.clear();
+    scratch.dfs_state.reset();
     if block_count == 1 {
         let mut cursor = 0u32;
         let mut self_loop = false;
@@ -1653,11 +1679,15 @@ fn compute_cfg_order_into(
         }
         scratch.rpo.push(entry_u32);
         scratch.is_loop_header.push(self_loop);
-        return if self_loop { vec![2u8] } else { Vec::new() };
+        if self_loop {
+            scratch.dfs_state.push(2u8);
+        }
+        return;
     }
-    let mut dfs_state = vec![0u8; block_count];
+    let dfs_state = scratch.dfs_state.zeroed(block_count);
     scratch.is_loop_header.resize(block_count, false);
-    let mut dfs_stack: Vec<(u32, u32)> = Vec::with_capacity(block_count.min(64));
+    let dfs_stack = &mut scratch.dfs_stack;
+    dfs_stack.reset();
 
     dfs_state[entry_index] = 1;
     dfs_stack.push((entry_u32, 0));
@@ -1683,7 +1713,6 @@ fn compute_cfg_order_into(
     }
 
     scratch.rpo.reverse();
-    dfs_state
 }
 
 #[derive(Clone, Copy)]
