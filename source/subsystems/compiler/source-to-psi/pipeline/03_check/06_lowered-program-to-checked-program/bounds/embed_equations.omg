@@ -7141,6 +7141,179 @@ public machine proves_call_requires(
         outcome
     }
 
+    machine proves_call_neq(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        caller_machine_idx: u32,
+        block_local_slot: u64,
+        callee_id: u32,
+        arg_base: u32,
+        row: |lowered_program|::EmbedEquation
+    ) -> bool8 {
+        let empty_instruction: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst { .. };
+        let valid_shape: bool8 = row.terms[0].first.kind == |lowered_program|::EMBED_ATOM_NONE && row.terms[1].first.kind == |lowered_program|::EMBED_ATOM_NONE
+            && row.terms[0].second.kind == |lowered_program|::EMBED_ATOM_PARAM && row.terms[1].second.kind == |lowered_program|::EMBED_ATOM_PARAM
+            && ((row.terms[0].coeff == 1i64 && row.terms[1].coeff == -1i64) || (row.terms[0].coeff == -1i64 && row.terms[1].coeff == 1i64));
+        let outcome: bool8 = match !valid_shape {
+            true -> false,
+            false -> {
+                let left_p: ValPoly = instantiate_atom(
+                    program,
+                    facts,
+                    verdict,
+                    caller_machine_idx,
+                    1u8,
+                    callee_id,
+                    arg_base,
+                    0u32,
+                    empty_instruction,
+                    row.terms[0].second
+                );
+                let right_p: ValPoly = instantiate_atom(
+                    program,
+                    facts,
+                    verdict,
+                    caller_machine_idx,
+                    1u8,
+                    callee_id,
+                    arg_base,
+                    0u32,
+                    empty_instruction,
+                    row.terms[1].second
+                );
+                let diff: ValPoly = val_poly_combine(left_p, right_p, -1i128);
+                let const_neq: bool8 = diff.valid && diff.term_count == 1u8 && diff.terms[0].first.kind == |flow|::VAL_ATOM_NONE && diff.terms[0].second.kind == |flow|::VAL_ATOM_NONE
+                    && diff.terms[0].coeff != 0i128;
+                let left_local: u32 = single_local_atom(left_p);
+                let right_local: u32 = single_local_atom(right_p);
+                let caller_neq: bool8 = left_local != 0u32 && right_local != 0u32 && left_local != right_local && (caller_has_embed_neq(
+                    program,
+                    caller_machine_idx,
+                    left_local,
+                    right_local,
+                    0u64,
+                    program.embed_equation_count
+                ) || caller_branch_neq(workspace, block_local_slot, left_local, right_local));
+                const_neq || caller_neq || actual_args_disjoint_ranges(
+                    program,
+                    verdict,
+                    callee_id,
+                    arg_base,
+                    row.terms[0].second.local,
+                    row.terms[1].second.local
+                )
+            }
+        };
+        outcome
+
+        machine single_local_atom(
+            poly: ValPoly
+        ) -> u32 {
+            let outcome: u32 = match poly.valid && poly.term_count == 1u8 && poly.terms[0].coeff == 1i128 && poly.terms[0].first.kind == |flow|::VAL_ATOM_NONE
+                    && poly.terms[0].second.kind == |flow|::VAL_ATOM_LOCAL && poly.terms[0].second.field == 0u32 {
+                true -> poly.terms[0].second.id,
+                false -> 0u32
+            };
+            outcome
+        }
+
+        machine caller_has_embed_neq(
+            program: @|lowered_program|::LoweredProgram,
+            caller_machine_idx: u32,
+            left_local: u32,
+            right_local: u32,
+            index: u64,
+            limit: u64
+        ) -> bool8
+            requires index <= limit
+            terminates by limit - index
+        {
+            let outcome: bool8 = match index >= limit || index >= program.embed_equations.length {
+                true -> false,
+                false -> {
+                    let eq_row: |lowered_program|::EmbedEquation = |lowered_program|::embed_equations_at(program, index);
+                    let matches_row: bool8 = eq_row.machine_id == caller_machine_idx && !eq_row.is_ensures && eq_row.relation == |lowered_program|::EMBED_REL_NEQ
+                        && eq_row.guard_kind == |lowered_program|::EMBED_GUARD_NONE && eq_row.term_count == 2u8 && eq_row.terms[0].first.kind == |lowered_program|::EMBED_ATOM_NONE
+                        && eq_row.terms[1].first.kind == |lowered_program|::EMBED_ATOM_NONE && eq_row.terms[0].second.kind == |lowered_program|::EMBED_ATOM_PARAM
+                        && eq_row.terms[1].second.kind == |lowered_program|::EMBED_ATOM_PARAM && ((eq_row.terms[0].coeff == 1i64 && eq_row.terms[1].coeff == -1i64)
+                        || (eq_row.terms[0].coeff == -1i64 && eq_row.terms[1].coeff == 1i64)) && ((eq_row.terms[0].second.local == left_local
+                        && eq_row.terms[1].second.local == right_local) || (eq_row.terms[0].second.local == right_local && eq_row.terms[1].second.local == left_local));
+                    match matches_row {
+                        true -> true,
+                        false -> caller_has_embed_neq(program, caller_machine_idx, left_local, right_local, index + 1u64, limit)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine caller_branch_neq(
+            workspace: @|flow|::MachineCheckWorkspace,
+            block_local: u64,
+            left_local: u32,
+            right_local: u32
+        ) -> bool8 {
+            let outcome: bool8 = match block_local < workspace.dominators.length {
+                false -> false,
+                true -> {
+                    let doms: |flow|::Dominators = |flow|::dominators_at(workspace, block_local);
+                    let ordering: |bounds|::Order = |bounds|::relative(
+                        |flow|::branches_slice(workspace),
+                        @doms.positive,
+                        @doms.negative,
+                        |bounds|::Operand { local: left_local, .. },
+                        |bounds|::Operand { local: right_local, .. }
+                    );
+                    !ordering.equal && (ordering.less || ordering.greater)
+                }
+            };
+            outcome
+        }
+
+        machine actual_args_disjoint_ranges(
+            program: @|lowered_program|::LoweredProgram,
+            verdict: @|checks|::CheckedProgramVerdict,
+            callee_id: u32,
+            arg_base: u32,
+            left_param_local: u32,
+            right_param_local: u32
+        ) -> bool8 {
+            let callee_slot: u64 = (callee_id as u64) -| 1u64;
+            let outcome: bool8 = match callee_id == 0u32 || callee_slot >= program.machines.length {
+                true -> false,
+                false -> {
+                    let callee_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_slot);
+                    let p_start: u64 = callee_row.local_start as u64;
+                    let p_count: u64 = callee_row.param_count as u64;
+                    let l_off: u64 = (left_param_local as u64) -| (p_start + 1u64);
+                    let r_off: u64 = (right_param_local as u64) -| (p_start + 1u64);
+                    let l_pos: u64 = (arg_base as u64) +| l_off;
+                    let r_pos: u64 = (arg_base as u64) +| r_off;
+                    match (left_param_local as u64) > p_start && (right_param_local as u64) > p_start && l_off < p_count && r_off < p_count && l_pos < (program.arg_count as u64)
+                            && l_pos < program.args.length && r_pos < (program.arg_count as u64) && r_pos < program.args.length {
+                        false -> false,
+                        true -> {
+                            let l_val: u64 = |lowered_program|::args_at(program, l_pos) as u64;
+                            let r_val: u64 = |lowered_program|::args_at(program, r_pos) as u64;
+                            match l_val > 0u64 && r_val > 0u64 && l_val <= |checks|::MAX_CHECKED_VALUES && r_val <= |checks|::MAX_CHECKED_VALUES
+                                    && |checks|::range_known_at(verdict, l_val - 1u64) && |checks|::range_known_at(verdict, r_val - 1u64) {
+                                false -> false,
+                                true -> {
+                                    let l_iv: |checks|::Interval = |checks|::value_range_at(verdict, l_val - 1u64);
+                                    let r_iv: |checks|::Interval = |checks|::value_range_at(verdict, r_val - 1u64);
+                                    l_iv.known && r_iv.known && (l_iv.maximum < r_iv.minimum || r_iv.maximum < l_iv.minimum)
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
     machine check_one_call_req(
         program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
@@ -7164,6 +7337,8 @@ public machine proves_call_requires(
                 let poly: ValPoly = instantiate_equation(program, facts, verdict, caller_machine_idx, 1u8, callee_id, arg_base, 0u32, empty_instruction, row);
                 proves_poly_le(program, facts, verdict, workspace, caller_machine_idx, block_local_slot, poly, active)
             },
+            row.relation == |lowered_program|::EMBED_REL_NEQ && row.term_count == 2u8 ->
+                proves_call_neq(program, facts, verdict, workspace, caller_machine_idx, block_local_slot, callee_id, arg_base, row),
             row.relation == |lowered_program|::EMBED_REL_MOD_ZERO && row.term_count == 2u8 -> {
                 let val_p: ValPoly = instantiate_atom(
                     program,

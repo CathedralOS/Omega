@@ -27,7 +27,7 @@ public machine record_predicate_summary(
     let parameter_first: u32 = declaration.parameters.start.arena_index -| 1u32;
     match {
         machine_sym == 0u32 || declaration.bodyless || declaration.generics.type_parameters.count != 0u32 || declaration.generics.lifetime_parameters.count != 0u32 -> {},
-        declaration.parameters.count != 1u32 || declaration.parameters.start.arena_index == 0u32 || declaration.clauses.count != 0u32 -> {},
+        (declaration.parameters.count != 1u32 && declaration.parameters.count != 2u32) || declaration.parameters.start.arena_index == 0u32 || declaration.clauses.count != 0u32 -> {},
         declaration.statements.count != 1u32 || statement_first == 0u64 || declaration.statements.start.generation != generation -> {},
         statement_first >(tables.statements.handle_count as u64) || statement_first > tables.statements.handles.length -> {},
         program.predicate_summary_count >= |lowered_program|::MAX_PREDICATE_SUMMARIES -> {},
@@ -50,62 +50,152 @@ public machine record_predicate_summary(
                         generation
                     );
                     let slot: u64 = |exprs|::expression_slot(@tables.expressions, expression, generation);
-                    match slot < tables.expressions.nodes.length && slot < typed.expr_types.length && slot < prepared.expr_const.length && slot < typed.call_targets.length
-                            && |typed_syntax_side_table|::call_targets_get(typed, slot) == 0 && |typed_syntax_side_table|::is_boolean_type(
-                            @typed.pool,
-                            |typed_syntax_side_table|::expr_types_get(typed, slot)
-                        ) {
+                    match declaration.parameters.count == 2u32 {
                         true -> {
-                            let summary: |lowered_program|::PredicateSummary = classify_predicate_body(
-                                tables,
+                            let second_parameter_symbol: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
                                 resolved,
-                                typed,
-                                prepared,
                                 machine_sym,
-                                parameter_symbol,
-                                slot,
-                                generation,
-                                program
+                                parameter_first +| 1u32,
+                                |resolved_syntax_side_table|::KIND_PARAMETER
                             );
-                            match summary.kind != |lowered_program|::PRED_KIND_NONE {
+                            match second_parameter_symbol != 0u32 && second_parameter_symbol != parameter_symbol && slot < tables.expressions.nodes.length
+                                    && slot < typed.expr_types.length && slot < prepared.expr_const.length && slot < typed.call_targets.length
+                                    && |typed_syntax_side_table|::call_targets_get(typed, slot) == 0 && |typed_syntax_side_table|::is_boolean_type(
+                                    @typed.pool,
+                                    |typed_syntax_side_table|::expr_types_get(typed, slot)
+                                ) {
                                 true -> {
-                                    _ = |lowered_program|::append_predicate_summary(program, summary);
-                                },
-                                false -> {}
-                            }
-                        },
-                        false -> {
-                            let fields: |relocation|::PageHandleSpan = match slot < tables.expressions.nodes.length {
-                                false -> |relocation|::PageHandleSpan { .. },
-                                true ->
-                                    match |exprs|::expr_nodes_get(@tables.expressions, slot) {
-                                        |exprs|::ExpressionNode::StructLiteral { slot as literal } if (literal as u64) < tables.expressions.struct_literals.length ->
-                                            |exprs|::expr_struct_literals_get(@tables.expressions, literal as u64).fields,
-                                        _ -> |relocation|::PageHandleSpan { .. }
-                                    }
-                            };
-                            match fields.start.generation == generation && fields.start.arena_index > 0u32 {
-                                true ->
-                                    record_boolean_fields(
+                                    let binary_summary: |lowered_program|::PredicateSummary = classify_binary_param_equality(
                                         tables,
                                         resolved,
                                         typed,
                                         machine_sym,
                                         parameter_symbol,
-                                        generation,
+                                        second_parameter_symbol,
                                         slot,
-                                        (fields.start.arena_index - 1u32) as u64,
-                                        fields.count as u64,
-                                        program
-                                    ),
+                                        generation
+                                    );
+                                    match binary_summary.kind != |lowered_program|::PRED_KIND_NONE {
+                                        true -> {
+                                            _ = |lowered_program|::append_predicate_summary(program, binary_summary);
+                                        },
+                                        false -> {}
+                                    };
+                                },
                                 false -> {}
                             };
-                        }
-                    }
+                        },
+                        false ->
+                            match slot < tables.expressions.nodes.length && slot < typed.expr_types.length && slot < prepared.expr_const.length
+                                    && slot < typed.call_targets.length && |typed_syntax_side_table|::call_targets_get(typed, slot) == 0 && |typed_syntax_side_table|::is_boolean_type(
+                                    @typed.pool,
+                                    |typed_syntax_side_table|::expr_types_get(typed, slot)
+                                ) {
+                                true -> {
+                                    let summary: |lowered_program|::PredicateSummary = classify_predicate_body(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        machine_sym,
+                                        parameter_symbol,
+                                        slot,
+                                        generation,
+                                        program
+                                    );
+                                    match summary.kind != |lowered_program|::PRED_KIND_NONE {
+                                        true -> {
+                                            _ = |lowered_program|::append_predicate_summary(program, summary);
+                                        },
+                                        false -> {}
+                                    }
+                                },
+                                false -> {
+                                    let fields: |relocation|::PageHandleSpan = match slot < tables.expressions.nodes.length {
+                                        false -> |relocation|::PageHandleSpan { .. },
+                                        true ->
+                                            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                                                |exprs|::ExpressionNode::StructLiteral { slot as literal } if (literal as u64) < tables.expressions.struct_literals.length ->
+                                                    |exprs|::expr_struct_literals_get(@tables.expressions, literal as u64).fields,
+                                                _ -> |relocation|::PageHandleSpan { .. }
+                                            }
+                                    };
+                                    match fields.start.generation == generation && fields.start.arena_index > 0u32 {
+                                        true ->
+                                            record_boolean_fields(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                machine_sym,
+                                                parameter_symbol,
+                                                generation,
+                                                slot,
+                                                (fields.start.arena_index - 1u32) as u64,
+                                                fields.count as u64,
+                                                program
+                                            ),
+                                        false -> {}
+                                    };
+                                }
+                            }
+                    };
                 }
             }
         }
     };
+
+    // Pure two-parameter scalar equality/inequality predicate (`a != b` or `a == b`).
+    machine classify_binary_param_equality(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        machine_symbol: u32,
+        first_parameter: u32,
+        second_parameter: u32,
+        slot: u64,
+        generation: u32
+    ) -> |lowered_program|::PredicateSummary {
+        let missing: |lowered_program|::PredicateSummary = |lowered_program|::PredicateSummary { kind: |lowered_program|::PRED_KIND_NONE, .. };
+        let outcome: |lowered_program|::PredicateSummary = match slot >= tables.expressions.nodes.length {
+            true -> missing,
+            false ->
+                match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                    |exprs|::ExpressionNode::Binary { expression } if !expression.negation && ((expression.operator in |exprs|::BinaryOperator::NotEqual) || (expression.operator in |exprs|::BinaryOperator::Equal)) -> {
+                        let left: u64 = |exprs|::expression_slot(@tables.expressions, expression.left, generation);
+                        let right: u64 = |exprs|::expression_slot(@tables.expressions, expression.right, generation);
+                        match left < slot && right < slot && left < tables.expressions.nodes.length && right < tables.expressions.nodes.length
+                                && left < resolved.expr_syms.length && right < resolved.expr_syms.length && left < typed.expr_types.length && right < typed.expr_types.length
+                                && (|exprs|::expr_nodes_get(@tables.expressions, left) in |exprs|::ExpressionNode::Name) && (|exprs|::expr_nodes_get(
+                                @tables.expressions,
+                                right
+                            ) in |exprs|::ExpressionNode::Name) {
+                            false -> missing,
+                            true -> {
+                                let left_symbol: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, left);
+                                let right_symbol: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, right);
+                                let left_type: u32 = |typed_syntax_side_table|::expr_types_get(typed, left);
+                                let right_type: u32 = |typed_syntax_side_table|::expr_types_get(typed, right);
+                                let matches_pair: bool8 = (left_symbol == first_parameter && right_symbol == second_parameter) || (left_symbol == second_parameter
+                                    && right_symbol == first_parameter);
+                                let scalar_int: bool8 = left_type == right_type && |typed_syntax_side_table|::type_kind(@typed.pool, left_type) == |typed_syntax_side_table|::TY_KIND_INT;
+                                match matches_pair && scalar_int {
+                                    true ->
+                                        |lowered_program|::PredicateSummary {
+                                            machine_symbol: machine_symbol,
+                                            kind: |lowered_program|::PRED_KIND_PARAM_NEQ,
+                                            expected_bool: expression.operator in |exprs|::BinaryOperator::NotEqual,
+                                            ..
+                                        },
+                                    false -> missing
+                                }
+                            }
+                        }
+                    },
+                    _ -> missing
+                }
+        };
+        outcome
+    }
 
     // An unconditional record literal can preserve a boolean argument at a
     // specific field. Match the resolved initializer, never its position.
@@ -566,6 +656,50 @@ public data Application [copy] {
     callee: u32;
     summary: |lowered_program|::PredicateSummary;
     argument: u64;
+}
+
+public data BinaryApplication [copy] {
+    callee: u32;
+    summary: |lowered_program|::PredicateSummary;
+    first_argument: u64;
+    second_argument: u64;
+}
+
+public machine lookup_binary(
+    tables: @|trees|::SyntaxTreeTables,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    call_slot: u64,
+    call: |exprs|::TableCallExpression,
+    program: @|lowered_program|::LoweredProgram
+) -> BinaryApplication {
+    let missing: BinaryApplication = BinaryApplication { .. };
+    let generation: u32 = tables.text.sources[0].generation;
+    let callee: u32 = predicate_callee(prepared, call_slot);
+    let first: u64 = call.arguments.start.arena_index as u64;
+    let outcome: BinaryApplication = match {
+        callee == 0 || call.receiver.arena_index != 0 || call.arguments.count != 2 || call.machine_arguments.count != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
+            missing,
+        call.arguments.start.generation != generation || first == 0 || first + 1u64 >(tables.expressions.handle_count as u64) || first + 1u64 > tables.expressions.expression_handles.length ->
+            missing,
+        _ -> {
+            let first_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first - 1u64);
+            let second_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first);
+            let first_index: u64 = first_handle.arena_index as u64;
+            let second_index: u64 = second_handle.arena_index as u64;
+            match first_handle.generation == generation && second_handle.generation == generation && first_index > 0u64 && second_index > 0u64
+                    && first_index <= call_slot && second_index <= call_slot && call_slot < tables.expressions.count && call_slot < tables.expressions.nodes.length {
+                true ->
+                    BinaryApplication {
+                        callee: callee,
+                        summary: |lowered_program|::find_predicate_summary(program, callee),
+                        first_argument: first_index - 1u64,
+                        second_argument: second_index - 1u64
+                    },
+                false -> missing
+            }
+        }
+    };
+    outcome
 }
 
 public machine lookup(

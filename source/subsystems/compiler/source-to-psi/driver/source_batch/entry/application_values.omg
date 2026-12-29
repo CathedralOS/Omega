@@ -144,7 +144,8 @@ machine supported_boolean_operation(
                 shared_bytes(@typed.pool, left_operand) && shared_bytes(@typed.pool, right_operand) -> equality,
                 logical -> false,
                 left_operand == |typed_syntax_side_table|::TYPE_ADDRESS || right_operand == |typed_syntax_side_table|::TYPE_ADDRESS ->
-                    left_operand == right_operand && (equality || order),
+                    (left_operand == right_operand || left_operand == |typed_syntax_side_table|::TYPE_UNTYPED_INT || right_operand == |typed_syntax_side_table|::TYPE_UNTYPED_INT)
+                        && (equality || order),
                 left_operand == |typed_syntax_side_table|::TYPE_UNTYPED_FLOAT -> float_scalar(typed, right_operand),
                 right_operand == |typed_syntax_side_table|::TYPE_UNTYPED_FLOAT -> float_scalar(typed, left_operand),
                 float_scalar(typed, left_operand) && float_scalar(typed, right_operand) -> left_operand == right_operand && (equality || order),

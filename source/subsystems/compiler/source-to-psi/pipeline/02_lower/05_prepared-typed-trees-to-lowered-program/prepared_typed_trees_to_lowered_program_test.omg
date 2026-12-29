@@ -29,6 +29,8 @@ use private_progress.omg;
 use read/coverage/finite_coverage.omg as coverage;
 use read/coverage/match_rows.omg;
 use read/proofs/embed_equations.omg;
+use read/proofs/predicate_summaries.omg;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
 use read/storage/record_storage.omg;
 
 public trait PreparedTypedTreesToLoweredProgramTests {
@@ -1403,4 +1405,175 @@ machine check_mixed_result_guard(
             |typed_syntax_side_table|::TYPE_BOOL
         );
     }
+}
+
+public machine test_binary_distinct_predicate_summary_and_embed_neq_twins()
+    satisfies PreparedTypedTreesToLoweredProgramTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Positive: `machine distinct(a: u64, b: u64) -> bool8 { a != b }` summarizes to
+    // PRED_KIND_PARAM_NEQ and `requires distinct(x, y) == true` lowers to EMBED_REL_NEQ
+    // with `residual_requires == false`.
+    // Negative twins: `a <= b` produces NO summary; `distinct(x, y) == false` leaves
+    // `residual_requires == true` with no EMBED_REL_NEQ emitted (fail-closed).
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+    mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+
+    let pred_sym: u32 = |support|::declare_indexed_machine(@mutable resolved, 10u32, 0u32, 0u64, 8u64);
+    let p_a: u32 = |support|::declare_indexed_parameter(@mutable resolved, pred_sym, 11u32, 0u32, 0u64, 1u64);
+    let p_b: u32 = |support|::declare_indexed_parameter(@mutable resolved, pred_sym, 12u32, 1u32, 0u64, 1u64);
+    let owner_sym: u32 = |support|::declare_indexed_machine(@mutable resolved, 20u32, 1u32, 0u64, 8u64);
+    let o_x: u32 = |support|::declare_indexed_parameter(@mutable resolved, owner_sym, 21u32, 2u32, 0u64, 1u64);
+    let o_y: u32 = |support|::declare_indexed_parameter(@mutable resolved, owner_sym, 22u32, 3u32, 0u64, 1u64);
+
+    // Predicate body expressions: 0 = a, 1 = b, 2 = (a <= b) / (a != b)
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 0u64, p_a, |typed_syntax_side_table|::TYPE_U64);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 1u64, p_b, |typed_syntax_side_table|::TYPE_U64);
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        2u64,
+        |expression_values|::BinaryOperator::LessOrEqual,
+        |support|::make_indexed_handle(1u64),
+        |support|::make_indexed_handle(2u64),
+        |typed_syntax_side_table|::TYPE_BOOL
+    );
+    |flow|::stmt_statements_set(@mutable tables.statements, 0u64, |flow|::StatementNode::Expression { expression: |support|::make_indexed_handle(3u64) });
+    |flow|::stmt_handles_set(@mutable tables.statements, 0u64, |support|::make_indexed_handle(1u64));
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+
+    let decl: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        parameters: |relocation|::PageHandleSpan { start: |support|::make_indexed_handle(1u64), count: 2u32 },
+        statements: |relocation|::PageHandleSpan { start: |support|::make_indexed_handle(1u64), count: 1u32 },
+        ..
+    };
+
+    // Negative twin 1: `a <= b` MUST NOT produce a predicate summary.
+    tables.expressions.count = 3u64;
+    |predicate_summaries|::record_predicate_summary(@tables, @resolved, @typed, @prepared, decl, pred_sym, @mutable program);
+    |support|::require_ok(program.predicate_summary_count == 0u64);
+
+    // Positive: `a != b` produces PRED_KIND_PARAM_NEQ with expected_bool == true.
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        2u64,
+        |expression_values|::BinaryOperator::NotEqual,
+        |support|::make_indexed_handle(1u64),
+        |support|::make_indexed_handle(2u64),
+        |typed_syntax_side_table|::TYPE_BOOL
+    );
+    |predicate_summaries|::record_predicate_summary(@tables, @resolved, @typed, @prepared, decl, pred_sym, @mutable program);
+    |support|::require_ok(program.predicate_summary_count == 1u64);
+    let summary: |lowered_program|::PredicateSummary = |lowered_program|::predicate_summaries_at(@program, 0u64);
+    |support|::require_ok(summary.machine_symbol == pred_sym && summary.kind == |lowered_program|::PRED_KIND_PARAM_NEQ && summary.expected_bool);
+
+    // Build caller machine with params o_x, o_y and lower `requires distinct(o_x, o_y) == true`.
+    let x_local: u32 = |lowered_program|::append_local(@mutable program, o_x, |typed_syntax_side_table|::TYPE_U64, true, false);
+    let y_local: u32 = |lowered_program|::append_local(@mutable program, o_y, |typed_syntax_side_table|::TYPE_U64, true, false);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: owner_sym,
+            return_type: |typed_syntax_side_table|::TYPE_UNIT,
+            local_start: 0u32,
+            param_count: 2u32,
+            local_count: 2u32,
+            ..
+        }
+    );
+
+    // Spec 1 points to pred_sym (0 type args).
+    |prepared_syntax_side_table|::spec_template_sym_set(@mutable prepared.specs, 0u64, pred_sym);
+    |prepared_syntax_side_table|::spec_arg_count_set(@mutable prepared.specs, 0u64, 0u32);
+    prepared.specs.count = 1u32;
+
+    // Expressions: 3 = o_x, 4 = o_y, 5 = distinct(o_x, o_y), 6 = true, 7 = (distinct == true), 8 = false, 9 = (distinct == false)
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 3u64, o_x, |typed_syntax_side_table|::TYPE_U64);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 4u64, o_y, |typed_syntax_side_table|::TYPE_U64);
+    |expression_values|::expr_expression_handles_set(@mutable tables.expressions, 0u64, |support|::make_indexed_handle(4u64));
+    |expression_values|::expr_expression_handles_set(@mutable tables.expressions, 1u64, |support|::make_indexed_handle(5u64));
+    tables.expressions.handle_count = 2u32;
+    |expression_values|::expr_call_expressions_set(
+        @mutable tables.expressions,
+        0u64,
+        |expression_values|::TableCallExpression {
+            arguments: |relocation|::PageHandleSpan { start: |support|::make_indexed_handle(1u64), count: 2u32 },
+            ..
+        }
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 5u64, |expression_values|::ExpressionNode::Call { slot: 0u32 });
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 5u64, |typed_syntax_side_table|::TYPE_BOOL);
+    |prepared_syntax_side_table|::calls_set(
+        @mutable prepared,
+        5u64,
+        |prepared_syntax_side_table|::PreparedCall {
+            target: |prepared_syntax_side_table|::CallTarget::Machine { spec: 1u32 },
+            ..
+        }
+    );
+    |prepared_syntax_side_table|::expr_const_set(
+        @mutable prepared,
+        6u64,
+        |prepared_syntax_side_table|::ConstValue {
+            kind: |prepared_syntax_side_table|::CONST_BOOL,
+            bool_val: true,
+            ..
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 6u64, |typed_syntax_side_table|::TYPE_BOOL);
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        7u64,
+        |expression_values|::BinaryOperator::Equal,
+        |support|::make_indexed_handle(6u64),
+        |support|::make_indexed_handle(7u64),
+        |typed_syntax_side_table|::TYPE_BOOL
+    );
+    |prepared_syntax_side_table|::expr_const_set(
+        @mutable prepared,
+        8u64,
+        |prepared_syntax_side_table|::ConstValue {
+            kind: |prepared_syntax_side_table|::CONST_BOOL,
+            bool_val: false,
+            ..
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 8u64, |typed_syntax_side_table|::TYPE_BOOL);
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        9u64,
+        |expression_values|::BinaryOperator::Equal,
+        |support|::make_indexed_handle(6u64),
+        |support|::make_indexed_handle(9u64),
+        |typed_syntax_side_table|::TYPE_BOOL
+    );
+    tables.expressions.count = 10u64;
+
+    |support|::set_indexed_fact(@mutable resolved, @mutable typed, @mutable clauses, 0u64, 8u64, owner_sym);
+    |support|::set_indexed_fact(@mutable resolved, @mutable typed, @mutable clauses, 1u64, 10u64, owner_sym);
+    clauses.fact_count = 2u32;
+
+    // Positive: `requires distinct(o_x, o_y) == true` emits EMBED_REL_NEQ(x_local, y_local) with residual_requires == false.
+    |support|::lower_machine_bounds(@tables, @resolved, @typed, @prepared, @clauses, 0u64, 1u64, 0u64, false, @mutable program);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && !|lowered_program|::residual_requires_at(@program, 0u64));
+    |support|::require_ok(program.embed_equation_count == 1u64);
+    let eq_row: |lowered_program|::EmbedEquation = |lowered_program|::embed_equations_at(@program, 0u64);
+    |support|::require_ok(eq_row.machine_id == 1u32 && !eq_row.is_ensures && eq_row.relation == |lowered_program|::EMBED_REL_NEQ && eq_row.term_count == 2u8
+        && eq_row.terms[0].second.local == x_local && eq_row.terms[1].second.local == y_local);
+
+    // Negative twin 2: `requires distinct(o_x, o_y) == false` does NOT emit EMBED_REL_NEQ and marks residual_requires == true.
+    |support|::lower_machine_bounds(@tables, @resolved, @typed, @prepared, @clauses, 1u64, 1u64, 0u64, false, @mutable program);
+    |support|::require_ok(|lowered_program|::residual_requires_at(@program, 0u64) && program.embed_equation_count == 1u64);
+
+    |machine_declarations|::clause_page_release(move clauses);
+    |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
 }

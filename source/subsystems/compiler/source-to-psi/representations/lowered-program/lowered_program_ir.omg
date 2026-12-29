@@ -223,6 +223,7 @@ public const EMBED_REL_LE: u8 = 1u8;
 public const EMBED_REL_MOD_ZERO: u8 = 2u8;
 public const EMBED_REL_SPLIT_ADJ: u8 = 3u8;
 public const EMBED_REL_MERGE_ADJ: u8 = 4u8;
+public const EMBED_REL_NEQ: u8 = 5u8;
 
 public const EMBED_GUARD_NONE: u8 = 0u8;
 public const EMBED_GUARD_RESULT_BOOL_TRUE: u8 = 1u8;
@@ -1041,6 +1042,7 @@ public const PRED_KIND_ELEMENT_BOUNDS: u8 = 4u8;
 
 public const PRED_KIND_SCALAR_COMPARISON: u8 = 5u8;
 public const PRED_KIND_INTEGER_ORDER: u8 = 6u8;
+public const PRED_KIND_PARAM_NEQ: u8 = 7u8;
 
 public data PredicateSummary [copy] {
     result_field: u32;
