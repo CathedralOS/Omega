@@ -891,6 +891,8 @@ machine inspect_with_bufs_with_dyn(
                 true -> |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT,
                 false -> {
                     mutable imports: |publication|::ExternalImportTable;
+                    let no_import_entries: [|publication|::ExternalImportEntry; 0] = [];
+                    let no_import_params: [u8; 0] = [];
                     let lowered: |bridge|::BlockTranslationStatus = |psiart_storage|::lower_input(
                         profile,
                         @mutable inspection.summary,
@@ -901,6 +903,8 @@ machine inspect_with_bufs_with_dyn(
                         |dynamic_buffer|::as_slice::<|conditions|::Comparison>(@dynamic_inspection_buffers.rl_clauses),
                         @machines[..],
                         imports,
+                        @no_import_entries[..],
+                        @no_import_params[..],
                         parameters,
                         operations,
                         arguments,

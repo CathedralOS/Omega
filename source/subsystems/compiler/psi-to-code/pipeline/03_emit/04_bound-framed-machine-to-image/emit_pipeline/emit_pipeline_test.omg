@@ -58,6 +58,9 @@ public data TestEmitWorkspace {
 
 public data EmitTestBuffers {
     bound: |bound_ir|::BoundFramedMachineProgram;
+    import_entries: [|publication|::ExternalImportEntry; 16];
+    import_names: [u8; 512];
+    import_params: [u8; 64];
     bf_functions: [|bound_ir|::BoundFunctionEntry; |bound_ir|::MAX_BOUND_FUNCTIONS];
     bf_parameter_moves: [|bound_ir|::ParameterMove; |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS];
     bf_blocks: [|bound_ir|::BoundBlockEntry; |bound_ir|::MAX_BOUND_BLOCKS];
@@ -92,6 +95,13 @@ public trait EmitPipelineTests {
         crashes? Trap;
 }
 
+public trait EmitExternalImportTests {
+    machine run(
+        bufs: @mutable EmitTestBuffers
+    )
+        crashes? Trap;
+}
+
 machine require_ok(
     condition: bool8
 )
@@ -115,6 +125,9 @@ machine emit_batch_with_limits(
     |emitter|::emit_batch(
         @mutable buffers.workspace.text_bytes[..text_byte_limit],
         @buffers.bound,
+        @buffers.import_entries[..],
+        @buffers.import_names[..],
+        @buffers.import_params[..],
         @buffers.bf_functions[..],
         @buffers.bf_parameter_moves[..],
         @buffers.bf_blocks[..],
@@ -193,6 +206,9 @@ machine emit_into_mapped_slice_limit(
     |emitter|::emit_into_mapped_slice(
         @mutable buffers.workspace.text_bytes[..],
         @buffers.bound,
+        @buffers.import_entries[..],
+        @buffers.import_names[..],
+        @buffers.import_params[..],
         @buffers.bf_functions[..],
         @buffers.bf_parameter_moves[..],
         @buffers.bf_blocks[..],
@@ -237,6 +253,9 @@ machine emit_streamed_function_batch(
         storage,
         @mutable buffers.workspace.text_bytes[..],
         @buffers.bound,
+        @buffers.import_entries[..],
+        @buffers.import_names[..],
+        @buffers.import_params[..],
         @buffers.bf_functions[..],
         @buffers.bf_parameter_moves[..],
         @buffers.bf_blocks[..],
@@ -327,9 +346,11 @@ machine encode_x86_64_test_instruction(
     cursor: |text|::EncodeCursor
 ) -> |text|::EncodeCursor {
     let empty_imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
+    let no_entries: [|publication|::ExternalImportEntry; 0] = [];
     let empty_layout: |bound_ir|::ScalarCallLayout = |bound_ir|::ScalarCallLayout { .. };
     |x86_instructions|::encode_x86_64_instruction(
         @empty_imports,
+        @no_entries[..],
         @buffers.bound.trapping,
         @buffers.bf_trapping[..],
         empty_layout,
@@ -352,8 +373,10 @@ machine encode_aarch64_test_instruction(
     cursor: |text|::EncodeCursor
 ) -> |text|::EncodeCursor {
     let empty_imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
+    let no_entries: [|publication|::ExternalImportEntry; 0] = [];
     |arm64|::encode_aarch64_instruction(
         @empty_imports,
+        @no_entries[..],
         @buffers.bound.trapping,
         @buffers.bf_trapping[..],
         @mutable buffers.workspace.text_bytes[..],
@@ -671,7 +694,7 @@ public machine test_pending_batches_keep_the_admitted_entry(
     bufs.bf_functions[0].machine_id = 1;
     require_ok(emit_batch_range(bufs, profile, all_selections, 0u64, 2u64).status == |emitter|::EMIT_BATCH_PENDING);
     bufs.bound.external_imports.count = 1;
-    bufs.bound.external_imports.entries[0] = |publication|::ExternalImportEntry {
+    bufs.import_entries[0] = |publication|::ExternalImportEntry {
         is_linux_syscall: true,
         syscall_number: 39,
         boundary_id: 1,
@@ -733,36 +756,94 @@ public machine test_emit_integer_word_extensions(
 public machine test_arm64_external_calls(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
+    satisfies EmitExternalImportTests::run
     crashes? Trap
 {
     let state: @mutable |emitter|::EmitScratch = @mutable bufs.workspace.state;
     bufs.bound.external_imports.count = 1;
-    bufs.bound.external_imports.entries[0] = |publication|::ExternalImportEntry {
+    bufs.bound.external_imports.param_len = 3;
+    bufs.import_params[0] = |publication|::EXTERNAL_PARAM_SCALAR;
+    bufs.import_params[1] = |publication|::EXTERNAL_PARAM_SCALAR;
+    bufs.import_params[2] = |publication|::EXTERNAL_PARAM_SCALAR;
+    bufs.import_entries[0] = |publication|::ExternalImportEntry {
         is_linux_syscall: true,
         syscall_number: 64,
         param_count: 3,
         ..
     };
-    require_ok(|emitter|::imports_match_profile(@bufs.bound.external_imports, |target_profile_mod|::PROFILE_LINUX_ARM64, 0));
-    require_ok(!|emitter|::imports_match_profile(@bufs.bound.external_imports, |target_profile_mod|::PROFILE_MACOS_ARM64, 0));
+    require_ok(|emitter|::imports_match_profile(
+        @bufs.bound.external_imports,
+        @bufs.import_entries[..],
+        @bufs.import_names[..],
+        @bufs.import_params[..],
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        0
+    ));
+    require_ok(!|emitter|::imports_match_profile(
+        @bufs.bound.external_imports,
+        @bufs.import_entries[..],
+        @bufs.import_names[..],
+        @bufs.import_params[..],
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        0
+    ));
     mutable bytes: [u8; 20];
     mutable call: |bound_ir|::BoundInstructionEntry = |test_support|::external_call_instruction(0u8, 0u64, 3u16);
-    let count: u64 = |arm64|::emit_external_call(@mutable bufs.workspace.slot_calls[..0], @bufs.bound.external_imports, @mutable bytes[..], @call, 0, state);
+    let count: u64 = |arm64|::emit_external_call(
+        @mutable bufs.workspace.slot_calls[..0],
+        @bufs.bound.external_imports,
+        @bufs.import_entries[..],
+        @mutable bytes[..],
+        @call,
+        0,
+        state
+    );
     require_ok(count == 20 && |test_support|::read_le_u32(@bytes[..], 0) == 0xD2800808u32 && |test_support|::read_le_u32(@bytes[..], 16) == 0xD4000001u32);
     require_ok(state.slot_call_count == 0);
-    require_ok(|arm64|::emit_external_call(@mutable bufs.workspace.slot_calls[..0], @bufs.bound.external_imports, @mutable bytes[..19], @call, 0, state) == |text|::INVALID_OFFSET);
+    require_ok(|arm64|::emit_external_call(
+        @mutable bufs.workspace.slot_calls[..0],
+        @bufs.bound.external_imports,
+        @bufs.import_entries[..],
+        @mutable bytes[..19],
+        @call,
+        0,
+        state
+    ) == |text|::INVALID_OFFSET);
     call.call_arg_count = 7;
-    require_ok(|arm64|::emit_external_call(@mutable bufs.workspace.slot_calls[..0], @bufs.bound.external_imports, @mutable bytes[..], @call, 0, state) == |text|::INVALID_OFFSET);
-    bufs.bound.external_imports.entries[0].is_process_exit = true;
-    bufs.bound.external_imports.entries[0].param_count = 1;
+    require_ok(|arm64|::emit_external_call(
+        @mutable bufs.workspace.slot_calls[..0],
+        @bufs.bound.external_imports,
+        @bufs.import_entries[..],
+        @mutable bytes[..],
+        @call,
+        0,
+        state
+    ) == |text|::INVALID_OFFSET);
+    bufs.import_entries[0].is_process_exit = true;
+    bufs.import_entries[0].param_count = 1;
     bufs.bound.external_imports.has_process_exit = true;
     call.call_arg_count = 1;
-    let exit: u64 = |arm64|::emit_external_call(@mutable bufs.workspace.slot_calls[..0], @bufs.bound.external_imports, @mutable bytes[..], @call, 0, state);
+    let exit: u64 = |arm64|::emit_external_call(
+        @mutable bufs.workspace.slot_calls[..0],
+        @bufs.bound.external_imports,
+        @bufs.import_entries[..],
+        @mutable bytes[..],
+        @call,
+        0,
+        state
+    );
     require_ok(exit == 16 && |test_support|::read_le_u32(@bytes[..], 0) == 0x2A0003E0u32 && |test_support|::read_le_u32(@bytes[..], 4) == 0xD2800BC8u32);
     require_ok(|test_support|::read_le_u32(@bytes[..], 8) == 0xD4000001u32 && |test_support|::read_le_u32(@bytes[..], 12) == 0xD4200000u32);
     call.call_target_id = 1;
-    require_ok(|arm64|::emit_external_call(@mutable bufs.workspace.slot_calls[..0], @bufs.bound.external_imports, @mutable bytes[..], @call, 0, state) == |text|::INVALID_OFFSET);
+    require_ok(|arm64|::emit_external_call(
+        @mutable bufs.workspace.slot_calls[..0],
+        @bufs.bound.external_imports,
+        @bufs.import_entries[..],
+        @mutable bytes[..],
+        @call,
+        0,
+        state
+    ) == |text|::INVALID_OFFSET);
     mutable site: [u8; 12] = |imports_and_thunks|::arm64_slot_call();
     require_ok(|imports_and_thunks|::patch_slot_call(|target_profile_mod|::ARCH_AARCH64, @mutable site[..], 0, 0, 0x100000000u64) != |imports_and_thunks|::THUNK_OK);
     require_ok(|imports_and_thunks|::patch_slot_call(|target_profile_mod|::ARCH_AARCH64, @mutable site[..11], 0, 0, 4096) != |imports_and_thunks|::THUNK_OK);
@@ -783,7 +864,7 @@ public machine test_arm64_external_calls(
     bufs.bf_instructions[1] = |test_support|::external_call_instruction(|bound_ir|::PHYS_REG_NONE, 0u64, 1u16);
     bufs.bf_terminators[0] = |test_support|::crash_terminator();
     bufs.bound.external_imports.count = 2;
-    bufs.bound.external_imports.entries[1] = |publication|::ExternalImportEntry {
+    bufs.import_entries[1] = |publication|::ExternalImportEntry {
         boundary_id: 1,
         is_linux_syscall: true,
         syscall_number: 172,
@@ -806,7 +887,7 @@ machine test_linux_syscall_arguments(
     crashes? Trap
 {
     buffers.bound.external_imports.count = 1;
-    buffers.bound.external_imports.entries[0].is_linux_syscall = true;
+    buffers.import_entries[0].is_linux_syscall = true;
     mutable bytes: [u8; 12];
     let read: u64 = |x86_instructions|::emit_linux_syscall(@mutable bytes[..], 0u32, false, 3, 0, @mutable buffers.workspace.state);
     require_ok(read == 7 && bytes[0] == 184 && bytes[1] == 0 && bytes[5] == 15 && bytes[6] == 5);
@@ -820,8 +901,8 @@ machine test_linux_syscall_arguments(
     let exit: u64 = |x86_instructions|::emit_linux_syscall(@mutable bytes[..], 0u32, true, 1, 0, @mutable buffers.workspace.state);
     require_ok(exit == 12 && bytes[4] == 231 && bytes[8] == 15 && bytes[9] == 5 && bytes[10] == 15 && bytes[11] == 11);
     // A zero-argument getpid call must survive the whole ELF path without an IAT patch.
-    buffers.bound.external_imports.entries[0].boundary_id = 1;
-    buffers.bound.external_imports.entries[0].syscall_number = 39;
+    buffers.import_entries[0].boundary_id = 1;
+    buffers.import_entries[0].syscall_number = 39;
     seed_add_constants(buffers, |bound_ir|::BOUND_ARCH_X86_64);
     buffers.bf_instructions[0] = |test_support|::external_call_instruction(0u8, 0u64, 0u16);
     let image: |emitter|::EmittedNativeImage = emit_program(buffers, |target_profile_mod|::PROFILE_LINUX_X64);
@@ -1253,6 +1334,9 @@ public machine test_streamed_call_images(
             storage,
             @mutable bufs.workspace.text_bytes[..],
             @bufs.bound,
+            @bufs.import_entries[..],
+            @bufs.import_names[..],
+            @bufs.import_params[..],
             @bufs.bf_functions[..],
             @bufs.bf_parameter_moves[..],
             @bufs.bf_blocks[..],
@@ -4273,16 +4357,15 @@ machine test_hosted_stack_uses_reachable_peak(
 public machine test_emit_windows_import_calls(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
+    satisfies EmitExternalImportTests::run
     crashes? Trap
 {
-    let table: @mutable |publication|::ExternalImportTable = @mutable bufs.bound.external_imports;
     let dll: @[u8] = "kernel32.dll";
-    let start: u64 = |publication|::append_external_import_name(table, dll);
+    let start: u64 = |publication|::append_external_import_name(@mutable bufs.bound.external_imports, @mutable bufs.import_names[..], dll);
     require_ok(start == 0);
-    add_import(table, 0, "GetCurrentProcessId");
-    add_import(table, 1, "GetLastError");
-    table.count = 2;
+    add_import(bufs, 0, "GetCurrentProcessId");
+    add_import(bufs, 1, "GetLastError");
+    bufs.bound.external_imports.count = 2;
     check_image(bufs, |bound_ir|::BOUND_ARCH_X86_64, |target_profile_mod|::PROFILE_WINDOWS_X64);
     check_image(bufs, |bound_ir|::BOUND_ARCH_AARCH64, |target_profile_mod|::PROFILE_WINDOWS_ARM64);
 
@@ -4290,19 +4373,19 @@ public machine test_emit_windows_import_calls(
     bufs.bf_instructions[1].call_target_id = 2;
     require_ok(!emit_program(bufs, |target_profile_mod|::PROFILE_WINDOWS_ARM64).admitted);
     bufs.bf_instructions[1].call_target_id = 1;
-    bufs.bound.external_imports.entries[0].library_len = 0;
+    bufs.import_entries[0].library_len = 0;
     require_ok(!emit_program(bufs, |target_profile_mod|::PROFILE_WINDOWS_ARM64).admitted);
 
     machine add_import(
-        imports: @mutable |publication|::ExternalImportTable,
+        state: @mutable EmitTestBuffers,
         index: u64,
         name: @[u8]
     )
         crashes? Trap
     {
-        let offset: u64 = |publication|::append_external_import_name(imports, name);
-        require_ok(index < imports.entries.length && offset < imports.name_pool.length && offset <= 0xffffffffu64 && name.length <= 0xffffffffu64);
-        imports.entries[index] = |publication|::ExternalImportEntry {
+        let offset: u64 = |publication|::append_external_import_name(@mutable state.bound.external_imports, @mutable state.import_names[..], name);
+        require_ok(index < state.import_entries.length && offset < state.import_names.length && offset <= 0xffffffffu64 && name.length <= 0xffffffffu64);
+        state.import_entries[index] = |publication|::ExternalImportEntry {
             boundary_id: index,
             library_start: 0,
             library_len: 12,
@@ -4393,42 +4476,52 @@ public machine test_emit_windows_import_calls(
 public machine test_emit_macho_external_imports_and_refusals(
     bufs: @mutable EmitTestBuffers
 )
-    satisfies EmitPipelineTests::run
+    satisfies EmitExternalImportTests::run
     crashes? Trap
 {
     let lib: @[u8] = "/usr/lib/libSystem.B.dylib";
     let sym_write: @[u8] = "_write";
     let sym_exit: @[u8] = "_exit";
-    let tbl: @mutable |publication|::ExternalImportTable = @mutable bufs.bound.external_imports;
-    |publication|::reset_external_imports(tbl);
-    let lib0: u64 = |publication|::append_external_import_name(tbl, lib);
-    let sym0: u64 = |publication|::append_external_import_name(tbl, sym_write);
-    let lib1: u64 = |publication|::append_external_import_name(tbl, lib);
-    let sym1: u64 = |publication|::append_external_import_name(tbl, sym_exit);
-    require_ok(lib0 < tbl.name_pool.length && sym0 < tbl.name_pool.length && lib1 < tbl.name_pool.length && sym1 < tbl.name_pool.length);
-    tbl.entries[0] = |publication|::ExternalImportEntry {
+    |publication|::reset_external_imports(@mutable bufs.bound.external_imports);
+    let lib0: u64 = |publication|::append_external_import_name(@mutable bufs.bound.external_imports, @mutable bufs.import_names[..], lib);
+    let sym0: u64 = |publication|::append_external_import_name(@mutable bufs.bound.external_imports, @mutable bufs.import_names[..], sym_write);
+    let lib1: u64 = |publication|::append_external_import_name(@mutable bufs.bound.external_imports, @mutable bufs.import_names[..], lib);
+    let sym1: u64 = |publication|::append_external_import_name(@mutable bufs.bound.external_imports, @mutable bufs.import_names[..], sym_exit);
+    let write_params: [u8; 3] = [
+        |publication|::EXTERNAL_PARAM_SCALAR,
+        |publication|::EXTERNAL_PARAM_POINTER,
+        |publication|::EXTERNAL_PARAM_SCALAR
+    ];
+    let exit_params: [u8; 1] = [|publication|::EXTERNAL_PARAM_SCALAR];
+    let p0: u64 = |publication|::append_external_import_params(@mutable bufs.bound.external_imports, @mutable bufs.import_params[..], @write_params[..]);
+    let p1: u64 = |publication|::append_external_import_params(@mutable bufs.bound.external_imports, @mutable bufs.import_params[..], @exit_params[..]);
+    require_ok(lib0 < bufs.import_names.length && sym0 < bufs.import_names.length && lib1 < bufs.import_names.length && sym1 < bufs.import_names.length
+        && p0 == 0u64 && p1 == 3u64);
+    bufs.import_entries[0] = |publication|::ExternalImportEntry {
         boundary_id: 1u64,
         library_start: lib0 as u32,
         library_len: lib.length as u32,
         symbol_start: sym0 as u32,
         symbol_len: sym_write.length as u32,
-        param_count: 3u8,
+        param_start: 0u32,
+        param_count: 3u32,
         is_process_exit: false,
         ..
     };
-    tbl.entries[1] = |publication|::ExternalImportEntry {
+    bufs.import_entries[1] = |publication|::ExternalImportEntry {
         boundary_id: 0u64,
         library_start: lib1 as u32,
         library_len: lib.length as u32,
         symbol_start: sym1 as u32,
         symbol_len: sym_exit.length as u32,
-        param_count: 1u8,
+        param_start: 3u32,
+        param_count: 1u32,
         is_process_exit: true,
         ..
     };
-    tbl.count = 2u64;
-    tbl.has_process_exit = true;
-    tbl.process_exit_import_index = 1u64;
+    bufs.bound.external_imports.count = 2u64;
+    bufs.bound.external_imports.has_process_exit = true;
+    bufs.bound.external_imports.process_exit_import_index = 1u64;
 
     seed_add_constants(bufs, |bound_ir|::BOUND_ARCH_X86_64);
     set_single_block_count(bufs, 2u64);
@@ -4531,7 +4624,7 @@ public machine test_emit_macho_external_imports_and_refusals(
     // Negative twin 2: x86_64 Mach-O with over-capacity import_count must fail closed at container emission.
     bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_X86_64;
     set_single_block_count(bufs, 2u64);
-    bufs.bound.external_imports.count = |publication|::MAX_EXTERNAL_IMPORTS + 1u64;
+    bufs.bound.external_imports.count = bufs.import_entries.length + 1u64;
     bufs.bf_instructions[0].call_target_id = 0u64;
     let bad_count: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_MACOS_X64);
     require_ok(!bad_count.admitted && bad_count.status == |emitter|::EMIT_REFUSAL_IMAGE_EMISSION);
@@ -6627,6 +6720,9 @@ public machine test_streamed_wave_order_emit_and_sort_rejects_duplicates(
                 caller_stream_result.encoded_instruction_count,
                 1u64,
                 @bufs.bound.external_imports,
+                @bufs.import_entries[..],
+                @bufs.import_names[..],
+                @bufs.import_params[..],
                 |target_profile_mod|::PROFILE_WINDOWS_X64,
                 @mutable bufs.workspace.state,
                 @mutable bufs.workspace.functions[..],
@@ -6875,4 +6971,292 @@ public machine test_signature_scratch_capacity_scales_for_large_macho(
     // Boundary twin: extreme `u64::MAX` saturates cleanly at `u32::MAX` without overflow.
     let saturated_cap: u64 = |emitter|::signature_scratch_capacity(18446744073709551615u64);
     require_ok(saturated_cap == 4294967295u64);
+}
+
+// Positive + fail-closed negative twins proving Stage 04 native image emission
+// handles >128 external imports, >8 KiB name pools, and >8 parameter kinds via
+// caller-owned slices, and catches mutations above slot 128 across split batches.
+public machine test_emit_exceeds_legacy_128_import_and_8kib_ceilings(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitExternalImportTests::run
+    crashes? Trap
+{
+    let import_total: u64 = 140u64;
+    let name_capacity: u64 = 16384u64;
+    let param_capacity: u64 = 16u64;
+    let scratch_capacity: u64 = 65536u64;
+    let all_ok: bool8 = match |dynamic_buffer|::allocate_zeroed::<|publication|::ExternalImportEntry>(import_total) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as entries_raw } -> {
+            mutable entries_buf: |dynamic_buffer|::DynamicBuffer<|publication|::ExternalImportEntry> = move entries_raw;
+            let r1: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(name_capacity) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as names_raw } -> {
+                    mutable names_buf: |dynamic_buffer|::DynamicBuffer<u8> = move names_raw;
+                    let r2: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(param_capacity) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as params_raw } -> {
+                            mutable params_buf: |dynamic_buffer|::DynamicBuffer<u8> = move params_raw;
+                            let r3: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(scratch_capacity) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as scratch_raw } -> {
+                                    mutable scratch_buf: |dynamic_buffer|::DynamicBuffer<u8> = move scratch_raw;
+                                    let entries: @mutable [|publication|::ExternalImportEntry] = |dynamic_buffer|::as_mut_slice::<|publication|::ExternalImportEntry>(@mutable entries_buf);
+                                    let names: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable names_buf);
+                                    let params: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable params_buf);
+                                    let container_scratch: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch_buf);
+                                    let ok: bool8 = match entries.length == import_total && names.length == name_capacity && params.length == param_capacity
+                                            && container_scratch.length == scratch_capacity {
+                                        false -> false,
+                                        true -> run_large_import_emission_checks(bufs, entries, names, params, container_scratch)
+                                    };
+                                    |dynamic_buffer|::release::<u8>(move scratch_buf);
+                                    ok
+                                }
+                            };
+                            |dynamic_buffer|::release::<u8>(move params_buf);
+                            r3
+                        }
+                    };
+                    |dynamic_buffer|::release::<u8>(move names_buf);
+                    r2
+                }
+            };
+            |dynamic_buffer|::release::<|publication|::ExternalImportEntry>(move entries_buf);
+            r1
+        }
+    };
+    require_ok(all_ok);
+
+    machine fill_symbol_72(
+        symbol: @mutable [u8],
+        index: u64
+    )
+        requires symbol.length == 72u64
+    {
+        _ = write_prefix(symbol, 0u64);
+        let d2: u64 = (index / 100u64) % 10u64;
+        let d1: u64 = (index / 10u64) % 10u64;
+        let d0: u64 = index % 10u64;
+        symbol[69u64] = (48u64 + d2) as u8;
+        symbol[70u64] = (48u64 + d1) as u8;
+        symbol[71u64] = (48u64 + d0) as u8;
+
+        machine write_prefix(
+            dst: @mutable [u8],
+            pos: u64
+        ) -> bool8
+            requires pos <= 69u64 && dst.length == 72u64
+            terminates by 69u64 - pos
+        {
+            let done: bool8 = match pos >= 69u64 {
+                true -> true,
+                false -> {
+                    dst[pos] = (97u64 + (pos % 26u64)) as u8;
+                    write_prefix(dst, pos + 1u64)
+                }
+            };
+            done
+        }
+    }
+
+    machine populate_140_imports(
+        table: @mutable |publication|::ExternalImportTable,
+        entries: @mutable [|publication|::ExternalImportEntry],
+        names: @mutable [u8],
+        params: @mutable [u8],
+        index: u64
+    ) -> bool8
+        requires index <= 140u64 && entries.length == 140u64 && names.length == 16384u64 && params.length == 16u64
+        terminates by 140u64 - index
+    {
+        let outcome: bool8 = match index >= 140u64 {
+            true -> true,
+            false -> {
+                mutable sym: [u8; 72];
+                fill_symbol_72(@mutable sym[..], index);
+                let sym_off: u64 = |publication|::append_external_import_name(table, names, @sym[..]);
+                let p_off: u64 = match index == 139u64 {
+                    true -> {
+                        let twelve_params: [u8; 12] = [
+                            |publication|::EXTERNAL_PARAM_SCALAR,
+                            |publication|::EXTERNAL_PARAM_SCALAR,
+                            |publication|::EXTERNAL_PARAM_POINTER,
+                            |publication|::EXTERNAL_PARAM_SCALAR,
+                            |publication|::EXTERNAL_PARAM_SLICE,
+                            |publication|::EXTERNAL_PARAM_SCALAR,
+                            |publication|::EXTERNAL_PARAM_SCALAR,
+                            |publication|::EXTERNAL_PARAM_POINTER,
+                            |publication|::EXTERNAL_PARAM_SCALAR,
+                            |publication|::EXTERNAL_PARAM_SCALAR,
+                            |publication|::EXTERNAL_PARAM_SCALAR,
+                            |publication|::EXTERNAL_PARAM_SCALAR
+                        ];
+                        |publication|::append_external_import_params(table, params, @twelve_params[..])
+                    },
+                    false -> 0u64
+                };
+                let p_count: u32 = match index == 139u64 {
+                    true -> 12u32,
+                    false -> 0u32
+                };
+                match sym_off >= names.length || sym_off > 4294967295u64 || p_off > params.length || p_off > 4294967295u64 {
+                    true -> false,
+                    false -> {
+                        entries[index] = |publication|::ExternalImportEntry {
+                            boundary_id: index + 1u64,
+                            library_start: 0u32,
+                            library_len: 12u32,
+                            symbol_start: sym_off as u32,
+                            symbol_len: 72u32,
+                            param_start: p_off as u32,
+                            param_count: p_count,
+                            ..
+                        };
+                        populate_140_imports(table, entries, names, params, index + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine emit_with_custom_imports(
+        state: @mutable EmitTestBuffers,
+        entries: @[|publication|::ExternalImportEntry],
+        names: @[u8],
+        params: @[u8],
+        container_scratch: @mutable [u8],
+        first_fn: u64,
+        total_fns: u64
+    ) -> |emitter|::EmittedNativeImage {
+        |emitter|::emit_batch(
+            @mutable state.workspace.text_bytes[..],
+            @state.bound,
+            entries,
+            names,
+            params,
+            @state.bf_functions[..],
+            @state.bf_parameter_moves[..],
+            @state.bf_blocks[..],
+            @state.bf_instructions[..],
+            @state.bf_terminators[..],
+            @state.bf_trapping[..],
+            @state.bf_arg_rows[..],
+            |target_profile_mod|::PROFILE_WINDOWS_X64,
+            |test_support|::all_optimization_selections(),
+            @mutable state.workspace.state,
+            @mutable state.workspace.functions[..],
+            @mutable state.workspace.function_offsets[..],
+            @mutable state.workspace.slot_calls[..],
+            @mutable state.workspace.call_patch_offsets[..],
+            @mutable state.workspace.calls[..],
+            @mutable state.workspace.nodes[..],
+            @mutable state.workspace.stack[..],
+            @mutable state.workspace.path[..],
+            @mutable state.workspace.contributors[..],
+            @mutable state.workspace.block_ids[..],
+            @mutable state.workspace.block_offsets[..],
+            @mutable state.workspace.patch_text_offsets[..],
+            @mutable state.workspace.patch_target_blocks[..],
+            @mutable state.workspace.patch_kinds[..],
+            @mutable state.workspace.patch_cond_codes[..],
+            @mutable state.workspace.flags_dead_after_cache[..],
+            @mutable state.workspace.signature_scratch[..],
+            container_scratch,
+            @mutable state.image_output[..],
+            first_fn,
+            total_fns
+        )
+    }
+
+    machine run_large_import_emission_checks(
+        state: @mutable EmitTestBuffers,
+        entries: @mutable [|publication|::ExternalImportEntry],
+        names: @mutable [u8],
+        params: @mutable [u8],
+        container_scratch: @mutable [u8]
+    ) -> bool8
+        requires entries.length == 140u64 && names.length == 16384u64 && params.length == 16u64 && container_scratch.length == 65536u64
+    {
+        seed_add_constants(state, |bound_ir|::BOUND_ARCH_X86_64);
+        |publication|::reset_external_imports(@mutable state.bound.external_imports);
+        let dll_off: u64 = |publication|::append_external_import_name(@mutable state.bound.external_imports, names, "kernel32.dll");
+        let populated: bool8 = dll_off == 0u64 && populate_140_imports(@mutable state.bound.external_imports, entries, names, params, 0u64);
+        state.bound.external_imports.count = 140u64;
+        state.bf_functions[0].has_calls = true;
+        state.bound.scalar_calls = |bound_ir|::ScalarCallLayout {
+            register_count: 4,
+            registers: [1, 2, 8, 9, 0, 0, 0, 0],
+            shadow_bytes: 32,
+            ..
+        };
+        // Call import #139 (index > legacy 128 cap) with 0 runtime args on a PE64 image.
+        // Note: import #138 carries 0 params for the direct call while import #139 carries
+        // 12 parameter kinds (> legacy 8 cap) validated by `imports_match_profile` and
+        // hashed by `external_imports_fingerprint`.
+        state.bf_instructions[0] = |test_support|::external_call_instruction(0u8, 138u64, 0u16);
+        set_single_block_count(state, 1u64);
+        state.bf_terminators[0] = |test_support|::return_unit_terminator();
+
+        let name_len: u64 = state.bound.external_imports.name_len;
+        let param_len: u64 = state.bound.external_imports.param_len;
+        let sizes_ok: bool8 = populated && name_len == 10092u64 && param_len == 12u64;
+
+        // Positive twin: emit full PE64 image with 140 imports (>128), 10,092 name bytes (>8,192), 12 params (>8).
+        let emitted: |emitter|::EmittedNativeImage = emit_with_custom_imports(state, @entries[..], @names[..], @params[..], container_scratch, 0u64, 1u64);
+        let pos_ok: bool8 = emitted.admitted && emitted.object_format == |target_profile_mod|::FMT_COFF && emitted.image_byte_length > 8192u64
+            && emitted.image_byte_length <= state.image_output.length && state.workspace.state.slot_call_count == 1u64 && state.image_output[0] == 77u8
+            && state.image_output[1] == 90u8;
+
+        // Negative twins 1-3: undersized entries, names, or params slice must fail closed.
+        let neg_entries: |emitter|::EmittedNativeImage = emit_with_custom_imports(
+            state,
+            @entries[..139u64],
+            @names[..],
+            @params[..],
+            container_scratch,
+            0u64,
+            1u64
+        );
+        let neg_names: |emitter|::EmittedNativeImage = emit_with_custom_imports(
+            state,
+            @entries[..],
+            @names[..10091u64],
+            @params[..],
+            container_scratch,
+            0u64,
+            1u64
+        );
+        let neg_params: |emitter|::EmittedNativeImage = emit_with_custom_imports(
+            state,
+            @entries[..],
+            @names[..],
+            @params[..11u64],
+            container_scratch,
+            0u64,
+            1u64
+        );
+        let neg_slices_ok: bool8 = !neg_entries.admitted && neg_entries.status == |emitter|::EMIT_REFUSAL_IMAGE_EMISSION && !neg_names.admitted
+            && neg_names.status == |emitter|::EMIT_REFUSAL_IMAGE_EMISSION && !neg_params.admitted && neg_params.status == |emitter|::EMIT_REFUSAL_IMAGE_EMISSION;
+
+        // Negative twin 4: mutating import #139's name byte between batch 0 and batch 1
+        // must be refused via the 128-bit continuation fingerprint.
+        let batch0: |emitter|::EmittedNativeImage = emit_with_custom_imports(state, @entries[..], @names[..], @params[..], container_scratch, 0u64, 2u64);
+        names[10091u64] = names[10091u64] ^ 1u8;
+        state.bf_functions[0].machine_id = 2u64;
+        let batch1_tampered: |emitter|::EmittedNativeImage = emit_with_custom_imports(
+            state,
+            @entries[..],
+            @names[..],
+            @params[..],
+            container_scratch,
+            1u64,
+            2u64
+        );
+        let neg_fp_ok: bool8 = batch0.status == |emitter|::EMIT_BATCH_PENDING && !batch1_tampered.admitted && batch1_tampered.status == |emitter|::EMIT_REFUSAL_INVALID_SPAN;
+
+        sizes_ok && pos_ok && neg_slices_ok && neg_fp_ok
+    }
 }

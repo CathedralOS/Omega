@@ -8,9 +8,6 @@
 1 source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/bound_framed_machine_program.omg::MAX_BOUND_INSTRUCTIONS
 1 source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/bound_framed_machine_program.omg::MAX_BOUND_TRAPPING
 1 source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/bound_framed_machine_program.omg::MAX_PARAMETERS
-1 source/subsystems/compiler/psi-to-code/representations/machine-forms/entry.omg::MAX_EXTERNAL_IMPORTS
-1 source/subsystems/compiler/psi-to-code/representations/machine-forms/entry.omg::MAX_EXTERNAL_IMPORT_BYTES
-1 source/subsystems/compiler/psi-to-code/representations/machine-forms/entry.omg::MAX_EXTERNAL_PARAMS
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/selected_instruction_program.omg::MAX_SELECTED_BLOCKS
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/selected_instruction_program.omg::MAX_SELECTED_FUNCTIONS
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/selected_instruction_program.omg::MAX_SELECTED_INSTRUCTIONS

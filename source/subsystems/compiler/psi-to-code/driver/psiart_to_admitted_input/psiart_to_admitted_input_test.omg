@@ -92,6 +92,8 @@ machine lower_test_input(
     let no_keys: [u64; 0] = [];
     let no_domains: [|retained|::DomainRow; 0] = [];
     let no_clauses: [|conditions|::Comparison; 0] = [];
+    let no_import_entries: [|publication|::ExternalImportEntry; 0] = [];
+    let no_import_params: [u8; 0] = [];
     |bridge|::lower_input(
         selected_profile,
         program,
@@ -102,6 +104,8 @@ machine lower_test_input(
         @no_clauses[..],
         machines,
         external_imports,
+        @no_import_entries[..],
+        @no_import_params[..],
         parameters,
         operations,
         arguments,
@@ -1947,6 +1951,8 @@ public machine test_dynamic_buffer_unbounded_slice_and_large_literal_pool_twins(
             let no_keys: [u64; 0] = [];
             let no_domains: [|retained|::DomainRow; 0] = [];
             let no_clauses: [|conditions|::Comparison; 0] = [];
+            let no_import_entries: [|publication|::ExternalImportEntry; 0] = [];
+            let no_import_params: [u8; 0] = [];
             let ok_status: |bridge|::BlockTranslationStatus = |hosted|::lower_input(
                 |target_profile_mod|::PROFILE_LINUX_X64,
                 @mutable bufs.program,
@@ -1957,6 +1963,8 @@ public machine test_dynamic_buffer_unbounded_slice_and_large_literal_pool_twins(
                 @no_clauses[..],
                 @bufs.machines[..],
                 imports,
+                @no_import_entries[..],
+                @no_import_params[..],
                 @mutable bufs.parameters[..],
                 @mutable bufs.operations[..],
                 @mutable bufs.arguments[..],
@@ -1990,6 +1998,8 @@ public machine test_dynamic_buffer_unbounded_slice_and_large_literal_pool_twins(
                 @no_clauses[..],
                 @bufs.machines[..],
                 imports,
+                @no_import_entries[..],
+                @no_import_params[..],
                 @mutable bufs.parameters[..],
                 @mutable bufs.operations[..],
                 @mutable bufs.arguments[..],

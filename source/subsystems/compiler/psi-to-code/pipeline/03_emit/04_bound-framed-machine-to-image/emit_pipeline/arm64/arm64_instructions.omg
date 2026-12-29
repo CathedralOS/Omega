@@ -20,6 +20,7 @@ use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 
 machine encode_aarch64_instruction(
     imports: @|publication|::ExternalImportTable,
+    import_entries: @[|publication|::ExternalImportEntry],
     trapping_table: @|bound_ir|::BoundTrappingTable,
     bf_trapping: @[|bound_ir|::TrappingInteger],
     text_store: @mutable [u8],
@@ -1167,7 +1168,7 @@ machine encode_aarch64_instruction(
             let patch_offset: u64 = cursor.text_len;
             let external: bool8 = operation == |machine_forms|::OP_CALL_EXTERNAL;
             let after_call: u64 = match external {
-                true -> emit_external_call(slot_calls, imports, text_store, instruction, patch_offset, workspace),
+                true -> emit_external_call(slot_calls, imports, import_entries, text_store, instruction, patch_offset, workspace),
                 false -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_BL, patch_offset, text_store)
             };
             let recorded: bool8 = after_call <= |text|::REL32_SPAN && (external || |patches|::record_call_patch(
@@ -1420,6 +1421,7 @@ machine encode_aarch64_scalar_float(
 machine emit_external_call(
     slot_calls: @mutable [|imports_and_thunks|::SlotCallSite],
     imports: @|publication|::ExternalImportTable,
+    import_entries: @[|publication|::ExternalImportEntry],
     text_store: @mutable [u8],
     instruction: @|bound_ir|::BoundInstructionEntry,
     offset: u64,
@@ -1428,10 +1430,10 @@ machine emit_external_call(
     let index: u64 = instruction.call_target_id;
     let slot: u64 = workspace.slot_call_count;
     let outcome: u64 = match {
-        index >= imports.count || index >= imports.entries.length || instruction.result_storage_bytes != 0 || instruction.high_result.present || instruction.outgoing_bytes != 0 || (instruction.call_arg_count as u64) > 8 || (offset & 3) != 0 ->
+        index >= imports.count || index >= import_entries.length || instruction.result_storage_bytes != 0 || instruction.high_result.present || instruction.outgoing_bytes != 0 || (instruction.call_arg_count as u64) > 8 || (offset & 3) != 0 ->
             |text|::INVALID_OFFSET,
         _ -> {
-            let entry: |publication|::ExternalImportEntry = imports.entries[index];
+            let entry: |publication|::ExternalImportEntry = import_entries[index];
             match {
                 entry.is_process_exit && (instruction.call_arg_count as u64) != 1 -> |text|::INVALID_OFFSET,
                 entry.is_linux_syscall && (instruction.call_arg_count as u64) > 6 -> |text|::INVALID_OFFSET,

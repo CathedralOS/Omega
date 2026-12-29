@@ -378,6 +378,7 @@ machine pack_call_arguments(
 machine pack_external_call_arguments(
     operation: u64,
     entry: |publication|::ExternalImportEntry,
+    import_params: @[u8],
     locals: @mutable |record_fields|::LocalFields,
     zext: @mutable [u8],
     fields_buffer: @mutable [|record_fields|::FieldBytes],
@@ -398,17 +399,19 @@ machine pack_external_call_arguments(
         && arrays_buffer.length == |record_fields|::LOCAL_HOMES_CAPACITY
 {
     let fields: u64 = |dense_values|::arity(records, record_rows, span);
+    let param_start: u64 = entry.param_start as u64;
+    let param_count: u64 = entry.param_count as u64;
     mutable rec_vals: [u32; 16];
     let outcome: bool8 = match {
-        fields > rec_vals.length || (entry.param_count as u64) > entry.param_kinds.length -> false,
+        fields > rec_vals.length || param_start > import_params.length || param_count > import_params.length - param_start -> false,
         !|record_fields|::call_arguments(operation, arguments, locals, zext, fields_buffer, homes_buffer, arrays_buffer, records, record_rows, span.first as u64, span.count as u64, in_entry_chain, operations, cursor, @mutable rec_vals[..fields]) ->
             false,
-        _ -> interleave(entry, entry.param_count as u64, @rec_vals[..fields], scalars, values, 0u64, 0u64, 0u64, 0u64)
+        _ -> interleave(@import_params[param_start..param_start + param_count], param_count, @rec_vals[..fields], scalars, values, 0u64, 0u64, 0u64, 0u64)
     };
     outcome
 
     machine interleave(
-        entry: |publication|::ExternalImportEntry,
+        param_kinds: @[u8],
         parameter_count: u64,
         rec_values: @[u32],
         scalars: @[u64],
@@ -418,18 +421,18 @@ machine pack_external_call_arguments(
         scalar_index: u64,
         output_index: u64
     ) -> bool8
-        requires parameter_index <= parameter_count && parameter_count <= entry.param_kinds.length
+        requires parameter_index <= parameter_count && parameter_count <= param_kinds.length
         terminates by parameter_count - parameter_index
     {
         let outcome: bool8 = match parameter_index == parameter_count {
             true -> rec_index == rec_values.length && scalar_index == scalars.length && output_index == values.length,
             false -> {
-                let kind: u8 = entry.param_kinds[parameter_index];
+                let kind: u8 = param_kinds[parameter_index];
                 match {
                     kind == |publication|::EXTERNAL_PARAM_SCALAR && scalar_index < scalars.length && output_index < values.length && scalars[scalar_index] <= 0xffffffffu64 -> {
                         values[output_index] = scalars[scalar_index] as u32;
                         interleave(
-                            entry,
+                            param_kinds,
                             parameter_count,
                             rec_values,
                             scalars,
@@ -443,7 +446,7 @@ machine pack_external_call_arguments(
                     kind == |publication|::EXTERNAL_PARAM_POINTER && rec_index < rec_values.length && output_index < values.length -> {
                         values[output_index] = rec_values[rec_index];
                         interleave(
-                            entry,
+                            param_kinds,
                             parameter_count,
                             rec_values,
                             scalars,
@@ -462,7 +465,7 @@ machine pack_external_call_arguments(
                                 values[output_index] = rec_values[rec_index];
                                 values[next_output] = rec_values[next_rec];
                                 interleave(
-                                    entry,
+                                    param_kinds,
                                     parameter_count,
                                     rec_values,
                                     scalars,
@@ -544,6 +547,8 @@ machine lower_one_scalar_op(
     rr_rows: @[|inputs|::RecordResult],
     literals: @[u8],
     external_imports: @|publication|::ExternalImportTable,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_params: @[u8],
     arguments: @[u64],
     operation: |scalar_body|::ScalarOperation,
     destination_cursor: u64,
@@ -900,9 +905,10 @@ machine lower_one_scalar_op(
                     let ext_index: u64 = external_call_target_id(operation.external, operation.callee);
                     let packed: bool8 = match operation.external in |scalar_body|::ExternalCall::Import {
                         true ->
-                            ext_index < external_imports.count && ext_index < external_imports.entries.length && pack_external_call_arguments(
+                            ext_index < external_imports.count && ext_index < import_entries.length && pack_external_call_arguments(
                                 operation.id,
-                                external_imports.entries[ext_index],
+                                import_entries[ext_index],
+                                import_params,
                                 locals,
                                 zext,
                                 fields_buffer,
@@ -1061,6 +1067,8 @@ machine translate_scalar_ops(
     record_rows: @[|inputs|::Input],
     literals: @[u8],
     external_imports: @|publication|::ExternalImportTable,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_params: @[u8],
     arguments: @[u64],
     operation_start: u64,
     destination_cursor: u64,
@@ -1113,6 +1121,8 @@ machine translate_scalar_ops(
                 rr_rows,
                 literals,
                 external_imports,
+                import_entries,
+                import_params,
                 arguments,
                 operation,
                 destination_cursor,
@@ -1165,6 +1175,8 @@ machine translate_scalar_ops(
                         record_rows,
                         literals,
                         external_imports,
+                        import_entries,
+                        import_params,
                         arguments,
                         operation_start,
                         step.next_dest,
@@ -1890,6 +1902,8 @@ machine translate_blocks(
     rt_rows: @[|scalar_body|::RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
     external_imports: @|publication|::ExternalImportTable,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_params: @[u8],
     machine_id: u64,
     operations: @[|scalar_body|::ScalarOperation],
     arguments: @[u64],
@@ -1999,6 +2013,8 @@ machine translate_blocks(
                                 record_rows,
                                 @block_literals[..literal_limit],
                                 external_imports,
+                                import_entries,
+                                import_params,
                                 arguments,
                                 operation_start,
                                 entry_operation_cursor,
@@ -2148,6 +2164,8 @@ machine translate_blocks(
                                         rt_rows,
                                         rr_rows,
                                         external_imports,
+                                        import_entries,
+                                        import_params,
                                         machine_id,
                                         operations,
                                         arguments,
@@ -2303,6 +2321,8 @@ machine translate_machines(
     rl_clauses: @[|conditions|::Comparison],
     machines: @[|scalar_inspection|::MachineSummary],
     external_imports: @|publication|::ExternalImportTable,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_params: @[u8],
     params: @mutable [|scalar_body|::ScalarValue],
     ops: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
@@ -2485,6 +2505,8 @@ machine translate_machines(
                                 @rt_rows[..],
                                 rr_rows,
                                 external_imports,
+                                import_entries,
+                                import_params,
                                 machine_summary.id,
                                 @ops[machine_op_base..machine_op_base + machine_op_count],
                                 arguments,
@@ -2577,6 +2599,8 @@ machine translate_machines(
                                                 rl_clauses,
                                                 machines,
                                                 external_imports,
+                                                import_entries,
+                                                import_params,
                                                 params,
                                                 ops,
                                                 arguments,
@@ -3370,6 +3394,8 @@ machine translate_with_buffers(
     rl_clauses: @[|conditions|::Comparison],
     machines: @[|scalar_inspection|::MachineSummary],
     external_imports: @|publication|::ExternalImportTable,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_params: @[u8],
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
@@ -3423,6 +3449,8 @@ machine translate_with_buffers(
         rl_clauses,
         machines,
         external_imports,
+        import_entries,
+        import_params,
         parameters,
         operations,
         arguments,
@@ -3479,6 +3507,8 @@ public machine translate_input_with_buffers(
     rl_clauses: @[|conditions|::Comparison],
     machines: @[|scalar_inspection|::MachineSummary],
     external_imports: |publication|::ExternalImportTable,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_params: @[u8],
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
@@ -3520,6 +3550,8 @@ public machine translate_input_with_buffers(
         rl_clauses,
         machines,
         external_imports,
+        import_entries,
+        import_params,
         parameters,
         operations,
         arguments,
@@ -3556,6 +3588,8 @@ public machine translate_input_with_buffers_and_literals(
     rl_clauses: @[|conditions|::Comparison],
     machines: @[|scalar_inspection|::MachineSummary],
     external_imports: |publication|::ExternalImportTable,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_params: @[u8],
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
@@ -3664,6 +3698,8 @@ public machine translate_input_with_buffers_and_literals(
                                 rl_clauses,
                                 machines,
                                 @external_imports,
+                                import_entries,
+                                import_params,
                                 parameters,
                                 operations,
                                 arguments,
@@ -3715,6 +3751,8 @@ public machine translate_input(
     rl_clauses: @[|conditions|::Comparison],
     machines: @[|scalar_inspection|::MachineSummary],
     external_imports: |publication|::ExternalImportTable,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_params: @[u8],
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
@@ -3756,6 +3794,8 @@ public machine translate_input(
         rl_clauses,
         machines,
         external_imports,
+        import_entries,
+        import_params,
         parameters,
         operations,
         arguments,
@@ -3788,6 +3828,8 @@ public machine lower_input(
     rl_clauses: @[|conditions|::Comparison],
     machines: @[|scalar_inspection|::MachineSummary],
     external_imports: |publication|::ExternalImportTable,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_params: @[u8],
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
@@ -3838,6 +3880,8 @@ public machine lower_input(
                         rl_clauses,
                         machines,
                         external_imports,
+                        import_entries,
+                        import_params,
                         parameters,
                         operations,
                         arguments,
@@ -3878,21 +3922,19 @@ public machine lower_input(
 
 // Only ordinary boundaries have caller-supplied import indices. A process
 // exit is a terminal completion and is resolved after inspection.
-machine fill_external_boundary_ids(
-    external_imports: @|publication|::ExternalImportTable,
-    output: @mutable [u64],
+machine verify_external_boundary_ids(
+    import_entries: @[|publication|::ExternalImportEntry],
+    boundary_ids: @[u64],
+    count: u64,
     index: u64
 ) -> bool8
-    requires index <= output.length && output.length <= external_imports.entries.length
-    terminates by output.length - index
+    requires index <= count && count <= import_entries.length && count <= boundary_ids.length
+    terminates by count - index
 {
     let outcome: bool8 = match {
-        index >= output.length -> true,
-        external_imports.entries[index].is_process_exit || external_imports.entries[index].boundary_id == 0 -> false,
-        _ -> {
-            output[index] = external_imports.entries[index].boundary_id;
-            fill_external_boundary_ids(external_imports, output, index + 1)
-        }
+        index >= count -> true,
+        import_entries[index].is_process_exit || import_entries[index].boundary_id == 0u64 || import_entries[index].boundary_id != boundary_ids[index] -> false,
+        _ -> verify_external_boundary_ids(import_entries, boundary_ids, count, index + 1u64)
     };
     outcome
 }
@@ -4201,6 +4243,9 @@ public machine inspect_and_lower_to_admitted(
             && admitted_evidence_rows.length <= 4294967295u64
     {
         mutable empty_imports: |publication|::ExternalImportTable;
+        let no_import_entries: [|publication|::ExternalImportEntry; 0] = [];
+        let no_import_params: [u8; 0] = [];
+        let no_import_ids: [u64; 0] = [];
         let machines_slice: @mutable [|scalar_inspection|::MachineSummary] = |dynamic_buffer|::as_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable buffers.machines);
         let block_rows_slice: @mutable [|scalar_body|::ScalarBlock] = |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable buffers.block_rows);
         let block_parameters_slice: @mutable [|scalar_body|::ScalarValue] = |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable buffers.block_params);
@@ -4214,6 +4259,8 @@ public machine inspect_and_lower_to_admitted(
             load_limits,
             selected_profile,
             @empty_imports,
+            @no_import_entries[..],
+            @no_import_ids[..],
             machines_slice,
             parameters,
             operations,
@@ -4249,6 +4296,8 @@ public machine inspect_and_lower_to_admitted(
                     @rl_clauses[..],
                     @machines_slice[..],
                     empty_imports,
+                    @no_import_entries[..],
+                    @no_import_params[..],
                     parameters,
                     operations,
                     arguments,
@@ -4279,6 +4328,8 @@ public machine inspect_saved_program(
     load_limits: |closed_module|::PsiLoadLimits,
     selected_profile: u8,
     external_imports: @|publication|::ExternalImportTable,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_boundary_ids: @[u64],
     machines: @mutable [|scalar_inspection|::MachineSummary],
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
@@ -4303,9 +4354,8 @@ public machine inspect_saved_program(
     rl_clauses: @mutable [|conditions|::Comparison]
 ) -> BlockTranslationStatus {
     let ext_count: u64 = external_imports.count;
-    mutable ext_ids: [u64; |publication|::MAX_EXTERNAL_IMPORTS];
     let outcome: BlockTranslationStatus = match {
-        ext_count > external_imports.entries.length || ext_count > ext_ids.length || external_imports.has_process_exit ->
+        ext_count > import_entries.length || ext_count > import_boundary_ids.length || external_imports.has_process_exit ->
             BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
         arch_for_profile(selected_profile) == 255 ->
             BlockTranslationStatus {
@@ -4313,14 +4363,14 @@ public machine inspect_saved_program(
                 error_site: selected_profile as u64,
                 ..
             },
-        !fill_external_boundary_ids(external_imports, @mutable ext_ids[..ext_count], 0u64) ->
+        !verify_external_boundary_ids(import_entries, import_boundary_ids, ext_count, 0u64) ->
             BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
         _ -> {
             match |scalar_inspection|::inspect_program_with_externals(
                     artifact_bytes,
                     load_limits,
                     |target_profile_mod|::profile_target_name(selected_profile),
-                    @ext_ids[..ext_count],
+                    @import_boundary_ids[..ext_count],
                     machines,
                     parameters,
                     operations,

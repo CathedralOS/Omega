@@ -56,7 +56,7 @@ public data OptimizationSelections = |psiart_bridge|::SavedOptimizationSelection
 public machine compile_verified_psi_program_into_mapped_slice(
     selected_profile: u8,
     optimizations: OptimizationSelections,
-    imports: |psiart_bridge|::ExternalImports,
+    imports: @|psiart_bridge|::ExternalImports,
     program: @mutable |scalar_inspection|::ScalarProgram,
     rl_places: @[|retained|::Place],
     rl_fields: @[|retained|::Field],
@@ -107,7 +107,7 @@ public machine compile_verified_psi_program_into_mapped_slice(
 
 public machine compile_verified_psi_wasm_with_imports(
     selected_profile: u8,
-    imports: |psiart_bridge|::ExternalImports,
+    imports: @|psiart_bridge|::ExternalImports,
     program: @mutable |scalar_inspection|::ScalarProgram,
     rl_places: @[|retained|::Place],
     rl_fields: @[|retained|::Field],
@@ -162,16 +162,17 @@ public machine compile_saved_psi_to_native(
     artifact_bytes: @[u8],
     load_limits: |closed_module|::PsiLoadLimits,
     selected_profile: u8,
-    imports: |psiart_bridge|::ExternalImports,
+    imports: @|psiart_bridge|::ExternalImports,
     workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
     image_output: @mutable [u8],
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> |canonical_native|::CanonicalNativeResult {
+) -> |canonical_native|::CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
     mutable request: |psiart_bridge|::SavedPsiRequest = |psiart_bridge|::saved_psi_request(selected_profile);
     request.load_limits = load_limits;
-    request.imports = imports;
-    |psiart_bridge|::compile_saved_psi(artifact_bytes, request, workspace, image_output, ids, scratch)
+    |psiart_bridge|::compile_saved_psi_with_imports(artifact_bytes, request, imports, workspace, image_output, ids, scratch)
 }
 
 // Screens synchronization admission for a saved Psi module through
