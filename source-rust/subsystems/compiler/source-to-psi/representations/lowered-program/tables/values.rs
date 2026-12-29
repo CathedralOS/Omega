@@ -108,7 +108,7 @@ impl ValueOrigin {
 /// the crate README, "Open".
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct KnowledgeRow {
-    pub proposition: super::FactId, // Indexes `MachineTables::propositions`.
+    pub proposition: super::PropId, // Indexes `MachineTables::propositions`.
     pub available_from: ProgramPoint,
     pub justification: Justification,
     pub premises: Vec<KnowledgeId>, // Transitive closure down to non-`Derived` rows gives the assumption set.

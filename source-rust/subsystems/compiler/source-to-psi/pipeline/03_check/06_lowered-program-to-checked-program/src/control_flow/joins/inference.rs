@@ -940,7 +940,7 @@ struct ArgumentBoundsLookup {
 }
 
 pub(super) struct PreparedTargetPredicate {
-    fact: terminal_check_tables::FactId,
+    fact: terminal_check_tables::PropId,
     predicate: Proposition,
     has_structural_term: bool,
     pure_scalar_renameable: bool,

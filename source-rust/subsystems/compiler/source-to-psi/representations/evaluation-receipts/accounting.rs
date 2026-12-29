@@ -22,10 +22,7 @@
 use std::sync::Arc;
 
 use build_model::values::BuildTimeValue;
-use published_source_invocation::{
-    CheckedSourceCall, PublishedInvocationProgram, PublishedSourceFreeInvocation,
-    SourceFreeInvocationSite,
-};
+use published_source_invocation::{CheckedSourceCall, PublishedInvocationProgram};
 
 use build_time_evaluation::scalars::PURE_PSI_WORK_BUDGET;
 pub use build_time_evaluation::scalars::{
@@ -86,116 +83,6 @@ pub struct PureTerminalEvaluationReceipt {
     usage: terminal_work::WorkUsage,
 }
 
-/// Source-free invocation inputs for additive side-table callers that record
-/// compile-time evaluations without `FrozenTypedTrees` or `TypedTrees`.
-pub struct SourceFreeInvocationInputs<'a> {
-    pub site: SourceFreeInvocationSite,
-    pub requested_by_constant: bool,
-    pub arguments: &'a Arc<[BuildTimeValue]>,
-    pub inputs: &'a Arc<[BuildTimeValue]>,
-}
-
-/// The interpreter's result and the evidence of the work it actually performed.
-pub struct RecordedSourceInvocation {
-    value: Result<build_time_evaluation::invocations::InvocationValue, Box<str>>,
-    receipt: PureTerminalEvaluationReceipt,
-}
-
-impl RecordedSourceInvocation {
-    fn record_checked(
-        checked: CheckedSourceCall,
-        program: PublishedInvocationProgram<'_>,
-        requested_by_constant: bool,
-        arguments: &Arc<[BuildTimeValue]>,
-        inputs: &Arc<[BuildTimeValue]>,
-        admission: build_model::admission::AdmittedCompilerEvaluation,
-        meter: &build_model::work::EvaluationWorkMeter,
-        run: Result<build_time_evaluation::invocations::InvocationOutcome, String>,
-    ) -> Result<Self, String> {
-        let account = meter
-            .payment()
-            .invocation()
-            .ok_or("source invocation requires its actual sponsor")?
-            .clone();
-        let usage = meter.usage().clone();
-        let (value, execution) = match run {
-            Ok(run) => {
-                let (value, receipt) = run.into_parts();
-                (value, Some(receipt))
-            }
-            Err(reason) => (Err(reason.into_boxed_str()), None),
-        };
-        let outcome = match &value {
-            Ok((value, _)) => {
-                let snapshot = account
-                    .snapshot()
-                    .map_err(|error| format!("source invocation usage: {error:?}"))?;
-                PureTerminalEvaluationOutcome::Materialized {
-                    value: value.clone(),
-                    usage: *snapshot.record(),
-                }
-            }
-            Err(reason) => PureTerminalEvaluationOutcome::Failed {
-                reason: reason.clone(),
-            },
-        };
-        let receipt = PureTerminalEvaluationReceipt {
-            site: checked,
-            requested_by_constant,
-            arguments: Arc::clone(arguments),
-            inputs: Arc::clone(inputs),
-            admission,
-            execution,
-            account,
-            outcome,
-            usage,
-        };
-        receipt.require_program(program)?;
-        receipt.validate_charge()?;
-        Ok(Self { value, receipt })
-    }
-
-    /// Record a compile-time invocation published through the source-free
-    /// additive side-table path without retaining `TypedTrees`.
-    pub fn record_source_free(
-        call: SourceFreeInvocationInputs<'_>,
-        published: PublishedSourceFreeInvocation<'_>,
-        admission: build_model::admission::AdmittedCompilerEvaluation,
-        meter: &build_model::work::EvaluationWorkMeter,
-        run: Result<build_time_evaluation::invocations::InvocationOutcome, String>,
-    ) -> Result<Self, String> {
-        let (checked, program) = published.into_checked_parts();
-        checked.require_source_free_site(&call.site)?;
-        Self::record_checked(
-            checked,
-            program,
-            call.requested_by_constant,
-            call.arguments,
-            call.inputs,
-            admission,
-            meter,
-            run,
-        )
-    }
-
-    /// Keep the work that ran even when its caller refuses the returned observations.
-    pub fn finish<T>(
-        mut self,
-        accounting: &mut SourceCompletionAccounting,
-        complete: impl FnOnce(build_time_evaluation::invocations::InvocationValue) -> Result<T, String>,
-    ) -> Result<T, String> {
-        let result = self.value.map_err(String::from).and_then(complete);
-        if let Err(reason) = &result {
-            self.receipt.outcome = PureTerminalEvaluationOutcome::Failed {
-                reason: Box::from(reason.as_str()),
-            };
-        }
-        Arc::make_mut(&mut accounting.receipts)
-            .push(PureEvaluationRecord::Invocation(Arc::new(self.receipt)));
-        result
-    }
-}
-
 impl PureTerminalEvaluationReceipt {
     pub const fn machine(&self) -> symbols::SymbolHandle {
         self.site.machine()
@@ -222,21 +109,6 @@ impl PureTerminalEvaluationReceipt {
     }
     pub const fn requested_by_constant(&self) -> bool {
         self.requested_by_constant
-    }
-    pub fn require_source_free_site(
-        &self,
-        current: &SourceFreeInvocationInputs<'_>,
-    ) -> Result<(), String> {
-        self.site.require_source_free_site(&current.site)?;
-        if self.requested_by_constant != current.requested_by_constant {
-            return Err("evaluation receipt belongs to another source invocation".into());
-        }
-        if !Arc::ptr_eq(&self.arguments, current.arguments)
-            || !Arc::ptr_eq(&self.inputs, current.inputs)
-        {
-            return Err("evaluation receipt belongs to another call's inputs".into());
-        }
-        Ok(())
     }
     pub fn require_program(&self, program: PublishedInvocationProgram<'_>) -> Result<(), String> {
         let code = program.view();

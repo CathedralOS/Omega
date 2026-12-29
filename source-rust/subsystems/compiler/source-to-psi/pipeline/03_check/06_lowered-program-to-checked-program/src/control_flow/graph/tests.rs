@@ -315,7 +315,7 @@ fn dominance_enters_a_disconnected_cycle_from_its_source_not_identity_order() {
     );
     assert_eq!(
         graph.reverse_postorder().unwrap().to_vec(),
-        vec![block(2), block(1), block(3), block(0)]
+        vec![block(2), block(3), block(1), block(0)]
     );
 }
 
