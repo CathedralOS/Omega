@@ -1686,3 +1686,86 @@ public machine test_substitute_array_forwards_const_generic_value_parameter_twin
     |side|::typed_syntax_side_table_release(move typed);
     |symbols|::resolved_syntax_side_table_release(move resolved);
 }
+
+public machine test_single_file_reuse_clears_fact_and_domain_index_columns_twins()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap
+{
+    mutable typed: |side|::TypedSyntaxSideTable = create_typed_table();
+
+    // Positive twin A (A1): ensure_domain_indices_len sizes domain_indices independently past expression count.
+    |side|::begin_page(@mutable typed, 1u64, |symbols|::syntax_extent(1u64, 2u64, 1u64, 2u64));
+    require_true(|side|::is_ok(@typed));
+    require_true(|side|::ensure_domain_indices_len(@mutable typed, 5u64));
+    require_true(typed.domain_indices.length >= 5u64);
+    |side|::domain_indices_set(
+        @mutable typed,
+        4u64,
+        |side|::DomainIndex {
+            binder: 17u32,
+            value: |relocation|::PageHandle { generation: 1u32, arena_index: 9u32 }
+        }
+    );
+    require_true(|side|::domain_indices_get(@typed, 4u64).binder == 17u32);
+    require_true(|side|::domain_indices_get(@typed, 4u64).value.arena_index == 9u32);
+
+    // Positive twin B (A2 - bounded SyntaxExtent::Rows): fact_indices, fact_values, and domain_indices clear on reuse.
+    |side|::fact_targets_set(@mutable typed, 1u64, 33u32);
+    |side|::fact_indices_set(
+        @mutable typed,
+        1u64,
+        |relocation|::PageHandleSpan {
+            start: |relocation|::PageHandle { generation: 1u32, arena_index: 4u32 },
+            count: 2u32
+        }
+    );
+    |side|::fact_values_set(@mutable typed, 1u64, |relocation|::PageHandle { generation: 1u32, arena_index: 8u32 });
+    require_true(|side|::fact_indices_get(@typed, 1u64).count == 2u32);
+    require_true(|side|::fact_values_get(@typed, 1u64).arena_index == 8u32);
+
+    |side|::init_typed_side_table(@mutable typed);
+    require_true(|side|::fact_targets_get(@typed, 1u64) == 0u32);
+    require_true(|side|::fact_indices_get(@typed, 1u64).start.arena_index == 0u32 && |side|::fact_indices_get(@typed, 1u64).count == 0u32);
+    require_true(|side|::fact_values_get(@typed, 1u64).arena_index == 0u32);
+    require_true(|side|::domain_indices_get(@typed, 4u64).binder == 0u32 && |side|::domain_indices_get(@typed, 4u64).value.arena_index == 0u32);
+
+    // Positive twin C (A2 - SyntaxExtent::Unknown fallback -> clear_syntax_columns): clears fact_indices, fact_values, domain_indices.
+    require_true(|side|::ensure_fact_len(@mutable typed, 3u64));
+    require_true(|side|::ensure_domain_indices_len(@mutable typed, 3u64));
+    |side|::forget_page(@mutable typed);
+    |side|::fact_indices_set(
+        @mutable typed,
+        2u64,
+        |relocation|::PageHandleSpan {
+            start: |relocation|::PageHandle { generation: 2u32, arena_index: 5u32 },
+            count: 1u32
+        }
+    );
+    |side|::fact_values_set(@mutable typed, 2u64, |relocation|::PageHandle { generation: 2u32, arena_index: 6u32 });
+    |side|::domain_indices_set(
+        @mutable typed,
+        2u64,
+        |side|::DomainIndex {
+            binder: 41u32,
+            value: |relocation|::PageHandle { generation: 2u32, arena_index: 7u32 }
+        }
+    );
+    |side|::init_typed_side_table(@mutable typed);
+    require_true(typed.fact_indices.length == 0u64);
+    require_true(typed.fact_values.length == 0u64);
+    require_true(typed.domain_indices.length == 0u64);
+
+    // Negative twin: out-of-bounds domain_indices_get returns zeroed record and domain_indices_set does not grow length.
+    |side|::domain_indices_set(
+        @mutable typed,
+        10u64,
+        |side|::DomainIndex {
+            binder: 99u32,
+            value: |relocation|::PageHandle { generation: 1u32, arena_index: 1u32 }
+        }
+    );
+    require_true(typed.domain_indices.length == 0u64);
+    require_true(|side|::domain_indices_get(@typed, 10u64).binder == 0u32);
+
+    |side|::typed_syntax_side_table_release(move typed);
+}
