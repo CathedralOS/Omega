@@ -243,3 +243,57 @@ public machine comparison_keeps_a_native_result_when_psi_is_disabled()
         "failed on the native engine: terminated with status 23 instead of returning normally; not run on Psi interpreter: explicitly disabled by the Build group; native/Psi comparison unavailable because both observations are required"
     );
 }
+
+public machine psi_disabled_native_respects_observed_can_exit()
+    satisfies EngineResultTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let plan: |engine_plan|::Plan = |engine_plan|::Plan { native: true, .. };
+    match |streams|::allocate(4u64, 16u64) {
+        |streams|::ExpectationsOutcome::Failed -> {
+            crash Trap;
+        },
+        |streams|::ExpectationsOutcome::Ok { expectations } -> {
+            mutable expected: |streams|::Expectations = move expectations;
+            // Positive twin: without ProcessExit (`can_exit = false`), exit status 0
+            // proves normal return on a Psi-disabled native test.
+            let normal_return: |diagnostic|::Failure = |results|::judge_with_native_exit(
+                @expected,
+                0,
+                plan,
+                false,
+                |targets|::PROFILE_LINUX_X64,
+                |targets|::PROFILE_LINUX_X64,
+                |results|::Psi::Disabled,
+                observed(0i32),
+                false,
+                "",
+                "",
+                "42",
+                ""
+            );
+            // Fail-closed negative twin: when the checked module can invoke ProcessExit
+            // (`can_exit = true`), exit status 0 is ambiguous and must not silently pass
+            // as a verified normal return on a Psi-disabled native test.
+            let ambiguous_exit: |diagnostic|::Failure = |results|::judge_with_native_exit(
+                @expected,
+                0,
+                plan,
+                false,
+                |targets|::PROFILE_LINUX_X64,
+                |targets|::PROFILE_LINUX_X64,
+                |results|::Psi::Disabled,
+                observed(0i32),
+                true,
+                "",
+                "",
+                "42",
+                ""
+            );
+            |streams|::release(move expected);
+            check(normal_return in |diagnostic|::Failure::None);
+            check(ambiguous_exit in |diagnostic|::Failure::Expectations);
+        }
+    };
+}

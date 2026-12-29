@@ -13,6 +13,10 @@ use admission/admission.omg;
 use admission/product_pages.omg;
 use planning/entries.omg;
 use {omega_interpreter}/memory/storage.omg;
+use {compiler_foundation}/native_bindings.omg as build_bindings;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as provider_schema;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
@@ -784,7 +788,7 @@ machine check_entries(
                         |storage|::CatalogBuffersOutcome::Ok { buffers as owned_cat } -> {
                             mutable catalog_buffers: |storage|::CatalogBuffers = move owned_cat;
                             let artifact: @[u8] = @bytes[..alpha.written];
-                            check(|native_admission|::inspect(
+                            let alpha_admission: |native_admission|::Result = |native_admission|::inspect(
                                 artifact,
                                 alpha,
                                 @workspace,
@@ -793,7 +797,11 @@ machine check_entries(
                                 @mutable metadata,
                                 @mutable tables,
                                 @mutable catalog_buffers
-                            ) in |native_admission|::Result::Direct);
+                            );
+                            match alpha_admission {
+                                |native_admission|::Result::Direct { can_exit } -> check(!can_exit),
+                                _ -> check(false)
+                            };
                             check(|native_admission|::inspect(
                                 artifact,
                                 beta,
@@ -1288,4 +1296,186 @@ public machine test_sort_rows_stable_past_legacy_512_cap()
             |dynamic_buffer|::release::<|policy|::AuthoredFormationRow>(move rows_buf);
         }
     };
+}
+
+public trait NativeAdmissionTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_native_admission_counts_and_boundary_rows()
+    satisfies NativeAdmissionTests::run
+    crashes? Trap
+{
+    // Positive twin: modules without external provider demands/exports are
+    // eligible even when they carry bound boundary machines.
+    let clean_counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts { boundary_machine_count: 4u64, .. };
+    check(|native_admission|::counts_allow_native_execution(@clean_counts));
+
+    // Fail-closed negative twins: any external provider demand, export, or
+    // instance requirement refuses standalone native admission.
+    let demand_counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts { boundary_demand_count: 1u64, .. };
+    let external_counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts { external_provider_count: 1u64, .. };
+    let export_counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts { provider_export_count: 1u64, .. };
+    let instance_req_counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts { provider_instance_requirements_count: 1u64, .. };
+    check(!|native_admission|::counts_allow_native_execution(@demand_counts));
+    check(!|native_admission|::counts_allow_native_execution(@external_counts));
+    check(!|native_admission|::counts_allow_native_execution(@export_counts));
+    check(!|native_admission|::counts_allow_native_execution(@instance_req_counts));
+
+    // Positive twins: published syscall/library/intrinsic bindings, ProcessExit,
+    // numeric intrinsics, and core memory/iteration primitives are admitted.
+    let syscall_row: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow {
+        boundary_id: 1u64,
+        execution: |execution|::Execution { tag: |execution|::PROVIDER, .. },
+        ..
+    };
+    let pe_row: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow {
+        boundary_id: 2u64,
+        execution: |execution|::Execution { tag: |execution|::PROVIDER, .. },
+        ..
+    };
+    let intrinsic_row: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow {
+        boundary_id: 3u64,
+        execution: |execution|::Execution { tag: |execution|::PROVIDER, .. },
+        ..
+    };
+    let exit_row: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow {
+        boundary_id: 4u64,
+        requirement_kind: |calling|::BOUNDARY_REQUIREMENT_MACHINE,
+        completion: |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT,
+        execution: |execution|::Execution { tag: |execution|::HOSTED_PRIMITIVE, operation: 0u8, .. },
+        ..
+    };
+    let numeric_row: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow {
+        boundary_id: 5u64,
+        has_numeric_intrinsic: true,
+        execution: |execution|::Execution { tag: |execution|::NUMERIC_PRIMITIVE, operation: 0u8, .. },
+        ..
+    };
+    let core_resident_row: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow {
+        boundary_id: 6u64,
+        execution: |execution|::Execution { tag: |execution|::CORE_RESIDENT, .. },
+        ..
+    };
+    let core_each_row: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow {
+        boundary_id: 7u64,
+        execution: |execution|::Execution { tag: |execution|::CORE_EACH, .. },
+        ..
+    };
+    let local_candidate_row: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow {
+        boundary_id: 8u64,
+        execution: |execution|::Execution { tag: |execution|::PROVIDER, .. },
+        ..
+    };
+    let admitted_rows: [|calling|::BoundaryMachineRow; 8] = [
+        syscall_row,
+        pe_row,
+        intrinsic_row,
+        exit_row,
+        numeric_row,
+        core_resident_row,
+        core_each_row,
+        local_candidate_row
+    ];
+    let local_candidates: [|provider_schema|::ProviderCandidateRow; 1] = [|provider_schema|::ProviderCandidateRow { boundary: 8u64, candidate: 3u64,.. }];
+    let out_of_range_candidates: [|provider_schema|::ProviderCandidateRow; 1] = [|provider_schema|::ProviderCandidateRow { boundary: 8u64, candidate: 9u64,.. }];
+    let zero_candidates: [|provider_schema|::ProviderCandidateRow; 1] = [|provider_schema|::ProviderCandidateRow { boundary: 8u64, candidate: 0u64,.. }];
+    let valid_bindings: [|build_bindings|::Published; 3] = [
+        |build_bindings|::Published {
+            boundary_id: 1u64,
+            provider: |build_bindings|::Provider::Native { locator: |build_bindings|::Locator::Syscall { number: 9u64 } },
+            ..
+        },
+        |build_bindings|::Published {
+            boundary_id: 2u64,
+            provider: |build_bindings|::Provider::Native {
+                locator: |build_bindings|::Locator::PeByName {
+                    library: |build_bindings|::Span { start: 0u64, end: 12u64 },
+                    symbol: |build_bindings|::Span { start: 12u64, end: 24u64 }
+                }
+            },
+            ..
+        },
+        |build_bindings|::Published {
+            boundary_id: 3u64,
+            provider: |build_bindings|::Provider::Intrinsic,
+            ..
+        }
+    ];
+    check(|native_admission|::published_bindings_are_valid(@valid_bindings[..], @admitted_rows[..]));
+    check(|native_admission|::all_boundaries_supported_natively(@admitted_rows[..], @valid_bindings[..], @local_candidates[..], 4u64));
+
+    // Fail-closed negative twins: unbound PROVIDER, out-of-range or zero local
+    // candidate machine ID, Locator::Invalid, orphan binding, malformed
+    // ProcessExit/numeric rows, and unsupported execution tags must fail closed.
+    let unbound_provider_row: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow {
+        boundary_id: 99u64,
+        execution: |execution|::Execution { tag: |execution|::PROVIDER, .. },
+        ..
+    };
+    check(!|native_admission|::boundary_row_is_natively_supported(@unbound_provider_row, @valid_bindings[..], @local_candidates[..], 4u64));
+    check(!|native_admission|::boundary_row_is_natively_supported(@local_candidate_row, @valid_bindings[..], @out_of_range_candidates[..], 4u64));
+    check(!|native_admission|::boundary_row_is_natively_supported(@local_candidate_row, @valid_bindings[..], @zero_candidates[..], 4u64));
+
+    let invalid_locator_bindings: [|build_bindings|::Published; 1] = [|build_bindings|::Published { boundary_id: 1u64, provider: |build_bindings|::Provider::Native { locator: |build_bindings|::Locator::Invalid },.. }];
+    check(!|native_admission|::published_bindings_are_valid(@invalid_locator_bindings[..], @admitted_rows[..]));
+    check(!|native_admission|::boundary_row_is_natively_supported(@syscall_row, @invalid_locator_bindings[..], @local_candidates[..], 4u64));
+
+    let orphan_bindings: [|build_bindings|::Published; 1] = [|build_bindings|::Published { boundary_id: 999u64, provider: |build_bindings|::Provider::Intrinsic,.. }];
+    check(!|native_admission|::published_bindings_are_valid(@orphan_bindings[..], @admitted_rows[..]));
+
+    let bad_hosted_op: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow {
+        boundary_id: 10u64,
+        requirement_kind: |calling|::BOUNDARY_REQUIREMENT_MACHINE,
+        completion: |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT,
+        execution: |execution|::Execution { tag: |execution|::HOSTED_PRIMITIVE, operation: 1u8, .. },
+        ..
+    };
+    let bad_hosted_completion: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow {
+        boundary_id: 11u64,
+        requirement_kind: |calling|::BOUNDARY_REQUIREMENT_MACHINE,
+        completion: |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+        execution: |execution|::Execution { tag: |execution|::HOSTED_PRIMITIVE, operation: 0u8, .. },
+        ..
+    };
+    let missing_numeric_flag: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow {
+        boundary_id: 12u64,
+        has_numeric_intrinsic: false,
+        execution: |execution|::Execution { tag: |execution|::NUMERIC_PRIMITIVE, operation: 0u8, .. },
+        ..
+    };
+    let access_view_row: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow {
+        boundary_id: 13u64,
+        execution: |execution|::Execution { tag: |execution|::ACCESS_VIEW, .. },
+        ..
+    };
+    let activation_row: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow {
+        boundary_id: 14u64,
+        execution: |execution|::Execution { tag: |execution|::OWNED_ACTIVATION, .. },
+        ..
+    };
+    let interrupt_row: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow {
+        boundary_id: 15u64,
+        execution: |execution|::Execution { tag: |execution|::STATIC_INTERRUPT_INSTALL, .. },
+        ..
+    };
+    let alpha_stream_row: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow {
+        boundary_id: 16u64,
+        execution: |execution|::Execution { tag: |execution|::ALPHA_CONSOLE_WRITE_BYTE, .. },
+        ..
+    };
+    let unknown_tag_row: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow {
+        boundary_id: 17u64,
+        execution: |execution|::Execution { tag: 255u8, .. },
+        ..
+    };
+    check(!|native_admission|::boundary_row_is_natively_supported(@bad_hosted_op, @valid_bindings[..], @local_candidates[..], 4u64));
+    check(!|native_admission|::boundary_row_is_natively_supported(@bad_hosted_completion, @valid_bindings[..], @local_candidates[..], 4u64));
+    check(!|native_admission|::boundary_row_is_natively_supported(@missing_numeric_flag, @valid_bindings[..], @local_candidates[..], 4u64));
+    check(!|native_admission|::boundary_row_is_natively_supported(@access_view_row, @valid_bindings[..], @local_candidates[..], 4u64));
+    check(!|native_admission|::boundary_row_is_natively_supported(@activation_row, @valid_bindings[..], @local_candidates[..], 4u64));
+    check(!|native_admission|::boundary_row_is_natively_supported(@interrupt_row, @valid_bindings[..], @local_candidates[..], 4u64));
+    check(!|native_admission|::boundary_row_is_natively_supported(@alpha_stream_row, @valid_bindings[..], @local_candidates[..], 4u64));
+    check(!|native_admission|::boundary_row_is_natively_supported(@unknown_tag_row, @valid_bindings[..], @local_candidates[..], 4u64));
 }

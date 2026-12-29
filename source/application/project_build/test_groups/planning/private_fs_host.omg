@@ -19,6 +19,10 @@ public data PrivateFsHostSlot {
     case Active(filesystem: |private_filesystem|::PrivateFilesystem);
 }
 
+// Matches Rust `PrivatePosixAbi` / `capabilities.rs`: only Linux and macOS
+// guests execute POSIX filesystem syscalls against the virtual filesystem.
+// Windows guests invoke Win32 APIs and must fail closed here rather than being
+// misrouted through POSIX syscall emulation.
 public machine abi_for_target(
     target: u8
 ) -> TargetAbi

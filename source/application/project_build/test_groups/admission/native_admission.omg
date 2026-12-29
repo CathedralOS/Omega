@@ -1,19 +1,243 @@
-// Ordinary builds may request native alone. Inspect the published entry
-// without evaluating any instructions on a disabled interpreter. The
-// hosted launcher cannot yet supply service bindings or private resources.
+// Inspect a published registered test for standalone native execution without
+// evaluating instructions on a disabled interpreter. Admit direct bodies,
+// published native service bindings, verified local provider candidates,
+// built-in numeric/core/process-exit primitives, and cpu_pause; fail closed on
+// unbound or external providers.
+use {compiler_foundation}/native_bindings.omg as build_bindings;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_contract;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as provider_schema;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as machine_body;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
-use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 
 public data Result [copy] {
     case Invalid;
     case Unsupported;
-    case Direct;
+    case Direct(can_exit: bool8);
+}
+
+data SyncTotals [copy] {
+    populated: bool8;
+    cpu_pause_rows: u64;
+    boundary_calls: u64;
+    has_external_completion: bool8;
+}
+
+machine locator_is_valid(
+    locator: |build_bindings|::Locator
+) -> bool8 {
+    transition locator {
+        |build_bindings|::Locator::Invalid -> false,
+        |build_bindings|::Locator::PeByName { .. } -> true,
+        |build_bindings|::Locator::PeByOrdinal { .. } -> true,
+        |build_bindings|::Locator::ElfVersioned { .. } -> true,
+        |build_bindings|::Locator::MachODylibSymbol { .. } -> true,
+        |build_bindings|::Locator::WasmImport { .. } -> true,
+        |build_bindings|::Locator::Syscall { .. } -> true,
+        |build_bindings|::Locator::FunctionField { .. } -> true
+    }
+}
+
+machine binding_provider_is_valid(
+    provider: |build_bindings|::Provider
+) -> bool8 {
+    transition provider {
+        |build_bindings|::Provider::Intrinsic -> true,
+        |build_bindings|::Provider::Native { locator } -> locator_is_valid(locator)
+    }
+}
+
+machine has_boundary_id(
+    boundary_rows: @[|calling|::BoundaryMachineRow],
+    boundary_id: u64,
+    index: u64
+) -> bool8
+    requires index <= boundary_rows.length
+    terminates by boundary_rows.length - index
+{
+    let outcome: bool8 = match index == boundary_rows.length {
+        true -> false,
+        false ->
+            match boundary_rows[index].boundary_id == boundary_id {
+                true -> true,
+                false -> has_boundary_id(boundary_rows, boundary_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+public machine published_bindings_are_valid(
+    bindings: @[|build_bindings|::Published],
+    boundary_rows: @[|calling|::BoundaryMachineRow]
+) -> bool8 {
+    walk_bindings(bindings, boundary_rows, 0u64)
+
+    machine walk_bindings(
+        bindings: @[|build_bindings|::Published],
+        boundary_rows: @[|calling|::BoundaryMachineRow],
+        index: u64
+    ) -> bool8
+        requires index <= bindings.length
+        terminates by bindings.length - index
+    {
+        let outcome: bool8 = match index == bindings.length {
+            true -> true,
+            false -> {
+                let row: |build_bindings|::Published = bindings[index];
+                match binding_provider_is_valid(row.provider) && has_boundary_id(boundary_rows, row.boundary_id, 0u64) {
+                    true -> walk_bindings(bindings, boundary_rows, index + 1u64),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine has_published_binding_for_boundary(
+    bindings: @[|build_bindings|::Published],
+    boundary_id: u64,
+    index: u64
+) -> bool8
+    requires index <= bindings.length
+    terminates by bindings.length - index
+{
+    let outcome: bool8 = match index == bindings.length {
+        true -> false,
+        false -> {
+            let row: |build_bindings|::Published = bindings[index];
+            match row.boundary_id == boundary_id && binding_provider_is_valid(row.provider) {
+                true -> true,
+                false -> has_published_binding_for_boundary(bindings, boundary_id, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine has_local_provider_candidate(
+    candidates: @[|provider_schema|::ProviderCandidateRow],
+    boundary_id: u64,
+    machine_count: u64,
+    index: u64
+) -> bool8
+    requires index <= candidates.length
+    terminates by candidates.length - index
+{
+    let outcome: bool8 = match index == candidates.length {
+        true -> false,
+        false -> {
+            let row: |provider_schema|::ProviderCandidateRow = candidates[index];
+            match row.boundary == boundary_id && row.candidate != 0u64 && row.candidate <= machine_count {
+                true -> true,
+                false -> has_local_provider_candidate(candidates, boundary_id, machine_count, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+public machine counts_allow_native_execution(
+    counts: @|catalog|::ModuleSectionCounts
+) -> bool8 {
+    counts.boundary_demand_count == 0u64 && counts.external_provider_count == 0u64 && counts.provider_export_count == 0u64 && counts.provider_instance_requirements_count == 0u64
+}
+
+public machine boundary_row_is_natively_supported(
+    row: @|calling|::BoundaryMachineRow,
+    bindings: @[|build_bindings|::Published],
+    candidates: @[|provider_schema|::ProviderCandidateRow],
+    machine_count: u64
+) -> bool8 {
+    let tag: u8 = row.execution.tag;
+    let outcome: bool8 = match {
+        tag == |execution|::PROVIDER ->
+            has_published_binding_for_boundary(bindings, row.boundary_id, 0u64) || has_local_provider_candidate(
+                candidates,
+                row.boundary_id,
+                machine_count,
+                0u64
+            ),
+        tag == |execution|::HOSTED_PRIMITIVE ->
+            row.execution.operation == 0u8 && row.requirement_kind == |calling|::BOUNDARY_REQUIREMENT_MACHINE && row.completion == |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT,
+        tag == |execution|::NUMERIC_PRIMITIVE -> row.execution.operation == 0u8 && row.has_numeric_intrinsic,
+        tag == |execution|::CORE_RESIDENT || tag == |execution|::CORE_RESIDENT_PINNED_FIELD_MUT || tag == |execution|::CORE_EACH -> true,
+        _ -> false
+    };
+    outcome
+}
+
+public machine all_boundaries_supported_natively(
+    boundary_rows: @[|calling|::BoundaryMachineRow],
+    bindings: @[|build_bindings|::Published],
+    candidates: @[|provider_schema|::ProviderCandidateRow],
+    machine_count: u64
+) -> bool8 {
+    walk_boundaries(boundary_rows, bindings, candidates, machine_count, 0u64)
+
+    machine walk_boundaries(
+        boundary_rows: @[|calling|::BoundaryMachineRow],
+        bindings: @[|build_bindings|::Published],
+        candidates: @[|provider_schema|::ProviderCandidateRow],
+        machine_count: u64,
+        index: u64
+    ) -> bool8
+        requires index <= boundary_rows.length
+        terminates by boundary_rows.length - index
+    {
+        let outcome: bool8 = match index == boundary_rows.length {
+            true -> true,
+            false ->
+                match boundary_row_is_natively_supported(@boundary_rows[index], bindings, candidates, machine_count) {
+                    true -> walk_boundaries(boundary_rows, bindings, candidates, machine_count, index + 1u64),
+                    false -> false
+                }
+        };
+        outcome
+    }
+}
+
+machine sum_machine_sync_totals(
+    machines: @[|catalog|::MachineEntryRow],
+    index: u64,
+    cpu_pause_rows: u64,
+    boundary_calls: u64,
+    has_external_completion: bool8
+) -> SyncTotals
+    requires index <= machines.length
+    terminates by machines.length - index
+{
+    let outcome: SyncTotals = match index == machines.length {
+        true -> SyncTotals {
+                populated: true,
+                cpu_pause_rows: cpu_pause_rows,
+                boundary_calls: boundary_calls,
+                has_external_completion: has_external_completion
+            },
+        false -> {
+            let sync: |machine_body|::MachineSyncSummary = machines[index].body.sync;
+            match sync.populated {
+                false -> SyncTotals { populated: false, .. },
+                true ->
+                    sum_machine_sync_totals(
+                        machines,
+                        index + 1u64,
+                        cpu_pause_rows +| sync.cpu_pause_rows,
+                        boundary_calls +| sync.boundary_calls,
+                        has_external_completion || sync.has_external_completion
+                    )
+            }
+        }
+    };
+    outcome
 }
 
 public machine inspect(
@@ -26,6 +250,7 @@ public machine inspect(
     tables: @mutable |catalog|::ModuleCatalogTables,
     catalog_bufs: @mutable |storage|::CatalogBuffers
 ) -> Result {
+    let bindings: @[|build_bindings|::Published] = |frontend|::published_bindings(workspace);
     let outcome: Result = match |engine|::read_catalog_for_execution(
             bytes,
             |closed|::default_load_limits(),
@@ -38,34 +263,72 @@ public machine inspect(
         |inspection|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
             let length: u64 = summary.sections.semantic_len;
+            let boundary_rows: @[|calling|::BoundaryMachineRow] = |storage|::catalog_boundary_machines(catalog_bufs);
+            let machines: @[|catalog|::MachineEntryRow] = |storage|::catalog_machines(catalog_bufs);
+            let boundary_count: u64 = summary.counts.boundary_machine_count;
+            let machine_count: u64 = summary.counts.machine_count;
+            let candidate_count: u64 = summary.counts.provider_candidate_count;
             match {
                 !published.ok || published.written != bytes.length || published.entry_machine_id == 0 -> Result::Invalid,
                 start > bytes.length || length > bytes.length - start || summary.matched_seal_count != summary.seal_count -> Result::Invalid,
                 summary.counts.program_entry_contract_count != 0 || !|closed|::digest32_eq(@summary.identity.program_fingerprint, @published.fingerprint) ->
                     Result::Invalid,
+                bindings.length != |frontend|::published_native_binding_count(workspace) -> Result::Invalid,
+                boundary_count > boundary_rows.length || machine_count == 0u64 || machine_count > machines.length || candidate_count > tables.provider_candidates.length ->
+                    Result::Invalid,
+                !published_bindings_are_valid(bindings, @boundary_rows[..boundary_count]) -> Result::Invalid,
                 _ ->
                     match summary.entry {
-                        |prefix|::CallableEntry::Machine { id } -> {
+                        |prefix|::CallableEntry::Machine { id } ->
                             match {
                                 id != published.entry_machine_id -> Result::Invalid,
-                                summary.counts.boundary_machine_count != 0 || |frontend|::published_native_binding_count(workspace) != 0 -> Result::Unsupported,
                                 _ -> {
+                                    let descriptors: @[|callable_contract|::MachineDescriptorRow] = |storage|::catalog_callable_descriptors(catalog_bufs);
                                     let review: |report|::ExecutionReview = |report|::execution_review(
                                         |catalog|::semantic(tables),
                                         @summary,
-                                        |storage|::catalog_callable_descriptors(catalog_bufs),
-                                        |storage|::catalog_machines(catalog_bufs),
-                                        0,
-                                        false
+                                        descriptors,
+                                        machines,
+                                        0u64,
+                                        true
                                     );
-                                    match {
-                                        review.can_exit -> Result::Unsupported,
-                                        review.dispatch in |report|::ExecutionCalls::Ready -> Result::Direct,
-                                        _ -> Result::Invalid
+                                    let native_supported: bool8 = counts_allow_native_execution(@summary.counts) && all_boundaries_supported_natively(
+                                        @boundary_rows[..boundary_count],
+                                        bindings,
+                                        @tables.provider_candidates[..candidate_count],
+                                        machine_count
+                                    );
+                                    match review.dispatch {
+                                        |report|::ExecutionCalls::Ready ->
+                                            match native_supported {
+                                                true -> Result::Direct { can_exit: review.can_exit },
+                                                false -> Result::Unsupported
+                                            },
+                                        |report|::ExecutionCalls::NeedsProviders ->
+                                            match native_supported {
+                                                true -> Result::Direct { can_exit: review.can_exit },
+                                                false -> Result::Unsupported
+                                            },
+                                        |report|::ExecutionCalls::Refused -> {
+                                            let totals: SyncTotals = sum_machine_sync_totals(@machines[..machine_count], 0u64, 0u64, 0u64, false);
+                                            let native_pause_ok: bool8 = totals.populated && totals.cpu_pause_rows != 0u64 && |report|::matches_native_calls_with_exits(
+                                                |catalog|::semantic(tables),
+                                                @summary,
+                                                descriptors,
+                                                machines,
+                                                totals.boundary_calls,
+                                                0u64,
+                                                true
+                                            );
+                                            match {
+                                                !native_pause_ok -> Result::Invalid,
+                                                native_supported -> Result::Direct { can_exit: totals.has_external_completion },
+                                                _ -> Result::Unsupported
+                                            }
+                                        }
                                     }
                                 }
-                            }
-                        },
+                            },
                         _ -> Result::Invalid
                     }
             }

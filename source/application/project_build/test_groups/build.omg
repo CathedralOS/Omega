@@ -90,6 +90,7 @@ machine build(
     _ = builder.tests.group::<|streams|::StreamExpectationTests::run>();
     _ = builder.tests.group::<|tests|::RegistrationTests::run>();
     _ = builder.tests.group::<|tests|::AdmissionSortTests::run>();
+    _ = builder.tests.group::<|tests|::NativeAdmissionTests::run>();
     _ = builder.tests.group::<|counts|::GroupCountsTests::run>();
     _ = builder.tests.group::<|roster|::RosterTests::run>();
     _ = builder.tests.group::<|adapters|::AdapterPlanTests::run>();
