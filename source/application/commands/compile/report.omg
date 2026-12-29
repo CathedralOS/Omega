@@ -6,8 +6,10 @@ use project_build/inputs/build_directory.omg as output;
 use project_build/inputs/build_lease.omg as files;
 use {backend_target}/target_profile.omg as profile;
 use {build_planning}/observations.omg;
+use {compiler_build_settings}/optimization_requests.omg as optimizations;
 use {omega_package_manager}/driver/staged_entry.omg as paths_split;
 use {product_publication}/compile_report.omg;
+use {product_publication}/output_directory.omg as paths_out;
 use {product_publication}/components_wasm.omg as names;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -18,6 +20,8 @@ use {system}/filesystem/filesystem.omg;
 use filesystem_error.omg as errors;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/console/stderr.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use commands/compile/validators.omg;
 use {psi_to_native_stage_validators}/stage_validators.omg as sv;
 
@@ -28,51 +32,60 @@ public machine write(
     portable_manifest: @[u8],
     floor_only: bool8,
     verify: bool8,
-    windows: bool8
-) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
-    blocks?
-    terminates?
-{
-    let no_validator_rows: [|sv|::StageValidationRow; 0] = [];
-    blocks? write_with_validators(
-        index,
-        entry,
-        rows,
-        portable_manifest,
-        floor_only,
-        verify,
-        windows,
-        |validators|::empty_validator_report_header(),
-        @no_validator_rows[..]
-    )
-}
-
-public machine write_with_validators(
-    index: u64,
-    entry: @[u8],
-    rows: @[|output|::Directory],
-    portable_manifest: @[u8],
-    floor_only: bool8,
-    verify: bool8,
     windows: bool8,
     validator_header: |validators|::ValidatorReportHeader,
     validator_rows: @[|sv|::StageValidationRow]
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
     requires validator_header.row_count <= validator_rows.length
 {
-    mutable buffer: [u8; 4096];
-    let outcome: bool8 = match |argv|::ProcessArgumentReader::read_argument(index, @mutable buffer[..]) {
-        |argv|::ArgumentRead::Ok { length } -> {
-            match length > 0 && length <= buffer.length {
-                false -> refused(""),
-                true -> blocks? write_path(@buffer[..length], entry, rows, portable_manifest, floor_only, verify, windows, validator_header, validator_rows)
+    let outcome: bool8 = match {
+        !emit_optimization_reports(rows, 0u64) -> false,
+        index == 0u64 -> true,
+        _ -> {
+            mutable buffer: [u8; 4096];
+            match |argv|::ProcessArgumentReader::read_argument(index, @mutable buffer[..]) {
+                |argv|::ArgumentRead::Ok { length } ->
+                    match length > 0 && length <= buffer.length {
+                        false -> refused(""),
+                        true ->
+                            blocks? write_path(@buffer[..length], entry, rows, portable_manifest, floor_only, verify, windows, validator_header, validator_rows)
+                    },
+                _ -> refused("")
             }
-        },
-        _ -> refused("")
+        }
+    };
+    outcome
+}
+
+// A Build can request human evidence even when the caller did not name a file.
+machine emit_optimization_reports(
+    rows: @[|output|::Directory],
+    index: u64
+) -> bool8
+    reaches |process|::StandardError
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match {
+        index == rows.length -> true,
+        rows[index].optimization_report in |optimizations|::OptimizationReport::Suppressed -> emit_optimization_reports(rows, index + 1),
+        _ -> {
+            mutable line: [u8; 4096];
+            let result: |optimizations|::DisplayFormatResult = |optimizations|::format_optimization_report(rows[index].optimization_report, @mutable line[..]);
+            match result.ok && result.len <= line.length {
+                true -> {
+                    |stderr|::ErrorConsole::write_line(@line[..result.len]);
+                    emit_optimization_reports(rows, index + 1)
+                },
+                false -> {
+                    |stderr|::ErrorConsole::write_line("omega: cannot format optimization report");
+                    false
+                }
+            }
+        }
     };
     outcome
 }
@@ -80,20 +93,6 @@ public machine write_with_validators(
 // Writes the failure observation matching `compile.rs:390` when `--report-file`
 // was supplied for a refused or failed build/check invocation.
 public machine write_failure(
-    index: u64,
-    target_name: @[u8],
-    message: @[u8],
-    windows: bool8
-) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
-    blocks?
-    terminates?
-{
-    let no_failure_rows: [|sv|::StageValidationRow; 0] = [];
-    blocks? write_failure_with_validators(index, false, target_name, message, |validators|::MODE_REASON_NONE, @no_failure_rows[..], 0u64, windows)
-}
-
-public machine write_failure_with_validators(
     index: u64,
     emit_roster: bool8,
     target_name: @[u8],
@@ -179,7 +178,7 @@ machine write_path(
     validator_header: |validators|::ValidatorReportHeader,
     validator_rows: @[|sv|::StageValidationRow]
 ) -> bool8
-    reaches |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    reaches |virtual_memory|::OsPageMemory + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
     requires validator_header.row_count <= validator_rows.length
@@ -429,7 +428,7 @@ machine publish(
     validator_header: |validators|::ValidatorReportHeader,
     validator_rows: @[|sv|::StageValidationRow]
 ) -> bool8
-    reaches |process|::StandardError + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    reaches |virtual_memory|::OsPageMemory + |process|::StandardError + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
     requires |bytes|::no_nul(path)
@@ -511,7 +510,7 @@ machine write_rows(
     validator_rows: @[|sv|::StageValidationRow],
     index: u64
 ) -> bool8
-    reaches |filesystem_authority|::FilesystemContentWrite
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
     requires index <= rows.length
@@ -520,7 +519,15 @@ machine write_rows(
     let outcome: bool8 = match index == rows.length {
         true -> blocks? write_matching_validator_rows(file, validator_rows, validator_header.row_count, validator_header.mode_reason_code, false, 0u8, 0u64),
         false -> {
-            let row_ok: bool8 = blocks? write_row(file, entry, @rows[index], portable_manifest, floor_only, verify, windows);
+            let row_ok: bool8 = blocks? write_optimization_line(file, rows[index].optimization_report) && blocks? write_row(
+                file,
+                entry,
+                @rows[index],
+                portable_manifest,
+                floor_only,
+                verify,
+                windows
+            );
             let validators_ok: bool8 = row_ok && blocks? write_matching_validator_rows(
                 file,
                 validator_rows,
@@ -539,6 +546,31 @@ machine write_rows(
     outcome
 }
 
+machine write_optimization_line(
+    file: |filesystem|::File,
+    report: |optimizations|::OptimizationReport
+) -> bool8
+    reaches |filesystem_authority|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    let outcome: bool8 = match report in |optimizations|::OptimizationReport::Suppressed {
+        true -> true,
+        false -> {
+            mutable line: [u8; 4096];
+            let result: |optimizations|::DisplayFormatResult = |optimizations|::format_optimization_report(report, @mutable line[..]);
+            match result.ok && result.len < line.length {
+                false -> false,
+                true -> {
+                    line[result.len] = 10u8;
+                    blocks? |files|::write_all(file, @line[..result.len + 1], 0)
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine write_row(
     file: |filesystem|::File,
     entry: @[u8],
@@ -548,7 +580,7 @@ machine write_row(
     verify: bool8,
     windows: bool8
 ) -> bool8
-    reaches |filesystem_authority|::FilesystemContentWrite
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
 {
@@ -699,8 +731,39 @@ machine write_psi(
     outcome
 }
 
-const REPORT_PATH_SMALL: u64 = 512u64;
-const REPORT_PATH_MEDIUM: u64 = 4096u64;
+machine write_native(
+    file: |filesystem|::File,
+    directory: @[u8],
+    leaf: @[u8],
+    target: u8,
+    windows: bool8,
+    portable_manifest: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    // Write the path directly into the report after its label.
+    let size: u64 = directory.length +| leaf.length +| 513u64;
+    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(size) {
+        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as owned } -> {
+            mutable scratch: |dynamic_buffer|::DynamicBuffer<u8> = move owned;
+            let written: bool8 = blocks? write_native_in(
+                file,
+                directory,
+                leaf,
+                target,
+                windows,
+                portable_manifest,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch)
+            );
+            |dynamic_buffer|::release::<u8>(move scratch);
+            written
+        }
+    };
+    outcome
+}
 
 machine write_native_in(
     file: |filesystem|::File,
@@ -709,41 +772,31 @@ machine write_native_in(
     target: u8,
     windows: bool8,
     portable_manifest: @[u8],
-    executable: @mutable [u8],
     text: @mutable [u8]
 ) -> bool8
     reaches |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
 {
-    let name: |names|::WriteNameResult = |output|::native_path(directory, leaf, windows, executable);
     let target_name: @[u8] = |profile|::profile_target_name(target);
-    let outcome: bool8 = match name.ok && name.len > 0 && name.len <= executable.length && target_name.length <= 128 {
+    let start: u64 = |source_tools|::append_bytes(text, 0, "product: native artifact\ntarget: ");
+    let label: u64 = |source_tools|::append_bytes(text, start, target_name);
+    let line_start: u64 = |source_tools|::append_bytes(text, label, "\n");
+    let manifest: |compile_report|::ReportWriteResult = append_manifest_line(text, line_start, portable_manifest, true);
+    let kind: u8 = match target == |profile|::PROFILE_ALPHA_BOOTSTRAP {
+        true -> |compile_report|::PUBLISHED_ARTIFACT_ALPHA_TAPE,
+        false -> |compile_report|::PUBLISHED_ARTIFACT_NATIVE_OUTPUT
+    };
+    let prefix: |compile_report|::ReportWriteResult = |compile_report|::format_published_artifact_prefix(text, manifest.len, kind);
+    let outcome: bool8 = match manifest.status == |compile_report|::REPORT_OK && prefix.status == |compile_report|::REPORT_OK && prefix.len <= text.length {
         false -> false,
         true -> {
-            let start: u64 = |source_tools|::append_bytes(text, 0, "product: native artifact\ntarget: ");
-            let label: u64 = |source_tools|::append_bytes(text, start, target_name);
-            let line_start: u64 = |source_tools|::append_bytes(text, label, "\n");
-            // Saved-Psi native builds record the 32-byte manifest digest; omit
-            // zero-initialized manifests on direct source-to-native builds.
-            let manifest_line: |compile_report|::ReportWriteResult = append_manifest_line(text, line_start, portable_manifest, true);
-            match manifest_line.status != |compile_report|::REPORT_OK || manifest_line.len > text.length {
-                true -> false,
-                false -> {
-                    let artifact_kind: u8 = match target == |profile|::PROFILE_ALPHA_BOOTSTRAP {
-                        true -> |compile_report|::PUBLISHED_ARTIFACT_ALPHA_TAPE,
-                        false -> |compile_report|::PUBLISHED_ARTIFACT_NATIVE_OUTPUT
-                    };
-                    let pub_line: |compile_report|::ReportWriteResult = |compile_report|::format_published_artifact_line(
-                        text,
-                        manifest_line.len,
-                        artifact_kind,
-                        @executable[..name.len]
-                    );
-                    match pub_line.status != |compile_report|::REPORT_OK || pub_line.len > text.length {
-                        true -> false,
-                        false -> blocks? finish_native_report(file, text, pub_line.len, target)
-                    }
+            let name: |names|::WriteNameResult = |paths_out|::native_path(directory, leaf, windows, @mutable text[prefix.len..]);
+            match name.ok && name.len > 0 && name.len < text.length - prefix.len {
+                false -> false,
+                true -> {
+                    let end: u64 = |source_tools|::append_bytes(text, prefix.len + name.len, "\n");
+                    blocks? finish_native_report(file, text, end, target)
                 }
             }
         }
@@ -783,77 +836,6 @@ machine finish_native_report(
         }
     };
     outcome
-}
-
-machine write_native_small(
-    file: |filesystem|::File,
-    directory: @[u8],
-    leaf: @[u8],
-    target: u8,
-    windows: bool8,
-    portable_manifest: @[u8]
-) -> bool8
-    reaches |filesystem_authority|::FilesystemContentWrite
-    blocks?
-    terminates?
-{
-    mutable executable: [u8; REPORT_PATH_SMALL];
-    mutable text: [u8; REPORT_PATH_SMALL + 512u64];
-    blocks? write_native_in(file, directory, leaf, target, windows, portable_manifest, @mutable executable[..], @mutable text[..])
-}
-
-machine write_native_medium(
-    file: |filesystem|::File,
-    directory: @[u8],
-    leaf: @[u8],
-    target: u8,
-    windows: bool8,
-    portable_manifest: @[u8]
-) -> bool8
-    reaches |filesystem_authority|::FilesystemContentWrite
-    blocks?
-    terminates?
-{
-    mutable executable: [u8; REPORT_PATH_MEDIUM];
-    mutable text: [u8; REPORT_PATH_MEDIUM + 512u64];
-    blocks? write_native_in(file, directory, leaf, target, windows, portable_manifest, @mutable executable[..], @mutable text[..])
-}
-
-machine write_native_large(
-    file: |filesystem|::File,
-    directory: @[u8],
-    leaf: @[u8],
-    target: u8,
-    windows: bool8,
-    portable_manifest: @[u8]
-) -> bool8
-    reaches |filesystem_authority|::FilesystemContentWrite
-    blocks?
-    terminates?
-{
-    mutable executable: [u8; 16896];
-    mutable text: [u8; 17408];
-    blocks? write_native_in(file, directory, leaf, target, windows, portable_manifest, @mutable executable[..], @mutable text[..])
-}
-
-machine write_native(
-    file: |filesystem|::File,
-    directory: @[u8],
-    leaf: @[u8],
-    target: u8,
-    windows: bool8,
-    portable_manifest: @[u8]
-) -> bool8
-    reaches |filesystem_authority|::FilesystemContentWrite
-    blocks?
-    terminates?
-{
-    let bound: u64 = directory.length +| leaf.length +| 64u64;
-    transition {
-        bound <= REPORT_PATH_SMALL -> blocks? write_native_small(file, directory, leaf, target, windows, portable_manifest),
-        bound <= REPORT_PATH_MEDIUM -> blocks? write_native_medium(file, directory, leaf, target, windows, portable_manifest),
-        _ -> blocks? write_native_large(file, directory, leaf, target, windows, portable_manifest)
-    }
 }
 
 machine describe_trap(

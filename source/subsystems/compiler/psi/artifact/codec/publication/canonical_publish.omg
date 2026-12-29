@@ -1933,6 +1933,8 @@ public data CanonicalPublishResult [copy] {
     written: u64;
     fingerprint: [u8; 32];
     optimization_mask: u16;
+    optimization_changed: bool8;
+    optimization_bytes: u64;
 }
 
 // The declared mask is unchanged. Only independently impossible branch
@@ -5860,13 +5862,7 @@ machine encode_publication(
     output_bytes: @mutable [u8],
     prepared: bool8
 ) -> CanonicalPublishResult {
-    mutable zero_fp: [u8; 32];
-    let fail: CanonicalPublishResult = CanonicalPublishResult {
-        ok: false,
-        written: 0u64,
-        fingerprint: zero_fp,
-        optimization_mask: 0
-    };
+    let fail: CanonicalPublishResult = CanonicalPublishResult { .. };
     let header_length: u64 = |envelope|::ENVELOPE_HEADER_BYTES_NO_DEBUG;
     let outcome: CanonicalPublishResult = match !prepared || rows.length != input.candidate_count || edges.length < rows.length || output_bytes.length < header_length {
         true -> fail,
@@ -5947,7 +5943,12 @@ machine encode_publication(
                                                                         ok: true,
                                                                         written: art.written,
                                                                         fingerprint: fp,
-                                                                        optimization_mask: |loading|::opt_exec_selection_mask(@opt)
+                                                                        optimization_mask: |loading|::opt_exec_selection_mask(@opt),
+                                                                        optimization_changed: !|loading|::terminal_psi_identity_eq(
+                                                                            opt.input_semantic,
+                                                                            opt.output_semantic
+                                                                        ),
+                                                                        optimization_bytes: opt_enc.len
                                                                     },
                                                                 false -> fail
                                                             }

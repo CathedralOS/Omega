@@ -1,6 +1,7 @@
 // Build-directory ownership marker format (`.omega-owner`) and admission identity verification.
 // Mirrors `source-rust/subsystems/compiler/build/publication/output_directory.rs` 1:1.
 
+use {omega}/language/core/collections/slice.omg;
 use components_wasm.omg;
 
 // Owner check outcomes.
@@ -35,10 +36,20 @@ public machine format_owner_record(
         true -> |components_wasm|::WriteNameResult { ok: false, len: 0u64 },
         _ -> {
             let end_root: u64 = 35u64 + root.length;
-            |components_wasm|::copy_bytes(@mutable output_bytes[0u64..35u64], @prefix[..], 0u64);
-            |components_wasm|::copy_bytes(@mutable output_bytes[35u64..end_root], root, 0u64);
-            output_bytes[end_root] = 10u8; // '\n'
-            |components_wasm|::WriteNameResult { ok: true, len: end_root + 1u64 }
+            let ok: bool8 = |slice|::copy_bytes_range(@prefix[..], output_bytes, 0u64, 0u64, prefix.length) && |slice|::copy_bytes_range(
+                root,
+                output_bytes,
+                0u64,
+                prefix.length,
+                root.length
+            );
+            match ok {
+                false -> |components_wasm|::WriteNameResult { .. },
+                true -> {
+                    output_bytes[end_root] = 10u8;
+                    |components_wasm|::WriteNameResult { ok: true, len: end_root + 1u64 }
+                }
+            }
         }
     };
     outcome
@@ -57,7 +68,7 @@ public machine check_owner_record(
                 recorded_len: 0u64
             },
         _ ->
-            match !|components_wasm|::bytes_eq(@contents[0u64..35u64], @prefix[..]) || contents[contents.length - 1u64] != 10u8 {
+            match !|slice|::bytes_equal(@contents[0u64..35u64], @prefix[..]) || contents[contents.length - 1u64] != 10u8 {
                 true -> OwnerCheckResult {
                         status: OWNER_INVALID,
                         recorded_start: 0u64,
@@ -66,7 +77,7 @@ public machine check_owner_record(
                 _ -> {
                     let rec_length: u64 = (contents.length - 1u64) - 35u64;
                     let recorded: @[u8] = @contents[35u64..contents.length - 1u64];
-                    match |components_wasm|::bytes_eq(recorded, requested_root) {
+                    match |slice|::bytes_equal(recorded, requested_root) {
                         true -> OwnerCheckResult {
                                 status: OWNER_OK,
                                 recorded_start: 35u64,
@@ -112,7 +123,7 @@ public machine confirm_admitted(
     observed_path: @[u8],
     observed: ObjectIdentity
 ) -> bool8 {
-    same_object(admitted, observed) && |components_wasm|::bytes_eq(admitted_path, observed_path)
+    same_object(admitted, observed) && |slice|::bytes_equal(admitted_path, observed_path)
 }
 
 machine write_u64_decimal(
@@ -188,12 +199,11 @@ machine append_literal(
     position: u64,
     source: @[u8]
 ) -> |components_wasm|::WriteNameResult {
-    let outcome: |components_wasm|::WriteNameResult = match position > destination.length || source.length > destination.length - position {
-        true -> |components_wasm|::WriteNameResult { ok: false, len: 0u64 },
-        _ -> {
-            |components_wasm|::copy_bytes(@mutable destination[position..position + source.length], source, 0u64);
-            |components_wasm|::WriteNameResult { ok: true, len: position + source.length }
-        }
+    let outcome: |components_wasm|::WriteNameResult = match {
+        position > destination.length || source.length > destination.length - position -> |components_wasm|::WriteNameResult { .. },
+        |slice|::copy_bytes_range(source, destination, 0u64, position, source.length) ->
+            |components_wasm|::WriteNameResult { ok: true, len: position + source.length },
+        _ -> |components_wasm|::WriteNameResult { .. }
     };
     outcome
 }
@@ -325,6 +335,23 @@ public machine build_directory_path(
         }
     };
     append_component(output_bytes, base, target, windows)
+}
+
+// The installed file and its report must use the same host path.
+public machine native_path(
+    directory: @[u8],
+    leaf: @[u8],
+    windows: bool8,
+    destination: @mutable [u8]
+) -> |components_wasm|::WriteNameResult {
+    let outcome: |components_wasm|::WriteNameResult = match leaf.length > 0 {
+        false -> |components_wasm|::WriteNameResult { .. },
+        true -> {
+            let base: |components_wasm|::WriteNameResult = append_literal(destination, 0u64, directory);
+            append_component(destination, base, leaf, windows)
+        }
+    };
+    outcome
 }
 
 machine append_component(

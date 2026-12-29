@@ -4,7 +4,7 @@
 // Fails closed with `REPORT_ERR_BUFFER_SMALL` on short buffers or
 // `REPORT_ERR_INVALID_KIND` on unknown enum tags or malformed digests.
 
-use components_wasm.omg;
+use {omega}/language/core/collections/slice.omg;
 
 public const REPORT_OK: u8 = 0u8;
 public const REPORT_ERR_BUFFER_SMALL: u8 = 1u8;
@@ -44,26 +44,6 @@ machine lower_hex_digit(
     }
 }
 
-machine copy_bytes_loop(
-    destination: @mutable [u8],
-    destination_offset: u64,
-    source: @[u8],
-    source_index: u64
-)
-    requires destination_offset <= destination.length
-    requires source.length <= destination.length - destination_offset
-    requires source_index <= source.length
-    terminates by source.length - source_index
-{
-    match source_index < source.length {
-        false -> {},
-        true -> {
-            destination[destination_offset + source_index] = source[source_index];
-            copy_bytes_loop(destination, destination_offset, source, source_index + 1u64)
-        }
-    };
-}
-
 machine append_slice(
     output: @mutable [u8],
     position: u64,
@@ -72,12 +52,9 @@ machine append_slice(
     requires position <= output.length
     ensures result.len <= output.length
 {
-    let outcome: ReportWriteResult = match source.length <= output.length - position {
+    let outcome: ReportWriteResult = match source.length <= output.length - position && |slice|::copy_bytes_range(source, output, 0u64, position, source.length) {
         false -> fail_result(REPORT_ERR_BUFFER_SMALL),
-        true -> {
-            copy_bytes_loop(output, position, source, 0u64);
-            ReportWriteResult { status: REPORT_OK, len: position + source.length }
-        }
+        true -> ReportWriteResult { status: REPORT_OK, len: position + source.length }
     };
     outcome
 }
@@ -302,39 +279,21 @@ public machine format_validated_package_line(
     outcome
 }
 
-machine format_published_with_prefix(
+// The report writer appends the target-specific path directly after this prefix.
+public machine format_published_artifact_prefix(
     output: @mutable [u8],
     start: u64,
-    prefix: @[u8],
-    artifact_path: @[u8]
-) -> ReportWriteResult
-    requires start <= output.length
-    ensures result.len <= output.length
-{
-    let after_path: ReportWriteResult = append_two_slices(output, start, prefix, artifact_path);
-    transition after_path.status != REPORT_OK || after_path.len > output.length {
-        true -> fail_result(REPORT_ERR_BUFFER_SMALL),
-        false -> append_slice(output, after_path.len, "\n")
-    }
-}
-
-// Formats `published <kind> to <path>\n` (`compile.rs:270-300`, `project_build.rs:1259-1266`).
-public machine format_published_artifact_line(
-    output: @mutable [u8],
-    start: u64,
-    artifact_kind: u8,
-    artifact_path: @[u8]
+    artifact_kind: u8
 ) -> ReportWriteResult
     requires start <= output.length
     ensures result.len <= output.length
 {
     transition {
-        artifact_kind == PUBLISHED_ARTIFACT_NATIVE_OUTPUT -> format_published_with_prefix(output, start, "published native output to ", artifact_path),
-        artifact_kind == PUBLISHED_ARTIFACT_ALPHA_TAPE -> format_published_with_prefix(output, start, "published Alpha tape to ", artifact_path),
-        artifact_kind == PUBLISHED_ARTIFACT_MACOS_PACKAGE -> format_published_with_prefix(output, start, "published macOS package to ", artifact_path),
-        artifact_kind == PUBLISHED_ARTIFACT_IOS_PACKAGE -> format_published_with_prefix(output, start, "published iOS package to ", artifact_path),
-        artifact_kind == PUBLISHED_ARTIFACT_COMPLETED_OUTPUTS ->
-            format_published_with_prefix(output, start, "published completed build outputs to ", artifact_path),
+        artifact_kind == PUBLISHED_ARTIFACT_NATIVE_OUTPUT -> append_slice(output, start, "published native output to "),
+        artifact_kind == PUBLISHED_ARTIFACT_ALPHA_TAPE -> append_slice(output, start, "published Alpha tape to "),
+        artifact_kind == PUBLISHED_ARTIFACT_MACOS_PACKAGE -> append_slice(output, start, "published macOS package to "),
+        artifact_kind == PUBLISHED_ARTIFACT_IOS_PACKAGE -> append_slice(output, start, "published iOS package to "),
+        artifact_kind == PUBLISHED_ARTIFACT_COMPLETED_OUTPUTS -> append_slice(output, start, "published completed build outputs to "),
         _ -> fail_result(REPORT_ERR_INVALID_KIND)
     }
 }
@@ -365,11 +324,4 @@ public machine format_psi_manifest_line(
         }
     };
     outcome
-}
-
-public machine line_matches(
-    actual: @[u8],
-    expected: @[u8]
-) -> bool8 {
-    |components_wasm|::bytes_eq(actual, expected)
 }

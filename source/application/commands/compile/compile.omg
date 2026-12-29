@@ -22,6 +22,7 @@ use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/program_launch.omg;
 use {compiler_facade}/consent/request_outcome.omg;
 use {cli_command_policies}/policy.omg as command_policies;
+use {omega_source}/source.omg as source_tools;
 use {system}/console/stderr.omg;
 
 use project_build/inputs/host_target.omg as hosted;
@@ -68,79 +69,8 @@ machine write_u64_stderr(
     reaches |process|::StandardError
 {
     mutable buffer: [u8; 24];
-    let byte_length: u64 = format_u64_digits(value, @mutable buffer[..]);
-    match byte_length > 0 && byte_length <= buffer.length {
-        true -> |stderr|::ErrorConsole::write(@buffer[..byte_length]),
-        false -> |stderr|::ErrorConsole::write("0")
-    };
-}
-
-machine format_u64_digits(
-    value: u64,
-    output_buffer: @mutable [u8]
-) -> u64
-    ensures result <= output_buffer.length
-{
-    let outcome: u64 = match value == 0u64 {
-        true ->
-            match output_buffer.length > 0u64 {
-                true -> {
-                    output_buffer[0u64] = 48u8;
-                    1u64
-                },
-                false -> 0u64
-            },
-        false -> {
-            mutable rev: [u8; 24];
-            let count: u64 = collect_digits_rev(value, @mutable rev[..], 0u64);
-            copy_reversed(@rev[..], count, output_buffer, 0u64)
-        }
-    };
-    outcome
-
-    machine collect_digits_rev(
-        remaining: u64,
-        rev: @mutable [u8],
-        written: u64
-    ) -> u64
-        requires written <= rev.length
-        ensures result <= rev.length
-        terminates by rev.length - written
-    {
-        let outcome: u64 = match remaining == 0u64 || written >= rev.length {
-            true -> written,
-            false -> {
-                rev[written] = (48u64 + (remaining % 10u64)) as u8;
-                collect_digits_rev(remaining / 10u64, rev, written + 1u64)
-            }
-        };
-        outcome
-    }
-
-    machine copy_reversed(
-        rev: @[u8],
-        count: u64,
-        destination: @mutable [u8],
-        index: u64
-    ) -> u64
-        requires count <= rev.length
-        requires index <= count
-        ensures result <= destination.length
-        terminates by count - index
-    {
-        let outcome: u64 = match index >= count || index >= destination.length {
-            true ->
-                match index <= destination.length {
-                    true -> index,
-                    false -> destination.length
-                },
-            false -> {
-                destination[index] = rev[count - 1u64 - index];
-                copy_reversed(rev, count, destination, index + 1u64)
-            }
-        };
-        outcome
-    }
+    let byte_length: u64 = |source_tools|::append_u64_decimal(@mutable buffer[..], 0u64, value);
+    |stderr|::ErrorConsole::write(@buffer[..byte_length]);
 }
 
 machine ticks_to_ms(
@@ -244,7 +174,7 @@ machine write_failure_report_with_roster_if_requested(
     let no_failure_rows: [|sv|::StageValidationRow; 0] = [];
     match report_arg_index != 0u64 {
         true -> {
-            _ = blocks? |report|::write_failure_with_validators(
+            _ = blocks? |report|::write_failure(
                 report_arg_index,
                 emit_roster,
                 target_name,
@@ -289,7 +219,7 @@ machine write_bridge_failure_report_if_requested(
             // that uses it. The fallback only needs a static message.
             match formatted.ok && formatted.length > 0u64 && formatted.length <= err_buf.length {
                 true -> {
-                    _ = blocks? |report|::write_failure_with_validators(
+                    _ = blocks? |report|::write_failure(
                         report_arg_index,
                         emit_roster,
                         target_name,
@@ -305,16 +235,7 @@ machine write_bridge_failure_report_if_requested(
                         true -> "stage validator failed",
                         false -> "stage validator unavailable"
                     };
-                    _ = blocks? |report|::write_failure_with_validators(
-                        report_arg_index,
-                        emit_roster,
-                        target_name,
-                        message,
-                        mode_reason_code,
-                        rows,
-                        failure_row_count,
-                        windows
-                    );
+                    _ = blocks? |report|::write_failure(report_arg_index, emit_roster, target_name, message, mode_reason_code, rows, failure_row_count, windows);
                 }
             };
         }
@@ -333,60 +254,45 @@ machine write_compile_report(
     validator_rows: @[|sv|::StageValidationRow],
     outcome: |request_outcome|::CompilerRequestOutcome
 ) -> |request_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
     requires validator_header.row_count <= validator_rows.length
 {
-    let selected_outcome: |request_outcome|::CompilerRequestOutcome = match report_argument_index == 0u64 {
-        true -> outcome,
-        false -> {
-            match outcome.kind == |request_outcome|::OUTCOME_COMPLETE {
-                true ->
-                    match blocks? |report|::write_with_validators(
-                            report_argument_index,
-                            entry,
-                            rows,
-                            portable_manifest,
-                            floor_only,
-                            verify,
-                            windows,
-                            validator_header,
-                            validator_rows
-                        ) {
-                        true -> |request_outcome|::outcome_complete(),
-                        false -> |request_outcome|::outcome_reject()
-                    },
-                false -> {
-                    let failed_target: @[u8] = match rows.length > 0u64 {
-                        true -> |profile|::profile_target_name(rows[0u64].target),
-                        false -> "host default"
-                    };
-                    let halt_code: i32 = |command_policies|::compiler_refusal_halt_code(
-                        outcome.kind != |request_outcome|::OUTCOME_COMPLETE,
-                        outcome.kind == |request_outcome|::OUTCOME_INTERNAL_FAILURE,
-                        outcome.kind == |request_outcome|::OUTCOME_INCOMPLETE
-                    );
-                    let failure_reason: @[u8] = match {
-                        halt_code == |command_policies|::COMPILER_HALT_INCOMPLETE -> "compilation incomplete",
-                        halt_code == |command_policies|::COMPILER_HALT_INTERNAL_FAILURE -> "internal compilation failure",
-                        halt_code == |command_policies|::COMPILER_HALT_REJECT -> "compilation failed",
-                        _ -> "compilation failed"
-                    };
-                    let no_failure_rows: [|sv|::StageValidationRow; 0] = [];
-                    _ = blocks? |report|::write_failure_with_validators(
-                        report_argument_index,
-                        validator_header.emit_roster,
-                        failed_target,
-                        failure_reason,
-                        |validators|::MODE_REASON_NONE,
-                        @no_failure_rows[..],
-                        0u64,
-                        windows
-                    );
-                    outcome
-                }
-            }
+    let selected_outcome: |request_outcome|::CompilerRequestOutcome = match {
+        outcome.kind == |request_outcome|::OUTCOME_COMPLETE ->
+            match blocks? |report|::write(report_argument_index, entry, rows, portable_manifest, floor_only, verify, windows, validator_header, validator_rows) {
+                true -> outcome,
+                false -> |request_outcome|::outcome_reject()
+            },
+        report_argument_index == 0u64 -> outcome,
+        _ -> {
+            let failed_target: @[u8] = match rows.length > 0u64 {
+                true -> |profile|::profile_target_name(rows[0u64].target),
+                false -> "host default"
+            };
+            let halt_code: i32 = |command_policies|::compiler_refusal_halt_code(
+                true,
+                outcome.kind == |request_outcome|::OUTCOME_INTERNAL_FAILURE,
+                outcome.kind == |request_outcome|::OUTCOME_INCOMPLETE
+            );
+            let failure_reason: @[u8] = match {
+                halt_code == |command_policies|::COMPILER_HALT_INCOMPLETE -> "compilation incomplete",
+                halt_code == |command_policies|::COMPILER_HALT_INTERNAL_FAILURE -> "internal compilation failure",
+                _ -> "compilation failed"
+            };
+            let no_failure_rows: [|sv|::StageValidationRow; 0] = [];
+            _ = blocks? |report|::write_failure(
+                report_argument_index,
+                validator_header.emit_roster,
+                failed_target,
+                failure_reason,
+                |validators|::MODE_REASON_NONE,
+                @no_failure_rows[..],
+                0u64,
+                windows
+            );
+            outcome
         }
     };
     selected_outcome
@@ -997,7 +903,7 @@ machine report_group(
                                 verbose && count > 1 -> report_group(names, verbose, wild, count - 1, index + 1),
                                 count > 1 -> {
                                     |stderr|::ErrorConsole::write("\n    and ");
-                                    write_count(count - 1);
+                                    write_u64_stderr(count - 1);
                                     |stderr|::ErrorConsole::write(" more with this cause; --verbose lists every one");
                                 },
                                 _ -> {}
@@ -1008,21 +914,6 @@ machine report_group(
             }
         }
     };
-}
-
-machine write_count(
-    count: u64
-)
-    reaches |process|::StandardError
-{
-    // At most 63 additional names fit in TargetNames.
-    let digits: @[u8] = "0123456789";
-    let tens: u64 = count / 10;
-    match tens > 0 && tens < digits.length {
-        true -> |stderr|::ErrorConsole::write_byte(digits[tens] as i32),
-        false -> {}
-    };
-    |stderr|::ErrorConsole::write_byte(48 + ((count % 10) as i32));
 }
 
 const TARGET_REFUSAL_SMALL: u64 = 1536u64;
@@ -1429,7 +1320,7 @@ machine finish_entry_report(
     validator_header: |validators|::ValidatorReportHeader,
     validator_rows: @[|sv|::StageValidationRow]
 ) -> |request_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
     requires validator_header.row_count <= validator_rows.length
@@ -1986,9 +1877,9 @@ machine compile_loaded_batch(
                     );
                     match batch && !request.input.saved && count > 0 {
                         true -> {
-                            write_count(count);
+                            write_u64_stderr(count);
                             |stderr|::ErrorConsole::write(" of ");
-                            write_count(rows.length);
+                            write_u64_stderr(rows.length);
                             |stderr|::ErrorConsole::write(" targets failed: ");
                             report_names(@rows[..], @failed[..], 0, false);
                             |stderr|::ErrorConsole::write_line("");

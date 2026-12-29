@@ -1,6 +1,7 @@
 // Build settings, extraction, and reports for authored optimization selections.
 
 use {wire}/hashes/digest_encoder.omg;
+use {omega}/language/core/collections/slice.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg as cat;
 use {compiler_foundation}/optimization-selections/selections.omg as osel;
 use {backend_target}/target_profile.omg;
@@ -50,36 +51,6 @@ machine assert_true(
         crashes? Trap
     {
         crash Trap;
-    }
-}
-
-machine slice_eq(
-    left: @[u8],
-    right: @[u8]
-) -> bool8 {
-    transition left.length != right.length {
-        true -> false,
-        _ -> walk(left, right, 0u64)
-    }
-
-    machine walk(
-        left: @[u8],
-        right: @[u8],
-        byte_index: u64
-    ) -> bool8
-        requires byte_index <= left.length && left.length == right.length
-        terminates by left.length - byte_index
-    {
-        let outcome: bool8 = match byte_index < left.length {
-            true -> {
-                match left[byte_index] != right[byte_index] {
-                    true -> false,
-                    _ -> walk(left, right, byte_index + 1u64)
-                }
-            },
-            _ -> true
-        };
-        outcome
     }
 }
 
@@ -386,7 +357,7 @@ public machine test_disabled_default_optimization_warning(
     assert_true(single_fmt.ok && single_fmt.len == expected_single.length);
     match single_fmt.len <= buffers.text_out.length {
         false -> assert_true(false),
-        true -> assert_true(slice_eq(@buffers.text_out[..single_fmt.len], expected_single))
+        true -> assert_true(|slice|::bytes_equal(@buffers.text_out[..single_fmt.len], expected_single))
     };
 
     // Multiple disabled default optimizations are comma-separated in catalog order.
@@ -401,13 +372,13 @@ public machine test_disabled_default_optimization_warning(
     assert_true(multi_fmt.ok && multi_fmt.len == expected_multi.length);
     match multi_fmt.len <= buffers.text_out.length {
         false -> assert_true(false),
-        true -> assert_true(slice_eq(@buffers.text_out[..multi_fmt.len], expected_multi))
+        true -> assert_true(|slice|::bytes_equal(@buffers.text_out[..multi_fmt.len], expected_multi))
     };
 
     // The last catalog name must fit in full, including its separator.
     mutable exact: [u8; 76];
     let full: |optimization_requests|::DisplayFormatResult = |optimization_requests|::format_disabled_default_warning(no_copy_or_cleanup, @mutable exact[..]);
-    assert_true(full.ok && full.len == exact.length && slice_eq(@exact[..], expected_multi));
+    assert_true(full.ok && full.len == exact.length && |slice|::bytes_equal(@exact[..], expected_multi));
     let short_length: u64 = exact.length - 1u64;
     let short: |optimization_requests|::DisplayFormatResult = |optimization_requests|::format_disabled_default_warning(
         no_copy_or_cleanup,
@@ -422,7 +393,7 @@ public machine test_disabled_default_optimization_warning(
     assert_true(all_fmt.ok && all_fmt.len == expected_all.length);
     match all_fmt.len <= buffers.text_out.length {
         false -> assert_true(false),
-        true -> assert_true(slice_eq(@buffers.text_out[..all_fmt.len], expected_all))
+        true -> assert_true(|slice|::bytes_equal(@buffers.text_out[..all_fmt.len], expected_all))
     };
 
     // Negative twin: tiny output buffer fails closed.
@@ -433,4 +404,58 @@ public machine test_disabled_default_optimization_warning(
     // Negative twin: out-of-catalog mask bit fails closed.
     let invalid_sel: |osel|::OptimizationSelections = |osel|::OptimizationSelections { mask: ~|cat|::OPT_ALL_MASK };
     assert_true(!|optimization_requests|::format_disabled_default_warning(invalid_sel, @mutable buffers.text_out[..]).ok);
+}
+
+public machine test_published_optimization_report(
+    buffers: @mutable BuildSettingsBufs
+)
+    satisfies BuildSettingsTests::run
+    crashes? Trap
+{
+    let empty: |optimization_requests|::DisplayFormatResult = |optimization_requests|::format_optimization_report(
+        |optimization_requests|::OptimizationReport::Suppressed,
+        @mutable buffers.text_out[..]
+    );
+    assert_true(empty.ok && empty.len == 0);
+    let portable: |optimization_requests|::OptimizationReport = |optimization_requests|::OptimizationReport::Published {
+        psi_mask: 0u16,
+        changed: false,
+        record_bytes: 102u64,
+        native: false,
+        selected: |osel|::opt_selections_default_enabled()
+    };
+    check_line(portable, "optimizer: psi_passes=0 psi_rules=[] psi_changed=false record_bytes=102", @mutable buffers.text_out[..]);
+
+    // The published Psi tags and the Build's native tags occupy different catalogs.
+    let native: |optimization_requests|::OptimizationReport = |optimization_requests|::OptimizationReport::Published {
+        psi_mask: 130u16,
+        changed: true,
+        record_bytes: 104u64,
+        native: true,
+        selected: |osel|::OptimizationSelections {
+            mask: |cat|::opt_bit(|cat|::OPT_COPY_PROPAGATION) | |cat|::opt_bit(|cat|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8)
+        }
+    };
+    check_line(
+        native,
+        "optimizer: psi_passes=2 psi_rules=[ControlFlowCleanup, StateSpecialization] psi_changed=true record_bytes=104 native_selected=1 native_rules=[X86RelaxConditionalBranchesToRel8]",
+        @mutable buffers.text_out[..]
+    );
+
+    machine check_line(
+        report: |optimization_requests|::OptimizationReport,
+        expected: @[u8],
+        output: @mutable [u8]
+    )
+        requires expected.length > 0 && expected.length <= output.length
+        crashes? Trap
+    {
+        let full: |optimization_requests|::DisplayFormatResult = |optimization_requests|::format_optimization_report(report, @mutable output[..expected.length]);
+        assert_true(full.ok && full.len == expected.length && |slice|::bytes_equal(@output[..expected.length], expected));
+        let short: |optimization_requests|::DisplayFormatResult = |optimization_requests|::format_optimization_report(
+            report,
+            @mutable output[..expected.length - 1u64]
+        );
+        assert_true(!short.ok && short.len == 0);
+    }
 }

@@ -58,6 +58,7 @@ public data Workspace [linear]
     storage: |vm_pages|::PageBuffer<WorkspaceStorage>;
     publication: |frontend|::ApplicationPublicationWorkspace;
     optimizations: |native|::OptimizationSelections;
+    sealed: |canonical|::CanonicalPublishResult;
 }
 
 public data WorkspaceCreateOutcome {
@@ -89,7 +90,8 @@ public machine workspace_create(
                                 workspace: Workspace {
                                     storage: move storage,
                                     publication: move pub_ws,
-                                    optimizations: |native|::OptimizationSelections { .. }
+                                    optimizations: |native|::OptimizationSelections { .. },
+                                    sealed: |canonical|::CanonicalPublishResult { .. }
                                 }
                             }
                     }
@@ -303,7 +305,7 @@ public machine finish_staged_application(
             // Preserve the checked machine identities and installed policy in
             // the same publication whether or not the caller retains its bytes.
             let ws_storage: @mutable [WorkspaceStorage] = |vm_pages|::as_mut_slice::<WorkspaceStorage>(@mutable workspace.storage);
-            let published: |frontend|::ApplicationPublication = |installed|::publish_staged(
+            let sealed: |canonical|::CanonicalPublishResult = |installed|::publish_staged(
                 slot,
                 staged.entry_machine_id,
                 @mutable ws_storage[0].policy_sources,
@@ -311,9 +313,18 @@ public machine finish_staged_application(
                 @mutable workspace.publication.publication,
                 artifact_buf
             );
+            workspace.sealed = sealed;
             match {
-                !published.ok -> Outcome::PublicationFailed,
-                portable -> verify_portable_application(published, slot.owner, omit_proof_certificates, workspace, artifact_buf),
+                !sealed.ok -> Outcome::PublicationFailed,
+                portable -> {
+                    let published: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication {
+                        ok: sealed.ok,
+                        written: sealed.written,
+                        fingerprint: sealed.fingerprint,
+                        entry_machine_id: staged.entry_machine_id
+                    };
+                    verify_portable_application(published, slot.owner, omit_proof_certificates, workspace, artifact_buf)
+                },
                 _ ->
                     match |native|::allocate_imports() {
                         |native|::ExternalImportsOutcome::Failed -> Outcome::PublicationFailed,
@@ -334,9 +345,9 @@ public machine finish_staged_application(
                                 true ->
                                     emit_published_prefix(
                                         artifact_buf,
-                                        published.written,
-                                        published.entry_machine_id,
-                                        published.fingerprint,
+                                        sealed.written,
+                                        staged.entry_machine_id,
+                                        sealed.fingerprint,
                                         slot.owner,
                                         workspace.optimizations,
                                         @imports,

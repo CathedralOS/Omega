@@ -1851,6 +1851,10 @@ public machine test_publication_entry_bytes(
     let canonical: |canon|::CanonicalPublishResult = publish_canonical(buffers);
     require_ok(canonical.ok && canonical.written == source.written && canonical.written <= buffers.artifact.length);
     require_ok(source.optimization_mask == 0 && canonical.optimization_mask == source.optimization_mask);
+    require_ok(!source.optimization_changed && !canonical.optimization_changed);
+    let envelope: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@source_bytes[..source.written], |closed_module|::default_load_limits());
+    require_ok(envelope.status == |env|::ENV_OK && envelope.slices.optimization_len > 0);
+    require_ok(source.optimization_bytes == envelope.slices.optimization_len && canonical.optimization_bytes == source.optimization_bytes);
     compare(@source_bytes[..source.written], @buffers.artifact[..canonical.written], 0);
 
     machine compare(

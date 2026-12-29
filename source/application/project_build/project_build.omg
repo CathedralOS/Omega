@@ -9721,6 +9721,7 @@ public machine plan_target(
                 false -> {
                     let published: bool8 = blocks? emit_source(
                         |settings_norm|::evaluated_build_settings_default(),
+                        |optimization_requests|::OPT_REPORT_SUPPRESSED,
                         project,
                         workspace,
                         workspace,
@@ -10010,6 +10011,7 @@ machine build_returned_product(
                             };
                             let published: bool8 = blocks? emit_source(
                                 project.bound.planning.validated.evaluated_settings,
+                                project.bound.planning.validated.optimization_report_request,
                                 project,
                                 workspace,
                                 @slabs.bound_checked,
@@ -10348,12 +10350,13 @@ machine check_package_with_dependencies(
 
 machine emit_source(
     evaluated_settings: |settings_norm|::EvaluatedBuildSettings,
+    report_request: u8,
     project: @mutable Project,
     workspace: @|frontend|::Stage06Workspace,
     bound_checked: @|frontend|::Stage06Workspace,
     artifact_buffer: @mutable [u8],
     retained_bytes: @mutable [u8],
-    directory: @|output|::Directory,
+    directory: @mutable |output|::Directory,
     slot: |targets|::EntrySlotInfo,
     portable: bool8,
     omit_proof_certificates: bool8,
@@ -10383,6 +10386,18 @@ machine emit_source(
                 omit_proof_certificates,
                 bound_pool
             );
+            match emitted && report_request == |optimization_requests|::OPT_REPORT_EMIT_HUMAN_TEXT {
+                true -> {
+                    directory.optimization_report = |optimization_requests|::OptimizationReport::Published {
+                        psi_mask: emission_buf.sealed.optimization_mask,
+                        changed: emission_buf.sealed.optimization_changed,
+                        record_bytes: emission_buf.sealed.optimization_bytes,
+                        native: !portable,
+                        selected: emission_buf.optimizations
+                    };
+                },
+                false -> {}
+            };
             |page_slabs|::release_emission(move emission_buf);
             emitted
         }
@@ -10441,99 +10456,50 @@ machine emit_source_with_emission(
             // but only after the checked application has staged successfully.
             let staged: |frontend|::ApplicationPublication = stage_application(project, workspace, bound_checked, emission, slot, bound_pool);
             match {
-                !staged.ok || staged.entry_machine_id == 0 ->
-                    blocks? publish_product(
-                        |executable|::Outcome::PublicationFailed,
-                        project,
-                        emission,
-                        @artifact_buffer[..],
-                        retained_bytes,
-                        directory,
-                        false,
-                        false
-                    ),
+                !staged.ok || staged.entry_machine_id == 0 -> publication_failure(emission),
                 _ ->
                     match |page_slabs|::allocate_installed_policy() {
                         |page_slabs|::InstalledPolicyAllocation::Failed -> failure("omega: could not allocate installed policy storage"),
                         |page_slabs|::InstalledPolicyAllocation::Ready { storage as owned_policy } -> {
                             mutable policy_storage: |entry_candidates|::InstalledProjection = move owned_policy;
                             emission.optimizations = evaluated_settings.optimizations;
-                            let ok: bool8 = blocks? emit_source_with_policy(
-                                staged,
-                                project,
-                                workspace,
-                                bound_checked,
-                                emission,
-                                artifact_buffer,
-                                retained_bytes,
-                                @mutable policy_storage,
-                                directory,
-                                slot,
-                                portable,
-                                omit_proof_certificates,
-                                bound_pool
-                            );
+                            let ok: bool8 = match portable {
+                                true -> {
+                                    mutable no_image: [u8; 0] = [];
+                                    let product: |executable|::Outcome = |executable|::finish_staged_application(
+                                        staged,
+                                        slot,
+                                        true,
+                                        omit_proof_certificates,
+                                        @mutable policy_storage,
+                                        emission,
+                                        artifact_buffer,
+                                        @mutable no_image[..]
+                                    );
+                                    blocks? publish_product(product, project, emission, @artifact_buffer[..], retained_bytes, directory, false, false)
+                                },
+                                false ->
+                                    blocks? emit_native_source(
+                                        staged,
+                                        project,
+                                        workspace,
+                                        bound_checked,
+                                        emission,
+                                        artifact_buffer,
+                                        retained_bytes,
+                                        @mutable policy_storage,
+                                        directory,
+                                        slot,
+                                        bound_pool,
+                                        |executable|::INITIAL_IMAGE_BYTES
+                                    )
+                            };
                             |page_slabs|::release_installed_policy(move policy_storage);
                             ok
                         }
                     }
             }
         }
-    };
-    outcome
-}
-
-machine emit_source_with_policy(
-    staged: |frontend|::ApplicationPublication,
-    project: @mutable Project,
-    workspace: @|frontend|::Stage06Workspace,
-    bound_checked: @|frontend|::Stage06Workspace,
-    emission: @mutable |executable|::Workspace,
-    artifact_buffer: @mutable [u8],
-    retained_bytes: @mutable [u8],
-    installed_policy: @mutable |entry_candidates|::InstalledProjection,
-    directory: @|output|::Directory,
-    slot: |targets|::EntrySlotInfo,
-    portable: bool8,
-    omit_proof_certificates: bool8,
-    bound_pool: @[u8]
-) -> bool8
-    reaches |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    let outcome: bool8 = match portable {
-        true -> {
-            mutable unused: [u8; 1];
-            let product: |executable|::Outcome = |executable|::finish_staged_application(
-                staged,
-                slot,
-                true,
-                omit_proof_certificates,
-                installed_policy,
-                emission,
-                artifact_buffer,
-                @mutable unused[..0]
-            );
-            blocks? publish_product(product, project, emission, @artifact_buffer[..], retained_bytes, directory, false, false)
-        },
-        false ->
-            blocks? emit_native_source(
-                staged,
-                project,
-                workspace,
-                bound_checked,
-                emission,
-                artifact_buffer,
-                retained_bytes,
-                installed_policy,
-                directory,
-                slot,
-                bound_pool,
-                |executable|::INITIAL_IMAGE_BYTES
-            )
     };
     outcome
 }

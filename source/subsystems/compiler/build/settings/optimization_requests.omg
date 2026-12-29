@@ -1,7 +1,9 @@
 // Build controls the selected rules and the optional human report.
-use {omega}/language/core/collections/slice.omg;
+use {wire}/codec_bytes.omg as wire;
 use {compiler_foundation}/optimization-selections/catalog.omg as cat;
 use {compiler_foundation}/optimization-selections/selections.omg as osel;
+use {compiler_foundation}/optimization-selections/psi_selections.omg as psi;
+use {omega_source_text}/source_text.omg;
 
 public const LAST_RULE: u8 = |cat|::OPT_COUNT as u8;
 public const PAST_RULES: u8 = LAST_RULE + 1u8;
@@ -15,6 +17,49 @@ public data DisplayFormatResult [copy] {
     len: u64;
 }
 
+// The report describes an already sealed product. The Psi mask comes from its
+// execution record. Only a native product has a post-terminal selection.
+public data OptimizationReport [copy] {
+    case Suppressed;
+    case Published(psi_mask: u16, changed: bool8, record_bytes: u64, native: bool8, selected: |osel|::OptimizationSelections);
+}
+
+public machine format_optimization_report(
+    report: OptimizationReport,
+    output: @mutable [u8]
+) -> DisplayFormatResult {
+    let empty: DisplayFormatResult = DisplayFormatResult { ok: true, len: 0u64 };
+    let outcome: DisplayFormatResult = match report {
+        OptimizationReport::Suppressed -> empty,
+        OptimizationReport::Published { psi_mask, changed, record_bytes, native, selected } -> {
+            let passes: |psi|::PsiOptimizationSelections = |psi|::PsiOptimizationSelections { mask: psi_mask };
+            let count: u64 = |psi|::psi_selections_count(passes);
+            let header: DisplayFormatResult = append_bytes(output, empty, "optimizer: psi_passes=");
+            let total: DisplayFormatResult = append_number(output, header, count);
+            let label: DisplayFormatResult = append_bytes(output, total, " psi_rules=[");
+            let names: DisplayFormatResult = append_names(output, psi_mask as u128, true, 1u8, label, false);
+            let change: @[u8] = match changed {
+                true -> "] psi_changed=true record_bytes=",
+                false -> "] psi_changed=false record_bytes="
+            };
+            let size: DisplayFormatResult = append_bytes(output, names, change);
+            let prefix: DisplayFormatResult = append_number(output, size, record_bytes);
+            match native {
+                false -> prefix,
+                true -> {
+                    let rules: |osel|::OptimizationSelections = |osel|::OptimizationSelections { mask: selected.mask & |cat|::OPT_POST_TERMINAL_MASK };
+                    let field: DisplayFormatResult = append_bytes(output, prefix, " native_selected=");
+                    let amount: DisplayFormatResult = append_number(output, field, |osel|::opt_selections_count(rules));
+                    let start: DisplayFormatResult = append_bytes(output, amount, " native_rules=[");
+                    let list: DisplayFormatResult = append_names(output, rules.mask, false, 1u8, start, false);
+                    append_bytes(output, list, "]")
+                }
+            }
+        }
+    };
+    outcome
+}
+
 // Warn once for defaults disabled by the evaluated Build. A selection may
 // also include opt-in rules, which never belong in this warning.
 public machine format_disabled_default_warning(
@@ -23,53 +68,80 @@ public machine format_disabled_default_warning(
 ) -> DisplayFormatResult {
     let defaults: |osel|::OptimizationSelections = |osel|::opt_selections_default_enabled();
     let disabled: |osel|::OptimizationSelections = |osel|::opt_selections_partition_subtract(defaults, selected).remaining;
+    let empty: DisplayFormatResult = DisplayFormatResult { ok: true, len: 0u64 };
     let outcome: DisplayFormatResult = match {
-        (selected.mask & |cat|::OPT_ALL_MASK) != selected.mask -> DisplayFormatResult { ok: false, len: 0u64 },
-        disabled.mask == 0u128 -> DisplayFormatResult { ok: true, len: 0u64 },
-        disabled.mask == defaults.mask -> append_bytes(output, 0u64, "warning: all default optimizations disabled"),
-        _ -> append_disabled_names(output, disabled.mask, 1u8, 0u64)
+        (selected.mask & |cat|::OPT_ALL_MASK) != selected.mask -> DisplayFormatResult { .. },
+        disabled.mask == 0u128 -> empty,
+        disabled.mask == defaults.mask -> append_bytes(output, empty, "warning: all default optimizations disabled"),
+        _ -> {
+            let start: DisplayFormatResult = append_bytes(output, empty, "warning: default optimizations disabled: ");
+            append_names(output, disabled.mask, false, 1u8, start, false)
+        }
     };
     outcome
+}
+
+machine append_number(
+    output: @mutable [u8],
+    prior: DisplayFormatResult,
+    value: u64
+) -> DisplayFormatResult {
+    mutable digits: [u8; 20];
+    let count: u64 = |source_text|::append_u64_decimal(@mutable digits[..], 0u64, value);
+    append_bytes(output, prior, @digits[..count])
 }
 
 machine append_bytes(
     output: @mutable [u8],
-    offset: u64,
+    prior: DisplayFormatResult,
     bytes: @[u8]
 ) -> DisplayFormatResult {
-    let outcome: DisplayFormatResult = match {
-        offset > output.length || bytes.length > output.length - offset -> DisplayFormatResult { ok: false, len: 0u64 },
-        |slice|::copy_bytes_range(bytes, output, 0u64, offset, bytes.length) -> DisplayFormatResult { ok: true, len: offset + bytes.length },
-        _ -> DisplayFormatResult { ok: false, len: 0u64 }
+    let outcome: DisplayFormatResult = match prior.ok {
+        false -> prior,
+        true -> {
+            let written: |wire|::WriteResult = |wire|::write_bytes(output, prior.len, bytes);
+            match written.ok {
+                true -> DisplayFormatResult { ok: true, len: written.next_pos },
+                false -> DisplayFormatResult { .. }
+            }
+        }
     };
     outcome
 }
 
-machine append_disabled_names(
+machine append_names(
     output: @mutable [u8],
     mask: u128,
+    portable: bool8,
     tag: u8,
-    offset: u64
+    prior: DisplayFormatResult,
+    has_name: bool8
 ) -> DisplayFormatResult
     requires tag >= 1u8 && tag <= PAST_RULES
     terminates by PAST_RULES - tag
 {
     let outcome: DisplayFormatResult = match {
-        tag > LAST_RULE -> DisplayFormatResult { ok: true, len: offset },
-        (mask & |cat|::opt_bit(tag)) == 0u128 -> append_disabled_names(output, mask, tag + 1u8, offset),
+        !prior.ok || tag > LAST_RULE -> prior,
+        (mask & |cat|::opt_bit(tag)) == 0u128 -> append_names(output, mask, portable, tag + 1u8, prior, has_name),
         _ -> {
-            let separator: @[u8] = match offset == 0u64 {
-                true -> "warning: default optimizations disabled: ",
-                false -> ", "
+            let rule: u8 = match portable {
+                true -> |cat|::opt_from_psi_tag(tag),
+                false -> tag
             };
-            let start: DisplayFormatResult = append_bytes(output, offset, separator);
-            match start.ok && start.len <= output.length {
-                false -> DisplayFormatResult { ok: false, len: 0u64 },
+            let start: DisplayFormatResult = match has_name {
+                true -> append_bytes(output, prior, ", "),
+                false -> prior
+            };
+            match start.ok && start.len <= output.length && rule >= 1u8 && rule <= LAST_RULE {
+                false -> DisplayFormatResult { .. },
                 true -> {
-                    let written: u64 = |cat|::opt_name_copy(tag, @mutable output[start.len..]);
+                    let written: u64 = |cat|::opt_name_copy(rule, @mutable output[start.len..]);
                     match written > 0u64 && written <= output.length - start.len {
-                        true -> append_disabled_names(output, mask, tag + 1u8, start.len + written),
-                        false -> DisplayFormatResult { ok: false, len: 0u64 }
+                        true -> {
+                            let next: DisplayFormatResult = DisplayFormatResult { ok: true, len: start.len + written };
+                            append_names(output, mask, portable, tag + 1u8, next, true)
+                        },
+                        false -> DisplayFormatResult { .. }
                     }
                 }
             }
