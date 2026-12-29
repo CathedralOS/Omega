@@ -89,7 +89,7 @@ public machine compute_chunk_batch_bounds(
     reaches none
 {
     let lane_count: u64 = |byte_buffer|::max_u64(lanes, 1u64);
-    let prefix_valid: bool8 = prefix.length > 0u64 && prefix.length <= |console_process|::CONSOLE_MAX_ARGS && all_args_valid(prefix, 0u64);
+    let prefix_valid: bool8 = prefix.length > 0u64 && prefix.length <= |process|::ARG_VIEW_SLOT_COUNT && all_args_valid(prefix, 0u64);
     let prefix_bytes: u64 = sum_arg_bytes(prefix, 0u64, 0u64);
     let outcome: ChunkBatchBounds = match !prefix_valid || prefix_bytes > ARGV_BUDGET {
         true -> ChunkBatchBounds {
@@ -253,10 +253,10 @@ public machine compute_chunk_batch_bounds(
             false -> {
                 let path: @[u8] = file_list[file_index];
                 let cost: u64 = path.length +| 1u64;
-                match !validate_chunk_arg_utf8_no_nul(path) || prefix_bytes +| cost > ARGV_BUDGET || prefix_count +| 1u64 > |console_process|::CONSOLE_MAX_ARGS {
+                match !validate_chunk_arg_utf8_no_nul(path) || prefix_bytes +| cost > ARGV_BUDGET || prefix_count +| 1u64 > |process|::ARG_VIEW_SLOT_COUNT {
                     true -> {},
                     false -> {
-                        let must_flush: bool8 = current_args > prefix_count && (current_bytes +| cost > ARGV_BUDGET || current_args +| 1u64 > |console_process|::CONSOLE_MAX_ARGS);
+                        let must_flush: bool8 = current_args > prefix_count && (current_bytes +| cost > ARGV_BUDGET || current_args +| 1u64 > |process|::ARG_VIEW_SLOT_COUNT);
                         next_chunks = match must_flush {
                             true -> chunks +| 1u64,
                             false -> chunks
@@ -1225,7 +1225,7 @@ machine run_full_workspace(
             false -> 2u64
         };
         let passthrough_count: u64 = |text_list|::text_list_count(passthrough);
-        let max_passthrough: u64 = |console_process|::CONSOLE_MAX_ARGS - base_prefix - 1u64;
+        let max_passthrough: u64 = |process|::ARG_VIEW_SLOT_COUNT - base_prefix - 1u64;
         let prefix_count: u64 = base_prefix +| passthrough_count;
         let check_bytes: u64 = match check_mode {
             true -> 8u64,
@@ -1233,7 +1233,7 @@ machine run_full_workspace(
         };
         let base_bytes: u64 = 18u64 +| edition.length +| 1u64 +| check_bytes;
         let prefix_bytes: u64 = base_bytes +| sum_text_list_arg_bytes(passthrough, 0u64, passthrough_count, 0u64);
-        let outcome: u64 = match passthrough_count > max_passthrough || prefix_bytes > ARGV_BUDGET || prefix_count >= |console_process|::CONSOLE_MAX_ARGS {
+        let outcome: u64 = match passthrough_count > max_passthrough || prefix_bytes > ARGV_BUDGET || prefix_count >= |process|::ARG_VIEW_SLOT_COUNT {
             true -> {
                 |stderr|::ErrorConsole::write_line("fmt: passthrough arguments exceed OS argument limit");
                 1u64
@@ -1394,7 +1394,7 @@ machine run_full_workspace(
                 false -> {
                     let file_path: @[u8] = |text_list|::text_list_at(files, file_index);
                     let cost: u64 = file_path.length +| 1u64;
-                    let valid_file: bool8 = validate_chunk_arg_utf8_no_nul(file_path) && prefix_bytes +| cost <= ARGV_BUDGET && prefix_count +| 1u64 <= |console_process|::CONSOLE_MAX_ARGS;
+                    let valid_file: bool8 = validate_chunk_arg_utf8_no_nul(file_path) && prefix_bytes +| cost <= ARGV_BUDGET && prefix_count +| 1u64 <= |process|::ARG_VIEW_SLOT_COUNT;
                     match !valid_file {
                         true -> {
                             |stderr|::ErrorConsole::write("fmt: oversized or invalid path argument: ");
@@ -1402,7 +1402,7 @@ machine run_full_workspace(
                             next_failures = failures +| 1u64;
                         },
                         false -> {
-                            let must_flush: bool8 = chunk_file_count > 0u64 && (chunk_bytes +| cost > ARGV_BUDGET || prefix_count +| chunk_file_count >= |console_process|::CONSOLE_MAX_ARGS);
+                            let must_flush: bool8 = chunk_file_count > 0u64 && (chunk_bytes +| cost > ARGV_BUDGET || prefix_count +| chunk_file_count >= |process|::ARG_VIEW_SLOT_COUNT);
                             match must_flush {
                                 true -> {
                                     |text_list|::text_list_append(chunk_blobs, |byte_buffer|::buffer_as_bytes(current_blob));
@@ -1600,7 +1600,7 @@ machine run_full_workspace(
             mutable unpacked_args: |text_list|::TextList = |text_list|::text_list_create();
             let unpacked_ok: bool8 = unpack_nul_to_text_list(nul_blob, 0u64, @mutable unpacked_args);
             let arg_count: u64 = |text_list|::text_list_count(@unpacked_args);
-            let outcome: SpawnedChildSlot = match !unpacked_ok || arg_count == 0u64 || arg_count > 127u64 {
+            let outcome: SpawnedChildSlot = match !unpacked_ok || arg_count == 0u64 || arg_count > |process|::ARG_VIEW_SLOT_COUNT {
                 true -> {
                     |stderr|::ErrorConsole::write_line("fmt: invocation exceeds command-line argument limit or contains non-UTF-8");
                     SpawnedChildSlot { started: false, handle: 0u64, job_handle: 0u64 }
@@ -1638,7 +1638,7 @@ machine run_full_workspace(
                                 next_cursor = candidate_next;
                             },
                             true ->
-                                match |text_list|::text_list_count(destination) >= 127u64 {
+                                match |text_list|::text_list_count(destination) >= |process|::ARG_VIEW_SLOT_COUNT {
                                     true -> {
                                         ok = false;
                                     },
@@ -1669,7 +1669,7 @@ machine run_full_workspace(
                 arg_count: u64,
                 verbose_flag: bool8
             ) -> SpawnedChildSlot
-                requires arg_count <= 127u64
+                requires arg_count <= |process|::ARG_VIEW_SLOT_COUNT
                 blocks?
                 terminates?
                 crashes? Trap
@@ -2721,7 +2721,7 @@ machine run_changed_check(
                     |text_list|::text_list_append(@mutable single_args, "stdout");
                     |text_list|::text_list_append(@mutable single_args, full_path);
                     let total_args: u64 = |text_list|::text_list_count(@single_args);
-                    let run_result: u64 = match total_args > 127u64 {
+                    let run_result: u64 = match total_args > |process|::ARG_VIEW_SLOT_COUNT {
                         true -> {
                             |stderr|::ErrorConsole::write_line("fmt: passthrough arguments exceed OS argument limit");
                             1u64
@@ -2763,7 +2763,7 @@ machine run_changed_check(
                 changed_ranges: @|changed|::LineRangeList,
                 verbose_flag: bool8
             ) -> u64
-                requires arg_count <= 127u64
+                requires arg_count <= |process|::ARG_VIEW_SLOT_COUNT
                 blocks?
                 terminates?
                 crashes? Trap
