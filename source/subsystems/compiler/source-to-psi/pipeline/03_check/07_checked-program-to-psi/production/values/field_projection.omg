@@ -380,6 +380,47 @@ public machine transfer(
     outcome
 }
 
+// Covariant borrow-access subtyping for direct dereference reborrows:
+// `@mutable` may reborrow as `@mutable`, `@shared`, or `@write`; `@shared`
+// stays `@shared`; `@write` stays `@write`. Escalation fails closed.
+machine reborrow_access_allowed(
+    source_access: u32,
+    target_access: u32
+) -> bool8 {
+    transition source_access {
+        |types|::REF_ACCESS_MUTABLE ->
+            target_access == |types|::REF_ACCESS_MUTABLE || target_access == |types|::REF_ACCESS_SHARED || target_access == |types|::REF_ACCESS_WRITE_ONLY,
+        |types|::REF_ACCESS_SHARED -> target_access == |types|::REF_ACCESS_SHARED,
+        |types|::REF_ACCESS_WRITE_ONLY -> target_access == |types|::REF_ACCESS_WRITE_ONLY,
+        _ -> false
+    }
+}
+
+// A dereference used only to reborrow a checked reference has no owned value.
+// Keep the checked reference as its source. Never construct an owned copy.
+public machine deref_reborrow(
+    typed: @|types|::LoweredTypes,
+    program: @|lowered_program|::LoweredProgram,
+    slot: u64,
+    referent: u32,
+    source_ref_access: u32
+) -> bool8 {
+    let next: u64 = slot +| 1;
+    let outcome: bool8 = match next < program.insts.length && next < (program.inst_count as u64) {
+        false -> false,
+        true -> {
+            let loan: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, next);
+            let loan_type: u32 = loan.type_id as u32;
+            loan.op == |lowered_program|::OP_BORROW && loan.arg_a as u64 == next && reborrow_access_allowed(source_ref_access, loan.arg_b) && |types|::type_kind(
+                @typed.pool,
+                loan_type
+            ) == |types|::TY_KIND_REFERENCE && |types|::type_data_a(@typed.pool, loan_type) == referent && |types|::type_data_b(@typed.pool, loan_type) == loan.arg_b
+                && loan.imm_u64 == 0 && loan.selection == 0
+        }
+    };
+    outcome
+}
+
 // A dereference used only to reborrow a write-only place has no value.
 // Keep the checked reference as its source. Never construct an owned copy.
 public machine write_reborrow(
@@ -422,14 +463,27 @@ public machine lend(
             invalid,
         !owned_call_type(@typed.pool, type_id) || type_id != |lowered_program|::insts_at(program, source - 1).type_id || key >= map.ids.length || loan_storage_id == 0 ->
             invalid,
-        |lowered_program|::insts_at(program, source - 1).op == |lowered_program|::OP_DEREF && access == |tags|::ACCESS_WRITE_ONLY_BORROW -> {
+        |lowered_program|::insts_at(program, source - 1).op == |lowered_program|::OP_DEREF && source == slot && (source - 1) < values.length && whole(values[source - 1]) == 0 -> {
             let origin: u64 = |lowered_program|::insts_at(program, source - 1).arg_a as u64;
             let position: u64 = origin -| 1;
+            let origin_type: u32 = match origin > 0 && origin < source && position < program.insts.length {
+                true -> |lowered_program|::insts_at(program, position).type_id as u32,
+                false -> |types|::TYPE_NONE
+            };
+            let origin_ref_access: u32 = |types|::type_data_b(@typed.pool, origin_type);
+            let origin_access: u8 = |storage|::borrow_access(origin_ref_access);
             match {
-                source != slot || origin == 0 || origin >= source || position >= program.insts.length || position >= values.length -> invalid,
-                |lowered_program|::insts_at(program, position).type_id != loan.type_id || !write_reborrow(program, source - 1, loan.type_id as u32) -> invalid,
-                whole(values[position]) == 0 || values[position].access != access || values[position].storage != loan_storage_id -> invalid,
-                _ -> values[position]
+                origin == 0 || origin >= source || position >= program.insts.length || position >= values.length -> invalid,
+                |types|::type_kind(@typed.pool, origin_type) != |types|::TY_KIND_REFERENCE || |types|::type_data_a(@typed.pool, origin_type) != type_id ->
+                    invalid,
+                origin_access == 0 || !reborrow_access_allowed(origin_ref_access, loan.arg_b) || !deref_reborrow(typed, program, source - 1, type_id, origin_ref_access) ->
+                    invalid,
+                whole(values[position]) == 0 || values[position].access != origin_access || values[position].storage != loan_storage_id -> invalid,
+                _ -> {
+                    mutable narrowed: Place = values[position];
+                    narrowed.access = access;
+                    narrowed
+                }
             }
         },
         _ -> {

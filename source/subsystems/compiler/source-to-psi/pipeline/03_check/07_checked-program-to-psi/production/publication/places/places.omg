@@ -879,7 +879,7 @@ machine emit_place(
                         key >= arenas.storage_types.ids.length || source.storage == 0 || |storage|::id_at(@arenas.storage_types, key) != source.storage ->
                             invalid,
                         storage_slot >= workspace.input.structural_type_count || storage_slot >= workspace.input.structural_types.length -> invalid,
-                        reference && instruction.op == |lowered_ir|::OP_DEREF && instruction.type_id == record && !|arenas_mod|::needs_value_at(arenas, slot) && |typed_table|::type_data_b(@typed.pool, original) == |typed_table|::REF_ACCESS_WRITE_ONLY && source.access == |declaration|::ACCESS_WRITE_ONLY_BORROW && |projection|::write_reborrow(program, slot, original) ->
+                        reference && instruction.op == |lowered_ir|::OP_DEREF && instruction.type_id == record && !|arenas_mod|::needs_value_at(arenas, slot) && |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, original)) != 0u8 && source.access == |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, original)) && |projection|::deref_reborrow(typed, program, slot, record, |typed_table|::type_data_b(@typed.pool, original)) ->
                             state,
                         reference && (|storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, original)) == 0u8 || source.access != |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, original))) ->
                             invalid,

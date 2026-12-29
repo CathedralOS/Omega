@@ -133,6 +133,97 @@ machine constant_index_expression(
     }
 }
 
+machine prepare_one_cast_index(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    domain: u32,
+    supplied: |relocation|::PageHandleSpan,
+    slot: u32,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) -> bool8 {
+    let outcome: bool8 = match domain == 0 || (domain as u64) > typed.domain_predicates.length {
+        true -> {
+            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_DOMAIN_APPLICATION, 0, 0, domain);
+            false
+        },
+        false -> {
+            let predicate: |typed_syntax_side_table|::DomainPredicate = |typed_syntax_side_table|::domain_predicates_get(typed, (domain - 1) as u64);
+            let formal: u64 = cast_index(tables, predicate.indices, slot);
+            let actual: u64 = cast_index(tables, supplied, slot);
+            match {
+                predicate.subject == 0 || formal == 0 || formal > resolved.type_syms.length || actual == 0 || actual > tables.type_references.nodes.length -> {
+                    |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_DOMAIN_APPLICATION, 0, 0, domain);
+                    false
+                },
+                _ -> {
+                    let binder: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, formal - 1);
+                    let index: u64 = (binder as u64) -| 1;
+                    let actual_node: |type_nodes|::TypeReferenceNode = |type_nodes|::tref_nodes_get(@tables.type_references, actual - 1);
+                    let term: |relocation|::PageHandle = constant_index_expression(actual_node);
+                    match {
+                        binder == 0 || index >= resolved.symbol_parent.length || index >= typed.sym_types.length || index >= resolved.symbol_kind.length -> {
+                            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_DOMAIN_APPLICATION, 0, 0, domain);
+                            false
+                        },
+                        |resolved_syntax_side_table|::symbol_parent_get(resolved, index) != domain || |resolved_syntax_side_table|::symbol_kind_get(resolved, index) != |resolved_syntax_side_table|::KIND_GENERIC_PARAM -> {
+                            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_DOMAIN_APPLICATION, 0, 0, domain);
+                            false
+                        },
+                        _ -> {
+                            let binder_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::sym_types_get(typed, index));
+                            match {
+                                binder_kind == |typed_syntax_side_table|::TY_KIND_INT || binder_kind == |typed_syntax_side_table|::TY_KIND_BOOL ->
+                                    match term.generation == supplied.start.generation && term.arena_index != 0 {
+                                        true -> {
+                                            |prepare_syntax_templates_and_layouts|::push_constant(term, binder, prepared);
+                                            true
+                                        },
+                                        false -> {
+                                            |prepared_syntax_side_table|::record_refusal(
+                                                prepared,
+                                                |prepared_syntax_side_table|::PREP_REFUSAL_DOMAIN_APPLICATION,
+                                                0,
+                                                0,
+                                                domain
+                                            );
+                                            false
+                                        }
+                                    },
+                                binder_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM ->
+                                    match actual_node in |type_nodes|::TypeReferenceNode::ConstExpression {
+                                        true -> {
+                                            |prepared_syntax_side_table|::record_refusal(
+                                                prepared,
+                                                |prepared_syntax_side_table|::PREP_REFUSAL_DOMAIN_APPLICATION,
+                                                0,
+                                                0,
+                                                domain
+                                            );
+                                            false
+                                        },
+                                        false -> true
+                                    },
+                                _ -> {
+                                    |prepared_syntax_side_table|::record_refusal(
+                                        prepared,
+                                        |prepared_syntax_side_table|::PREP_REFUSAL_DOMAIN_APPLICATION,
+                                        0,
+                                        0,
+                                        domain
+                                    );
+                                    false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 public machine push_cast_indices(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -144,38 +235,94 @@ public machine push_cast_indices(
 )
     terminates by remaining
 {
-    let owner: u64 = domain as u64;
-    match {
-        !|prepared_syntax_side_table|::is_ok(prepared) || owner == 0 || owner > typed.domain_predicates.length -> {},
-        |typed_syntax_side_table|::domain_predicates_get(typed, owner - 1).facts.count == 0 -> {},
-        !|typed_syntax_side_table|::domain_arity_matches(typed, domain, supplied.count) ->
-            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_DOMAIN_APPLICATION, 0, 0, domain),
-        remaining == 0 -> {},
+    let proceed: bool8 = match remaining == 0 {
+        true -> false,
+        false -> prepare_one_cast_index(tables, resolved, typed, domain, supplied, remaining - 1, prepared)
+    };
+    transition proceed && remaining > 0 {
+        true -> push_cast_indices(tables, resolved, typed, domain, supplied, remaining - 1, prepared),
+        false -> {}
+    }
+}
+
+machine valid_one_record_cast_argument(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    domain: u32,
+    formals: |relocation|::PageHandleSpan,
+    supplied: |relocation|::PageHandleSpan,
+    slot: u32
+) -> bool8 {
+    let formal: u64 = cast_index(tables, formals, slot);
+    let actual: u64 = cast_index(tables, supplied, slot);
+    let outcome: bool8 = match {
+        formal == 0 || formal > resolved.type_syms.length || actual == 0 || actual > tables.type_references.nodes.length -> false,
         _ -> {
-            let predicate: |typed_syntax_side_table|::DomainPredicate = |typed_syntax_side_table|::domain_predicates_get(typed, owner - 1);
-            let formal: u64 = cast_index(tables, predicate.indices, remaining - 1);
-            let actual: u64 = cast_index(tables, supplied, remaining - 1);
+            let binder: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, formal - 1);
+            let index: u64 = (binder as u64) -| 1;
+            let actual_node: |type_nodes|::TypeReferenceNode = |type_nodes|::tref_nodes_get(@tables.type_references, actual - 1);
             match {
-                !predicate.direct_const_indices || predicate.subject == 0 || formal == 0 || formal > resolved.type_syms.length || actual == 0 || actual > tables.type_references.nodes.length ->
-                    |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_DOMAIN_APPLICATION, 0, 0, domain),
+                binder == 0 || index >= resolved.symbol_parent.length || index >= typed.sym_types.length || index >= resolved.symbol_kind.length -> false,
+                |resolved_syntax_side_table|::symbol_parent_get(resolved, index) != domain || |resolved_syntax_side_table|::symbol_kind_get(resolved, index) != |resolved_syntax_side_table|::KIND_GENERIC_PARAM ->
+                    false,
                 _ -> {
-                    let binder: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, formal - 1);
-                    let index: u64 = (binder as u64) -| 1;
-                    let term: |relocation|::PageHandle = constant_index_expression(|type_nodes|::tref_nodes_get(@tables.type_references, actual - 1));
+                    let binder_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::sym_types_get(typed, index));
                     match {
-                        binder == 0 || index >= resolved.symbol_parent.length || index >= typed.sym_types.length || index >= resolved.symbol_kind.length ->
-                            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_DOMAIN_APPLICATION, 0, 0, domain),
-                        |resolved_syntax_side_table|::symbol_parent_get(resolved, index) != domain || |resolved_syntax_side_table|::symbol_kind_get(resolved, index) != |resolved_syntax_side_table|::KIND_GENERIC_PARAM || |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::sym_types_get(typed, index)) != |typed_syntax_side_table|::TY_KIND_INT || term.generation != supplied.start.generation || term.arena_index == 0 ->
-                            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_DOMAIN_APPLICATION, 0, 0, domain),
-                        _ -> {
-                            |prepare_syntax_templates_and_layouts|::push_constant(term, binder, prepared);
-                            push_cast_indices(tables, resolved, typed, domain, supplied, remaining - 1, prepared)
-                        }
+                        binder_kind == |typed_syntax_side_table|::TY_KIND_INT ->
+                            match actual_node {
+                                |type_nodes|::TypeReferenceNode::ConstExpression { expression as term } -> {
+                                    let folded: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::get_expr_const(
+                                        prepared,
+                                        term.arena_index
+                                    );
+                                    term.generation == supplied.start.generation && (folded.kind == |prepared_syntax_side_table|::CONST_UINT || folded.kind == |prepared_syntax_side_table|::CONST_INT)
+                                },
+                                _ -> false
+                            },
+                        binder_kind == |typed_syntax_side_table|::TY_KIND_BOOL ->
+                            match actual_node {
+                                |type_nodes|::TypeReferenceNode::ConstExpression { expression as term } -> {
+                                    let folded: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::get_expr_const(
+                                        prepared,
+                                        term.arena_index
+                                    );
+                                    term.generation == supplied.start.generation && folded.kind == |prepared_syntax_side_table|::CONST_BOOL
+                                },
+                                _ -> false
+                            },
+                        binder_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM -> !(actual_node in |type_nodes|::TypeReferenceNode::ConstExpression),
+                        _ -> false
                     }
                 }
             }
         }
     };
+    outcome
+}
+
+machine valid_record_cast_arguments(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    domain: u32,
+    formals: |relocation|::PageHandleSpan,
+    supplied: |relocation|::PageHandleSpan,
+    remaining: u32
+) -> bool8
+    terminates by remaining
+{
+    let step_ok: bool8 = match remaining == 0 {
+        true -> true,
+        false -> valid_one_record_cast_argument(tables, resolved, typed, prepared, domain, formals, supplied, remaining - 1)
+    };
+    transition {
+        remaining == 0 -> true,
+        step_ok -> valid_record_cast_arguments(tables, resolved, typed, prepared, domain, formals, supplied, remaining - 1),
+        _ -> false
+    }
 }
 
 // Reject a contradiction at a closed entry. A runtime operand still
@@ -190,8 +337,27 @@ public machine valid_indexed_entry(
 ) -> bool8 {
     let arguments: |relocation|::PageHandleSpan = expression.semantic_domain.arguments;
     let operand: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::get_expr_const(prepared, expression.value.arena_index);
+    let record_carrier: bool8 = domain > 0 && domain <= typed.sym_types.length && |typed_syntax_side_table|::type_kind(
+        @typed.pool,
+        |typed_syntax_side_table|::sym_types_get(typed, domain - 1)
+    ) == |typed_syntax_side_table|::TY_KIND_DATA;
     let outcome: bool8 = match {
-        domain == 0 || domain > typed.domain_predicates.length || arguments.count != 1 -> false,
+        domain == 0 || domain > 4294967295u64 || domain > typed.domain_predicates.length -> false,
+        record_carrier -> {
+            let predicate: |typed_syntax_side_table|::DomainPredicate = |typed_syntax_side_table|::domain_predicates_get(typed, domain - 1);
+            arguments.count > 0 && predicate.subject != 0 && predicate.facts.count > 0 && predicate.facts.start.generation == arguments.start.generation
+                && |typed_syntax_side_table|::domain_arity_matches(typed, domain as u32, arguments.count) && valid_record_cast_arguments(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                domain as u32,
+                predicate.indices,
+                arguments,
+                arguments.count
+            )
+        },
+        arguments.count != 1 -> false,
         _ -> {
             let predicate: |typed_syntax_side_table|::DomainPredicate = |typed_syntax_side_table|::domain_predicates_get(typed, domain - 1);
             let formal: u64 = cast_index(tables, predicate.indices, 0);

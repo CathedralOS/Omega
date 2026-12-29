@@ -7888,3 +7888,311 @@ public machine test_b4_boundary_satisfies_conformance_and_value_binder_twins()
     |resolved_table|::resolved_syntax_side_table_release(move resolved);
     |trees|::syntax_tree_tables_release(move tables);
 }
+
+public machine test_indexed_record_domain_cast_type_and_const_args()
+    satisfies NestedGenericStateEntryTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    tables.text.sources[0].generation = 1;
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    let carrier_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "NamedValue", true, 0u32, 0u64, 10u64);
+    let domain: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DOMAIN, "Typed", true, 1u32, 10u64, 15u64);
+    let subject: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_PARAMETER, domain, "v", false, 0u32, 15u64, 16u64);
+    let type_binder: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, domain, "T", false, 0u32, 16u64, 17u64);
+    let const_binder: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, domain, "Bound", false, 1u32, 17u64, 22u64);
+    let bool_binder: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, domain, "Strict", false, 2u32, 22u64, 28u64);
+    let const_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_CONSTANT, "BAD_CONST_CAST", true, 2u32, 28u64, 42u64);
+
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_test_typed();
+    let carrier_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, carrier_sym, 0u32, 0u32);
+    let gen_param_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, type_binder, 0u32, 0u32);
+    require_ok(domain > 0u32 && (domain as u64) <= typed.domain_predicates.length && type_binder > 0u32 && (type_binder as u64) <= typed.sym_types.length
+        && const_binder > 0u32 && (const_binder as u64) <= typed.sym_types.length && bool_binder > 0u32 && (bool_binder as u64) <= typed.sym_types.length);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(domain), carrier_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(type_binder), gen_param_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(const_binder), |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(bool_binder), |typed_table|::TYPE_BOOL);
+
+    // Expressions:
+    //   0 = true (domain fact)
+    //   1 = runtime record value x: NamedValue
+    //   2 = 32u64 (const integer arg)
+    //   3 = true (const bool arg)
+    //   4 = cast(x as + domain<...>)
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 0, |expressions|::ExpressionNode::Boolean { value: true });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 1, make_name_node());
+    set_uint_expr(@mutable tables.expressions, 2, 32u64);
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 3, |expressions|::ExpressionNode::Boolean { value: true });
+    |typed_table|::expr_types_set(@mutable typed, 0, |typed_table|::TYPE_BOOL);
+    |typed_table|::expr_types_set(@mutable typed, 1, carrier_ty);
+    |typed_table|::expr_types_set(@mutable typed, 2, |typed_table|::TYPE_U64);
+    |typed_table|::expr_types_set(@mutable typed, 3, |typed_table|::TYPE_BOOL);
+    |typed_table|::expr_types_set(@mutable typed, 4, carrier_ty);
+    |typed_table|::membership_domains_set(@mutable typed, 4, domain);
+    |typed_table|::fact_values_set(@mutable typed, 0, make_handle(0));
+    tables.expressions.count = 5;
+
+    // Type references: 0..2 formals (T, Bound, Strict), 3..5 actuals (Named, Const 32, Const true).
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 0, |type_nodes|::TypeReferenceNode::Named { .. });
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 1, |type_nodes|::TypeReferenceNode::Named { .. });
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 2, |type_nodes|::TypeReferenceNode::Named { .. });
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 3, |type_nodes|::TypeReferenceNode::Named { .. });
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 4, |type_nodes|::TypeReferenceNode::ConstExpression { expression: make_handle(2) });
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 5, |type_nodes|::TypeReferenceNode::ConstExpression { expression: make_handle(3) });
+    tables.type_references.count = 6;
+    |type_nodes|::tref_arguments_set(@mutable tables.type_references, 0, make_handle(0));
+    |type_nodes|::tref_arguments_set(@mutable tables.type_references, 1, make_handle(1));
+    |type_nodes|::tref_arguments_set(@mutable tables.type_references, 2, make_handle(2));
+    |type_nodes|::tref_arguments_set(@mutable tables.type_references, 3, make_handle(3));
+    |type_nodes|::tref_arguments_set(@mutable tables.type_references, 4, make_handle(4));
+    |type_nodes|::tref_arguments_set(@mutable tables.type_references, 5, make_handle(5));
+    tables.type_references.argument_count = 6;
+    |resolved_table|::type_syms_set(@mutable resolved, 0, type_binder);
+    |resolved_table|::type_syms_set(@mutable resolved, 1, const_binder);
+    |resolved_table|::type_syms_set(@mutable resolved, 2, bool_binder);
+
+    set_stmt_expr(@mutable tables.statements, 0, 4);
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0, make_handle(0));
+    tables.statements.count = 1;
+    tables.statements.handle_count = 1;
+    let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+    mutable clauses: |machines|::ClausePage = create_test_clauses();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+
+    // Positive 1: Type-indexed record domain cast (direct_const_indices = false, <i32>).
+    |typed_table|::domain_predicates_set(
+        @mutable typed,
+        symbol_slot(domain),
+        |typed_table|::DomainPredicate {
+            subject: subject,
+            indices: make_span(0, 1),
+            direct_const_indices: false,
+            facts: make_span(0, 1),
+            ..
+        }
+    );
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        4,
+        |expressions|::ExpressionNode::Cast {
+            slot: |expressions|::store_cast(
+                @mutable tables.expressions,
+                |expressions|::TableCastExpression {
+                    value: make_handle(1),
+                    semantic_domain: |type_nodes|::DomainConstraint { arguments: make_span(3, 1), .. },
+                    form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD,.. }),
+                    ..
+                }
+            )
+        }
+    );
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && |prepared_table|::expr_const_get(@prepared, 4).kind == |prepared_table|::CONST_NONE);
+
+    // Positive 2: Const-indexed record domain cast (<32u64>) folds const arg and defers predicate.
+    |typed_table|::domain_predicates_set(
+        @mutable typed,
+        symbol_slot(domain),
+        |typed_table|::DomainPredicate {
+            subject: subject,
+            indices: make_span(1, 1),
+            direct_const_indices: false,
+            facts: make_span(0, 1),
+            ..
+        }
+    );
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        4,
+        |expressions|::ExpressionNode::Cast {
+            slot: |expressions|::store_cast(
+                @mutable tables.expressions,
+                |expressions|::TableCastExpression {
+                    value: make_handle(1),
+                    semantic_domain: |type_nodes|::DomainConstraint { arguments: make_span(4, 1), .. },
+                    form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD,.. }),
+                    ..
+                }
+            )
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && |prepared_table|::expr_const_get(@prepared, 2).kind == |prepared_table|::CONST_UINT && |prepared_table|::expr_const_get(
+        @prepared,
+        2
+    ).u64_val == 32u64 && |prepared_table|::expr_const_get(@prepared, 4).kind == |prepared_table|::CONST_NONE);
+
+    // Positive 3: Mixed (Type, Const u64, Const bool) record domain cast folds both const args.
+    |typed_table|::domain_predicates_set(
+        @mutable typed,
+        symbol_slot(domain),
+        |typed_table|::DomainPredicate {
+            subject: subject,
+            indices: make_span(0, 3),
+            direct_const_indices: false,
+            facts: make_span(0, 1),
+            ..
+        }
+    );
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        4,
+        |expressions|::ExpressionNode::Cast {
+            slot: |expressions|::store_cast(
+                @mutable tables.expressions,
+                |expressions|::TableCastExpression {
+                    value: make_handle(1),
+                    semantic_domain: |type_nodes|::DomainConstraint { arguments: make_span(3, 3), .. },
+                    form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD,.. }),
+                    ..
+                }
+            )
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && |prepared_table|::expr_const_get(@prepared, 2).kind == |prepared_table|::CONST_UINT && |prepared_table|::expr_const_get(
+        @prepared,
+        2
+    ).u64_val == 32u64 && |prepared_table|::expr_const_get(@prepared, 3).kind == |prepared_table|::CONST_BOOL && |prepared_table|::expr_const_get(@prepared, 3).bool_val);
+
+    // Negative 1: ConstExpression supplied for Type formal fails closed.
+    |typed_table|::domain_predicates_set(
+        @mutable typed,
+        symbol_slot(domain),
+        |typed_table|::DomainPredicate {
+            subject: subject,
+            indices: make_span(0, 1),
+            direct_const_indices: false,
+            facts: make_span(0, 1),
+            ..
+        }
+    );
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        4,
+        |expressions|::ExpressionNode::Cast {
+            slot: |expressions|::store_cast(
+                @mutable tables.expressions,
+                |expressions|::TableCastExpression {
+                    value: make_handle(1),
+                    semantic_domain: |type_nodes|::DomainConstraint { arguments: make_span(4, 1), .. },
+                    form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD,.. }),
+                    ..
+                }
+            )
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_DOMAIN_APPLICATION);
+
+    // Negative 2: Non-ConstExpression supplied for Const int formal fails closed.
+    |typed_table|::domain_predicates_set(
+        @mutable typed,
+        symbol_slot(domain),
+        |typed_table|::DomainPredicate {
+            subject: subject,
+            indices: make_span(1, 1),
+            direct_const_indices: false,
+            facts: make_span(0, 1),
+            ..
+        }
+    );
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        4,
+        |expressions|::ExpressionNode::Cast {
+            slot: |expressions|::store_cast(
+                @mutable tables.expressions,
+                |expressions|::TableCastExpression {
+                    value: make_handle(1),
+                    semantic_domain: |type_nodes|::DomainConstraint { arguments: make_span(3, 1), .. },
+                    form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD,.. }),
+                    ..
+                }
+            )
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_DOMAIN_APPLICATION);
+
+    // Negative 3: Integer const arg supplied for Bool const formal fails closed.
+    |typed_table|::domain_predicates_set(
+        @mutable typed,
+        symbol_slot(domain),
+        |typed_table|::DomainPredicate {
+            subject: subject,
+            indices: make_span(2, 1),
+            direct_const_indices: false,
+            facts: make_span(0, 1),
+            ..
+        }
+    );
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        4,
+        |expressions|::ExpressionNode::Cast {
+            slot: |expressions|::store_cast(
+                @mutable tables.expressions,
+                |expressions|::TableCastExpression {
+                    value: make_handle(1),
+                    semantic_domain: |type_nodes|::DomainConstraint { arguments: make_span(4, 1), .. },
+                    form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD,.. }),
+                    ..
+                }
+            )
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_DOMAIN_APPLICATION);
+
+    // Negative 4: Deferred record-domain cast in a const initializer fails closed.
+    |typed_table|::domain_predicates_set(
+        @mutable typed,
+        symbol_slot(domain),
+        |typed_table|::DomainPredicate {
+            subject: subject,
+            indices: make_span(1, 1),
+            direct_const_indices: false,
+            facts: make_span(0, 1),
+            ..
+        }
+    );
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        4,
+        |expressions|::ExpressionNode::Cast {
+            slot: |expressions|::store_cast(
+                @mutable tables.expressions,
+                |expressions|::TableCastExpression {
+                    value: make_handle(2),
+                    semantic_domain: |type_nodes|::DomainConstraint { arguments: make_span(4, 1), .. },
+                    form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD,.. }),
+                    ..
+                }
+            )
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, |declarations|::ConstSyntax { initializer: make_handle(4),.. }, const_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_DOMAIN_APPLICATION);
+
+    // Negative 5: Stale generation on supplied argument handle fails closed.
+    mutable bad_arg: |relocation|::PageHandle = |type_nodes|::tref_arguments_get(@tables.type_references, 4);
+    bad_arg.generation = 2u32;
+    |type_nodes|::tref_arguments_set(@mutable tables.type_references, 4, bad_arg);
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_DOMAIN_APPLICATION);
+
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |machines|::clause_page_release(move clauses);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+    |trees|::syntax_tree_tables_release(move tables);
+}

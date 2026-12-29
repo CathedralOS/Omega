@@ -476,7 +476,7 @@ machine construct_member(
             match {
                 value.type_id != target || referent == 0 || value.root_id == 0 || value.root_id > interpreter.next_root_id -> false,
                 value.access == |tags|::ACCESS_SHARED_BORROW && value.layout.writable -> false,
-                value.access == |tags|::ACCESS_MUTABLE_BORROW && !transfer -> false,
+                (value.access == |tags|::ACCESS_MUTABLE_BORROW || value.access == |tags|::ACCESS_WRITE_ONLY_BORROW) && !transfer -> false,
                 _ -> {
                     mutable loan: |storage|::PlaceBinding = value;
                     loan.type_id = referent;
@@ -1165,7 +1165,18 @@ machine exec_store_struct_field(
                         !complete -> false,
                         value.access == |tags|::ACCESS_OWNED ->
                             |storage|::store_payload(interpreter, value.root_id, value.path, place_lookup.binding.root_id, target, replace),
-                        _ -> store_shared_field(interpreter, structural_types, place_lookup.binding.root_id, parent, pr.type_id, fid.value, value, replace)
+                        _ ->
+                            store_shared_field(
+                                interpreter,
+                                structural_types,
+                                place_lookup.binding.root_id,
+                                parent,
+                                pr.type_id,
+                                fid.value,
+                                source,
+                                value,
+                                replace
+                            )
                     };
                     match stored {
                         true -> |engine|::cont_op(),
@@ -1217,6 +1228,7 @@ machine store_shared_field(
     parent: |storage|::PathKey,
     owner: u64,
     field: u64,
+    source: |paths|::ArgumentSource,
     value: |storage|::PlaceBinding,
     replace: bool8
 ) -> bool8 {
@@ -1227,8 +1239,12 @@ machine store_shared_field(
         false -> |storage|::MAX_U64
     };
     let meta: @[|storage|::FieldMeta] = |storage|::opt_as_slice::<|storage|::FieldMeta>(@interpreter.field_meta);
+    let transfer: bool8 = source.path_length == 0 && |paths|::consumes_whole(@value);
+    let exclusive_borrow: bool8 = value.access == |tags|::ACCESS_MUTABLE_BORROW || value.access == |tags|::ACCESS_WRITE_ONLY_BORROW;
     let outcome: bool8 = match {
-        root == 0 || value.root_id == 0 || value.kind != |storage|::PLACE_HOME || value.access != |tags|::ACCESS_SHARED_BORROW || value.layout.writable -> false,
+        root == 0 || value.root_id == 0 || value.root_id > interpreter.next_root_id || value.kind != |storage|::PLACE_HOME -> false,
+        value.access == |tags|::ACCESS_SHARED_BORROW && value.layout.writable -> false,
+        exclusive_borrow && !transfer -> false,
         field != 0 && (slot >= meta.length || meta[slot].target_type != value.type_id) -> false,
         field == 0 && (parent.len == 0 || owner != value.type_id) -> false,
         _ -> {
@@ -1237,13 +1253,13 @@ machine store_shared_field(
                 false -> parent
             };
             mutable loan: |storage|::PlaceBinding = value;
-            loan.type_id = |paths|::shared_referent(structural_types, value.type_id);
+            loan.type_id = |paths|::reference_referent(structural_types, value.type_id, value.access);
             loan.type_id != 0 && (field == 0 || path.len > parent.len) && |storage|::retire_payload(
                 interpreter,
                 |storage|::Retirement::Subtree { root: root, prefix: path },
                 false,
                 replace
-            ) && |storage|::byte_field_set_ref(interpreter, root, @path, @loan)
+            ) && |storage|::byte_field_set_ref(interpreter, root, @path, @loan) && (!transfer || |storage|::frame_release_place(interpreter, source.place))
         }
     };
     outcome

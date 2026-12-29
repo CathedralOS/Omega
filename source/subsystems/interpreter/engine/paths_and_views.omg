@@ -294,8 +294,9 @@ machine follow_stored_loan(
     let outcome: bool8 = match {
         origin.root_id == 0 || origin.root_id > interpreter.next_root_id || !permits_argument(origin.access, |tags|::ACCESS_SHARED_BORROW) -> false,
         loan.root_id == 0 || loan.root_id > interpreter.next_root_id || !|storage|::path_is_valid(@loan.path) -> false,
-        loan.access != |tags|::ACCESS_SHARED_BORROW && loan.access != |tags|::ACCESS_MUTABLE_BORROW -> false,
+        loan.access != |tags|::ACCESS_SHARED_BORROW && loan.access != |tags|::ACCESS_MUTABLE_BORROW && loan.access != |tags|::ACCESS_WRITE_ONLY_BORROW -> false,
         loan.access == |tags|::ACCESS_SHARED_BORROW && loan.layout.writable -> false,
+        loan.access == |tags|::ACCESS_WRITE_ONLY_BORROW && origin.access == |tags|::ACCESS_SHARED_BORROW -> false,
         _ -> {
             let access: u8 = match origin.access == |tags|::ACCESS_SHARED_BORROW {
                 true -> |tags|::ACCESS_SHARED_BORROW,
@@ -689,14 +690,23 @@ public machine shared_referent(
     home_referent(stypes, reference, |tags|::ACCESS_SHARED_BORROW)
 }
 
+public machine reference_referent(
+    stypes: @[|structural|::StructuralRow],
+    reference: u64,
+    access: u8
+) -> u64 {
+    home_referent(stypes, reference, access)
+}
+
 machine home_referent(
     stypes: @[|structural|::StructuralRow],
     reference: u64,
     access: u8
 ) -> u64 {
     let row: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(stypes, reference, 0);
+    let valid_access: bool8 = access == |tags|::ACCESS_SHARED_BORROW || access == |tags|::ACCESS_MUTABLE_BORROW || access == |tags|::ACCESS_WRITE_ONLY_BORROW;
     transition {
-        reference == 0 || (access != |tags|::ACCESS_SHARED_BORROW && access != |tags|::ACCESS_MUTABLE_BORROW) -> 0,
+        reference == 0 || !valid_access -> 0,
         !row.found || row.index >= stypes.length -> 0,
         stypes[row.index].header.shape.shape_tag != |structural_type_wire|::TAG_REFERENCE || stypes[row.index].target_access != access -> 0,
         _ -> stypes[row.index].target_type
