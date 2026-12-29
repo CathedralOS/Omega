@@ -482,8 +482,51 @@ pub(crate) fn check_signature_extension_delta_with_scratch(
                 // sharing a previously verified type skip `clear_scoped()` and
                 // sort inference even when declaration types alternate.
                 let ty_index = declaration.ty.arena_index();
-                if declaration.body.is_none() && scratch.verified_sort_tys.is_marked(ty_index) {
-                    return Ok::<_, CoreError>(());
+                if declaration.body.is_none() {
+                    if scratch.verified_sort_tys.is_marked(ty_index) {
+                        return Ok::<_, CoreError>(());
+                    }
+                    let trivial_sort = match arena.node(declaration.ty) {
+                        Term::Two | Term::Empty | Term::Sort(_) => true,
+                        Term::Constant {
+                            declaration: target_decl,
+                            levels,
+                        } if checked_signature && levels.is_empty() => {
+                            context.signature().get(*target_decl).is_some_and(|target| {
+                                target.level_arity == 0
+                                    && matches!(arena.node(target.ty), Term::Sort(_))
+                            })
+                        }
+                        Term::Dummy
+                        | Term::Variable(_)
+                        | Term::Pi { .. }
+                        | Term::Lambda { .. }
+                        | Term::Apply { .. }
+                        | Term::Sigma { .. }
+                        | Term::Pair { .. }
+                        | Term::Fst { .. }
+                        | Term::Snd { .. }
+                        | Term::TwoZero
+                        | Term::TwoOne
+                        | Term::CaseTwo { .. }
+                        | Term::Id { .. }
+                        | Term::Refl { .. }
+                        | Term::IdElim { .. }
+                        | Term::EmptyElim { .. }
+                        | Term::Squash { .. }
+                        | Term::SquashIntro { .. }
+                        | Term::SquashElim { .. }
+                        | Term::Box { .. }
+                        | Term::BoxIntro { .. }
+                        | Term::BoxElim { .. }
+                        | Term::Constant { .. } => false,
+                    };
+                    if trivial_sort {
+                        if (ty_index as usize) < scratch.verified_sort_tys.len() {
+                            scratch.verified_sort_tys.mark(ty_index);
+                        }
+                        return Ok::<_, CoreError>(());
+                    }
                 }
                 scratch.inferred.clear_scoped();
                 let ty_sort = crate::typing::infer_sort_handle_with_stack(
@@ -801,6 +844,127 @@ pub(crate) fn declaration_assumption_closure_count_beyond_prefix(
         prefix_terms,
         prefix_decls,
     )
+}
+
+/// Zero-allocation variant of [`declaration_assumption_closure_count_beyond_prefix_delta`]
+/// reusing `scratch.verified_sort_tys` and `scratch.stack.spines.args` after judgment checking.
+pub(crate) fn declaration_assumption_closure_count_beyond_prefix_delta_with_scratch(
+    arena: &TermArena,
+    extra_declarations: &[Declaration],
+    roots: impl IntoIterator<Item = TermHandle>,
+    prefix_terms: u32,
+    prefix_decls: usize,
+    scratch: &mut crate::typing::VerifyScratch,
+) -> usize {
+    if extra_declarations.is_empty() || !extra_declarations.iter().any(Declaration::is_assumption) {
+        return 0;
+    }
+    let delta_len = arena.delta_len() + 2;
+    scratch.verified_sort_tys.clear_and_resize(delta_len);
+    let mut inline_visited_decls = [0u64; 4];
+    let mut heap_visited_decls = Vec::new();
+    let visited_decls: &mut [u64] = if extra_declarations.len() <= 256 {
+        &mut inline_visited_decls[..extra_declarations.len().div_ceil(64)]
+    } else {
+        heap_visited_decls.resize(extra_declarations.len().div_ceil(64), 0u64);
+        &mut heap_visited_decls
+    };
+    let term_stack = scratch.stack.term_stack_mut();
+    term_stack.clear();
+    let mut inline_decl_stack = [0u32; 32];
+    let mut inline_decl_len = 0usize;
+    let mut overflow_decl_stack = Vec::new();
+    let mut count = 0usize;
+
+    let mark_decl = |bits: &mut [u64], index: usize| -> bool {
+        let word = index >> 6;
+        let mask = 1u64 << (index & 63);
+        let already = (bits[word] & mask) != 0;
+        bits[word] |= mask;
+        !already
+    };
+
+    let drain_terms = |term_stack: &mut Vec<TermHandle>,
+                       seen_terms: &mut arena::EpochMarks,
+                       visited_decls: &mut [u64],
+                       inline_decl_stack: &mut [u32; 32],
+                       inline_decl_len: &mut usize,
+                       overflow_decl_stack: &mut Vec<u32>| {
+        while let Some(term) = term_stack.pop() {
+            let slot = term.arena_index();
+            if slot <= prefix_terms {
+                continue;
+            }
+            let local_slot = slot - prefix_terms;
+            if seen_terms.is_marked(local_slot) {
+                continue;
+            }
+            seen_terms.mark(local_slot);
+            let node = arena.node(term);
+            if let Term::Constant { declaration, .. } = node {
+                let index = *declaration as usize;
+                if let Some(delta_index) = index.checked_sub(prefix_decls)
+                    && delta_index < extra_declarations.len()
+                    && mark_decl(visited_decls, delta_index)
+                {
+                    if *inline_decl_len < inline_decl_stack.len() {
+                        inline_decl_stack[*inline_decl_len] = delta_index as u32;
+                        *inline_decl_len += 1;
+                    } else {
+                        overflow_decl_stack.push(delta_index as u32);
+                    }
+                }
+            } else {
+                for child in node.children() {
+                    if child.arena_index() > prefix_terms {
+                        term_stack.push(child);
+                    }
+                }
+            }
+        }
+    };
+
+    term_stack.extend(roots);
+    drain_terms(
+        term_stack,
+        &mut scratch.verified_sort_tys,
+        visited_decls,
+        &mut inline_decl_stack,
+        &mut inline_decl_len,
+        &mut overflow_decl_stack,
+    );
+
+    loop {
+        let next_decl = if let Some(decl) = overflow_decl_stack.pop() {
+            Some(decl)
+        } else if inline_decl_len > 0 {
+            inline_decl_len -= 1;
+            Some(inline_decl_stack[inline_decl_len])
+        } else {
+            None
+        };
+        let Some(delta_index) = next_decl else {
+            break;
+        };
+        let declaration = &extra_declarations[delta_index as usize];
+        if declaration.is_assumption() {
+            count += 1;
+        }
+        term_stack.push(declaration.ty);
+        if let Some(body) = declaration.body {
+            term_stack.push(body);
+        }
+        drain_terms(
+            term_stack,
+            &mut scratch.verified_sort_tys,
+            visited_decls,
+            &mut inline_decl_stack,
+            &mut inline_decl_len,
+            &mut overflow_decl_stack,
+        );
+    }
+    term_stack.clear();
+    count
 }
 
 /// Like [`declaration_assumption_closure_count_beyond_prefix`], taking only the

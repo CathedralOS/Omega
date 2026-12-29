@@ -814,9 +814,11 @@ pub(crate) struct Prover<'a> {
     /// Fact indices of `IntegerMathLessOrEqual`/`IntegerMathLessThan` with an `Add`
     /// endpoint per direction, built lazily once for `mathematical_composed_image`.
     math_composed_orders: std::cell::OnceCell<[Box<[usize]>; 2]>,
-    /// Active `(upper, literal)` queries inside BFS `equal_term_order`, preventing
-    /// nested subgoals with the same limit from re-entering the same equality search.
-    active_equal_term_limits: [Option<(bool, semantic_vocabulary::IntegerMathLiteral)>; 8],
+    /// Active `(upper, literal, component_min_fact_index)` queries inside BFS
+    /// `equal_term_order`, preventing re-entry into the same equality component
+    /// while still allowing nested subgoals to search distinct components that
+    /// share the same boundary literal (e.g. `4096`, `u32::MAX`, `u64::MAX`).
+    active_equal_term_limits: [Option<(bool, semantic_vocabulary::IntegerMathLiteral, u32)>; 16],
     active_equal_term_limit_len: u8,
     /// Pre-parsed difference-constraint graph built lazily on first order
     /// search so repeated queries never re-parse facts or fan out through zero.
@@ -2046,7 +2048,7 @@ impl<'a> Prover<'a> {
             integer_relation_facts: std::cell::OnceCell::new(),
             math_equality_diffs: std::cell::OnceCell::new(),
             math_composed_orders: std::cell::OnceCell::new(),
-            active_equal_term_limits: [None; 8],
+            active_equal_term_limits: [None; 16],
             active_equal_term_limit_len: 0,
             facts_bounding: scratch.facts_bounding,
             arithmetic_image_table: scratch.arithmetic_image_table,

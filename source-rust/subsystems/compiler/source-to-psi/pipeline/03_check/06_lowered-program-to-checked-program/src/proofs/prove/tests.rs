@@ -5478,3 +5478,117 @@ fn carrier_order_checked_proves_lifted_relation_and_refuses_invalid_twin() {
     let reversed = Proposition::IntegerMathLessOrEqual(right_math, left_math);
     assert_unproved(&context, &assumptions, &[], &values, &reversed);
 }
+
+#[test]
+fn equal_term_order_nested_distinct_components_sharing_limit_prove_and_refuse_twin() {
+    let unsigned_u64 = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(unsigned_u64);
+    let mut values = IdTable::default();
+    let root_length_id = values.push(parameter_row(scalar_type, 0));
+    let separator_id = values.push(parameter_row(scalar_type, 1));
+    let relative_length_id = values.push(parameter_row(scalar_type, 2));
+    let available_id = values.push(parameter_row(scalar_type, 3));
+    let remaining_id = values.push(parameter_row(scalar_type, 4));
+    let relative_offset_id = values.push(parameter_row(scalar_type, 5));
+
+    let root_length = ScalarTerm::value(root_length_id, scalar_type);
+    let separator = ScalarTerm::value(separator_id, scalar_type);
+    let relative_length = ScalarTerm::value(relative_length_id, scalar_type);
+    let available = ScalarTerm::value(available_id, scalar_type);
+    let remaining = ScalarTerm::value(remaining_id, scalar_type);
+    let relative_offset = ScalarTerm::value(relative_offset_id, scalar_type);
+    let scalar_literal =
+        |value: u128| ScalarTerm::integer(unsigned_u64, IntegerValue::Unsigned(value)).unwrap();
+    let math_embed = |term: &ScalarTerm| IntegerMathTerm::embed(term.clone()).unwrap();
+    let math_literal = |value: u128| IntegerMathTerm::literal(IntegerValue::Unsigned(value));
+    let context = proof_context(&values);
+
+    // Models `host_capability.omg::join_relative_to_root`:
+    //   root_length <= 512, relative_length <= 512, separator <= 1
+    //   available == 512 - root_length, separator <= available
+    //   remaining == available - separator, relative_length <= remaining
+    //   relative_offset == root_length + separator
+    // Proving `relative_offset + relative_length <= 512` (or `relative_length <= 512 - relative_offset`)
+    // traverses distinct `IntegerMathEqual` components sharing boundary literal `512`.
+    let assumptions = vec![
+        Proposition::LessOrEqual(root_length.clone(), scalar_literal(512)),
+        Proposition::LessOrEqual(relative_length.clone(), scalar_literal(512)),
+        Proposition::LessOrEqual(separator.clone(), scalar_literal(1)),
+        Proposition::Equal(
+            available.clone(),
+            ScalarTerm::ExactIntegerSubtract {
+                scalar_type: unsigned_u64,
+                left: Box::new(scalar_literal(512)),
+                right: Box::new(root_length.clone()),
+            },
+        ),
+        Proposition::IntegerMathEqual(
+            math_embed(&available),
+            IntegerMathTerm::Subtract(
+                Box::new(math_literal(512)),
+                Box::new(math_embed(&root_length)),
+            ),
+        ),
+        Proposition::LessOrEqual(separator.clone(), available.clone()),
+        Proposition::Equal(
+            remaining.clone(),
+            ScalarTerm::ExactIntegerSubtract {
+                scalar_type: unsigned_u64,
+                left: Box::new(available.clone()),
+                right: Box::new(separator.clone()),
+            },
+        ),
+        Proposition::IntegerMathEqual(
+            math_embed(&remaining),
+            IntegerMathTerm::Subtract(
+                Box::new(math_embed(&available)),
+                Box::new(math_embed(&separator)),
+            ),
+        ),
+        Proposition::LessOrEqual(relative_length.clone(), remaining.clone()),
+        Proposition::Equal(
+            relative_offset.clone(),
+            ScalarTerm::ExactIntegerAdd {
+                scalar_type: unsigned_u64,
+                left: Box::new(root_length.clone()),
+                right: Box::new(separator.clone()),
+            },
+        ),
+        Proposition::IntegerMathEqual(
+            math_embed(&relative_offset),
+            IntegerMathTerm::Add(
+                Box::new(math_embed(&root_length)),
+                Box::new(math_embed(&separator)),
+            ),
+        ),
+    ];
+
+    let goal = Proposition::LessOrEqual(
+        relative_length.clone(),
+        ScalarTerm::ExactIntegerSubtract {
+            scalar_type: unsigned_u64,
+            left: Box::new(scalar_literal(512)),
+            right: Box::new(relative_offset.clone()),
+        },
+    );
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    let proof = prover
+        .prove(&goal)
+        .expect("distinct equality components sharing limit 512 must both be searched");
+    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+
+    // Negative twin: `relative_length <= 511 - relative_offset` is strictly too tight and must fail closed.
+    let too_tight_goal = Proposition::LessOrEqual(
+        relative_length,
+        ScalarTerm::ExactIntegerSubtract {
+            scalar_type: unsigned_u64,
+            left: Box::new(scalar_literal(511)),
+            right: Box::new(relative_offset),
+        },
+    );
+    let mut negative_activity = ProofSearchActivity::default();
+    let mut negative_prover =
+        Prover::new(&context, &assumptions, &[], &values, &mut negative_activity);
+    assert!(negative_prover.prove(&too_tight_goal).is_err());
+}

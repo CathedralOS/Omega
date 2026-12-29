@@ -1252,12 +1252,6 @@ impl<'a> Prover<'a> {
             (IntegerMathTerm::IntegerLiteral(literal), term) => (term, *literal, false),
             _ => return None,
         };
-        let active_len = usize::from(self.active_equal_term_limit_len);
-        if self.active_equal_term_limits[..active_len].contains(&Some((upper, limit_literal)))
-            || active_len >= self.active_equal_term_limits.len()
-        {
-            return None;
-        }
         let math_eq_count = self.bound_facts().math_equalities().len();
         if math_eq_count == 0 {
             return None;
@@ -1266,6 +1260,7 @@ impl<'a> Prover<'a> {
         // equal term is tested at most once (`O(V + E)` instead of exponential
         // DFS over equality cliques whose ancestor hits evict `failed_goals`).
         let mut nodes: Vec<(IntegerMathTerm, Option<(usize, usize)>)> = vec![(term.clone(), None)];
+        let mut min_fact_index = u32::MAX;
         let mut cursor = 0usize;
         while cursor < nodes.len() {
             let current = nodes[cursor].0.clone();
@@ -1283,6 +1278,7 @@ impl<'a> Prover<'a> {
                 } else {
                     continue;
                 };
+                min_fact_index = min_fact_index.min(u32::try_from(fact_index).unwrap_or(u32::MAX));
                 if nodes.iter().any(|(seen, _)| seen == next) {
                     continue;
                 }
@@ -1293,8 +1289,16 @@ impl<'a> Prover<'a> {
         if nodes.len() <= 1 {
             return None;
         }
-        self.active_equal_term_limits[active_len] = Some((upper, limit_literal));
-        self.active_equal_term_limit_len = (active_len + 1) as u8;
+        let component_key = (upper, limit_literal, min_fact_index);
+        let active_len = usize::from(self.active_equal_term_limit_len);
+        if self.active_equal_term_limits[..active_len].contains(&Some(component_key)) {
+            return None;
+        }
+        let pushed_guard = active_len < self.active_equal_term_limits.len();
+        if pushed_guard {
+            self.active_equal_term_limits[active_len] = Some(component_key);
+            self.active_equal_term_limit_len = (active_len + 1) as u8;
+        }
         let mut winning: Option<(usize, ProofNode)> = None;
         for (node_index, (candidate, _)) in nodes.iter().enumerate().skip(1) {
             let subgoal = if upper {
@@ -1310,8 +1314,10 @@ impl<'a> Prover<'a> {
                 break;
             }
         }
-        self.active_equal_term_limit_len = active_len as u8;
-        self.active_equal_term_limits[active_len] = None;
+        if pushed_guard {
+            self.active_equal_term_limit_len = active_len as u8;
+            self.active_equal_term_limits[active_len] = None;
+        }
         let (mut at, mut relation) = winning?;
         let endpoint = if upper { 0 } else { 1 };
         while let Some((parent, fact_index)) = nodes[at].1 {
