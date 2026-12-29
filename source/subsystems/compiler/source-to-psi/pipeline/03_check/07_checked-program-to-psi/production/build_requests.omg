@@ -16,6 +16,8 @@ use production/root_bindings.omg as roots;
 use production/provider_bindings.omg as providers;
 use production/group_bindings.omg as groups;
 use production/native_selections.omg as native;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use production/machines/machine_order.omg as order;
 
 public data Request [copy] {
     case Unsupported;
@@ -839,4 +841,714 @@ public machine retain(
             companions.count = index + 1;
         }
     };
+}
+
+// ---------------------------------------------------------------------------
+// Stage 07 `CheckedProgramVerdict.machine_unsafe_atoms_packed` audit,
+// Core `Unsafe` service authentication, and fail-closed admission
+// (`wiki/spec/resources/native_borrows.md:94-159`, Rust `accepted.rs:1419-1515`).
+// ---------------------------------------------------------------------------
+
+public data UnsafeAuditSummary [copy] {
+    valid: bool8;
+    entry_direct_atoms: u8;
+    entry_reachable_atoms: u8;
+    package_audit_atoms: u8;
+    unused_library_unsafe_atoms: u8;
+}
+
+public data UnsafeAdmissionStatus [copy] {
+    case Admitted;
+    case VerdictNotAdmitted;
+    case BuildExecutionForbidden(atoms: u8);
+    case InvalidPolicyMask;
+    case UnauthorizedProductAtom(missing_atoms: u8, machine_slot: u64);
+    case UnauthorizedDependencyEdge(missing_atoms: u8, machine_slot: u64);
+    case MissingPublishedUnsafeService(missing_atoms: u8, machine_slot: u64);
+    case MissingPublishedUnsafeParent(service_id: u64);
+    case ConflictingCoreUnsafeService(service_id: u64);
+}
+
+public data UnsafeAdmissionResult [copy] {
+    status: UnsafeAdmissionStatus;
+    audit: UnsafeAuditSummary;
+}
+
+data UnsafeAtomDecoding [copy] {
+    case NotUnsafe;
+    case ParentCategory;
+    case SpecificAtom(slot_index: u64, bit_mask: u8);
+    case InvalidSubcode;
+}
+
+data CoreUnsafeCatalog [copy] {
+    valid: bool8;
+    conflicting_service_id: u64;
+    missing_parent_service_id: u64;
+    unsafe_parent_service_id: u64;
+    atom_service_ids: [u64; 4];
+}
+
+machine decode_core_unsafe_vocabulary(
+    resolved: @|symbols|::Publication,
+    symbol: u32
+) -> UnsafeAtomDecoding {
+    let entry: |vocabulary|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, symbol);
+    let outcome: UnsafeAtomDecoding = match !entry.found {
+        true -> UnsafeAtomDecoding::NotUnsafe,
+        false ->
+            match {
+                entry.vocab.tag == |vocabulary|::CV_UNSAFE_SERVICE ->
+                    match entry.vocab.sub == 0u8 {
+                        true -> UnsafeAtomDecoding::ParentCategory,
+                        false -> UnsafeAtomDecoding::InvalidSubcode
+                    },
+                entry.vocab.tag == |vocabulary|::CV_UNSAFE_ATOM ->
+                    match {
+                        entry.vocab.sub == |vocabulary|::UNSAFE_RAW_MEMORY_READ ->
+                            UnsafeAtomDecoding::SpecificAtom {
+                                slot_index: 0u64,
+                                bit_mask: |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ
+                            },
+                        entry.vocab.sub == |vocabulary|::UNSAFE_RAW_MEMORY_WRITE ->
+                            UnsafeAtomDecoding::SpecificAtom {
+                                slot_index: 1u64,
+                                bit_mask: |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE
+                            },
+                        entry.vocab.sub == |vocabulary|::UNSAFE_BORROW_MUTABILITY_UPGRADE ->
+                            UnsafeAtomDecoding::SpecificAtom {
+                                slot_index: 2u64,
+                                bit_mask: |verdict|::UNSAFE_ATOM_BIT_BORROW_MUTABILITY_UPGRADE
+                            },
+                        entry.vocab.sub == |vocabulary|::UNSAFE_FOREIGN_CODE_EXECUTION ->
+                            UnsafeAtomDecoding::SpecificAtom {
+                                slot_index: 3u64,
+                                bit_mask: |verdict|::UNSAFE_ATOM_BIT_FOREIGN_CODE_EXECUTION
+                            },
+                        _ -> UnsafeAtomDecoding::InvalidSubcode
+                    },
+                _ -> UnsafeAtomDecoding::NotUnsafe
+            }
+    };
+    outcome
+}
+
+machine is_authentic_boundary_trait_symbol(
+    resolved: @|symbols|::Publication,
+    symbol: u32
+) -> bool8 {
+    let symbol_slot: u64 = (symbol as u64) -| 1u64;
+    symbol != 0u32 && symbol <= resolved.symbol_count && symbol_slot < resolved.symbol_kind.length && |symbols|::symbol_kind_at(resolved, symbol_slot) == |symbols|::KIND_TRAIT
+        && |symbols|::symbol_flag_at(resolved, symbol_slot, |symbols|::PUB_FLAG_IS_BOUNDARY_TRAIT) && |symbols|::parameter_count_at(resolved, symbol_slot) == 0u32
+        && |symbols|::lifetime_count_at(resolved, symbol_slot) == 0u32
+}
+
+machine service_name_slices_equal(
+    pool: @[u8],
+    left: |codec|::PublishedServiceSpec,
+    right: |codec|::PublishedServiceSpec
+) -> bool8 {
+    let bounds_ok: bool8 = left.name_len == right.name_len && left.name_start <= pool.length && left.name_len <= pool.length - left.name_start
+        && right.name_start <= pool.length && right.name_len <= pool.length - right.name_start;
+    let outcome: bool8 = match !bounds_ok {
+        true -> false,
+        false -> compare_bytes(pool, left.name_start, right.name_start, left.name_len, 0u64)
+    };
+    outcome
+
+    machine compare_bytes(
+        pool: @[u8],
+        left_start: u64,
+        right_start: u64,
+        length: u64,
+        offset: u64
+    ) -> bool8
+        requires left_start <= pool.length && length <= pool.length - left_start
+        requires right_start <= pool.length && length <= pool.length - right_start
+        requires offset <= length
+        terminates by length - offset
+    {
+        let outcome: bool8 = match offset == length {
+            true -> true,
+            false ->
+                match pool[left_start + offset] == pool[right_start + offset] {
+                    true -> compare_bytes(pool, left_start, right_start, length, offset + 1u64),
+                    false -> false
+                }
+        };
+        outcome
+    }
+}
+
+machine service_has_parent(
+    service_parents: @[u64],
+    parent_count_total: u64,
+    service_spec: |codec|::PublishedServiceSpec,
+    expected_parent_id: u64
+) -> bool8 {
+    let first: u64 = service_spec.first_parent;
+    let count: u64 = service_spec.parent_count;
+    let outcome: bool8 = match first <= parent_count_total && count <= parent_count_total - first && first <= service_parents.length && count <= service_parents.length - first {
+        false -> false,
+        true -> scan_parents(service_parents, first, first + count, expected_parent_id)
+    };
+    outcome
+
+    machine scan_parents(
+        service_parents: @[u64],
+        cursor: u64,
+        end: u64,
+        expected_parent_id: u64
+    ) -> bool8
+        requires end <= service_parents.length && cursor <= end
+        terminates by end - cursor
+    {
+        let outcome: bool8 = match cursor == end {
+            true -> false,
+            false ->
+                match service_parents[cursor] == expected_parent_id {
+                    true -> true,
+                    false -> scan_parents(service_parents, cursor + 1u64, end, expected_parent_id)
+                }
+        };
+        outcome
+    }
+}
+
+machine machine_reaches_service_id(
+    machine_service_ids: @[u64],
+    total_count: u64,
+    machine_spec: |codec|::PublishedMachineSpec,
+    expected_service_id: u64
+) -> bool8 {
+    let first: u64 = machine_spec.first_service_reach;
+    let count: u64 = machine_spec.service_reach_count;
+    let outcome: bool8 = match first <= total_count && count <= total_count - first && first <= machine_service_ids.length && count <= machine_service_ids.length - first {
+        false -> false,
+        true -> scan_reach(machine_service_ids, first, first + count, expected_service_id)
+    };
+    outcome
+
+    machine scan_reach(
+        machine_service_ids: @[u64],
+        cursor: u64,
+        end: u64,
+        expected_service_id: u64
+    ) -> bool8
+        requires end <= machine_service_ids.length && cursor <= end
+        terminates by end - cursor
+    {
+        let outcome: bool8 = match cursor == end {
+            true -> false,
+            false ->
+                match machine_service_ids[cursor] == expected_service_id {
+                    true -> true,
+                    false -> scan_reach(machine_service_ids, cursor + 1u64, end, expected_service_id)
+                }
+        };
+        outcome
+    }
+}
+
+public machine extract_unsafe_audit(
+    proof: @|verdict|::CheckedProgramVerdict,
+    entry_machine_slot: u64
+) -> UnsafeAuditSummary {
+    let valid_verdict: bool8 = |verdict|::is_admitted(proof) && entry_machine_slot < (proof.machine_unsafe_atoms_count as u64) && (proof.machine_unsafe_atoms_count as u64) <= proof.machine_unsafe_atoms_packed.length;
+    let outcome: UnsafeAuditSummary = match !valid_verdict {
+        true -> UnsafeAuditSummary { .. },
+        false -> {
+            let entry_direct: u8 = |verdict|::machine_direct_unsafe_atoms_at(proof, entry_machine_slot);
+            let entry_reachable: u8 = |verdict|::machine_unsafe_atoms_at(proof, entry_machine_slot);
+            let package_union: u8 = |verdict|::program_unsafe_atoms_union(proof);
+            let direct_subset_ok: bool8 = (entry_direct & (entry_reachable ^ |verdict|::UNSAFE_ATOM_ALL_BITS_MASK)) == 0u8;
+            match !direct_subset_ok {
+                true -> UnsafeAuditSummary { .. },
+                false ->
+                    UnsafeAuditSummary {
+                        valid: true,
+                        entry_direct_atoms: entry_direct,
+                        entry_reachable_atoms: entry_reachable,
+                        package_audit_atoms: package_union,
+                        unused_library_unsafe_atoms: package_union & (entry_reachable ^ |verdict|::UNSAFE_ATOM_ALL_BITS_MASK)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Product policy (`Build::enable_unsafe::<Atom>`) grants the running Build no
+// extra host authority (`wiki/spec/resources/native_borrows.md:107`).
+public machine admit_build_unsafe_execution(
+    proof: @|verdict|::CheckedProgramVerdict,
+    entry_machine_slot: u64,
+    companions: @Companions
+) -> UnsafeAdmissionResult {
+    let audit: UnsafeAuditSummary = extract_unsafe_audit(proof, entry_machine_slot);
+    let outcome: UnsafeAdmissionResult = match {
+        !audit.valid -> UnsafeAdmissionResult {
+                status: UnsafeAdmissionStatus::VerdictNotAdmitted,
+                audit: audit
+            },
+        companions.refused || companions.count > companions.calls.length ->
+            UnsafeAdmissionResult {
+                status: UnsafeAdmissionStatus::InvalidPolicyMask,
+                audit: audit
+            },
+        !valid_companion_unsafe_atoms(@companions.calls[..], companions.count, 0u64) ->
+            UnsafeAdmissionResult {
+                status: UnsafeAdmissionStatus::InvalidPolicyMask,
+                audit: audit
+            },
+        audit.entry_reachable_atoms != 0u8 ->
+            UnsafeAdmissionResult {
+                status: UnsafeAdmissionStatus::BuildExecutionForbidden { atoms: audit.entry_reachable_atoms },
+                audit: audit
+            },
+        _ -> UnsafeAdmissionResult { status: UnsafeAdmissionStatus::Admitted, audit: audit }
+    };
+    outcome
+
+    machine valid_companion_unsafe_atoms(
+        calls: @[Call],
+        count: u64,
+        index: u64
+    ) -> bool8
+        requires count <= calls.length && index <= count
+        terminates by count - index
+    {
+        let outcome: bool8 = match index == count {
+            true -> true,
+            false -> {
+                let row_ok: bool8 = match calls[index].request {
+                    Request::Unsupported -> false,
+                    Request::PrepareUnsafe { occurrence as _, atom } -> (atom as u64) < |vocabulary|::UNSAFE_ATOM_COUNT,
+                    Request::EnableUnsafe { occurrence as _, atom } -> (atom as u64) < |vocabulary|::UNSAFE_ATOM_COUNT,
+                    Request::ProductQuery { .. } -> true,
+                    Request::ExtendReach -> true,
+                    Request::ConfigureTestTag -> true,
+                    Request::ConfigureTestEngine -> true,
+                    Request::ConfigureTestFixture -> true,
+                    Request::RegisterPath -> true,
+                    Request::RegisterBundled -> true,
+                    Request::RegisterGit -> true,
+                    Request::ArtifactOnly -> true,
+                    Request::InheritNetwork -> true,
+                    Request::ValidateBinding -> true,
+                    Request::ValidateDependency -> true,
+                    Request::FilesystemRequire -> true,
+                    Request::FilesystemComplete -> true,
+                    Request::FilesystemFail -> true,
+                    Request::FilesystemResolveSource -> true,
+                    Request::FilesystemResolveOutput -> true,
+                    Request::FilesystemCanComplete -> true,
+                    Request::WriteLog -> true,
+                    Request::PrepareService { .. } -> true,
+                    Request::DescribeService { .. } -> true,
+                    Request::PrepareProductService { .. } -> true,
+                    Request::DescribeProductService { .. } -> true,
+                    Request::PrepareNative { .. } -> true,
+                    Request::CommitNative { .. } -> true,
+                    Request::PrepareBoundaryAcceptance { .. } -> true,
+                    Request::SelectBoundaryAcceptance { .. } -> true,
+                    Request::PrepareRepresentation { .. } -> true,
+                    Request::SelectRepresentation { .. } -> true,
+                    Request::PrepareServiceAudit { .. } -> true,
+                    Request::SelectServiceAudit { .. } -> true,
+                    Request::PrepareServiceExclusion { .. } -> true,
+                    Request::SelectServiceExclusion { .. } -> true
+                };
+                match row_ok {
+                    true -> valid_companion_unsafe_atoms(calls, count, index + 1u64),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Enforces per-entry product opt-in and dependency-edge reach ceilings over
+// `CheckedProgramVerdict.machine_unsafe_atoms_packed` while keeping unused
+// library unsafe operations visible in `audit.unused_library_unsafe_atoms`.
+public machine admit_product_unsafe_atoms(
+    proof: @|verdict|::CheckedProgramVerdict,
+    entry_machine_slot: u64,
+    product_enabled_atoms: u8,
+    dependency_edge_allowed_atoms: u8,
+    is_dependency_crossing: bool8
+) -> UnsafeAdmissionResult {
+    let audit: UnsafeAuditSummary = extract_unsafe_audit(proof, entry_machine_slot);
+    let policy_valid: bool8 = (product_enabled_atoms & (|verdict|::UNSAFE_ATOM_ALL_BITS_MASK ^ 255u8)) == 0u8 && (dependency_edge_allowed_atoms & (|verdict|::UNSAFE_ATOM_ALL_BITS_MASK ^ 255u8)) == 0u8;
+    let required: u8 = audit.entry_reachable_atoms;
+    let missing_product: u8 = required & (product_enabled_atoms ^ |verdict|::UNSAFE_ATOM_ALL_BITS_MASK);
+    let missing_edge: u8 = required & (dependency_edge_allowed_atoms ^ |verdict|::UNSAFE_ATOM_ALL_BITS_MASK);
+    let outcome: UnsafeAdmissionResult = match {
+        !audit.valid -> UnsafeAdmissionResult {
+                status: UnsafeAdmissionStatus::VerdictNotAdmitted,
+                audit: audit
+            },
+        !policy_valid -> UnsafeAdmissionResult {
+                status: UnsafeAdmissionStatus::InvalidPolicyMask,
+                audit: audit
+            },
+        missing_product != 0u8 ->
+            UnsafeAdmissionResult {
+                status: UnsafeAdmissionStatus::UnauthorizedProductAtom {
+                    missing_atoms: missing_product,
+                    machine_slot: entry_machine_slot
+                },
+                audit: audit
+            },
+        is_dependency_crossing && missing_edge != 0u8 ->
+            UnsafeAdmissionResult {
+                status: UnsafeAdmissionStatus::UnauthorizedDependencyEdge {
+                    missing_atoms: missing_edge,
+                    machine_slot: entry_machine_slot
+                },
+                audit: audit
+            },
+        _ -> UnsafeAdmissionResult { status: UnsafeAdmissionStatus::Admitted, audit: audit }
+    };
+    outcome
+}
+
+// Authenticates published Core `Unsafe` / `UnsafeAtom` services (strictly
+// ascending 1-based IDs, authentic `Unsafe` parent closure, non-spoofed
+// identity bytes) and verifies every published machine carries all
+// `CheckedProgramVerdict.machine_unsafe_atoms_packed` atoms in its published
+// `machine_service_ids` reach list.
+public machine verify_published_unsafe_services(
+    resolved: @|symbols|::Publication,
+    proof: @|verdict|::CheckedProgramVerdict,
+    numbering: |order|::Numbering,
+    service_owner_symbols: @[u32],
+    input: @|codec|::CanonicalPublishInput
+) -> UnsafeAdmissionStatus {
+    let machine_count: u64 = input.machine_count;
+    let service_count: u64 = input.service_count;
+    let basic_valid: bool8 = |verdict|::is_admitted(proof) && machine_count > 0u64 && machine_count <= input.machines.length && (proof.machine_unsafe_atoms_count as u64) >= machine_count
+        && (proof.machine_unsafe_atoms_count as u64) <= proof.machine_unsafe_atoms_packed.length && service_count <= input.services.length && service_count <= service_owner_symbols.length
+        && input.service_parent_count <= input.service_parents.length && input.machine_service_id_count <= input.machine_service_ids.length && input.name_len <= input.name_pool.length;
+    let outcome: UnsafeAdmissionStatus = match !basic_valid {
+        true -> UnsafeAdmissionStatus::VerdictNotAdmitted,
+        false -> {
+            let catalog: CoreUnsafeCatalog = scan_published_core_unsafe_services(resolved, service_owner_symbols, input);
+            match {
+                !catalog.valid && catalog.missing_parent_service_id != 0u64 ->
+                    UnsafeAdmissionStatus::MissingPublishedUnsafeParent { service_id: catalog.missing_parent_service_id },
+                !catalog.valid -> UnsafeAdmissionStatus::ConflictingCoreUnsafeService { service_id: catalog.conflicting_service_id },
+                _ -> verify_machines_unsafe_reach(proof, numbering, @catalog, input, 0u64, machine_count)
+            }
+        }
+    };
+    outcome
+
+    machine scan_published_core_unsafe_services(
+        resolved: @|symbols|::Publication,
+        service_owner_symbols: @[u32],
+        input: @|codec|::CanonicalPublishInput
+    ) -> CoreUnsafeCatalog
+        requires input.service_count <= input.services.length
+            && input.service_count <= service_owner_symbols.length
+            && input.service_parent_count <= input.service_parents.length
+            && input.name_len <= input.name_pool.length
+    {
+        mutable catalog: CoreUnsafeCatalog = CoreUnsafeCatalog { valid: true, .. };
+        let scanned_ok: bool8 = scan_rows(resolved, service_owner_symbols, input, @mutable catalog, 0u64, input.service_count);
+        let outcome: CoreUnsafeCatalog = match !scanned_ok {
+            true -> catalog,
+            false -> {
+                let no_spoof_ok: bool8 = verify_no_spoofed_core_names(input, @mutable catalog, 0u64, input.service_count);
+                match !no_spoof_ok {
+                    true -> catalog,
+                    false -> {
+                        let parents_ok: bool8 = verify_atom_parents(input, @mutable catalog, 0u64);
+                        match parents_ok {
+                            true -> catalog,
+                            false -> catalog
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_rows(
+        resolved: @|symbols|::Publication,
+        service_owner_symbols: @[u32],
+        input: @|codec|::CanonicalPublishInput,
+        catalog: @mutable CoreUnsafeCatalog,
+        service_index: u64,
+        service_count: u64
+    ) -> bool8
+        requires service_count <= input.services.length && service_count <= service_owner_symbols.length && service_index <= service_count
+        terminates by service_count - service_index
+    {
+        let outcome: bool8 = match service_index == service_count {
+            true -> true,
+            false -> {
+                let row: |codec|::PublishedServiceSpec = input.services[service_index];
+                let expected_id: u64 = service_index + 1u64;
+                let row_bounds_ok: bool8 = row.id == expected_id && row.name_len > 0u64 && row.name_start <= input.name_len && row.name_len <= input.name_len - row.name_start
+                    && row.first_parent <= input.service_parent_count && row.parent_count <= input.service_parent_count - row.first_parent;
+                match !row_bounds_ok {
+                    true -> {
+                        catalog.valid = false;
+                        catalog.conflicting_service_id = expected_id;
+                        false
+                    },
+                    false -> {
+                        let owner_sym: u32 = service_owner_symbols[service_index];
+                        let step_ok: bool8 = match decode_core_unsafe_vocabulary(resolved, owner_sym) {
+                            UnsafeAtomDecoding::NotUnsafe -> true,
+                            UnsafeAtomDecoding::InvalidSubcode -> {
+                                catalog.valid = false;
+                                catalog.conflicting_service_id = expected_id;
+                                false
+                            },
+                            UnsafeAtomDecoding::ParentCategory ->
+                                match is_authentic_boundary_trait_symbol(resolved, owner_sym) && catalog.unsafe_parent_service_id == 0u64 {
+                                    true -> {
+                                        catalog.unsafe_parent_service_id = expected_id;
+                                        true
+                                    },
+                                    false -> {
+                                        catalog.valid = false;
+                                        catalog.conflicting_service_id = expected_id;
+                                        false
+                                    }
+                                },
+                            UnsafeAtomDecoding::SpecificAtom { slot_index, bit_mask as _ } ->
+                                match is_authentic_boundary_trait_symbol(resolved, owner_sym) && slot_index < 4u64 && catalog.atom_service_ids[slot_index] == 0u64 {
+                                    true -> {
+                                        catalog.atom_service_ids[slot_index] = expected_id;
+                                        true
+                                    },
+                                    false -> {
+                                        catalog.valid = false;
+                                        catalog.conflicting_service_id = expected_id;
+                                        false
+                                    }
+                                }
+                        };
+                        match step_ok {
+                            true -> scan_rows(resolved, service_owner_symbols, input, catalog, service_index + 1u64, service_count),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine verify_no_spoofed_core_names(
+        input: @|codec|::CanonicalPublishInput,
+        catalog: @mutable CoreUnsafeCatalog,
+        service_index: u64,
+        service_count: u64
+    ) -> bool8
+        requires service_count <= input.services.length && service_index <= service_count && input.name_len <= input.name_pool.length
+        terminates by service_count - service_index
+    {
+        let outcome: bool8 = match service_index == service_count {
+            true -> true,
+            false -> {
+                let candidate_id: u64 = service_index + 1u64;
+                let row: |codec|::PublishedServiceSpec = input.services[service_index];
+                let parent_id: u64 = catalog.unsafe_parent_service_id;
+                let conflicts_parent: bool8 = parent_id != 0u64 && parent_id != candidate_id && parent_id <= service_count && service_name_slices_equal(
+                    @input.name_pool[..input.name_len],
+                    row,
+                    input.services[parent_id - 1u64]
+                );
+                let conflicts_atom: bool8 = conflicts_with_any_atom(input, @($catalog), candidate_id, row, service_count, 0u64);
+                match conflicts_parent || conflicts_atom {
+                    true -> {
+                        catalog.valid = false;
+                        catalog.conflicting_service_id = candidate_id;
+                        false
+                    },
+                    false -> verify_no_spoofed_core_names(input, catalog, service_index + 1u64, service_count)
+                }
+            }
+        };
+        outcome
+
+        machine conflicts_with_any_atom(
+            input: @|codec|::CanonicalPublishInput,
+            catalog: @CoreUnsafeCatalog,
+            candidate_id: u64,
+            row: |codec|::PublishedServiceSpec,
+            service_count: u64,
+            atom_index: u64
+        ) -> bool8
+            requires service_count <= input.services.length && input.name_len <= input.name_pool.length && atom_index <= 4u64
+            terminates by 4u64 - atom_index
+        {
+            let outcome: bool8 = match atom_index == 4u64 {
+                true -> false,
+                false -> {
+                    let atom_id: u64 = catalog.atom_service_ids[atom_index];
+                    let matches_atom: bool8 = atom_id != 0u64 && atom_id != candidate_id && atom_id <= service_count && service_name_slices_equal(
+                        @input.name_pool[..input.name_len],
+                        row,
+                        input.services[atom_id - 1u64]
+                    );
+                    match matches_atom {
+                        true -> true,
+                        false -> conflicts_with_any_atom(input, catalog, candidate_id, row, service_count, atom_index + 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine verify_atom_parents(
+        input: @|codec|::CanonicalPublishInput,
+        catalog: @mutable CoreUnsafeCatalog,
+        atom_index: u64
+    ) -> bool8
+        requires input.service_count <= input.services.length && input.service_parent_count <= input.service_parents.length && atom_index <= 4u64
+        terminates by 4u64 - atom_index
+    {
+        let outcome: bool8 = match atom_index == 4u64 {
+            true -> true,
+            false -> {
+                let atom_id: u64 = catalog.atom_service_ids[atom_index];
+                let step_ok: bool8 = match atom_id == 0u64 {
+                    true -> true,
+                    false ->
+                        match catalog.unsafe_parent_service_id != 0u64 && atom_id <= input.service_count && service_has_parent(
+                                @input.service_parents[..],
+                                input.service_parent_count,
+                                input.services[atom_id - 1u64],
+                                catalog.unsafe_parent_service_id
+                            ) {
+                            true -> true,
+                            false -> {
+                                catalog.valid = false;
+                                catalog.missing_parent_service_id = atom_id;
+                                false
+                            }
+                        }
+                };
+                match step_ok {
+                    true -> verify_atom_parents(input, catalog, atom_index + 1u64),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine verify_machines_unsafe_reach(
+        proof: @|verdict|::CheckedProgramVerdict,
+        numbering: |order|::Numbering,
+        catalog: @CoreUnsafeCatalog,
+        input: @|codec|::CanonicalPublishInput,
+        published_slot: u64,
+        machine_count: u64
+    ) -> UnsafeAdmissionStatus
+        requires machine_count <= input.machines.length && published_slot <= machine_count
+        terminates by machine_count - published_slot
+    {
+        let outcome: UnsafeAdmissionStatus = match published_slot == machine_count {
+            true -> UnsafeAdmissionStatus::Admitted,
+            false -> {
+                let original_id: u64 = |order|::original(numbering, published_slot + 1u64);
+                let original_slot: u64 = original_id -| 1u64;
+                match original_id == 0u64 || original_slot >= (proof.machine_unsafe_atoms_count as u64) {
+                    true -> UnsafeAdmissionStatus::VerdictNotAdmitted,
+                    false -> {
+                        let direct_bits: u8 = |verdict|::machine_direct_unsafe_atoms_at(proof, original_slot);
+                        let transitive_bits: u8 = |verdict|::machine_unsafe_atoms_at(proof, original_slot);
+                        match (direct_bits & (transitive_bits ^ |verdict|::UNSAFE_ATOM_ALL_BITS_MASK)) != 0u8 {
+                            true -> UnsafeAdmissionStatus::VerdictNotAdmitted,
+                            false -> {
+                                let missing_bits: u8 = missing_machine_atoms(catalog, input, input.machines[published_slot], transitive_bits, 0u64, 0u8);
+                                match missing_bits != 0u8 {
+                                    true -> UnsafeAdmissionStatus::MissingPublishedUnsafeService { missing_atoms: missing_bits, machine_slot: published_slot },
+                                    false -> verify_machines_unsafe_reach(proof, numbering, catalog, input, published_slot + 1u64, machine_count)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+
+        machine missing_machine_atoms(
+            catalog: @CoreUnsafeCatalog,
+            input: @|codec|::CanonicalPublishInput,
+            machine_spec: |codec|::PublishedMachineSpec,
+            required_bits: u8,
+            atom_index: u64,
+            missing_acc: u8
+        ) -> u8
+            requires atom_index <= 4u64
+            terminates by 4u64 - atom_index
+        {
+            let outcome: u8 = match atom_index == 4u64 {
+                true -> missing_acc,
+                false -> {
+                    let atom_bit: u8 = match atom_index {
+                        0u64 -> |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ,
+                        1u64 -> |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE,
+                        2u64 -> |verdict|::UNSAFE_ATOM_BIT_BORROW_MUTABILITY_UPGRADE,
+                        _ -> |verdict|::UNSAFE_ATOM_BIT_FOREIGN_CODE_EXECUTION
+                    };
+                    let required_here: bool8 = (required_bits & atom_bit) != 0u8;
+                    let atom_service_id: u64 = catalog.atom_service_ids[atom_index];
+                    let published_ok: bool8 = !required_here || (atom_service_id != 0u64 && machine_reaches_service_id(
+                        @input.machine_service_ids[..],
+                        input.machine_service_id_count,
+                        machine_spec,
+                        atom_service_id
+                    ));
+                    let next_missing: u8 = match published_ok {
+                        true -> missing_acc,
+                        false -> missing_acc | atom_bit
+                    };
+                    missing_machine_atoms(catalog, input, machine_spec, required_bits, atom_index + 1u64, next_missing)
+                }
+            };
+            outcome
+        }
+    }
+}
+
+// Unified Stage 07 publication unsafe-policy gate combining entry admission
+// (Build vs Product + dependency edge ceiling) and published Core `Unsafe`
+// service authentication over `CanonicalPublishInput`.
+public machine admit_publication_unsafe_policy(
+    resolved: @|symbols|::Publication,
+    proof: @|verdict|::CheckedProgramVerdict,
+    numbering: |order|::Numbering,
+    entry_machine_slot: u64,
+    is_build_execution: bool8,
+    companions: @Companions,
+    product_enabled_atoms: u8,
+    dependency_edge_allowed_atoms: u8,
+    is_dependency_crossing: bool8,
+    service_owner_symbols: @[u32],
+    input: @|codec|::CanonicalPublishInput
+) -> UnsafeAdmissionResult {
+    let policy_result: UnsafeAdmissionResult = match is_build_execution {
+        true -> admit_build_unsafe_execution(proof, entry_machine_slot, companions),
+        false -> admit_product_unsafe_atoms(proof, entry_machine_slot, product_enabled_atoms, dependency_edge_allowed_atoms, is_dependency_crossing)
+    };
+    let outcome: UnsafeAdmissionResult = match policy_result.status in UnsafeAdmissionStatus::Admitted {
+        false -> policy_result,
+        true -> {
+            let service_status: UnsafeAdmissionStatus = verify_published_unsafe_services(resolved, proof, numbering, service_owner_symbols, input);
+            UnsafeAdmissionResult { status: service_status, audit: policy_result.audit }
+        }
+    };
+    outcome
 }

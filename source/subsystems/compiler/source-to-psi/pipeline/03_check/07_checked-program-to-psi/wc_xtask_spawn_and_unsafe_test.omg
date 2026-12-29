@@ -1,0 +1,650 @@
+// Positive and fail-closed negative twin tests for Wave C Brief 25 (HO-04 + Stage 07 callback contract):
+// 1. `build_requests::{admit_build_unsafe_execution,admit_product_unsafe_atoms}` over `machine_unsafe_atoms_packed`
+// 2. `build_requests::{verify_published_unsafe_services,admit_publication_unsafe_policy}` Core Unsafe authentication
+// 3. `proof_ledger_publication::{compute_published_machine_keys,compute_published_machine_keys_with_verdict}` reach & unsafe binding
+// 4. `boundary_calls::valid_member_arguments` `pthread_create::<LinuxWorkerPoolEntry::run>` positive + fail-closed twins
+
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {lowered_program_names}/publication_facts.omg as resolved;
+use {lowered_program_names}/lowered_types.omg as typed;
+use {checked_program}/checked_program_verdict.omg as checked_verdict;
+use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
+use publish_canonical_psiart.omg as stage07;
+use proof_ledger_publication.omg as ledger_pub;
+use production/build_requests.omg as requests;
+use production/boundary_calls.omg;
+use production/machines/machine_order.omg as order;
+
+public trait WcXtaskSpawnAndUnsafeTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool8
+)
+    crashes? Trap
+    ensures cond
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine digests_equal(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> bool8 {
+    compare_loop(left, right, 0u64)
+
+    machine compare_loop(
+        left: @[u8; 32],
+        right: @[u8; 32],
+        index: u64
+    ) -> bool8
+        requires index <= 32u64
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index == 32u64 {
+            true -> true,
+            false ->
+                match left[index] == right[index] {
+                    true -> compare_loop(left, right, index + 1u64),
+                    false -> false
+                }
+        };
+        outcome
+    }
+}
+
+machine seed_boundary_trait(
+    pub_table: @mutable |resolved|::Publication,
+    symbol_id: u32,
+    vocab_tag: u8,
+    vocab_sub: u8,
+    has_vocab: bool8
+)
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    require_ok(symbol_id > 0u32);
+    let slot: u64 = (symbol_id - 1u32) as u64;
+    let needed: u64 = symbol_id as u64;
+    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable pub_table.symbol_kind, needed));
+    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable pub_table.symbol_flags, needed));
+    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable pub_table.parameter_count, needed));
+    set_u8(@mutable pub_table.symbol_kind, slot, |resolved|::KIND_TRAIT);
+    set_u8(@mutable pub_table.symbol_flags, slot, |resolved|::PUB_FLAG_IS_BOUNDARY_TRAIT);
+    set_u32(@mutable pub_table.parameter_count, slot, 0u32);
+    match symbol_id > pub_table.symbol_count {
+        true -> {
+            pub_table.symbol_count = symbol_id;
+        },
+        false -> {}
+    };
+    match has_vocab {
+        true -> {
+            let vocab_res: |vocabulary|::CoreVocabularyResult = |vocabulary|::CoreVocabularyResult {
+                found: true,
+                vocab: |vocabulary|::core_vocabulary_new(vocab_tag, vocab_sub)
+            };
+            require_ok(|resolved|::set_core_vocabulary(pub_table, slot, vocab_res));
+        },
+        false -> {}
+    };
+}
+
+machine seed_symbol_kind(
+    pub_table: @mutable |resolved|::Publication,
+    symbol_id: u32,
+    kind: u8,
+    flags: u8,
+    param_count: u32
+)
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    require_ok(symbol_id > 0u32);
+    let slot: u64 = (symbol_id - 1u32) as u64;
+    let needed: u64 = symbol_id as u64;
+    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable pub_table.symbol_kind, needed));
+    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable pub_table.symbol_flags, needed));
+    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable pub_table.parameter_count, needed));
+    set_u8(@mutable pub_table.symbol_kind, slot, kind);
+    set_u8(@mutable pub_table.symbol_flags, slot, flags);
+    set_u32(@mutable pub_table.parameter_count, slot, param_count);
+    match symbol_id > pub_table.symbol_count {
+        true -> {
+            pub_table.symbol_count = symbol_id;
+        },
+        false -> {}
+    };
+}
+
+machine set_u8(
+    buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    index: u64,
+    value: u8
+)
+    crashes? Trap
+{
+    let slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(buf);
+    require_ok(index < slice.length);
+    slice[index] = value;
+}
+
+machine set_u32(
+    buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    index: u64,
+    value: u32
+)
+    crashes? Trap
+{
+    let slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(buf);
+    require_ok(index < slice.length);
+    slice[index] = value;
+}
+
+machine set_type_row(
+    pool: @mutable |typed|::TypePool,
+    type_id: u32,
+    kind: u8,
+    data_a: u32,
+    data_b: u32,
+    data_c: u32
+)
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    require_ok(type_id > 0u32);
+    let slot: u64 = (type_id - 1u32) as u64;
+    let needed: u64 = type_id as u64;
+    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable pool.kind, needed));
+    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable pool.data_a, needed));
+    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable pool.data_b, needed));
+    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable pool.data_c, needed));
+    set_u8(@mutable pool.kind, slot, kind);
+    set_u32(@mutable pool.data_a, slot, data_a);
+    set_u32(@mutable pool.data_b, slot, data_b);
+    set_u32(@mutable pool.data_c, slot, data_c);
+    match type_id > pool.count {
+        true -> {
+            pool.count = type_id;
+        },
+        false -> {}
+    };
+}
+
+machine set_pool_arg(
+    pool: @mutable |typed|::TypePool,
+    arg_index: u64,
+    arg_type: u32
+)
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    require_ok(arg_index < 1000u64);
+    let needed: u64 = arg_index + 1u64;
+    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable pool.args, needed));
+    set_u32(@mutable pool.args, arg_index, arg_type);
+    match needed >(pool.args_count as u64) {
+        true -> {
+            pool.args_count = needed as u32;
+        },
+        false -> {}
+    };
+}
+
+machine append_service_name(
+    input: @mutable |canonical|::CanonicalPublishInput,
+    service_slot: u64,
+    text: @[u8],
+    first_parent: u64,
+    parent_count: u64
+)
+    crashes? Trap
+{
+    require_ok(service_slot < input.services.length);
+    let start: u64 = |canonical|::push_name_bytes(input, text);
+    require_ok(!input.exhausted && start < input.name_pool.length);
+    input.services[service_slot] = |canonical|::PublishedServiceSpec {
+        id: service_slot + 1u64,
+        name_start: start,
+        name_len: text.length,
+        first_parent: first_parent,
+        parent_count: parent_count
+    };
+    match service_slot + 1u64 > input.service_count {
+        true -> {
+            input.service_count = service_slot + 1u64;
+        },
+        false -> {}
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Test 1: Build & Product unsafe-atom admission positive + fail-closed twins
+// ---------------------------------------------------------------------------
+
+public machine test_unsafe_atoms_build_and_product_admission_twins()
+    satisfies WcXtaskSpawnAndUnsafeTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |checked_verdict|::verdict_create() {
+        |checked_verdict|::VerdictCreateOutcome::Failed -> require_ok(false),
+        |checked_verdict|::VerdictCreateOutcome::Ok { verdict as owned } -> {
+            mutable verdict_obj: |checked_verdict|::CheckedProgramVerdict = move owned;
+            verdict_obj.admitted = true;
+            // Machine 0 (entry): clean (0); Machine 1 (unused library helper): RAW_MEMORY_WRITE.
+            |checked_verdict|::set_machine_unsafe_atoms(@mutable verdict_obj, 0u64, 0u8, 0u8);
+            |checked_verdict|::set_machine_unsafe_atoms(
+                @mutable verdict_obj,
+                1u64,
+                |checked_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE,
+                |checked_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE
+            );
+
+            // Positive twin 1: unused library unsafe stays visible to audit without forcing consumer opt-in.
+            let unused_ok: |requests|::UnsafeAdmissionResult = |requests|::admit_product_unsafe_atoms(@verdict_obj, 0u64, 0u8, 0u8, false);
+            require_ok(unused_ok.status in |requests|::UnsafeAdmissionStatus::Admitted);
+            require_ok(unused_ok.audit.valid && unused_ok.audit.entry_reachable_atoms == 0u8);
+            require_ok(unused_ok.audit.package_audit_atoms == |checked_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE);
+            require_ok(unused_ok.audit.unused_library_unsafe_atoms == |checked_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE);
+
+            // Positive twin 2: entry transitively reaching Read + Write with product + dependency edge enabled.
+            let rw_bits: u8 = |checked_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |checked_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE;
+            |checked_verdict|::set_machine_unsafe_atoms(@mutable verdict_obj, 0u64, |checked_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ, rw_bits);
+            let rw_admitted: |requests|::UnsafeAdmissionResult = |requests|::admit_product_unsafe_atoms(@verdict_obj, 0u64, rw_bits, rw_bits, true);
+            require_ok(rw_admitted.status in |requests|::UnsafeAdmissionStatus::Admitted);
+            require_ok(rw_admitted.audit.entry_direct_atoms == |checked_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ);
+            require_ok(rw_admitted.audit.entry_reachable_atoms == rw_bits);
+
+            // Negative twin 1: missing product opt-in fails closed with exact missing atom mask.
+            let missing_prod: |requests|::UnsafeAdmissionResult = |requests|::admit_product_unsafe_atoms(
+                @verdict_obj,
+                0u64,
+                |checked_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ,
+                rw_bits,
+                true
+            );
+            let prod_ok: bool8 = match missing_prod.status {
+                |requests|::UnsafeAdmissionStatus::UnauthorizedProductAtom { missing_atoms, machine_slot } ->
+                    missing_atoms == |checked_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE && machine_slot == 0u64,
+                _ -> false
+            };
+            require_ok(prod_ok);
+
+            // Negative twin 2: dependency edge withholding atom fails closed even when product enabled it.
+            let missing_edge: |requests|::UnsafeAdmissionResult = |requests|::admit_product_unsafe_atoms(
+                @verdict_obj,
+                0u64,
+                rw_bits,
+                |checked_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ,
+                true
+            );
+            let edge_ok: bool8 = match missing_edge.status {
+                |requests|::UnsafeAdmissionStatus::UnauthorizedDependencyEdge { missing_atoms, machine_slot } ->
+                    missing_atoms == |checked_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE && machine_slot == 0u64,
+                _ -> false
+            };
+            require_ok(edge_ok);
+
+            // Negative twin 3: invalid policy bit outside 0..3 (forged parent Unsafe grant) fails closed.
+            let bad_mask: |requests|::UnsafeAdmissionResult = |requests|::admit_product_unsafe_atoms(@verdict_obj, 0u64, 16u8, 0u8, false);
+            require_ok(bad_mask.status in |requests|::UnsafeAdmissionStatus::InvalidPolicyMask);
+
+            // Running Build twins (`native_borrows.md:107`): product policy grants running Build NO authority.
+            mutable companions: |requests|::Companions;
+            |requests|::retain(
+                @mutable companions,
+                |requests|::Call {
+                    machine_id: 1u64,
+                    operation_id: 1u64,
+                    boundary_id: 1u64,
+                    request: |requests|::Request::EnableUnsafe {
+                        occurrence: 1u32,
+                        atom: |vocabulary|::UNSAFE_FOREIGN_CODE_EXECUTION
+                    }
+                }
+            );
+            // Negative twin 4: running Build entry reaches ForeignCodeExecution -> BuildExecutionForbidden!
+            |checked_verdict|::set_machine_unsafe_atoms(@mutable verdict_obj, 0u64, 0u8, |checked_verdict|::UNSAFE_ATOM_BIT_FOREIGN_CODE_EXECUTION);
+            let build_forbidden: |requests|::UnsafeAdmissionResult = |requests|::admit_build_unsafe_execution(@verdict_obj, 0u64, @companions);
+            let build_forb_ok: bool8 = match build_forbidden.status {
+                |requests|::UnsafeAdmissionStatus::BuildExecutionForbidden { atoms } -> atoms == |checked_verdict|::UNSAFE_ATOM_BIT_FOREIGN_CODE_EXECUTION,
+                _ -> false
+            };
+            require_ok(build_forb_ok);
+
+            // Positive twin 3: clean running Build entry with valid EnableUnsafe companion -> Admitted.
+            |checked_verdict|::set_machine_unsafe_atoms(@mutable verdict_obj, 0u64, 0u8, 0u8);
+            let build_ok: |requests|::UnsafeAdmissionResult = |requests|::admit_build_unsafe_execution(@verdict_obj, 0u64, @companions);
+            require_ok(build_ok.status in |requests|::UnsafeAdmissionStatus::Admitted);
+
+            // Negative twin 5: companion EnableUnsafe with out-of-range atom fails closed.
+            companions.calls[0u64].request = |requests|::Request::EnableUnsafe { occurrence: 1u32, atom: 4u8 };
+            let bad_companion: |requests|::UnsafeAdmissionResult = |requests|::admit_build_unsafe_execution(@verdict_obj, 0u64, @companions);
+            require_ok(bad_companion.status in |requests|::UnsafeAdmissionStatus::InvalidPolicyMask);
+
+            // Negative twin 6: unadmitted verdict fails closed.
+            verdict_obj.admitted = false;
+            let unadmitted: |requests|::UnsafeAdmissionResult = |requests|::admit_product_unsafe_atoms(@verdict_obj, 0u64, 15u8, 15u8, false);
+            require_ok(unadmitted.status in |requests|::UnsafeAdmissionStatus::VerdictNotAdmitted);
+
+            |checked_verdict|::verdict_release(move verdict_obj);
+        }
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Test 2: Published Core Unsafe service authentication & reach completeness
+// ---------------------------------------------------------------------------
+
+public machine test_verify_published_unsafe_services_twins()
+    satisfies WcXtaskSpawnAndUnsafeTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |resolved|::publication_create() {
+        |resolved|::PublicationCreateOutcome::Failed -> require_ok(false),
+        |resolved|::PublicationCreateOutcome::Ok { publication as owned_pub } -> {
+            mutable pub_table: |resolved|::Publication = move owned_pub;
+            // Symbol 10: Core Unsafe parent; 11: RawMemoryRead; 12: BorrowMutabilityUpgrade; 13: spoofed user trait.
+            seed_boundary_trait(@mutable pub_table, 10u32, |vocabulary|::CV_UNSAFE_SERVICE, 0u8, true);
+            seed_boundary_trait(@mutable pub_table, 11u32, |vocabulary|::CV_UNSAFE_ATOM, |vocabulary|::UNSAFE_RAW_MEMORY_READ, true);
+            seed_boundary_trait(@mutable pub_table, 12u32, |vocabulary|::CV_UNSAFE_ATOM, |vocabulary|::UNSAFE_BORROW_MUTABILITY_UPGRADE, true);
+            seed_boundary_trait(@mutable pub_table, 13u32, 0u8, 0u8, false);
+
+            match |checked_verdict|::verdict_create() {
+                |checked_verdict|::VerdictCreateOutcome::Failed -> {
+                    |resolved|::publication_release(move pub_table);
+                    require_ok(false);
+                },
+                |checked_verdict|::VerdictCreateOutcome::Ok { verdict as owned_verdict } -> {
+                    mutable verdict_obj: |checked_verdict|::CheckedProgramVerdict = move owned_verdict;
+                    verdict_obj.admitted = true;
+                    let read_and_upgrade: u8 = |checked_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |checked_verdict|::UNSAFE_ATOM_BIT_BORROW_MUTABILITY_UPGRADE;
+                    |checked_verdict|::set_machine_unsafe_atoms(
+                        @mutable verdict_obj,
+                        0u64,
+                        |checked_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ,
+                        read_and_upgrade
+                    );
+                    |checked_verdict|::set_machine_unsafe_atoms(
+                        @mutable verdict_obj,
+                        1u64,
+                        |checked_verdict|::UNSAFE_ATOM_BIT_BORROW_MUTABILITY_UPGRADE,
+                        |checked_verdict|::UNSAFE_ATOM_BIT_BORROW_MUTABILITY_UPGRADE
+                    );
+
+                    match |stage07|::create_arena() {
+                        |stage07|::CreateArenaOutcome::Failed -> {
+                            |checked_verdict|::verdict_release(move verdict_obj);
+                            |resolved|::publication_release(move pub_table);
+                            require_ok(false);
+                        },
+                        |stage07|::CreateArenaOutcome::Ok { arena as owned_arena } -> {
+                            mutable arena: |stage07|::CanonicalPublishArena = move owned_arena;
+                            require_ok(|stage07|::ensure_test_arena_capacity(@mutable arena));
+                            mutable ws: |stage07|::CanonicalPsiPublishWorkspace = |stage07|::bind_workspace(@mutable arena);
+                            require_ok(ws.input.services.length >= 4u64 && ws.input.service_parents.length >= 4u64 && ws.input.machines.length >= 2u64
+                                && ws.input.machine_service_ids.length >= 4u64);
+
+                            // Service 1 = Unsafe (no parent); Service 2 = RawMemoryRead (parent=[1]); Service 3 = BorrowMutabilityUpgrade (parent=[1]).
+                            ws.input.service_parents[0u64] = 1u64;
+                            ws.input.service_parents[1u64] = 1u64;
+                            ws.input.service_parent_count = 2u64;
+                            append_service_name(@mutable ws.input, 0u64, "core::Unsafe", 0u64, 0u64);
+                            append_service_name(@mutable ws.input, 1u64, "core::RawMemoryRead", 0u64, 1u64);
+                            append_service_name(@mutable ws.input, 2u64, "core::BorrowMutabilityUpgrade", 1u64, 1u64);
+
+                            // Machine 0 reaches [2, 3]; Machine 1 reaches [3].
+                            ws.input.machine_service_ids[0u64] = 2u64;
+                            ws.input.machine_service_ids[1u64] = 3u64;
+                            ws.input.machine_service_ids[2u64] = 3u64;
+                            ws.input.machine_service_id_count = 3u64;
+                            ws.input.machines[0u64] = |canonical|::PublishedMachineSpec {
+                                id: 1u64,
+                                first_service_reach: 0u64,
+                                service_reach_count: 2u64,
+                                ..
+                            };
+                            ws.input.machines[1u64] = |canonical|::PublishedMachineSpec {
+                                id: 2u64,
+                                first_service_reach: 2u64,
+                                service_reach_count: 1u64,
+                                ..
+                            };
+                            ws.input.machine_count = 2u64;
+
+                            let numbering: |order|::Numbering = |order|::Numbering { base: 0u64, first: 0u64 };
+                            let owners_ok: [u32; 3] = [10u32, 11u32, 12u32];
+                            mutable empty_companions: |requests|::Companions;
+
+                            // Positive twin: authentic services + Unsafe parent + complete machine reach -> Admitted!
+                            let full_ok: |requests|::UnsafeAdmissionResult = |requests|::admit_publication_unsafe_policy(
+                                @pub_table,
+                                @verdict_obj,
+                                numbering,
+                                0u64,
+                                false,
+                                @empty_companions,
+                                read_and_upgrade,
+                                read_and_upgrade,
+                                true,
+                                @owners_ok[..],
+                                @ws.input
+                            );
+                            require_ok(full_ok.status in |requests|::UnsafeAdmissionStatus::Admitted);
+
+                            // Negative twin 1: Machine 0 drops BorrowMutabilityUpgrade from published reach -> MissingPublishedUnsafeService!
+                            ws.input.machines[0u64].service_reach_count = 1u64;
+                            let dropped_reach: |requests|::UnsafeAdmissionStatus = |requests|::verify_published_unsafe_services(
+                                @pub_table,
+                                @verdict_obj,
+                                numbering,
+                                @owners_ok[..],
+                                @ws.input
+                            );
+                            let dropped_ok: bool8 = match dropped_reach {
+                                |requests|::UnsafeAdmissionStatus::MissingPublishedUnsafeService { missing_atoms, machine_slot } ->
+                                    missing_atoms == |checked_verdict|::UNSAFE_ATOM_BIT_BORROW_MUTABILITY_UPGRADE && machine_slot == 0u64,
+                                _ -> false
+                            };
+                            require_ok(dropped_ok);
+                            ws.input.machines[0u64].service_reach_count = 2u64;
+
+                            // Negative twin 2: RawMemoryRead detaches Unsafe parent -> MissingPublishedUnsafeParent!
+                            ws.input.services[1u64].parent_count = 0u64;
+                            let missing_parent: |requests|::UnsafeAdmissionStatus = |requests|::verify_published_unsafe_services(
+                                @pub_table,
+                                @verdict_obj,
+                                numbering,
+                                @owners_ok[..],
+                                @ws.input
+                            );
+                            let parent_ok: bool8 = match missing_parent {
+                                |requests|::UnsafeAdmissionStatus::MissingPublishedUnsafeParent { service_id } -> service_id == 2u64,
+                                _ -> false
+                            };
+                            require_ok(parent_ok);
+                            ws.input.services[1u64].parent_count = 1u64;
+
+                            // Negative twin 3: Spoofed user service duplicating "core::RawMemoryRead" -> ConflictingCoreUnsafeService!
+                            append_service_name(@mutable ws.input, 3u64, "core::RawMemoryRead", 0u64, 0u64);
+                            let owners_spoof: [u32; 4] = [10u32, 11u32, 12u32, 13u32];
+                            let spoof_res: |requests|::UnsafeAdmissionStatus = |requests|::verify_published_unsafe_services(
+                                @pub_table,
+                                @verdict_obj,
+                                numbering,
+                                @owners_spoof[..],
+                                @ws.input
+                            );
+                            let spoof_ok: bool8 = match spoof_res {
+                                |requests|::UnsafeAdmissionStatus::ConflictingCoreUnsafeService { service_id } -> service_id == 4u64,
+                                _ -> false
+                            };
+                            require_ok(spoof_ok);
+
+                            |stage07|::release_arena(move arena);
+                        }
+                    };
+                    |checked_verdict|::verdict_release(move verdict_obj);
+                }
+            };
+            |resolved|::publication_release(move pub_table);
+        }
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Test 3: Proof-ledger ABI & content hashes bind service reach + unsafe atoms
+// ---------------------------------------------------------------------------
+
+machine seed_ledger_arena(
+    arena: @mutable |stage07|::CanonicalPublishArena,
+    reach_count: u64
+)
+    crashes? Trap
+{
+    mutable ws: |stage07|::CanonicalPsiPublishWorkspace = |stage07|::bind_workspace(arena);
+    require_ok(ws.input.machines.length >= 1u64 && ws.input.services.length >= 2u64 && ws.input.service_parents.length >= 2u64 && ws.input.machine_service_ids.length >= 2u64);
+    ws.input.name_len = 0u64;
+    ws.input.service_count = 0u64;
+    let mname_start: u64 = |canonical|::push_name_bytes(@mutable ws.input, "worker");
+    require_ok(!ws.input.exhausted && mname_start < ws.input.name_pool.length);
+    ws.input.machines[0u64] = |canonical|::PublishedMachineSpec {
+        id: 1u64,
+        name_start: mname_start,
+        name_len: 6u64,
+        first_service_reach: 0u64,
+        service_reach_count: reach_count,
+        ..
+    };
+    ws.input.machine_count = 1u64;
+    append_service_name(@mutable ws.input, 0u64, "core::Unsafe", 0u64, 0u64);
+    ws.input.service_parents[0u64] = 1u64;
+    ws.input.service_parent_count = 1u64;
+    append_service_name(@mutable ws.input, 1u64, "core::RawMemoryRead", 0u64, 1u64);
+    ws.input.machine_service_ids[0u64] = 2u64;
+    ws.input.machine_service_id_count = 1u64;
+    let snap: |stage07|::WorkspaceScalarSnapshot = |stage07|::snapshot_workspace(@ws);
+    arena.input.state = snap.input;
+}
+
+public machine test_proof_ledger_hashes_service_reach_and_unsafe_atoms_twins()
+    satisfies WcXtaskSpawnAndUnsafeTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |stage07|::create_arena() {
+        |stage07|::CreateArenaOutcome::Failed -> require_ok(false),
+        |stage07|::CreateArenaOutcome::Ok { arena as owned_arena } -> {
+            mutable arena: |stage07|::CanonicalPublishArena = move owned_arena;
+            require_ok(|stage07|::ensure_test_arena_capacity(@mutable arena));
+            match |checked_verdict|::verdict_create() {
+                |checked_verdict|::VerdictCreateOutcome::Failed -> {
+                    |stage07|::release_arena(move arena);
+                    require_ok(false);
+                },
+                |checked_verdict|::VerdictCreateOutcome::Ok { verdict as owned_verdict } -> {
+                    mutable verdict_obj: |checked_verdict|::CheckedProgramVerdict = move owned_verdict;
+                    verdict_obj.admitted = true;
+                    |checked_verdict|::set_machine_unsafe_atoms(@mutable verdict_obj, 0u64, 0u8, 0u8);
+
+                    seed_ledger_arena(@mutable arena, 0u64);
+                    mutable keys_clean: [|ledger_pub|::PublishedMachineKey; 1];
+                    mutable keys_with_service: [|ledger_pub|::PublishedMachineKey; 1];
+                    require_ok(|ledger_pub|::compute_published_machine_keys(@mutable arena, @mutable keys_clean[..]) == 1u64);
+
+                    // Adding a published service reach MUST invalidate both abi_hash and content_sha256.
+                    seed_ledger_arena(@mutable arena, 1u64);
+                    require_ok(|ledger_pub|::compute_published_machine_keys(@mutable arena, @mutable keys_with_service[..]) == 1u64);
+                    require_ok(!digests_equal(@keys_clean[0u64].abi_hash, @keys_with_service[0u64].abi_hash));
+                    require_ok(!digests_equal(@keys_clean[0u64].content_sha256, @keys_with_service[0u64].content_sha256));
+
+                    // Verdict-bound keys MUST change when direct or transitive unsafe atoms change.
+                    let numbering: |order|::Numbering = |order|::Numbering { base: 0u64, first: 0u64 };
+                    mutable keys_v0: [|ledger_pub|::PublishedMachineKey; 1];
+                    mutable keys_v1: [|ledger_pub|::PublishedMachineKey; 1];
+                    require_ok(|ledger_pub|::compute_published_machine_keys_with_verdict(@mutable arena, @verdict_obj, numbering, @mutable keys_v0[..]) == 1u64);
+                    |checked_verdict|::set_machine_unsafe_atoms(
+                        @mutable verdict_obj,
+                        0u64,
+                        |checked_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ,
+                        |checked_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ
+                    );
+                    require_ok(|ledger_pub|::compute_published_machine_keys_with_verdict(@mutable arena, @verdict_obj, numbering, @mutable keys_v1[..]) == 1u64);
+                    require_ok(!digests_equal(@keys_v0[0u64].abi_hash, @keys_v1[0u64].abi_hash));
+                    require_ok(!digests_equal(@keys_v0[0u64].content_sha256, @keys_v1[0u64].content_sha256));
+
+                    // Negative twin: unadmitted verdict fails closed (0u64).
+                    verdict_obj.admitted = false;
+                    require_ok(|ledger_pub|::compute_published_machine_keys_with_verdict(@mutable arena, @verdict_obj, numbering, @mutable keys_v1[..]) == 0u64);
+
+                    |checked_verdict|::verdict_release(move verdict_obj);
+                }
+            };
+            |stage07|::release_arena(move arena);
+        }
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Test 4: `pthread_create::<LinuxWorkerPoolEntry::run>` Stage 07 member-arg
+// contract twins (admits TY_KIND_CONST_IMPLEMENTATION, refuses bare
+// TY_KIND_MACHINE & generic/non-boundary callback subjects fail-closed)
+// ---------------------------------------------------------------------------
+
+public machine test_pthread_create_callback_member_args_fail_closed_twins()
+    satisfies WcXtaskSpawnAndUnsafeTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |typed|::lowered_types_create() {
+        |typed|::LoweredTypesCreateOutcome::Failed -> require_ok(false),
+        |typed|::LoweredTypesCreateOutcome::Ok { types as owned_types } -> {
+            mutable typed_table: |typed|::LoweredTypes = move owned_types;
+            // Symbol 1: LinuxThreadIo::pthread_create (KIND_STATE, 1 const param)
+            // Symbol 2: LinuxThreadEntry (boundary trait)
+            // Symbol 3: LinuxWorkerPoolEntry::run (closed KIND_MACHINE, 0 params)
+            // Symbol 4: GenericWorker::run (generic KIND_MACHINE, 1 param -> invalid callback!)
+            seed_symbol_kind(@mutable typed_table.publication, 1u32, |resolved|::KIND_STATE, 0u8, 1u32);
+            seed_symbol_kind(@mutable typed_table.publication, 2u32, |resolved|::KIND_TRAIT, |resolved|::PUB_FLAG_IS_BOUNDARY_TRAIT, 0u32);
+            seed_symbol_kind(@mutable typed_table.publication, 3u32, |resolved|::KIND_MACHINE, 0u8, 0u32);
+            seed_symbol_kind(@mutable typed_table.publication, 4u32, |resolved|::KIND_MACHINE, 0u8, 1u32);
+
+            // Type 100: signature TY_KIND_MACHINE for LinuxWorkerPoolEntry::run
+            // Type 101: valid TY_KIND_CONST_IMPLEMENTATION(subject=3, owner=2, signature=100)
+            // Type 102: invalid TY_KIND_CONST_IMPLEMENTATION(subject=4 generic, owner=2, signature=100)
+            // Type 103: TY_KIND_GENERIC_INSTANCE(symbol=1, args=[101]) -> POSITIVE
+            // Type 104: TY_KIND_GENERIC_INSTANCE(symbol=1, args=[100]) -> NEGATIVE (bare TY_KIND_MACHINE!)
+            // Type 105: TY_KIND_GENERIC_INSTANCE(symbol=1, args=[102]) -> NEGATIVE (generic callback subject!)
+            set_type_row(@mutable typed_table.pool, 100u32, |typed|::TY_KIND_MACHINE, 0u32, 0u32, |typed|::TYPE_U64);
+            set_type_row(@mutable typed_table.pool, 101u32, |typed|::TY_KIND_CONST_IMPLEMENTATION, 3u32, 2u32, 100u32);
+            set_type_row(@mutable typed_table.pool, 102u32, |typed|::TY_KIND_CONST_IMPLEMENTATION, 4u32, 2u32, 100u32);
+            set_pool_arg(@mutable typed_table.pool, 0u64, 101u32);
+            set_pool_arg(@mutable typed_table.pool, 1u64, 100u32);
+            set_pool_arg(@mutable typed_table.pool, 2u64, 102u32);
+            set_type_row(@mutable typed_table.pool, 103u32, |typed|::TY_KIND_GENERIC_INSTANCE, 1u32, 0u32, 1u32);
+            set_type_row(@mutable typed_table.pool, 104u32, |typed|::TY_KIND_GENERIC_INSTANCE, 1u32, 1u32, 1u32);
+            set_type_row(@mutable typed_table.pool, 105u32, |typed|::TY_KIND_GENERIC_INSTANCE, 1u32, 2u32, 1u32);
+
+            // Positive twin: Stage 03 canonical TY_KIND_CONST_IMPLEMENTATION is admitted.
+            require_ok(|boundary_calls|::valid_member_arguments(@typed_table.publication, @typed_table, 1u32, 103u32, 1u32));
+            // Negative twin 1: bare TY_KIND_MACHINE (Stage 03 type_declarations.omg:1206 bug) stays strictly fail-closed!
+            require_ok(!|boundary_calls|::valid_member_arguments(@typed_table.publication, @typed_table, 1u32, 104u32, 1u32));
+            // Negative twin 2: generic callback subject stays strictly fail-closed!
+            require_ok(!|boundary_calls|::valid_member_arguments(@typed_table.publication, @typed_table, 1u32, 105u32, 1u32));
+
+            |typed|::lowered_types_release(move typed_table);
+        }
+    };
+}
