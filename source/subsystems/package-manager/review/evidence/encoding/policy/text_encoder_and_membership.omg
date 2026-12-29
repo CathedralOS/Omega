@@ -38,10 +38,10 @@ public const LABEL_OWNER_INVALID: u8 = 0u8;
 public const LABEL_OWNER_PACKAGE: u8 = 1u8;
 public const LABEL_OWNER_TOOLCHAIN_SOURCE: u8 = 2u8;
 
-public const MAX_MEMBERSHIP_OWNED_BYTES: u64 = 67108864u64;
-public const MAX_MEMBERSHIP_IDENTITY_NODES: u64 = 268435456u64;
-public const MAX_MEMBERSHIP_DEPTH: u64 = 128u64;
-public const MAX_IDENTITY_BYTES: u64 = 4194304u64;
+public const MEMBERSHIP_OWNED_BYTE_LIMIT: u64 = 67108864u64;
+public const MEMBERSHIP_IDENTITY_NODE_LIMIT: u64 = 268435456u64;
+public const MEMBERSHIP_GRAPH_DEPTH_LIMIT: u64 = 128u64;
+public const REVIEW_IDENTITY_BYTE_LIMIT: u64 = 4194304u64;
 public const EXCERPT_WINDOW_BEFORE_STOP: u64 = 192u64;
 public const EXCERPT_WINDOW: u64 = 256u64;
 
@@ -778,16 +778,16 @@ public machine membership_limits_bounded(
 ) -> MembershipLimits
     reaches none
 {
-    let ob: u64 = match limits.maximum_owned_bytes > MAX_MEMBERSHIP_OWNED_BYTES {
-        true -> MAX_MEMBERSHIP_OWNED_BYTES,
+    let ob: u64 = match limits.maximum_owned_bytes > MEMBERSHIP_OWNED_BYTE_LIMIT {
+        true -> MEMBERSHIP_OWNED_BYTE_LIMIT,
         false -> limits.maximum_owned_bytes
     };
-    let nodes: u64 = match limits.maximum_identity_nodes > MAX_MEMBERSHIP_IDENTITY_NODES {
-        true -> MAX_MEMBERSHIP_IDENTITY_NODES,
+    let nodes: u64 = match limits.maximum_identity_nodes > MEMBERSHIP_IDENTITY_NODE_LIMIT {
+        true -> MEMBERSHIP_IDENTITY_NODE_LIMIT,
         false -> limits.maximum_identity_nodes
     };
-    let dep: u64 = match limits.maximum_depth > MAX_MEMBERSHIP_DEPTH {
-        true -> MAX_MEMBERSHIP_DEPTH,
+    let dep: u64 = match limits.maximum_depth > MEMBERSHIP_GRAPH_DEPTH_LIMIT {
+        true -> MEMBERSHIP_GRAPH_DEPTH_LIMIT,
         false -> limits.maximum_depth
     };
     MembershipLimits {
@@ -1386,7 +1386,7 @@ machine expand_name_frame(
     requires top_index < stack.length
     requires frame.start <= frame.end
     requires source.length == frame.end - frame.start
-    requires frame.depth <= MAX_MEMBERSHIP_DEPTH
+    requires frame.depth <= MEMBERSHIP_GRAPH_DEPTH_LIMIT
     ensures result.stack_count <= stack.length
     reaches none
 {
@@ -1412,7 +1412,7 @@ machine expand_name_frame(
         requires top_index < stack.length
         requires frame.start <= frame.end
         requires source.length == frame.end - frame.start
-        requires frame.depth <= MAX_MEMBERSHIP_DEPTH
+        requires frame.depth <= MEMBERSHIP_GRAPH_DEPTH_LIMIT
         ensures result.stack_count <= stack.length
         reaches none
     {
@@ -1452,7 +1452,7 @@ machine expand_name_frame(
         requires top_index < stack.length
         requires frame.start <= frame.end
         requires source.length == frame.end - frame.start
-        requires frame.depth <= MAX_MEMBERSHIP_DEPTH
+        requires frame.depth <= MEMBERSHIP_GRAPH_DEPTH_LIMIT
         ensures result.stack_count <= stack.length
         reaches none
     {
@@ -1482,7 +1482,7 @@ machine expand_name_frame(
         requires top_index < stack.length
         requires frame.start <= frame.end
         requires source.length == frame.end - frame.start
-        requires frame.depth <= MAX_MEMBERSHIP_DEPTH
+        requires frame.depth <= MEMBERSHIP_GRAPH_DEPTH_LIMIT
         ensures result.stack_count <= stack.length
         reaches none
     {
@@ -1505,7 +1505,7 @@ machine expand_name_frame(
         requires top_index < stack.length
         requires frame.start <= frame.end
         requires source.length == frame.end - frame.start
-        requires frame.depth <= MAX_MEMBERSHIP_DEPTH
+        requires frame.depth <= MEMBERSHIP_GRAPH_DEPTH_LIMIT
         ensures result.stack_count <= stack.length
         reaches none
     {
@@ -1541,7 +1541,7 @@ machine expand_topology_frame(
     requires top_index < stack.length
     requires frame.start <= frame.end
     requires source.length == frame.end - frame.start
-    requires frame.depth <= MAX_MEMBERSHIP_DEPTH
+    requires frame.depth <= MEMBERSHIP_GRAPH_DEPTH_LIMIT
     ensures result.stack_count <= stack.length
     reaches none
 {
@@ -1578,7 +1578,7 @@ machine expand_topology_frame(
         requires top_index < stack.length
         requires frame.start <= frame.end
         requires source.length == frame.end - frame.start
-        requires frame.depth <= MAX_MEMBERSHIP_DEPTH
+        requires frame.depth <= MEMBERSHIP_GRAPH_DEPTH_LIMIT
         ensures result.stack_count <= stack.length
         reaches none
     {
@@ -1612,7 +1612,7 @@ machine expand_topology_frame(
         requires top_index < stack.length
         requires frame.start <= frame.end
         requires source.length == frame.end - frame.start
-        requires frame.depth <= MAX_MEMBERSHIP_DEPTH
+        requires frame.depth <= MEMBERSHIP_GRAPH_DEPTH_LIMIT
         ensures result.stack_count <= stack.length
         reaches none
     {
@@ -1641,7 +1641,7 @@ machine expand_topology_frame(
         requires top_index < stack.length
         requires frame.start <= frame.end
         requires source.length == frame.end - frame.start
-        requires frame.depth <= MAX_MEMBERSHIP_DEPTH
+        requires frame.depth <= MEMBERSHIP_GRAPH_DEPTH_LIMIT
         ensures result.stack_count <= stack.length
         reaches none
     {
@@ -1664,7 +1664,7 @@ machine expand_topology_frame(
         requires top_index < stack.length
         requires frame.start <= frame.end
         requires source.length == frame.end - frame.start
-        requires frame.depth <= MAX_MEMBERSHIP_DEPTH
+        requires frame.depth <= MEMBERSHIP_GRAPH_DEPTH_LIMIT
         ensures result.stack_count <= stack.length
         reaches none
     {
@@ -1729,7 +1729,7 @@ machine expand_constraint_frame(
     requires top_index < stack.length
     requires frame.start <= frame.end
     requires source.length == frame.end - frame.start
-    requires frame.depth <= MAX_MEMBERSHIP_DEPTH
+    requires frame.depth <= MEMBERSHIP_GRAPH_DEPTH_LIMIT
     ensures result.stack_count <= stack.length
     reaches none
 {
@@ -1758,7 +1758,7 @@ machine expand_constraint_frame(
         requires top_index < stack.length
         requires frame.start <= frame.end
         requires source.length == frame.end - frame.start
-        requires frame.depth <= MAX_MEMBERSHIP_DEPTH
+        requires frame.depth <= MEMBERSHIP_GRAPH_DEPTH_LIMIT
         requires label_field.start <= label_field.end
         requires label_field.end <= source.length
         ensures result.stack_count <= stack.length
@@ -1859,7 +1859,7 @@ machine expand_constraint_frame(
                 let name_index: u64 = subject_index + 1u64;
                 match {
                     name_index >= stack.length -> refused_frame(MEM_ERR_NESTING_LIMIT),
-                    label_start > MAX_IDENTITY_BYTES || fields.second_start > MAX_IDENTITY_BYTES || fields.second_end > MAX_IDENTITY_BYTES ->
+                    label_start > REVIEW_IDENTITY_BYTE_LIMIT || fields.second_start > REVIEW_IDENTITY_BYTE_LIMIT || fields.second_end > REVIEW_IDENTITY_BYTE_LIMIT ->
                         refused_frame(MEM_ERR_MALFORMED_IDENTITY),
                     _ -> {
                         stack[top_index] = arguments;
@@ -1930,7 +1930,7 @@ machine run_membership_worklist_with_scratch(
             true -> {
                 let top_index: u64 = stack_count - 1u64;
                 let frame: WorkFrame = stack[top_index];
-                match frame.start <= frame.end && frame.end <= input.length && frame.depth <= MAX_MEMBERSHIP_DEPTH {
+                match frame.start <= frame.end && frame.end <= input.length && frame.depth <= MEMBERSHIP_GRAPH_DEPTH_LIMIT {
                     false -> MEM_ERR_MALFORMED_IDENTITY,
                     true -> {
                         let expansion: FrameExpansion = expand_frame(st, allowed, @input[frame.start..frame.end], stack, top_index, frame);
@@ -1956,7 +1956,7 @@ machine run_membership_worklist_with_scratch(
         requires top_index < stack.length
         requires frame.start <= frame.end
         requires source.length == frame.end - frame.start
-        requires frame.depth <= MAX_MEMBERSHIP_DEPTH
+        requires frame.depth <= MEMBERSHIP_GRAPH_DEPTH_LIMIT
         ensures result.stack_count <= stack.length
         reaches none
     {
@@ -1980,7 +1980,7 @@ public machine validate_framed_name_with_scratch(
 ) -> u8
     reaches none
 {
-    transition name.length > MAX_IDENTITY_BYTES {
+    transition name.length > REVIEW_IDENTITY_BYTE_LIMIT {
         true -> MEM_ERR_INVALID_POLICY,
         false -> run_membership_worklist_with_scratch(membership_state, allowed, name, FRAME_NAME, stack)
     }
@@ -1995,7 +1995,7 @@ public machine validate_topology_with_scratch(
 ) -> u8
     reaches none
 {
-    transition topology.length > MAX_IDENTITY_BYTES {
+    transition topology.length > REVIEW_IDENTITY_BYTE_LIMIT {
         true -> MEM_ERR_INVALID_POLICY,
         false -> run_membership_worklist_with_scratch(membership_state, allowed, topology, FRAME_TOPO, stack)
     }

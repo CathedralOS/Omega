@@ -4,8 +4,8 @@
 // - `capture_policy_decisions` using `canonical_text_length` without throwing away formatted text
 // - `recover_decisions_framing` and strict `parse_canonical_decimal`
 
-public const MAX_POLICY_BYTES_CAP: u64 = 8388608u64;
-public const MAX_POLICY_DECISIONS_CAP: u64 = 65536u64;
+public const HISTORICAL_POLICY_BYTE_LIMIT: u64 = 8388608u64;
+public const HISTORICAL_POLICY_DECISION_LIMIT: u64 = 65536u64;
 public const MIN_DECISION_LINE_BYTES: u64 = 26u64; // "decision root-role accept\n".len()
 public const DECISION_ENTRY_BYTES: u64 = 40u64; // sizeof(HistoricalPackagePolicyDecision)
 public const POLICY_HEADER_BYTES: u64 = 25u64; // "omega-policy-decisions 2\n".len()
@@ -82,8 +82,8 @@ public machine bounded_policy_limits(
     limits: PolicyLimits
 ) -> PolicyLimits {
     PolicyLimits {
-        maximum_bytes: min_u64(limits.maximum_bytes, MAX_POLICY_BYTES_CAP),
-        maximum_decisions: min_u64(limits.maximum_decisions, MAX_POLICY_DECISIONS_CAP)
+        maximum_bytes: min_u64(limits.maximum_bytes, HISTORICAL_POLICY_BYTE_LIMIT),
+        maximum_decisions: min_u64(limits.maximum_decisions, HISTORICAL_POLICY_DECISION_LIMIT)
     }
 }
 
@@ -442,7 +442,7 @@ public machine recovery_usage_for_decisions(
     decision_count: u64,
     maximum_owned_bytes: u64
 ) -> RecoveryOutcome {
-    let outcome: RecoveryOutcome = match (decision_count <= MAX_POLICY_DECISIONS_CAP) {
+    let outcome: RecoveryOutcome = match (decision_count <= HISTORICAL_POLICY_DECISION_LIMIT) {
         true -> {
             let owned: u64 = decision_count * DECISION_ENTRY_BYTES;
             match (owned <= maximum_owned_bytes) {

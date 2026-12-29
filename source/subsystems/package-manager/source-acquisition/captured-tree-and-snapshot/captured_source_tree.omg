@@ -20,7 +20,7 @@ public const NODE_DIRECTORY: u64 = 1u64;
 public const NODE_FILE: u64 = 2u64;
 public const NODE_SYMLINK: u64 = 3u64;
 
-public const MAX_SYMLINK_HOPS: u64 = 64u64;
+public const SYMLINK_HOP_LIMIT: u64 = 64u64;
 
 machine validate_entry_slice_loop(
     source: @[u8],
@@ -832,8 +832,8 @@ machine resolve_symlink_slot_loop(
     hops: u64
 ) -> SpanResolveResult
     requires byte_length <= entries.length && slot < byte_length
-    requires hops <= MAX_SYMLINK_HOPS
-    terminates by MAX_SYMLINK_HOPS - hops
+    requires hops <= SYMLINK_HOP_LIMIT
+    terminates by SYMLINK_HOP_LIMIT - hops
 {
     let entry: TreeSpanEntry = entries[slot];
     let outcome: SpanResolveResult = match (entry.kind == NODE_SYMLINK) {
@@ -844,7 +844,7 @@ machine resolve_symlink_slot_loop(
                 link_hops: hops
             },
         true -> {
-            match (hops >= MAX_SYMLINK_HOPS) {
+            match (hops >= SYMLINK_HOP_LIMIT) {
                 true -> SpanResolveResult {
                         err: ERR_INVALID_DATA,
                         resolved_slot: NONE_SLICE_SLOT,

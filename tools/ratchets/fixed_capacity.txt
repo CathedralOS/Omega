@@ -1,15 +1,8 @@
 # MAX_*, CANONICAL_MAX_* and TIER_* declarations in source/**/*.omg, keyed by file and symbol.
 # Counts may only fall. Use DynamicBuffer for variable-size storage (AGENTS.md).
 # Written by `./target/release/xtask check-rules --update-fixed-capacity`.
-# Total declarations: 140
-1 source/application/arguments/options/compile.omg::MAX_INSTALLATION_ASSUMPTION_BYTES
-1 source/application/commands/packages/packages.omg::MAX_GIT_REVISION_BYTES
-1 source/application/commands/packages/packages.omg::MAX_TREE_DEPTH
-1 source/application/inspection/metrics/measurements.omg::MAX_BINARY_BYTES
-1 source/application/inspection/metrics/measurements.omg::MAX_MEASUREMENT_BYTES
-1 source/application/inspection/metrics/measurements.omg::MAX_METADATA_BYTES
+# Total declarations: 86
 1 source/application/project_build/source_to_native/application_image.omg::MAX_ARTIFACT_BYTES
-1 source/subsystems/compiler/build/inputs/build_execution/build-value/cpu_features.omg::MAX_CPU_FEATURE_OVERRIDES
 1 source/subsystems/compiler/psi-to-code/representations/abstract-operations/abstract_operation_program.omg::MAX_ABSTRACT_VREGS
 1 source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/bound_framed_machine_program.omg::MAX_BOUND_BLOCKS
 1 source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/bound_framed_machine_program.omg::MAX_BOUND_FUNCTIONS
@@ -92,53 +85,6 @@
 1 source/subsystems/compiler/source-to-psi/representations/prepared-source/prepared_syntax_side_table.omg::MAX_SPEC_ARGS
 1 source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/resolved_syntax_side_table.omg::MAX_SYMBOLS
 1 source/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices/typed_syntax_side_table.omg::MAX_TYPED_SYMBOLS
-1 source/subsystems/interpreter/engine/indexing.omg::MAX_ZERO_VISITS
-1 source/subsystems/interpreter/facade/host_boundary.omg::MAX_RUNTIME_PROGRAM_TIMEOUT_MS
-1 source/subsystems/interpreter/host/host-imports/io/program_launch_policy.omg::MAX_ARGUMENTS
-1 source/subsystems/interpreter/host/host-imports/io/program_launch_policy.omg::MAX_ARGUMENT_BYTES
-1 source/subsystems/interpreter/host/host-imports/io/program_launch_policy.omg::MAX_CAPTURE_DRAIN_BYTES
-1 source/subsystems/interpreter/host/host-imports/io/program_launch_policy.omg::MAX_RUNTIME_PROGRAM_TIMEOUT_MS
-1 source/subsystems/interpreter/host/host-imports/io/program_launch_policy.omg::MAX_STAGED_BYTES
-1 source/subsystems/interpreter/host/host-imports/io/program_launch_policy.omg::MAX_STAGED_DEPTH
-1 source/subsystems/interpreter/host/host-imports/io/program_launch_policy.omg::MAX_STAGED_FILES
-1 source/subsystems/interpreter/host/native-worker/runtime/worker_loop_channel_and_loader.omg::MAX_SPONSOR_TIMEOUT_MS
 1 source/subsystems/interpreter/memory/memory-primitives/storage/overlay.omg::MAX_OVERLAY_GROUP_FIELDS
 1 source/subsystems/interpreter/memory/memory-primitives/tables/runtime_indexes.omg::MAX_PROJECTION_SEGMENTS
-1 source/subsystems/interpreter/memory/memory-storage/scalars/scalar_slots.omg::MAX_POOLED_SLABS
-1 source/subsystems/interpreter/memory/memory-storage/scalars/scalar_slots.omg::MAX_POOLED_SLAB_CAP
 1 source/subsystems/interpreter/memory/storage.omg::MAX_PATH_DEPTH
-1 source/subsystems/package-manager/dependencies/build-source-acquisition/build_source_acquisition.omg::MAX_CLOSURE_DEPENDENCY_REQUESTS
-1 source/subsystems/package-manager/dependencies/build-source-acquisition/build_source_acquisition.omg::MAX_CLOSURE_DEPTH
-1 source/subsystems/package-manager/dependencies/build-source-acquisition/build_source_acquisition.omg::MAX_CLOSURE_PACKAGES
-1 source/subsystems/package-manager/dependencies/subject-text-framing/source_closure_wire.omg::MAX_ATOM_BYTES
-1 source/subsystems/package-manager/dependencies/subject-validation-and-pins/subject_walk.omg::MAX_UNBOUNDED_WALK_PACKAGES
-1 source/subsystems/package-manager/facade/git_recorded_and_workspace.omg::MAX_BUILD_DECLARATION_BYTES
-1 source/subsystems/package-manager/facade/git_recorded_and_workspace.omg::MAX_TOTAL_BUILD_DECLARATION_BYTES
-1 source/subsystems/package-manager/facade/git_recorded_and_workspace.omg::MAX_WORKSPACE_MEMBERS
-1 source/subsystems/package-manager/lockfile/compilation-text/lockfile_reader.omg::MAX_SAFE_ACCUMULATED
-1 source/subsystems/package-manager/lockfile/decisions/historical_decisions.omg::MAX_POLICY_BYTES_CAP
-1 source/subsystems/package-manager/lockfile/decisions/historical_decisions.omg::MAX_POLICY_DECISIONS_CAP
-1 source/subsystems/package-manager/review/audit/audit.omg::MAX_UNBOUNDED_SIDE_LINES
-1 source/subsystems/package-manager/review/decision/diff/compare.omg::MAX_UNBOUNDED_MERGE_LEN
-1 source/subsystems/package-manager/review/evidence/encoding/policy/record_contracts_and_expressions.omg::MAX_STRUCTURAL_NESTING
-1 source/subsystems/package-manager/review/evidence/encoding/policy/text_encoder_and_membership.omg::MAX_IDENTITY_BYTES
-1 source/subsystems/package-manager/review/evidence/encoding/policy/text_encoder_and_membership.omg::MAX_MEMBERSHIP_DEPTH
-1 source/subsystems/package-manager/review/evidence/encoding/policy/text_encoder_and_membership.omg::MAX_MEMBERSHIP_IDENTITY_NODES
-1 source/subsystems/package-manager/review/evidence/encoding/policy/text_encoder_and_membership.omg::MAX_MEMBERSHIP_OWNED_BYTES
-1 source/subsystems/package-manager/review/evidence/membership-and-acceptance/review_evidence_membership_and_acceptance.omg::MAX_MEMBERSHIP_DEPTH
-1 source/subsystems/package-manager/review/evidence/membership-and-acceptance/review_evidence_membership_and_acceptance.omg::MAX_MEMBERSHIP_IDENTITY_NODES
-1 source/subsystems/package-manager/review/evidence/membership-and-acceptance/review_evidence_membership_and_acceptance.omg::MAX_MEMBERSHIP_OWNED_BYTES
-1 source/subsystems/package-manager/review/evidence/validation/baseline_inventory_and_data_validation/baseline_inventory_and_data_validation.omg::MAX_SCRATCH_SORT_LEN
-1 source/subsystems/package-manager/review/evidence/validation/shapes_and_policy_validation/boundary_shape_graph.omg::MAX_BOUNDARY_FIELDS
-1 source/subsystems/package-manager/review/evidence/validation/shapes_and_policy_validation/boundary_shape_graph.omg::MAX_BOUNDARY_SHAPES
-1 source/subsystems/package-manager/source-acquisition/captured-tree-and-snapshot/captured_source_tree.omg::MAX_SYMLINK_HOPS
-1 source/subsystems/package-manager/source-acquisition/git/objects/objects-projection-and-rows/git_objects_projection_and_rows.omg::MAX_SLICE_MERGE_LEN
-1 source/subsystems/package-manager/source-acquisition/local/source-capture-filesystem-and-accounting/source_capture_filesystem_and_accounting.omg::MAX_JOIN_SLICE_LEN
-1 source/subsystems/package-manager/source-acquisition/local/source-capture-filesystem-and-accounting/source_capture_filesystem_and_accounting.omg::MAX_SYMLINK_REDIRECTS
-1 source/subsystems/package-manager/source-acquisition/local/tree-traversal-and-batch-request/tree_traversal_and_batch_request.omg::MAX_OPEN_DIRECTORIES
-1 source/subsystems/package-manager/source-acquisition/local/tree-traversal-and-batch-request/tree_traversal_and_batch_request.omg::MAX_WORKERS_UNIX
-1 source/subsystems/package-manager/source-acquisition/local/tree-traversal-and-batch-request/tree_traversal_and_batch_request.omg::MAX_WORKERS_WINDOWS
-1 source/subsystems/package-manager/source-acquisition/snapshot-construction-and-modes/snapshot_construction_and_modes.omg::MAX_DIR_COMPONENTS_SLICE
-1 source/subsystems/package-manager/transaction/planning-and-proposal/command_lifecycle.omg::MAX_UNBOUNDED_TARGETS
-1 source/subsystems/package-manager/transaction/restricted-build-grants/restricted_build_grants.omg::MAX_UNBOUNDED_REQUEST_ROWS
-1 source/subsystems/package-manager/transaction/review-and-state/publication_journal.omg::MAX_SAFE_BUFFER_BYTES

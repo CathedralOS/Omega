@@ -318,7 +318,7 @@ public machine ev_dir_validate_structural_scalar_with_scratch(
     work_depths: @mutable [u64],
     step_budget: u64
 ) -> u8
-    requires initial_depth <= |record_contracts_and_expressions|::MAX_STRUCTURAL_NESTING
+    requires initial_depth <= |record_contracts_and_expressions|::STRUCTURAL_NESTING_DEPTH_LIMIT
 {
     |record_contracts_and_expressions|::validate_structural_scalar_with_scratch(
         scalar_nodes,
@@ -346,7 +346,7 @@ public machine ev_dir_validate_structural_boolean_with_scratch(
     bool_step_budget: u64,
     scalar_step_budget: u64
 ) -> u8
-    requires initial_depth <= |record_contracts_and_expressions|::MAX_STRUCTURAL_NESTING
+    requires initial_depth <= |record_contracts_and_expressions|::STRUCTURAL_NESTING_DEPTH_LIMIT
 {
     |record_contracts_and_expressions|::validate_structural_boolean_with_scratch(
         boolean_nodes,

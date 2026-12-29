@@ -64,7 +64,7 @@ public machine test_directory_handle_eviction_and_closing_sweep_names()
 {
     assert_eq_u64(|ttbr|::directory_cache_size_after_insert(10u64, true), 10u64);
     assert_eq_u64(|ttbr|::directory_cache_size_after_insert(10u64, false), 11u64);
-    assert_eq_u64(|ttbr|::directory_cache_size_after_insert(|ttbr|::MAX_OPEN_DIRECTORIES, false), 1u64);
+    assert_eq_u64(|ttbr|::directory_cache_size_after_insert(|ttbr|::OPEN_DIRECTORY_HANDLE_LIMIT, false), 1u64);
 
     let listed: [u64; 3] = [10u64, 20u64, 30u64];
     let closed_same: [u64; 3] = [10u64, 20u64, 30u64];

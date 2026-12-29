@@ -32,7 +32,7 @@ public const CONTRACT_ERR_BINDER_KIND_MISMATCH: u8 = 9u8;
 public const CONTRACT_ERR_GENERIC_BINDER_ESCAPE: u8 = 10u8;
 public const CONTRACT_ERR_VALUE_CATEGORY_MISMATCH: u8 = 11u8;
 
-public const MAX_STRUCTURAL_NESTING: u64 = 128u64;
+public const STRUCTURAL_NESTING_DEPTH_LIMIT: u64 = 128u64;
 
 // Primitive type carriers (`PackageReviewPrimitiveType`).
 public const PRIMITIVE_NONE: u8 = 0u8;
@@ -272,7 +272,7 @@ public machine validate_structural_path_segments(
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match depth < MAX_STRUCTURAL_NESTING {
+    let outcome: u8 = match depth < STRUCTURAL_NESTING_DEPTH_LIMIT {
         false -> STRUCT_ERR_NESTING_LIMIT,
         true ->
             match path_start <= segments.length && path_length <= segments.length - path_start {
@@ -290,7 +290,7 @@ public machine validate_structural_path_segments(
         inner_depth: u64,
         step_index: u64
     ) -> u8
-        requires inner_depth < MAX_STRUCTURAL_NESTING
+        requires inner_depth < STRUCTURAL_NESTING_DEPTH_LIMIT
             && start_offset <= inner_segments.length
             && segment_count <= inner_segments.length - start_offset
             && step_index <= segment_count
@@ -315,7 +315,7 @@ public machine validate_structural_path_segments(
                         },
                     3u8 -> STRUCT_VALID_OK,
                     4u8 ->
-                        match inner_depth + 1u64 >= MAX_STRUCTURAL_NESTING {
+                        match inner_depth + 1u64 >= STRUCTURAL_NESTING_DEPTH_LIMIT {
                             true -> STRUCT_ERR_NESTING_LIMIT,
                             false ->
                                 match structural_path_segment_record.runtime_index_kind {
@@ -354,7 +354,7 @@ public machine validate_structural_scalar_with_scratch(
     work_depths: @mutable [u64],
     step_budget: u64
 ) -> u8
-    requires initial_depth <= MAX_STRUCTURAL_NESTING
+    requires initial_depth <= STRUCTURAL_NESTING_DEPTH_LIMIT
     reaches none
 {
     let outcome: u8 = match work_nodes.length == 0u64 || work_depths.length == 0u64 {
@@ -389,7 +389,7 @@ public machine validate_structural_scalar_with_scratch(
                         let top_index: u64 = stack_len - 1u64;
                         let current_node_index: u64 = stack_nodes[top_index];
                         let current_depth: u64 = stack_depths[top_index];
-                        match current_depth >= MAX_STRUCTURAL_NESTING {
+                        match current_depth >= STRUCTURAL_NESTING_DEPTH_LIMIT {
                             true -> STRUCT_ERR_NESTING_LIMIT,
                             false ->
                                 match current_node_index < nodes.length {
@@ -526,7 +526,7 @@ public machine validate_structural_boolean_with_scratch(
     bool_step_budget: u64,
     scalar_step_budget: u64
 ) -> u8
-    requires initial_depth <= MAX_STRUCTURAL_NESTING
+    requires initial_depth <= STRUCTURAL_NESTING_DEPTH_LIMIT
     reaches none
 {
     let outcome: u8 = match bool_work_nodes.length == 0u64 || bool_work_depths.length == 0u64 {
@@ -577,7 +577,7 @@ public machine validate_structural_boolean_with_scratch(
                         let top_index: u64 = stack_len - 1u64;
                         let current_node_index: u64 = stack_nodes[top_index];
                         let current_depth: u64 = stack_depths[top_index];
-                        match current_depth >= MAX_STRUCTURAL_NESTING {
+                        match current_depth >= STRUCTURAL_NESTING_DEPTH_LIMIT {
                             true -> STRUCT_ERR_NESTING_LIMIT,
                             false ->
                                 match current_node_index < bool_nodes.length {

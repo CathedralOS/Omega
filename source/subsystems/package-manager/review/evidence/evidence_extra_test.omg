@@ -1190,7 +1190,7 @@ public machine test_structural_scalar_and_boolean_with_scratch_exceeds_512_step_
     satisfies EvidenceExtraTests::run
     crashes? Trap
 {
-    // Depth-10 binary DAG visits 2047 nodes (> 512 legacy budget) while staying well under MAX_STRUCTURAL_NESTING (128).
+    // Depth-10 binary DAG visits 2047 nodes (> 512 legacy budget) while staying well under STRUCTURAL_NESTING_DEPTH_LIMIT (128).
     mutable scalars: [|record_contracts_and_expressions|::StructuralScalarNode; 11];
     init_deep_scalar_dag_loop(@mutable scalars[..], 0u64);
     let empty_segs: [|record_contracts_and_expressions|::StructuralPathSegmentRecord; 0] = [];

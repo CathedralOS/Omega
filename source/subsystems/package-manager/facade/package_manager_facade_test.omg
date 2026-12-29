@@ -254,11 +254,11 @@ public machine test_git_workspace_commitments_recorded_pin_and_directory_custody
     // Per-declaration and aggregate byte ceilings.
     let per_file_over: |git_recorded_and_workspace|::DeclarationByteAccountingResult = |git_recorded_and_workspace|::account_declaration_bytes(
         0u64,
-        |git_recorded_and_workspace|::MAX_BUILD_DECLARATION_BYTES + 1u64
+        |git_recorded_and_workspace|::BUILD_DECLARATION_BYTE_LIMIT + 1u64
     );
     assert_true(per_file_over.status == |git_recorded_and_workspace|::WORKSPACE_ERR_DECLARATION_BYTES_LIMIT);
     let agg_over: |git_recorded_and_workspace|::DeclarationByteAccountingResult = |git_recorded_and_workspace|::account_declaration_bytes(
-        |git_recorded_and_workspace|::MAX_TOTAL_BUILD_DECLARATION_BYTES,
+        |git_recorded_and_workspace|::TOTAL_BUILD_DECLARATION_BYTE_LIMIT,
         1u64
     );
     assert_true(agg_over.status == |git_recorded_and_workspace|::WORKSPACE_ERR_TOTAL_BYTES_LIMIT);

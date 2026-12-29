@@ -1072,8 +1072,8 @@ public machine test_worker_loop_channel_and_native_code_loader()
     // 1. Worker timeout & request dispatch tags.
     require_true(!|wlcl|::validate_sponsor_timeout_ms(0u64));
     require_true(|wlcl|::validate_sponsor_timeout_ms(1u64));
-    require_true(|wlcl|::validate_sponsor_timeout_ms(|wlcl|::MAX_SPONSOR_TIMEOUT_MS));
-    require_true(!|wlcl|::validate_sponsor_timeout_ms(|wlcl|::MAX_SPONSOR_TIMEOUT_MS + 1u64));
+    require_true(|wlcl|::validate_sponsor_timeout_ms(|wlcl|::SPONSOR_TIMEOUT_MS_LIMIT));
+    require_true(!|wlcl|::validate_sponsor_timeout_ms(|wlcl|::SPONSOR_TIMEOUT_MS_LIMIT + 1u64));
 
     require_true(|wlcl|::classify_worker_request_tag(1u8) == |wlcl|::REQUEST_INSTALL);
     require_true(|wlcl|::classify_worker_request_tag(4u8) == |wlcl|::REQUEST_RETIRE);

@@ -112,7 +112,7 @@ public machine test_descent_retention_and_custody()
             false,
             @retained[..],
             root,
-            |build_source_acquisition|::MAX_CLOSURE_DEPENDENCY_REQUESTS + 1u64,
+            |build_source_acquisition|::CLOSURE_DEPENDENCY_REQUEST_LIMIT + 1u64,
             1u64,
             0u64
         ) {
@@ -496,7 +496,7 @@ public machine test_pre_captured_retention_and_parallel_wave_rules()
         4u64,
         true,
         true,
-        |build_source_acquisition|::MAX_CLOSURE_PACKAGES,
+        |build_source_acquisition|::CLOSURE_PACKAGE_LIMIT,
         true,
         true,
         false

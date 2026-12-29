@@ -784,7 +784,7 @@ public machine test_runtime_borrows_the_produced_terminal_storage()
     assert_true(prepared.effective_timeout_ms == |host_boundary|::DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS);
 
     mutable bad_timeout_request: |host_boundary|::TerminalRuntimeRequest = produced_request;
-    bad_timeout_request.timeout_ms = |host_boundary|::MAX_RUNTIME_PROGRAM_TIMEOUT_MS + 1u64;
+    bad_timeout_request.timeout_ms = |host_boundary|::RUNTIME_PROGRAM_TIMEOUT_MS_LIMIT + 1u64;
     assert_true(|host_boundary|::hosted_terminal_program_prepare(@bad_timeout_request).error_code == |host_boundary|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
 
     let full_obs: |host_boundary|::TerminalRuntimeObservation = |host_boundary|::execute(@produced_request);

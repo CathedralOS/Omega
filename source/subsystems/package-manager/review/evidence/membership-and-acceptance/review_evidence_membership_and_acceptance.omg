@@ -22,9 +22,9 @@ public const OWNER_PACKAGE: u8 = 1;
 public const OWNER_TOOLCHAIN_SOURCE: u8 = 2;
 
 // Membership limits defaults (`membership.rs`)
-public const MAX_MEMBERSHIP_OWNED_BYTES: u64 = 67108864;
-public const MAX_MEMBERSHIP_IDENTITY_NODES: u64 = 268435456;
-public const MAX_MEMBERSHIP_DEPTH: u64 = 128;
+public const MEMBERSHIP_OWNED_BYTE_LIMIT: u64 = 67108864;
+public const MEMBERSHIP_IDENTITY_NODE_LIMIT: u64 = 268435456;
+public const MEMBERSHIP_GRAPH_DEPTH_LIMIT: u64 = 128;
 
 // Excerpt window constants (`MalformedIdentityExcerpt`)
 public const EXCERPT_WINDOW_BEFORE_STOP: u64 = 192;
@@ -364,9 +364,9 @@ public machine clamp_membership_limits(
     limits: MembershipLimits
 ) -> MembershipLimits {
     MembershipLimits {
-        maximum_owned_bytes: min_u64(limits.maximum_owned_bytes, MAX_MEMBERSHIP_OWNED_BYTES),
-        maximum_identity_nodes: min_u64(limits.maximum_identity_nodes, MAX_MEMBERSHIP_IDENTITY_NODES),
-        maximum_depth: min_u64(limits.maximum_depth, MAX_MEMBERSHIP_DEPTH)
+        maximum_owned_bytes: min_u64(limits.maximum_owned_bytes, MEMBERSHIP_OWNED_BYTE_LIMIT),
+        maximum_identity_nodes: min_u64(limits.maximum_identity_nodes, MEMBERSHIP_IDENTITY_NODE_LIMIT),
+        maximum_depth: min_u64(limits.maximum_depth, MEMBERSHIP_GRAPH_DEPTH_LIMIT)
     }
 }
 

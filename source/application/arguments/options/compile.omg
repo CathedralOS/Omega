@@ -7,7 +7,7 @@ use {backend_target}/target_profile.omg as profile;
 use {backend_target}/explicit_target_set.omg as sets;
 use subcommands.omg as tokens;
 
-public const MAX_INSTALLATION_ASSUMPTION_BYTES: u64 = 1048576u64;
+public const INSTALLATION_ASSUMPTION_BYTE_LIMIT: u64 = 1048576u64;
 
 public data BatchOutcomeKind [copy] {
     case Complete;
@@ -149,7 +149,7 @@ public machine build_snapshot_needed(
 public machine assumption_file_within_limit(
     byte_count: u64
 ) -> bool8 {
-    byte_count <= MAX_INSTALLATION_ASSUMPTION_BYTES
+    byte_count <= INSTALLATION_ASSUMPTION_BYTE_LIMIT
 }
 
 public machine validate_compile_flag_combinations(

@@ -78,16 +78,12 @@ public machine verify_snapshot_file_mode(
     outcome
 }
 
-public const MAX_DIR_COMPONENTS_SLICE: u64 = 6148914691236517200u64;
-
 machine resolve_dir_components_slice_loop(
     open_outcomes: @[u64],
     index: u64,
     syscalls: u64
 ) -> ParentResolvePlan
-    requires open_outcomes.length <= MAX_DIR_COMPONENTS_SLICE
     requires index <= open_outcomes.length
-    requires syscalls <= 1u64 + index * 3u64
     terminates by open_outcomes.length - index
 {
     let selected_outcome: ParentResolvePlan = match (index >= open_outcomes.length) {
@@ -99,14 +95,14 @@ machine resolve_dir_components_slice_loop(
         false -> {
             let outcome: u64 = open_outcomes[index];
             match (outcome == OPEN_OK) {
-                true -> resolve_dir_components_slice_loop(open_outcomes, index + 1u64, syscalls + 1u64),
+                true -> resolve_dir_components_slice_loop(open_outcomes, index + 1u64, syscalls +| 1u64),
                 false -> {
                     match (outcome == OPEN_NOT_FOUND) {
-                        true -> resolve_dir_components_slice_loop(open_outcomes, index + 1u64, syscalls + 3u64),
+                        true -> resolve_dir_components_slice_loop(open_outcomes, index + 1u64, syscalls +| 3u64),
                         false -> ParentResolvePlan {
                                 err: OPEN_NOT_CONCRETE_DIR,
                                 borrowed_root_directly: false,
-                                dir_syscalls: syscalls + 1u64
+                                dir_syscalls: syscalls +| 1u64
                             }
                     }
                 }
@@ -127,14 +123,7 @@ public machine resolve_snapshot_parent_plan_slice(
                 dir_syscalls: 0u64
             },
         false -> {
-            match (open_outcomes.length > MAX_DIR_COMPONENTS_SLICE) {
-                true -> ParentResolvePlan {
-                        err: OPEN_NOT_CONCRETE_DIR,
-                        borrowed_root_directly: false,
-                        dir_syscalls: 0u64
-                    },
-                false -> resolve_dir_components_slice_loop(open_outcomes, 0u64, 1u64)
-            }
+            resolve_dir_components_slice_loop(open_outcomes, 0u64, 1u64)
         }
     };
     outcome

@@ -6,9 +6,9 @@ use {omega}/language/core/cryptography/blake3.omg;
 
 // --- Git workspace declaration ceilings (`dependencies/source/git/workspace.rs`) ---
 
-public const MAX_BUILD_DECLARATION_BYTES: u64 = 1048576u64;
-public const MAX_TOTAL_BUILD_DECLARATION_BYTES: u64 = 33554432u64;
-public const MAX_WORKSPACE_MEMBERS: u64 = 4096u64;
+public const BUILD_DECLARATION_BYTE_LIMIT: u64 = 1048576u64;
+public const TOTAL_BUILD_DECLARATION_BYTE_LIMIT: u64 = 33554432u64;
+public const WORKSPACE_MEMBER_COUNT_LIMIT: u64 = 4096u64;
 
 public const BUILD_DECL_PACKAGE: u8 = 0u8;
 public const BUILD_DECL_APPLICATION: u8 = 1u8;
@@ -186,12 +186,12 @@ public machine account_declaration_bytes(
 ) -> DeclarationByteAccountingResult
     reaches none
 {
-    let outcome: DeclarationByteAccountingResult = match declaration_length > MAX_BUILD_DECLARATION_BYTES {
+    let outcome: DeclarationByteAccountingResult = match declaration_length > BUILD_DECLARATION_BYTE_LIMIT {
         true ->
             DeclarationByteAccountingResult {
                 status: WORKSPACE_ERR_DECLARATION_BYTES_LIMIT,
                 observed_bytes: declaration_length,
-                maximum_bytes: MAX_BUILD_DECLARATION_BYTES
+                maximum_bytes: BUILD_DECLARATION_BYTE_LIMIT
             },
         false -> {
             let max_remaining: u64 = 18446744073709551615u64 - current_total;
@@ -199,17 +199,17 @@ public machine account_declaration_bytes(
                 true -> 18446744073709551615u64,
                 false -> current_total + declaration_length
             };
-            match observed > MAX_TOTAL_BUILD_DECLARATION_BYTES {
+            match observed > TOTAL_BUILD_DECLARATION_BYTE_LIMIT {
                 true ->
                     DeclarationByteAccountingResult {
                         status: WORKSPACE_ERR_TOTAL_BYTES_LIMIT,
                         observed_bytes: observed,
-                        maximum_bytes: MAX_TOTAL_BUILD_DECLARATION_BYTES
+                        maximum_bytes: TOTAL_BUILD_DECLARATION_BYTE_LIMIT
                     },
                 false -> DeclarationByteAccountingResult {
                         status: WORKSPACE_OK,
                         observed_bytes: observed,
-                        maximum_bytes: MAX_TOTAL_BUILD_DECLARATION_BYTES
+                        maximum_bytes: TOTAL_BUILD_DECLARATION_BYTE_LIMIT
                     }
             }
         }
@@ -248,7 +248,7 @@ public machine validate_executed_workspace_selection_plan(
                         root_commitment: zero_digest
                     },
                 false ->
-                    match declared_member_count != observed_members.length || declared_member_count > MAX_WORKSPACE_MEMBERS {
+                    match declared_member_count != observed_members.length || declared_member_count > WORKSPACE_MEMBER_COUNT_LIMIT {
                         true ->
                             WorkspaceSelectionPlanResult {
                                 status: WORKSPACE_ERR_ROSTER_MISMATCH,

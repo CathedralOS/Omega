@@ -170,7 +170,6 @@ machine has_dup_name_outer(
 }
 
 // Mirrors `baseline.rs` unused generic `unbound_parameters` validation with
-public const MAX_SCRATCH_SORT_LEN: u64 = 576460752303423487u64;
 
 public data OmittedOrdinalsSliceResult [copy] {
     status: u8;
@@ -362,7 +361,7 @@ public machine validate_unused_generic_unbound_params_with_scratch(
                 1u8 -> BIDV_ERR_EMPTY,
                 0u8 -> BIDV_OK,
                 _ -> {
-                    match (spans.length <= order_scratch.length && spans.length <= MAX_SCRATCH_SORT_LEN) {
+                    match (spans.length <= order_scratch.length && spans.length <= 18446744073709551615u64 / 32u64) {
                         false -> BIDV_ERR_CAPACITY,
                         true -> {
                             let count: u64 = spans.length;
@@ -707,7 +706,7 @@ public machine earliest_duplicate_data_coordinate_with_scratch(
             match coords_strictly_ascending_loop(coords, 0u64, false, 0u64, false, 0u64) {
                 true -> NO_DUP_INDEX,
                 false -> {
-                    match (coords.length <= order_scratch.length && coords.length <= MAX_SCRATCH_SORT_LEN) {
+                    match (coords.length <= order_scratch.length && coords.length <= 18446744073709551615u64 / 32u64) {
                         false -> find_earliest_dup_coord_loop(coords, 1u64),
                         true -> {
                             let count: u64 = coords.length;

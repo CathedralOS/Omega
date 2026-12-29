@@ -6,13 +6,11 @@
 // staging file/byte/depth & argument limits.
 
 public const DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS: u64 = 60000u64;
-public const MAX_RUNTIME_PROGRAM_TIMEOUT_MS: u64 = 300000u64;
+public const LAUNCH_POLICY_TIMEOUT_MS_LIMIT: u64 = 300000u64;
 
-public const MAX_STAGED_BYTES: u64 = 67108864u64;
-public const MAX_STAGED_FILES: u64 = 2048u64;
-public const MAX_STAGED_DEPTH: u64 = 32u64;
-public const MAX_ARGUMENTS: u64 = 4096u64;
-public const MAX_ARGUMENT_BYTES: u64 = 4194304u64;
+public const STAGED_TREE_DEPTH_LIMIT: u64 = 32u64;
+public const LAUNCH_ARGUMENT_COUNT_LIMIT: u64 = 4096u64;
+public const LAUNCH_ARGUMENT_BYTE_LIMIT: u64 = 4194304u64;
 
 public const IMAGE_FORMAT_ELF: u8 = 0u8;
 public const IMAGE_FORMAT_MACHO: u8 = 1u8;
@@ -203,7 +201,7 @@ public machine validate_grant_timeout_ms(
         true -> requested_timeout_ms,
         false -> DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS
     };
-    transition candidate_ms >= 1u64 && candidate_ms <= MAX_RUNTIME_PROGRAM_TIMEOUT_MS {
+    transition candidate_ms >= 1u64 && candidate_ms <= LAUNCH_POLICY_TIMEOUT_MS_LIMIT {
         true -> TimeoutValidationResult { is_valid: true, timeout_milliseconds: candidate_ms },
         false -> TimeoutValidationResult { is_valid: false, timeout_milliseconds: 0u64 }
     }
@@ -242,7 +240,7 @@ public machine charge_staging_file(
     directory_depth: u64,
     file_byte_length: u64
 ) -> u8 {
-    let outcome: u8 = match directory_depth > MAX_STAGED_DEPTH {
+    let outcome: u8 = match directory_depth > STAGED_TREE_DEPTH_LIMIT {
         true -> STAGE_BUDGET_DEPTH_EXCEEDED,
         false ->
             match budget.files_remaining == 0u64 {
@@ -265,10 +263,10 @@ public machine check_argument_limits(
     argument_count: u64,
     total_argument_bytes: u64
 ) -> bool8 {
-    (argument_count <= MAX_ARGUMENTS) && (total_argument_bytes <= MAX_ARGUMENT_BYTES)
+    (argument_count <= LAUNCH_ARGUMENT_COUNT_LIMIT) && (total_argument_bytes <= LAUNCH_ARGUMENT_BYTE_LIMIT)
 }
 
-public const MAX_CAPTURE_DRAIN_BYTES: u64 = 67108864u64;
+public const CAPTURE_DRAIN_BYTE_LIMIT: u64 = 67108864u64;
 
 const U64_MAX_VALUE: u64 = 18446744073709551615u64;
 
@@ -603,8 +601,8 @@ public machine compute_capture_drain_ceiling(
         true -> U64_MAX_VALUE,
         false -> stdout_cap + stderr_cap
     };
-    transition sum < MAX_CAPTURE_DRAIN_BYTES {
-        true -> MAX_CAPTURE_DRAIN_BYTES,
+    transition sum < CAPTURE_DRAIN_BYTE_LIMIT {
+        true -> CAPTURE_DRAIN_BYTE_LIMIT,
         false -> sum
     }
 }
@@ -662,7 +660,7 @@ public machine classify_launch_outcome(
 
 // Mirrors `program_launch.rs::read_borrowed_byte_views`: verifies single
 // structural SharedBorrow argument array, retained element extent, per-element
-// FixedIndex position, and MAX_ARGUMENTS / MAX_ARGUMENT_BYTES limits.
+// FixedIndex position, and LAUNCH_ARGUMENT_COUNT_LIMIT / LAUNCH_ARGUMENT_BYTE_LIMIT limits.
 public machine validate_borrowed_argument_array(
     spec: BorrowedArgArraySpec,
     elements: @[BorrowedArgElement]
@@ -674,9 +672,9 @@ public machine validate_borrowed_argument_array(
     let outcome: u8 = match !header_ok {
         true -> ARG_ARRAY_ERR_MALFORMED,
         false ->
-            match spec.declared_length > MAX_ARGUMENTS {
+            match spec.declared_length > LAUNCH_ARGUMENT_COUNT_LIMIT {
                 true -> ARG_ARRAY_TOO_LARGE,
-                false -> scan_elements(elements, 0u64, MAX_ARGUMENT_BYTES)
+                false -> scan_elements(elements, 0u64, LAUNCH_ARGUMENT_BYTE_LIMIT)
             }
     };
     outcome

@@ -3560,7 +3560,7 @@ machine find_structural_row_loop(
 // The column of pending parents is bounded by MAX_PATH_DEPTH. Keep a
 // separate traversal budget, matching Rust's MAX_ZEROED_LEAVES ceiling,
 // so a malformed or highly shared type graph cannot expand without bound.
-const MAX_ZERO_VISITS: u64 = 131072u64;
+const ZERO_INIT_VISIT_BUDGET: u64 = 131072u64;
 
 data ZeroFrame [copy] {
     type_id: u64;
@@ -3716,7 +3716,7 @@ machine establish_zero_cases(
         prior_byte_fields: vm.byte_field_count,
         materialize_input: materialize_input
     };
-    visit(stypes, vm, home.root_id, @mutable frames, 0, MAX_ZERO_VISITS)
+    visit(stypes, vm, home.root_id, @mutable frames, 0, ZERO_INIT_VISIT_BUDGET)
 
     machine visit(
         structural_types: @[|structural|::StructuralRow],
@@ -3742,7 +3742,7 @@ machine establish_zero_cases(
                         }
                     },
                     ZeroStep::Advance -> {
-                        match frame.cursor < MAX_ZERO_VISITS {
+                        match frame.cursor < ZERO_INIT_VISIT_BUDGET {
                             false -> false,
                             true -> {
                                 frames[depth].cursor = frame.cursor + 1;
@@ -3751,7 +3751,7 @@ machine establish_zero_cases(
                         }
                     },
                     ZeroStep::Child { type_id, path } -> {
-                        match depth + 1 < frames.length && frame.cursor < MAX_ZERO_VISITS {
+                        match depth + 1 < frames.length && frame.cursor < ZERO_INIT_VISIT_BUDGET {
                             false -> false,
                             true -> {
                                 frames[depth].cursor = frame.cursor + 1;

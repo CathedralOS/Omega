@@ -84,7 +84,7 @@ public const RES_EXTERNAL_LOCAL: u64 = 4u64;
 const DIGEST_BYTES: u64 = 32u64;
 const HEX_DIGEST_BYTES: u64 = 64u64;
 const SHA1_HEX_BYTES: u64 = 40u64;
-const MAX_ATOM_BYTES: u64 = 64u64;
+const WIRE_ATOM_BYTE_LIMIT: u64 = 64u64;
 const ASCII_LINE_FEED: u8 = 10u8;
 const ASCII_SPACE: u8 = 32u8;
 const ASCII_QUOTE: u8 = 34u8;
@@ -1595,7 +1595,7 @@ machine scan_atom_end_loop(
     let outcome: u64 = match position < text.length {
         false -> position,
         true ->
-            match is_atom_byte(text[position]) && (position - token_start) < MAX_ATOM_BYTES {
+            match is_atom_byte(text[position]) && (position - token_start) < WIRE_ATOM_BYTE_LIMIT {
                 true -> scan_atom_end_loop(text, token_start, position + 1u64),
                 false -> position
             }

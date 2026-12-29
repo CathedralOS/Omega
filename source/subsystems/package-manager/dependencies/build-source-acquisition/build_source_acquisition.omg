@@ -2,9 +2,9 @@
 // build-source acquisition custody, descent limits, retention conflict detection,
 // Git selection matching, and Build declaration admission policies.
 
-public const MAX_CLOSURE_PACKAGES: u64 = 2048u64;
-public const MAX_CLOSURE_DEPENDENCY_REQUESTS: u64 = 16384u64;
-public const MAX_CLOSURE_DEPTH: u64 = 128u64;
+public const CLOSURE_PACKAGE_LIMIT: u64 = 2048u64;
+public const CLOSURE_DEPENDENCY_REQUEST_LIMIT: u64 = 16384u64;
+public const CLOSURE_DEPTH_LIMIT: u64 = 128u64;
 
 public data SourceCoordinate [copy] {
     lineage_id: u64;
@@ -124,7 +124,7 @@ public machine admit_build_descent(
     let outcome: BuildDescentStatus = match contains_same_source_loop(active, acquired, 0u64) {
         true -> BuildDescentStatus::CyclicDependency,
         false ->
-            match active.length > MAX_CLOSURE_DEPTH {
+            match active.length > CLOSURE_DEPTH_LIMIT {
                 true -> BuildDescentStatus::DepthLimitExceeded,
                 false -> BuildDescentStatus::Admitted
             }
@@ -162,7 +162,7 @@ public machine evaluate_issued_request(
     purpose_request_count: u64,
     ordinal: u64
 ) -> IssuedRequestStatus
-    requires sources.length <= MAX_CLOSURE_PACKAGES
+    requires sources.length <= CLOSURE_PACKAGE_LIMIT
 {
     let outcome: IssuedRequestStatus = match is_forwarded {
         true -> IssuedRequestStatus::ForwardedBindingRequiresSettled,
@@ -170,7 +170,7 @@ public machine evaluate_issued_request(
             match has_exact_custody(sources, sources.length, requester) {
                 false -> IssuedRequestStatus::RequesterLacksCustody,
                 true ->
-                    match authored_request_count > MAX_CLOSURE_DEPENDENCY_REQUESTS {
+                    match authored_request_count > CLOSURE_DEPENDENCY_REQUEST_LIMIT {
                         true -> IssuedRequestStatus::RequestLimitExceeded,
                         false ->
                             match ordinal < purpose_request_count {
@@ -325,8 +325,8 @@ machine binary_search_retained_sources_loop(
     low: u64,
     span: u64
 ) -> RetainedSourceLookup
-    requires low <= MAX_CLOSURE_PACKAGES
-    requires span <= MAX_CLOSURE_PACKAGES
+    requires low <= CLOSURE_PACKAGE_LIMIT
+    requires span <= CLOSURE_PACKAGE_LIMIT
     terminates by span
 {
     let outcome: RetainedSourceLookup = match span == 0u64 {
@@ -335,7 +335,7 @@ machine binary_search_retained_sources_loop(
             let span_minus_one: u64 = span - 1u64;
             let half: u64 = span / 2u64;
             let mid: u64 = low + half;
-            match half <= span_minus_one && mid < MAX_CLOSURE_PACKAGES && mid < entries.length {
+            match half <= span_minus_one && mid < CLOSURE_PACKAGE_LIMIT && mid < entries.length {
                 false -> RetainedSourceLookup { found: false, slot_index: low },
                 true -> {
                     let cmp: u8 = compare_source_key(entries[mid], target);
@@ -382,7 +382,7 @@ public machine lookup_source(
     count: u64,
     target: SourceCoordinate
 ) -> RetainedSourceLookup
-    requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length
+    requires count <= CLOSURE_PACKAGE_LIMIT && count <= entries.length
 {
     let outcome: RetainedSourceLookup = match entries_strictly_sorted_loop(entries, count, 0u64) {
         false -> RetainedSourceLookup { found: false, slot_index: count },
@@ -437,8 +437,8 @@ public machine retain_root(
     count: u64,
     acquired: SourceCoordinate
 ) -> RetainedInsertOutcome
-    requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length
-    ensures result.new_count <= MAX_CLOSURE_PACKAGES && result.new_count <= entries.length
+    requires count <= CLOSURE_PACKAGE_LIMIT && count <= entries.length
+    ensures result.new_count <= CLOSURE_PACKAGE_LIMIT && result.new_count <= entries.length
 {
     transition root_request_matches {
         false -> RetainedInsertOutcome {
@@ -455,8 +455,8 @@ public machine retain_source(
     count: u64,
     acquired: SourceCoordinate
 ) -> RetainedInsertOutcome
-    requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length
-    ensures result.new_count <= MAX_CLOSURE_PACKAGES && result.new_count <= entries.length
+    requires count <= CLOSURE_PACKAGE_LIMIT && count <= entries.length
+    ensures result.new_count <= CLOSURE_PACKAGE_LIMIT && result.new_count <= entries.length
 {
     let outcome: RetainedInsertOutcome = match entries_strictly_sorted_loop(entries, count, 0u64) {
         false -> RetainedInsertOutcome {
@@ -483,7 +483,7 @@ public machine retain_source(
                     }
                 },
                 false ->
-                    match count >= MAX_CLOSURE_PACKAGES || count >= entries.length || lookup.slot_index > count {
+                    match count >= CLOSURE_PACKAGE_LIMIT || count >= entries.length || lookup.slot_index > count {
                         true -> RetainedInsertOutcome {
                                 status: RetentionStatus::PackageLimitExceeded,
                                 new_count: count,
@@ -510,7 +510,7 @@ public machine has_exact_custody(
     count: u64,
     requester: SourceCoordinate
 ) -> bool8
-    requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length
+    requires count <= CLOSURE_PACKAGE_LIMIT && count <= entries.length
 {
     let lookup: RetainedSourceLookup = lookup_source(entries, count, requester);
     transition lookup.found && lookup.slot_index < count {
@@ -528,8 +528,8 @@ public machine retain_pre_captured(
     count: u64,
     acquired: SourceCoordinate
 ) -> RetainedInsertOutcome
-    requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length
-    ensures result.new_count <= MAX_CLOSURE_PACKAGES && result.new_count <= entries.length
+    requires count <= CLOSURE_PACKAGE_LIMIT && count <= entries.length
+    ensures result.new_count <= CLOSURE_PACKAGE_LIMIT && result.new_count <= entries.length
 {
     transition is_locked {
         true -> RetainedInsertOutcome {
@@ -556,7 +556,7 @@ public machine can_enqueue_pre_executed_wave_request(
     request_is_local_path: bool8,
     already_seen_canonical_root: bool8
 ) -> bool8 {
-    !is_locked && worker_count > 1u64 && requester_backings_empty && requester_is_external_local && seen_count < MAX_CLOSURE_PACKAGES && request_is_product_dependency
+    !is_locked && worker_count > 1u64 && requester_backings_empty && requester_is_external_local && seen_count < CLOSURE_PACKAGE_LIMIT && request_is_product_dependency
         && request_is_local_path && !already_seen_canonical_root
 }
 
@@ -976,8 +976,8 @@ public machine retain_source_with_root(
     acquired: SourceCoordinate,
     acquired_root: PackageRootSourceRequest
 ) -> RetainedRootInsertOutcome
-    requires source_count <= MAX_CLOSURE_PACKAGES && source_count <= entries.length && source_count <= source_roots.length && root_count <= roots.length
-    ensures result.new_source_count <= MAX_CLOSURE_PACKAGES
+    requires source_count <= CLOSURE_PACKAGE_LIMIT && source_count <= entries.length && source_count <= source_roots.length && root_count <= roots.length
+    ensures result.new_source_count <= CLOSURE_PACKAGE_LIMIT
         && result.new_source_count <= entries.length
         && result.new_source_count <= source_roots.length
         && result.new_root_count <= roots.length
@@ -1065,7 +1065,7 @@ public machine retain_source_with_root(
                             }
                         },
                         false ->
-                            match source_count >= MAX_CLOSURE_PACKAGES || source_count >= entries.length || source_count >= source_roots.length
+                            match source_count >= CLOSURE_PACKAGE_LIMIT || source_count >= entries.length || source_count >= source_roots.length
                                     || lookup.slot_index > source_count {
                                 true ->
                                     RetainedRootInsertOutcome {

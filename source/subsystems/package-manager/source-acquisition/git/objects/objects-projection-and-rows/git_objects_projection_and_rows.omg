@@ -53,7 +53,7 @@ machine is_valid_kind(
     kind <= KIND_SYMLINK
 }
 
-const MAX_SLICE_MERGE_LEN: u64 = 4611686018427387903u64;
+const MAX_I64_AS_U64: u64 = 9223372036854775807u64;
 
 machine is_strictly_ascending_slice_loop(
     array: @[u64],
@@ -311,11 +311,11 @@ machine merge_sorted_union_slice_loop(
     member_index: u64,
     unique_count: u64
 ) -> u64
-    requires declaration_ids.length <= MAX_SLICE_MERGE_LEN && member_blob_ids.length <= MAX_SLICE_MERGE_LEN
+    requires declaration_ids.length <= MAX_I64_AS_U64 && member_blob_ids.length <= MAX_I64_AS_U64
     requires declaration_index <= declaration_ids.length
     requires member_index <= member_blob_ids.length
     requires unique_count <= declaration_index + member_index
-    terminates by declaration_ids.length - declaration_index + (member_blob_ids.length - member_index)
+    terminates by (declaration_ids.length - declaration_index, member_blob_ids.length - member_index)
 {
     let has_declaration: bool8 = declaration_index < declaration_ids.length;
     let has_member: bool8 = member_index < member_blob_ids.length;
@@ -362,7 +362,7 @@ public machine merge_selected_payload_paths_slice(
     member_blob_ids: @[u64],
     max_entries: u64
 ) -> PayloadSelectPlan {
-    let outcome: PayloadSelectPlan = match (declaration_ids.length > MAX_SLICE_MERGE_LEN || member_blob_ids.length > MAX_SLICE_MERGE_LEN) {
+    let outcome: PayloadSelectPlan = match (declaration_ids.length > MAX_I64_AS_U64 || member_blob_ids.length > MAX_I64_AS_U64) {
         true -> PayloadSelectPlan { status: SELECT_ERR_INVALID_INPUT, unique_count: 0u64 },
         false -> {
             match (!is_strictly_ascending_slice(declaration_ids) || !is_strictly_ascending_slice(member_blob_ids)) {
@@ -398,11 +398,11 @@ machine hydrate_member_merge_slice_loop(
     hydrated_blobs: u64
 ) -> HydrationResult
     requires member_ids.length == member_kinds.length
-    requires member_ids.length <= MAX_SLICE_MERGE_LEN && opened_ids.length <= MAX_SLICE_MERGE_LEN
+    requires member_ids.length <= MAX_I64_AS_U64 && opened_ids.length <= MAX_I64_AS_U64
     requires member_index <= member_ids.length
     requires opened_index <= opened_ids.length
     requires hydrated_blobs <= member_index
-    terminates by member_ids.length - member_index + (opened_ids.length - opened_index)
+    terminates by (member_ids.length - member_index, opened_ids.length - opened_index)
 {
     let outcome: HydrationResult = match (member_index >= member_ids.length) {
         true -> HydrationResult { status: HYDRATE_OK, hydrated_blobs: hydrated_blobs },
@@ -453,7 +453,7 @@ public machine hydrate_projected_member_entries_slice(
     member_kinds: @[u64],
     opened_ids: @[u64]
 ) -> HydrationResult {
-    let outcome: HydrationResult = match (member_ids.length != member_kinds.length || member_ids.length > MAX_SLICE_MERGE_LEN || opened_ids.length > MAX_SLICE_MERGE_LEN) {
+    let outcome: HydrationResult = match (member_ids.length != member_kinds.length || member_ids.length > MAX_I64_AS_U64 || opened_ids.length > MAX_I64_AS_U64) {
         true -> HydrationResult { status: HYDRATE_ERR_INVALID_INPUT, hydrated_blobs: 0u64 },
         false -> {
             match (!is_strictly_ascending_slice(member_ids) || !is_strictly_ascending_slice(opened_ids) || !all_member_kinds_valid_slice_loop(

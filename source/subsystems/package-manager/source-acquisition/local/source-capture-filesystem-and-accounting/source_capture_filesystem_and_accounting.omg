@@ -14,7 +14,7 @@ public const ERR_ALIAS_CYCLE: u64 = 6u64;
 public const ROUTE_PHYSICAL: u64 = 0u64;
 public const ROUTE_CAPTURED: u64 = 1u64;
 
-public const MAX_SYMLINK_REDIRECTS: u64 = 64u64;
+public const SYMLINK_REDIRECT_LIMIT: u64 = 64u64;
 
 // Path segment tags for routing simulation.
 public const COMP_NORMAL: u64 = 0u64;
@@ -78,7 +78,7 @@ public machine validate_capture_root(
     }
 }
 
-const MAX_JOIN_SLICE_LEN: u64 = 4611686018427387903u64;
+const MAX_I64_AS_U64: u64 = 9223372036854775807u64;
 
 machine check_mount_exact_slice_loop(
     mounts: @[MountedCapture],
@@ -255,7 +255,7 @@ public machine route_capture_path_slice(
     steps: @[PathStep],
     redirect_hops: u64
 ) -> RouteOutcome {
-    let outcome: RouteOutcome = match (redirect_hops >= MAX_SYMLINK_REDIRECTS) {
+    let outcome: RouteOutcome = match (redirect_hops >= SYMLINK_REDIRECT_LIMIT) {
         true -> RouteOutcome {
                 status: ERR_ALIAS_CYCLE,
                 route_kind: ROUTE_PHYSICAL,
@@ -321,10 +321,10 @@ machine check_sorted_capture_conflicts_and_count_slice_loop(
     supplied_index: u64,
     union_count: u64
 ) -> ConflictCountOutcome
-    requires existing.length <= MAX_JOIN_SLICE_LEN && supplied.length <= MAX_JOIN_SLICE_LEN
+    requires existing.length <= MAX_I64_AS_U64 && supplied.length <= MAX_I64_AS_U64
     requires existing_index <= existing.length && supplied_index <= supplied.length
     requires union_count <= existing_index + supplied_index
-    terminates by existing.length - existing_index + (supplied.length - supplied_index)
+    terminates by (existing.length - existing_index, supplied.length - supplied_index)
 {
     let has_left: bool8 = existing_index < existing.length;
     let has_right: bool8 = supplied_index < supplied.length;
@@ -387,10 +387,10 @@ machine merge_sorted_captures_slice_loop(
     merged: @mutable [SortedCaptureEntry],
     write_index: u64
 ) -> u64
-    requires existing.length <= MAX_JOIN_SLICE_LEN && supplied.length <= MAX_JOIN_SLICE_LEN
+    requires existing.length <= MAX_I64_AS_U64 && supplied.length <= MAX_I64_AS_U64
     requires existing_index <= existing.length && supplied_index <= supplied.length
     requires write_index <= merged.length
-    terminates by existing.length - existing_index + (supplied.length - supplied_index)
+    terminates by (existing.length - existing_index, supplied.length - supplied_index)
 {
     let outcome: u64 = match (write_index >= merged.length) {
         true -> write_index,
@@ -483,7 +483,7 @@ public machine join_sorted_captures_slice(
     supplied: @[SortedCaptureEntry],
     merged: @mutable [SortedCaptureEntry]
 ) -> JoinCapturesOutcome {
-    let outcome: JoinCapturesOutcome = match (existing.length > MAX_JOIN_SLICE_LEN || supplied.length > MAX_JOIN_SLICE_LEN) {
+    let outcome: JoinCapturesOutcome = match (existing.length > MAX_I64_AS_U64 || supplied.length > MAX_I64_AS_U64) {
         true -> JoinCapturesOutcome { status: ERR_INVALID_ROOT, merged_count: 0u64 },
         false -> {
             match (!captures_strictly_sorted_nonzero_slice(existing, 0u64) || !captures_strictly_sorted_nonzero_slice(supplied, 0u64)) {
