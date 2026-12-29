@@ -2,6 +2,7 @@
 // coverage over slice `.length` operands, entry comparisons, and negated
 // earlier conjunctions (including the exact `packing.omg:88` shape).
 use read/coverage/relational_order.omg as relational;
+use read/coverage/w_s2p5_read_test.omg as w_s2p5_read;
 use lower/lower_syntax.omg as syntax_lowerer;
 use lower/lower_test_support.omg as support;
 use {syntax_trees_text}/syntax_trees.omg as trees;
@@ -28,6 +29,46 @@ public machine test_relational_order_coverage()
     test_compose_order_table();
     test_packing_slice_length_and_conjunction_twins();
     test_slice_length_constant_interval_twins();
+}
+
+public machine test_w_s2p5_match_rows_destructure_alias()
+    satisfies RelationalOrderTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |w_s2p5_read|::test_match_rows_destructure_type_alias_twins();
+}
+
+public machine test_w_s2p5_mathematical_order_dependent_arrow()
+    satisfies RelationalOrderTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |w_s2p5_read|::test_mathematical_order_dependent_arrow_twins();
+}
+
+public machine test_w_s2p5_array_equation_expression_extent()
+    satisfies RelationalOrderTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |w_s2p5_read|::test_array_equation_expression_extent_twins();
+}
+
+public machine test_w_s2p5_record_storage_alias_and_static_selection()
+    satisfies RelationalOrderTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |w_s2p5_read|::test_record_storage_alias_and_static_selection_twins();
+}
+
+public machine test_w_s2p5_callable_bounds_static_selection()
+    satisfies RelationalOrderTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |w_s2p5_read|::test_callable_bounds_static_selection_twins();
 }
 
 machine test_compose_order_table()

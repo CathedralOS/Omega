@@ -2550,16 +2550,172 @@ machine inline_data_have_header_exprs(
     outcome
 }
 
+data StaticExprWorkItem [copy] {
+    handle: |relocation|::PageHandle;
+    is_static: bool8;
+}
+
+const STATIC_EXPR_WALK_INLINE_STACK: u64 = 64u64;
+
+machine static_selection_has_expr(
+    tables: @|trees|::SyntaxTreeTables,
+    selection: |relocation|::PageHandle
+) -> bool8 {
+    let generation: u32 = tables.text.sources[0].generation;
+    let budget: u64 = tables.type_references.count +| (tables.expressions.static_count as u64) +| 1u64;
+    mutable stack: [StaticExprWorkItem; STATIC_EXPR_WALK_INLINE_STACK];
+    stack[0u64] = StaticExprWorkItem { handle: selection, is_static: true };
+    walk(tables, generation, @mutable stack[..], 1u64, budget)
+
+    machine push_static_span(
+        stack: @mutable [StaticExprWorkItem],
+        depth: u64,
+        span: |relocation|::PageHandleSpan,
+        generation: u32,
+        offset: u32
+    ) -> u64
+        requires offset <= span.count && stack.length == STATIC_EXPR_WALK_INLINE_STACK
+        terminates by span.count - offset
+    {
+        let overflow: u64 = STATIC_EXPR_WALK_INLINE_STACK + 1u64;
+        let outcome: u64 = match {
+            offset == span.count -> depth,
+            depth >= stack.length || span.start.arena_index == 0u32 || span.start.generation != generation -> overflow,
+            _ -> {
+                let arg_index: u64 = (span.start.arena_index as u64) +| (offset as u64);
+                match arg_index > 4294967295u64 {
+                    true -> overflow,
+                    false -> {
+                        stack[depth] = StaticExprWorkItem {
+                            handle: |relocation|::PageHandle { arena_index: arg_index as u32, generation: generation },
+                            is_static: true
+                        };
+                        push_static_span(stack, depth + 1u64, span, generation, offset + 1u32)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine walk(
+        tables: @|trees|::SyntaxTreeTables,
+        generation: u32,
+        stack: @mutable [StaticExprWorkItem],
+        depth: u64,
+        remaining: u64
+    ) -> bool8
+        requires stack.length == STATIC_EXPR_WALK_INLINE_STACK
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            depth == 0u64 -> false,
+            remaining == 0u64 || depth > stack.length -> true,
+            _ -> {
+                let item: StaticExprWorkItem = stack[depth - 1u64];
+                let popped_depth: u64 = depth - 1u64;
+                let node_index: u64 = item.handle.arena_index as u64;
+                match item.is_static {
+                    true ->
+                        match generation == 0u32 || item.handle.generation != generation || node_index == 0u64 || node_index >(tables.expressions.static_count as u64)
+                                || node_index > tables.expressions.static_arguments.length {
+                            true -> walk(tables, generation, stack, popped_depth, remaining - 1u64),
+                            false ->
+                                match |values|::expr_static_arguments_get(@tables.expressions, node_index - 1u64) {
+                                    |values|::StaticMachineArgument::ConstLiteral { .. } -> true,
+                                    |values|::StaticMachineArgument::EvidenceProjection { .. } ->
+                                        walk(tables, generation, stack, popped_depth, remaining - 1u64),
+                                    |values|::StaticMachineArgument::TypeReference { type_reference } ->
+                                        match type_reference.arena_index == 0u32 {
+                                            true -> walk(tables, generation, stack, popped_depth, remaining - 1u64),
+                                            false ->
+                                                match popped_depth < stack.length {
+                                                    true -> {
+                                                        stack[popped_depth] = StaticExprWorkItem { handle: type_reference, is_static: false };
+                                                        walk(tables, generation, stack, popped_depth + 1u64, remaining - 1u64)
+                                                    },
+                                                    false -> true
+                                                }
+                                        },
+                                    |values|::StaticMachineArgument::Name { application,.. } -> {
+                                        let with_member: u64 = match application.member.arena_index != 0u32 {
+                                            true ->
+                                                match popped_depth < stack.length {
+                                                    true -> {
+                                                        stack[popped_depth] = StaticExprWorkItem { handle: application.member, is_static: true };
+                                                        popped_depth + 1u64
+                                                    },
+                                                    false -> STATIC_EXPR_WALK_INLINE_STACK + 1u64
+                                                },
+                                            false -> popped_depth
+                                        };
+                                        let next_depth: u64 = match with_member > stack.length {
+                                            true -> with_member,
+                                            false -> push_static_span(stack, with_member, application.arguments, generation, 0u32)
+                                        };
+                                        match next_depth > stack.length {
+                                            true -> true,
+                                            false -> walk(tables, generation, stack, next_depth, remaining - 1u64)
+                                        }
+                                    }
+                                }
+                        },
+                    false ->
+                        match generation == 0u32 || item.handle.generation != generation || node_index == 0u64 || node_index > tables.type_references.count
+                                || node_index > tables.type_references.nodes.length {
+                            true -> walk(tables, generation, stack, popped_depth, remaining - 1u64),
+                            false ->
+                                match |types|::tref_nodes_get(@tables.type_references, node_index - 1u64) {
+                                    |types|::TypeReferenceNode::ConstExpression { .. } -> true,
+                                    |types|::TypeReferenceNode::FixedArray { length,.. } ->
+                                        match length {
+                                            |types|::FixedArrayLength::Expression { .. } -> true,
+                                            |types|::FixedArrayLength::Literal { .. } -> walk(tables, generation, stack, popped_depth, remaining - 1u64),
+                                            |types|::FixedArrayLength::ConstParameter { .. } -> walk(tables, generation, stack, popped_depth, remaining - 1u64)
+                                        },
+                                    |types|::TypeReferenceNode::StaticSelection { selection as inner_selection } ->
+                                        match popped_depth < stack.length {
+                                            true -> {
+                                                stack[popped_depth] = StaticExprWorkItem { handle: inner_selection, is_static: true };
+                                                walk(tables, generation, stack, popped_depth + 1u64, remaining - 1u64)
+                                            },
+                                            false -> true
+                                        },
+                                    |types|::TypeReferenceNode::ConstructorCarrier { selection as inner_selection } ->
+                                        match popped_depth < stack.length {
+                                            true -> {
+                                                stack[popped_depth] = StaticExprWorkItem { handle: inner_selection, is_static: true };
+                                                walk(tables, generation, stack, popped_depth + 1u64, remaining - 1u64)
+                                            },
+                                            false -> true
+                                        },
+                                    |types|::TypeReferenceNode::Unit -> walk(tables, generation, stack, popped_depth, remaining - 1u64),
+                                    |types|::TypeReferenceNode::Callable { .. } -> walk(tables, generation, stack, popped_depth, remaining - 1u64),
+                                    |types|::TypeReferenceNode::Constrained { .. } -> walk(tables, generation, stack, popped_depth, remaining - 1u64),
+                                    |types|::TypeReferenceNode::Named { .. } -> walk(tables, generation, stack, popped_depth, remaining - 1u64),
+                                    |types|::TypeReferenceNode::SomeOpening { .. } -> walk(tables, generation, stack, popped_depth, remaining - 1u64),
+                                    |types|::TypeReferenceNode::Generic { .. } -> walk(tables, generation, stack, popped_depth, remaining - 1u64),
+                                    |types|::TypeReferenceNode::Reference { .. } -> walk(tables, generation, stack, popped_depth, remaining - 1u64),
+                                    |types|::TypeReferenceNode::Slice { .. } -> walk(tables, generation, stack, popped_depth, remaining - 1u64)
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 machine type_references_have_exprs(
-    refs: @|types|::TypeReferenceTable,
+    tables: @|trees|::SyntaxTreeTables,
     remaining: u64
 ) -> bool8
     terminates by remaining
 {
-    let outcome: bool8 = match remaining > 0u64 && remaining <= refs.nodes.length {
+    let outcome: bool8 = match remaining > 0u64 && remaining <= tables.type_references.nodes.length {
         false -> false,
         true -> {
-            let is_expr: bool8 = match |types|::tref_nodes_get(refs, remaining - 1u64) {
+            let is_expr: bool8 = match |types|::tref_nodes_get(@tables.type_references, remaining - 1u64) {
                 |types|::TypeReferenceNode::ConstExpression { .. } -> true,
                 |types|::TypeReferenceNode::FixedArray { length,.. } ->
                     match length {
@@ -2567,12 +2723,12 @@ machine type_references_have_exprs(
                         |types|::FixedArrayLength::Literal { .. } -> false,
                         |types|::FixedArrayLength::ConstParameter { .. } -> false
                     },
+                |types|::TypeReferenceNode::StaticSelection { selection } -> static_selection_has_expr(tables, selection),
+                |types|::TypeReferenceNode::ConstructorCarrier { selection } -> static_selection_has_expr(tables, selection),
                 |types|::TypeReferenceNode::Unit -> false,
                 |types|::TypeReferenceNode::Callable { .. } -> false,
                 |types|::TypeReferenceNode::Constrained { .. } -> false,
                 |types|::TypeReferenceNode::Named { .. } -> false,
-                |types|::TypeReferenceNode::StaticSelection { .. } -> false,
-                |types|::TypeReferenceNode::ConstructorCarrier { .. } -> false,
                 |types|::TypeReferenceNode::SomeOpening { .. } -> false,
                 |types|::TypeReferenceNode::Generic { .. } -> false,
                 |types|::TypeReferenceNode::Reference { .. } -> false,
@@ -2580,7 +2736,7 @@ machine type_references_have_exprs(
             };
             match is_expr {
                 true -> true,
-                false -> type_references_have_exprs(refs, remaining - 1u64)
+                false -> type_references_have_exprs(tables, remaining - 1u64)
             }
         }
     };
@@ -2639,7 +2795,7 @@ machine collect_file_kinds(
         true -> KIND_HEADER_EXPRS,
         false -> 0u32
     };
-    let type_expr_bits: u32 = match type_references_have_exprs(@roots.tables.type_references, roots.tables.type_references.count) {
+    let type_expr_bits: u32 = match type_references_have_exprs(@roots.tables, roots.tables.type_references.count) {
         true -> KIND_TYPE_EXPRS | KIND_HEADER_EXPRS,
         false -> 0u32
     };

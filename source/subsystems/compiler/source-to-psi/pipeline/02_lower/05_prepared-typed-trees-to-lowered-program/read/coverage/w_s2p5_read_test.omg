@@ -1,0 +1,933 @@
+// Positive and fail-closed negative twins for W-S2P-5-READ (#664 C3, B4-S05,
+// B6-S05, C5-S05, and B1-S05) across Stage 05 read helpers:
+//   - match_rows.omg: destructuring over KIND_TYPE_ALIAS -> KIND_DATA
+//   - mathematical_order.omg: DependentArrow Strict<0> order predicates
+//   - result_bounds.omg: array_equation with FixedArrayLength::Expression
+//   - record_storage.omg: KIND_TYPE_ALIAS unfolding and StaticSelection/ConstructorCarrier
+//   - callable_bounds.omg: StaticSelection/ConstructorCarrier wrapping Callable
+use read/coverage/match_rows.omg;
+use read/proofs/callable_bounds.omg;
+use read/proofs/parameter_bounds/mathematical_order.omg;
+use read/proofs/parameter_bounds/result_bounds.omg;
+use read/storage/record_storage.omg;
+use lower/lower_test_support.omg as support;
+use {compiler_foundation}/declaration-identity/builtin.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {syntax_trees_text}/declarations.omg;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/mathematics.omg as math;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/storage/relocation.omg;
+use {syntax_trees_text}/storage/spelling_fixtures.omg;
+use {syntax_trees_text}/storage/string_pool.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg as references;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {prepared_source}/prepared_syntax_side_table.omg as prep;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public machine run_all()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    test_match_rows_destructure_type_alias_twins();
+    test_mathematical_order_dependent_arrow_twins();
+    test_array_equation_expression_extent_twins();
+    test_record_storage_alias_and_static_selection_twins();
+    test_callable_bounds_static_selection_twins();
+}
+
+// ---------------------------------------------------------------------------
+// 1. match_rows.omg (#664 C3): destructuring KIND_TYPE_ALIAS -> KIND_DATA
+// ---------------------------------------------------------------------------
+public machine test_match_rows_destructure_type_alias_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |types|::TypedSyntaxSideTable = |support|::create_typed();
+
+    let builtin_u64: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_BUILTIN_TYPE, "u64", 0u32);
+    let point_data: u32 = |support|::declare_data(@mutable resolved, "Point", 1u32, 0u64, 5u64);
+    let alias_one: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_TYPE_ALIAS, "PointAlias1", 2u32);
+    let alias_two: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_TYPE_ALIAS, "PointAlias2", 3u32);
+    let cyclic_a: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_TYPE_ALIAS, "CyclicA", 4u32);
+    let cyclic_b: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_TYPE_ALIAS, "CyclicB", 5u32);
+    let word_alias: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_TYPE_ALIAS, "WordAlias", 6u32);
+    let compound_alias: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_TYPE_ALIAS, "CompoundAlias", 7u32);
+
+    |symbols|::alias_targets_set(@mutable resolved, (alias_one -| 1u32) as u64, |symbols|::AliasTarget { named_symbol: point_data,.. });
+    |symbols|::alias_targets_set(@mutable resolved, (alias_two -| 1u32) as u64, |symbols|::AliasTarget { named_symbol: alias_one,.. });
+    |symbols|::alias_targets_set(@mutable resolved, (cyclic_a -| 1u32) as u64, |symbols|::AliasTarget { named_symbol: cyclic_b,.. });
+    |symbols|::alias_targets_set(@mutable resolved, (cyclic_b -| 1u32) as u64, |symbols|::AliasTarget { named_symbol: cyclic_a,.. });
+    |symbols|::alias_targets_set(@mutable resolved, (word_alias -| 1u32) as u64, |symbols|::AliasTarget { named_symbol: builtin_u64,.. });
+    |symbols|::alias_targets_set(@mutable resolved, (compound_alias -| 1u32) as u64, |symbols|::AliasTarget { named_symbol: 0u32,.. });
+
+    let point_type: u32 = |support|::intern_data_type(@mutable typed, point_data);
+    tables.expressions.count = 3u64;
+    tables.expressions.subject_count = 1u32;
+    tables.expressions.pattern_count = 1u32;
+    tables.expressions.arm_count = 1u32;
+
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 0u64, point_data, point_type);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 1u64, point_data, point_type);
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 2u64, |exprs|::ExpressionNode::Block { value: |exprs|::TableBlockExpression { .. } });
+    |types|::expr_types_set(@mutable typed, 2u64, |types|::TYPE_UNIT);
+
+    |exprs|::expr_subjects_set(
+        @mutable tables.expressions,
+        0u64,
+        |exprs|::MatchSubjectCapture {
+            purpose: |exprs|::SubjectCapturePurpose::Match,
+            subject: |support|::make_handle(0u64)
+        }
+    );
+    |exprs|::expr_patterns_set(
+        @mutable tables.expressions,
+        0u64,
+        |exprs|::MatchPattern::Destructure {
+            pattern: |exprs|::TableDestructurePattern { head: |support|::make_handle(1u64), .. }
+        }
+    );
+    |exprs|::expr_arms_set(
+        @mutable tables.expressions,
+        0u64,
+        |exprs|::TableMatchArm {
+            patterns: |support|::make_span(0u64, 1u64),
+            value: |support|::make_handle(2u64),
+            ..
+        }
+    );
+
+    let dispatch: |match_rows|::Dispatch = |match_rows|::Dispatch {
+        subjects: |support|::make_span(0u64, 1u64),
+        arms: |support|::make_span(0u64, 1u64),
+        terminal: false
+    };
+
+    // Positive 1: direct KIND_DATA destructuring
+    mutable row: |match_rows|::SmallRow;
+    |match_rows|::read_small(@tables, @resolved, @typed, dispatch, 0u32, @mutable row);
+    |support|::require_ok(row.state.refusal == 0u8);
+
+    // Positive 2: 1-hop KIND_TYPE_ALIAS -> KIND_DATA
+    |symbols|::expr_syms_set(@mutable resolved, 1u64, alias_one);
+    |match_rows|::read_small(@tables, @resolved, @typed, dispatch, 0u32, @mutable row);
+    |support|::require_ok(row.state.refusal == 0u8);
+
+    // Positive 3: 2-hop KIND_TYPE_ALIAS -> KIND_TYPE_ALIAS -> KIND_DATA
+    |symbols|::expr_syms_set(@mutable resolved, 1u64, alias_two);
+    |match_rows|::read_small(@tables, @resolved, @typed, dispatch, 0u32, @mutable row);
+    |support|::require_ok(row.state.refusal == 0u8);
+
+    // Negative 1: cyclic KIND_TYPE_ALIAS refuses fail-closed
+    |symbols|::expr_syms_set(@mutable resolved, 1u64, cyclic_a);
+    |match_rows|::read_small(@tables, @resolved, @typed, dispatch, 0u32, @mutable row);
+    |support|::require_ok(row.state.refusal == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    // Negative 2: KIND_TYPE_ALIAS -> KIND_BUILTIN_TYPE refuses fail-closed
+    |symbols|::expr_syms_set(@mutable resolved, 1u64, word_alias);
+    |match_rows|::read_small(@tables, @resolved, @typed, dispatch, 0u32, @mutable row);
+    |support|::require_ok(row.state.refusal == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    // Negative 3: compound KIND_TYPE_ALIAS (named_symbol == 0) refuses fail-closed
+    |symbols|::expr_syms_set(@mutable resolved, 1u64, compound_alias);
+    |match_rows|::read_small(@tables, @resolved, @typed, dispatch, 0u32, @mutable row);
+    |support|::require_ok(row.state.refusal == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    |trees|::syntax_tree_tables_release(move tables);
+    |support|::release_resolved_typed(move resolved, move typed);
+}
+
+// ---------------------------------------------------------------------------
+// 2. mathematical_order.omg (#664 B4-S05): DependentArrow Strict<0> orders
+// ---------------------------------------------------------------------------
+public machine test_mathematical_order_dependent_arrow_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |types|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+
+    resolved.first_fixed_core = 1u32;
+    let strict_ordinal: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_STRICT);
+    |support|::require_ok(strict_ordinal.found && strict_ordinal.ordinal < 1000u64);
+    let mathematical: u32 = |support|::intern_type(@mutable typed, |types|::TY_KIND_MATHEMATICAL_INTEGER, 0u32, 0u32, 0u32);
+    let strict_sort: u32 = |support|::intern_type(@mutable typed, |types|::TY_KIND_MATHEMATICAL_SORT, (1u64 +| strict_ordinal.ordinal) as u32, 0u32, 0u32);
+    let bad_sort: u32 = |support|::intern_type(@mutable typed, |types|::TY_KIND_MATHEMATICAL_SORT, (1u64 +| strict_ordinal.ordinal) as u32, 1u32, 0u32);
+
+    // Positive 1: (0, 2) DependentArrow binders (math lt_arrow: (a: u64, b: u64) -> Strict<0> = a < b)
+    let pred_arrow: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_MATHEMATICAL_DEFINITION, "lt_arrow", 0u32);
+    let arrow_scope: u32 = |symbols|::insert_symbol_raw(
+        @mutable resolved,
+        |symbols|::KIND_BLOCK_SCOPE,
+        pred_arrow,
+        0u32,
+        false,
+        |symbols|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    let param_a: u32 = |support|::declare_parameter(@mutable resolved, arrow_scope, "a", 0u32, 0u64, 1u64);
+    let param_b: u32 = |support|::declare_parameter(@mutable resolved, arrow_scope, "b", 1u32, 2u64, 3u64);
+    |support|::set_symbol_type(@mutable typed, pred_arrow, strict_sort);
+    |support|::set_symbol_type(@mutable typed, param_a, |types|::TYPE_U64);
+    |support|::set_symbol_type(@mutable typed, param_b, |types|::TYPE_U64);
+
+    tables.expressions.count = 4u64;
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 0u64, param_a, mathematical);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 1u64, param_b, mathematical);
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        2u64,
+        |exprs|::BinaryOperator::Less,
+        |support|::make_handle(0u64),
+        |support|::make_handle(1u64),
+        strict_sort
+    );
+    |exprs|::expr_nodes_set(
+        @mutable tables.expressions,
+        3u64,
+        |exprs|::ExpressionNode::Unary {
+            expression: |exprs|::TableUnaryExpression {
+                operator: |exprs|::UnaryOperator::LogicalNot,
+                operand: |support|::make_handle(2u64),
+                ..
+            }
+        }
+    );
+    |types|::expr_types_set(@mutable typed, 3u64, strict_sort);
+
+    let arrow_def: |math|::Definition = |math|::Definition {
+        parameters: |support|::make_span(0u64, 0u64),
+        body: |math|::Body::DependentArrow {
+            binders: |support|::make_span(0u64, 2u64),
+            term: |support|::make_handle(2u64)
+        },
+        ..
+    };
+    |mathematical_order|::record(@tables, @resolved, @typed, arrow_def, pred_arrow, @mutable program);
+    let summary_arrow: |lowered_program|::PredicateSummary = |lowered_program|::find_predicate_summary(@program, pred_arrow);
+    |support|::require_ok(summary_arrow.kind == |lowered_program|::PRED_KIND_INTEGER_ORDER && !summary_arrow.lower && summary_arrow.upper && summary_arrow.strict);
+
+    // Positive 2: (1, 1) mixed DependentArrow binders with negation (!(a < b) => a >= b)
+    let pred_mixed: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_MATHEMATICAL_DEFINITION, "ge_mixed", 1u32);
+    let mixed_first: u32 = |support|::declare_parameter(@mutable resolved, pred_mixed, "x", 0u32, 0u64, 1u64);
+    let mixed_scope: u32 = |symbols|::insert_symbol_raw(
+        @mutable resolved,
+        |symbols|::KIND_BLOCK_SCOPE,
+        pred_mixed,
+        0u32,
+        false,
+        |symbols|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    let mixed_second: u32 = |support|::declare_parameter(@mutable resolved, mixed_scope, "y", 0u32, 2u64, 3u64);
+    |support|::set_symbol_type(@mutable typed, pred_mixed, strict_sort);
+    |support|::set_symbol_type(@mutable typed, mixed_first, |types|::TYPE_U64);
+    |support|::set_symbol_type(@mutable typed, mixed_second, |types|::TYPE_U64);
+    |symbols|::expr_syms_set(@mutable resolved, 0u64, mixed_first);
+    |symbols|::expr_syms_set(@mutable resolved, 1u64, mixed_second);
+
+    let mixed_def: |math|::Definition = |math|::Definition {
+        parameters: |support|::make_span(0u64, 1u64),
+        body: |math|::Body::DependentArrow {
+            binders: |support|::make_span(0u64, 1u64),
+            term: |support|::make_handle(3u64)
+        },
+        ..
+    };
+    |mathematical_order|::record(@tables, @resolved, @typed, mixed_def, pred_mixed, @mutable program);
+    let summary_mixed: |lowered_program|::PredicateSummary = |lowered_program|::find_predicate_summary(@program, pred_mixed);
+    |support|::require_ok(summary_mixed.kind == |lowered_program|::PRED_KIND_INTEGER_ORDER && summary_mixed.lower && !summary_mixed.upper && !summary_mixed.strict);
+
+    // Negative 1: arity 3 DependentArrow records nothing
+    program.predicate_summary_count = 0u64;
+    let arity3_def: |math|::Definition = |math|::Definition {
+        parameters: |support|::make_span(0u64, 1u64),
+        body: |math|::Body::DependentArrow {
+            binders: |support|::make_span(0u64, 2u64),
+            term: |support|::make_handle(2u64)
+        },
+        ..
+    };
+    |mathematical_order|::record(@tables, @resolved, @typed, arity3_def, pred_mixed, @mutable program);
+    |support|::require_ok(|lowered_program|::find_predicate_summary(@program, pred_mixed).kind == 0u8);
+
+    // Negative 2: non-Strict<0> sort records nothing
+    |support|::set_symbol_type(@mutable typed, pred_mixed, bad_sort);
+    |mathematical_order|::record(@tables, @resolved, @typed, mixed_def, pred_mixed, @mutable program);
+    |support|::require_ok(|lowered_program|::find_predicate_summary(@program, pred_mixed).kind == 0u8);
+    |support|::set_symbol_type(@mutable typed, pred_mixed, strict_sort);
+
+    // Negative 3: non-TY_KIND_INT binder records nothing
+    |support|::set_symbol_type(@mutable typed, mixed_second, |types|::TYPE_BOOL);
+    |mathematical_order|::record(@tables, @resolved, @typed, mixed_def, pred_mixed, @mutable program);
+    |support|::require_ok(|lowered_program|::find_predicate_summary(@program, pred_mixed).kind == 0u8);
+    |support|::set_symbol_type(@mutable typed, mixed_second, |types|::TYPE_U64);
+
+    // Negative 4: same formal compared against itself records nothing
+    |symbols|::expr_syms_set(@mutable resolved, 1u64, mixed_first);
+    |mathematical_order|::record(@tables, @resolved, @typed, mixed_def, pred_mixed, @mutable program);
+    |support|::require_ok(|lowered_program|::find_predicate_summary(@program, pred_mixed).kind == 0u8);
+
+    |trees|::syntax_tree_tables_release(move tables);
+    |support|::release_resolved_typed_program(move resolved, move typed, move program);
+}
+
+// ---------------------------------------------------------------------------
+// 3. result_bounds.omg (#664 B6-S05): array_equation with Expression extent
+// ---------------------------------------------------------------------------
+public machine test_array_equation_expression_extent_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    let owner: u32 = |support|::declare_machine(@mutable resolved, "capacity", 0u32, 0u64, 8u64);
+    let collection: u32 = |support|::declare_generic_parameter(@mutable resolved, owner, "Collection", 0u32, 9u64, 19u64);
+    let extent_param: u32 = |support|::declare_generic_parameter(@mutable resolved, owner, "Count", 1u32, 20u64, 25u64);
+    |support|::require_ok(owner > 0u32 && (owner as u64) <= |symbols|::MAX_SYMBOLS);
+    |symbols|::type_parameters_set(@mutable resolved, (owner - 1u32) as u64, |support|::make_span(0u64, 2u64));
+    |symbols|::expr_syms_set(@mutable resolved, 0u64, collection);
+
+    mutable tables: |trees|::SyntaxTreeTables = |support|::create_tables();
+    tables.expressions.count = 4u64;
+    tables.expressions.static_count = 3u32;
+    tables.type_references.count = 6u64;
+
+    |exprs|::expr_nodes_set(
+        @mutable tables.expressions,
+        0u64,
+        |exprs|::ExpressionNode::Name {
+            members: |support|::make_span(0u64, 1u64),
+            extra: |exprs|::store_name_extra(
+                @mutable tables.expressions,
+                |identifiers|::Identifier { .. },
+                |support|::make_span(0u64, 1u64),
+                |exprs|::StaticSymbolApplication { .. }
+            )
+        }
+    );
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 1u64, |exprs|::ExpressionNode::TypeExpression { type_reference: |support|::make_handle(0u64) });
+    // expr 2: unfolded Integer(4)
+    |exprs|::expr_nodes_set(
+        @mutable tables.expressions,
+        2u64,
+        |exprs|::ExpressionNode::Integer {
+            slot: |exprs|::store_integer(
+                @mutable tables.expressions,
+                |numbers|::IntegerLiteral { magnitude: 4u64, radix: |numbers|::RADIX_DECIMAL, .. },
+                |relocation|::SyntaxSpan { .. },
+                0u64
+            )
+        }
+    );
+    // expr 3: placeholder expression whose folded constant lives in prepared.expr_const[3]
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 3u64, |exprs|::ExpressionNode::Block { value: |exprs|::TableBlockExpression { .. } });
+
+    // tref 0: ConstExpression(expr 2 -> Integer(4))
+    |references|::tref_nodes_set(
+        @mutable tables.type_references,
+        0u64,
+        |references|::TypeReferenceNode::ConstExpression { expression: |support|::make_handle(2u64) }
+    );
+    // tref 1: ConstExpression(expr 3 -> folded expr_const[3])
+    |references|::tref_nodes_set(
+        @mutable tables.type_references,
+        1u64,
+        |references|::TypeReferenceNode::ConstExpression { expression: |support|::make_handle(3u64) }
+    );
+    // tref 2: Named(extent_param)
+    |references|::tref_nodes_set(@mutable tables.type_references, 2u64, |references|::TypeReferenceNode::Named { .. });
+    |symbols|::type_syms_set(@mutable resolved, 2u64, extent_param);
+    // static 0: ConstLiteral(4); tref 3: StaticSelection(static 0)
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        0u64,
+        |exprs|::StaticMachineArgument::ConstLiteral {
+            value: |numbers|::IntegerLiteral { magnitude: 4u64, radix: |numbers|::RADIX_DECIMAL, .. },
+            digits: |relocation|::SyntaxSpan { .. }
+        }
+    );
+    |references|::tref_nodes_set(
+        @mutable tables.type_references,
+        3u64,
+        |references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(0u64) }
+    );
+    // static 1: TypeReference(tref 2); tref 4: ConstructorCarrier(static 1)
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        1u64,
+        |exprs|::StaticMachineArgument::TypeReference { type_reference: |support|::make_handle(2u64) }
+    );
+    |references|::tref_nodes_set(
+        @mutable tables.type_references,
+        4u64,
+        |references|::TypeReferenceNode::ConstructorCarrier { selection: |support|::make_handle(1u64) }
+    );
+    // static 2: TypeReference(tref 5); tref 5: StaticSelection(static 2) -> cycle!
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        2u64,
+        |exprs|::StaticMachineArgument::TypeReference { type_reference: |support|::make_handle(5u64) }
+    );
+    |references|::tref_nodes_set(
+        @mutable tables.type_references,
+        5u64,
+        |references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(2u64) }
+    );
+
+    mutable typed: |types|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prep|::PreparedSyntaxSideTable = |support|::create_prepared();
+
+    let actual: u32 = |types|::intern_array(@mutable typed.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 4u64 });
+    let sym_args: [u32; 2] = [0u32, 0u32];
+    let struct_args: [u32; 2] = [actual, 0u32];
+    let const_flags: [bool8; 2] = [false, true];
+    let const_vals: [u64; 2] = [0u64, 4u64];
+    let spec: u32 = |prep|::register_application_with_consts(
+        @mutable prepared,
+        owner,
+        0u32,
+        false,
+        1u64,
+        @sym_args[..],
+        @struct_args[..],
+        @const_flags[..],
+        @const_vals[..]
+    );
+    let row: |lowered_program|::LoweredMachine = |lowered_program|::LoweredMachine { sym_id: owner, spec_id: spec, .. };
+    let active_mod: u32 = resolved.active_module;
+
+    // Positive 1: ConstExpression(Integer(4))
+    |types|::expr_types_set(
+        @mutable typed,
+        1u64,
+        |types|::intern_array(
+            @mutable typed.pool,
+            |types|::TYPE_U8,
+            |types|::FixedArrayLength::Expression {
+                module: active_mod,
+                type_reference: |support|::make_handle(0u64)
+            }
+        )
+    );
+    |support|::require_ok(|result_bounds|::array_equation(@tables, @resolved, @typed, @prepared, row, 0u64, 1u64));
+
+    // Positive 2: ConstExpression with pre-folded expr_const[3] == CONST_UINT(4)
+    |prep|::expr_const_set(@mutable prepared, 3u64, |prep|::ConstValue { kind: |prep|::CONST_UINT, u64_val: 4u64,.. });
+    |types|::expr_types_set(
+        @mutable typed,
+        1u64,
+        |types|::intern_array(
+            @mutable typed.pool,
+            |types|::TYPE_U8,
+            |types|::FixedArrayLength::Expression {
+                module: active_mod,
+                type_reference: |support|::make_handle(1u64)
+            }
+        )
+    );
+    |support|::require_ok(|result_bounds|::array_equation(@tables, @resolved, @typed, @prepared, row, 0u64, 1u64));
+
+    // Positive 3: Named(extent_param)
+    |types|::expr_types_set(
+        @mutable typed,
+        1u64,
+        |types|::intern_array(
+            @mutable typed.pool,
+            |types|::TYPE_U8,
+            |types|::FixedArrayLength::Expression {
+                module: active_mod,
+                type_reference: |support|::make_handle(2u64)
+            }
+        )
+    );
+    |support|::require_ok(|result_bounds|::array_equation(@tables, @resolved, @typed, @prepared, row, 0u64, 1u64));
+
+    // Positive 4: StaticSelection -> ConstLiteral(4)
+    |types|::expr_types_set(
+        @mutable typed,
+        1u64,
+        |types|::intern_array(
+            @mutable typed.pool,
+            |types|::TYPE_U8,
+            |types|::FixedArrayLength::Expression {
+                module: active_mod,
+                type_reference: |support|::make_handle(3u64)
+            }
+        )
+    );
+    |support|::require_ok(|result_bounds|::array_equation(@tables, @resolved, @typed, @prepared, row, 0u64, 1u64));
+
+    // Positive 5: ConstructorCarrier -> TypeReference(Named(extent_param))
+    |types|::expr_types_set(
+        @mutable typed,
+        1u64,
+        |types|::intern_array(
+            @mutable typed.pool,
+            |types|::TYPE_U8,
+            |types|::FixedArrayLength::Expression {
+                module: active_mod,
+                type_reference: |support|::make_handle(4u64)
+            }
+        )
+    );
+    |support|::require_ok(|result_bounds|::array_equation(@tables, @resolved, @typed, @prepared, row, 0u64, 1u64));
+
+    // Negative 1: mismatched pre-folded value (5 != 4)
+    |prep|::expr_const_set(@mutable prepared, 3u64, |prep|::ConstValue { kind: |prep|::CONST_UINT, u64_val: 5u64,.. });
+    |types|::expr_types_set(
+        @mutable typed,
+        1u64,
+        |types|::intern_array(
+            @mutable typed.pool,
+            |types|::TYPE_U8,
+            |types|::FixedArrayLength::Expression {
+                module: active_mod,
+                type_reference: |support|::make_handle(1u64)
+            }
+        )
+    );
+    |support|::require_ok(!|result_bounds|::array_equation(@tables, @resolved, @typed, @prepared, row, 0u64, 1u64));
+
+    // Negative 2: negative folded CONST_INT (-4) fails closed
+    |prep|::expr_const_set(@mutable prepared, 3u64, |prep|::ConstValue { kind: |prep|::CONST_INT, i64_val: -4i64,.. });
+    |support|::require_ok(!|result_bounds|::array_equation(@tables, @resolved, @typed, @prepared, row, 0u64, 1u64));
+
+    // Negative 3: cross-module handle fails closed
+    let other_mod: u32 = match active_mod == 1u32 {
+        true -> 2u32,
+        false -> 1u32
+    };
+    |types|::expr_types_set(
+        @mutable typed,
+        1u64,
+        |types|::intern_array(
+            @mutable typed.pool,
+            |types|::TYPE_U8,
+            |types|::FixedArrayLength::Expression {
+                module: other_mod,
+                type_reference: |support|::make_handle(0u64)
+            }
+        )
+    );
+    |support|::require_ok(!|result_bounds|::array_equation(@tables, @resolved, @typed, @prepared, row, 0u64, 1u64));
+
+    // Negative 4: cyclic StaticSelection fails closed without looping
+    |types|::expr_types_set(
+        @mutable typed,
+        1u64,
+        |types|::intern_array(
+            @mutable typed.pool,
+            |types|::TYPE_U8,
+            |types|::FixedArrayLength::Expression {
+                module: active_mod,
+                type_reference: |support|::make_handle(5u64)
+            }
+        )
+    );
+    |support|::require_ok(!|result_bounds|::array_equation(@tables, @resolved, @typed, @prepared, row, 0u64, 1u64));
+
+    // Negative 5: same binder (extent == param_position) fails closed
+    |symbols|::type_syms_set(@mutable resolved, 2u64, collection);
+    |types|::expr_types_set(
+        @mutable typed,
+        1u64,
+        |types|::intern_array(
+            @mutable typed.pool,
+            |types|::TYPE_U8,
+            |types|::FixedArrayLength::Expression {
+                module: active_mod,
+                type_reference: |support|::make_handle(2u64)
+            }
+        )
+    );
+    |support|::require_ok(!|result_bounds|::array_equation(@tables, @resolved, @typed, @prepared, row, 0u64, 1u64));
+
+    |support|::release_four_tables(move tables, move resolved, move typed, move prepared);
+}
+
+// ---------------------------------------------------------------------------
+// 4. record_storage.omg (#664 C5-S05 + #664 B1-S05): alias & StaticSelection
+// ---------------------------------------------------------------------------
+public machine test_record_storage_alias_and_static_selection_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |types|::TypedSyntaxSideTable = |support|::create_typed();
+
+    let builtin_u64: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_BUILTIN_TYPE, "u64", 0u32);
+    let word_alias: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_TYPE_ALIAS, "Word", 1u32);
+    let word2_alias: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_TYPE_ALIAS, "Word2", 2u32);
+    let bytes4_alias: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_TYPE_ALIAS, "Bytes4", 3u32);
+    let bytes4_alias2: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_TYPE_ALIAS, "Bytes4Alias", 4u32);
+    let cyclic_a: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_TYPE_ALIAS, "CyclicA", 5u32);
+    let cyclic_b: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_TYPE_ALIAS, "CyclicB", 6u32);
+    let deferred_alias: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_TYPE_ALIAS, "DeferredArr", 7u32);
+    let untyped_alias: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_TYPE_ALIAS, "UntypedCompound", 8u32);
+    let count_param: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_GENERIC_PARAM, "N", 9u32);
+
+    |symbols|::alias_targets_set(@mutable resolved, (word_alias -| 1u32) as u64, |symbols|::AliasTarget { named_symbol: builtin_u64,.. });
+    |symbols|::alias_targets_set(@mutable resolved, (word2_alias -| 1u32) as u64, |symbols|::AliasTarget { named_symbol: word_alias,.. });
+    |symbols|::alias_targets_set(@mutable resolved, (bytes4_alias -| 1u32) as u64, |symbols|::AliasTarget { named_symbol: 0u32,.. });
+    |symbols|::alias_targets_set(@mutable resolved, (bytes4_alias2 -| 1u32) as u64, |symbols|::AliasTarget { named_symbol: bytes4_alias,.. });
+    |symbols|::alias_targets_set(@mutable resolved, (cyclic_a -| 1u32) as u64, |symbols|::AliasTarget { named_symbol: cyclic_b,.. });
+    |symbols|::alias_targets_set(@mutable resolved, (cyclic_b -| 1u32) as u64, |symbols|::AliasTarget { named_symbol: cyclic_a,.. });
+    |symbols|::alias_targets_set(@mutable resolved, (deferred_alias -| 1u32) as u64, |symbols|::AliasTarget { named_symbol: 0u32,.. });
+    |symbols|::alias_targets_set(@mutable resolved, (untyped_alias -| 1u32) as u64, |symbols|::AliasTarget { named_symbol: 0u32,.. });
+
+    let bytes4_ty: u32 = |types|::intern_array(@mutable typed.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 4u64 });
+    let deferred_ty: u32 = |types|::intern_array(@mutable typed.pool, |types|::TYPE_U8, |types|::FixedArrayLength::ConstParameter { symbol: count_param });
+    |support|::set_symbol_type(@mutable typed, bytes4_alias, bytes4_ty);
+    |support|::set_symbol_type(@mutable typed, deferred_alias, deferred_ty);
+    |support|::set_symbol_type(@mutable typed, untyped_alias, |types|::TYPE_NONE);
+
+    tables.type_references.count = 10u64;
+    tables.expressions.static_count = 4u32;
+    tables.data_member_count = 1u64;
+
+    // tref 0: Named(Word) -> TYPE_U64
+    |references|::tref_nodes_set(@mutable tables.type_references, 0u64, |references|::TypeReferenceNode::Named { .. });
+    |symbols|::type_syms_set(@mutable resolved, 0u64, word_alias);
+    |types|::type_ref_types_set(@mutable typed, 0u64, |types|::TYPE_U64);
+
+    // tref 1: Named(Word2) -> TYPE_U64
+    |references|::tref_nodes_set(@mutable tables.type_references, 1u64, |references|::TypeReferenceNode::Named { .. });
+    |symbols|::type_syms_set(@mutable resolved, 1u64, word2_alias);
+    |types|::type_ref_types_set(@mutable typed, 1u64, |types|::TYPE_U64);
+
+    // tref 2: Named(Bytes4) -> [u8; 4]
+    |references|::tref_nodes_set(@mutable tables.type_references, 2u64, |references|::TypeReferenceNode::Named { .. });
+    |symbols|::type_syms_set(@mutable resolved, 2u64, bytes4_alias);
+    |types|::type_ref_types_set(@mutable typed, 2u64, bytes4_ty);
+
+    // tref 3: Named(Bytes4Alias) -> [u8; 4] (2-hop -> compound alias)
+    |references|::tref_nodes_set(@mutable tables.type_references, 3u64, |references|::TypeReferenceNode::Named { .. });
+    |symbols|::type_syms_set(@mutable resolved, 3u64, bytes4_alias2);
+    |types|::type_ref_types_set(@mutable typed, 3u64, bytes4_ty);
+
+    // tref 4: Named(CyclicA) -> TYPE_U64 (fail closed!)
+    |references|::tref_nodes_set(@mutable tables.type_references, 4u64, |references|::TypeReferenceNode::Named { .. });
+    |symbols|::type_syms_set(@mutable resolved, 4u64, cyclic_a);
+    |types|::type_ref_types_set(@mutable typed, 4u64, |types|::TYPE_U64);
+
+    // tref 5: Named(DeferredArr) -> [u8; N] (fail closed!)
+    |references|::tref_nodes_set(@mutable tables.type_references, 5u64, |references|::TypeReferenceNode::Named { .. });
+    |symbols|::type_syms_set(@mutable resolved, 5u64, deferred_alias);
+    |types|::type_ref_types_set(@mutable typed, 5u64, deferred_ty);
+
+    // tref 6: Named(UntypedCompound) -> TYPE_U64 (sym_types != ty -> fail closed!)
+    |references|::tref_nodes_set(@mutable tables.type_references, 6u64, |references|::TypeReferenceNode::Named { .. });
+    |symbols|::type_syms_set(@mutable resolved, 6u64, untyped_alias);
+    |types|::type_ref_types_set(@mutable typed, 6u64, |types|::TYPE_U64);
+
+    // static 0: TypeReference(tref 0); tref 7: StaticSelection(static 0) -> TYPE_U64
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        0u64,
+        |exprs|::StaticMachineArgument::TypeReference { type_reference: |support|::make_handle(0u64) }
+    );
+    |references|::tref_nodes_set(
+        @mutable tables.type_references,
+        7u64,
+        |references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(0u64) }
+    );
+    |types|::type_ref_types_set(@mutable typed, 7u64, |types|::TYPE_U64);
+
+    // static 1: Name(empty app, static_syms[1] = word_alias); tref 8: ConstructorCarrier(static 1) -> TYPE_U64
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        1u64,
+        |exprs|::StaticMachineArgument::Name {
+            path: |support|::make_span(0u64, 1u64),
+            application: |exprs|::StaticSymbolApplication { .. }
+        }
+    );
+    |symbols|::static_syms_set(@mutable resolved, 1u64, word_alias);
+    |references|::tref_nodes_set(
+        @mutable tables.type_references,
+        8u64,
+        |references|::TypeReferenceNode::ConstructorCarrier { selection: |support|::make_handle(1u64) }
+    );
+    |types|::type_ref_types_set(@mutable typed, 8u64, |types|::TYPE_U64);
+
+    // static 2: ConstLiteral(7); tref 9: StaticSelection(static 2) -> TYPE_U64 (fail closed!)
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        2u64,
+        |exprs|::StaticMachineArgument::ConstLiteral {
+            value: |numbers|::IntegerLiteral { magnitude: 7u64, radix: |numbers|::RADIX_DECIMAL, .. },
+            digits: |relocation|::SyntaxSpan { .. }
+        }
+    );
+    |references|::tref_nodes_set(
+        @mutable tables.type_references,
+        9u64,
+        |references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(2u64) }
+    );
+    |types|::type_ref_types_set(@mutable typed, 9u64, |types|::TYPE_U64);
+
+    let def: |declarations|::DataDefinition = |declarations|::DataDefinition { members: |support|::make_span(0u64, 1u64), .. };
+
+    // Positives (C5-S05 + B1-S05)
+    check_field_storage(@mutable tables, @resolved, @typed, def, 0u64, true, true);
+    check_field_storage(@mutable tables, @resolved, @typed, def, 1u64, true, true);
+    check_field_storage(@mutable tables, @resolved, @typed, def, 2u64, true, true);
+    check_field_storage(@mutable tables, @resolved, @typed, def, 3u64, true, true);
+    check_field_storage(@mutable tables, @resolved, @typed, def, 7u64, true, true);
+    check_field_storage(@mutable tables, @resolved, @typed, def, 8u64, true, true);
+
+    // Fail-closed negatives (C5-S05 + B1-S05)
+    check_field_storage(@mutable tables, @resolved, @typed, def, 4u64, false, false);
+    check_field_storage(@mutable tables, @resolved, @typed, def, 5u64, false, false);
+    check_field_storage(@mutable tables, @resolved, @typed, def, 6u64, false, false);
+    check_field_storage(@mutable tables, @resolved, @typed, def, 9u64, false, false);
+
+    // Cyclic StaticSelection -> fail closed!
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        3u64,
+        |exprs|::StaticMachineArgument::TypeReference { type_reference: |support|::make_handle(9u64) }
+    );
+    |references|::tref_nodes_set(
+        @mutable tables.type_references,
+        9u64,
+        |references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(3u64) }
+    );
+    check_field_storage(@mutable tables, @resolved, @typed, def, 9u64, false, false);
+
+    |trees|::syntax_tree_tables_release(move tables);
+    |support|::release_resolved_typed(move resolved, move typed);
+
+    machine check_field_storage(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        def: |declarations|::DataDefinition,
+        tref_slot: u64,
+        expect_construct: bool8,
+        expect_default: bool8
+    )
+        requires tref_slot < |exprs|::EXPRESSION_CAPACITY
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |trees|::tables_data_members_set(
+            tables,
+            0u64,
+            |declarations|::DataMember::Field {
+                value: |declarations|::DataField { type_reference: |support|::make_handle(tref_slot), .. }
+            }
+        );
+        |support|::require_ok(|record_storage|::plain_storage(tables, resolved, typed, def, false, 0u32) == expect_construct);
+        |support|::require_ok(|record_storage|::plain_storage(tables, resolved, typed, def, true, 0u32) == expect_default);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. callable_bounds.omg (#664 B1-S05): StaticSelection/ConstructorCarrier Callable
+// ---------------------------------------------------------------------------
+public machine test_callable_bounds_static_selection_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |types|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable parameters: |machines|::ParameterPage = |support|::create_parameters();
+    mutable clauses: |machines|::ClausePage = |support|::create_clauses();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+    mutable source_pool: |string_pool|::StringPool = |support|::create_string_pool();
+    mutable signatures: |machines|::MachinePage = match |machines|::machine_page_create() {
+        |machines|::MachinePageCreateOutcome::Ok { value } -> move value,
+        |machines|::MachinePageCreateOutcome::Failed -> {
+            |support|::release_tables_params_clauses(move tables, move parameters, move clauses);
+            |support|::release_resolved_typed_program(move resolved, move typed, move program);
+            |string_pool|::string_pool_release(move source_pool);
+            crash Trap;
+        }
+    };
+
+    let text: @[u8] = "value result";
+    |spelling_fixtures|::prepare(@mutable source_pool, text);
+
+    let scope_sym: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_MACHINE, "cb_sig", 0u32);
+    |support|::require_ok(scope_sym > 0u32);
+    let scope_slot: u64 = (scope_sym -| 1u32) as u64;
+    |types|::pool_args_set(@mutable typed.pool, 0u64, |types|::TYPE_U32);
+    typed.pool.args_count = 1u32;
+    let sig_ty: u32 = |support|::intern_machine_type(@mutable typed, 0u32, 1u32, |types|::TYPE_U32);
+    |support|::set_symbol_type(@mutable typed, scope_sym, sig_ty);
+    |types|::callable_contracts_set(@mutable typed, scope_slot, |types|::CallableContract { signature: scope_sym, plain_closed: true,.. });
+
+    // Formal parameter `value` at source[0..5]
+    mutable formal_ident: |identifiers|::Identifier = |support|::make_source_identifier(0u32, 5u32);
+    formal_ident.source_gen = 1u32;
+    mutable result_ident: |identifiers|::Identifier = |support|::make_source_identifier(6u32, 12u32);
+    result_ident.source_gen = 1u32;
+    parameters.used = 1u32;
+    |machines|::param_items_set(@mutable parameters, 0u64, |machines|::StateParameterNode { name: formal_ident,.. });
+
+    // Fact expression: `result < 16` (expr 0: result, expr 1: 16, expr 2: result < 16)
+    tables.expressions.count = 3u64;
+    |exprs|::expr_path_members_set(@mutable tables.expressions, 0u64, result_ident);
+    tables.expressions.path_count = 1u32;
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, |exprs|::ExpressionNode::Name { members: |support|::make_span(0u64, 1u64), extra: 0u32 });
+    |exprs|::expr_nodes_set(
+        @mutable tables.expressions,
+        1u64,
+        |exprs|::ExpressionNode::Integer {
+            slot: |exprs|::store_integer(
+                @mutable tables.expressions,
+                |numbers|::IntegerLiteral { magnitude: 16u64, radix: |numbers|::RADIX_DECIMAL, .. },
+                |relocation|::SyntaxSpan { .. },
+                0u64
+            )
+        }
+    );
+    |exprs|::expr_nodes_set(
+        @mutable tables.expressions,
+        2u64,
+        |exprs|::ExpressionNode::Binary {
+            expression: |exprs|::TableBinaryExpression {
+                left: |support|::make_handle(0u64),
+                right: |support|::make_handle(1u64),
+                operator: |exprs|::BinaryOperator::Less,
+                ..
+            }
+        }
+    );
+
+    // Clauses: ReachesNone + Ensures(result < 16)
+    clauses.used = 2u32;
+    clauses.fact_count = 1u32;
+    |machines|::clause_facts_set(@mutable clauses, 0u64, |machines|::ProofFact::Expression { value: |support|::make_handle(2u64) });
+    |machines|::clause_items_set(@mutable clauses, 0u64, |machines|::OperationalClause { kind: |machines|::ClauseKind::ReachesNone,.. });
+    |machines|::clause_items_set(
+        @mutable clauses,
+        1u64,
+        |machines|::OperationalClause {
+            kind: |machines|::ClauseKind::Ensures,
+            facts: |support|::make_span(0u64, 1u64),
+            ..
+        }
+    );
+
+    // Signature node at slot 0
+    signatures.used = 1u32;
+    |machines|::mach_items_set(
+        @mutable signatures,
+        0u64,
+        |machines|::Machine {
+            parameters: |support|::make_span(0u64, 1u64),
+            clauses: |support|::make_span(0u64, 2u64),
+            service_reach_is_explicit: true,
+            terminates_guarantee: true,
+            suspend_modality: |semantics|::MODALITY_NEVER,
+            block_modality: |semantics|::MODALITY_NEVER,
+            ..
+        }
+    );
+
+    // Type references & static wrappers
+    tables.type_references.count = 5u64;
+    tables.expressions.static_count = 4u32;
+    // tref 0: Callable(sig 0), type_syms[0] = scope_sym
+    |references|::tref_nodes_set(@mutable tables.type_references, 0u64, |references|::TypeReferenceNode::Callable { signature: |support|::make_handle(0u64) });
+    |symbols|::type_syms_set(@mutable resolved, 0u64, scope_sym);
+    // static 0 -> TypeReference(tref 0); tref 1: StaticSelection(static 0)
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        0u64,
+        |exprs|::StaticMachineArgument::TypeReference { type_reference: |support|::make_handle(0u64) }
+    );
+    |references|::tref_nodes_set(
+        @mutable tables.type_references,
+        1u64,
+        |references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(0u64) }
+    );
+    // static 1 -> TypeReference(tref 1); tref 2: ConstructorCarrier(static 1) (2-hop!)
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        1u64,
+        |exprs|::StaticMachineArgument::TypeReference { type_reference: |support|::make_handle(1u64) }
+    );
+    |references|::tref_nodes_set(
+        @mutable tables.type_references,
+        2u64,
+        |references|::TypeReferenceNode::ConstructorCarrier { selection: |support|::make_handle(1u64) }
+    );
+    // static 2 -> TypeReference(tref 3); tref 3: StaticSelection(static 2) (cycle!)
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        2u64,
+        |exprs|::StaticMachineArgument::TypeReference { type_reference: |support|::make_handle(3u64) }
+    );
+    |references|::tref_nodes_set(
+        @mutable tables.type_references,
+        3u64,
+        |references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(2u64) }
+    );
+    // tref 4: Named (non-callable); static 3 -> TypeReference(tref 4)
+    |references|::tref_nodes_set(@mutable tables.type_references, 4u64, |references|::TypeReferenceNode::Named { .. });
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        3u64,
+        |exprs|::StaticMachineArgument::TypeReference { type_reference: |support|::make_handle(4u64) }
+    );
+
+    // Positive 1: 1-hop StaticSelection -> Callable retains Output(15)
+    let def_static: |declarations|::TypeAliasDefinition = |declarations|::TypeAliasDefinition { expansion: |support|::make_handle(1u64), .. };
+    |callable_bounds|::retain(@source_pool, @tables, @signatures, @parameters, @clauses, @resolved, @typed, def_static, @mutable program);
+    let bound1: |lowered_program|::CallableBound = |lowered_program|::callable_bound_at(@program, scope_slot);
+    |support|::require_ok(
+        match bound1 {
+            |lowered_program|::CallableBound::Output { maximum } -> maximum == 15u64,
+            _ -> false
+        }
+    );
+
+    // Positive 2: 2-hop ConstructorCarrier -> StaticSelection -> Callable retains Output(15)
+    |lowered_program|::set_callable_bound(@mutable program, scope_slot, |lowered_program|::CallableBound::Absent);
+    let def_carrier: |declarations|::TypeAliasDefinition = |declarations|::TypeAliasDefinition { expansion: |support|::make_handle(2u64), .. };
+    |callable_bounds|::retain(@source_pool, @tables, @signatures, @parameters, @clauses, @resolved, @typed, def_carrier, @mutable program);
+    let bound2: |lowered_program|::CallableBound = |lowered_program|::callable_bound_at(@program, scope_slot);
+    |support|::require_ok(
+        match bound2 {
+            |lowered_program|::CallableBound::Output { maximum } -> maximum == 15u64,
+            _ -> false
+        }
+    );
+
+    // Negative 1: cyclic StaticSelection leaves CallableBound::Absent
+    |lowered_program|::set_callable_bound(@mutable program, scope_slot, |lowered_program|::CallableBound::Absent);
+    let def_cycle: |declarations|::TypeAliasDefinition = |declarations|::TypeAliasDefinition { expansion: |support|::make_handle(3u64), .. };
+    |callable_bounds|::retain(@source_pool, @tables, @signatures, @parameters, @clauses, @resolved, @typed, def_cycle, @mutable program);
+    |support|::require_ok(|lowered_program|::callable_bound_at(@program, scope_slot) in |lowered_program|::CallableBound::Absent);
+
+    // Negative 2: StaticSelection -> Named (non-callable) leaves CallableBound::Absent
+    |references|::tref_nodes_set(
+        @mutable tables.type_references,
+        3u64,
+        |references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(3u64) }
+    );
+    |callable_bounds|::retain(@source_pool, @tables, @signatures, @parameters, @clauses, @resolved, @typed, def_cycle, @mutable program);
+    |support|::require_ok(|lowered_program|::callable_bound_at(@program, scope_slot) in |lowered_program|::CallableBound::Absent);
+
+    |machines|::machine_page_release(move signatures);
+    |string_pool|::string_pool_release(move source_pool);
+    |support|::release_tables_params_clauses(move tables, move parameters, move clauses);
+    |support|::release_resolved_typed_program(move resolved, move typed, move program);
+}
