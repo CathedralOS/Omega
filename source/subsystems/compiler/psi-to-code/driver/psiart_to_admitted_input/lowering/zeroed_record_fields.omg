@@ -490,42 +490,36 @@ machine establish(
         homes_buf[place - 1].count != 0 -> false,
         _ -> {
             let base: u64 = locals.layout.first[place - 1] as u64;
-            mutable leaves: [|zeroed|::ZeroedLeafSpec; MAX_RECORD_FIELDS];
-            mutable stores: [|zeroed|::ZeroedStoreOp; MAX_RECORD_FIELDS];
-            let alignment: u16 = describe(@locals.layout, place, @mutable leaves[..], count, 0u64, 0u64, 1);
-            let plan: |zeroed|::ZeroedStorePlan = |zeroed|::plan_zeroed_stores(@leaves[..count], @mutable stores[..]);
-            match alignment != 0 && plan.valid && plan.store_count == count && base <= MAX_RECORD_FIELDS - count && install(
-                    locals,
-                    zext,
-                    fields_buf,
-                    homes_buf,
-                    arrays_buf,
-                    @stores[..],
-                    place,
-                    base,
-                    count,
-                    0u64
-                ) {
+            match base <= MAX_RECORD_FIELDS - count {
                 false -> false,
                 true -> {
-                    homes_buf[place - 1].alignment = alignment;
-                    true
+                    let alignment: u16 = plan_and_install(@locals.layout, fields_buf, place, base, count, 0u64, 0u64, 1u16);
+                    match alignment != 0u16 {
+                        false -> false,
+                        true -> {
+                            homes_buf[place - 1].count = count;
+                            homes_buf[place - 1].slot = place as u32;
+                            homes_buf[place - 1].alignment = alignment;
+                            true
+                        }
+                    }
                 }
             }
         }
     };
     outcome
 
-    machine describe(
+    machine plan_and_install(
         layout: @|body|::FieldLayout,
+        fields_buffer: @mutable [FieldBytes],
         place: u64,
-        leaves: @mutable [|zeroed|::ZeroedLeafSpec],
+        base: u64,
         count: u64,
         index: u64,
         end: u64,
         alignment: u16
     ) -> u16
-        requires index <= count && count <= leaves.length
+        requires fields_buffer.length == MAX_RECORD_FIELDS && index <= count && count <= MAX_RECORD_FIELDS && base <= MAX_RECORD_FIELDS - count
         terminates by count - index
     {
         let outcome: u16 = match index < count {
@@ -535,65 +529,27 @@ machine establish(
                 let width: u64 = geometry.byte_size as u64;
                 let offset: u64 = |zeroed|::compute_aligned_stride(end, geometry.alignment as u64);
                 match {
-                    geometry.alignment == 0 || width == 0 || width > 8 || offset < end || offset > 1024 - width -> 0,
+                    geometry.alignment == 0 || width == 0 || width > 8 || offset < end || offset > 1024 - width -> 0u16,
                     _ -> {
-                        leaves[index] = |zeroed|::ZeroedLeafSpec {
-                            kind: |zeroed|::LEAF_RECORD_FIELD,
-                            base_offset: offset,
-                            width_bytes: width,
-                            ..
-                        };
-                        let maximum: u16 = match geometry.alignment > alignment {
-                            true -> geometry.alignment,
-                            false -> alignment
-                        };
-                        describe(layout, place, leaves, count, index + 1, offset + width, maximum)
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine install(
-        locals: @mutable LocalFields,
-        zext: @mutable [u8],
-        fields_buffer: @mutable [FieldBytes],
-        homes_buffer: @mutable [RecordHome],
-        arrays_buffer: @mutable [ArrayHome],
-        stores: @[|zeroed|::ZeroedStoreOp],
-        place: u64,
-        base: u64,
-        count: u64,
-        index: u64
-    ) -> bool8
-        requires zext.length == LOCAL_ZERO_EXT_CAPACITY
-            && fields_buffer.length == MAX_RECORD_FIELDS
-            && homes_buffer.length == LOCAL_HOMES_CAPACITY
-            && arrays_buffer.length == LOCAL_HOMES_CAPACITY
-            && index <= count
-            && count <= stores.length
-            && count <= MAX_RECORD_FIELDS
-            && base <= MAX_RECORD_FIELDS - count
-        requires place > 0 && place <= |sets|::CAPACITY
-        terminates by count - index
-    {
-        let outcome: bool8 = match index < count {
-            false -> {
-                homes_buffer[place - 1].count = count;
-                homes_buffer[place - 1].slot = place as u32;
-                true
-            },
-            true -> {
-                let store: |zeroed|::ZeroedStoreOp = stores[index];
-                match base < MAX_RECORD_FIELDS && index < MAX_RECORD_FIELDS - base && store.width_bytes > 0 && store.width_bytes <= 8 && store.byte_offset <= 16384 - store.width_bytes {
-                    false -> false,
-                    true -> {
-                        fields_buffer[base + index] = FieldBytes {
-                            byte_offset: store.byte_offset as u32,
-                            byte_size: store.width_bytes as u32
-                        };
-                        install(locals, zext, fields_buffer, homes_buffer, arrays_buffer, stores, place, base, count, index + 1u64)
+                        let leaves: [|zeroed|::ZeroedLeafSpec; 1] = [|zeroed|::ZeroedLeafSpec { kind: |zeroed|::LEAF_RECORD_FIELD, base_offset: offset, width_bytes: width,.. }];
+                        mutable stores: [|zeroed|::ZeroedStoreOp; 1];
+                        let plan: |zeroed|::ZeroedStorePlan = |zeroed|::plan_zeroed_stores(@leaves[..], @mutable stores[..]);
+                        let store: |zeroed|::ZeroedStoreOp = stores[0u64];
+                        match !plan.valid || plan.store_count != 1u64 || base >= MAX_RECORD_FIELDS || index >= MAX_RECORD_FIELDS - base || store.width_bytes == 0
+                                || store.width_bytes > 8 || store.byte_offset > 16384 - store.width_bytes {
+                            true -> 0u16,
+                            false -> {
+                                fields_buffer[base + index] = FieldBytes {
+                                    byte_offset: store.byte_offset as u32,
+                                    byte_size: store.width_bytes as u32
+                                };
+                                let maximum: u16 = match geometry.alignment > alignment {
+                                    true -> geometry.alignment,
+                                    false -> alignment
+                                };
+                                plan_and_install(layout, fields_buffer, place, base, count, index + 1u64, offset + width, maximum)
+                            }
+                        }
                     }
                 }
             }

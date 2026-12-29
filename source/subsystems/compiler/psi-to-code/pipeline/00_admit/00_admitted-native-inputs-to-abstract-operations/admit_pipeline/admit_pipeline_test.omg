@@ -11,7 +11,9 @@ use {admit_program_entry}/program_entry.omg as entry_admit;
 use {admit_storage_lowering}/storage_lowering.omg as storage_lower;
 use {admit_target_supply}/target_supply_rules.omg as target_supply;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {backend_target}/target_profile.omg as targets;
 use admit_pipeline.omg as stage00;
+use external_imports.omg;
 
 public data AdmitTestBufs {
     ad_types: [u8; 65536];
@@ -2144,4 +2146,68 @@ public machine test_integer_evidence_index_scales_past_u16_ceiling(
             };
         }
     };
+}
+
+public machine test_external_import_table_exceeds_legacy_32_cap(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let table: @mutable |publication|::ExternalImportTable = @mutable bufs.input_program.external_imports;
+    |publication|::reset_external_imports(table);
+
+    // Positive twin: append 64 Windows PE imports (> legacy 32 cap) totaling 3,456 name bytes (> legacy 2 KiB cap) plus process exit.
+    let library_name: [u8; 12] = "kernel32.dll";
+    let symbol_name: [u8; 42] = "Win32SelfHostImportNameExceedingOld2KiBCap";
+    require_ok(append_many(table, 1000u64, 64u64, @library_name[..], @symbol_name[..]));
+    require_ok(table.count == 64u64);
+    require_ok(table.name_len == 3456u64);
+    require_ok(|external_imports|::complete_imports(table, |targets|::PROFILE_WINDOWS_X64, true));
+    require_ok(table.count == 65u64 && table.has_process_exit && table.process_exit_import_index == 64u64);
+    require_ok(|publication|::find_external_import_by_boundary(table, 1063u64) == 63u64);
+
+    // Negative twin 1: exceeding MAX_EXTERNAL_IMPORTS fails closed without mutating count or name_len.
+    |publication|::reset_external_imports(table);
+    let short_lib: [u8; 5] = "k.dll";
+    let short_sym: [u8; 1] = "f";
+    require_ok(append_many(table, 2000u64, |publication|::MAX_EXTERNAL_IMPORTS, @short_lib[..], @short_sym[..]));
+    let full_name_len: u64 = table.name_len;
+    mutable extra_spec: |publication|::ExternalImportEntry;
+    extra_spec.boundary_id = 2999u64;
+    require_ok(!|external_imports|::append_import(table, extra_spec, @short_lib[..], @short_sym[..]));
+    require_ok(table.count == |publication|::MAX_EXTERNAL_IMPORTS && table.name_len == full_name_len);
+
+    // Negative twin 2: exceeding MAX_EXTERNAL_IMPORT_BYTES fails closed and preserves the existing prefix.
+    |publication|::reset_external_imports(table);
+    let long_sym: [u8; 60] = "Win32SelfHostImportNameTestingExactBytePoolBoundaryCheck0001";
+    require_ok(append_many(table, 3000u64, 113u64, @library_name[..], @long_sym[..]));
+    require_ok(table.count == 113u64 && table.name_len == 8136u64);
+    extra_spec.boundary_id = 3999u64;
+    require_ok(!|external_imports|::append_import(table, extra_spec, @library_name[..], @long_sym[..]));
+    require_ok(table.count == 113u64 && table.name_len == 8136u64);
+
+    machine append_many(
+        imports: @mutable |publication|::ExternalImportTable,
+        boundary_id: u64,
+        remaining: u64,
+        library: @[u8],
+        symbol: @[u8]
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                mutable entry: |publication|::ExternalImportEntry;
+                entry.boundary_id = boundary_id;
+                match |external_imports|::append_import(imports, entry, library, symbol) {
+                    false -> false,
+                    true -> append_many(imports, boundary_id +% 1u64, remaining - 1u64, library, symbol)
+                }
+            }
+        };
+        outcome
+    }
 }
