@@ -61,6 +61,11 @@ use {stage06_discharge_knowledge_index}/each_custody.omg as each_cust;
 use {stage06_proof_laws}/proving.omg as s6_law_proving;
 use {stage06_proof_laws}/theorems.omg as s6_theorems;
 use machine_fixture.omg as fixture;
+use engine/machine_checks.omg as s6_machine_checks;
+use invocations/callback_contracts.omg as s6_cb;
+use {stage06_effects}/static_reach.omg as s6_static_reach;
+use {stage06_verdict_checks}/witnesses.omg as s6_witnesses;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 machine s06_test_make_program(
 ) -> |lowered_program|::LoweredProgram
@@ -2014,4 +2019,730 @@ public machine test_wc_s06_hub_sg09_array_zeroed_reuse_twins()
     |s6_check_lowered|::machine_check_scratch_release(move scratch);
     |cverdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
+}
+
+// ============================================================================
+// WC-S06-HUB2: Positive & fail-closed negative twins for `#30182` hub wiring:
+//   1. `OP_INDIRECT_CALL` -> `callback_contracts::check_indirect_call_contract`
+//   2. `OP_MACHINE_VALUE` outside `OP_STORE_LOCAL` -> `check_callable_binding`
+//   3. `machine_checks` -> `callback_contracts::check_callback_delegations`
+//   4. `machine_checks` -> `static_reach::resolve_call_reach_into` &
+//                          `witnesses::verify_carried_form_compatibility`
+// ============================================================================
+
+machine hub2_intern_machine_sig(
+    pool: @mutable |lowered_types|::TypePool,
+    params: @[u32],
+    return_type: u32
+) -> u32
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    let base: u64 = pool.args_count as u64;
+    let sig_id: u32 = match base < 1000000u64 && params.length < 64u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            require_ok(|lowered_types|::ensure_type_args_capacity(pool, base + params.length));
+            copy_params(pool, params, base, 0u64);
+            pool.args_count = (base + params.length) as u32;
+            |fixture_types|::intern_type(pool, |lowered_types|::TY_KIND_MACHINE, base as u32, params.length as u32, return_type)
+        }
+    };
+    sig_id
+
+    machine copy_params(
+        pool: @mutable |lowered_types|::TypePool,
+        params: @[u32],
+        base: u64,
+        offset: u64
+    )
+        requires offset <= params.length && base <= 1000000u64 && params.length <= 64u64
+        terminates by params.length - offset
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory
+    {
+        match offset < params.length {
+            false -> {},
+            true -> {
+                require_ok(|lowered_types|::set_pool_arg_at(pool, base + offset, params[offset]));
+            }
+        };
+        transition offset < params.length {
+            true -> copy_params(pool, params, base, offset + 1u64),
+            false -> {}
+        }
+    }
+}
+
+machine hub2_reset_verdict(
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    verdict.admitted = true;
+    verdict.refusal = |cverdict|::CheckRefusal { .. };
+}
+
+public machine test_wc_s06_hub2_indirect_call_contract_twins()
+    satisfies Stage06WiringTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+
+    // Part A: Mutable borrow aliasing on OP_INDIRECT_CALL (positive distinct roots + negative aliased @mutable parameter passed twice).
+    |fixture_types|::seed(@mutable program.types);
+    |lowered_program|::init_lowered_program(@mutable program);
+    let mut_u64_ref: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, |lowered_types|::TYPE_U64);
+    let two_ref_params: [u32; 2] = [mut_u64_ref, mut_u64_ref];
+    let two_ref_sig: u32 = hub2_intern_machine_sig(@mutable program.types.pool, @two_ref_params[..], |lowered_types|::TYPE_U64);
+
+    let cb_local: u32 = |lowered_program|::append_local(@mutable program, 30u32, two_ref_sig, true, false);
+    let rx_local: u32 = |lowered_program|::append_local(@mutable program, 31u32, mut_u64_ref, true, false);
+    let ry_local: u32 = |lowered_program|::append_local(@mutable program, 32u32, mut_u64_ref, true, false);
+    let blk: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, blk);
+    let cb_val: u32 = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_PARAM, two_ref_sig, cb_local, 0u32, 0u64);
+    let rx: u32 = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_PARAM, mut_u64_ref, rx_local, 0u32, 0u64);
+    let ry: u32 = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_PARAM, mut_u64_ref, ry_local, 0u32, 0u64);
+    let arg_start: u32 = program.arg_count;
+    require_ok(|lowered_program|::append_arg(@mutable program, rx));
+    require_ok(|lowered_program|::append_arg(@mutable program, ry));
+    let icall: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        blk,
+        |lowered_program|::OP_INDIRECT_CALL,
+        |lowered_types|::TYPE_U64,
+        cb_val,
+        arg_start,
+        2u64
+    );
+    |lowered_program|::set_block_terminator(@mutable program, blk, |lowered_program|::TERM_RETURN, icall, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 10u32,
+            spec_id: 10u32,
+            param_start: 0u32,
+            param_count: 3u32,
+            return_type: |lowered_types|::TYPE_U64,
+            entry_block: blk,
+            block_start: 0u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 3u32,
+            assembly_verbatim: false
+        }
+    );
+
+    |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
+    require_ok(verdict.admitted);
+
+    // Negative twin A1: aliasing both @mutable borrow args to `rx_local` (`cb(rx, rx)`) -> CHECK_REFUSAL_LOAN_CONFLICT.
+    let args_mut: @mutable [u32] = |lowered_program|::args_mut_slice(@mutable program);
+    let second_arg_idx: u64 = (arg_start as u64) +| 1u64;
+    match second_arg_idx < args_mut.length {
+        true -> {
+            args_mut[second_arg_idx] = rx;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+
+    // Part B: Indirect callback waiting/crash/precondition ceilings through full `check_lowered_program`.
+    |lowered_program|::init_lowered_program(@mutable program);
+    |fixture_types|::seed(@mutable program.types);
+    let u64_params: [u32; 1] = [|lowered_types|::TYPE_U64];
+    let u64_sig: u32 = hub2_intern_machine_sig(@mutable program.types.pool, @u64_params[..], |lowered_types|::TYPE_U64);
+    let cb2_local: u32 = |lowered_program|::append_local(@mutable program, 40u32, u64_sig, true, false);
+    let b2: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, b2);
+    let cb2_val: u32 = |lowered_program|::append_inst(@mutable program, b2, |lowered_program|::OP_PARAM, u64_sig, cb2_local, 0u32, 0u64);
+    let arg5: u32 = |lowered_program|::append_inst(@mutable program, b2, |lowered_program|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 5u64);
+    let a2_start: u32 = program.arg_count;
+    require_ok(|lowered_program|::append_arg(@mutable program, arg5));
+    let icall2: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        b2,
+        |lowered_program|::OP_INDIRECT_CALL,
+        |lowered_types|::TYPE_U64,
+        cb2_val,
+        a2_start,
+        1u64
+    );
+    |lowered_program|::set_block_terminator(@mutable program, b2, |lowered_program|::TERM_RETURN, icall2, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 41u32,
+            spec_id: 41u32,
+            param_start: 0u32,
+            param_count: 1u32,
+            return_type: |lowered_types|::TYPE_U64,
+            entry_block: b2,
+            block_start: 0u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 1u32,
+            assembly_verbatim: false
+        }
+    );
+
+    // Precondition `param[0] <= 10` satisfied by `arg5 == 5`.
+    require_ok(|lowered_program|::append_boundary_requires(
+        @mutable program,
+        |lowered_program|::BoundaryRequirementPrecondition {
+            member: 40u32,
+            kind: |lowered_program|::BOUNDARY_REQ_SCALAR_BOUND,
+            param_index: 0u32,
+            upper: true,
+            endpoint: 10i128,
+            ..
+        }
+    ));
+    |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
+    require_ok(verdict.admitted);
+
+    // Negative twin B1: callback suspends (`MODALITY_MAY`), caller is `MODALITY_NEVER` -> CHECK_REFUSAL_MUST_SUSPEND.
+    _ = |lowered_types|::set_waiting(
+        @mutable program.types,
+        39u64,
+        |lowered_types|::WaitingContract {
+            suspend_modality: |semantics|::MODALITY_MAY,
+            block_modality: |semantics|::MODALITY_NEVER,
+            ..
+        }
+    );
+    |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_MUST_SUSPEND);
+
+    // Positive sub-twin B1b: raising caller `suspend_modality = MODALITY_MAY` admits cleanly.
+    _ = |lowered_types|::set_waiting(
+        @mutable program.types,
+        40u64,
+        |lowered_types|::WaitingContract {
+            suspend_modality: |semantics|::MODALITY_MAY,
+            block_modality: |semantics|::MODALITY_NEVER,
+            ..
+        }
+    );
+    |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
+    require_ok(verdict.admitted);
+
+    // Negative twin B2: callback blocks (`MODALITY_MAY`), caller `block_modality == NEVER` -> CHECK_REFUSAL_MUST_BLOCK.
+    _ = |lowered_types|::set_waiting(
+        @mutable program.types,
+        39u64,
+        |lowered_types|::WaitingContract {
+            suspend_modality: |semantics|::MODALITY_NEVER,
+            block_modality: |semantics|::MODALITY_MAY,
+            ..
+        }
+    );
+    |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_MUST_BLOCK);
+    _ = |lowered_types|::set_waiting(@mutable program.types, 39u64, |lowered_types|::WaitingContract { .. });
+
+    // Negative twin B3: callback crashes (`BOUNDARY_CRASH_TRAP`), caller has no crash ceiling -> CHECK_REFUSAL_UNCOVERED_CRASH.
+    _ = |lowered_types|::set_boundary_crash(@mutable program.types, 39u64, |lowered_types|::BOUNDARY_CRASH_TRAP);
+    |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+    _ = |lowered_types|::set_boundary_crash(@mutable program.types, 39u64, 0u8);
+
+    // Negative twin B4: precondition violated (`arg = 25 > 10`) -> CHECK_REFUSAL_PRECONDITION.
+    let insts_mut: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(@mutable program);
+    match arg5 > 0u32 && ((arg5 - 1u32) as u64) < insts_mut.length {
+        true -> {
+            insts_mut[(arg5 - 1u32) as u64].imm_u64 = 25u64;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+}
+
+public machine test_wc_s06_hub2_machine_value_outside_store_twins()
+    satisfies Stage06WiringTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+
+    // Machine 1 (`worker`, sym=10, spec=10): `() -> u64`.
+    // Machine 2 (`apply`, sym=11, spec=11): takes formal `f` (sym=12, `plain_closed = true`).
+    // Machine 3 (`main`, sym=13, spec=13): passes `OP_MACHINE_VALUE(worker)` DIRECTLY to `OP_CALL(apply)` (NO `OP_STORE_LOCAL`!).
+    |fixture_types|::seed(@mutable program.types);
+    |lowered_program|::init_lowered_program(@mutable program);
+    let empty_params: [u32; 1] = [0u32];
+    let fn_sig: u32 = hub2_intern_machine_sig(@mutable program.types.pool, @empty_params[0u64..0u64], |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 9u64, fn_sig);
+    _ = |lowered_types|::set_callable_contract(@mutable program.types, 11u64, |lowered_types|::CallableContract { plain_closed: true,.. });
+
+    // Machine 1: worker
+    let b1: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, b1);
+    let w_ret: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 7u64);
+    |lowered_program|::set_block_terminator(@mutable program, b1, |lowered_program|::TERM_RETURN, w_ret, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 10u32,
+            spec_id: 10u32,
+            param_start: 0u32,
+            param_count: 0u32,
+            return_type: |lowered_types|::TYPE_U64,
+            entry_block: b1,
+            block_start: 0u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 0u32,
+            assembly_verbatim: false
+        }
+    );
+
+    // Machine 2: apply(f: () -> u64) -> u64
+    let f_param: u32 = |lowered_program|::append_local(@mutable program, 12u32, fn_sig, true, false);
+    let b2: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, b2);
+    _ = |lowered_program|::append_inst(@mutable program, b2, |lowered_program|::OP_PARAM, fn_sig, f_param, 0u32, 0u64);
+    let a_ret: u32 = |lowered_program|::append_inst(@mutable program, b2, |lowered_program|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 1u64);
+    |lowered_program|::set_block_terminator(@mutable program, b2, |lowered_program|::TERM_RETURN, a_ret, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 11u32,
+            spec_id: 11u32,
+            param_start: 0u32,
+            param_count: 1u32,
+            return_type: |lowered_types|::TYPE_U64,
+            entry_block: b2,
+            block_start: 1u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 1u32,
+            assembly_verbatim: false
+        }
+    );
+
+    // Machine 3: main() -> apply(worker) directly via OP_MACHINE_VALUE (no OP_STORE_LOCAL).
+    let b3: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, b3);
+    let mv: u32 = |lowered_program|::append_inst(@mutable program, b3, |lowered_program|::OP_MACHINE_VALUE, fn_sig, 10u32, 10u32, 0u64);
+    let call_arg_start: u32 = program.arg_count;
+    require_ok(|lowered_program|::append_arg(@mutable program, mv));
+    let call_res: u32 = |lowered_program|::append_inst(@mutable program, b3, |lowered_program|::OP_CALL, |lowered_types|::TYPE_U64, 11u32, call_arg_start, 1u64);
+    |lowered_program|::set_block_terminator(@mutable program, b3, |lowered_program|::TERM_RETURN, call_res, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 13u32,
+            spec_id: 13u32,
+            param_start: 1u32,
+            param_count: 0u32,
+            return_type: |lowered_types|::TYPE_U64,
+            entry_block: b3,
+            block_start: 2u32,
+            block_count: 1u32,
+            local_start: 1u32,
+            local_count: 0u32,
+            assembly_verbatim: false
+        }
+    );
+
+    // Positive twin 1: non-crashing `worker` passed directly to closed formal `f` -> admitted.
+    |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
+    require_ok(verdict.admitted);
+
+    // Negative twin 1: `worker` crashes with `Trap` -> refused CHECK_REFUSAL_UNCOVERED_CRASH even without OP_STORE_LOCAL!
+    require_ok(|lowered_program|::append_crash_route(
+        @mutable program,
+        |lowered_program|::LoweredCrashRoute {
+            machine_id: 1u32,
+            cause: |lowered_program|::CRASH_TRAP,
+            guaranteed: false,
+            ..
+        },
+        0u32
+    ));
+    |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+
+    // Negative twin 2: standalone OP_MACHINE_VALUE (no OP_CALL, no OP_STORE_LOCAL) when symbol itself is `plain_closed` -> refused!
+    |lowered_program|::init_lowered_program(@mutable program);
+    |fixture_types|::seed(@mutable program.types);
+    let fn_sig2: u32 = hub2_intern_machine_sig(@mutable program.types.pool, @empty_params[0u64..0u64], |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 19u64, fn_sig2);
+    _ = |lowered_types|::set_callable_contract(@mutable program.types, 19u64, |lowered_types|::CallableContract { plain_closed: true,.. });
+    let sb1: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, sb1);
+    let sw_ret: u32 = |lowered_program|::append_inst(@mutable program, sb1, |lowered_program|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |lowered_program|::set_block_terminator(@mutable program, sb1, |lowered_program|::TERM_RETURN, sw_ret, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 20u32,
+            spec_id: 20u32,
+            param_start: 0u32,
+            param_count: 0u32,
+            return_type: |lowered_types|::TYPE_U64,
+            entry_block: sb1,
+            block_start: 0u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 0u32,
+            assembly_verbatim: false
+        }
+    );
+    let sb2: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, sb2);
+    _ = |lowered_program|::append_inst(@mutable program, sb2, |lowered_program|::OP_MACHINE_VALUE, fn_sig2, 20u32, 20u32, 0u64);
+    let sm_ret: u32 = |lowered_program|::append_inst(@mutable program, sb2, |lowered_program|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |lowered_program|::set_block_terminator(@mutable program, sb2, |lowered_program|::TERM_RETURN, sm_ret, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 21u32,
+            spec_id: 21u32,
+            param_start: 0u32,
+            param_count: 0u32,
+            return_type: |lowered_types|::TYPE_U64,
+            entry_block: sb2,
+            block_start: 1u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 0u32,
+            assembly_verbatim: false
+        }
+    );
+    require_ok(|lowered_program|::append_crash_route(
+        @mutable program,
+        |lowered_program|::LoweredCrashRoute {
+            machine_id: 1u32,
+            cause: |lowered_program|::CRASH_ABORT,
+            guaranteed: false,
+            ..
+        },
+        0u32
+    ));
+    |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+}
+
+public machine test_wc_s06_hub2_callback_delegations_twins()
+    satisfies Stage06WiringTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+
+    |fixture_types|::seed(@mutable program.types);
+    |lowered_program|::init_lowered_program(@mutable program);
+    let blk: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, blk);
+    let ret: u32 = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |lowered_program|::set_block_terminator(@mutable program, blk, |lowered_program|::TERM_RETURN, ret, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 60u32,
+            spec_id: 60u32,
+            param_start: 0u32,
+            param_count: 0u32,
+            return_type: |lowered_types|::TYPE_U64,
+            entry_block: blk,
+            block_start: 0u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 0u32,
+            assembly_verbatim: false
+        }
+    );
+
+    // Selected callback sym 61 may diverge; machine 1 (sym 60) delegates `CALLBACK_AXIS_TERMINATES`.
+    _ = |lowered_types|::set_callable_contract(@mutable program.types, 60u64, |lowered_types|::CallableContract { may_diverge: true,.. });
+    _ = |dynamic_buffer|::push_in_place::<|lowered_program|::CallbackEdge>(
+        @mutable program.callback_edges,
+        |lowered_program|::CallbackEdge { target: 60u32, selected: 61u32, formal: 1u32 }
+    );
+    require_ok(|lowered_program|::append_callback_delegation(
+        @mutable program,
+        |lowered_program|::LoweredCallbackDelegation {
+            machine_id: 1u32,
+            axis: |s6_cb|::CALLBACK_AXIS_TERMINATES,
+            binding_len: 2u32,
+            mapped: true,
+            fact_count: 1u16,
+            ..
+        },
+        0u32
+    ));
+
+    // Negative twin 1: terminating owner (may_diverge = false) delegating to diverging callback -> CHECK_REFUSAL_TERMINATION_CEILING.
+    |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_TERMINATION_CEILING);
+
+    // Positive twin 1: diverging owner (may_diverge = true) admits delegation cleanly.
+    _ = |lowered_program|::set_progress(@mutable program, 0u64, |lowered_program|::MachineProgress { may_diverge: true,.. });
+    |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
+    require_ok(verdict.admitted);
+
+    // Negative twin 2: `CALLBACK_AXIS_SUSPENDS` delegating to suspending callback on NEVER owner -> CHECK_REFUSAL_MUST_SUSPEND.
+    _ = |lowered_types|::set_waiting(
+        @mutable program.types,
+        60u64,
+        |lowered_types|::WaitingContract {
+            suspend_modality: |semantics|::MODALITY_MAY,
+            block_modality: |semantics|::MODALITY_NEVER,
+            ..
+        }
+    );
+    require_ok(|lowered_program|::set_callback_delegations_at(
+        @mutable program,
+        0u64,
+        |lowered_program|::LoweredCallbackDelegation {
+            machine_id: 1u32,
+            axis: |s6_cb|::CALLBACK_AXIS_SUSPENDS,
+            binding_len: 2u32,
+            mapped: true,
+            fact_count: 1u16,
+            ..
+        }
+    ));
+    |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_MUST_SUSPEND);
+
+    // Negative twin 3: invalid axis (99u8) -> CHECK_REFUSAL_INVALID_POLICY.
+    require_ok(|lowered_program|::set_callback_delegations_at(
+        @mutable program,
+        0u64,
+        |lowered_program|::LoweredCallbackDelegation {
+            machine_id: 1u32,
+            axis: 99u8,
+            binding_len: 2u32,
+            mapped: true,
+            fact_count: 1u16,
+            ..
+        }
+    ));
+    |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
+
+    // Negative twin 4: out-of-range delegation owner `machine_id == 99u32` -> CHECK_REFUSAL_INVALID_POLICY.
+    require_ok(|lowered_program|::set_callback_delegations_at(
+        @mutable program,
+        0u64,
+        |lowered_program|::LoweredCallbackDelegation {
+            machine_id: 99u32,
+            axis: |s6_cb|::CALLBACK_AXIS_TERMINATES,
+            binding_len: 2u32,
+            mapped: true,
+            fact_count: 1u16,
+            ..
+        }
+    ));
+    |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
+
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+}
+
+public machine test_wc_s06_hub2_static_reach_and_carried_form_twins()
+    satisfies Stage06WiringTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+
+    // Part A: `verify_call_reach_verdict` (`static_reach::resolve_call_reach_into` hub wiring).
+    let summaries: [|s6_static_reach|::StaticReachSummaryRow; 1] = [|s6_static_reach|::StaticReachSummaryRow { machine_id: 2u64, concrete_start: 0u64, concrete_count: 1u64, param_start: 0u64, param_count: 1u64 }];
+    let concrete_pool: [u64; 1] = [10u64];
+    let param_pool: [u64; 1] = [0u64];
+    let apps: [|s6_static_reach|::StaticReachCallAppRow; 1] = [|s6_static_reach|::StaticReachCallAppRow { caller: 1u64, site_block: 1u64, site_inst: 3u64, callee: 2u64, arg_start: 0u64, arg_count: 1u64 }];
+    let args: [|s6_static_reach|::StaticReachCallArgRow; 1] = [|s6_static_reach|::StaticReachCallArgRow { param_index: 0u64, concrete_start: 0u64, concrete_count: 1u64, forwarded_start: 0u64, forwarded_count: 0u64 }];
+    let arg_services: [u64; 1] = [20u64];
+    let empty_u64: [u64; 1] = [0u64];
+    let empty_ceilings: [|s6_static_reach|::RequirementReachCeilingRow; 1] = [|s6_static_reach|::RequirementReachCeilingRow { .. }];
+    let allowed_ok: [u64; 3] = [10u64, 20u64, 30u64];
+    let allowed_narrow: [u64; 1] = [10u64];
+    mutable out_buf: [u64; 4];
+
+    // Positive twin A1: resolved `{10, 20}` fits inside caller ceiling `{10, 20, 30}` -> admitted.
+    hub2_reset_verdict(@mutable verdict);
+    let r_ok: |s6_static_reach|::CallReachOutcome = |s6_machine_checks|::verify_call_reach_verdict(
+        1u32,
+        1u32,
+        3u32,
+        2u64,
+        false,
+        true,
+        @allowed_ok[..],
+        @summaries[..],
+        @concrete_pool[..],
+        @param_pool[..],
+        @apps[..],
+        @args[..],
+        @arg_services[..],
+        @empty_u64[0u64..0u64],
+        @empty_ceilings[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable out_buf[..],
+        @mutable verdict
+    );
+    require_ok(|cverdict|::is_ok(@verdict) && r_ok.status == |s6_static_reach|::CALL_REACH_OK && r_ok.service_count == 2u64 && !r_ok.open);
+
+    // Negative twin A1: resolved `{10, 20}` exceeds caller ceiling `{10}` -> CHECK_REFUSAL_INVALID_POLICY.
+    hub2_reset_verdict(@mutable verdict);
+    _ = |s6_machine_checks|::verify_call_reach_verdict(
+        1u32,
+        1u32,
+        3u32,
+        2u64,
+        false,
+        true,
+        @allowed_narrow[..],
+        @summaries[..],
+        @concrete_pool[..],
+        @param_pool[..],
+        @apps[..],
+        @args[..],
+        @arg_services[..],
+        @empty_u64[0u64..0u64],
+        @empty_ceilings[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable out_buf[..],
+        @mutable verdict
+    );
+    require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY && verdict.refusal.related_id == 20u32);
+
+    // Negative twin A2: call application callee mismatch (`callee = 99` vs app `callee = 2`) -> CALL_REACH_REFUSED -> CHECK_REFUSAL_INVALID_POLICY.
+    hub2_reset_verdict(@mutable verdict);
+    let r_bad: |s6_static_reach|::CallReachOutcome = |s6_machine_checks|::verify_call_reach_verdict(
+        1u32,
+        1u32,
+        3u32,
+        99u64,
+        false,
+        true,
+        @allowed_ok[..],
+        @summaries[..],
+        @concrete_pool[..],
+        @param_pool[..],
+        @apps[..],
+        @args[..],
+        @arg_services[..],
+        @empty_u64[0u64..0u64],
+        @empty_ceilings[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable out_buf[..],
+        @mutable verdict
+    );
+    require_ok(!|cverdict|::is_ok(@verdict) && r_bad.status == |s6_static_reach|::CALL_REACH_REFUSED && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
+
+    // Negative twin A3: forwarded requirement with `CEILING_KIND_INFERRED` (`open == true`) under closed caller ceiling -> CHECK_REFUSAL_INVALID_POLICY.
+    let fwd_args: [|s6_static_reach|::StaticReachCallArgRow; 1] = [|s6_static_reach|::StaticReachCallArgRow { param_index: 0u64, concrete_start: 0u64, concrete_count: 0u64, forwarded_start: 0u64, forwarded_count: 1u64 }];
+    let fwd_reqs: [u64; 1] = [500u64];
+    let open_ceilings: [|s6_static_reach|::RequirementReachCeilingRow; 1] = [|s6_static_reach|::RequirementReachCeilingRow { requirement_id: 500u64, ceiling_kind: |s6_static_reach|::CEILING_KIND_INFERRED, service_start: 0u64, service_count: 0u64 }];
+    hub2_reset_verdict(@mutable verdict);
+    let r_open: |s6_static_reach|::CallReachOutcome = |s6_machine_checks|::verify_call_reach_verdict(
+        1u32,
+        1u32,
+        3u32,
+        2u64,
+        false,
+        true,
+        @allowed_ok[..],
+        @summaries[..],
+        @concrete_pool[..],
+        @param_pool[..],
+        @apps[..],
+        @fwd_args[..],
+        @empty_u64[0u64..0u64],
+        @fwd_reqs[..],
+        @open_ceilings[..],
+        @empty_u64[0u64..0u64],
+        @mutable out_buf[..],
+        @mutable verdict
+    );
+    require_ok(!|cverdict|::is_ok(@verdict) && r_open.status == |s6_static_reach|::CALL_REACH_OK && r_open.open && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
+
+    // Part B: `verify_carried_form_verdict` & `check_carried_forms_batch` (`witnesses::verify_carried_form_compatibility` hub wiring).
+    let spec_ok: |s6_witnesses|::CarriedFormShape = |s6_witnesses|::CarriedFormShape {
+        template_id: 7u64,
+        block_count: 4u64,
+        param_count: 2u64,
+        examined_ok: true
+    };
+    let form_ok: |s6_witnesses|::CarriedFormShape = |s6_witnesses|::CarriedFormShape {
+        template_id: 7u64,
+        block_count: 4u64,
+        param_count: 2u64,
+        examined_ok: true
+    };
+    let form_unexamined: |s6_witnesses|::CarriedFormShape = |s6_witnesses|::CarriedFormShape {
+        template_id: 7u64,
+        block_count: 4u64,
+        param_count: 2u64,
+        examined_ok: false
+    };
+    let form_bad_blocks: |s6_witnesses|::CarriedFormShape = |s6_witnesses|::CarriedFormShape {
+        template_id: 7u64,
+        block_count: 5u64,
+        param_count: 2u64,
+        examined_ok: true
+    };
+    let form_bad_params: |s6_witnesses|::CarriedFormShape = |s6_witnesses|::CarriedFormShape {
+        template_id: 7u64,
+        block_count: 4u64,
+        param_count: 3u64,
+        examined_ok: true
+    };
+    let spec_zero_tpl: |s6_witnesses|::CarriedFormShape = |s6_witnesses|::CarriedFormShape {
+        template_id: 0u64,
+        block_count: 4u64,
+        param_count: 2u64,
+        examined_ok: true
+    };
+
+    hub2_reset_verdict(@mutable verdict);
+    require_ok(|s6_machine_checks|::verify_carried_form_verdict(1u32, spec_ok, form_ok, @mutable verdict));
+    require_ok(|cverdict|::is_ok(@verdict));
+
+    hub2_reset_verdict(@mutable verdict);
+    require_ok(!|s6_machine_checks|::verify_carried_form_verdict(1u32, spec_ok, form_unexamined, @mutable verdict));
+    require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
+
+    hub2_reset_verdict(@mutable verdict);
+    require_ok(!|s6_machine_checks|::verify_carried_form_verdict(1u32, spec_ok, form_bad_blocks, @mutable verdict));
+    require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
+
+    hub2_reset_verdict(@mutable verdict);
+    require_ok(!|s6_machine_checks|::verify_carried_form_verdict(1u32, spec_ok, form_bad_params, @mutable verdict));
+    require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
+
+    hub2_reset_verdict(@mutable verdict);
+    require_ok(!|s6_machine_checks|::verify_carried_form_verdict(1u32, spec_zero_tpl, spec_zero_tpl, @mutable verdict));
+    require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
+
+    let batch_s: [|s6_witnesses|::CarriedFormShape; 2] = [spec_ok, spec_ok];
+    let batch_g: [|s6_witnesses|::CarriedFormShape; 1] = [form_ok];
+    hub2_reset_verdict(@mutable verdict);
+    |s6_machine_checks|::check_carried_forms_batch(@batch_s[..], @batch_g[..], @mutable verdict);
+    require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
+
+    |cverdict|::verdict_release(move verdict);
 }

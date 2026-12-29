@@ -47,6 +47,7 @@ use invocations/boundary_checks.omg;
 use results/result_checks.omg;
 use engine/verdict_checks.omg;
 use invocations/crash_contracts.omg;
+use invocations/callback_contracts.omg;
 use invocations/unsafe_atoms.omg;
 use bounds/element_bounds.omg;
 use invocations/call_guarantees.omg;
@@ -8440,6 +8441,18 @@ machine check_instruction(
                     let first: u64 = |lowered_types|::type_data_a(@facts.pool, signature) as u64;
                     match |cverdict|::is_ok(verdict) {
                         true -> {
+                            check_sig_machine_value_args(
+                                program,
+                                facts,
+                                first,
+                                instruction.arg_b as u64,
+                                instruction.imm_u64,
+                                machine_idx,
+                                block_idx,
+                                instruction_id,
+                                workspace,
+                                verdict
+                            );
                             |borrow_checks|::finish_call_borrows(program, facts, instruction, instruction_id, block_idx, first, states, workspace);
                             |boundary_checks|::check_boundary_crash(
                                 program,
@@ -8537,7 +8550,18 @@ machine check_instruction(
         },
         operation_code == |lowered_program|::OP_MACHINE_VALUE -> {
             match |instruction_shapes|::valid_machine_value(program, facts, instruction) {
-                true -> {},
+                true ->
+                    |instruction_shapes|::check_callable_binding(
+                        program,
+                        facts,
+                        |lowered_program|::LoweredLocal { sym_id: instruction.arg_b, type_id: instruction.type_id, .. },
+                        instruction,
+                        machine_idx,
+                        block_idx,
+                        instruction_id,
+                        workspace,
+                        verdict
+                    ),
                 false ->
                     |cverdict|::record_refusal(
                         verdict,
@@ -8888,12 +8912,67 @@ machine check_instruction(
                                         instruction.arg_a
                                     ),
                                 _ -> {
+                                    check_sig_machine_value_args(
+                                        program,
+                                        facts,
+                                        parameter_start,
+                                        instruction.arg_b as u64,
+                                        parameter_count,
+                                        machine_idx,
+                                        block_idx,
+                                        instruction_id,
+                                        workspace,
+                                        verdict
+                                    );
                                     let stored_spec: u32 = |lowered_program|::stored_callee(
                                         program,
                                         |lowered_program|::blocks_at(program, call_block -| 1).inst_start as u64,
                                         inst_slot
                                     );
-                                    match stored_spec != |lowered_program|::MACHINE_NONE {
+                                    match |cverdict|::is_ok(verdict) {
+                                        true -> {
+                                            let caller_ceiling: |callback_contracts|::CallerCeilingSummary = build_caller_ceiling_summary(
+                                                program,
+                                                facts,
+                                                machine_idx,
+                                                workspace
+                                            );
+                                            let explicit_callee: |callback_contracts|::IndirectCalleeContract = build_indirect_callee_contract(
+                                                program,
+                                                facts,
+                                                machine_idx,
+                                                stored_spec,
+                                                workspace
+                                            );
+                                            check_indirect_call_borrow_aliasing(
+                                                program,
+                                                facts,
+                                                instruction.arg_b as u64,
+                                                parameter_count,
+                                                machine_idx,
+                                                block_idx,
+                                                instruction_id,
+                                                instruction.arg_a,
+                                                verdict
+                                            );
+                                            match |cverdict|::is_ok(verdict) {
+                                                true ->
+                                                    |callback_contracts|::check_indirect_call_contract(
+                                                        program,
+                                                        facts,
+                                                        machine_idx,
+                                                        block_idx,
+                                                        instruction_id,
+                                                        caller_ceiling,
+                                                        explicit_callee,
+                                                        verdict
+                                                    ),
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                    match |cverdict|::is_ok(verdict) && stored_spec != |lowered_program|::MACHINE_NONE {
                                         true -> {
                                             let stored_id: u32 = |lowered_program|::find_machine_by_spec(program, stored_spec);
                                             match |instruction_shapes|::valid_stored_contract(
@@ -9009,6 +9088,22 @@ machine check_instruction(
                                         workspace,
                                         verdict
                                     );
+                                    match |cverdict|::is_ok(verdict) {
+                                        true ->
+                                            check_call_machine_value_args(
+                                                program,
+                                                facts,
+                                                callee,
+                                                instruction.arg_b as u64,
+                                                instruction.imm_u64,
+                                                machine_idx,
+                                                block_idx,
+                                                instruction_id,
+                                                workspace,
+                                                verdict
+                                            ),
+                                        false -> {}
+                                    };
                                     |call_preconditions|::check_preconditions(
                                         program,
                                         facts,
@@ -16358,21 +16453,25 @@ machine check_descriptor_op_obligations(
                                     let kb_val: u64 = |check_workspace|::val_kb_value_at(workspace, buf_slot);
                                     let kb_aligned_16: bool8 = (kb_mask & 15u64) == 15u64 && (kb_val & 15u64) == 0u64;
                                     let col_len: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, buf_slot);
-                                    let buf_bytes: u64 = match {
-                                        col_len.known && col_len.minimum >= 0i128 && col_len.minimum <= 18446744073709551615i128 -> col_len.minimum as u64,
-                                        buf_ty == |lowered_types|::TYPE_ADDRESS -> 512u64,
-                                        buf_kind == |lowered_types|::TY_KIND_REFERENCE -> {
-                                            let referent: u32 = |lowered_types|::type_data_a(@facts.pool, buf_ty);
-                                            match |lowered_types|::type_kind(@facts.pool, referent) == |lowered_types|::TY_KIND_ARRAY {
-                                                true ->
-                                                    match |lowered_types|::array_length(@facts.pool, referent) {
-                                                        |lowered_types|::FixedArrayLength::Literal { value } -> value,
-                                                        _ -> 0u64
-                                                    },
+                                    let buf_bytes: u64 = match col_len.known && col_len.minimum >= 0i128 && col_len.minimum <= 18446744073709551615i128 {
+                                        true -> col_len.minimum as u64,
+                                        false ->
+                                            match buf_kind == |lowered_types|::TY_KIND_REFERENCE {
+                                                true -> {
+                                                    let referent: u32 = |lowered_types|::type_data_a(@facts.pool, buf_ty);
+                                                    match |lowered_types|::type_kind(@facts.pool, referent) == |lowered_types|::TY_KIND_ARRAY {
+                                                        true ->
+                                                            match |lowered_types|::array_length(@facts.pool, referent) {
+                                                                |lowered_types|::FixedArrayLength::Literal { value } -> value,
+                                                                |lowered_types|::FixedArrayLength::Missing -> 0u64,
+                                                                |lowered_types|::FixedArrayLength::Deferred -> 0u64,
+                                                                |lowered_types|::FixedArrayLength::ConstParameter { .. } -> 0u64
+                                                            },
+                                                        false -> 512u64
+                                                    }
+                                                },
                                                 false -> 512u64
                                             }
-                                        },
-                                        _ -> 512u64
                                     };
                                     let fx_verdict: |asm_obl|::AsmObligationVerdict = |asm_obl|::check_fx_state_buffer_alignment(
                                         buf_bytes,
@@ -16975,5 +17074,452 @@ machine zeroed_structural_satisfies_invariants(
             }
         };
         outcome
+    }
+}
+
+// ============================================================================
+// WC-S06-HUB2: Indirect-call ceiling summaries & direct OP_MACHINE_VALUE arg
+// callable-binding checks (`#30182` callback_contracts + SG-01/HO-02).
+// ============================================================================
+
+machine service_row_to_mask(
+    symbols: @[u64],
+    index: u64,
+    acc: u64
+) -> u64
+    requires index <= symbols.length
+    terminates by symbols.length - index
+{
+    transition {
+        index >= symbols.length -> acc,
+        symbols[index] < 63u64 -> service_row_to_mask(symbols, index + 1u64, acc | (1u64 << symbols[index])),
+        _ -> service_row_to_mask(symbols, index + 1u64, acc)
+    }
+}
+
+machine service_row_contains_symbol(
+    symbols: @[u64],
+    index: u64,
+    target: u64
+) -> bool8
+    requires index <= symbols.length
+    terminates by symbols.length - index
+{
+    transition {
+        index >= symbols.length -> false,
+        symbols[index] == target -> true,
+        _ -> service_row_contains_symbol(symbols, index + 1u64, target)
+    }
+}
+
+machine callee_has_uncovered_high_service(
+    callee_symbols: @[u64],
+    caller_symbols: @[u64],
+    index: u64
+) -> bool8
+    requires index <= callee_symbols.length
+    terminates by callee_symbols.length - index
+{
+    let in_range: bool8 = index < callee_symbols.length;
+    let is_uncovered: bool8 = match in_range {
+        true -> callee_symbols[index] >= 63u64 && !service_row_contains_symbol(caller_symbols, 0u64, callee_symbols[index]),
+        false -> false
+    };
+    transition {
+        index >= callee_symbols.length -> false,
+        is_uncovered -> true,
+        _ -> callee_has_uncovered_high_service(callee_symbols, caller_symbols, index + 1u64)
+    }
+}
+
+machine build_caller_ceiling_summary(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    machine_idx: u32,
+    workspace: @|check_workspace|::MachineCheckWorkspace
+) -> |callback_contracts|::CallerCeilingSummary {
+    let slot: u64 = (machine_idx as u64) -| 1u64;
+    let valid_machine: bool8 = machine_idx > 0u32 && slot < (program.machine_count as u64) && slot < program.machines.length;
+    let caller_sym: u64 = match valid_machine {
+        true -> |lowered_program|::machines_at(program, slot).sym_id as u64,
+        false -> 0u64
+    };
+    let has_sym: bool8 = caller_sym > 0u64 && caller_sym <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT;
+    let sym_contract: |lowered_types|::CallableContract = match has_sym {
+        true -> |lowered_types|::callable_contract_at(facts, caller_sym - 1u64),
+        false -> |lowered_types|::CallableContract { .. }
+    };
+    let caller_wait: |lowered_types|::WaitingContract = match has_sym {
+        true -> |lowered_types|::waiting_at(facts, caller_sym - 1u64),
+        false -> |lowered_types|::WaitingContract { .. }
+    };
+    let caller_may_diverge: bool8 = sym_contract.may_diverge || (valid_machine && slot < program.machine_meta.length && |lowered_program|::progress_at(
+        program,
+        slot
+    ).may_diverge);
+    let crash_contract: |check_workspace|::CrashContract = |crash_contracts|::contract_for(workspace, machine_idx);
+    let trap_bit: u8 = match crash_contract.trap.may_crash {
+        true -> |lowered_types|::BOUNDARY_CRASH_TRAP,
+        false -> 0u8
+    };
+    let abort_bit: u8 = match crash_contract.abort.may_crash {
+        true -> |lowered_types|::BOUNDARY_CRASH_ABORT,
+        false -> 0u8
+    };
+    let sym_crash_bits: u8 = match has_sym {
+        true -> |lowered_types|::boundary_crash_at(facts, caller_sym - 1u64),
+        false -> 0u8
+    };
+    let authored_reach: bool8 = valid_machine && |lowered_program|::service_row_authored(@program.reach, slot);
+    let caller_mask: u64 = match valid_machine {
+        true -> service_row_to_mask(|lowered_program|::service_row_symbols(@program.reach, slot), 0u64, 0u64),
+        false -> 0u64
+    };
+    |callback_contracts|::CallerCeilingSummary {
+        may_diverge: caller_may_diverge,
+        suspend_modality: caller_wait.suspend_modality,
+        block_modality: caller_wait.block_modality,
+        allowed_crashes: trap_bit | abort_bit | sym_crash_bits,
+        has_explicit_service_ceiling: authored_reach || sym_contract.service_reach_is_explicit,
+        service_mask: caller_mask
+    }
+}
+
+machine build_indirect_callee_contract(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    caller_machine_idx: u32,
+    stored_spec: u32,
+    workspace: @|check_workspace|::MachineCheckWorkspace
+) -> |callback_contracts|::IndirectCalleeContract {
+    let stored_id: u32 = match stored_spec != |lowered_program|::MACHINE_NONE {
+        true -> |lowered_program|::find_machine_by_spec(program, stored_spec),
+        false -> 0u32
+    };
+    let slot: u64 = (stored_id as u64) -| 1u64;
+    let valid_callee: bool8 = stored_id > 0u32 && slot < (program.machine_count as u64) && slot < program.machines.length;
+    let outcome: |callback_contracts|::IndirectCalleeContract = match !valid_callee {
+        true -> |callback_contracts|::IndirectCalleeContract { .. },
+        false -> {
+            let callee_sym: u64 = |lowered_program|::machines_at(program, slot).sym_id as u64;
+            let has_sym: bool8 = callee_sym > 0u64 && callee_sym <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT;
+            let sym_contract: |lowered_types|::CallableContract = match has_sym {
+                true -> |lowered_types|::callable_contract_at(facts, callee_sym - 1u64),
+                false -> |lowered_types|::CallableContract { .. }
+            };
+            let callee_wait: |lowered_types|::WaitingContract = match has_sym {
+                true -> |lowered_types|::waiting_at(facts, callee_sym - 1u64),
+                false -> |lowered_types|::WaitingContract { .. }
+            };
+            let callee_may_diverge: bool8 = sym_contract.may_diverge || (slot < program.machine_meta.length && |lowered_program|::progress_at(program, slot).may_diverge);
+            let crash_contract: |check_workspace|::CrashContract = |crash_contracts|::contract_for(workspace, stored_id);
+            let trap_bit: u8 = match crash_contract.trap.may_crash {
+                true -> |lowered_types|::BOUNDARY_CRASH_TRAP,
+                false -> 0u8
+            };
+            let abort_bit: u8 = match crash_contract.abort.may_crash {
+                true -> |lowered_types|::BOUNDARY_CRASH_ABORT,
+                false -> 0u8
+            };
+            let sym_crash_bits: u8 = match has_sym {
+                true -> |lowered_types|::boundary_crash_at(facts, callee_sym - 1u64),
+                false -> 0u8
+            };
+            let callee_row: @[u64] = |lowered_program|::service_row_symbols(@program.reach, slot);
+            let callee_authored: bool8 = |lowered_program|::service_row_authored(@program.reach, slot);
+            let low_mask: u64 = service_row_to_mask(callee_row, 0u64, 0u64);
+            let caller_slot: u64 = (caller_machine_idx as u64) -| 1u64;
+            let high_uncovered: bool8 = match caller_machine_idx > 0u32 && caller_slot < (program.machine_count as u64) {
+                true -> callee_has_uncovered_high_service(callee_row, |lowered_program|::service_row_symbols(@program.reach, caller_slot), 0u64),
+                false -> false
+            };
+            let full_mask: u64 = match high_uncovered {
+                true -> low_mask | (1u64 << 63u64),
+                false -> low_mask
+            };
+            |callback_contracts|::IndirectCalleeContract {
+                has_explicit_service_reach: callee_authored || callee_row.length > 0u64 || sym_contract.service_reach_is_explicit,
+                required_service_mask: full_mask,
+                crash_mask: trap_bit | abort_bit | sym_crash_bits,
+                suspend_modality: callee_wait.suspend_modality,
+                block_modality: callee_wait.block_modality,
+                may_diverge: callee_may_diverge
+            }
+        }
+    };
+    outcome
+}
+
+// Enforces `check_callable_binding` for direct `OP_MACHINE_VALUE` arguments
+// passed to `OP_CALL` without an intermediate `OP_STORE_LOCAL`.
+machine check_call_machine_value_args(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    callee: |lowered_program|::LoweredMachine,
+    arg_start: u64,
+    arg_count: u64,
+    machine_idx: u32,
+    block_idx: u32,
+    instruction_id: u32,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let param_start: u64 = callee.param_start as u64;
+    let valid_spans: bool8 = arg_start <= program.args.length && arg_count <= program.args.length - arg_start && param_start <= program.locals.length
+        && arg_count <= program.locals.length - param_start;
+    transition valid_spans {
+        false -> {},
+        true -> step_call_mv_args(program, facts, param_start, arg_start, arg_count, 0u64, machine_idx, block_idx, instruction_id, workspace, verdict)
+    }
+
+    machine step_call_mv_args(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        param_start: u64,
+        arg_start: u64,
+        arg_count: u64,
+        offset: u64,
+        machine_idx: u32,
+        block_idx: u32,
+        instruction_id: u32,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        requires arg_start <= program.args.length && arg_count <= program.args.length - arg_start
+        requires param_start <= program.locals.length && arg_count <= program.locals.length - param_start
+        requires offset <= arg_count
+        terminates by arg_count - offset
+    {
+        match offset < arg_count && |cverdict|::is_ok(verdict) {
+            false -> {},
+            true -> {
+                let arg_ssa: u32 = |lowered_program|::args_at(program, arg_start + offset);
+                let arg_slot: u64 = (arg_ssa as u64) -| 1u64;
+                match arg_ssa > 0u32 && arg_slot < (program.inst_count as u64) && arg_slot < program.insts.length {
+                    true -> {
+                        let arg_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, arg_slot);
+                        match arg_inst.op == |lowered_program|::OP_MACHINE_VALUE {
+                            true -> {
+                                let formal_local: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, param_start + offset);
+                                |instruction_shapes|::check_callable_binding(
+                                    program,
+                                    facts,
+                                    formal_local,
+                                    arg_inst,
+                                    machine_idx,
+                                    block_idx,
+                                    instruction_id,
+                                    workspace,
+                                    verdict
+                                );
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+            }
+        };
+        let still_ok: bool8 = |cverdict|::is_ok(verdict);
+        transition offset < arg_count && still_ok {
+            true ->
+                step_call_mv_args(program, facts, param_start, arg_start, arg_count, offset + 1u64, machine_idx, block_idx, instruction_id, workspace, verdict),
+            false -> {}
+        }
+    }
+}
+
+// Enforces `check_callable_binding` for direct `OP_MACHINE_VALUE` arguments
+// passed to `OP_INDIRECT_CALL` / `OP_BOUNDARY_CALL` against signature parameter types.
+machine check_sig_machine_value_args(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    param_start: u64,
+    arg_start: u64,
+    arg_count: u64,
+    machine_idx: u32,
+    block_idx: u32,
+    instruction_id: u32,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let valid_spans: bool8 = arg_start <= program.args.length && arg_count <= program.args.length - arg_start && param_start <= facts.pool.args.length
+        && arg_count <= facts.pool.args.length - param_start;
+    transition valid_spans {
+        false -> {},
+        true -> step_sig_mv_args(program, facts, param_start, arg_start, arg_count, 0u64, machine_idx, block_idx, instruction_id, workspace, verdict)
+    }
+
+    machine step_sig_mv_args(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        param_start: u64,
+        arg_start: u64,
+        arg_count: u64,
+        offset: u64,
+        machine_idx: u32,
+        block_idx: u32,
+        instruction_id: u32,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        requires arg_start <= program.args.length && arg_count <= program.args.length - arg_start
+        requires param_start <= facts.pool.args.length && arg_count <= facts.pool.args.length - param_start
+        requires offset <= arg_count
+        terminates by arg_count - offset
+    {
+        match offset < arg_count && |cverdict|::is_ok(verdict) {
+            false -> {},
+            true -> {
+                let arg_ssa: u32 = |lowered_program|::args_at(program, arg_start + offset);
+                let arg_slot: u64 = (arg_ssa as u64) -| 1u64;
+                match arg_ssa > 0u32 && arg_slot < (program.inst_count as u64) && arg_slot < program.insts.length {
+                    true -> {
+                        let arg_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, arg_slot);
+                        match arg_inst.op == |lowered_program|::OP_MACHINE_VALUE {
+                            true -> {
+                                let formal_ty: u32 = |lowered_types|::pool_arg_at(@facts.pool, param_start + offset);
+                                |instruction_shapes|::check_callable_binding(
+                                    program,
+                                    facts,
+                                    |lowered_program|::LoweredLocal { sym_id: 0u32, type_id: formal_ty, .. },
+                                    arg_inst,
+                                    machine_idx,
+                                    block_idx,
+                                    instruction_id,
+                                    workspace,
+                                    verdict
+                                );
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+            }
+        };
+        let still_ok: bool8 = |cverdict|::is_ok(verdict);
+        transition offset < arg_count && still_ok {
+            true ->
+                step_sig_mv_args(program, facts, param_start, arg_start, arg_count, offset + 1u64, machine_idx, block_idx, instruction_id, workspace, verdict),
+            false -> {}
+        }
+    }
+}
+
+machine indirect_arg_root_local(
+    program: @|lowered_program|::LoweredProgram,
+    ssa_id: u32,
+    depth: u64
+) -> u32
+    terminates by depth
+{
+    let valid_inst: bool8 = depth > 0u64 && ssa_id > 0u32 && (ssa_id as u64) <= program.insts.length && (ssa_id as u64) <= (program.inst_count as u64);
+    let inst: |lowered_program|::LoweredInst = match valid_inst {
+        true -> |lowered_program|::insts_at(program, (ssa_id - 1u32) as u64),
+        false -> |lowered_program|::LoweredInst { .. }
+    };
+    transition {
+        depth == 0u64 || !valid_inst -> 0u32,
+        inst.op == |lowered_program|::OP_BORROW || inst.op == |lowered_program|::OP_BORROW_AT || inst.op == |lowered_program|::OP_LOAD_LOCAL || inst.op == |lowered_program|::OP_PARAM ->
+            inst.arg_a,
+        inst.op == |lowered_program|::OP_UPGRADE_MUTABILITY || inst.op == |lowered_program|::OP_CAST || inst.op == |lowered_program|::OP_FIELD_READ ->
+            indirect_arg_root_local(program, inst.arg_a, depth - 1u64),
+        _ -> 0u32
+    }
+}
+
+// Canonical `TY_KIND_REFERENCE` (`type_data_b` access) pairwise borrow exclusivity
+// check on `OP_INDIRECT_CALL` arguments (complements `callback_contracts::check_indirect_call_contract`).
+machine check_indirect_call_borrow_aliasing(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    arg_start: u64,
+    arg_count: u64,
+    machine_idx: u32,
+    block_idx: u32,
+    instruction_id: u32,
+    callee_ssa: u32,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    match arg_start <= program.args.length && arg_count <= program.args.length - arg_start {
+        false -> {},
+        true ->
+            match !outer_alias_loop(program, facts, arg_start, arg_count, 0u64) {
+                true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, instruction_id, callee_ssa),
+                false -> {}
+            }
+    };
+
+    machine inner_alias_loop(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        arg_start: u64,
+        arg_count: u64,
+        first_root: u32,
+        first_exclusive: bool8,
+        second_index: u64
+    ) -> bool8
+        requires arg_start <= program.args.length && arg_count <= program.args.length - arg_start
+        requires second_index <= arg_count
+        terminates by arg_count - second_index
+    {
+        let in_range: bool8 = second_index < arg_count;
+        let second_ssa: u32 = match in_range {
+            true -> |lowered_program|::args_at(program, arg_start + second_index),
+            false -> 0u32
+        };
+        let second_ty: u32 = match in_range && second_ssa > 0u32 && (second_ssa as u64) <= program.insts.length {
+            true -> |lowered_program|::insts_at(program, (second_ssa - 1u32) as u64).type_id,
+            false -> |lowered_types|::TYPE_NONE
+        };
+        let second_is_ref: bool8 = in_range && |lowered_types|::type_kind(@facts.pool, second_ty) == |lowered_types|::TY_KIND_REFERENCE;
+        let second_exclusive: bool8 = second_is_ref && |instruction_shapes|::reference_allows_write(facts, second_ty);
+        let second_root: u32 = match second_is_ref {
+            true -> indirect_arg_root_local(program, second_ssa, 8u64),
+            false -> 0u32
+        };
+        transition {
+            second_index >= arg_count -> true,
+            second_is_ref && second_root != 0u32 && second_root == first_root && (first_exclusive || second_exclusive) -> false,
+            _ -> inner_alias_loop(program, facts, arg_start, arg_count, first_root, first_exclusive, second_index + 1u64)
+        }
+    }
+
+    machine outer_alias_loop(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        arg_start: u64,
+        arg_count: u64,
+        first_index: u64
+    ) -> bool8
+        requires arg_start <= program.args.length && arg_count <= program.args.length - arg_start
+        requires first_index <= arg_count
+        terminates by arg_count - first_index
+    {
+        let in_range: bool8 = first_index < arg_count;
+        let first_ssa: u32 = match in_range {
+            true -> |lowered_program|::args_at(program, arg_start + first_index),
+            false -> 0u32
+        };
+        let first_ty: u32 = match in_range && first_ssa > 0u32 && (first_ssa as u64) <= program.insts.length {
+            true -> |lowered_program|::insts_at(program, (first_ssa - 1u32) as u64).type_id,
+            false -> |lowered_types|::TYPE_NONE
+        };
+        let first_is_ref: bool8 = in_range && |lowered_types|::type_kind(@facts.pool, first_ty) == |lowered_types|::TY_KIND_REFERENCE;
+        let first_exclusive: bool8 = first_is_ref && |instruction_shapes|::reference_allows_write(facts, first_ty);
+        let first_root: u32 = match first_is_ref {
+            true -> indirect_arg_root_local(program, first_ssa, 8u64),
+            false -> 0u32
+        };
+        let pair_ok: bool8 = match in_range && first_is_ref && first_root != 0u32 {
+            true -> inner_alias_loop(program, facts, arg_start, arg_count, first_root, first_exclusive, first_index + 1u64),
+            false -> true
+        };
+        transition {
+            first_index >= arg_count -> true,
+            !pair_ok -> false,
+            _ -> outer_alias_loop(program, facts, arg_start, arg_count, first_index + 1u64)
+        }
     }
 }
