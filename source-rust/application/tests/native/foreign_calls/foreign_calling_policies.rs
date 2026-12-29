@@ -1550,7 +1550,7 @@ fn omega_calling_policies_match_full_1440_clang_abi_matrix() {
         .output()
         .is_ok_and(|version_output| version_output.status.success());
 
-    // First verify 100% agreement with target primitives on all 1440 x 5 = 7200 evaluations.
+    // First verify 100% agreement with target primitives on all 1440 x 6 = 8640 evaluations.
     for target_specification in HOSTED_TARGETS {
         let session = compiled.session(target_specification).unwrap();
         let mut accepted = 0usize;
@@ -1577,7 +1577,7 @@ fn omega_calling_policies_match_full_1440_clang_abi_matrix() {
         );
     }
 
-    // If clang is available, also verify clang accepts compiling the C source for all 5 targets
+    // If clang is available, also verify clang accepts compiling the C source for all 6 targets
     // (including windows_arm64 / aarch64-pc-windows-msvc).
     if has_clang {
         let mut c_source = String::new();
@@ -1674,6 +1674,6 @@ fn omega_calling_policies_match_full_1440_clang_abi_matrix() {
             );
         }
         let _ = std::fs::remove_dir_all(&clang_directory);
-        println!("clang MIR verified for all 5 hosted targets: {mir_bytes:?}");
+        println!("clang MIR generated for all 6 hosted targets: {mir_bytes:?}");
     }
 }

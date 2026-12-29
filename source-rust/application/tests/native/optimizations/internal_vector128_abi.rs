@@ -55,8 +55,9 @@ fn run_vector128_case(
     let (psi_succeeded, psi_report) = project::status(&psi_output);
     assert!(psi_succeeded, "Psi run failed:\n{psi_report}");
 
+    let output_directory = |target: &str| format!("out-{}", target.replace('_', "-"));
     for target_name in validation_targets {
-        let output_directory = format!("out-{}", target_name.replace('_', "-"));
+        let output_directory = output_directory(target_name);
         let build_output = project::omega(
             scratch_directory.path(),
             &[
@@ -79,7 +80,8 @@ fn run_vector128_case(
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         let executable_path = scratch_directory
             .path()
-            .join(format!("out-macos-arm64/{product_name}"));
+            .join(output_directory("macos_arm64"))
+            .join(product_name);
         project::assert_executable_exit(&executable_path, 0, "macos_arm64 run");
         if let Some(check_disassembly) = check_macos_arm64_disassembly {
             let disassembly = native_binary::disassemble_macos_macho_text(&executable_path);
@@ -88,7 +90,8 @@ fn run_vector128_case(
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         let executable_path = scratch_directory
             .path()
-            .join(format!("out-linux-x86_64/{product_name}"));
+            .join(output_directory("linux_x86_64"))
+            .join(product_name);
         project::assert_executable_exit(&executable_path, 0, "linux_x86_64 run");
     }
 }
@@ -1116,34 +1119,20 @@ terminates? {
     terminates? {
         let base: u64 = index * 4u64;
         let input: |simd|::Lanes<f32, 4> = |f32x4|::load(@src[base..(base + 4u64)] as @[f32; 4]);
-        let selected_branch: bool8 = !|x86|::cpu_supports(|x86|::Feature::Sse2)
-            || |x86|::cpu_supports(|x86|::Feature::Fma);
-        transition selected_branch {
-            true -> step_finish(src, dst, index, count, scale_a, scale_b, bias, selected_branch, input, base),
-            false -> step_finish_2(src, dst, index, count, scale_a, scale_b, bias, selected_branch, input, base)
-        }
-
-        machine step_finish(src: @[f32; 16], dst: @mutable [f32; 16], index: u64, count: u64, scale_a: |simd|::Lanes<f32, 4>, scale_b: |simd|::Lanes<f32, 4>, bias: |simd|::Lanes<f32, 4>, selected_branch: bool8, input: |simd|::Lanes<f32, 4>, base: u64) -> u64
-    requires index < count && count <= 4u64
-    terminates?
-            requires selected_branch {
+        let result: |simd|::Lanes<f32, 4> = match !|x86|::cpu_supports(|x86|::Feature::Sse2)
+            || |x86|::cpu_supports(|x86|::Feature::Fma) {
+            true -> {
                 let step0: |simd|::Lanes<f32, 4> = |f32x4|::fma(@input, @scale_a, @bias);
-                let step1: |simd|::Lanes<f32, 4> = |f32x4|::fma(@input, @scale_b, @step0);
-                |f32x4|::store(@mutable dst[base..(base + 4u64)] as @mutable [f32; 4], @step1);
-                shared_let_fmla_chain(src, dst, index + 1u64, count)
-            }
-
-        machine step_finish_2(src: @[f32; 16], dst: @mutable [f32; 16], index: u64, count: u64, scale_a: |simd|::Lanes<f32, 4>, scale_b: |simd|::Lanes<f32, 4>, bias: |simd|::Lanes<f32, 4>, selected_branch: bool8, input: |simd|::Lanes<f32, 4>, base: u64) -> u64
-    requires index < count && count <= 4u64
-    terminates?
-            requires !(selected_branch) {
+                |f32x4|::fma(@input, @scale_b, @step0)
+            },
+            false -> {
                 let step0: |simd|::Lanes<f32, 4> =
                     |f32x4|::add(@|f32x4|::mul(@input, @scale_a), @bias);
-                let step1: |simd|::Lanes<f32, 4> =
-                    |f32x4|::add(@|f32x4|::mul(@input, @scale_b), @step0);
-                |f32x4|::store(@mutable dst[base..(base + 4u64)] as @mutable [f32; 4], @step1);
-                shared_let_fmla_chain(src, dst, index + 1u64, count)
+                |f32x4|::add(@|f32x4|::mul(@input, @scale_b), @step0)
             }
+        };
+        |f32x4|::store(@mutable dst[base..(base + 4u64)] as @mutable [f32; 4], @result);
+        shared_let_fmla_chain(src, dst, index + 1u64, count)
     }
 }
 

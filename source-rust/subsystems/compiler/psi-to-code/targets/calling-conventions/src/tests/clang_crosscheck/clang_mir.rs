@@ -161,6 +161,7 @@ struct Value {
     bytes: Bytes,
     pointer: Option<Base>,
     constant: Option<i64>,
+    page: Option<(String, i64)>,
 }
 
 impl Value {
@@ -383,6 +384,40 @@ impl Tracer {
         matches!(token, "$rsp" | "$sp").then_some(Base::OutgoingArea(0))
     }
 
+    fn page_address(page: &(String, i64), offset: &str) -> Result<Base, HarnessFailure> {
+        let Some(target) = offset
+            .strip_prefix("target-flags(aarch64-pageoff, aarch64-nc) ")
+            .and_then(symbol)
+        else {
+            return fail(format!("missing page offset: {offset}"));
+        };
+        if &target != page {
+            return fail(format!("mismatched page relocation for {page:?}: {offset}"));
+        }
+        Ok(Base::Global(target.0, target.1))
+    }
+
+    // Page relocations identify a symbol only when both halves agree. Unlike
+    // numeric load/store immediates the relocation addend is already in bytes.
+    fn aarch64_address(
+        &self,
+        register: &str,
+        offset: &str,
+        scale: i64,
+    ) -> Result<Base, HarnessFailure> {
+        if let Some(page) = self
+            .values
+            .get(register)
+            .and_then(|value| value.page.as_ref())
+        {
+            return Self::page_address(page, offset);
+        }
+        let Some(base) = self.base_of(register) else {
+            return fail(format!("unknown address base {register}"));
+        };
+        Ok(base.plus(integer(offset)? * scale))
+    }
+
     fn read(&self, base: &Base, offset: i64, size: i64) -> Value {
         let bytes = (0..size)
             .map(|j| {
@@ -497,6 +532,24 @@ impl Tracer {
                 return Ok(());
             }
             "COPY" => return self.copy(need_dst()?, operand(ops, 0)?, line),
+            "ADRP" | "MOVaddr" => {
+                let Some(page) = operand(ops, 0)?
+                    .strip_prefix("target-flags(aarch64-page) ")
+                    .and_then(symbol)
+                else {
+                    return fail(format!("invalid page relocation: {line}"));
+                };
+                let value = if op == "MOVaddr" {
+                    Value::pointer(Self::page_address(&page, operand(ops, 1)?)?)
+                } else {
+                    Value {
+                        page: Some(page),
+                        ..Value::default()
+                    }
+                };
+                self.values.insert(need_dst()?.to_string(), value);
+                return Ok(());
+            }
             "LOADgot" => {
                 let Some((name, offset)) = symbol(operand(ops, 0)?) else {
                     return fail(format!("got symbol {line}"));
@@ -548,11 +601,10 @@ impl Tracer {
                 return Ok(());
             }
             "ADDXri" => {
-                let base = self.base_of(operand(ops, 0)?);
-                let (Some(base), "0") = (base, operand(ops, 2)?) else {
+                if operand(ops, 2)? != "0" {
                     return fail(format!("addxri {line}"));
-                };
-                let pointer = base.plus(integer(operand(ops, 1)?)?);
+                }
+                let pointer = self.aarch64_address(operand(ops, 0)?, operand(ops, 1)?, 1)?;
                 self.values
                     .insert(need_dst()?.to_string(), Value::pointer(pointer));
                 return Ok(());
@@ -696,9 +748,11 @@ impl Tracer {
                 (self.base_of(operand(ops, 0)?), integer(operand(ops, 3)?)?)
             }
         } else {
-            let immediate = integer(operand(ops, 1)?)?;
             let scale = if op.starts_with("LDUR") { 1 } else { size };
-            (self.base_of(operand(ops, 0)?), immediate * scale)
+            (
+                Some(self.aarch64_address(operand(ops, 0)?, operand(ops, 1)?, scale)?),
+                0,
+            )
         };
         let Some(base) = base else {
             return fail(format!("load base {line}"));
@@ -724,9 +778,12 @@ impl Tracer {
             }
         } else {
             let value = self.values.get(operand(ops, 0)?).cloned();
-            let immediate = integer(operand(ops, 2)?)?;
             let scale = if op.starts_with("STUR") { 1 } else { size };
-            (value, self.base_of(operand(ops, 1)?), immediate * scale)
+            (
+                value,
+                Some(self.aarch64_address(operand(ops, 1)?, operand(ops, 2)?, scale)?),
+                0,
+            )
         };
         let (Some(value), Some(base)) = (value, base) else {
             return fail(format!("store {line}"));
@@ -764,8 +821,20 @@ fn instruction(line: &str) -> Option<(Option<String>, String, Vec<String>)> {
     let operands = instruction_parts
         .next()
         .map(|operands_text| {
+            let mut in_flags = false;
             operands_text
-                .split(',')
+                .split(|character| match character {
+                    '(' => {
+                        in_flags = true;
+                        false
+                    }
+                    ')' => {
+                        in_flags = false;
+                        false
+                    }
+                    ',' => !in_flags,
+                    _ => false,
+                })
                 .map(str::trim)
                 .filter(|operand| {
                     !operand.is_empty()
@@ -963,4 +1032,31 @@ body: |
         placements.result.get(&7).map(String::as_str),
         Some("reg:rax@7")
     );
+}
+
+#[test]
+fn paired_page_relocations_preserve_argument_and_result_bytes() {
+    let body = [
+        "%0:gpr64common = ADRP target-flags(aarch64-page) @g0_0",
+        "%1:gpr64 = LDRXui %0, target-flags(aarch64-pageoff, aarch64-nc) @g0_0",
+        "$x0 = COPY %1",
+        "BL @f0, implicit $x0, implicit-def $x0",
+        "%2:gpr64 = COPY $x0",
+        "%3:gpr64common = ADRP target-flags(aarch64-page) @r0",
+        "%4:gpr64 = ADDXri %3, target-flags(aarch64-pageoff, aarch64-nc) @r0, 0",
+        "STRXui %2, %4, 0",
+    ];
+    let placements = clang_placements(0, &body, 1).expect("paired page relocations");
+    for byte in 0..8 {
+        let expected = format!("reg:x0@{byte}");
+        assert_eq!(placements.parameters[0].get(&byte), Some(&expected));
+        assert_eq!(placements.result.get(&byte), Some(&expected));
+    }
+    let mut combined = body;
+    combined[6] = "%4:gpr64 = MOVaddr target-flags(aarch64-page) @r0, target-flags(aarch64-pageoff, aarch64-nc) @r0";
+    let combined_result = clang_placements(0, &combined, 1).expect("combined page relocations");
+    assert_eq!(combined_result.result.get(&7), placements.result.get(&7));
+    let mut mismatched = body;
+    mismatched[0] = "%0:gpr64common = ADRP target-flags(aarch64-page) @g0_1";
+    assert!(clang_placements(0, &mismatched, 1).is_err());
 }
