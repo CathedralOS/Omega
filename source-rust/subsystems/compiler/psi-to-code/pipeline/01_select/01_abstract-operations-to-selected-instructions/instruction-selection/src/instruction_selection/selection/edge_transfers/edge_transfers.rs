@@ -32,11 +32,17 @@ fn invalid(function: usize) -> SelectedInstructionError {
     SelectedInstructionError::FunctionProjectionMismatch { function }
 }
 
-fn instruction_count(function: &SelectedFunction) -> usize {
+// Pending instructions already have IDs even before their bridge blocks exist.
+pub(crate) fn instruction_count(function: &SelectedFunction, edge_work: &[EdgeWork]) -> usize {
     function
         .blocks
         .iter()
         .map(|block| block.instructions.len() + 1)
+        .chain(
+            edge_work
+                .iter()
+                .map(|work| work.preparation.len() + work.cleanup.len()),
+        )
         .sum()
 }
 
