@@ -388,6 +388,16 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
         let mut stale_positions: Vec<usize> = Vec::new();
         let mut slot_to_wave_pos: Vec<u32> = vec![u32::MAX; count];
         let mut apply_order: Vec<usize> = Vec::new();
+        let mut dep_edges: Vec<(u32, u32)> = Vec::new();
+        let mut edge_counts: Vec<u32> = Vec::new();
+        let mut edge_offsets: Vec<u32> = Vec::new();
+        let mut csr_edges: Vec<u32> = Vec::new();
+        let mut in_degree: Vec<u32> = Vec::new();
+        let mut seen_epoch: Vec<u32> = Vec::new();
+        let mut epoch: u32 = 0;
+        let mut ready: std::collections::BinaryHeap<std::cmp::Reverse<usize>> =
+            std::collections::BinaryHeap::new();
+        let mut emitted: Vec<bool> = Vec::new();
         while !pending.is_empty() {
             let waves = terminal_semantics::borrowed_storage::bottom_up_slot_waves(
                 module,
@@ -432,67 +442,23 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                 local_dirty.clear();
                 local_is_cleanup_only = apply_local_is_cleanup_only;
                 summary_dirty.clear();
-                for (wave_position, &slot) in wave.iter().enumerate() {
-                    slot_to_wave_pos[slot] = wave_position as u32;
-                }
-                apply_order.clear();
-                if wave.len() <= 1 {
-                    if wave.len() == 1 {
-                        apply_order.push(0);
-                    }
-                } else {
-                    let mut in_degree = vec![0u32; wave.len()];
-                    let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); wave.len()];
-                    for (wave_position, planned) in wave_plans.iter().enumerate() {
-                        let Some(dependencies) = planned.as_ref().and_then(&reads) else {
-                            continue;
-                        };
-                        for &dependency_id in dependencies {
-                            let Some(dependency_slot) = module.machine_position(dependency_id)
-                            else {
-                                continue;
-                            };
-                            let dependency_position = slot_to_wave_pos[dependency_slot];
-                            if dependency_position != u32::MAX
-                                && dependency_position as usize != wave_position
-                            {
-                                let dependency_index = dependency_position as usize;
-                                if !dependents[dependency_index].contains(&wave_position) {
-                                    dependents[dependency_index].push(wave_position);
-                                    in_degree[wave_position] += 1;
-                                }
-                            }
-                        }
-                    }
-                    let mut ready: std::collections::BinaryHeap<std::cmp::Reverse<usize>> =
-                        std::collections::BinaryHeap::new();
-                    for (wave_position, &degree) in in_degree.iter().enumerate() {
-                        if degree == 0 {
-                            ready.push(std::cmp::Reverse(wave_position));
-                        }
-                    }
-                    let mut emitted = vec![false; wave.len()];
-                    while let Some(std::cmp::Reverse(wave_position)) = ready.pop() {
-                        emitted[wave_position] = true;
-                        apply_order.push(wave_position);
-                        for &caller_position in &dependents[wave_position] {
-                            in_degree[caller_position] -= 1;
-                            if in_degree[caller_position] == 0 {
-                                ready.push(std::cmp::Reverse(caller_position));
-                            }
-                        }
-                    }
-                    if apply_order.len() < wave.len() {
-                        for (wave_position, &done) in emitted.iter().enumerate() {
-                            if !done {
-                                apply_order.push(wave_position);
-                            }
-                        }
-                    }
-                }
-                for &slot in &wave {
-                    slot_to_wave_pos[slot] = u32::MAX;
-                }
+                compute_wave_apply_order(
+                    module,
+                    &wave,
+                    &wave_plans,
+                    &reads,
+                    &mut slot_to_wave_pos,
+                    &mut dep_edges,
+                    &mut edge_counts,
+                    &mut edge_offsets,
+                    &mut csr_edges,
+                    &mut in_degree,
+                    &mut seen_epoch,
+                    &mut epoch,
+                    &mut ready,
+                    &mut emitted,
+                    &mut apply_order,
+                );
                 let mut wave_mutated: arena::IdSet<MachineId> = arena::IdSet::new();
                 let mut any_wave_mutated = false;
                 for order_index in 0..apply_order.len() {
@@ -620,6 +586,16 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
     let mut stale_positions: Vec<usize> = Vec::new();
     let mut slot_to_wave_pos: Vec<u32> = vec![u32::MAX; count];
     let mut apply_order: Vec<usize> = Vec::with_capacity(crate::PLAN_WAVE);
+    let mut dep_edges: Vec<(u32, u32)> = Vec::new();
+    let mut edge_counts: Vec<u32> = Vec::new();
+    let mut edge_offsets: Vec<u32> = Vec::new();
+    let mut csr_edges: Vec<u32> = Vec::new();
+    let mut in_degree: Vec<u32> = Vec::new();
+    let mut seen_epoch: Vec<u32> = Vec::new();
+    let mut epoch: u32 = 0;
+    let mut ready: std::collections::BinaryHeap<std::cmp::Reverse<usize>> =
+        std::collections::BinaryHeap::new();
+    let mut emitted: Vec<bool> = Vec::new();
     let mut slot_evictor = (!evict_between_waves && count > crate::PLAN_WAVE)
         .then(|| SlotEvictor::new(module, &all_slots));
     for wave in waves {
@@ -675,66 +651,23 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
         // Order wave entries callees-first against intra-wave `reads` edges
         // (including settled synthetic dependencies not visible in syntax) with
         // deterministic min-position tie-breaking.
-        for (wave_position, &slot) in wave.iter().enumerate() {
-            slot_to_wave_pos[slot] = wave_position as u32;
-        }
-        apply_order.clear();
-        if wave.len() <= 1 {
-            if wave.len() == 1 {
-                apply_order.push(0);
-            }
-        } else {
-            let mut in_degree = vec![0u32; wave.len()];
-            let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); wave.len()];
-            for (wave_position, planned) in wave_plans.iter().enumerate() {
-                let Some(dependencies) = planned.as_ref().and_then(&reads) else {
-                    continue;
-                };
-                for &dependency_id in dependencies {
-                    let Some(dependency_slot) = module.machine_position(dependency_id) else {
-                        continue;
-                    };
-                    let dependency_position = slot_to_wave_pos[dependency_slot];
-                    if dependency_position != u32::MAX
-                        && dependency_position as usize != wave_position
-                    {
-                        let dependency_index = dependency_position as usize;
-                        if !dependents[dependency_index].contains(&wave_position) {
-                            dependents[dependency_index].push(wave_position);
-                            in_degree[wave_position] += 1;
-                        }
-                    }
-                }
-            }
-            let mut ready: std::collections::BinaryHeap<std::cmp::Reverse<usize>> =
-                std::collections::BinaryHeap::new();
-            for (wave_position, &degree) in in_degree.iter().enumerate() {
-                if degree == 0 {
-                    ready.push(std::cmp::Reverse(wave_position));
-                }
-            }
-            let mut emitted = vec![false; wave.len()];
-            while let Some(std::cmp::Reverse(wave_position)) = ready.pop() {
-                emitted[wave_position] = true;
-                apply_order.push(wave_position);
-                for &caller_position in &dependents[wave_position] {
-                    in_degree[caller_position] -= 1;
-                    if in_degree[caller_position] == 0 {
-                        ready.push(std::cmp::Reverse(caller_position));
-                    }
-                }
-            }
-            if apply_order.len() < wave.len() {
-                for (wave_position, &done) in emitted.iter().enumerate() {
-                    if !done {
-                        apply_order.push(wave_position);
-                    }
-                }
-            }
-        }
-        for &slot in &wave {
-            slot_to_wave_pos[slot] = u32::MAX;
-        }
+        compute_wave_apply_order(
+            module,
+            &wave,
+            &wave_plans,
+            &reads,
+            &mut slot_to_wave_pos,
+            &mut dep_edges,
+            &mut edge_counts,
+            &mut edge_offsets,
+            &mut csr_edges,
+            &mut in_degree,
+            &mut seen_epoch,
+            &mut epoch,
+            &mut ready,
+            &mut emitted,
+            &mut apply_order,
+        );
         // Apply wave entries in order; pre-settled plans check both prior-wave
         // and within-wave caller-affecting mutations, while plans computed fresh
         // in this wave check only within-wave mutations.
@@ -1171,5 +1104,231 @@ mod outcome_tests {
         assert!(!changed.contains(MachineId::new(4).unwrap()));
         assert!(!changed.contains(MachineId::new(64).unwrap()));
         assert!(!changed.contains(MachineId::new(129).unwrap()));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_wave_apply_order<Plan>(
+    module: &TerminalModule,
+    wave: &[usize],
+    wave_plans: &[Option<Plan>],
+    reads: &impl Fn(&Plan) -> Option<&[MachineId]>,
+    slot_to_wave_pos: &mut [u32],
+    dep_edges: &mut Vec<(u32, u32)>,
+    edge_counts: &mut Vec<u32>,
+    edge_offsets: &mut Vec<u32>,
+    csr_edges: &mut Vec<u32>,
+    in_degree: &mut Vec<u32>,
+    seen_epoch: &mut Vec<u32>,
+    epoch: &mut u32,
+    ready: &mut std::collections::BinaryHeap<std::cmp::Reverse<usize>>,
+    emitted: &mut Vec<bool>,
+    apply_order: &mut Vec<usize>,
+) {
+    compute_wave_apply_order_with(
+        wave,
+        wave_plans,
+        reads,
+        &|dependency_id| module.machine_position(dependency_id),
+        slot_to_wave_pos,
+        dep_edges,
+        edge_counts,
+        edge_offsets,
+        csr_edges,
+        in_degree,
+        seen_epoch,
+        epoch,
+        ready,
+        emitted,
+        apply_order,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_wave_apply_order_with<Plan>(
+    wave: &[usize],
+    wave_plans: &[Option<Plan>],
+    reads: &impl Fn(&Plan) -> Option<&[MachineId]>,
+    machine_slot: &impl Fn(MachineId) -> Option<usize>,
+    slot_to_wave_pos: &mut [u32],
+    dep_edges: &mut Vec<(u32, u32)>,
+    edge_counts: &mut Vec<u32>,
+    edge_offsets: &mut Vec<u32>,
+    csr_edges: &mut Vec<u32>,
+    in_degree: &mut Vec<u32>,
+    seen_epoch: &mut Vec<u32>,
+    epoch: &mut u32,
+    ready: &mut std::collections::BinaryHeap<std::cmp::Reverse<usize>>,
+    emitted: &mut Vec<bool>,
+    apply_order: &mut Vec<usize>,
+) {
+    apply_order.clear();
+    let wave_len = wave.len();
+    if wave_len <= 1 {
+        if wave_len == 1 {
+            apply_order.push(0);
+        }
+        return;
+    }
+    for (wave_position, &slot) in wave.iter().enumerate() {
+        slot_to_wave_pos[slot] = wave_position as u32;
+    }
+    dep_edges.clear();
+    in_degree.clear();
+    in_degree.resize(wave_len, 0);
+    if seen_epoch.len() < wave_len {
+        seen_epoch.resize(wave_len, 0);
+    }
+    for (wave_position, planned) in wave_plans.iter().enumerate() {
+        let Some(dependencies) = planned.as_ref().and_then(reads) else {
+            continue;
+        };
+        *epoch = epoch.wrapping_add(1);
+        if *epoch == 0 {
+            seen_epoch.fill(0);
+            *epoch = 1;
+        }
+        let current_epoch = *epoch;
+        for &dependency_id in dependencies {
+            let Some(dependency_slot) = machine_slot(dependency_id) else {
+                continue;
+            };
+            let dependency_position = slot_to_wave_pos[dependency_slot];
+            if dependency_position != u32::MAX && dependency_position as usize != wave_position {
+                let dependency_index = dependency_position as usize;
+                if seen_epoch[dependency_index] != current_epoch {
+                    seen_epoch[dependency_index] = current_epoch;
+                    dep_edges.push((dependency_position, wave_position as u32));
+                    in_degree[wave_position] += 1;
+                }
+            }
+        }
+    }
+    for &slot in wave {
+        slot_to_wave_pos[slot] = u32::MAX;
+    }
+    if dep_edges.is_empty() {
+        apply_order.extend(0..wave_len);
+        return;
+    }
+    edge_counts.clear();
+    edge_counts.resize(wave_len, 0);
+    for &(dependency_position, _) in dep_edges.iter() {
+        edge_counts[dependency_position as usize] += 1;
+    }
+    edge_offsets.clear();
+    edge_offsets.reserve(wave_len + 1);
+    let mut running: u32 = 0;
+    for &count in edge_counts.iter() {
+        edge_offsets.push(running);
+        running += count;
+    }
+    edge_offsets.push(running);
+    edge_counts.copy_from_slice(&edge_offsets[..wave_len]);
+    csr_edges.clear();
+    csr_edges.resize(dep_edges.len(), 0);
+    for &(dependency_position, caller_position) in dep_edges.iter() {
+        let cursor = &mut edge_counts[dependency_position as usize];
+        csr_edges[*cursor as usize] = caller_position;
+        *cursor += 1;
+    }
+    ready.clear();
+    for (wave_position, &degree) in in_degree.iter().enumerate() {
+        if degree == 0 {
+            ready.push(std::cmp::Reverse(wave_position));
+        }
+    }
+    emitted.clear();
+    emitted.resize(wave_len, false);
+    while let Some(std::cmp::Reverse(wave_position)) = ready.pop() {
+        emitted[wave_position] = true;
+        apply_order.push(wave_position);
+        let start = edge_offsets[wave_position] as usize;
+        let end = edge_offsets[wave_position + 1] as usize;
+        for &caller_position in &csr_edges[start..end] {
+            let caller_index = caller_position as usize;
+            in_degree[caller_index] -= 1;
+            if in_degree[caller_index] == 0 {
+                ready.push(std::cmp::Reverse(caller_index));
+            }
+        }
+    }
+    if apply_order.len() < wave_len {
+        for (wave_position, &done) in emitted.iter().enumerate() {
+            if !done {
+                apply_order.push(wave_position);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod wave_apply_order_tests {
+    use super::compute_wave_apply_order_with;
+    use semantic_vocabulary::MachineId;
+
+    fn run_order(
+        machine_count: usize,
+        wave: &[usize],
+        plans: &[Option<Vec<MachineId>>],
+    ) -> Vec<usize> {
+        let mut slot_to_wave_pos = vec![u32::MAX; machine_count];
+        let mut dep_edges = Vec::new();
+        let mut edge_counts = Vec::new();
+        let mut edge_offsets = Vec::new();
+        let mut csr_edges = Vec::new();
+        let mut in_degree = Vec::new();
+        let mut seen_epoch = Vec::new();
+        let mut epoch = 0u32;
+        let mut ready = std::collections::BinaryHeap::new();
+        let mut emitted = Vec::new();
+        let mut apply_order = Vec::new();
+        compute_wave_apply_order_with(
+            wave,
+            plans,
+            &|deps: &Vec<MachineId>| Some(deps.as_slice()),
+            &|id: MachineId| Some((id.get() - 1) as usize),
+            &mut slot_to_wave_pos,
+            &mut dep_edges,
+            &mut edge_counts,
+            &mut edge_offsets,
+            &mut csr_edges,
+            &mut in_degree,
+            &mut seen_epoch,
+            &mut epoch,
+            &mut ready,
+            &mut emitted,
+            &mut apply_order,
+        );
+        assert!(slot_to_wave_pos.iter().all(|&entry| entry == u32::MAX));
+        apply_order
+    }
+
+    #[test]
+    fn fast_path_dedup_min_tiebreak_and_cycle_fallback() {
+        let id = |n: u64| MachineId::new(n).unwrap();
+        let wave = [0, 1, 2, 3];
+
+        let indep = vec![Some(vec![]), Some(vec![]), Some(vec![]), Some(vec![])];
+        assert_eq!(run_order(4, &wave, &indep), vec![0, 1, 2, 3]);
+
+        // pos 0 depends on pos 2 (duplicated + self-edge), pos 1 depends on pos 3:
+        // ready={2,3} -> emit 2 -> unlocks 0 -> ready={0,3} -> emit 0 -> emit 3 -> emit 1.
+        let dag = vec![
+            Some(vec![id(3), id(3), id(1)]),
+            Some(vec![id(4)]),
+            Some(vec![]),
+            Some(vec![]),
+        ];
+        assert_eq!(run_order(4, &wave, &dag), vec![2, 0, 3, 1]);
+
+        // Cycle between pos 0 and pos 1 with independent pos 2 and pos 3:
+        let cycle = vec![
+            Some(vec![id(2)]),
+            Some(vec![id(1)]),
+            Some(vec![]),
+            Some(vec![]),
+        ];
+        assert_eq!(run_order(4, &wave, &cycle), vec![2, 3, 0, 1]);
     }
 }

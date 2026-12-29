@@ -8181,3 +8181,375 @@ fn split_05a_release_body_arenas_preserves_module_and_retains_declaration_tables
     .expect("stage 05b succeeds after body release");
     assert!(!output.elaboration.module.machines.is_empty());
 }
+
+#[test]
+fn element_view_field_read_demands_only_read_leaf_storage_content() {
+    use syntax_trees::expression::TableIndexedExpression;
+    use terminal_check_tables::bindings::{PlaceOrigin, Segment};
+    use terminal_check_tables::values::ValueOrigin;
+    use typed_trees::side_table::REFERENCE_ACCESS_SHARED;
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let first_field_type = make_named_type(&mut syntax, "u64");
+    let second_field_type = make_named_type(&mut syntax, "u64");
+    let fields = push_data_members(
+        &mut syntax,
+        vec![
+            DataMember::Field(DataField {
+                name: make_identifier("first", 1),
+                type_reference: first_field_type,
+                ..Default::default()
+            }),
+            DataMember::Field(DataField {
+                name: make_identifier("unused_second", 2),
+                type_reference: second_field_type,
+                ..Default::default()
+            }),
+        ],
+    );
+    let summary_def = data_definition(make_identifier("Summary", 1), fields);
+    let summary_item = syntax.push_root_item(Item::Data(summary_def));
+
+    let slice_type_ref = make_named_type(&mut syntax, "SummarySlice");
+    let index_type_ref = make_named_type(&mut syntax, "u64");
+    let return_type_ref = make_named_type(&mut syntax, "u64");
+    let machines_parameter = make_state_parameter(&mut syntax, "machines", 10, slice_type_ref);
+    let index_parameter = make_state_parameter(&mut syntax, "index", 20, index_type_ref);
+    let parameters = push_parameters(&mut syntax, &[machines_parameter, index_parameter]);
+
+    let machines_expr = make_name_expression(&mut syntax, &["machines"]);
+    let index_expr = make_name_expression(&mut syntax, &["index"]);
+    let indexed_expr = syntax
+        .expressions
+        .insert(ExpressionNode::Indexed(TableIndexedExpression {
+            collection: machines_expr,
+            index: index_expr,
+        }));
+    let read_first_expr =
+        make_member_expression(&mut syntax, indexed_expr, "first", fixture_span(30, 48), 42);
+    let statements = expression_body(&mut syntax, read_first_expr);
+
+    let machine_item = push_machine(
+        &mut syntax,
+        Machine {
+            terminates_guarantee: true,
+            declares_no_crash_route: false,
+            ..public_machine(make_identifier("read_first", 1))
+        },
+        parameters,
+        return_type_ref,
+        statements,
+    );
+
+    let mut bundle = SideTableBundle::new(&syntax, 16);
+    let summary_sym = SymbolId::new(1).unwrap();
+    let machine_sym = SymbolId::new(2).unwrap();
+    bundle.bind_item(summary_item, summary_sym);
+    bundle.bind_item(machine_item, machine_sym);
+
+    let summary_type = bundle.typed.type_pool.intern_data(summary_sym.raw());
+    let slice_inner = bundle.typed.type_pool.intern_slice(summary_type);
+    let slice_ref = bundle
+        .typed
+        .type_pool
+        .intern_reference(slice_inner, REFERENCE_ACCESS_SHARED);
+
+    bundle.bind_types(&[
+        (first_field_type, TypeId::U64),
+        (second_field_type, TypeId::U64),
+        (slice_type_ref, slice_ref),
+        (index_type_ref, TypeId::U64),
+        (return_type_ref, TypeId::U64),
+    ]);
+    bundle.bind_expression_types(&[
+        (machines_expr, slice_ref),
+        (index_expr, TypeId::U64),
+        (indexed_expr, summary_type),
+        (read_first_expr, TypeId::U64),
+    ]);
+    bundle.register_monomorphic(machine_sym);
+
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("element view field read lowering should succeed");
+
+    assert_eq!(elaboration.module.machines.len(), 1);
+    let machine = &elaboration.module.machines[0];
+    let has_element_view_read = machine
+        .operations()
+        .any(|op| matches!(op.kind, terminal_psi::OperationKind::ElementViewRead { .. }));
+    assert!(
+        has_element_view_read,
+        "expected an ElementViewRead operation for machines[index].first"
+    );
+
+    let summary_decl = elaboration
+        .module
+        .types
+        .structural_types
+        .iter()
+        .find(|decl| matches!(decl.shape, terminal_psi::StructuralTypeShape::Record { ref fields, .. } if fields.len() == 2))
+        .expect("Summary structural record declaration");
+    let terminal_psi::StructuralTypeShape::Record { fields, .. } = &summary_decl.shape else {
+        unreachable!();
+    };
+    let first_field_id = fields[0].id;
+    let second_field_id = fields[1].id;
+
+    let tables = elaboration
+        .tables
+        .machines
+        .get(machine.id)
+        .expect("machine checking tables");
+    let mut demanded_first_snapshot = false;
+    let mut demanded_second_snapshot = false;
+    for value in tables.values.values() {
+        let ValueOrigin::StorageContent { place, after: None } = value.origin else {
+            continue;
+        };
+        let Some(place_row) = tables.places.get(place) else {
+            continue;
+        };
+        if let PlaceOrigin::Projection {
+            parent,
+            segment: Segment::Field(field_id),
+        } = place_row.origin
+            && matches!(
+                tables.places.get(parent).map(|row| row.origin),
+                Some(PlaceOrigin::Projection {
+                    segment: Segment::RuntimeIndex { .. },
+                    ..
+                })
+            )
+        {
+            if field_id == first_field_id {
+                demanded_first_snapshot = true;
+            }
+            if field_id == second_field_id {
+                demanded_second_snapshot = true;
+            }
+        }
+    }
+    assert!(
+        demanded_first_snapshot,
+        "ElementViewRead must demand an entry StorageContent snapshot for the read field leaf"
+    );
+    assert!(
+        !demanded_second_snapshot,
+        "demand-driven lowering must not eagerly materialize StorageContent for unread sibling fields"
+    );
+}
+
+#[test]
+fn cyclic_entry_record_formals_demand_field_snapshots_while_acyclic_stay_demand_driven() {
+    use terminal_check_tables::bindings::{PlaceOrigin, Segment};
+    use terminal_check_tables::values::ValueOrigin;
+
+    let build_and_lower = |recursive: bool| {
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let pos_ty = make_named_type(&mut syntax, "u32");
+        let end_ty = make_named_type(&mut syntax, "u32");
+        let fields = push_data_members(
+            &mut syntax,
+            vec![
+                DataMember::Field(DataField {
+                    name: make_identifier("pos", 1),
+                    type_reference: pos_ty,
+                    ..Default::default()
+                }),
+                DataMember::Field(DataField {
+                    name: make_identifier("end", 2),
+                    type_reference: end_ty,
+                    ..Default::default()
+                }),
+            ],
+        );
+        let cursor_item = syntax.push_root_item(Item::Data(data_definition(
+            make_identifier("Cursor", 1),
+            fields,
+        )));
+
+        let cursor_ty_ref = make_named_type(&mut syntax, "Cursor");
+        let count_ty_ref = make_named_type(&mut syntax, "u64");
+        let ret_ty_ref = make_named_type(&mut syntax, "u32");
+        let cursor_param = make_state_parameter(&mut syntax, "cursor", 10, cursor_ty_ref);
+        let count_param = make_state_parameter(&mut syntax, "remaining", 20, count_ty_ref);
+        let parameters = push_parameters(&mut syntax, &[cursor_param, count_param]);
+
+        let cursor_read_base = make_name_expression(&mut syntax, &["cursor"]);
+        let read_pos = make_member_expression(
+            &mut syntax,
+            cursor_read_base,
+            "pos",
+            fixture_span(30, 42),
+            37,
+        );
+
+        let mut extra_expr_types: Vec<(ExpressionHandle, TypeId)> = Vec::new();
+        let mut call_syms: Vec<(ExpressionHandle, SymbolId)> = Vec::new();
+        let machine_sym = SymbolId::new(2).unwrap();
+        let body_expr = if recursive {
+            let count_ref = make_name_expression(&mut syntax, &["remaining"]);
+            let zero = integer(&mut syntax, 0);
+            let done_cond = make_binary(&mut syntax, BinaryOperator::Equal, count_ref, zero);
+            let callee = make_name_expression(&mut syntax, &["step"]);
+            let cursor_arg = make_name_expression(&mut syntax, &["cursor"]);
+            let count_arg_left = make_name_expression(&mut syntax, &["remaining"]);
+            let one = integer(&mut syntax, 1);
+            let count_next =
+                make_binary(&mut syntax, BinaryOperator::Subtract, count_arg_left, one);
+            let recurse = make_call_with_arguments(
+                &mut syntax,
+                callee,
+                make_identifier("step", 50),
+                &[cursor_arg, count_next],
+            );
+            let true_lit = make_boolean(&mut syntax, true);
+            let subject_capture = syntax.expressions.insert_match_subject(done_cond);
+            let subjects = syntax.expressions.insert_match_captures([subject_capture]);
+            let true_pat = syntax
+                .expressions
+                .insert_match_patterns([syntax_trees::expression::MatchPattern::Value(true_lit)]);
+            let wild_pat = syntax
+                .expressions
+                .insert_match_patterns([syntax_trees::expression::MatchPattern::Wildcard]);
+            let arms = syntax.expressions.insert_match_arms([
+                syntax_trees::expression::TableMatchArm {
+                    patterns: true_pat,
+                    guard: ExpressionHandle::invalid(),
+                    value: read_pos,
+                    source_span: fixture_span(60, 70),
+                },
+                syntax_trees::expression::TableMatchArm {
+                    patterns: wild_pat,
+                    guard: ExpressionHandle::invalid(),
+                    value: recurse,
+                    source_span: fixture_span(71, 90),
+                },
+            ]);
+            let matched = syntax.expressions.insert(ExpressionNode::Match(
+                syntax_trees::expression::TableMatchExpression { subjects, arms },
+            ));
+            extra_expr_types.extend([
+                (count_ref, TypeId::U64),
+                (zero, TypeId::U64),
+                (true_lit, TypeId::BOOL),
+                (done_cond, TypeId::BOOL),
+                (count_arg_left, TypeId::U64),
+                (one, TypeId::U64),
+                (count_next, TypeId::U64),
+                (recurse, TypeId::U32),
+                (matched, TypeId::U32),
+            ]);
+            call_syms.push((callee, machine_sym));
+            call_syms.push((recurse, machine_sym));
+            (matched, Some((callee, cursor_arg)))
+        } else {
+            (read_pos, None)
+        };
+        let statements = expression_body(&mut syntax, body_expr.0);
+
+        let machine_item = push_machine(
+            &mut syntax,
+            Machine {
+                terminates_guarantee: !recursive,
+                declares_no_crash_route: false,
+                ..public_machine(make_identifier("step", 1))
+            },
+            parameters,
+            ret_ty_ref,
+            statements,
+        );
+
+        let mut bundle = SideTableBundle::new(&syntax, 16);
+        let cursor_sym = SymbolId::new(1).unwrap();
+        bundle.bind_item(cursor_item, cursor_sym);
+        bundle.bind_item(machine_item, machine_sym);
+
+        let cursor_type = bundle.typed.type_pool.intern_data(cursor_sym.raw());
+        bundle.bind_types(&[
+            (pos_ty, TypeId::U32),
+            (end_ty, TypeId::U32),
+            (cursor_ty_ref, cursor_type),
+            (count_ty_ref, TypeId::U64),
+            (ret_ty_ref, TypeId::U32),
+        ]);
+        bundle.bind_expression_types(&[(cursor_read_base, cursor_type), (read_pos, TypeId::U32)]);
+        if let Some((callee, cursor_arg)) = body_expr.1 {
+            let fn_type = bundle
+                .typed
+                .type_pool
+                .intern_machine(&[cursor_type, TypeId::U64], TypeId::U32);
+            bundle.bind_expression_types(&[(callee, fn_type), (cursor_arg, cursor_type)]);
+        }
+        bundle.bind_expression_types(&extra_expr_types);
+        for (expr, sym) in call_syms {
+            bundle.bind_expression_symbol(expr, sym);
+        }
+        bundle.register_monomorphic(machine_sym);
+
+        let elaboration = bundle
+            .lower(&syntax, None)
+            .expect("step lowering should succeed");
+        let machine = &elaboration.module.machines[0];
+        let cursor_decl = elaboration
+            .module
+            .types
+            .structural_types
+            .iter()
+            .find(|decl| {
+                matches!(
+                    decl.shape,
+                    terminal_psi::StructuralTypeShape::Record { ref fields, .. } if fields.len() == 2
+                )
+            })
+            .expect("Cursor declaration");
+        let terminal_psi::StructuralTypeShape::Record { fields, .. } = &cursor_decl.shape else {
+            unreachable!();
+        };
+        let pos_field = fields[0].id;
+        let end_field = fields[1].id;
+        let tables = elaboration
+            .tables
+            .machines
+            .get(machine.id)
+            .expect("machine tables");
+        let mut has_pos = false;
+        let mut has_end = false;
+        for value in tables.values.values() {
+            let ValueOrigin::StorageContent { place, after: None } = value.origin else {
+                continue;
+            };
+            if let Some(PlaceOrigin::Projection {
+                segment: Segment::Field(field_id),
+                ..
+            }) = tables.places.get(place).map(|row| row.origin)
+            {
+                if field_id == pos_field {
+                    has_pos = true;
+                }
+                if field_id == end_field {
+                    has_end = true;
+                }
+            }
+        }
+        (has_pos, has_end)
+    };
+
+    let (acyclic_pos, acyclic_end) = build_and_lower(false);
+    assert!(
+        acyclic_pos,
+        "read field must be demanded in acyclic machine"
+    );
+    assert!(
+        !acyclic_end,
+        "unread sibling field must remain demand-driven in acyclic machine"
+    );
+
+    let (cyclic_pos, cyclic_end) = build_and_lower(true);
+    assert!(cyclic_pos, "read field must be demanded in cyclic machine");
+    assert!(
+        cyclic_end,
+        "cyclic entry record parameter must demand scalar field leaves for loop-head invariant inference"
+    );
+}

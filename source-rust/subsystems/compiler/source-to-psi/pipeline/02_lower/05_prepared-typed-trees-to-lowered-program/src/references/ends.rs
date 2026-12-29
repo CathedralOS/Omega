@@ -272,6 +272,7 @@ pub(crate) fn install(
     // Planning has released its module borrow. Only operations change during
     // installation, so all release paths can share one declaration index.
     let structural_types = std::cell::OnceCell::new();
+    let mut relocated = Vec::new();
     for (index, planned) in planned_machines {
         let machine = &mut module.machines[index];
         let owner = machine.id;
@@ -299,7 +300,7 @@ pub(crate) fn install(
         }
         let expected_new = ends.len();
         let mut ends = ends.into_iter();
-        let mut relocated = Vec::new();
+        relocated.clear();
         for block in &mut machine.blocks {
             // `ends` is ordered by block; skip blocks with no pending reference ends
             // without taking or reallocating `block.operations`.

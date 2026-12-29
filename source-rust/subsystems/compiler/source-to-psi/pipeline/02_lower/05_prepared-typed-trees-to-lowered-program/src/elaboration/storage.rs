@@ -352,10 +352,10 @@ fn finish_storage_inner(
                     let slot = slot_of(machine.id);
                     match plan? {
                         StorageStepPlan::Ready(mut plan) => {
-                            // A non-invoking `DiscardRoot`/`RetireHome` roster edit
-                            // cannot affect native-address observations in a machine
-                            // that never produces or consumes a local storage address.
-                            let machine_tracks_native_addresses = module_tracks_native_addresses
+                            let plan_has_rosters = !plan.cleanup.is_empty()
+                                || plan.scheduled_roots != arena::IdSet::new();
+                            let machine_tracks_native_addresses = plan_has_rosters
+                                && module_tracks_native_addresses
                                 && machine.operations().any(|operation| {
                                     matches!(
                                         operation.kind,
@@ -1443,11 +1443,13 @@ fn install_storage_plan_detail(
     pure_literal_or_input_machines: &arena::IdSet<MachineId>,
 ) -> Checked<(bool, bool, bool, bool, bool)> {
     let has_scheduled_roots = plan.scheduled_roots != arena::IdSet::new();
-    if plan.stores.is_empty() && plan.cleanup.is_empty() && !has_scheduled_roots {
+    let update_stores = !plan.stores.is_empty();
+    let update_rosters = has_scheduled_roots || !plan.cleanup.is_empty();
+    if !update_stores && !update_rosters {
         return Ok((false, false, false, false, false));
     }
     let place_borrowed_flags: Vec<(semantic_vocabulary::PlaceId, bool)> =
-        if module_tracks_native_addresses {
+        if !update_rosters || module_tracks_native_addresses {
             Vec::new()
         } else {
             machine
@@ -1475,7 +1477,7 @@ fn install_storage_plan_detail(
             .is_none_or(|&(_, flag)| flag)
     };
     let disposable_param_places: Vec<(semantic_vocabulary::PlaceId, bool)> =
-        if !module_has_disposable_type_parameter {
+        if !update_rosters || !module_has_disposable_type_parameter {
             Vec::new()
         } else {
             machine
@@ -1506,8 +1508,6 @@ fn install_storage_plan_detail(
     // move. Install the mode reconstructed from the final ownership
     // frontier; source syntax alone cannot distinguish them. The checker
     // independently reconstructs these modes and the disposal schedule.
-    let update_stores = !plan.stores.is_empty();
-    let update_rosters = has_scheduled_roots || !plan.cleanup.is_empty();
     let mut stores_changed = false;
     let mut rosters_changed = false;
     let mut successor_borrowed_candidates: Vec<(
@@ -1517,6 +1517,9 @@ fn install_storage_plan_detail(
     let mut successor_borrowed_rosters_changed = false;
     let mut invoke_owned_changed = false;
     let mut disposable_param_cleanup_changed = false;
+    let mut successor_edges: Vec<(semantic_vocabulary::EdgeId, semantic_vocabulary::BlockId)> =
+        Vec::new();
+    let mut edge_borrowed_places: Vec<semantic_vocabulary::PlaceId> = Vec::new();
     for block in &mut machine.blocks {
         if update_stores {
             for operation in &mut block.operations {
@@ -1533,8 +1536,8 @@ fn install_storage_plan_detail(
             }
         }
         if update_rosters {
-            let successor_edges: Vec<(semantic_vocabulary::EdgeId, semantic_vocabulary::BlockId)> =
-                block.terminator.successor_edge_iter().collect();
+            successor_edges.clear();
+            successor_edges.extend(block.terminator.successor_edge_iter());
             for (edge, actions) in block.terminator.cleanup_rosters_mut() {
                 let scheduled = plan
                     .cleanup
@@ -1553,7 +1556,7 @@ fn install_storage_plan_detail(
                     )
                 });
                 let mut edge_changed = false;
-                let mut edge_borrowed_places: Vec<semantic_vocabulary::PlaceId> = Vec::new();
+                edge_borrowed_places.clear();
                 if has_scheduled_roots && !actions.is_empty() {
                     let before = actions.len();
                     actions.retain(|action| {
@@ -1613,7 +1616,7 @@ fn install_storage_plan_detail(
                         if module_tracks_native_addresses {
                             successor_borrowed_rosters_changed = true;
                         } else {
-                            for place in edge_borrowed_places {
+                            for &place in &edge_borrowed_places {
                                 successor_borrowed_candidates.push((target, place));
                             }
                         }

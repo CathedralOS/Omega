@@ -184,6 +184,11 @@ impl<'a> Lowering<'a> {
             let Step::Index { contract, .. } = steps[position] else {
                 return Err(self.internal("an element view read lost its collection contract"));
             };
+            // Demand the read element leaf's storage snapshot (mirroring
+            // `read_primitive_leaf`) so demand-driven `name_contents` keeps
+            // `StorageContent` available for element-view reads without eagerly
+            // expanding unread sibling fields of the element record.
+            self.name_contents(leaf, ValueType::plain(scalar))?;
             return self.read_element_view(
                 &view,
                 index,

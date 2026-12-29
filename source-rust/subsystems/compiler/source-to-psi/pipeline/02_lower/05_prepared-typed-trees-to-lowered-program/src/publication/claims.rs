@@ -322,7 +322,8 @@ pub(crate) fn publish_headers(
         &module.types.structural_types,
     )
     .map_err(|error| preparation_error(diagnostic, error, None))?;
-    let needs_walk = compute_needs_walk_with_flags(module, type_flags.as_deref());
+    let needs_walk =
+        compute_needs_walk_with_flags(module, type_flags.as_deref(), finished_slots, &[]);
     Ok((type_flags, needs_walk))
 }
 
@@ -419,6 +420,8 @@ fn publish_header_claims(
 fn compute_needs_walk_with_flags(
     module: &TerminalModule,
     type_flags: Option<&[bool]>,
+    finished_slots: &[bool],
+    claims_installed: &[bool],
 ) -> Vec<bool> {
     let machine_ordinals = MachineOrdinals::new(module);
     match (type_flags, &machine_ordinals) {
@@ -453,7 +456,13 @@ fn compute_needs_walk_with_flags(
             module
                 .machines
                 .iter()
-                .map(|machine| {
+                .enumerate()
+                .map(|(slot, machine)| {
+                    if finished_slots.get(slot).copied().unwrap_or(false)
+                        || claims_installed.get(slot).copied().unwrap_or(false)
+                    {
+                        return false;
+                    }
                     machine_needs_claim_walk(
                         machine,
                         flags,
@@ -535,7 +544,12 @@ pub(crate) fn publish(
         Some(flags) => flags,
         None => publish_headers(diagnostic, module, finished_slots)?.0,
     };
-    let needs_walk = compute_needs_walk_with_flags(module, type_flags.as_deref());
+    let needs_walk = compute_needs_walk_with_flags(
+        module,
+        type_flags.as_deref(),
+        finished_slots,
+        claims_installed,
+    );
     // Every caller sees the published contract above. The claim bindings and
     // transfers are local, but completion receipts can affect later walks.
     let missing_slots: Vec<usize> = needs_walk

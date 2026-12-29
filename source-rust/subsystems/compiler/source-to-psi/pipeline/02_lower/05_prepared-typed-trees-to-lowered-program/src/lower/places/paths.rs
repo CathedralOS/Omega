@@ -346,6 +346,34 @@ impl<'a> Lowering<'a> {
         self.initial_content(exact, scalar_type)
     }
 
+    /// Name every scalar leaf reachable through nested by-value record fields
+    /// beneath `place` without expanding sum payloads or array elements. Used
+    /// for forwarded loop-head record parameters so inferred cycle invariants
+    /// can reference entry inputs.
+    pub(in crate::lower) fn name_record_field_contents(
+        &mut self,
+        place: ExactPlaceId,
+        value_type: ValueType,
+    ) -> Checked<()> {
+        self.name_contents(place, value_type)?;
+        let ValueType::Record(record, ..) = value_type else {
+            return Ok(());
+        };
+        let fields = self.record_type(record)?.fields();
+        if fields.is_empty() {
+            return Ok(());
+        }
+        let fields: Vec<_> = fields
+            .iter()
+            .map(|field| (field.id, field.value_type))
+            .collect();
+        for (field_id, field_type) in fields {
+            let leaf = self.project(place, Segment::Field(field_id))?;
+            self.name_record_field_contents(leaf, field_type)?;
+        }
+        Ok(())
+    }
+
     pub(in crate::lower) fn name_contents(
         &mut self,
         place: ExactPlaceId,
