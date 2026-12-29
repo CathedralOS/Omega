@@ -581,6 +581,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine clear_data(index: i32) {
         self.data_layouts[index] = OmegaDataLayoutStatus::Unvisited;
+        self.data_fields_retained[index] = 0;
         self.mono_data_of_slot[index] = 0;
         transition true { true -> reset_data(index + 1) }
     }
