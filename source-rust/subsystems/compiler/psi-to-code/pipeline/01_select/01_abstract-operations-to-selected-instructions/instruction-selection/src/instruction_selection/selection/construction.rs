@@ -405,47 +405,64 @@ pub(crate) fn vectorize_deferred_loops(
 /// Before dispatch entries are known, consider every feature possible.
 /// Once proved, test the same instruction and parameter requirements
 /// against the exact availability at each block.
+fn block_needs_wide_reselect<'a>(
+    structural_parameters_empty: bool,
+    kinds: impl Iterator<Item = &'a legalized_operations::LegalizedScalarInstructionKind>,
+    deployment: target::X86FeatureSet,
+    available: Option<target::X86FeatureSet>,
+) -> bool {
+    use super::scalar_graph::structural::scalars::{packed_f32x8, packed_int256};
+    use target::X86TargetFeature::Avx;
+    let gained = |feature| {
+        !deployment.contains(feature) && available.is_none_or(|features| features.contains(feature))
+    };
+    let newly_avx = gained(Avx);
+    (newly_avx && !structural_parameters_empty)
+        || kinds.into_iter().any(|kind| {
+            scalar_graph::wide_x86_feature(kind).is_some_and(gained)
+                || (newly_avx
+                    && (packed_int256::is_int256_op(kind) || packed_f32x8::is_f32x8_op(kind)))
+        })
+}
+
 pub(crate) fn needs_wide_reselect(
     source: &legalized_operations::LegalizedScalarFunction,
     deployment: target::X86FeatureSet,
     proof: Option<&scalar_graph::WideFeatures<'_>>,
 ) -> bool {
-    needs_wide_reselect_rows(source, None, deployment, proof)
-}
-
-pub(crate) fn needs_wide_reselect_rows(
-    source: &legalized_operations::LegalizedScalarFunction,
-    slab: Option<&legalized_operations::LegalizedSlab>,
-    deployment: target::X86FeatureSet,
-    proof: Option<&scalar_graph::WideFeatures<'_>>,
-) -> bool {
-    use super::scalar_graph::structural::scalars::{packed_f32x8, packed_int256};
-    use target::X86TargetFeature::Avx;
     let deployment = deployment.with_implied();
     source.blocks.iter().enumerate().any(|(index, block)| {
         let available = proof.map(|proof| proof.at(index).with_implied());
-        let gained = |feature| {
-            !deployment.contains(feature)
-                && available.is_none_or(|features| features.contains(feature))
-        };
-        let newly_avx = gained(Avx);
-        (newly_avx && !block.structural_parameters.is_empty())
-            || block
-                .instructions
-                .iter()
-                .map(|row| &row.kind)
-                .chain(slab.into_iter().flat_map(|body| {
-                    body.block_ops(index)
-                        .iter()
-                        .filter_map(|row| body.structural(row))
-                }))
-                .any(|kind| {
-                    scalar_graph::wide_x86_feature(kind).is_some_and(gained)
-                        || (newly_avx
-                            && (packed_int256::is_int256_op(kind)
-                                || packed_f32x8::is_f32x8_op(kind)))
-                })
+        block_needs_wide_reselect(
+            block.structural_parameters.is_empty(),
+            block.instructions.iter().map(|row| &row.kind),
+            deployment,
+            available,
+        )
     })
+}
+
+pub(crate) fn needs_wide_reselect_slab(
+    slab: &legalized_operations::LegalizedSlab,
+    deployment: target::X86FeatureSet,
+    proof: Option<&scalar_graph::WideFeatures<'_>>,
+) -> bool {
+    let deployment = deployment.with_implied();
+    slab.header()
+        .blocks
+        .iter()
+        .enumerate()
+        .any(|(index, block)| {
+            let available = proof.map(|proof| proof.at(index).with_implied());
+            block_needs_wide_reselect(
+                block.structural_parameters.is_empty(),
+                slab.block_ops(index)
+                    .iter()
+                    .filter_map(|row| slab.structural(row)),
+                deployment,
+                available,
+            )
+        })
 }
 
 pub(crate) struct PlanStreamingFacts {

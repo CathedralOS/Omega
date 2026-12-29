@@ -193,11 +193,13 @@ pub(crate) fn promote_and_simplify_functions(
         (
             contracts.map(|program| MachineContexts::new(program, environment)),
             block_promotion::PromoteScratch::default(),
+            selected_instructions::SelSlab::default(),
         )
     };
-    let run = |(machines, promote_scratch): &mut (
+    let run = |(machines, promote_scratch, slab): &mut (
         Option<MachineContexts<'_>>,
         block_promotion::PromoteScratch,
+        selected_instructions::SelSlab,
     ),
                (index, function): (usize, &mut SelectedFunction)| {
         let mut facts = PromotionFacts {
@@ -236,6 +238,7 @@ pub(crate) fn promote_and_simplify_functions(
             None
         };
 
+        slab.fill(function);
         let (_, cfg_is_acyclic) = promote_function(
             function,
             environment,
@@ -247,7 +250,7 @@ pub(crate) fn promote_and_simplify_functions(
             search_policy,
             aegraph_emit_rows.as_ref(),
             promote_scratch,
-            None,
+            slab,
         )?;
         // Inlining and packed promotion can expose a sign extension that
         // selection saw as a conversion helper. The original scalar path
@@ -1084,7 +1087,7 @@ pub(crate) fn promote_and_simplify_one_function(
     aegraph_emit_rows: Option<&crate::aegraph::EmitRows<'_>>,
     machines: &mut MachineContexts<'_>,
     scratch: &mut PackedPromotionWorkerScratch,
-    mut slab: Option<&mut selected_instructions::SelSlab>,
+    slab: &mut selected_instructions::SelSlab,
 ) -> Result<StreamedPromotionOutcome, StructuralRewriteError> {
     use selected_instruction_analyses::auto_vectorize::LoopIsa;
     let mut outcome = StreamedPromotionOutcome {
@@ -1095,11 +1098,13 @@ pub(crate) fn promote_and_simplify_one_function(
     let mut isa = LoopIsa::Unavailable;
     let admitted = {
         let Some(machine) = machines.for_function(function, entry_features) else {
+            slab.clear_retain_capacity();
             outcome.late_x86_rewrites = has_feature_probe(function);
             return Ok(outcome);
         };
         outcome.external_win64 = machine.is_external_win64();
         if is_checked_assembly_function(Some(contracts), function.machine) {
+            slab.clear_retain_capacity();
             outcome.late_x86_rewrites = has_feature_probe(function);
             return Ok(outcome);
         }
@@ -1122,10 +1127,8 @@ pub(crate) fn promote_and_simplify_one_function(
         Some((contracts, machine))
     };
 
-    if let Some(rows) = slab.as_deref_mut()
-        && (outcome.may_have_mutated || rows.blocks.is_empty())
-    {
-        rows.fill(function);
+    if outcome.may_have_mutated || slab.blocks.is_empty() {
+        slab.fill(function);
     }
     let (promoted_mutated, cfg_is_acyclic) = promote_function(
         function,

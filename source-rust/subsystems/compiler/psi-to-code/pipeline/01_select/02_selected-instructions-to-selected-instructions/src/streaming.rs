@@ -88,6 +88,7 @@ pub struct Stage05Pass0Worker<'a> {
     encoded_scratch: EncodedScalarAnalyzeScratch,
     machines: MachineContexts<'a>,
     promote_scratch: PackedPromotionWorkerScratch,
+    slab: selected_instructions::SelSlab,
     emit_rows: Option<crate::aegraph::EmitRows<'a>>,
 }
 
@@ -562,6 +563,7 @@ impl PreparedSelectedOptimization {
             encoded_scratch: EncodedScalarAnalyzeScratch::default(),
             machines: MachineContexts::new(&self.base_contracts, &self.register_environment),
             promote_scratch: PackedPromotionWorkerScratch::default(),
+            slab: selected_instructions::SelSlab::default(),
             emit_rows,
         }
     }
@@ -729,6 +731,7 @@ impl PreparedSelectedOptimization {
                 needs_late_x86: false,
             });
         };
+        worker.slab.clear_retain_capacity();
         let deployment = self.base_contracts.x86_deployment_features().with_implied();
         let outcome = promote_and_simplify_one_function(
             &mut function,
@@ -745,7 +748,7 @@ impl PreparedSelectedOptimization {
             worker.emit_rows.as_ref(),
             &mut worker.machines,
             &mut worker.promote_scratch,
-            None,
+            &mut worker.slab,
         )
         .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
         let x86_post_avx_dispatch = Some(summarize_x86_dispatch(
@@ -946,6 +949,7 @@ impl PreparedSelectedOptimization {
                 self.allow_address_offset_fold,
                 &mut scratch.baseline,
             );
+            slab.clear_retain_capacity();
         }
         let after_addressing_snapshot =
             capture_snapshots.then(|| (function.clone(), selected_value_ranges.clone()));
@@ -1014,7 +1018,7 @@ impl PreparedSelectedOptimization {
                         scratch.emit_rows.as_ref(),
                         &mut scratch.machines,
                         &mut scratch.promote,
-                        (!capture_snapshots).then_some(&mut *slab),
+                        slab,
                     )
                     .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
                     mutated |= outcome.may_have_mutated;

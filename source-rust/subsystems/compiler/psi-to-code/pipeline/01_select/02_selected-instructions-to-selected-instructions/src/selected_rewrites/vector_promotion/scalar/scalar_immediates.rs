@@ -360,9 +360,10 @@ impl Default for ScalarImmScratch {
 pub(super) fn fold_scalar_immediates(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
-    keys: &SelectedConstraintKeys,
+    _keys: &SelectedConstraintKeys,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
 ) -> bool {
+    let mut slab = selected_instructions::SelSlab::default();
     let mut scratch = ScalarImmScratch::default();
     let multi = slot_analysis::collect_multi_def_vregs(function);
     let mut sizes = SlotMap::new();
@@ -370,10 +371,10 @@ pub(super) fn fold_scalar_immediates(
         sizes.insert(slot.id, slot.byte_size as usize);
     }
     let slots = slot_analysis::analyze_non_escaping_slots(function, &sizes, &multi);
-    fold_scalar_immediates_with_scratch(
+    promote_selected_slab(
+        &mut slab,
         function,
         environment,
-        keys,
         |register| is_multi_def(register) || multi.contains(&register),
         |slot| slots.non_escaping_slots.contains(&slot),
         &mut scratch,
@@ -385,8 +386,6 @@ mod fold;
 #[cfg(test)]
 #[path = "scalar_immediates/tests.rs"]
 mod tests;
-
-pub(super) use fold::fold_scalar_immediates_with_scratch;
 
 #[path = "scalar_immediates/walk.rs"]
 mod walk;

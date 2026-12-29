@@ -2,26 +2,8 @@
 
 use super::*;
 
-pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_with_scratch(
-    function: &mut SelectedFunction,
-    environment: &ValidatedTargetRegisterEnvironment,
-    keys: &SelectedConstraintKeys,
-    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
-    non_escaping: impl Fn(LocalStorageSlotId) -> bool,
-    scratch: &mut ScalarImmScratch,
-) -> bool {
-    fold_rows(
-        walk::Rows::Function(function),
-        environment,
-        keys,
-        is_multi_def,
-        non_escaping,
-        scratch,
-    )
-}
-
 pub(super) fn fold_rows(
-    mut rows: walk::Rows<'_>,
+    mut rows: walk::SlabRows<'_>,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
