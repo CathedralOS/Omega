@@ -155,9 +155,20 @@ public machine retain_candidate(
                 |lowered_program|::is_empty_record(program, owner_id - 1u64) -> {},
                 _ -> {
                     let application: u32 = default_application(tables, resolved, typed, prepared, clauses, definition, owner);
-                    let permits: bool8 = plain_storage(tables, resolved, typed, definition, true, application) && (application != 0 || definition.requires_facts.count == 0
-                        || zero_satisfies_bounds(program, @typed.pool, owner, first_bound));
+                    retain_record_const_bounds(tables, resolved, typed, prepared, clauses, definition, owner, program);
                     let template: bool8 = definition.generics.type_parameters.count > 0 && application == 0;
+                    let bounds_ok: bool8 = match {
+                        application != 0 || definition.requires_facts.count == 0 -> true,
+                        template ->
+                            explicit_bounds(program, @typed.pool, owner, definition.requires_facts.count as u64) && template_zero_satisfies_static_bounds(
+                                program,
+                                @typed.pool,
+                                owner,
+                                first_bound
+                            ),
+                        _ -> zero_satisfies_bounds(program, @typed.pool, owner, first_bound)
+                    };
+                    let permits: bool8 = plain_storage(tables, resolved, typed, definition, true, application) && bounds_ok;
                     match template && permits && record in |lowered_program|::SourceRecord::Fields {
                         true -> |lowered_program|::retain_default_template(program, owner_id - 1),
                         false -> {}
@@ -224,14 +235,360 @@ machine retain_layout_storage_applications(
 // Stage 06 proves each explicit construction and checks restoration on
 // later writes. Require a retained integer bound for every source clause.
 // A residual predicate or a case guard needs a different representation.
+// Retain pure const-generic parameter comparison clauses (`Number == 0`,
+// `Duration >= 1`, `Rooms >= 1`) so explicit storage gates and concrete
+// template-application zero checks can discharge them without weakening
+// arbitrary residual predicates.
+machine retain_record_const_bounds(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|prep|::PreparedSyntaxSideTable,
+    clauses: @|machines|::ClausePage,
+    definition: |declarations|::DataDefinition,
+    owner: u32,
+    program: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let facts: |relocation|::PageHandleSpan = definition.requires_facts;
+    let first: u64 = facts.start.arena_index as u64;
+    let count: u64 = facts.count as u64;
+    let generation: u32 = tables.text.sources[0].generation;
+    match definition.generics.type_parameters.count > 0u32 && count > 0u64 && generation != 0u32 && facts.start.generation == generation && first > 0u64
+            && first <= (clauses.fact_count as u64) && first - 1u64 <= clauses.facts.length && count <= clauses.facts.length - (first - 1u64) {
+        true -> scan_facts(tables, resolved, typed, prepared, clauses, owner, generation, first - 1u64, count, program),
+        false -> {}
+    };
+
+    machine scan_facts(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @|prep|::PreparedSyntaxSideTable,
+        clauses: @|machines|::ClausePage,
+        owner: u32,
+        generation: u32,
+        slot: u64,
+        remaining: u64,
+        program: @mutable |lowered_program|::LoweredProgram
+    )
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        match remaining == 0u64 || slot >= clauses.facts.length || !|lowered_program|::is_ok(program) {
+            true -> {},
+            false -> {
+                match |machines|::clause_facts_get(clauses, slot) {
+                    |machines|::ProofFact::Expression { value } ->
+                        match value.generation == generation && slot < typed.fact_values.length && |types|::fact_values_get(typed, slot).generation == generation
+                                && |types|::fact_values_get(typed, slot).arena_index == value.arena_index {
+                            true -> {
+                                let start_len: u64 = |lowered_program|::record_const_bound_count(program);
+                                let matched: bool8 = record_const_conjunction(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    owner,
+                                    generation,
+                                    value.arena_index as u64,
+                                    true,
+                                    32u64,
+                                    program
+                                );
+                                match matched && |lowered_program|::record_const_bound_count(program) > start_len {
+                                    true -> {},
+                                    false -> {
+                                        // Only fully discharged top-level clauses may count toward `explicit_bounds`.
+                                        truncate_record_const_bounds(program, start_len);
+                                    }
+                                };
+                            },
+                            false -> {}
+                        },
+                    |machines|::ProofFact::Membership { .. } -> {}
+                };
+                scan_facts(tables, resolved, typed, prepared, clauses, owner, generation, slot + 1u64, remaining - 1u64, program)
+            }
+        };
+    }
+
+    machine truncate_record_const_bounds(
+        program: @mutable |lowered_program|::LoweredProgram,
+        target_len: u64
+    ) {
+        match target_len < program.domain_bounds.record_const_bounds.length {
+            true -> {
+                program.domain_bounds.record_const_bounds.length = target_len;
+            },
+            false -> {}
+        };
+    }
+
+    machine record_const_conjunction(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @|prep|::PreparedSyntaxSideTable,
+        owner: u32,
+        generation: u32,
+        expr_id: u64,
+        starts_clause: bool8,
+        fuel: u64,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable pending: [u64; 16];
+        pending[0u64] = expr_id;
+        drain_const_conjunction(tables, resolved, typed, prepared, owner, generation, @mutable pending[..], 1u64, starts_clause, fuel, program)
+    }
+
+    machine drain_const_conjunction(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @|prep|::PreparedSyntaxSideTable,
+        owner: u32,
+        generation: u32,
+        pending: @mutable [u64],
+        top: u64,
+        starts_clause: bool8,
+        fuel: u64,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by fuel
+    {
+        let outcome: bool8 = match {
+            top == 0u64 -> true,
+            fuel == 0u64 || top > pending.length -> false,
+            _ -> {
+                let current: u64 = pending[top - 1u64];
+                match {
+                    current == 0u64 || current > tables.expressions.count || current > tables.expressions.nodes.length -> false,
+                    _ ->
+                        match |exprs|::expr_nodes_get(@tables.expressions, current - 1u64) {
+                            |exprs|::ExpressionNode::Binary { expression } if !expression.negation ->
+                                match expression.operator {
+                                    |exprs|::BinaryOperator::And ->
+                                        match expression.left.generation == generation && expression.right.generation == generation && top < pending.length {
+                                            true -> {
+                                                pending[top - 1u64] = expression.right.arena_index as u64;
+                                                pending[top] = expression.left.arena_index as u64;
+                                                drain_const_conjunction(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    owner,
+                                                    generation,
+                                                    pending,
+                                                    top + 1u64,
+                                                    starts_clause,
+                                                    fuel - 1u64,
+                                                    program
+                                                )
+                                            },
+                                            false -> false
+                                        },
+                                    _ ->
+                                        match record_const_comparison(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                owner,
+                                                generation,
+                                                expression.operator,
+                                                expression.left,
+                                                expression.right,
+                                                starts_clause,
+                                                program
+                                            ) {
+                                            false -> false,
+                                            true ->
+                                                drain_const_conjunction(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    owner,
+                                                    generation,
+                                                    pending,
+                                                    top - 1u64,
+                                                    false,
+                                                    fuel - 1u64,
+                                                    program
+                                                )
+                                        }
+                                },
+                            _ -> false
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine record_const_comparison(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @|prep|::PreparedSyntaxSideTable,
+        owner: u32,
+        generation: u32,
+        operator: |exprs|::BinaryOperator,
+        left: |relocation|::PageHandle,
+        right: |relocation|::PageHandle,
+        starts_clause: bool8,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let rel: u8 = match operator {
+            |exprs|::BinaryOperator::Less -> |lowered_program|::INDEXED_DOMAIN_REL_LT,
+            |exprs|::BinaryOperator::LessOrEqual -> |lowered_program|::INDEXED_DOMAIN_REL_LE,
+            |exprs|::BinaryOperator::Greater -> |lowered_program|::INDEXED_DOMAIN_REL_GT,
+            |exprs|::BinaryOperator::GreaterOrEqual -> |lowered_program|::INDEXED_DOMAIN_REL_GE,
+            |exprs|::BinaryOperator::Equal -> |lowered_program|::INDEXED_DOMAIN_REL_EQ,
+            |exprs|::BinaryOperator::NotEqual -> |lowered_program|::INDEXED_DOMAIN_REL_NE,
+            |exprs|::BinaryOperator::Add -> 0u8,
+            |exprs|::BinaryOperator::And -> 0u8,
+            |exprs|::BinaryOperator::BitwiseAnd -> 0u8,
+            |exprs|::BinaryOperator::BitwiseOr -> 0u8,
+            |exprs|::BinaryOperator::BitwiseXor -> 0u8,
+            |exprs|::BinaryOperator::Divide -> 0u8,
+            |exprs|::BinaryOperator::Modulo -> 0u8,
+            |exprs|::BinaryOperator::Multiply -> 0u8,
+            |exprs|::BinaryOperator::Or -> 0u8,
+            |exprs|::BinaryOperator::ShiftLeft -> 0u8,
+            |exprs|::BinaryOperator::ShiftRight -> 0u8,
+            |exprs|::BinaryOperator::Subtract -> 0u8
+        };
+        let flipped: u8 = match operator {
+            |exprs|::BinaryOperator::Less -> |lowered_program|::INDEXED_DOMAIN_REL_GT,
+            |exprs|::BinaryOperator::LessOrEqual -> |lowered_program|::INDEXED_DOMAIN_REL_GE,
+            |exprs|::BinaryOperator::Greater -> |lowered_program|::INDEXED_DOMAIN_REL_LT,
+            |exprs|::BinaryOperator::GreaterOrEqual -> |lowered_program|::INDEXED_DOMAIN_REL_LE,
+            |exprs|::BinaryOperator::Equal -> |lowered_program|::INDEXED_DOMAIN_REL_EQ,
+            |exprs|::BinaryOperator::NotEqual -> |lowered_program|::INDEXED_DOMAIN_REL_NE,
+            |exprs|::BinaryOperator::Add -> 0u8,
+            |exprs|::BinaryOperator::And -> 0u8,
+            |exprs|::BinaryOperator::BitwiseAnd -> 0u8,
+            |exprs|::BinaryOperator::BitwiseOr -> 0u8,
+            |exprs|::BinaryOperator::BitwiseXor -> 0u8,
+            |exprs|::BinaryOperator::Divide -> 0u8,
+            |exprs|::BinaryOperator::Modulo -> 0u8,
+            |exprs|::BinaryOperator::Multiply -> 0u8,
+            |exprs|::BinaryOperator::Or -> 0u8,
+            |exprs|::BinaryOperator::ShiftLeft -> 0u8,
+            |exprs|::BinaryOperator::ShiftRight -> 0u8,
+            |exprs|::BinaryOperator::Subtract -> 0u8
+        };
+        let outcome: bool8 = match rel == 0u8 || left.generation != generation || right.generation != generation {
+            true -> false,
+            false -> {
+                let left_pos: u32 = const_param_position(tables, resolved, typed, owner, left.arena_index as u64);
+                let right_pos: u32 = const_param_position(tables, resolved, typed, owner, right.arena_index as u64);
+                match {
+                    left_pos > 0u32 && right_pos == 0u32 -> emit_const_bound(prepared, owner, left_pos, rel, right.arena_index as u64, starts_clause, program),
+                    right_pos > 0u32 && left_pos == 0u32 ->
+                        emit_const_bound(prepared, owner, right_pos, flipped, left.arena_index as u64, starts_clause, program),
+                    _ -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine const_param_position(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        owner: u32,
+        expr_id: u64
+    ) -> u32 {
+        let outcome: u32 = match {
+            owner == 0u32 || (owner as u64) > resolved.type_parameters.length || expr_id == 0u64 || expr_id > tables.expressions.count || expr_id > tables.expressions.nodes.length || expr_id > resolved.expr_syms.length ->
+                0u32,
+            !(|exprs|::expr_nodes_get(@tables.expressions, expr_id - 1u64) in |exprs|::ExpressionNode::Name) -> 0u32,
+            _ -> {
+                let binder: u32 = |symbols|::expr_syms_get(resolved, expr_id - 1u64);
+                let slot: u64 = (binder as u64) -| 1u64;
+                match {
+                    binder == 0u32 || binder > resolved.symbol_count || slot >= resolved.symbol_parent.length || slot >= resolved.symbol_kind.length || slot >= resolved.parameter_role.length || slot >= resolved.symbol_decl_index.length ->
+                        0u32,
+                    |symbols|::symbol_parent_get(resolved, slot) != owner || |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_GENERIC_PARAM || |symbols|::parameter_role_get(resolved, slot) != |symbols|::PARAMETER_VALUE ->
+                        0u32,
+                    slot >= typed.sym_types.length || |types|::type_kind(@typed.pool, |types|::sym_types_get(typed, slot)) != |types|::TY_KIND_INT -> 0u32,
+                    _ -> {
+                        let parameters: |relocation|::PageHandleSpan = |symbols|::type_parameters_get(resolved, (owner as u64) - 1u64);
+                        let first: u32 = parameters.start.arena_index;
+                        let declaration: u32 = |symbols|::symbol_decl_index_get(resolved, slot);
+                        let offset: u32 = declaration -| (first -| 1u32);
+                        match first != 0u32 && declaration >= first - 1u32 && offset < parameters.count {
+                            true -> |symbols|::public_parameter_count(resolved, owner, parameters, offset + 1u32),
+                            false -> 0u32
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine emit_const_bound(
+        prepared: @|prep|::PreparedSyntaxSideTable,
+        owner: u32,
+        param_position: u32,
+        relation: u8,
+        const_expr: u64,
+        starts_clause: bool8,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match const_expr == 0u64 || const_expr > prepared.expr_const.length {
+            true -> false,
+            false -> {
+                let cval: |prep|::ConstValue = |prep|::expr_const_get(prepared, const_expr - 1u64);
+                match cval.kind == |prep|::CONST_UINT || cval.kind == |prep|::CONST_INT {
+                    false -> false,
+                    true -> {
+                        let bound_value: i128 = match cval.kind == |prep|::CONST_INT {
+                            true -> cval.i64_val as i128,
+                            false -> cval.u64_val as i128
+                        };
+                        |lowered_program|::append_record_const_bound(
+                            program,
+                            |lowered_program|::RecordConstBound {
+                                owner: owner,
+                                param_position: param_position,
+                                relation: relation,
+                                starts_clause: starts_clause,
+                                value: bound_value
+                            }
+                        )
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 public machine explicit_bounds(
     program: @|lowered_program|::LoweredProgram,
     pool: @|types|::TypePool,
     owner: u32,
     clauses: u64
 ) -> bool8 {
+    let const_clauses: u64 = |lowered_program|::record_const_bound_clauses_for(program, owner);
+    let remaining_clauses: u64 = clauses -| const_clauses;
     let outcome: bool8 = match {
-        clauses == 0 -> true,
+        remaining_clauses == 0 -> true,
         program.field_bound_count > program.field_bounds.length -> false,
         _ ->
             match |lowered_program|::record_for(program, owner) {
@@ -246,9 +603,9 @@ public machine explicit_bounds(
                                 count as u64,
                                 |lowered_program|::first_field_bound_for_owner(program, owner),
                                 program.field_bound_count,
-                                clauses
+                                remaining_clauses
                             ),
-                        false -> retained(program, pool, owner, first as u64, count as u64, program.field_bound_count, clauses)
+                        false -> retained(program, pool, owner, first as u64, count as u64, program.field_bound_count, remaining_clauses)
                     },
                 _ -> false
             }
@@ -319,10 +676,52 @@ machine integer_bound(
 ) -> bool8 {
     let offset: u64 = bound.offsets[0] as u64;
     let slot: u64 = first +| offset;
-    bound.depth == 1 && (bound.lower || bound.upper) && offset < count && slot < program.field_count && slot < program.fields.length && |types|::type_kind(
-        pool,
-        |lowered_program|::fields_at(program, slot).type_id
-    ) == |types|::TY_KIND_INT
+    bound.depth == 1 && (bound.lower || bound.upper || bound.upper_value_argument > 0u32) && offset < count && slot < program.field_count && slot < program.fields.length
+        && |types|::type_kind(pool, |lowered_program|::fields_at(program, slot).type_id) == |types|::TY_KIND_INT
+}
+
+// Generic record templates may defer `field < ConstParam` upper limits until
+// `close_candidates` checks each concrete `TY_KIND_GENERIC_INSTANCE` argument.
+machine template_zero_satisfies_static_bounds(
+    program: @|lowered_program|::LoweredProgram,
+    pool: @|types|::TypePool,
+    owner: u32,
+    start: u64
+) -> bool8 {
+    let end: u64 = program.field_bound_count;
+    let outcome: bool8 = match |lowered_program|::record_for(program, owner) {
+        |lowered_program|::SourceRecord::Fields { first, count } ->
+            start <= end && end <= program.field_bounds.length && check_rows(program, pool, owner, first as u64, count as u64, start, end),
+        _ -> false
+    };
+    outcome
+
+    machine check_rows(
+        program: @|lowered_program|::LoweredProgram,
+        pool: @|types|::TypePool,
+        owner: u32,
+        first: u64,
+        count: u64,
+        index: u64,
+        end: u64
+    ) -> bool8
+        requires index <= end && end <= program.field_bounds.length
+        terminates by end - index
+    {
+        let ok: bool8 = match index == end {
+            true -> true,
+            false -> {
+                let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, index);
+                match {
+                    bound.owner != owner -> check_rows(program, pool, owner, first, count, index + 1u64, end),
+                    !integer_bound(program, pool, first, count, bound) -> false,
+                    (bound.lower || bound.upper) && !|lowered_program|::field_range_holds(bound, 0, 0) -> false,
+                    _ -> check_rows(program, pool, owner, first, count, index + 1u64, end)
+                }
+            }
+        };
+        ok
+    }
 }
 
 // Every retained clause must hold on the initial value. The first case
@@ -420,7 +819,8 @@ machine zero_satisfies_bounds(
             true -> {
                 let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, index);
                 match {
-                    bound.owner != owner || !integer_bound(program, pool, first, count, bound) || !|lowered_program|::field_range_holds(bound, 0, 0) -> false,
+                    bound.owner != owner || bound.upper_value_argument != 0u32 || !integer_bound(program, pool, first, count, bound) || !|lowered_program|::field_range_holds(bound, 0, 0) ->
+                        false,
                     _ -> holds(program, pool, owner, first, count, index + 1, end)
                 }
             }
@@ -549,6 +949,11 @@ public machine close_records(
     close_candidates(typed, program);
 }
 
+data DecodedConstArg [copy] {
+    ok: bool8;
+    value: i128;
+}
+
 // Read the final candidate span after all specialized fields have been registered.
 machine close_candidates(
     typed: @|types|::TypedSyntaxSideTable,
@@ -599,7 +1004,12 @@ machine close_candidates(
                 };
                 let ready: bool8 = match |lowered_program|::default_fields(program, symbol) {
                     |lowered_program|::SourceRecord::Fields { first, count as size } ->
-                        established(typed, program, candidate.application, first as u64, size as u64),
+                        established(typed, program, candidate.application, first as u64, size as u64) && (candidate.application == 0u32 || application_zero_satisfies_bounds(
+                            typed,
+                            program,
+                            symbol,
+                            candidate.application
+                        )),
                     |lowered_program|::SourceRecord::Absent ->
                         |lowered_program|::record_for(program, symbol) in |lowered_program|::SourceRecord::Absent && candidate.application > 0u32
                             && candidate.permits_zero && layout_storage_carrier_ready(typed, program, symbol, candidate.application),
@@ -619,6 +1029,137 @@ machine close_candidates(
                         let mutable_slice_1: @mutable [|lowered_program|::RecordCandidate] = |lowered_program|::record_candidates_mut_slice(program);
                         mutable_slice_1[waiting] = candidate;
                         sweep(typed, program, count, index + 1, waiting + 1)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine decode_const_arg(
+        pool: @|types|::TypePool,
+        application: u32,
+        param_position: u32
+    ) -> DecodedConstArg {
+        let arg_start: u64 = |types|::type_data_b(pool, application) as u64;
+        let arg_count: u64 = |types|::type_data_c(pool, application) as u64;
+        let offset: u64 = (param_position as u64) -| 1u64;
+        let slot: u64 = arg_start +| offset;
+        let outcome: DecodedConstArg = match |types|::type_kind(pool, application) == |types|::TY_KIND_GENERIC_INSTANCE && param_position > 0u32
+                && offset < arg_count && slot < pool.args.length && slot < (pool.args_count as u64) {
+            false -> DecodedConstArg { ok: false, value: 0i128 },
+            true -> {
+                let arg_ty: u32 = |types|::pool_args_get(pool, slot);
+                match |types|::type_kind(pool, arg_ty) == |types|::TY_KIND_CONST_INTEGER {
+                    false -> DecodedConstArg { ok: false, value: 0i128 },
+                    true -> {
+                        let carrier: u32 = |types|::type_data_a(pool, arg_ty);
+                        let raw: u64 = (|types|::type_data_b(pool, arg_ty) as u64) | ((|types|::type_data_c(pool, arg_ty) as u64) << 32u64);
+                        let signed: bool8 = |types|::type_kind(pool, carrier) == |types|::TY_KIND_INT && |types|::type_data_a(pool, carrier) == 1u32;
+                        let value: i128 = match signed && raw >= 9223372036854775808u64 {
+                            true -> ((raw - 9223372036854775808u64) as i128) -% 9223372036854775808i128,
+                            false -> raw as i128
+                        };
+                        DecodedConstArg { ok: true, value: value }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine const_relation_holds(
+        relation: u8,
+        actual: i128,
+        expected: i128
+    ) -> bool8 {
+        let outcome: bool8 = match relation {
+            |lowered_program|::INDEXED_DOMAIN_REL_LT -> actual < expected,
+            |lowered_program|::INDEXED_DOMAIN_REL_LE -> actual <= expected,
+            |lowered_program|::INDEXED_DOMAIN_REL_GT -> actual > expected,
+            |lowered_program|::INDEXED_DOMAIN_REL_GE -> actual >= expected,
+            |lowered_program|::INDEXED_DOMAIN_REL_EQ -> actual == expected,
+            |lowered_program|::INDEXED_DOMAIN_REL_NE -> actual != expected,
+            _ -> false
+        };
+        outcome
+    }
+
+    machine application_zero_satisfies_bounds(
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @|lowered_program|::LoweredProgram,
+        owner: u32,
+        application: u32
+    ) -> bool8 {
+        let const_count: u64 = |lowered_program|::record_const_bound_count(program);
+        let const_ok: bool8 = check_const_bounds(@typed.pool, program, owner, application, const_count);
+        let field_ok: bool8 = match program.field_bound_count <= program.field_bounds.length {
+            true -> check_field_bounds(@typed.pool, program, owner, application, program.field_bound_count),
+            false -> false
+        };
+        const_ok && field_ok
+    }
+
+    machine check_const_bounds(
+        pool: @|types|::TypePool,
+        program: @|lowered_program|::LoweredProgram,
+        owner: u32,
+        application: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let bound: |lowered_program|::RecordConstBound = |lowered_program|::record_const_bound_at(program, remaining - 1u64);
+                match bound.owner != owner {
+                    true -> check_const_bounds(pool, program, owner, application, remaining - 1u64),
+                    false -> {
+                        let decoded: DecodedConstArg = decode_const_arg(pool, application, bound.param_position);
+                        match decoded.ok && const_relation_holds(bound.relation, decoded.value, bound.value) {
+                            true -> check_const_bounds(pool, program, owner, application, remaining - 1u64),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_field_bounds(
+        pool: @|types|::TypePool,
+        program: @|lowered_program|::LoweredProgram,
+        owner: u32,
+        application: u32,
+        remaining: u64
+    ) -> bool8
+        requires remaining <= program.field_bounds.length
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, remaining - 1u64);
+                match bound.owner != owner {
+                    true -> check_field_bounds(pool, program, owner, application, remaining - 1u64),
+                    false -> {
+                        let static_ok: bool8 = !(bound.lower || bound.upper) || |lowered_program|::field_range_holds(bound, 0, 0);
+                        let indexed_ok: bool8 = match bound.upper_value_argument == 0u32 {
+                            true -> true,
+                            false -> {
+                                let decoded: DecodedConstArg = decode_const_arg(pool, application, bound.upper_value_argument);
+                                decoded.ok && match bound.strict {
+                                    true -> 0i128 < decoded.value,
+                                    false -> 0i128 <= decoded.value
+                                }
+                            }
+                        };
+                        match static_ok && indexed_ok {
+                            true -> check_field_bounds(pool, program, owner, application, remaining - 1u64),
+                            false -> false
+                        }
                     }
                 }
             }
@@ -719,6 +1260,57 @@ public machine can_default_payload(
     }
 }
 
+// Check whether an omitted struct field on a record or generic instance
+// permits zero-defaulting, including across module/file boundaries.
+public machine can_default_field(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
+    owner: u32,
+    record_type: u32,
+    symbol: u32,
+    ty: u32
+) -> bool8 {
+    let outcome: bool8 = match {
+        owner == 0u32 || symbol == 0u32 || ty == 0u32 -> false,
+        _ ->
+            match |lowered_program|::record_for(program, owner) {
+                |lowered_program|::SourceRecord::Fields { first, count } -> find_field(typed, program, record_type, symbol, ty, first as u64, count as u64),
+                _ -> false
+            }
+    };
+    outcome
+
+    machine find_field(
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @|lowered_program|::LoweredProgram,
+        record_type: u32,
+        symbol: u32,
+        ty: u32,
+        index: u64,
+        left: u64
+    ) -> bool8
+        terminates by left
+    {
+        let outcome: bool8 = match {
+            left == 0u64 || index >= program.field_count || index >= program.fields.length -> false,
+            _ -> {
+                let row: |lowered_program|::SourceField = |lowered_program|::fields_at(program, index);
+                match row.symbol == symbol {
+                    true -> {
+                        let expected_ty: u32 = match record_type != 0u32 && |types|::type_kind(@typed.pool, record_type) == |types|::TY_KIND_GENERIC_INSTANCE {
+                            true -> |types|::applied_field_type(typed, record_type, symbol),
+                            false -> row.type_id
+                        };
+                        !row.erased && expected_ty == ty && row.permits_payload_default && zero_available(@typed.pool, program, ty, typed.pool.count)
+                    },
+                    false -> find_field(typed, program, record_type, symbol, ty, index + 1u64, left - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
 public machine zero_available(
     pool: @|types|::TypePool,
     program: @|lowered_program|::LoweredProgram,
@@ -772,9 +1364,9 @@ public machine plain_storage(
     let first: u64 = definition.members.start.arena_index as u64;
     let count: u64 = definition.members.count as u64;
     let plain: bool8 = (!defaulting || (definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR && !definition.properties.erased))
-        && (definition.generics.type_parameters.count == 0 || !defaulting || application != 0 || definition.requires_facts.count == 0) && (definition.generics.lifetime_parameters.count == 0
-        || ((!defaulting || application != 0) && definition.generics.type_parameters.count == 0 && definition.requires_facts.count == 0)) && definition.access_policy.arena_index == 0
-        && definition.quotient.carrier.arena_index == 0 && definition.retired.count == 0;
+        && (definition.generics.lifetime_parameters.count == 0 || ((!defaulting || application != 0) && definition.generics.type_parameters.count == 0
+        && definition.requires_facts.count == 0)) && definition.access_policy.arena_index == 0 && definition.quotient.carrier.arena_index == 0
+        && definition.retired.count == 0;
     let outcome: bool8 = match {
         !plain -> false,
         count == 0 ->
@@ -1091,21 +1683,58 @@ machine direct_field(
                     },
                     |references|::TypeReferenceNode::FixedArray { element_type, length } -> {
                         let resolved_length: |types|::FixedArrayLength = |types|::array_length(@typed.pool, ty);
-                        match depth > 0 && !(context in FieldUse::Payload) && element_type.generation == tables.text.sources[0].generation && same_extent(
-                                length,
-                                resolved_length
-                            ) {
+                        match depth > 0 && element_type.generation == tables.text.sources[0].generation && same_extent(length, resolved_length) {
                             false -> false,
                             true ->
                                 supported(tables, resolved, typed, element_type.arena_index as u64, |types|::type_data_a(@typed.pool, ty), context, depth - 1)
                         }
                     },
-                    |references|::TypeReferenceNode::Reference { access,.. } ->
-                        !(context in FieldUse::Default) && access == |semantics|::REF_SHARED && |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE
-                            && |types|::type_data_b(@typed.pool, ty) == |types|::REF_ACCESS_SHARED && |types|::type_kind(
-                            @typed.pool,
-                            |types|::type_data_a(@typed.pool, ty)
-                        ) == |types|::TY_KIND_SLICE && |types|::type_data_a(@typed.pool, |types|::type_data_a(@typed.pool, ty)) == |types|::TYPE_U8,
+                    |references|::TypeReferenceNode::Reference { referee, access,.. } -> {
+                        let pool_access: u32 = |types|::type_data_b(@typed.pool, ty);
+                        let access_ok: bool8 = (access == |semantics|::REF_SHARED && pool_access == |types|::REF_ACCESS_SHARED) || (access == |semantics|::REF_MUTABLE
+                            && pool_access == |types|::REF_ACCESS_MUTABLE);
+                        match !(context in FieldUse::Default) && |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE && access_ok {
+                            false -> false,
+                            true -> {
+                                let referent: u32 = |types|::type_data_a(@typed.pool, ty);
+                                let referent_kind: u8 = |types|::type_kind(@typed.pool, referent);
+                                match {
+                                    referent_kind == |types|::TY_KIND_SLICE ->
+                                        match |types|::type_data_a(@typed.pool, referent) == |types|::TYPE_U8 {
+                                            true -> true,
+                                            false -> {
+                                                let ref_idx: u64 = referee.arena_index as u64;
+                                                match depth > 0u32 && referee.generation == tables.text.sources[0].generation && ref_idx > 0u64
+                                                        && ref_idx <= tables.type_references.count && ref_idx <= tables.type_references.nodes.length {
+                                                    true ->
+                                                        match |references|::tref_nodes_get(@tables.type_references, ref_idx - 1u64) {
+                                                            |references|::TypeReferenceNode::Slice { element_type } ->
+                                                                match element_type.generation == tables.text.sources[0].generation {
+                                                                    true ->
+                                                                        supported(
+                                                                            tables,
+                                                                            resolved,
+                                                                            typed,
+                                                                            element_type.arena_index as u64,
+                                                                            |types|::type_data_a(@typed.pool, referent),
+                                                                            context,
+                                                                            depth - 1u32
+                                                                        ),
+                                                                    false -> false
+                                                                },
+                                                            _ -> false
+                                                        },
+                                                    false -> false
+                                                }
+                                            }
+                                        },
+                                    depth > 0u32 && referee.generation == tables.text.sources[0].generation ->
+                                        supported(tables, resolved, typed, referee.arena_index as u64, referent, context, depth - 1u32),
+                                    _ -> false
+                                }
+                            }
+                        }
+                    },
                     _ -> false
                 }
             }
@@ -1910,14 +2539,30 @@ machine fields(
                     match row.symbol != 0 {
                         false -> false,
                         true -> {
-                            match payload && entry_position < tables.payload_fields.length {
-                                true -> {
-                                    let source: |declarations|::DataField = |trees|::tables_payload_fields_get(tables, entry_position);
-                                    let ref: u64 = source.type_reference.arena_index as u64;
-                                    row.permits_payload_default = ref > 0 && ref <= typed.type_ref_types.length && |types|::type_ref_types_get(typed, ref - 1) == row.type_id
-                                        && direct_field(tables, resolved, typed, source, FieldUse::Default);
-                                },
-                                false -> {}
+                            row.permits_payload_default = match payload {
+                                true ->
+                                    match entry_position < tables.payload_fields.length {
+                                        true -> {
+                                            let source: |declarations|::DataField = |trees|::tables_payload_fields_get(tables, entry_position);
+                                            let ref: u64 = source.type_reference.arena_index as u64;
+                                            ref > 0 && ref <= typed.type_ref_types.length && |types|::type_ref_types_get(typed, ref - 1) == row.type_id
+                                                && direct_field(tables, resolved, typed, source, FieldUse::Default)
+                                        },
+                                        false -> false
+                                    },
+                                false ->
+                                    match entry_position < tables.data_members.length {
+                                        true ->
+                                            match |trees|::tables_data_members_get(tables, entry_position) {
+                                                |declarations|::DataMember::Field { value as source } -> {
+                                                    let ref: u64 = source.type_reference.arena_index as u64;
+                                                    ref > 0 && ref <= typed.type_ref_types.length && |types|::type_ref_types_get(typed, ref - 1) == row.type_id
+                                                        && direct_field(tables, resolved, typed, source, FieldUse::Default)
+                                                },
+                                                |declarations|::DataMember::Variant { .. } -> false
+                                            },
+                                        false -> false
+                                    }
                             };
                             output[offset] = row;
                             fields(tables, resolved, typed, prepared, owner, payload, base, offset + 1, output)

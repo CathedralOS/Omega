@@ -547,19 +547,30 @@ machine establishes_domain(
                     refine_cast_with_peers(program, facts, workspace, verdict, block_local_slot, stable_local_id, inst.arg_a, refined_b)
                 }
             };
-            let interval_ok: bool8 = predicate.complete && predicate.carrier == inst.type_id && match predicate.interval {
-                |lowered_program|::EntryRange::Unrestricted -> true,
-                |lowered_program|::EntryRange::Bounded { minimum, maximum } ->
-                    actual.known && minimum <= actual.minimum && actual.minimum <= actual.maximum && actual.maximum <= maximum
-            };
-            interval_ok && satisfies_domain_tests(program, domain, actual) && |element_bounds|::establishes_domain_element_bounds(
-                program,
-                block_idx,
-                inst_id,
-                inst.arg_b,
-                inst.arg_a,
-                verdict
-            )
+            let indexed_obl: |lowered_program|::IndexedDomainObligation = |lowered_program|::indexed_domain_obligation_for(program, inst_id);
+            match indexed_obl.inst_id == inst_id {
+                true ->
+                    indexed_obl.domain_symbol == inst.arg_b && indexed_obl.carrier == inst.type_id && match indexed_obl.interval {
+                        |lowered_program|::EntryRange::Unrestricted -> true,
+                        |lowered_program|::EntryRange::Bounded { minimum, maximum } ->
+                            actual.known && minimum <= actual.minimum && actual.minimum <= actual.maximum && actual.maximum <= maximum
+                    },
+                false -> {
+                    let interval_ok: bool8 = predicate.complete && predicate.carrier == inst.type_id && match predicate.interval {
+                        |lowered_program|::EntryRange::Unrestricted -> true,
+                        |lowered_program|::EntryRange::Bounded { minimum, maximum } ->
+                            actual.known && minimum <= actual.minimum && actual.minimum <= actual.maximum && actual.maximum <= maximum
+                    };
+                    interval_ok && satisfies_domain_tests(program, domain, actual) && |element_bounds|::establishes_domain_element_bounds(
+                        program,
+                        block_idx,
+                        inst_id,
+                        inst.arg_b,
+                        inst.arg_a,
+                        verdict
+                    )
+                }
+            }
         }
     };
     outcome

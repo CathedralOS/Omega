@@ -870,6 +870,8 @@ machine childless_image(
     let first: u32 = |typed_syntax_side_table|::pool_data_a_get(@typed.pool, slot);
     let outcome: u32 = match {
         kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM -> generic_param_image(resolved, typed, prepared, spec, first),
+        kind == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::pool_data_b_get(@typed.pool, slot) == 0u32 && |typed_syntax_side_table|::pool_data_c_get(@typed.pool, slot) != 0u32 ->
+            parametric_int_image(resolved, typed, prepared, spec, slot),
         kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE -> {
             let owner: u64 = first as u64;
             match {
@@ -944,6 +946,29 @@ machine generic_param_image(
             }
         },
         false -> |prepared_syntax_side_table|::argument_type(@prepared.specs, position, |typed_syntax_side_table|::sym_types_slice(typed))
+    };
+    outcome
+}
+
+// Substitute a const-generic integer width parameter (`u<N>` / `i<N>`, encoded
+// as `TY_KIND_INT` with `data_b == 0` and `data_c == binder_symbol`) to its
+// interned concrete integer carrier, failing closed on zero or oversized widths.
+machine parametric_int_image(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    spec: u64,
+    slot: u64
+) -> u32
+    requires spec < |prepared_syntax_side_table|::MAX_SPECS && slot < |typed_syntax_side_table|::MAX_U32_AS_U64
+{
+    let sign: u32 = |typed_syntax_side_table|::pool_data_a_get(@typed.pool, slot);
+    let binder: u32 = |typed_syntax_side_table|::pool_data_c_get(@typed.pool, slot);
+    let position: u64 = argument_position(resolved, @prepared.specs, spec, binder);
+    let width: |prepared_syntax_side_table|::ConstValue = argument_constant(@typed.pool, prepared, position);
+    let outcome: u32 = match width.kind == |prepared_syntax_side_table|::CONST_UINT && width.u64_val > 0u64 && width.u64_val <= 65535u64 {
+        true -> |typed_syntax_side_table|::find_type(@typed.pool, |typed_syntax_side_table|::TY_KIND_INT, sign, width.u64_val as u32, 0u32),
+        false -> |typed_syntax_side_table|::TYPE_NONE
     };
     outcome
 }

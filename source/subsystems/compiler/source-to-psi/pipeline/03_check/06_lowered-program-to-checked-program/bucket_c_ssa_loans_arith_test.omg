@@ -2036,3 +2036,127 @@ public machine test_carries_loan_result_and_wrapping_call_store_twins()
     |cverdict|::verdict_release(move verdict);
     |lpir|::lowered_program_release(move program);
 }
+
+// Positive + fail-closed negative twins for Wave 2A const-indexed scalar domain
+// entry obligations (`3u64 as + BelowIndex<4>` vs `4u64 as + BelowIndex<4>`,
+// guarded vs unguarded dynamic `x as + BelowIndex<4>`, and empty `BelowIndex<0>`).
+machine build_indexed_domain_cast_program(
+    program: @mutable |lpir|::LoweredProgram,
+    mode: u8
+)
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    |fixture_types|::seed(@mutable program.types);
+    |lpir|::init_lowered_program(program);
+    let dom_sym: u32 = 42u32;
+    let p_x: u32 = |lpir|::append_local(program, 9201u32, |types|::TYPE_U64, true, false);
+
+    match mode == 2u8 {
+        true -> {
+            // Mode 2: guarded dynamic `if x < 4 { x as + BelowIndex<4> } else { 0 }` -> admitted.
+            let b_entry: u32 = |lpir|::append_block(program);
+            let b_then: u32 = |lpir|::append_block(program);
+            let b_else: u32 = |lpir|::append_block(program);
+            |lpir|::begin_block_insts(program, b_entry);
+            let px: u32 = |lpir|::append_inst(program, b_entry, |lpir|::OP_PARAM, |types|::TYPE_U64, p_x, 0u32, 0u64);
+            let c4: u32 = |lpir|::append_inst(program, b_entry, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 4u64);
+            let cond: u32 = |lpir|::append_inst(program, b_entry, |lpir|::OP_LT, |types|::TYPE_BOOL, px, c4, 0u64);
+            |lpir|::set_block_terminator(program, b_entry, |lpir|::TERM_BRANCH, cond, 0u32, b_then, b_else);
+
+            |lpir|::begin_block_insts(program, b_then);
+            let cast_id: u32 = |lpir|::append_inst(program, b_then, |lpir|::OP_CAST, |types|::TYPE_U64, px, dom_sym, 0u64);
+            require_ok(|lpir|::record_indexed_domain_obligation(
+                program,
+                |lpir|::IndexedDomainObligation {
+                    inst_id: cast_id,
+                    domain_symbol: dom_sym,
+                    carrier: |types|::TYPE_U64,
+                    interval: |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 3i128 }
+                }
+            ));
+            |lpir|::set_block_terminator(program, b_then, |lpir|::TERM_RETURN, cast_id, 0u32, 0u32, 0u32);
+
+            |lpir|::begin_block_insts(program, b_else);
+            let c0: u32 = |lpir|::append_inst(program, b_else, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+            |lpir|::set_block_terminator(program, b_else, |lpir|::TERM_RETURN, c0, 0u32, 0u32, 0u32);
+
+            _ = |lpir|::append_machine(
+                program,
+                |fixture|::row(9200u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b_entry, 3u32))
+            );
+        },
+        false -> {
+            let b_entry: u32 = |lpir|::append_block(program);
+            |lpir|::begin_block_insts(program, b_entry);
+            let src: u32 = match mode {
+                0u8 -> |lpir|::append_inst(program, b_entry, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 3u64),
+                1u8 -> |lpir|::append_inst(program, b_entry, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 4u64),
+                3u8 -> |lpir|::append_inst(program, b_entry, |lpir|::OP_PARAM, |types|::TYPE_U64, p_x, 0u32, 0u64),
+                _ -> |lpir|::append_inst(program, b_entry, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64)
+            };
+            let max_bound: i128 = match mode == 4u8 {
+                true -> -1i128,
+                false -> 3i128
+            };
+            let cast_id: u32 = |lpir|::append_inst(program, b_entry, |lpir|::OP_CAST, |types|::TYPE_U64, src, dom_sym, 0u64);
+            require_ok(|lpir|::record_indexed_domain_obligation(
+                program,
+                |lpir|::IndexedDomainObligation {
+                    inst_id: cast_id,
+                    domain_symbol: dom_sym,
+                    carrier: |types|::TYPE_U64,
+                    interval: |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: max_bound }
+                }
+            ));
+            |lpir|::set_block_terminator(program, b_entry, |lpir|::TERM_RETURN, cast_id, 0u32, 0u32, 0u32);
+            _ = |lpir|::append_machine(
+                program,
+                |fixture|::row(9200u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b_entry, 1u32))
+            );
+        }
+    };
+}
+
+public trait Wave2AIndexedDomainTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+public machine test_indexed_domain_obligation_cast_twins()
+    satisfies Wave2AIndexedDomainTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+
+    // Mode 0 (Positive): `3u64 as + BelowIndex<4>` -> admitted.
+    build_indexed_domain_cast_program(@mutable program, 0u8);
+    check_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Mode 1 (Negative): `4u64 as + BelowIndex<4>` -> refused (`CHECK_REFUSAL_DOMAIN_RESTORATION`).
+    build_indexed_domain_cast_program(@mutable program, 1u8);
+    check_program(@program, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+
+    // Mode 2 (Positive): guarded `if x < 4 { x as + BelowIndex<4> }` -> admitted.
+    build_indexed_domain_cast_program(@mutable program, 2u8);
+    check_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Mode 3 (Negative): unguarded `x as + BelowIndex<4>` -> refused (`CHECK_REFUSAL_DOMAIN_RESTORATION`).
+    build_indexed_domain_cast_program(@mutable program, 3u8);
+    check_program(@program, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+
+    // Mode 4 (Negative): empty interval `0u64 as + BelowIndex<0>` (`[0, -1]`) -> refused.
+    build_indexed_domain_cast_program(@mutable program, 4u8);
+    check_program(@program, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+}

@@ -2216,6 +2216,7 @@ machine emit_literal(
                         typed,
                         block,
                         owner,
+                        type_id,
                         variant,
                         zero_omitted,
                         @ops_slice[..count],
@@ -2330,6 +2331,7 @@ machine emit_literal(
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         block: u32,
         owner: u32,
+        record_type: u32,
         variant: bool8,
         zero_omitted: bool8,
         operands: @[FieldOperand],
@@ -2349,6 +2351,7 @@ machine emit_literal(
                     typed,
                     block,
                     owner,
+                    record_type,
                     variant,
                     zero_omitted,
                     operands,
@@ -2359,7 +2362,7 @@ machine emit_literal(
                     limit,
                     program
                 ),
-            false -> emit_scan(tables, resolved, typed, block, owner, variant, zero_omitted, operands, probe_header, probe, slot, limit, program)
+            false -> emit_scan(tables, resolved, typed, block, owner, record_type, variant, zero_omitted, operands, probe_header, probe, slot, limit, program)
         };
     }
 
@@ -2369,6 +2372,7 @@ machine emit_literal(
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         block: u32,
         owner: u32,
+        record_type: u32,
         variant: bool8,
         zero_omitted: bool8,
         operands: @[FieldOperand],
@@ -2382,7 +2386,7 @@ machine emit_literal(
         let supplied: u32 = operand_probe_lookup(probe_header, probe, operands, (slot + 1) as u32);
         let operand: u32 = match {
             supplied != |lowered_program|::VALUE_NONE -> supplied,
-            zero_omitted -> omitted_field(tables, resolved, typed, block, owner, variant, slot, program),
+            zero_omitted -> omitted_field(tables, resolved, typed, block, owner, record_type, variant, slot, program),
             _ -> |lowered_program|::VALUE_NONE
         };
         match operand == |lowered_program|::VALUE_NONE {
@@ -2399,6 +2403,7 @@ machine emit_literal(
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         block: u32,
         owner: u32,
+        record_type: u32,
         variant: bool8,
         zero_omitted: bool8,
         operands: @[FieldOperand],
@@ -2417,7 +2422,7 @@ machine emit_literal(
             true -> {
                 let slot: u64 = (symbol - 1) as u64;
                 match slot < limit && record_member(resolved, owner, slot) {
-                    true -> emit_field(tables, resolved, typed, block, owner, variant, zero_omitted, operands, probe_header, probe, slot, program),
+                    true -> emit_field(tables, resolved, typed, block, owner, record_type, variant, zero_omitted, operands, probe_header, probe, slot, program),
                     false -> {}
                 };
                 walk_children(
@@ -2426,6 +2431,7 @@ machine emit_literal(
                     typed,
                     block,
                     owner,
+                    record_type,
                     variant,
                     zero_omitted,
                     operands,
@@ -2446,6 +2452,7 @@ machine emit_literal(
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         block: u32,
         owner: u32,
+        record_type: u32,
         variant: bool8,
         zero_omitted: bool8,
         operands: @[FieldOperand],
@@ -2462,10 +2469,10 @@ machine emit_literal(
             false -> {},
             true -> {
                 match record_member(resolved, owner, slot) {
-                    true -> emit_field(tables, resolved, typed, block, owner, variant, zero_omitted, operands, probe_header, probe, slot, program),
+                    true -> emit_field(tables, resolved, typed, block, owner, record_type, variant, zero_omitted, operands, probe_header, probe, slot, program),
                     false -> {}
                 };
-                emit_scan(tables, resolved, typed, block, owner, variant, zero_omitted, operands, probe_header, probe, slot + 1, limit, program)
+                emit_scan(tables, resolved, typed, block, owner, record_type, variant, zero_omitted, operands, probe_header, probe, slot + 1, limit, program)
             }
         };
     }
@@ -2476,26 +2483,35 @@ machine emit_literal(
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         block: u32,
         owner: u32,
+        record_type: u32,
         variant: bool8,
         slot: u64,
         program: @mutable |lowered_program|::LoweredProgram
     ) -> u32
         requires slot < |resolved_syntax_side_table|::MAX_SYMBOLS
     {
-        let field_type: u32 = |typed_syntax_side_table|::sym_types_get(typed, slot);
+        let field_symbol: u32 = (slot + 1) as u32;
+        let is_generic_instance: bool8 = !variant && |typed_syntax_side_table|::type_kind(@typed.pool, record_type) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE;
+        let field_type: u32 = match is_generic_instance {
+            true -> |typed_syntax_side_table|::applied_field_type(typed, record_type, field_symbol),
+            false -> |typed_syntax_side_table|::sym_types_get(typed, slot)
+        };
         // Linear `[erased]` custody fields (Region / Each / BackedRange) can
         // never be zero-defaulted or fabricated via `..`.
         // Payload handles belong to the declaring page, even when their
         // indices and generation happen to match the caller's page.
         let outcome: u32 = match {
-            is_linear_erased_data_type(resolved, typed, field_type) -> |lowered_program|::VALUE_NONE,
+            field_type == |typed_syntax_side_table|::TYPE_NONE || is_linear_erased_data_type(resolved, typed, field_type) -> |lowered_program|::VALUE_NONE,
             variant -> {
-                match |record_storage|::can_default_payload(typed, program, owner, (slot + 1) as u32, field_type) {
+                match |record_storage|::can_default_payload(typed, program, owner, field_symbol, field_type) {
                     true -> zero_verified_field(typed, field_type, block, program),
                     false -> |lowered_program|::VALUE_NONE
                 }
             },
-            |lowered_program|::can_zero_record(program, owner) -> zero_verified_field(typed, field_type, block, program),
+            |lowered_program|::can_zero_record(program, owner) || (is_generic_instance && |lowered_program|::can_zero_application(program, owner, record_type)) ->
+                zero_verified_field(typed, field_type, block, program),
+            |record_storage|::can_default_field(typed, program, owner, record_type, field_symbol, field_type) ->
+                zero_verified_field(typed, field_type, block, program),
             _ -> {
                 let index: u64 = |resolved_syntax_side_table|::symbol_decl_index_get(resolved, slot) as u64;
                 let field: |declarations|::DataField = match {
@@ -5919,14 +5935,17 @@ machine finish_lower_expr(
                                         false -> 0
                                     };
                                     |casts|::emit(
+                                        tables,
                                         resolved,
                                         typed,
+                                        prepared,
                                         program,
                                         block_id,
                                         expression_type,
                                         instance,
                                         source_value,
                                         domain_symbol,
+                                        expression.semantic_domain.arguments,
                                         arity,
                                         span_start,
                                         span_end

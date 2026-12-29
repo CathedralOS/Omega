@@ -2,23 +2,650 @@
 // Keep the entry symbol on the cast until checking. Policy-backed arithmetic
 // and unchecked markers carry no predicate for the checker to discharge.
 use read/proofs/numeric_policy.omg as policies;
+use {syntax_trees_text}/storage/relocation.omg;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/types/types.omg as references;
+use {syntax_trees_text}/syntax_trees.omg as trees;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {prepared_source}/prepared_syntax_side_table.omg as prep;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/virtual_memory.omg;
 
-public machine emit(
+data InstantiatedRange [copy] {
+    valid: bool8;
+    minimum: i128;
+    maximum: i128;
+}
+
+// Parse a const-indexed scalar domain declaration's `requires` facts on its
+// declaring page into a flat `IndexedDomainTemplate` + `IndexedDomainAtom` span.
+// Fails closed (`complete = false`) on any non-linear or unsupported fact.
+public machine record_indexed_domain_template(
+    tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|prep|::PreparedSyntaxSideTable,
+    clauses: @|machines|::ClausePage,
+    facts: |relocation|::PageHandleSpan,
+    domain_symbol: u32,
+    carrier: u32,
+    subject: u32,
+    arity: u32,
+    program: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let first: u64 = facts.start.arena_index as u64;
+    let count: u64 = facts.count as u64;
+    let generation: u32 = tables.text.sources[0].generation;
+    let first_atom: u64 = |lowered_program|::indexed_domain_atom_count(program);
+    let ok: bool8 = domain_symbol != 0u32 && subject != 0u32 && arity > 0u32 && count > 0u64 && generation != 0u32 && facts.start.generation == generation
+        && first > 0u64 && first <= (clauses.fact_count as u64) && first - 1u64 <= clauses.facts.length && count <= clauses.facts.length - (first - 1u64)
+        && |types|::type_kind(@typed.pool, carrier) == |types|::TY_KIND_INT && collect_facts(
+        tables,
+        resolved,
+        typed,
+        prepared,
+        clauses,
+        domain_symbol,
+        subject,
+        arity,
+        generation,
+        first - 1u64,
+        count,
+        program
+    );
+    let end_atom: u64 = |lowered_program|::indexed_domain_atom_count(program);
+    let atom_count: u64 = end_atom -| first_atom;
+    _ = |lowered_program|::record_indexed_domain_template(
+        program,
+        |lowered_program|::IndexedDomainTemplate {
+            domain_symbol: domain_symbol,
+            carrier: carrier,
+            arity: arity,
+            first_atom: first_atom,
+            atom_count: atom_count,
+            complete: ok && atom_count > 0u64
+        }
+    );
+
+    machine collect_facts(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @|prep|::PreparedSyntaxSideTable,
+        clauses: @|machines|::ClausePage,
+        domain_symbol: u32,
+        subject: u32,
+        arity: u32,
+        generation: u32,
+        slot: u64,
+        remaining: u64,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            slot >= clauses.facts.length -> false,
+            _ ->
+                match |machines|::clause_facts_get(clauses, slot) {
+                    |machines|::ProofFact::Expression { value } if value.generation == generation && slot < typed.fact_values.length && |types|::fact_values_get(typed, slot).generation == generation && |types|::fact_values_get(typed, slot).arena_index == value.arena_index ->
+                        match collect_conjunction(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                domain_symbol,
+                                subject,
+                                arity,
+                                generation,
+                                value.arena_index as u64,
+                                32u64,
+                                program
+                            ) {
+                            false -> false,
+                            true ->
+                                collect_facts(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    clauses,
+                                    domain_symbol,
+                                    subject,
+                                    arity,
+                                    generation,
+                                    slot + 1u64,
+                                    remaining - 1u64,
+                                    program
+                                )
+                        },
+                    _ -> false
+                }
+        };
+        outcome
+    }
+
+    machine collect_conjunction(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @|prep|::PreparedSyntaxSideTable,
+        domain_symbol: u32,
+        subject: u32,
+        arity: u32,
+        generation: u32,
+        expr_id: u64,
+        fuel: u64,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable pending: [u64; 16];
+        pending[0u64] = expr_id;
+        drain_domain_conjunction(tables, resolved, typed, prepared, domain_symbol, subject, arity, generation, @mutable pending[..], 1u64, fuel, program)
+    }
+
+    machine drain_domain_conjunction(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @|prep|::PreparedSyntaxSideTable,
+        domain_symbol: u32,
+        subject: u32,
+        arity: u32,
+        generation: u32,
+        pending: @mutable [u64],
+        top: u64,
+        fuel: u64,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by fuel
+    {
+        let outcome: bool8 = match {
+            top == 0u64 -> true,
+            fuel == 0u64 || top > pending.length -> false,
+            _ -> {
+                let current: u64 = pending[top - 1u64];
+                match {
+                    current == 0u64 || current > tables.expressions.count || current > tables.expressions.nodes.length -> false,
+                    _ ->
+                        match |exprs|::expr_nodes_get(@tables.expressions, current - 1u64) {
+                            |exprs|::ExpressionNode::Binary { expression } if !expression.negation ->
+                                match expression.operator {
+                                    |exprs|::BinaryOperator::And ->
+                                        match expression.left.generation == generation && expression.right.generation == generation && top < pending.length {
+                                            true -> {
+                                                pending[top - 1u64] = expression.right.arena_index as u64;
+                                                pending[top] = expression.left.arena_index as u64;
+                                                drain_domain_conjunction(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    domain_symbol,
+                                                    subject,
+                                                    arity,
+                                                    generation,
+                                                    pending,
+                                                    top + 1u64,
+                                                    fuel - 1u64,
+                                                    program
+                                                )
+                                            },
+                                            false -> false
+                                        },
+                                    _ ->
+                                        match collect_comparison(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                domain_symbol,
+                                                subject,
+                                                arity,
+                                                generation,
+                                                expression.operator,
+                                                expression.left,
+                                                expression.right,
+                                                program
+                                            ) {
+                                            false -> false,
+                                            true ->
+                                                drain_domain_conjunction(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    domain_symbol,
+                                                    subject,
+                                                    arity,
+                                                    generation,
+                                                    pending,
+                                                    top - 1u64,
+                                                    fuel - 1u64,
+                                                    program
+                                                )
+                                        }
+                                },
+                            _ -> false
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine collect_comparison(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @|prep|::PreparedSyntaxSideTable,
+        domain_symbol: u32,
+        subject: u32,
+        arity: u32,
+        generation: u32,
+        operator: |exprs|::BinaryOperator,
+        left: |relocation|::PageHandle,
+        right: |relocation|::PageHandle,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let rel: u8 = match operator {
+            |exprs|::BinaryOperator::Less -> |lowered_program|::INDEXED_DOMAIN_REL_LT,
+            |exprs|::BinaryOperator::LessOrEqual -> |lowered_program|::INDEXED_DOMAIN_REL_LE,
+            |exprs|::BinaryOperator::Greater -> |lowered_program|::INDEXED_DOMAIN_REL_GT,
+            |exprs|::BinaryOperator::GreaterOrEqual -> |lowered_program|::INDEXED_DOMAIN_REL_GE,
+            |exprs|::BinaryOperator::Equal -> |lowered_program|::INDEXED_DOMAIN_REL_EQ,
+            |exprs|::BinaryOperator::Add -> 0u8,
+            |exprs|::BinaryOperator::And -> 0u8,
+            |exprs|::BinaryOperator::BitwiseAnd -> 0u8,
+            |exprs|::BinaryOperator::BitwiseOr -> 0u8,
+            |exprs|::BinaryOperator::BitwiseXor -> 0u8,
+            |exprs|::BinaryOperator::Divide -> 0u8,
+            |exprs|::BinaryOperator::Modulo -> 0u8,
+            |exprs|::BinaryOperator::Multiply -> 0u8,
+            |exprs|::BinaryOperator::NotEqual -> 0u8,
+            |exprs|::BinaryOperator::Or -> 0u8,
+            |exprs|::BinaryOperator::ShiftLeft -> 0u8,
+            |exprs|::BinaryOperator::ShiftRight -> 0u8,
+            |exprs|::BinaryOperator::Subtract -> 0u8
+        };
+        let flipped: u8 = match operator {
+            |exprs|::BinaryOperator::Less -> |lowered_program|::INDEXED_DOMAIN_REL_GT,
+            |exprs|::BinaryOperator::LessOrEqual -> |lowered_program|::INDEXED_DOMAIN_REL_GE,
+            |exprs|::BinaryOperator::Greater -> |lowered_program|::INDEXED_DOMAIN_REL_LT,
+            |exprs|::BinaryOperator::GreaterOrEqual -> |lowered_program|::INDEXED_DOMAIN_REL_LE,
+            |exprs|::BinaryOperator::Equal -> |lowered_program|::INDEXED_DOMAIN_REL_EQ,
+            |exprs|::BinaryOperator::Add -> 0u8,
+            |exprs|::BinaryOperator::And -> 0u8,
+            |exprs|::BinaryOperator::BitwiseAnd -> 0u8,
+            |exprs|::BinaryOperator::BitwiseOr -> 0u8,
+            |exprs|::BinaryOperator::BitwiseXor -> 0u8,
+            |exprs|::BinaryOperator::Divide -> 0u8,
+            |exprs|::BinaryOperator::Modulo -> 0u8,
+            |exprs|::BinaryOperator::Multiply -> 0u8,
+            |exprs|::BinaryOperator::NotEqual -> 0u8,
+            |exprs|::BinaryOperator::Or -> 0u8,
+            |exprs|::BinaryOperator::ShiftLeft -> 0u8,
+            |exprs|::BinaryOperator::ShiftRight -> 0u8,
+            |exprs|::BinaryOperator::Subtract -> 0u8
+        };
+        let outcome: bool8 = match rel == 0u8 || left.generation != generation || right.generation != generation {
+            true -> false,
+            false -> {
+                let left_is_self: bool8 = is_subject(tables, resolved, subject, left.arena_index as u64);
+                let right_is_self: bool8 = is_subject(tables, resolved, subject, right.arena_index as u64);
+                match {
+                    left_is_self && !right_is_self ->
+                        append_bound_atom(tables, resolved, typed, prepared, domain_symbol, arity, rel, right.arena_index as u64, program),
+                    right_is_self && !left_is_self ->
+                        append_bound_atom(tables, resolved, typed, prepared, domain_symbol, arity, flipped, left.arena_index as u64, program),
+                    _ -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine is_subject(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        subject: u32,
+        expr_id: u64
+    ) -> bool8 {
+        expr_id > 0u64 && expr_id <= tables.expressions.count && expr_id <= tables.expressions.nodes.length && expr_id <= resolved.expr_syms.length
+            && |exprs|::expr_nodes_get(@tables.expressions, expr_id - 1u64) in |exprs|::ExpressionNode::Name && |symbols|::expr_syms_get(
+            resolved,
+            expr_id - 1u64
+        ) == subject
+    }
+
+    machine find_index_param(
+        typed: @|types|::TypedSyntaxSideTable,
+        domain_symbol: u32,
+        sym: u32,
+        offset: u32,
+        arity: u32
+    ) -> u32
+        requires offset <= arity
+        terminates by arity - offset
+    {
+        let outcome: u32 = match offset == arity {
+            true -> arity,
+            false ->
+                match |types|::domain_index_param_symbol_at(typed, domain_symbol, offset) == sym {
+                    true -> offset,
+                    false -> find_index_param(typed, domain_symbol, sym, offset + 1u32, arity)
+                }
+        };
+        outcome
+    }
+
+    machine append_bound_atom(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @|prep|::PreparedSyntaxSideTable,
+        domain_symbol: u32,
+        arity: u32,
+        relation: u8,
+        rhs_expr: u64,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match rhs_expr == 0u64 || rhs_expr > tables.expressions.count || rhs_expr > tables.expressions.nodes.length {
+            true -> false,
+            false -> {
+                let param_match: u32 = match rhs_expr <= resolved.expr_syms.length && |exprs|::expr_nodes_get(@tables.expressions, rhs_expr - 1u64) in |exprs|::ExpressionNode::Name {
+                    true -> {
+                        let rhs_sym: u32 = |symbols|::expr_syms_get(resolved, rhs_expr - 1u64);
+                        match rhs_sym == 0u32 {
+                            true -> arity,
+                            false -> find_index_param(typed, domain_symbol, rhs_sym, 0u32, arity)
+                        }
+                    },
+                    false -> arity
+                };
+                match param_match < arity {
+                    true ->
+                        |lowered_program|::append_indexed_domain_atom(
+                            program,
+                            |lowered_program|::IndexedDomainAtom {
+                                relation: relation,
+                                rhs_is_param: true,
+                                param_index: param_match,
+                                const_value: 0i128
+                            }
+                        ),
+                    false ->
+                        match rhs_expr <= prepared.expr_const.length {
+                            false -> false,
+                            true -> {
+                                let cval: |prep|::ConstValue = |prep|::expr_const_get(prepared, rhs_expr - 1u64);
+                                match cval.kind == |prep|::CONST_UINT || cval.kind == |prep|::CONST_INT {
+                                    false -> false,
+                                    true -> {
+                                        let bound_val: i128 = match cval.kind == |prep|::CONST_INT {
+                                            true -> cval.i64_val as i128,
+                                            false -> cval.u64_val as i128
+                                        };
+                                        |lowered_program|::append_indexed_domain_atom(
+                                            program,
+                                            |lowered_program|::IndexedDomainAtom {
+                                                relation: relation,
+                                                rhs_is_param: false,
+                                                param_index: 0u32,
+                                                const_value: bound_val
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine carrier_interval(
+    pool: @|types|::TypePool,
+    carrier: u32
+) -> InstantiatedRange {
+    let signed: bool8 = |types|::type_data_a(pool, carrier) == 1u32;
+    let width: u32 = |types|::type_data_b(pool, carrier);
+    let outcome: InstantiatedRange = match {
+        |types|::type_kind(pool, carrier) != |types|::TY_KIND_INT || width == 0u32 || width > 64u32 ->
+            InstantiatedRange { valid: false, minimum: 0i128, maximum: 0i128 },
+        signed && width == 64u32 -> InstantiatedRange {
+                valid: true,
+                minimum: -9223372036854775808i128,
+                maximum: 9223372036854775807i128
+            },
+        !signed && width == 64u32 -> InstantiatedRange {
+                valid: true,
+                minimum: 0i128,
+                maximum: 18446744073709551615i128
+            },
+        signed -> {
+            let half: u64 = 1u64 << ((width - 1u32) as u64);
+            let half_i128: i128 = half as i128;
+            InstantiatedRange {
+                valid: true,
+                minimum: 0i128 -% half_i128,
+                maximum: (half -| 1u64) as i128
+            }
+        },
+        _ -> {
+            let limit: u64 = 1u64 << (width as u64);
+            InstantiatedRange {
+                valid: true,
+                minimum: 0i128,
+                maximum: (limit -| 1u64) as i128
+            }
+        }
+    };
+    outcome
+}
+
+machine instantiate_indexed_domain(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|prep|::PreparedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
+    domain: u32,
+    carrier: u32,
+    arguments: |relocation|::PageHandleSpan
+) -> InstantiatedRange {
+    let template: |lowered_program|::IndexedDomainTemplate = |lowered_program|::indexed_domain_template_for(program, domain);
+    let seed: InstantiatedRange = carrier_interval(@typed.pool, carrier);
+    let first_arg: u64 = arguments.start.arena_index as u64;
+    let arity: u64 = arguments.count as u64;
+    let generation: u32 = tables.text.sources[0].generation;
+    let outcome: InstantiatedRange = match {
+        !seed.valid || !template.complete || template.domain_symbol != domain || template.carrier != carrier || template.arity != arguments.count || template.atom_count == 0u64 ->
+            InstantiatedRange { valid: false, minimum: 0i128, maximum: 0i128 },
+        arity == 0u64 || generation == 0u32 || arguments.start.generation != generation || first_arg == 0u64 || first_arg > tables.type_references.argument_count || first_arg - 1u64 > tables.type_references.arguments.length || arity > tables.type_references.arguments.length - (first_arg - 1u64) ->
+            InstantiatedRange { valid: false, minimum: 0i128, maximum: 0i128 },
+        _ -> apply_atoms(tables, prepared, program, generation, first_arg - 1u64, arity, template.first_atom, template.atom_count, seed)
+    };
+    outcome
+
+    machine const_argument_value(
+        tables: @|trees|::SyntaxTreeTables,
+        prepared: @|prep|::PreparedSyntaxSideTable,
+        generation: u32,
+        arg_base: u64,
+        arity: u64,
+        param_index: u32
+    ) -> InstantiatedRange {
+        let offset: u64 = param_index as u64;
+        let slot: u64 = arg_base +| offset;
+        let outcome: InstantiatedRange = match offset < arity && slot < tables.type_references.arguments.length {
+            false -> InstantiatedRange { valid: false, minimum: 0i128, maximum: 0i128 },
+            true -> {
+                let ref_handle: |relocation|::PageHandle = |references|::tref_arguments_get(@tables.type_references, slot);
+                let ref_id: u64 = ref_handle.arena_index as u64;
+                match ref_handle.generation == generation && ref_id > 0u64 && ref_id <= tables.type_references.count && ref_id <= tables.type_references.nodes.length {
+                    false -> InstantiatedRange { valid: false, minimum: 0i128, maximum: 0i128 },
+                    true ->
+                        match |references|::tref_nodes_get(@tables.type_references, ref_id - 1u64) {
+                            |references|::TypeReferenceNode::ConstExpression { expression } -> {
+                                let expr_id: u64 = expression.arena_index as u64;
+                                match expression.generation == generation && expr_id > 0u64 && expr_id <= prepared.expr_const.length {
+                                    false -> InstantiatedRange { valid: false, minimum: 0i128, maximum: 0i128 },
+                                    true -> {
+                                        let cval: |prep|::ConstValue = |prep|::expr_const_get(prepared, expr_id - 1u64);
+                                        match cval.kind {
+                                            |prep|::CONST_UINT ->
+                                                InstantiatedRange {
+                                                    valid: true,
+                                                    minimum: cval.u64_val as i128,
+                                                    maximum: cval.u64_val as i128
+                                                },
+                                            |prep|::CONST_INT -> InstantiatedRange {
+                                                    valid: true,
+                                                    minimum: cval.i64_val as i128,
+                                                    maximum: cval.i64_val as i128
+                                                },
+                                            _ -> InstantiatedRange { valid: false, minimum: 0i128, maximum: 0i128 }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> InstantiatedRange { valid: false, minimum: 0i128, maximum: 0i128 }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine apply_atoms(
+        tables: @|trees|::SyntaxTreeTables,
+        prepared: @|prep|::PreparedSyntaxSideTable,
+        program: @|lowered_program|::LoweredProgram,
+        generation: u32,
+        arg_base: u64,
+        arity: u64,
+        index: u64,
+        remaining: u64,
+        current: InstantiatedRange
+    ) -> InstantiatedRange
+        terminates by remaining
+    {
+        let outcome: InstantiatedRange = match remaining == 0u64 || !current.valid {
+            true -> current,
+            false -> {
+                let atom: |lowered_program|::IndexedDomainAtom = |lowered_program|::indexed_domain_atom_at(program, index);
+                let rhs: InstantiatedRange = match atom.rhs_is_param {
+                    true -> const_argument_value(tables, prepared, generation, arg_base, arity, atom.param_index),
+                    false -> InstantiatedRange {
+                            valid: true,
+                            minimum: atom.const_value,
+                            maximum: atom.const_value
+                        }
+                };
+                match !rhs.valid {
+                    true -> InstantiatedRange { valid: false, minimum: 0i128, maximum: 0i128 },
+                    false -> {
+                        let bound: i128 = rhs.minimum;
+                        let in_range: bool8 = bound >= -9223372036854775808i128 && bound <= 18446744073709551615i128;
+                        let next: InstantiatedRange = match !in_range {
+                            true -> InstantiatedRange { valid: false, minimum: 0i128, maximum: 0i128 },
+                            false ->
+                                match atom.relation {
+                                    |lowered_program|::INDEXED_DOMAIN_REL_LT -> {
+                                        let upper: i128 = bound -% 1i128;
+                                        InstantiatedRange {
+                                            valid: true,
+                                            minimum: current.minimum,
+                                            maximum: match upper < current.maximum {
+                                                true -> upper,
+                                                false -> current.maximum
+                                            }
+                                        }
+                                    },
+                                    |lowered_program|::INDEXED_DOMAIN_REL_LE ->
+                                        InstantiatedRange {
+                                            valid: true,
+                                            minimum: current.minimum,
+                                            maximum: match bound < current.maximum {
+                                                true -> bound,
+                                                false -> current.maximum
+                                            }
+                                        },
+                                    |lowered_program|::INDEXED_DOMAIN_REL_GT -> {
+                                        let lower: i128 = bound +% 1i128;
+                                        InstantiatedRange {
+                                            valid: true,
+                                            minimum: match lower > current.minimum {
+                                                true -> lower,
+                                                false -> current.minimum
+                                            },
+                                            maximum: current.maximum
+                                        }
+                                    },
+                                    |lowered_program|::INDEXED_DOMAIN_REL_GE ->
+                                        InstantiatedRange {
+                                            valid: true,
+                                            minimum: match bound > current.minimum {
+                                                true -> bound,
+                                                false -> current.minimum
+                                            },
+                                            maximum: current.maximum
+                                        },
+                                    |lowered_program|::INDEXED_DOMAIN_REL_EQ ->
+                                        InstantiatedRange {
+                                            valid: true,
+                                            minimum: match bound > current.minimum {
+                                                true -> bound,
+                                                false -> current.minimum
+                                            },
+                                            maximum: match bound < current.maximum {
+                                                true -> bound,
+                                                false -> current.maximum
+                                            }
+                                        },
+                                    _ -> InstantiatedRange { valid: false, minimum: 0i128, maximum: 0i128 }
+                                }
+                        };
+                        apply_atoms(tables, prepared, program, generation, arg_base, arity, index +| 1u64, remaining - 1u64, next)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine emit(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|prep|::PreparedSyntaxSideTable,
     program: @mutable |lowered_program|::LoweredProgram,
     block: u32,
     carrier: u32,
     instance: u32,
     input: u32,
     domain: u32,
+    arguments: |relocation|::PageHandleSpan,
     arity: u32,
     start: u64,
     end: u64
-) -> u32 {
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
     let index: u64 = domain as u64;
     let predicate: |types|::DomainPredicate = match index > 0 && index <= typed.domain_predicates.length {
         true -> |types|::domain_predicates_get(typed, index - 1),
@@ -27,9 +654,36 @@ public machine emit(
     let indexed: bool8 = arity > 0 || predicate.indices.count > 0;
     let kind: u8 = |types|::type_kind(@typed.pool, carrier);
     let outcome: u32 = match {
-        indexed && (predicate.facts.count != 0 || predicate.subject == 0 || !|types|::domain_arity_matches(typed, domain, arity)) -> {
+        indexed && (predicate.subject == 0 || !|types|::domain_arity_matches(typed, domain, arity)) -> {
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, start, end, domain);
             |lowered_program|::VALUE_NONE
+        },
+        indexed && predicate.facts.count != 0 -> {
+            let instantiated: InstantiatedRange = instantiate_indexed_domain(tables, typed, prepared, program, domain, carrier, arguments);
+            match instantiated.valid {
+                false -> {
+                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, start, end, domain);
+                    |lowered_program|::VALUE_NONE
+                },
+                true -> {
+                    let cast_id: u32 = |lowered_program|::append_inst(program, block, |lowered_program|::OP_CAST, carrier, input, domain, 0u64);
+                    match cast_id != |lowered_program|::VALUE_NONE && |lowered_program|::record_indexed_domain_obligation(
+                            program,
+                            |lowered_program|::IndexedDomainObligation {
+                                inst_id: cast_id,
+                                domain_symbol: domain,
+                                carrier: carrier,
+                                interval: |lowered_program|::EntryRange::Bounded { minimum: instantiated.minimum, maximum: instantiated.maximum }
+                            }
+                        ) {
+                        true -> cast_id,
+                        false -> {
+                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, start, end, domain);
+                            |lowered_program|::VALUE_NONE
+                        }
+                    }
+                }
+            }
         },
         kind == |types|::TY_KIND_REFERENCE || (kind == |types|::TY_KIND_ARRAY && predicate.byte_mask != 0 && byte_literal(typed, program, carrier, input)) ->
             |lowered_program|::append_inst(program, block, |lowered_program|::OP_CAST, carrier, input, 0, index),
