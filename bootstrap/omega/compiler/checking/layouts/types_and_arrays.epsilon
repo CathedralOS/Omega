@@ -694,6 +694,7 @@ machine OmegaScalarCompiler::scalar_type(
     machine compound(row: OmegaTypeReferenceSyntax) {
         transition row.kind {
             OmegaTypeReferenceKind::Named -> record(row)
+            OmegaTypeReferenceKind::NamedWithLifetimes -> self.lifetime_data_type(source, row)
             OmegaTypeReferenceKind::Applied -> self.direct_record(source, row)
             OmegaTypeReferenceKind::AppliedValue -> self.direct_record(source, row)
             OmegaTypeReferenceKind::Unit -> 2
@@ -730,7 +731,7 @@ machine OmegaScalarCompiler::scalar_type(
         }
     }
     machine reference(row: OmegaTypeReferenceSyntax) {
-        transition (row.payload2 == 0) || (self.active_mono_id >= 0) {
+        transition (row.payload2 == 0) || (self.active_mono_id >= 0) || (self.layout_depth == 0) {
             true -> self.reference_carrier(source, row)
             _ -> 0
         }
@@ -765,6 +766,7 @@ machine OmegaScalarCompiler::reference_carrier(@mutable self, source: @[u8], vie
     machine referent(row: OmegaTypeReferenceSyntax, target: OmegaTypeReferenceSyntax) {
         transition target.kind {
             OmegaTypeReferenceKind::Named -> reference_name(row, target)
+            OmegaTypeReferenceKind::NamedWithLifetimes -> record_name(row, self.lifetime_data_type(source, target) - 1000000)
             OmegaTypeReferenceKind::Applied -> record_name(row, self.direct_record(source, target) - 1000000)
             OmegaTypeReferenceKind::AppliedValue -> record_name(row, self.direct_record(source, target) - 1000000)
             OmegaTypeReferenceKind::FixedArray -> array_reference(row, self.array_handle(row.payload0))
@@ -930,8 +932,8 @@ machine OmegaScalarCompiler::field_type_size(@mutable self, source: @[u8], kind:
         self.layout_depth = depth;
         let ready: i32 = self.layout_data(source, index);
         self.layout_depth = outer_depth;
-        transition ready {
-            1 -> self.type_size(source, kind)
+        transition (ready == 1) && (self.has_scoped_layout(index) == 0) {
+            true -> self.type_size(source, kind)
             _ -> 0
         }
     }
@@ -1037,6 +1039,7 @@ machine OmegaScalarCompiler::borrow_only_extent(@mutable self, kind: i32) -> i32
 machine OmegaScalarCompiler::has_known_layout(@mutable self, index: i32) -> i32 {
     transition self.data_layouts[index] {
         OmegaDataLayoutStatus::Known -> 1
+        OmegaDataLayoutStatus::Scoped -> 1
         _ -> 0
     }
 }

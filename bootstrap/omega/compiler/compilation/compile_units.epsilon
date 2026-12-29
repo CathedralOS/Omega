@@ -138,11 +138,24 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
         transition true { true -> retain_result(index, kind) }
     }
     machine image_result(index: i32, kind: i32, input: i32) {
-        self.result_view_sources[index] = OmegaReturnedViewSource::Image;
         transition input == -1 {
-            true -> retain_result(index, kind)
+            true -> retain_image(index, kind)
+            _ -> multi_input_result(index, kind, input)
+        }
+    }
+    machine multi_input_result(index: i32, kind: i32, input: i32) {
+        transition input == -3 {
+            true -> retain_any_input(index, kind)
             _ -> unsupported(self.parser.machine_items[owner].start)
         }
+    }
+    machine retain_image(index: i32, kind: i32) {
+        self.result_view_sources[index] = OmegaReturnedViewSource::Image;
+        transition true { true -> retain_result(index, kind) }
+    }
+    machine retain_any_input(index: i32, kind: i32) {
+        self.result_view_sources[index] = OmegaReturnedViewSource::AnyInput;
+        transition true { true -> retain_result(index, kind) }
     }
     machine retain_result(index: i32, kind: i32) {
         self.state_types[index] = kind;
