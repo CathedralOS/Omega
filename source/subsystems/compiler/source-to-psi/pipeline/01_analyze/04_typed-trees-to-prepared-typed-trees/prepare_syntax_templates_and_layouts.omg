@@ -1066,7 +1066,7 @@ public machine prepare_machine_spec(
                                         true -> {
                                             let empty_binders: [|copy_val|::SymbolKey; 0] = [];
                                             prepared.machine_work_length = 0u64;
-                                            enqueue_nested_specs(tables, resolved, declaration.nested_machines, machine_sym, 0u32, prepared);
+                                            enqueue_nested_specs(tables, resolved, declaration.nested_machines, machine_sym, enclosing, prepared);
                                             drain_nested(tables, resolved, typed, @empty_binders[..], 0u64, prepared, 512u64);
                                         },
                                         false -> {}
@@ -1176,7 +1176,7 @@ public machine prepare_machine_spec(
                 match declaration.nested_machines.count > 0u32 {
                     true -> {
                         prepared.machine_work_length = 0u64;
-                        enqueue_nested_specs(tables, resolved, declaration.nested_machines, machine_sym, arity, prepared);
+                        enqueue_nested_specs(tables, resolved, declaration.nested_machines, machine_sym, enclosing +| arity, prepared);
                         drain_nested(tables, resolved, typed, @root_binders[..], root_binder_count, prepared, 512u64);
                     },
                     false -> {}

@@ -547,7 +547,24 @@ machine prepare_roots(
                                             owner
                                         ),
                                     |resolved_syntax_side_table|::body_deferred(resolved, member_symbol) -> {},
-                                    phase in Pass::Declarations ->
+                                    phase in Pass::Declarations -> {
+                                        let parent: u64 = owner as u64;
+                                        match parent > 0 && parent <= resolved.type_parameters.length {
+                                            true ->
+                                                |prepared_syntax_side_table|::set_sym_enclosing_generic_param_count(
+                                                    prepared,
+                                                    member_symbol,
+                                                    |resolved_syntax_side_table|::type_parameters_get(resolved, parent - 1).count
+                                                ),
+                                            false ->
+                                                |prepared_syntax_side_table|::record_refusal(
+                                                    prepared,
+                                                    |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE,
+                                                    0,
+                                                    0,
+                                                    owner
+                                                )
+                                        };
                                         |stage04_prepare|::prepare_machine_spec(
                                             @roots.tables,
                                             resolved,
@@ -556,7 +573,8 @@ machine prepare_roots(
                                             member_symbol,
                                             slot as u32,
                                             prepared
-                                        ),
+                                        );
+                                    },
                                     !take_body(resolved, member_symbol, phase, prepared) -> {},
                                     _ ->
                                         |stage04_prepare|::prepare_machine_body(

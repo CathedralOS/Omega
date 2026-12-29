@@ -895,7 +895,7 @@ machine finish_expression_type(
                                                 resolved,
                                                 value.target
                                             );
-                                            let found_state: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                                            let found_state: u32 = |resolved_syntax_side_table|::find_trait_member_by_name_and_kind(
                                                 resolved,
                                                 receiver_owner,
                                                 tname_id,
@@ -904,7 +904,7 @@ machine finish_expression_type(
                                             match found_state != |resolved_syntax_side_table|::SYMBOL_NONE {
                                                 true -> found_state,
                                                 false ->
-                                                    |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                                                    |resolved_syntax_side_table|::find_trait_member_by_name_and_kind(
                                                         resolved,
                                                         receiver_owner,
                                                         tname_id,

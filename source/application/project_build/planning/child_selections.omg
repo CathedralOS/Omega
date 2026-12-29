@@ -42,10 +42,18 @@ public data File [copy] {
 
 public data TypeArg [copy] {
     is_primitive: bool8;
+    is_array: bool8;
+    is_const_u64: bool8;
+    const_u64_value: u64;
     file: File;
     member: |views|::FieldSpan;
     first_arg: u32;
     arg_count: u32;
+}
+
+data ParsedU64 [copy] {
+    ok: bool8;
+    value: u64;
 }
 
 public data Operand [copy] {
@@ -504,25 +512,33 @@ machine find_angle_open(
 machine count_type_arguments(
     inner: @[u8],
     index: u64,
-    nesting: u64,
+    angle_depth: u64,
+    bracket_depth: u64,
     count: u64
 ) -> u64
     terminates by inner.length -| index
 {
     let outcome: u64 = match {
         index >= inner.length ->
-            match nesting == 0u64 {
+            match angle_depth == 0u64 && bracket_depth == 0u64 {
                 true -> count,
                 false -> 0u64
             },
-        inner[index] == 60u8 -> count_type_arguments(inner, index + 1u64, nesting +| 1u64, count),
+        inner[index] == 60u8 -> count_type_arguments(inner, index + 1u64, angle_depth +| 1u64, bracket_depth, count),
         inner[index] == 62u8 ->
-            match nesting == 0u64 {
+            match angle_depth == 0u64 {
                 true -> 0u64,
-                false -> count_type_arguments(inner, index + 1u64, nesting - 1u64, count)
+                false -> count_type_arguments(inner, index + 1u64, angle_depth - 1u64, bracket_depth, count)
             },
-        inner[index] == 44u8 && nesting == 0u64 -> count_type_arguments(inner, index + 1u64, nesting, count +| 1u64),
-        _ -> count_type_arguments(inner, index + 1u64, nesting, count)
+        inner[index] == 91u8 -> count_type_arguments(inner, index + 1u64, angle_depth, bracket_depth +| 1u64, count),
+        inner[index] == 93u8 ->
+            match bracket_depth == 0u64 {
+                true -> 0u64,
+                false -> count_type_arguments(inner, index + 1u64, angle_depth, bracket_depth - 1u64, count)
+            },
+        inner[index] == 44u8 && angle_depth == 0u64 && bracket_depth == 0u64 ->
+            count_type_arguments(inner, index + 1u64, angle_depth, bracket_depth, count +| 1u64),
+        _ -> count_type_arguments(inner, index + 1u64, angle_depth, bracket_depth, count)
     };
     outcome
 }
@@ -530,17 +546,93 @@ machine count_type_arguments(
 machine find_next_comma(
     inner: @[u8],
     index: u64,
-    nesting: u64
+    angle_depth: u64,
+    bracket_depth: u64
 ) -> u64
     ensures result <= inner.length
     terminates by inner.length -| index
 {
     transition {
         index >= inner.length -> inner.length,
-        inner[index] == 60u8 -> find_next_comma(inner, index + 1u64, nesting +| 1u64),
-        inner[index] == 62u8 -> find_next_comma(inner, index + 1u64, nesting -| 1u64),
-        inner[index] == 44u8 && nesting == 0u64 -> index,
-        _ -> find_next_comma(inner, index + 1u64, nesting)
+        inner[index] == 60u8 -> find_next_comma(inner, index + 1u64, angle_depth +| 1u64, bracket_depth),
+        inner[index] == 62u8 -> find_next_comma(inner, index + 1u64, angle_depth -| 1u64, bracket_depth),
+        inner[index] == 91u8 -> find_next_comma(inner, index + 1u64, angle_depth, bracket_depth +| 1u64),
+        inner[index] == 93u8 -> find_next_comma(inner, index + 1u64, angle_depth, bracket_depth -| 1u64),
+        inner[index] == 44u8 && angle_depth == 0u64 && bracket_depth == 0u64 -> index,
+        _ -> find_next_comma(inner, index + 1u64, angle_depth, bracket_depth)
+    }
+}
+
+machine find_top_level_semicolon(
+    inner: @[u8],
+    index: u64,
+    angle_depth: u64,
+    bracket_depth: u64,
+    found: u64
+) -> u64
+    ensures result <= inner.length
+    terminates by inner.length -| index
+{
+    let outcome: u64 = match {
+        index >= inner.length ->
+            match angle_depth == 0u64 && bracket_depth == 0u64 {
+                true -> found,
+                false -> inner.length
+            },
+        inner[index] == 60u8 -> find_top_level_semicolon(inner, index + 1u64, angle_depth +| 1u64, bracket_depth, found),
+        inner[index] == 62u8 ->
+            match angle_depth == 0u64 {
+                true -> inner.length,
+                false -> find_top_level_semicolon(inner, index + 1u64, angle_depth - 1u64, bracket_depth, found)
+            },
+        inner[index] == 91u8 -> find_top_level_semicolon(inner, index + 1u64, angle_depth, bracket_depth +| 1u64, found),
+        inner[index] == 93u8 ->
+            match bracket_depth == 0u64 {
+                true -> inner.length,
+                false -> find_top_level_semicolon(inner, index + 1u64, angle_depth, bracket_depth - 1u64, found)
+            },
+        inner[index] == 59u8 && angle_depth == 0u64 && bracket_depth == 0u64 ->
+            match found < inner.length {
+                true -> inner.length,
+                false -> find_top_level_semicolon(inner, index + 1u64, angle_depth, bracket_depth, index)
+            },
+        _ -> find_top_level_semicolon(inner, index + 1u64, angle_depth, bracket_depth, found)
+    };
+    outcome
+}
+
+machine parse_const_u64_literal(
+    text: @[u8]
+) -> ParsedU64 {
+    let limit: u64 = match text.length >= 4u64 && text[text.length - 3u64] == 117u8 && text[text.length - 2u64] == 54u8 && text[text.length - 1u64] == 52u8 {
+        true -> text.length - 3u64,
+        false -> text.length
+    };
+    let outcome: ParsedU64 = match limit == 0u64 {
+        true -> ParsedU64 { ok: false, value: 0u64 },
+        false -> parse_digits(@text[..limit], 0u64, 0u64)
+    };
+    outcome
+
+    machine parse_digits(
+        digits: @[u8],
+        index: u64,
+        accumulator: u64
+    ) -> ParsedU64
+        terminates by digits.length -| index
+    {
+        let outcome: ParsedU64 = match {
+            index >= digits.length -> ParsedU64 { ok: true, value: accumulator },
+            digits[index] < 48u8 || digits[index] > 57u8 -> ParsedU64 { ok: false, value: 0u64 },
+            _ -> {
+                let digit: u64 = (digits[index] - 48u8) as u64;
+                match accumulator > 1844674407370955161u64 || (accumulator == 1844674407370955161u64 && digit > 5u64) {
+                    true -> ParsedU64 { ok: false, value: 0u64 },
+                    false -> parse_digits(digits, index + 1u64, (accumulator *| 10u64) +| digit)
+                }
+            }
+        };
+        outcome
     }
 }
 
@@ -631,18 +723,37 @@ machine capture_type_argument_list(
                         let trimmed_start: u64 = trim_start(slice, 0u64);
                         let trimmed_end: u64 = trim_end(slice, slice.length);
                         let last_index: u64 = trimmed_end -| 1u64;
+                        let target_is_array: bool8 = match target_slot == ROOT_TYPE_ARG_SENTINEL {
+                            true -> false,
+                            false -> {
+                                let current_args: @[TypeArg] = |dynamic_buffer|::as_slice::<TypeArg>(@retained.type_args);
+                                match target_slot < current_args.length {
+                                    true -> current_args[target_slot].is_array,
+                                    false -> false
+                                }
+                            }
+                        };
                         match {
-                            trimmed_start >= slice.length || trimmed_end == 0u64 || trimmed_end > slice.length || last_index >= slice.length || trimmed_start >= trimmed_end || trimmed_end - trimmed_start < 3u64 ->
+                            trimmed_start >= slice.length || trimmed_end == 0u64 || trimmed_end > slice.length || last_index >= slice.length || trimmed_start >= trimmed_end ->
                                 false,
-                            slice[trimmed_start] != 60u8 || slice[last_index] != 62u8 -> false,
+                            !target_is_array && (trimmed_end - trimmed_start < 3u64 || slice[trimmed_start] != 60u8 || slice[last_index] != 62u8) -> false,
                             _ -> {
-                                let inner_base: u64 = raw_start +| trimmed_start +| 1u64;
-                                let inner_end: u64 = (raw_start +| trimmed_end) -| 1u64;
+                                let inner_base: u64 = match target_is_array {
+                                    true -> raw_start +| trimmed_start,
+                                    false -> raw_start +| trimmed_start +| 1u64
+                                };
+                                let inner_end: u64 = match target_is_array {
+                                    true -> raw_start +| trimmed_end,
+                                    false -> (raw_start +| trimmed_end) -| 1u64
+                                };
                                 match inner_base >= inner_end || inner_end > text.length {
                                     true -> false,
                                     false -> {
                                         let inner: @[u8] = @text[inner_base..inner_end];
-                                        let count: u64 = count_type_arguments(inner, 0u64, 0u64, 1u64);
+                                        let count: u64 = match target_is_array {
+                                            true -> 1u64,
+                                            false -> count_type_arguments(inner, 0u64, 0u64, 0u64, 1u64)
+                                        };
                                         let base: u64 = retained.type_args.length;
                                         match {
                                             count == 0u64 || base > 4294967295u64 || count > 4294967295u64 || !|dynamic_buffer|::resize_zeroed_in_place::<TypeArg>(@mutable retained.type_args, base +| count) ->
@@ -742,7 +853,7 @@ machine capture_type_argument_list(
             remaining == 0u64 -> tail_index,
             cursor > inner.length || slot >= retained.type_args.length -> fail_tail,
             _ -> {
-                let comma: u64 = find_next_comma(inner, cursor, 0u64);
+                let comma: u64 = find_next_comma(inner, cursor, 0u64, 0u64);
                 match comma < cursor || comma > inner.length {
                     true -> fail_tail,
                     false -> {
@@ -753,27 +864,95 @@ machine capture_type_argument_list(
                             true -> fail_tail,
                             false -> {
                                 let item: @[u8] = @raw_item[item_start..item_end];
-                                let angle: u64 = find_angle_open(item, 0u64);
+                                let is_fixed_array: bool8 = item.length >= 4u64 && item[0u64] == 91u8 && item[item.length - 1u64] == 93u8;
+                                let angle: u64 = match is_fixed_array {
+                                    true -> item.length,
+                                    false -> find_angle_open(item, 0u64)
+                                };
                                 let head_end: u64 = trim_end(item, angle);
                                 match head_end == 0u64 || head_end > item.length {
                                     true -> fail_tail,
                                     false -> {
                                         let head: @[u8] = @item[..head_end];
                                         let has_nested: bool8 = angle < item.length;
-                                        let next_tail: u64 = match head[0u64] == 124u8 {
-                                            false -> {
-                                                let saved_name: |views|::FieldSpan = store_text(retained, head);
-                                                match has_nested || !span_ok(retained, saved_name) {
+                                        let next_tail: u64 = match {
+                                            is_fixed_array -> {
+                                                let arr_inner: @[u8] = @item[1u64..item.length - 1u64];
+                                                let semi: u64 = find_top_level_semicolon(arr_inner, 0u64, 0u64, 0u64, arr_inner.length);
+                                                match semi >= arr_inner.length {
                                                     true -> fail_tail,
                                                     false -> {
-                                                        match write_type_arg_at(retained, slot, TypeArg { is_primitive: true, member: saved_name,.. }) {
-                                                            true -> tail_index,
-                                                            false -> fail_tail
+                                                        let elem_raw: @[u8] = @arr_inner[..semi];
+                                                        let elem_s: u64 = trim_start(elem_raw, 0u64);
+                                                        let elem_e: u64 = trim_end(elem_raw, elem_raw.length);
+                                                        let len_raw: @[u8] = @arr_inner[semi + 1u64..];
+                                                        let len_s: u64 = trim_start(len_raw, 0u64);
+                                                        let len_e: u64 = trim_end(len_raw, len_raw.length);
+                                                        match elem_s >= elem_e || elem_e > elem_raw.length || len_s >= len_e || len_e > len_raw.length {
+                                                            true -> fail_tail,
+                                                            false -> {
+                                                                let parsed_len: ParsedU64 = parse_const_u64_literal(@len_raw[len_s..len_e]);
+                                                                match !parsed_len.ok {
+                                                                    true -> fail_tail,
+                                                                    false -> {
+                                                                        let wrote_arr: bool8 = write_type_arg_at(
+                                                                            retained,
+                                                                            slot,
+                                                                            TypeArg { is_array: true, const_u64_value: parsed_len.value, .. }
+                                                                        );
+                                                                        match !wrote_arr {
+                                                                            true -> fail_tail,
+                                                                            false ->
+                                                                                enqueue_nested_type_args(
+                                                                                    true,
+                                                                                    slot,
+                                                                                    inner_base +| cursor +| item_start +| 1u64 +| elem_s,
+                                                                                    inner_base +| cursor +| item_start +| 1u64 +| elem_e,
+                                                                                    text_length,
+                                                                                    q_slot,
+                                                                                    q_start,
+                                                                                    q_end,
+                                                                                    tail_index,
+                                                                                    fail_tail
+                                                                                )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
                                             },
-                                            true -> {
+                                            head[0u64] != 124u8 -> {
+                                                let parsed_const: ParsedU64 = match has_nested {
+                                                    true -> ParsedU64 { ok: false, value: 0u64 },
+                                                    false -> parse_const_u64_literal(head)
+                                                };
+                                                match parsed_const.ok {
+                                                    true ->
+                                                        match write_type_arg_at(
+                                                                retained,
+                                                                slot,
+                                                                TypeArg { is_const_u64: true, const_u64_value: parsed_const.value, .. }
+                                                            ) {
+                                                            true -> tail_index,
+                                                            false -> fail_tail
+                                                        },
+                                                    false -> {
+                                                        let saved_name: |views|::FieldSpan = store_text(retained, head);
+                                                        match has_nested || !span_ok(retained, saved_name) {
+                                                            true -> fail_tail,
+                                                            false -> {
+                                                                match write_type_arg_at(retained, slot, TypeArg { is_primitive: true, member: saved_name,.. }) {
+                                                                    true -> tail_index,
+                                                                    false -> fail_tail
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            _ -> {
                                                 mutable selected_header: |authored|::EntryImportsHeader = |authored|::entry_imports_header_empty();
                                                 mutable selected_edges: [|authored|::Occurrence; 1];
                                                 mutable selected_paths: [u8; 4096];
@@ -834,7 +1013,8 @@ machine capture_type_argument_list(
                                                                                 file: file,
                                                                                 member: saved_member,
                                                                                 first_arg: 0u32,
-                                                                                arg_count: 0u32
+                                                                                arg_count: 0u32,
+                                                                                ..
                                                                             }
                                                                         );
                                                                         match !wrote_argument {
@@ -2103,8 +2283,62 @@ machine matches_captured_args(
                     true -> false,
                     false -> {
                         let argument: TypeArg = type_arguments_slice[argument_slot];
-                        match argument.is_primitive {
-                            true -> {
+                        match {
+                            argument.is_const_u64 -> {
+                                let matched_const: bool8 = match |types|::argument_extent(@typed.pool, actual_type) {
+                                    |types|::FixedArrayLength::Literal { value } -> value == argument.const_u64_value,
+                                    _ -> false
+                                };
+                                match matched_const {
+                                    true ->
+                                        drain_captured(
+                                            retained,
+                                            pages,
+                                            package_buffers,
+                                            additional_bindings,
+                                            product_pool,
+                                            limit,
+                                            issuer,
+                                            resolved,
+                                            typed,
+                                            capacity_stack,
+                                            act_stack,
+                                            popped,
+                                            remaining - 1u64
+                                        ),
+                                    false -> false
+                                }
+                            },
+                            argument.is_array -> {
+                                let len_ok: bool8 = match |types|::array_length(@typed.pool, actual_type) {
+                                    |types|::FixedArrayLength::Literal { value } -> value == argument.const_u64_value,
+                                    _ -> false
+                                };
+                                match |types|::type_kind(@typed.pool, actual_type) == |types|::TY_KIND_ARRAY && argument.arg_count == 1u32 && len_ok
+                                        && popped < capacity_stack.length && popped < act_stack.length {
+                                    false -> false,
+                                    true -> {
+                                        capacity_stack[popped] = argument.first_arg as u64;
+                                        act_stack[popped] = |types|::type_data_a(@typed.pool, actual_type);
+                                        drain_captured(
+                                            retained,
+                                            pages,
+                                            package_buffers,
+                                            additional_bindings,
+                                            product_pool,
+                                            limit,
+                                            issuer,
+                                            resolved,
+                                            typed,
+                                            capacity_stack,
+                                            act_stack,
+                                            popped + 1u64,
+                                            remaining - 1u64
+                                        )
+                                    }
+                                }
+                            },
+                            argument.is_primitive -> {
                                 let expected_type: u32 = primitive_type_id(span_bytes(retained, argument.member));
                                 match expected_type != |types|::TYPE_NONE && expected_type == actual_type {
                                     true ->
@@ -2126,7 +2360,7 @@ machine matches_captured_args(
                                     false -> false
                                 }
                             },
-                            false -> {
+                            _ -> {
                                 let argument_page: u64 = operand_page(pages, package_buffers, @product_pool[..], limit, retained, issuer, argument.file);
                                 match argument_page >= limit {
                                     true -> false,

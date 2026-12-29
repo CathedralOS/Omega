@@ -1221,7 +1221,11 @@ machine type_signatures(
                         },
                         |parser|::Root::Trait { declaration } -> {
                             let owner: u32 = root_symbol(roots, resolved, root_syms, root_index, |resolved_syntax_side_table|::KIND_TRAIT, typed);
-                            type_requirements(source, roots, resolved, declaration.machines, owner, declaration.is_boundary, headers_only, 0, typed);
+                            let effective_boundary_owner: u32 = match declaration.is_boundary {
+                                true -> owner,
+                                false -> |resolved_syntax_side_table|::unique_inheriting_boundary_trait(resolved, owner)
+                            };
+                            type_requirements(source, roots, resolved, declaration.machines, owner, effective_boundary_owner, headers_only, 0, typed);
                         },
                         |parser|::Root::Machine { declaration } -> {
                             let machine_symbol: u32 = root_symbol(roots, resolved, root_syms, root_index, |resolved_syntax_side_table|::KIND_MACHINE, typed);
@@ -1286,7 +1290,7 @@ machine type_signatures(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         signatures: |relocation|::PageHandleSpan,
         owner: u32,
-        boundary: bool8,
+        boundary_owner: u32,
         headers_only: bool8,
         offset: u32,
         typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
@@ -1312,7 +1316,7 @@ machine type_signatures(
                     true -> {
                         type_signature(roots, resolved, |machine_decl|::mach_items_get(@roots.signatures, slot), symbol, headers_only, typed);
                         let third_symbol_id: u64 = symbol as u64;
-                        match boundary && third_symbol_id > 0 {
+                        match boundary_owner != |resolved_syntax_side_table|::SYMBOL_NONE && third_symbol_id > 0 {
                             true -> {
                                 let allow_generics: bool8 = |resolved_syntax_side_table|::generic_binders_get(resolved, third_symbol_id - 1).plain_types
                                     || supported_requirement_type_parameters(
@@ -1348,7 +1352,7 @@ machine type_signatures(
                                                     0
                                                 ),
                                             true -> {
-                                                |typed_syntax_side_table|::boundary_owner_set(typed, third_symbol_id - 1, owner);
+                                                |typed_syntax_side_table|::boundary_owner_set(typed, third_symbol_id - 1, boundary_owner);
                                                 |typed_syntax_side_table|::mark_symbol_dirty(
                                                     typed,
                                                     |typed_syntax_side_table|::COLD_BOUNDARY_OWNER,
@@ -1387,7 +1391,7 @@ machine type_signatures(
                             },
                             false -> {}
                         };
-                        type_requirements(source, roots, resolved, signatures, owner, boundary, headers_only, offset + 1, typed)
+                        type_requirements(source, roots, resolved, signatures, owner, boundary_owner, headers_only, offset + 1, typed)
                     }
                 }
             }

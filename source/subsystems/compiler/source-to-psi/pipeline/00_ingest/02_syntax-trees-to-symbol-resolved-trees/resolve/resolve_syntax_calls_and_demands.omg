@@ -824,14 +824,14 @@ public machine resolve_requirement_call(
                             let leaf: u32 = |primitives|::intern_identifier(source, @tables.expressions.path_text, call.target, resolved);
                             let member: u32 = match {
                                 owner_kind == |resolved_syntax_side_table|::KIND_TRAIT ->
-                                    |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                                    |resolved_syntax_side_table|::find_trait_member_by_name_and_kind(
                                         resolved,
                                         selected.symbol,
                                         leaf,
                                         |resolved_syntax_side_table|::KIND_STATE
                                     ),
                                 parameter_trait != |primitives|::SYMBOL_NONE -> {
-                                    let requirement: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                                    let requirement: u32 = |resolved_syntax_side_table|::find_trait_member_by_name_and_kind(
                                         resolved,
                                         parameter_trait,
                                         leaf,
@@ -840,7 +840,7 @@ public machine resolve_requirement_call(
                                     match requirement != |primitives|::SYMBOL_NONE {
                                         true -> requirement,
                                         false ->
-                                            |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                                            |resolved_syntax_side_table|::find_trait_member_by_name_and_kind(
                                                 resolved,
                                                 parameter_trait,
                                                 leaf,
@@ -1013,7 +1013,12 @@ machine resolve_applied_requirement(
                                     }
                                 },
                                 false ->
-                                    |resolved_syntax_side_table|::find_child_by_name_and_kind(resolved, owner, leaf, |resolved_syntax_side_table|::KIND_STATE)
+                                    |resolved_syntax_side_table|::find_trait_member_by_name_and_kind(
+                                        resolved,
+                                        owner,
+                                        leaf,
+                                        |resolved_syntax_side_table|::KIND_STATE
+                                    )
                             };
                             let target: u64 = member as u64;
                             match {

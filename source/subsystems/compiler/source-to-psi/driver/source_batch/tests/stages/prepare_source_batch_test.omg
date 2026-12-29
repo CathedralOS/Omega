@@ -1849,6 +1849,48 @@ public machine test_cross_page_constant_cycle_and_div_by_zero_refuse()
     |packed|::block_release(move pages);
 }
 
+public trait GenericConformancePrepareTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_generic_conformance_member_inherits_enclosing_generics_and_refuses_unknown_local()
+    satisfies GenericConformancePrepareTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "trait Policy { machine plan() -> u64; } GenericPolicy<Element, const Width: u64> satisfies Policy { machine plan() -> u64 { helper() machine helper() -> u64 { Width } } } ConcretePolicy satisfies Policy { machine plan() -> u64 { 8u64 } }";
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_through_prepare_single(source, @mutable parsed, @mutable resolved, @mutable typed, @mutable prepared);
+
+    let generic_conf: u32 = |resolved_table|::find_child_by_decl_and_kind(@resolved, |resolved_table|::ROOT_SYMBOL, 1u32, |resolved_table|::KIND_CONFORMANCE);
+    let concrete_conf: u32 = |resolved_table|::find_child_by_decl_and_kind(@resolved, |resolved_table|::ROOT_SYMBOL, 2u32, |resolved_table|::KIND_CONFORMANCE);
+    let plan_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "plan");
+    let helper_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "helper");
+    let generic_plan: u32 = |resolved_table|::find_child_by_name_and_kind(@resolved, generic_conf, plan_name, |resolved_table|::KIND_MACHINE);
+    let generic_helper: u32 = |resolved_table|::find_child_by_name_and_kind(@resolved, generic_plan, helper_name, |resolved_table|::KIND_STATE);
+    let concrete_plan: u32 = |resolved_table|::find_child_by_name_and_kind(@resolved, concrete_conf, plan_name, |resolved_table|::KIND_MACHINE);
+    |test_helpers|::require_true(generic_plan != 0u32 && generic_helper != 0u32 && concrete_plan != 0u32);
+    |test_helpers|::require_true(|prepared_table|::get_sym_enclosing_generic_param_count(@prepared, generic_plan) == 2u32);
+    |test_helpers|::require_true(|prepared_table|::get_sym_enclosing_generic_param_count(@prepared, generic_helper) == 2u32);
+    |test_helpers|::require_true(|prepared_table|::get_sym_enclosing_generic_param_count(@prepared, concrete_plan) == 0u32);
+    // Only ConcretePolicy::plan registers a closed monomorphic spec; GenericPolicy::plan and its nested helper stay generic templates.
+    |test_helpers|::require_true(prepared.specs.count == 1u32);
+
+    // Fail-closed negative twin: concrete conformance referencing undeclared Width is refused in resolution.
+    let bad_source: @[u8] = "trait Policy { machine plan() -> u64; } BadPolicy satisfies Policy { machine plan() -> u64 { Width } }";
+    |test_helpers|::require_true(|syntax|::parse_text(bad_source, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(bad_source, @parsed.roots, @mutable resolved);
+    |test_helpers|::require_true(resolved.refusal.kind == |resolved_table|::REFUSAL_UNDECLARED_IDENTIFIER);
+
+    |syntax|::parsed_text_release(move parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |types|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
 public trait RetainedStorageTests {
     machine run()
         crashes? Trap;
