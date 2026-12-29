@@ -629,6 +629,7 @@ machine retain_saved_targets(
     buffers: @mutable SourceToNativeTestBuffers,
     source: @[u8]
 )
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let entry_machine_id: u64 = prepare_saved_targets(front_workspace, projection_buffer, buffers, source);
