@@ -3113,6 +3113,7 @@ pub(crate) struct CheckingScratch {
 pub(crate) struct WorkerBuffers {
     pub(crate) join_description: crate::control_flow::joins::DescriptionScratch,
     pub(crate) flat: crate::prove::FlatFacts,
+    pub(crate) dominator_trail: crate::prove::dominator_trail::DominatorTrailState,
     pub(in crate::proofs::prove) goals: Option<Box<terminal_check_tables::MachinePropositions>>,
     pub(in crate::proofs::prove) spare_bounds: Option<Box<crate::prove::BoundTable>>,
     pub(crate) knowledge: Option<crate::KnowledgeIndex>,

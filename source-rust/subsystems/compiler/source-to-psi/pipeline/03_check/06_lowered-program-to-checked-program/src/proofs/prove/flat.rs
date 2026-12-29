@@ -409,7 +409,7 @@ fn hash_term_pair(left: &ScalarTerm, right: &ScalarTerm) -> u64 {
 }
 
 #[inline(always)]
-fn integer_storage_kind(integer: IntegerType) -> Option<(u8, u64, u64)> {
+pub(super) fn integer_storage_kind(integer: IntegerType) -> Option<(u8, u64, u64)> {
     if integer.is_address() || integer.carrier() != IntegerCarrier::Fixed {
         return None;
     }
