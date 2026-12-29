@@ -1290,6 +1290,13 @@ fn scalar_walk_forwards_only_the_matching_frame_word() {
                 result_vreg(0, fixture.gpr_class, SelectedInstructionId(0)),
                 result_vreg(1, fixture.gpr_class, SelectedInstructionId(2)),
                 result_vreg(2, fixture.gpr_class, SelectedInstructionId(3)),
+                scratch_virtual_register(
+                    VirtualRegisterId(3),
+                    fixture.gpr_class,
+                    i64_ty(),
+                    SelectedInstructionId(1),
+                    1,
+                ),
             ],
             vec![
                 fixture.materialize_u64(0, 41, 0),

@@ -419,10 +419,15 @@ pub(super) fn promote_with_entries<'ranges>(
                    ranges: &mut Option<Arc<SelectedValueRanges>>,
                    (function, &entry): (&mut SelectedFunction, &target::X86FeatureSet)|
      -> Result<(), StructuralRewriteError> {
-        if !function
-            .opt_flags()
-            .contains(selected_instructions::FunctionOptFlags::HAS_X86_WIDE)
-        {
+        use selected_instructions::FunctionOptFlags;
+        // Wide operations can also be formed from four XMM quarters or
+        // scalar byte/word copies of a 64-byte local or parameter. Neither
+        // source shape requires an existing YMM or ZMM instruction.
+        let flags = function.opt_flags();
+        let wide = flags.contains(FunctionOptFlags::HAS_X86_WIDE);
+        let packed = flags.contains(FunctionOptFlags::HAS_PACKED);
+        let has_wide_storage = halves::Copies::has_wide_storage(function);
+        if !wide && !packed && !has_wide_storage {
             return Ok(());
         }
         if is_checked_assembly_function(Some(contracts), function.machine) {
@@ -431,7 +436,6 @@ pub(super) fn promote_with_entries<'ranges>(
         let Some(machine) = machines.for_feature(function, entry, Avx512f) else {
             return Ok(());
         };
-        let has_wide_storage = halves::Copies::has_wide_storage(function);
         let mut next = function
             .instructions_and_terminators()
             .map(|row| row.id.0)
@@ -476,6 +480,9 @@ pub(super) fn promote_with_entries<'ranges>(
                 };
                 changed |=
                     copies.rewrite(&mut function.blocks[index].instructions, &mut builder)?;
+            }
+            if !wide && !packed {
+                continue;
             }
             let mut start = 0;
             while start < function.blocks[index].instructions.len() {

@@ -136,8 +136,10 @@ pub(super) fn fold_rows(
             if !contracts.local_storage_slots.is_empty() {
                 if let SelectedInstructionKind::Store64 {slot,byte_offset} = inst.kind
                     && matches!(slot, FrameStorageSlotId::Local(_))
-                    && let [source] = inst.operands.as_slice()
-                    && source.access == RegisterOperandAccess::Use && !has_fixed_or_tied
+                    && let [source, scratch_defs @ ..] = inst.operands.as_slice()
+                    && source.access == RegisterOperandAccess::Use
+                    && source.fixed_view.is_none() && source.tied_to.is_none() && !source.early_clobber
+                    && scratch_defs.iter().all(|operand| operand.access == RegisterOperandAccess::Def)
                     && plain(source.virtual_register)
                 {
                     slot_values.insert(slot,(byte_offset,source.virtual_register));
