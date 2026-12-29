@@ -277,6 +277,9 @@ impl Denotation {
             }
             self.literal_order(eval_value, left.integer_value().expect("evaluated").1)?
         } else {
+            if let Some(order) = self.tables.integer_theory.order() {
+                return Ok(self.app_const(order.int_sub_order, &[lt, rt, rest, dev, pev]));
+            }
             self.sub_below_self(lt, rt, subt, pev)?
         };
         let int = self.integer_constant()?;
@@ -315,6 +318,9 @@ impl Denotation {
                 self.literal_order(left.integer_value().expect("evaluated").1, eval_value)?;
             let eq = self.symmetry(int, rest, addt, sev);
             return self.ord_subst(true, false, addt, rest, orig, eq, lt_ev);
+        }
+        if let Some(order) = self.tables.integer_theory.order() {
+            return Ok(self.app_const(order.int_add_order, &[orig, inc, rest, sev, pev]));
         }
         let fwd = self.symmetry(int, rest, addt, sev);
         let inv = self.law(CoreLaw::AddRightInv, &[orig, inc, rest, fwd])?;
@@ -380,6 +386,15 @@ impl Denotation {
             let left = self.ord_subst(true, true, lot, st, hit, lb, dec)?;
             let hb = self.symmetry(int, lt, hit, lev);
             return self.ord_subst(true, false, hit, lt, st, hb, left).map(Some);
+        }
+        if let Some(order) = self.tables.integer_theory.order()
+            && low.integer_value().is_none()
+            && high.integer_value().is_none()
+        {
+            return Ok(Some(self.app_const(
+                order.int_sub_antitone_eq,
+                &[mt, smt, bgt, st, lt, sev, lev, oev],
+            )));
         }
         let dec = self.law(CoreLaw::SubAntitone, &[mt, smt, bgt, oev])?;
         let app_low = self.binary_terms(BinaryOp::Sub, mt, bgt)?;

@@ -88,7 +88,7 @@ impl Denotation {
         self.declarations
             .push(Declaration::definition(0, int, body));
         self.tables
-            .numeral_prefixes
+            .numeral_prefixes_mut()
             .insert((constructor, prefix_declaration_index), declaration_index);
         Ok(declaration_index)
     }
@@ -97,12 +97,55 @@ impl Denotation {
         neg: bool,
         mag: u128,
     ) -> Result<u32, BoundedDenotationError> {
+        if let Some(chains) = self.tables.integer_theory.common_numerals() {
+            if neg && (1..=128).contains(&mag) {
+                return Ok(chains.neg_byte_start + (mag as u32 - 1));
+            }
+            let positive = self.nonnegative_literal(chains, mag)?;
+            return if neg && mag != 0 {
+                self.numeral_prefix(NumeralCtor::Negate, positive)
+            } else {
+                Ok(positive)
+            };
+        }
         self.binary_digits(
             neg,
             (0..(u128::BITS - mag.leading_zeros()))
                 .rev()
                 .map(|bit| mag & (1u128 << bit) != 0),
         )
+    }
+    fn nonnegative_literal(
+        &mut self,
+        chains: mathematical_kernel::arithmetic::CommonNumeralChains,
+        magnitude: u128,
+    ) -> Result<u32, BoundedDenotationError> {
+        if magnitude <= 255 {
+            return Ok(chains.byte_start + magnitude as u32);
+        }
+        if magnitude.is_power_of_two() && magnitude.trailing_zeros() <= chains.pow2_count {
+            return Ok(chains.pow2_start + magnitude.trailing_zeros() - 1);
+        }
+        if magnitude.count_ones() == magnitude.trailing_ones()
+            && magnitude.trailing_ones() <= chains.all_ones_count + 1
+        {
+            return Ok(chains.all_ones_start + magnitude.trailing_ones() - 2);
+        }
+        if let Some(&position) = self.tables.byte_literals.get(&magnitude) {
+            return Ok(position);
+        }
+        let bytes = magnitude.to_be_bytes();
+        let first = (magnitude.leading_zeros() / 8) as usize;
+        let mut term = self.constant(chains.byte_start + u32::from(bytes[first]));
+        for &byte in &bytes[first + 1..] {
+            term = self.app_const1(chains.append_byte_start + u32::from(byte), term);
+        }
+        let integer = self.integer_constant()?;
+        let position = self.position()?;
+        self.declarations
+            .push(Declaration::definition(0, integer, term));
+        self.tables.byte_literals_mut().insert(magnitude, position);
+        Ok(position)
     }
     pub(super) fn binary_digits(
         &mut self,
@@ -227,14 +270,14 @@ impl Denotation {
                 NumeralCtor::Double | NumeralCtor::Odd | NumeralCtor::Negate => None,
             };
             self.tables
-                .numeral_prefixes
+                .numeral_prefixes_mut()
                 .entry((constructor, prefix_position))
                 .or_insert(declaration_position);
             if let Some(numeral_value) = decoded_numeral {
                 numeral_values[declaration_index - zero_position] = Some(numeral_value.clone());
                 self.record_closed_math_value(declaration_position, numeral_value.clone());
                 self.tables
-                    .math_terms
+                    .math_terms_mut()
                     .entry(MathTermKey::Closed(numeral_value))
                     .or_insert(declaration_position);
             }
@@ -605,7 +648,7 @@ impl Denotation {
             };
             (exponent_app, nonneg, target_app, equation)
         };
-        self.tables.pow2_literal_eqs.insert(exponent, result);
+        self.tables.pow2_literal_eqs_mut().insert(exponent, result);
         Ok(result)
     }
 
@@ -632,11 +675,31 @@ impl Denotation {
         }
         let result = if lower == 0 {
             let zero = self.binary_term(false, 0)?;
-            let bits = u128::BITS - upper.leading_zeros();
-            let (high_app, evidence) = self.zero_less_than_positive_bits(
-                (0..bits).rev().map(|bit| upper & (1u128 << bit) != 0),
-            )?;
-            (zero, high_app, evidence)
+            if let (Some(chains), Some(order)) = (
+                self.tables.integer_theory.common_numerals(),
+                self.tables.integer_theory.order(),
+            ) {
+                let bytes = upper.to_be_bytes();
+                let first = (upper.leading_zeros() / 8) as usize;
+                let top = u32::from(bytes[first]);
+                let mut high = self.constant(chains.byte_start + top);
+                let mut proof = self.constant(order.byte_pos_start + top - 1);
+                for &byte in &bytes[first + 1..] {
+                    proof = self.app_const2(
+                        order.int_pos_append_byte_start + u32::from(byte),
+                        high,
+                        proof,
+                    );
+                    high = self.app_const1(chains.append_byte_start + u32::from(byte), high);
+                }
+                (zero, high, proof)
+            } else {
+                let bits = u128::BITS - upper.leading_zeros();
+                let (high_app, evidence) = self.zero_less_than_positive_bits(
+                    (0..bits).rev().map(|bit| upper & (1u128 << bit) != 0),
+                )?;
+                (zero, high_app, evidence)
+            }
         } else if lower / 2 == upper / 2 {
             let double_fn = self.numeral_ctor_term(NumeralCtor::Double)?;
             let odd_fn = self.numeral_ctor_term(NumeralCtor::Odd)?;
@@ -658,7 +721,9 @@ impl Denotation {
                 upper & 1 != 0,
             )?
         };
-        self.tables.positive_orders.insert((lower, upper), result);
+        self.tables
+            .positive_orders_mut()
+            .insert((lower, upper), result);
         Ok(result)
     }
 
@@ -1145,7 +1210,7 @@ impl Denotation {
             return Ok(None);
         }
         let equation_position = self.interned_keyed(
-            |denotation| &mut denotation.tables.numeral_equations,
+            |denotation| denotation.tables.numeral_equations_mut(),
             (operation, left_value, right_value, result_value),
             |denotation| {
                 let (integer_carrier, application) = (
@@ -1183,7 +1248,7 @@ impl Denotation {
             return Ok(None);
         }
         let position = self.interned_keyed(
-            |denotation| &mut denotation.tables.numeral_quotients,
+            |denotation| denotation.tables.numeral_quotients_mut(),
             (ity, divd, divr, quot),
             |denotation| {
                 let (int, app) = (

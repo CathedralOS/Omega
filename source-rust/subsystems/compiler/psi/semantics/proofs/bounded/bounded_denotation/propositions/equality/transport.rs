@@ -1437,6 +1437,114 @@ impl Denotation {
         Ok(Some(ev))
     }
 
+    // Match only exact handles. A miss leaves the general contextual rewrite intact.
+    fn endpoint_transport(
+        &mut self,
+        source: TermHandle,
+        goal: TermHandle,
+        proof: TermHandle,
+        equations: &[Equation],
+    ) -> Option<TermHandle> {
+        let core = self.tables.integer_theory.core()?;
+        let identity = self.identity_parts(source);
+        let (carrier, left, right, new_left, new_right, strict) =
+            if let Some((carrier, left, right)) = identity {
+                let (ty, new_left, new_right) = self.identity_parts(goal)?;
+                if carrier != ty {
+                    return None;
+                }
+                (carrier, left, right, new_left, new_right, None)
+            } else {
+                let unpack = |relation| match relation {
+                    IntegerRelation::LessThan { left, right } => Some((true, left, right)),
+                    IntegerRelation::LessOrEqual { left, right } => Some((false, left, right)),
+                    IntegerRelation::Equality { .. } => None,
+                };
+                let (strict, left, right) = unpack(self.integer_relation(source)?)?;
+                let (target, new_left, new_right) = unpack(self.integer_relation(goal)?)?;
+                if strict != target {
+                    return None;
+                }
+                (
+                    self.constant(core.int),
+                    left,
+                    right,
+                    new_left,
+                    new_right,
+                    Some(strict),
+                )
+            };
+        let mut change = |from, to| {
+            let equation = equations.iter().find(|equation| {
+                equation.carrier == carrier
+                    && ((equation.from == from && equation.to == to)
+                        || (equation.from == to && equation.to == from))
+            })?;
+            Some(if equation.from == from {
+                equation.evidence
+            } else {
+                self.symmetry(carrier, to, from, equation.evidence)
+            })
+        };
+        let first = if left != new_left {
+            Some(change(left, new_left)?)
+        } else {
+            None
+        };
+        let second = if right != new_right {
+            Some(change(right, new_right)?)
+        } else {
+            None
+        };
+        if let Some(strict) = strict {
+            let order = self.tables.integer_theory.order()?;
+            return Some(match (first, second) {
+                (Some(first), Some(second)) => self.app_const(
+                    if strict {
+                        order.int_lt_subst_both
+                    } else {
+                        order.int_le_subst_both
+                    },
+                    &[left, right, new_left, new_right, first, second, proof],
+                ),
+                (Some(first), None) => self.app_const(
+                    if strict {
+                        order.int_lt_subst_left
+                    } else {
+                        order.int_le_subst_left
+                    },
+                    &[left, new_left, right, first, proof],
+                ),
+                (None, Some(second)) => self.app_const(
+                    if strict {
+                        order.int_lt_subst_right
+                    } else {
+                        order.int_le_subst_right
+                    },
+                    &[left, right, new_right, second, proof],
+                ),
+                (None, None) => proof,
+            });
+        }
+        Some(match (first, second) {
+            (Some(first), Some(second)) => self.app_const(
+                core.id_subst_both_0,
+                &[
+                    carrier, left, right, new_left, new_right, first, second, proof,
+                ],
+            ),
+            (Some(first), None) => self.app_const(
+                core.id_subst_left_0,
+                &[carrier, left, new_left, right, first, proof],
+            ),
+            (None, Some(second)) => self.app_const(
+                core.id_subst_right_0,
+                &[carrier, left, right, new_right, second, proof],
+            ),
+            (None, None) => proof,
+        })
+    }
+
     pub(in crate::bounded_denotation) fn compositional_transport(
         &mut self,
         prem: &Proposition,
@@ -1447,6 +1555,41 @@ impl Denotation {
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let truth_prem = matches!(prem, Proposition::Truth);
         let (pt, gt) = (self.denote(prem)?, self.denote(concl)?);
+        if pt == gt {
+            return Ok(Some(ev));
+        }
+        if (1..=2).contains(&eq_nodes.len())
+            && eq_nodes.len() == eq_evs.len()
+            && self.tables.integer_theory.core().is_some()
+        {
+            let mut direct = |index: usize| -> Result<Option<Equation>, BoundedDenotationError> {
+                let ty = self.denote(&eq_nodes[index].conclusion)?;
+                Ok(self.identity_parts(ty).map(|(carrier, from, to)| Equation {
+                    carrier,
+                    from,
+                    to,
+                    evidence: eq_evs[index],
+                }))
+            };
+            let first = direct(0)?;
+            let second = if eq_nodes.len() == 2 {
+                direct(1)?
+            } else {
+                None
+            };
+            let result = match (first, second) {
+                (Some(first), Some(second)) => {
+                    self.endpoint_transport(pt, gt, ev, &[first, second])
+                }
+                (Some(first), None) if eq_nodes.len() == 1 => {
+                    self.endpoint_transport(pt, gt, ev, &[first])
+                }
+                (None, _) | (Some(_), None) => None,
+            };
+            if let Some(term) = result {
+                return Ok(Some(term));
+            }
+        }
         if self.arena.structurally_equal(pt, gt) {
             return Ok(Some(ev));
         }
@@ -1897,9 +2040,9 @@ impl Denotation {
                 replacements.extend(normalization_replacements);
                 let mut evidence = equations[equation_index].evidence;
                 let shifted_carrier =
-                    shift(&mut self.arena, equations[equation_index].carrier, 0, 2);
+                    shift(&mut self.arena, equations[equation_index].carrier, 0, 1);
                 let shifted_source_term =
-                    shift(&mut self.arena, equations[equation_index].from, 0, 2);
+                    shift(&mut self.arena, equations[equation_index].from, 0, 1);
                 for replacement in replacements {
                     let identity_context =
                         self.id(shifted_carrier, shifted_source_term, replacement.context);
@@ -2028,8 +2171,8 @@ impl Denotation {
             }
             replacements.extend(normalization_replacements);
             let mut evidence = equations[equation_index].evidence;
-            let shifted_carrier = shift(&mut self.arena, equations[equation_index].carrier, 0, 2);
-            let shifted_source_term = shift(&mut self.arena, equations[equation_index].from, 0, 2);
+            let shifted_carrier = shift(&mut self.arena, equations[equation_index].carrier, 0, 1);
+            let shifted_source_term = shift(&mut self.arena, equations[equation_index].from, 0, 1);
             for replacement in replacements {
                 let identity_context =
                     self.id(shifted_carrier, shifted_source_term, replacement.context);
@@ -2228,12 +2371,15 @@ impl Denotation {
         } else {
             (from, to, eq)
         };
-        self.id_elim(carrier, from, to, eq, ev, rep.context)
+        if let Some(core) = self.tables.integer_theory.core() {
+            let predicate = self.lam(carrier, rep.context);
+            return self.app_const(core.id_transport_0, &[carrier, predicate, from, to, eq, ev]);
+        }
+        let body = shift(&mut self.arena, rep.context, 0, 1);
+        self.id_elim(carrier, from, to, eq, ev, body)
     }
 
-    /// Builds `(rewritten, motive_body)` in one pass with free variables at or above `depth`
-    /// shifted by `+2` and the replaced hole placed at `var(depth + 1)`, leaving `var(depth)`
-    /// reserved for the `IdElim` proof binder so `replace_evidence` needs no second `shift`.
+    /// Build the rewritten term and a predicate body under one endpoint binder.
     pub(super) fn replacement_context_memo(
         &mut self,
         original_term: TermHandle,
@@ -2247,10 +2393,7 @@ impl Denotation {
                 return Ok(None);
             };
             *remaining_budget = next_budget;
-            let hole = depth
-                .checked_add(1)
-                .ok_or(BoundedDenotationError::DepthLimitExceeded)?;
-            return Ok(Some((equation.to, self.var(hole))));
+            return Ok(Some((equation.to, self.var(depth))));
         }
         // A closed binary numeral has no free variables and cannot strictly
         // contain a non-literal `equation.from`, so skip walking its bit spine.
@@ -2273,9 +2416,9 @@ impl Denotation {
                 *remaining_budget = next_budget;
                 let shifted_position = if variable_position >= depth {
                     // Variables at or above `depth` refer outside the binders we walked
-                    // under, so we bump them by 2 to make room for both `IdElim` motive binders.
+                    // under, so make room for the predicate binder.
                     variable_position
-                        .checked_add(2)
+                        .checked_add(1)
                         .ok_or(BoundedDenotationError::DepthLimitExceeded)?
                 } else {
                     variable_position

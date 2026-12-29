@@ -203,7 +203,6 @@ impl<K: Eq + Hash, V> FlatIndexMap<K, V> {
         self.entries.iter().map(|(_, _, entry_value)| entry_value)
     }
 
-    #[cfg(test)]
     pub(super) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.entries
             .iter()
@@ -419,134 +418,88 @@ impl ClosedMathValues {
     }
 }
 
-#[derive(Default)]
-pub(super) struct DenotationTables {
-    meaning_carriers: FlatIndexMap<IeeeFloatFormat, u32>,
-    projections: FlatIndexMap<IeeeFloatFormat, u32>,
-    projected_terms: FlatIndexMap<ScalarTerm, TermHandle>,
-    comparisons: FlatIndexMap<(IeeeFloatFormat, IeeeFloatComparisonKind), u32>,
-    integer_float_exact: FlatIndexMap<IeeeFloatFormat, u32>,
-    float_integer_exact_core: FlatIndexMap<(IeeeFloatFormat, IntegerType), u32>,
-    float_integer_exact: FlatIndexMap<(IeeeFloatFormat, IntegerType), u32>,
-    pub(super) atoms: FlatIndexMap<Proposition, u32>,
-    pub(super) declaration_identity_predicates: FlatIndexMap<DeclarationIdentityKey, u32>,
-    pub(super) float_integer_conversion_predicates: FlatIndexMap<FloatIntegerConversionKey, u32>,
-    pub(super) binary_scalar_predicates: FlatIndexMap<BinaryScalarPredicateKey, u32>,
-    pub(super) carriers: FlatIndexMap<ScalarType, u32>,
-    pub(super) terms: FlatIndexMap<ScalarTerm, u32>,
-    pub(super) content_carriers: FlatIndexMap<ContentAlgebra, TermHandle>,
-    pub(super) content_families: [Option<u32>; 2],
-    pub(super) content_parameters: FlatIndexMap<std::sync::Arc<str>, u32>,
-    pub(super) content_terms: FlatIndexMap<(ContentAlgebra, ContentTerm), u32>,
-    pub(super) integer: Option<u32>,
-    pub(super) integer_theory: mathematical_kernel::arithmetic::IntegerTheory,
-    pub(super) integer_less_than: Option<u32>,
-    pub(super) integer_less_or_equal: Option<u32>,
-    pub(super) binary_ops: [Option<u32>; 3],
-    pub(super) numeral_zero: Option<u32>,
-    pub(super) numeral_ctors: [Option<u32>; 3],
-    pub(super) numeral_prefixes: FlatIndexMap<(NumeralCtor, u32), u32>,
-    pub(super) laws: FlatIndexMap<CoreLaw, u32>,
-    pub(super) numeral_equations: FlatIndexMap<(BinaryOp, BigInt, BigInt, BigInt), u32>,
-    pub(super) numeral_quotients:
-        FlatIndexMap<(IntegerType, IntegerValue, IntegerValue, IntegerValue), u32>,
-    pub(super) positive_orders: FlatIndexMap<(u128, u128), (TermHandle, TermHandle, TermHandle)>,
-    pub(super) pow2_literal_eqs:
-        FlatIndexMap<u64, (TermHandle, TermHandle, TermHandle, TermHandle)>,
-    pub(super) math_terms: FlatIndexMap<MathTermKey, u32>,
-    pub(super) closed_math_values: ClosedMathValues,
-    pub(super) scalar_integer_terms: FlatIndexMap<ScalarTerm, u32>,
-    pub(super) indexed_reads: FlatIndexMap<
-        (
-            semantic_vocabulary::PlaceId,
-            ScalarType,
-            Vec<IndexedReadStep>,
-        ),
-        u32,
-    >,
-    pub(super) integer_operations: FlatIndexMap<IntegerOperation, u32>,
-    pub(super) integer_operation_by_decl: FlatIndexMap<u32, IntegerOperation>,
-
-    pub(super) carrier_bounds: FlatIndexMap<(ScalarTerm, bool), u32>,
+// Keep each mutation accessor and its reset bit in the same row.
+macro_rules! dirty_tables {
+    ($($bit:literal $field:ident $access:ident : $ty:ty;)+) => {
+        #[derive(Default)]
+        pub(super) struct DenotationTables {
+            dirty_mask:u64,
+            $(pub(super) $field:$ty,)+
+            pub(super) content_families: [Option<u32>; 2],
+            pub(super) integer: Option<u32>,
+            pub(super) integer_theory: mathematical_kernel::arithmetic::IntegerTheory,
+            pub(super) integer_less_than: Option<u32>,
+            pub(super) integer_less_or_equal: Option<u32>,
+            pub(super) binary_ops: [Option<u32>; 3],
+            pub(super) numeral_zero: Option<u32>,
+            pub(super) numeral_ctors: [Option<u32>; 3],
+            pub(super) closed_math_values: ClosedMathValues,
+        }
+        impl DenotationTables {
+        $(pub(super) fn $access(&mut self)->&mut $ty {
+            self.dirty_mask |= 1 << $bit;
+            &mut self.$field
+        })+
+        fn clear_table(&mut self, bit:u32, base_len:u32) {
+            match bit {
+                $($bit => self.$field.clear(),)+
+                63 => self.closed_math_values.reset(base_len),
+                _ => unreachable!("unknown denotation table"),
+            }
+        }
+        }
+    };
 }
-
+dirty_tables! {
+    0 meaning_carriers meaning_carriers_mut: FlatIndexMap<IeeeFloatFormat, u32>;
+    1 projections projections_mut: FlatIndexMap<IeeeFloatFormat, u32>;
+    2 projected_terms projected_terms_mut: FlatIndexMap<ScalarTerm, TermHandle>;
+    3 comparisons comparisons_mut: FlatIndexMap<(IeeeFloatFormat, IeeeFloatComparisonKind), u32>;
+    4 integer_float_exact integer_float_exact_mut: FlatIndexMap<IeeeFloatFormat, u32>;
+    5 float_integer_exact_core float_integer_exact_core_mut: FlatIndexMap<(IeeeFloatFormat, IntegerType), u32>;
+    6 float_integer_exact float_integer_exact_mut: FlatIndexMap<(IeeeFloatFormat, IntegerType), u32>;
+    7 atoms atoms_mut: FlatIndexMap<Proposition, u32>;
+    8 declaration_identity_predicates declaration_identity_predicates_mut: FlatIndexMap<DeclarationIdentityKey, u32>;
+    9 float_integer_conversion_predicates float_integer_conversion_predicates_mut: FlatIndexMap<FloatIntegerConversionKey, u32>;
+    10 binary_scalar_predicates binary_scalar_predicates_mut: FlatIndexMap<BinaryScalarPredicateKey, u32>;
+    11 carriers carriers_mut: FlatIndexMap<ScalarType, u32>;
+    12 terms terms_mut: FlatIndexMap<ScalarTerm, u32>;
+    13 content_carriers content_carriers_mut: FlatIndexMap<ContentAlgebra, TermHandle>;
+    14 content_parameters content_parameters_mut: FlatIndexMap<std::sync::Arc<str>, u32>;
+    15 content_terms content_terms_mut: FlatIndexMap<(ContentAlgebra, ContentTerm), u32>;
+    16 numeral_prefixes numeral_prefixes_mut: FlatIndexMap<(NumeralCtor, u32), u32>;
+    17 laws laws_mut: FlatIndexMap<CoreLaw, u32>;
+    18 numeral_equations numeral_equations_mut: FlatIndexMap<(BinaryOp, BigInt, BigInt, BigInt), u32>;
+    19 numeral_quotients numeral_quotients_mut: FlatIndexMap<(IntegerType, IntegerValue, IntegerValue, IntegerValue), u32>;
+    20 positive_orders positive_orders_mut: FlatIndexMap<(u128, u128), (TermHandle, TermHandle, TermHandle)>;
+    21 pow2_literal_eqs pow2_literal_eqs_mut: FlatIndexMap<u64, (TermHandle, TermHandle, TermHandle, TermHandle)>;
+    22 math_terms math_terms_mut: FlatIndexMap<MathTermKey, u32>;
+    23 scalar_integer_terms scalar_integer_terms_mut: FlatIndexMap<ScalarTerm, u32>;
+    24 indexed_reads indexed_reads_mut: FlatIndexMap<(semantic_vocabulary::PlaceId, ScalarType, Vec<IndexedReadStep>), u32>;
+    25 integer_operations integer_operations_mut: FlatIndexMap<IntegerOperation, u32>;
+    26 integer_operation_by_decl integer_operation_by_decl_mut: FlatIndexMap<u32, IntegerOperation>;
+    27 carrier_bounds carrier_bounds_mut: FlatIndexMap<(ScalarTerm, bool), u32>;
+    28 byte_literals byte_literals_mut: FlatIndexMap<u128,u32>;
+}
 impl DenotationTables {
+    fn closed_math_values_mut(&mut self) -> &mut ClosedMathValues {
+        self.dirty_mask |= 1 << 63;
+        &mut self.closed_math_values
+    }
     pub(super) fn reset_for_prefix(
         &mut self,
         base_len: u32,
         theory: mathematical_kernel::arithmetic::IntegerTheory,
     ) {
-        let Self {
-            meaning_carriers,
-            projections,
-            projected_terms,
-            comparisons,
-            integer_float_exact,
-            float_integer_exact_core,
-            float_integer_exact,
-            atoms,
-            declaration_identity_predicates,
-            float_integer_conversion_predicates,
-            binary_scalar_predicates,
-            carriers,
-            terms,
-            content_carriers,
-            content_families,
-            content_parameters,
-            content_terms,
-            integer: _,
-            integer_theory,
-            integer_less_than: _,
-            integer_less_or_equal: _,
-            binary_ops: _,
-            numeral_zero: _,
-            numeral_ctors: _,
-            numeral_prefixes,
-            laws,
-            numeral_equations,
-            numeral_quotients,
-            positive_orders,
-            pow2_literal_eqs,
-            math_terms,
-            closed_math_values,
-            scalar_integer_terms,
-            indexed_reads,
-            integer_operations,
-            integer_operation_by_decl,
-            carrier_bounds,
-        } = self;
-
-        meaning_carriers.clear();
-        projections.clear();
-        projected_terms.clear();
-        comparisons.clear();
-        integer_float_exact.clear();
-        float_integer_exact_core.clear();
-        float_integer_exact.clear();
-        atoms.clear();
-        declaration_identity_predicates.clear();
-        float_integer_conversion_predicates.clear();
-        binary_scalar_predicates.clear();
-        carriers.clear();
-        terms.clear();
-        content_carriers.clear();
-        *content_families = [None; 2];
-        content_parameters.clear();
-        content_terms.clear();
-        *integer_theory = theory;
-        numeral_prefixes.clear();
-        laws.clear();
-        numeral_equations.clear();
-        numeral_quotients.clear();
-        positive_orders.clear();
-        pow2_literal_eqs.clear();
-        math_terms.clear();
-        closed_math_values.reset(base_len);
-        scalar_integer_terms.clear();
-        indexed_reads.clear();
-        integer_operations.clear();
-        integer_operation_by_decl.clear();
-        carrier_bounds.clear();
+        let mut mask = std::mem::take(&mut self.dirty_mask);
+        while mask != 0 {
+            let bit = mask.trailing_zeros();
+            self.clear_table(bit, base_len);
+            mask &= mask - 1;
+        }
+        self.closed_math_values.base_len = base_len;
+        self.content_families = [None; 2];
+        self.integer_theory = theory;
         self.apply_core_positions(theory.core());
     }
 
@@ -583,7 +536,7 @@ pub(super) struct Denotation {
     pub(super) two_zero: TermHandle,
     pub(super) two_one: TermHandle,
     pub(super) boolean_equality: TermHandle, // Lazily built; `TermHandle::invalid()` until first Boolean equality transport.
-    pub(super) declarations: Vec<Declaration>, // Prefix declarations (if seeded) followed by per-obligation declarations.
+    pub(super) declarations: DeclarationTable, // Prefix declarations (if seeded) followed by per-obligation declarations.
     pub(super) decisions: FlatIndexMap<TermHandle, u32>,
     pub(super) tables: DenotationTables,
     pub(super) denotations: logical::LogicalTable,
@@ -596,18 +549,79 @@ pub(super) struct Denotation {
     pub(super) no_inhabitant_version: u64, // `u64::MAX` when `no_inhabitant` was just reset; otherwise matches `transport_no_redex_version()`.
 }
 
+#[derive(Default)]
+pub(super) struct DeclarationTable {
+    base: &'static [Declaration],
+    local: Vec<Declaration>,
+    materialized: bool,
+}
+impl DeclarationTable {
+    fn reset_to_prefix(&mut self, base: &'static [Declaration]) {
+        self.base = base;
+        self.local.clear();
+        self.materialized = false;
+    }
+    fn offset(&self) -> usize {
+        if self.materialized {
+            0
+        } else {
+            self.base.len()
+        }
+    }
+    pub(super) fn len(&self) -> usize {
+        self.offset() + self.local.len()
+    }
+    pub(super) fn get(&self, index: usize) -> Option<&Declaration> {
+        if index < self.offset() {
+            self.base.get(index)
+        } else {
+            self.local.get(index - self.offset())
+        }
+    }
+    pub(super) fn push(&mut self, declaration: Declaration) {
+        self.local.push(declaration)
+    }
+    pub(super) fn extend(&mut self, items: impl IntoIterator<Item = Declaration>) {
+        self.local.extend(items)
+    }
+    pub(super) fn delta_slice(&self, prefix_len: usize) -> &[Declaration] {
+        assert_eq!(prefix_len, self.base.len());
+        &self.local[prefix_len - self.offset()..]
+    }
+    pub(super) fn materialize_mut(&mut self) -> &mut Vec<Declaration> {
+        if !self.materialized && !self.base.is_empty() {
+            self.local.extend_from_slice(self.base);
+            self.local.rotate_right(self.base.len());
+            self.materialized = true;
+        }
+        &mut self.local
+    }
+    pub(super) fn into_vec(mut self) -> Vec<Declaration> {
+        self.materialize_mut();
+        self.local
+    }
+}
+impl std::ops::Index<usize> for DeclarationTable {
+    type Output = Declaration;
+    fn index(&self, index: usize) -> &Declaration {
+        self.get(index).expect("declaration index")
+    }
+}
+
 macro_rules! delegate_integer_theory {
     ($(
         $(#[$meta:meta])*
-        $fn_name:ident => $theory_method:ident ($require_int:tt) -> $ret:ty
+        $fn_name:ident => $theory_method:ident ($require_int:tt, $($getter:ident),+) -> $ret:ty
     ),+ $(,)?) => {
         $(
             $(#[$meta])*
             pub(super) fn $fn_name(&mut self) -> Result<$ret, BoundedDenotationError> {
+                let theory=&self.tables.integer_theory;
+                if let Some(layers)=(||Some(($(theory.$getter()?,)+)))() {return Ok(layers);}
                 delegate_integer_theory!(@require_int self, $require_int);
                 self.tables
                     .integer_theory
-                    .$theory_method(&mut self.arena, &mut self.declarations)
+                    .$theory_method(&mut self.arena, self.declarations.materialize_mut())
                     .ok_or(BoundedDenotationError::DepthLimitExceeded)
             }
         )+
@@ -624,12 +638,10 @@ impl Denotation {
     }
 
     pub(super) fn from_checked_integer_prefix(
-        prefix: &mathematical_kernel::arithmetic::CheckedIntegerPrefix,
+        prefix: &'static mathematical_kernel::arithmetic::CheckedIntegerPrefix,
     ) -> Self {
-        let (arena, declarations, theory) = prefix.instantiate();
-        let mut denotation = Self::new_in(arena, declarations);
-        denotation.tables.integer_theory = theory;
-        denotation.tables.apply_core_positions(theory.core());
+        let mut denotation = Self::new();
+        denotation.reset_for_checked_integer_prefix(false, prefix);
         denotation
     }
 
@@ -657,24 +669,26 @@ impl Denotation {
 
     pub(super) fn reset_for_checked_integer_prefix(
         &mut self,
-        same_tier: bool,
-        prefix: &mathematical_kernel::arithmetic::CheckedIntegerPrefix,
+        retain_owned: bool,
+        prefix: &'static mathematical_kernel::arithmetic::CheckedIntegerPrefix,
     ) {
         let prefix_len = prefix.signature_len();
-        if same_tier {
-            self.declarations.truncate(prefix_len);
+        if retain_owned {
+            self.declarations.local.truncate(prefix_len);
+            self.declarations.base = prefix.signature_declarations();
+            self.declarations.materialized = true;
         } else {
-            self.declarations.clear();
             self.declarations
-                .extend_from_slice(prefix.signature_declarations());
+                .reset_to_prefix(prefix.signature_declarations());
         }
-        prefix.reset_arena(&mut self.arena);
+        self.arena
+            .reset_to_static_frozen_prefix(prefix.frozen_prefix());
         let base_len = u32::try_from(prefix_len).unwrap_or(u32::MAX);
         self.reset_common(base_len, prefix.theory());
     }
 
     pub(super) fn reset_empty(&mut self) {
-        self.declarations.clear();
+        self.declarations.reset_to_prefix(&[]);
         self.arena.reset_empty();
         self.reset_common(0, mathematical_kernel::arithmetic::IntegerTheory::default());
     }
@@ -699,7 +713,10 @@ impl Denotation {
             two_zero,
             two_one,
             boolean_equality: TermHandle::invalid(),
-            declarations,
+            declarations: DeclarationTable {
+                local: declarations,
+                ..Default::default()
+            },
             decisions: FlatIndexMap::default(),
             tables,
             denotations: logical::LogicalTable::default(),
@@ -747,6 +764,10 @@ impl Denotation {
     }
     /// `(λ (x : ty). x) term`: the kernel checks `term` against `ty` and infers `ty`.
     pub(super) fn ascribe(&mut self, value_type: TermHandle, term: TermHandle) -> TermHandle {
+        if let Some(core) = self.tables.integer_theory.core() {
+            return self.app_const2(core.id_fn_0, value_type, term);
+        }
+
         let bound = self.var(0);
         let identity = self.lam(value_type, bound);
         self.app(identity, term)
@@ -820,7 +841,7 @@ impl Denotation {
     }
 
     pub(super) fn record_closed_math_value(&mut self, pos: u32, value: BigInt) {
-        self.tables.closed_math_values.record(pos, value);
+        self.tables.closed_math_values_mut().record(pos, value);
     }
 
     #[inline]
@@ -884,67 +905,67 @@ impl Denotation {
         let core = self
             .tables
             .integer_theory
-            .ensure_core(&mut self.arena, &mut self.declarations)
+            .ensure_core(&mut self.arena, self.declarations.materialize_mut())
             .ok_or(BoundedDenotationError::DepthLimitExceeded)?;
         self.tables
             .integer_theory
-            .ensure_common_numerals(&mut self.arena, &mut self.declarations)
+            .ensure_common_numerals(&mut self.arena, self.declarations.materialize_mut())
             .ok_or(BoundedDenotationError::DepthLimitExceeded)?;
         self.tables.apply_core_positions(Some(core));
         Ok(core.int)
     }
 
     delegate_integer_theory! {
-        ensure_integer_order_laws => ensure_order_laws(int) -> (
+        ensure_integer_order_laws => ensure_order_laws(int, core, order) -> (
             mathematical_kernel::arithmetic::IntegerCore,
             mathematical_kernel::arithmetic::IntegerOrderLaws,
         ),
-        ensure_integer_mul_laws => ensure_mul_laws(int) -> (
+        ensure_integer_mul_laws => ensure_mul_laws(int, core, order, mul) -> (
             mathematical_kernel::arithmetic::IntegerCore,
             mathematical_kernel::arithmetic::IntegerOrderLaws,
             mathematical_kernel::arithmetic::IntegerMulLaws,
         ),
-        ensure_integer_pow2_laws => ensure_pow2_laws(int) -> (
+        ensure_integer_pow2_laws => ensure_pow2_laws(int, core, order, mul, pow2) -> (
             mathematical_kernel::arithmetic::IntegerCore,
             mathematical_kernel::arithmetic::IntegerOrderLaws,
             mathematical_kernel::arithmetic::IntegerMulLaws,
             mathematical_kernel::arithmetic::IntegerPow2Laws,
         ),
-        integer_clamp_laws => ensure_clamp_laws(int) -> (
+        integer_clamp_laws => ensure_clamp_laws(int, core, order, clamp) -> (
             mathematical_kernel::arithmetic::IntegerCore,
             mathematical_kernel::arithmetic::IntegerOrderLaws,
             mathematical_kernel::arithmetic::IntegerClampLaws,
         ),
-        ensure_ieee_ops => ensure_ieee_ops(none) -> (
+        ensure_ieee_ops => ensure_ieee_ops(none, binary_ops, ieee_ops) -> (
             mathematical_kernel::arithmetic::BinaryOps,
             mathematical_kernel::arithmetic::IeeeOps,
         ),
-        ensure_ieee_order_laws => ensure_ieee_order_laws(none) -> (
+        ensure_ieee_order_laws => ensure_ieee_order_laws(none, binary_ops, binary_order, ieee_order) -> (
             mathematical_kernel::arithmetic::BinaryOps,
             mathematical_kernel::arithmetic::BinaryOrderLaws,
             mathematical_kernel::arithmetic::IeeeOrderLaws,
         ),
-        ensure_ieee_basic_ops => ensure_ieee_basic_ops(none) -> (
+        ensure_ieee_basic_ops => ensure_ieee_basic_ops(none, binary_ops, binary_arith, ieee_ops, ieee_basic) -> (
             mathematical_kernel::arithmetic::BinaryOps,
             mathematical_kernel::arithmetic::BinaryArithOps,
             mathematical_kernel::arithmetic::IeeeOps,
             mathematical_kernel::arithmetic::IeeeBasicOps,
         ),
-        ensure_ieee_narrow_widen_law => ensure_ieee_narrow_widen_law(none) -> (
+        ensure_ieee_narrow_widen_law => ensure_ieee_narrow_widen_law(none, binary_ops, binary_arith, ieee_ops, ieee_basic, ieee_narrow_widen) -> (
             mathematical_kernel::arithmetic::BinaryOps,
             mathematical_kernel::arithmetic::BinaryArithOps,
             mathematical_kernel::arithmetic::IeeeOps,
             mathematical_kernel::arithmetic::IeeeBasicOps,
             mathematical_kernel::arithmetic::IeeeNarrowWidenLaw,
         ),
-        ensure_ieee_arith_ops => ensure_ieee_arith_ops(none) -> (
+        ensure_ieee_arith_ops => ensure_ieee_arith_ops(none, binary_ops, binary_arith, ieee_ops, ieee_basic, ieee_arith) -> (
             mathematical_kernel::arithmetic::BinaryOps,
             mathematical_kernel::arithmetic::BinaryArithOps,
             mathematical_kernel::arithmetic::IeeeOps,
             mathematical_kernel::arithmetic::IeeeBasicOps,
             mathematical_kernel::arithmetic::IeeeArithOps,
         ),
-        ensure_ieee_div_sqrt_ops => ensure_ieee_div_sqrt_ops(int) -> (
+        ensure_ieee_div_sqrt_ops => ensure_ieee_div_sqrt_ops(int, binary_ops, binary_arith, binary_div_sqrt, ieee_ops, ieee_basic, ieee_arith, ieee_div_sqrt) -> (
             mathematical_kernel::arithmetic::BinaryOps,
             mathematical_kernel::arithmetic::BinaryArithOps,
             mathematical_kernel::arithmetic::BinaryDivSqrtOps,
@@ -953,38 +974,38 @@ impl Denotation {
             mathematical_kernel::arithmetic::IeeeArithOps,
             mathematical_kernel::arithmetic::IeeeDivSqrtOps,
         ),
-        ensure_binary_int_bridge => ensure_binary_int_bridge(int) -> (
+        ensure_binary_int_bridge => ensure_binary_int_bridge(int, core, binary_ops, binary_arith, binary_bridge) -> (
             mathematical_kernel::arithmetic::IntegerCore,
             mathematical_kernel::arithmetic::BinaryOps,
             mathematical_kernel::arithmetic::BinaryArithOps,
             mathematical_kernel::arithmetic::BinaryIntBridge,
         ),
-        integer_compare_ops => ensure_compare_ops(int) -> (
+        integer_compare_ops => ensure_compare_ops(int, core, compare_ops) -> (
             mathematical_kernel::arithmetic::IntegerCore,
             mathematical_kernel::arithmetic::IntegerCompareOps,
         ),
-        integer_compare_laws => ensure_compare_laws(int) -> (
+        integer_compare_laws => ensure_compare_laws(int, core, order, compare_ops, compare) -> (
             mathematical_kernel::arithmetic::IntegerCore,
             mathematical_kernel::arithmetic::IntegerOrderLaws,
             mathematical_kernel::arithmetic::IntegerCompareOps,
             mathematical_kernel::arithmetic::IntegerCompareLaws,
         ),
-        integer_div_ops => ensure_div_ops(int) -> (
+        integer_div_ops => ensure_div_ops(int, core, div_ops) -> (
             mathematical_kernel::arithmetic::IntegerCore,
             mathematical_kernel::arithmetic::IntegerDivOps,
         ),
-        integer_div_laws => ensure_div_laws(int) -> (
+        integer_div_laws => ensure_div_laws(int, core, order, mul, div_ops, div) -> (
             mathematical_kernel::arithmetic::IntegerCore,
             mathematical_kernel::arithmetic::IntegerOrderLaws,
             mathematical_kernel::arithmetic::IntegerMulLaws,
             mathematical_kernel::arithmetic::IntegerDivOps,
             mathematical_kernel::arithmetic::IntegerDivLaws,
         ),
-        integer_bitwise_ops => ensure_bitwise_ops(int) -> (
+        integer_bitwise_ops => ensure_bitwise_ops(int, core, bitwise_ops) -> (
             mathematical_kernel::arithmetic::IntegerCore,
             mathematical_kernel::arithmetic::IntegerBitwiseOps,
         ),
-        integer_bitwise_laws => ensure_bitwise_laws(int) -> (
+        integer_bitwise_laws => ensure_bitwise_laws(int, core, order, mul, pow2, bitwise_ops, bitwise) -> (
             mathematical_kernel::arithmetic::IntegerCore,
             mathematical_kernel::arithmetic::IntegerOrderLaws,
             mathematical_kernel::arithmetic::IntegerMulLaws,
@@ -992,18 +1013,18 @@ impl Denotation {
             mathematical_kernel::arithmetic::IntegerBitwiseOps,
             mathematical_kernel::arithmetic::IntegerBitwiseLaws,
         ),
-        integer_wrap_laws => ensure_wrap_laws(int) -> (
+        integer_wrap_laws => ensure_wrap_laws(int, core, order, wrap) -> (
             mathematical_kernel::arithmetic::IntegerCore,
             mathematical_kernel::arithmetic::IntegerOrderLaws,
             mathematical_kernel::arithmetic::IntegerWrapLaws,
         ),
-        integer_floor_div_laws => ensure_floor_div_laws(int) -> (
+        integer_floor_div_laws => ensure_floor_div_laws(int, core, order, mul, floor_div) -> (
             mathematical_kernel::arithmetic::IntegerCore,
             mathematical_kernel::arithmetic::IntegerOrderLaws,
             mathematical_kernel::arithmetic::IntegerMulLaws,
             mathematical_kernel::arithmetic::IntegerFloorDivLaws,
         ),
-        integer_binary_add_laws => ensure_binary_add_laws(int) -> (
+        integer_binary_add_laws => ensure_binary_add_laws(int, core, order, binary_add) -> (
             mathematical_kernel::arithmetic::IntegerCore,
             mathematical_kernel::arithmetic::IntegerOrderLaws,
             mathematical_kernel::arithmetic::IntegerBinaryAddLaws,
@@ -1249,7 +1270,7 @@ impl Denotation {
                 self.declarations.push(Declaration::assumption(0, law_type));
                 declaration_position
             };
-            self.tables.laws.insert(law, declaration_position);
+            self.tables.laws_mut().insert(law, declaration_position);
             declaration_position
         };
         let law_term = self.constant(law_position);
@@ -1349,8 +1370,13 @@ impl Denotation {
                     let Some(endpoint) = endpoint else {
                         continue;
                     };
-                    let endpoint =
-                        self.binary_digits(endpoint.is_negative(), magnitude_bits(&endpoint))?;
+                    let endpoint = if let Some((negative, magnitude)) =
+                        crate::bounded_denotation::vocabulary::fixed_magnitude(&endpoint)
+                    {
+                        self.binary_integer(negative, magnitude)?
+                    } else {
+                        self.binary_digits(endpoint.is_negative(), magnitude_bits(&endpoint))?
+                    };
                     let endpoint = self.constant(endpoint);
                     let bound = if lower {
                         self.order_term(false, endpoint, var_term)?
@@ -1626,6 +1652,9 @@ impl Denotation {
         term_handle: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
         let int = self.integer_constant()?;
+        if let Some(order) = self.tables.integer_theory.order() {
+            return Ok(self.app_const1(order.int_le_refl, term_handle));
+        }
         let refl_proof = self.refl(int, term_handle);
         self.le_of_eq(term_handle, term_handle, refl_proof)
     }
@@ -1665,6 +1694,13 @@ impl Denotation {
         to: TermHandle,
         proof: TermHandle,
     ) -> TermHandle {
+        if let Some(core) = self.tables.integer_theory.core() {
+            if value_type == self.constant(core.int) {
+                return self.app_const(core.int_eq_sym, &[from, to, proof]);
+            }
+            return self.app_const(core.id_sym_0, &[value_type, from, to, proof]);
+        }
+
         let flipped = self.var(1);
         let body = self.id(value_type, flipped, from);
         let base = self.refl(value_type, from);
@@ -1680,6 +1716,16 @@ impl Denotation {
         first: TermHandle,
         second: TermHandle,
     ) -> TermHandle {
+        if let Some(core) = self.tables.integer_theory.core() {
+            if value_type == self.constant(core.int) {
+                return self.app_const(core.int_eq_trans, &[left, mid, right, first, second]);
+            }
+            return self.app_const(
+                core.id_trans_0,
+                &[value_type, left, mid, right, first, second],
+            );
+        }
+
         let endpoint = self.var(1);
         let body = self.id(value_type, left, endpoint);
         self.id_elim(value_type, mid, right, second, first, body)
@@ -1715,6 +1761,16 @@ impl Denotation {
         to: TermHandle,
         proof: TermHandle,
     ) -> TermHandle {
+        if let Some(core) = self.tables.integer_theory.core() {
+            if carrier == self.constant(core.int) {
+                return self.app_const(core.int_cong1, &[function_term, from, to, proof]);
+            }
+            return self.app_const(
+                core.id_cong_0,
+                &[carrier, carrier, function_term, from, to, proof],
+            );
+        }
+
         let start_image = self.app(function_term, from);
         let shifted_start = shift(&mut self.arena, start_image, 0, 2);
         let shifted_fn = shift(&mut self.arena, function_term, 0, 2);
@@ -1738,6 +1794,22 @@ impl Denotation {
         to: TermHandle,
         proof: TermHandle,
     ) -> TermHandle {
+        if let Some(core) = self.tables.integer_theory.core()
+            && carrier == self.constant(core.int)
+        {
+            return if fixed_on_left {
+                self.app_const(
+                    core.int_cong2_right,
+                    &[function_term, fixed_operand, from, to, proof],
+                )
+            } else {
+                self.app_const(
+                    core.int_cong2_left,
+                    &[function_term, from, to, fixed_operand, proof],
+                )
+            };
+        }
+
         let start_image = if fixed_on_left {
             self.arena.apply_binary(function_term, fixed_operand, from)
         } else {
@@ -1938,7 +2010,7 @@ impl Denotation {
     ) -> Result<TermHandle, BoundedDenotationError> {
         let key = lift_fixed_integer_relation(prop).unwrap_or_else(|| prop.clone());
         let atom_pos = self.interned_keyed(
-            |denotation| &mut denotation.tables.atoms,
+            |denotation| denotation.tables.atoms_mut(),
             key,
             |denotation| Ok(denotation.type_zero),
         )?;
@@ -1957,7 +2029,7 @@ impl Denotation {
         let decl_pos = self.position()?;
         self.declarations
             .push(Declaration::definition(0, self.type_zero, body));
-        self.tables.meaning_carriers.insert(format, decl_pos);
+        self.tables.meaning_carriers_mut().insert(format, decl_pos);
         Ok(self.constant(decl_pos))
     }
 
@@ -1988,12 +2060,16 @@ impl Denotation {
                 let declaration_index = self.position()?;
                 self.declarations
                     .push(Declaration::definition(0, projection_type, body));
-                self.tables.projections.insert(format, declaration_index);
+                self.tables
+                    .projections_mut()
+                    .insert(format, declaration_index);
                 declaration_index
             };
         let source_term = self.scalar_term(source)?;
         let term = self.app_const1(projection_declaration_index, source_term);
-        self.tables.projected_terms.insert(source.clone(), term);
+        self.tables
+            .projected_terms_mut()
+            .insert(source.clone(), term);
         Ok(term)
     }
 
@@ -2282,7 +2358,7 @@ impl Denotation {
         self.declarations
             .push(Declaration::definition(0, comp_type, body));
         self.tables
-            .comparisons
+            .comparisons_mut()
             .insert((format, canonical_kind), decl_pos);
         Ok(decl_pos)
     }
