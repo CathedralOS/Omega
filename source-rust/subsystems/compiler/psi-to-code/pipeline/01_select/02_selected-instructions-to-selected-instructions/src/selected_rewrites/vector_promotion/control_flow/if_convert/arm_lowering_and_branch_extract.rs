@@ -298,7 +298,7 @@ fn is_ordered_difference_exact_subtract(
         && left.access == RegisterOperandAccess::Use
         && right.access == RegisterOperandAccess::Use
         && output.access == RegisterOperandAccess::Def
-        && integer.bits() == Some(64)
+        && integer.bits().is_some_and(|bits| bits <= 64)
         && vreg_info.get(&left.virtual_register) == Some(output_info)
         && vreg_info.get(&right.virtual_register) == Some(output_info)
         && owns_only_obligation(instruction, obligation)
