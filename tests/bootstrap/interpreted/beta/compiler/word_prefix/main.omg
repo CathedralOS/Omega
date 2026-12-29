@@ -327,6 +327,7 @@ machine run_child(
             out_prog: DrainProgress
         ) -> CaptureOutcome
             requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
+            requires out_prog.length <= stdout_buf.length && err_prog.length <= stderr_buf.length
             blocks?
             terminates?
             reaches |time_host|::TimeHost
@@ -373,6 +374,7 @@ machine run_child(
                 out_prog: DrainProgress
             ) -> CaptureOutcome
                 requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
+                requires out_prog.length <= stdout_buf.length && err_prog.length <= stderr_buf.length
                 blocks?
                 terminates?
                 reaches |time_host|::TimeHost
@@ -799,7 +801,8 @@ machine read_header(
         reaches |process_authority|::StandardInput
         requires offset < bytes.length
     {
-        let selected_branch: |filesystem|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable bytes[offset..bytes.length]);
+        let end: u64 = bytes.length;
+        let selected_branch: |filesystem|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable bytes[offset..end]);
         transition selected_branch {
             |filesystem|::IoResult::Error { kind } -> blocks? read_header_step_2(bytes, offset, kind),
             |filesystem|::IoResult::Ok { count } -> blocks? read_header_step_3(bytes, offset, count)

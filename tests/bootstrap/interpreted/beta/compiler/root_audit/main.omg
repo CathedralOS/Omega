@@ -91,8 +91,9 @@ machine read_into_slice(
             reaches |filesystem_authority|::FilesystemContentRead
             requires offset < destination.length
         {
-            let space: u64 = destination.length - offset;
-            let io_result: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read(file, @mutable destination[offset..destination.length], space);
+            let dest_len: u64 = destination.length;
+            let space: u64 = dest_len - offset;
+            let io_result: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read(file, @mutable destination[offset..dest_len], space);
             transition io_result {
                 |filesystem|::IoResult::Error { kind } -> blocks? read_loop_step_2(file, destination, offset, kind),
                 |filesystem|::IoResult::Ok { count } -> blocks? read_loop_step_3(file, destination, offset, count)

@@ -530,7 +530,7 @@ machine push_balanced_tree(
                                     mutable next_starts: [u64; 16] = starts;
                                     mutable next_ends: [u64; 16] = ends;
                                     mutable next_phases: [u8; 16] = phases;
-                                    next_phases[top] = 1u8;
+                                    next_phases[depth - 1u64] = 1u8;
                                     next_starts[depth] = frame_start;
                                     next_ends[depth] = middle_index;
                                     next_phases[depth] = 0u8;
@@ -704,7 +704,7 @@ machine push_balanced_tree(
                                     mutable next_starts: [u64; 16] = starts;
                                     mutable next_ends: [u64; 16] = ends;
                                     mutable next_phases: [u8; 16] = phases;
-                                    next_phases[top] = 2u8;
+                                    next_phases[depth - 1u64] = 2u8;
                                     next_starts[depth] = middle_index;
                                     next_ends[depth] = frame_end;
                                     next_phases[depth] = 0u8;

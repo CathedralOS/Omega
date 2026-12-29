@@ -304,23 +304,21 @@ machine parse_cli(
                     crashes? Abort
                     requires state.ok
                 {
-                    let raw: @[u8] = |pages|::as_slice::<u8>(@arg_buffer.run);
-                    transition arg_buffer.length <= raw.length {
-                        false -> parse_loop_step_6(move state, move arg_buffer, raw),
+                    let raw_len: u64 = |pages|::as_slice::<u8>(@arg_buffer.run).length;
+                    transition arg_buffer.length <= raw_len {
+                        false -> parse_loop_step_6(move state, move arg_buffer),
                         true -> handle_arg(arg_index, move state, move arg_buffer)
                     }
 
                     machine parse_loop_step_6(
                         state: CliConfig,
-                        arg_buffer: |byte_buffer|::ByteBuffer,
-                        raw: @[u8]
+                        arg_buffer: |byte_buffer|::ByteBuffer
                     ) -> CliConfig
                         terminates?
                         reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
                         crashes? Trap
                         crashes? Abort
                         requires state.ok
-                        requires arg_buffer.length > raw.length
                     {
                         |byte_buffer|::buffer_close(move arg_buffer);
                         mark_failed(move state)
@@ -335,16 +333,14 @@ machine parse_cli(
     ) -> CliConfig
         reaches none
     {
-        let outcome: CliConfig = match
-        state.emit_cases {
-            true -> move
-            state, false -> {
+        let outcome: CliConfig = match state.emit_cases {
+            true -> move state,
+            false -> {
                 let host_raw: @[u8] = |pages|::as_slice::<u8>(@state.host_name.run);
-                let is_gamma: bool8 = match
-                state.host_name.length <= host_raw.length {
-                    false -> false, true -> |byte_buffer|::bytes_equal(@host_raw[0..state.host_name.length], "gamma")
-                }
-                ;
+                let is_gamma: bool8 = match state.host_name.length <= host_raw.length {
+                    false -> false,
+                    true -> |byte_buffer|::bytes_equal(@host_raw[0..state.host_name.length], "gamma")
+                };
                 let runner_match: bool8 = is_gamma != (state.runner_path.length > 0u64);
                 let valid: bool8 = state.directory_path.length > 0u64 && state.host_name.length > 0u64 && runner_match;
                 match valid {
@@ -352,8 +348,7 @@ machine parse_cli(
                     false -> mark_failed(move state)
                 }
             }
-        }
-        ;
+        };
         outcome
     }
 
@@ -396,21 +391,24 @@ machine parse_cli(
         crashes? Abort
     {
         let raw: @[u8] = |pages|::as_slice::<u8>(@arg_buffer.run);
-        transition arg_buffer.length > 0u64 && arg_buffer.length <= raw.length {
-            false -> handle_arg_finish(move state, move arg_buffer, raw),
-            true -> handle_arg_finish_2(arg_index, move state, move arg_buffer, raw)
+        let valid: bool8 = arg_buffer.length > 0u64 && arg_buffer.length <= raw.length;
+        let action: u8 = match valid {
+            true -> classify_arg(@raw[0..arg_buffer.length]),
+            false -> 0u8
+        };
+        transition valid {
+            false -> handle_arg_finish(move state, move arg_buffer),
+            true -> handle_arg_finish_2(arg_index, move state, move arg_buffer, action)
         }
 
         machine handle_arg_finish(
             state: CliConfig,
-            arg_buffer: |byte_buffer|::ByteBuffer,
-            raw: @[u8]
+            arg_buffer: |byte_buffer|::ByteBuffer
         ) -> CliConfig
             terminates?
             reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
             crashes? Trap
             crashes? Abort
-            requires !(arg_buffer.length > 0u64 && arg_buffer.length <= raw.length)
         {
             |byte_buffer|::buffer_close(move arg_buffer);
             mark_failed(move state)
@@ -420,52 +418,44 @@ machine parse_cli(
             arg_index: u64,
             state: CliConfig,
             arg_buffer: |byte_buffer|::ByteBuffer,
-            raw: @[u8]
+            action: u8
         ) -> CliConfig
             terminates?
             reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
             crashes? Trap
             crashes? Abort
-            requires arg_buffer.length > 0u64 && arg_buffer.length <= raw.length
         {
-            let arg_slice: @[u8] = @raw[0..arg_buffer.length];
-            let action: u8 = classify_arg(arg_slice);
             transition action == 6u8 {
-                true -> handle_arg_step_2(arg_index, move state, move arg_buffer, raw, action, arg_slice),
-                false -> handle_arg_step_3(arg_index, move state, move arg_buffer, raw, action)
+                true -> handle_arg_step_2(arg_index, move state, move arg_buffer, action),
+                false -> handle_arg_step_3(arg_index, move state, move arg_buffer, action)
             }
 
             machine handle_arg_step_2(
                 arg_index: u64,
                 state: CliConfig,
                 arg_buffer: |byte_buffer|::ByteBuffer,
-                raw: @[u8],
-                action: u8,
-                arg_slice: @[u8]
+                action: u8
             ) -> CliConfig
                 terminates?
                 reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
                 crashes? Trap
                 crashes? Abort
-                requires arg_buffer.length > 0u64 && arg_buffer.length <= raw.length
                 requires action == 6u8
             {
                 transition state.directory_path.length == 0u64 {
-                    false -> handle_arg_step_4(move state, move arg_buffer, raw, action),
-                    true -> handle_arg_step_5(arg_index, move state, move arg_buffer, raw, action, arg_slice)
+                    false -> handle_arg_step_4(move state, move arg_buffer, action),
+                    true -> handle_arg_step_5(arg_index, move state, move arg_buffer, action)
                 }
 
                 machine handle_arg_step_4(
                     state: CliConfig,
                     arg_buffer: |byte_buffer|::ByteBuffer,
-                    raw: @[u8],
                     action: u8
                 ) -> CliConfig
                     terminates?
                     reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
                     crashes? Trap
                     crashes? Abort
-                    requires arg_buffer.length > 0u64 && arg_buffer.length <= raw.length
                     requires action == 6u8
                     requires state.directory_path.length > 0u64
                 {
@@ -477,15 +467,12 @@ machine parse_cli(
                     arg_index: u64,
                     state: CliConfig,
                     arg_buffer: |byte_buffer|::ByteBuffer,
-                    raw: @[u8],
-                    action: u8,
-                    arg_slice: @[u8]
+                    action: u8
                 ) -> CliConfig
                     terminates?
                     reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
                     crashes? Trap
                     crashes? Abort
-                    requires arg_buffer.length > 0u64 && arg_buffer.length <= raw.length
                     requires action == 6u8
                     requires state.directory_path.length == 0u64
                 {
@@ -499,7 +486,12 @@ machine parse_cli(
                         runner_path,
                         emit_dir
                     } = move state;
-                    let dir_outcome: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move directory_path, arg_slice);
+                    let raw: @[u8] = |pages|::as_slice::<u8>(@arg_buffer.run);
+                    let arg_len: u64 = match arg_buffer.length <= raw.length {
+                        true -> arg_buffer.length,
+                        false -> 0u64
+                    };
+                    let dir_outcome: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move directory_path, @raw[0..arg_len]);
                     |byte_buffer|::buffer_close(move arg_buffer);
                     transition dir_outcome {
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
@@ -535,26 +527,23 @@ machine parse_cli(
                 arg_index: u64,
                 state: CliConfig,
                 arg_buffer: |byte_buffer|::ByteBuffer,
-                raw: @[u8],
                 action: u8
             ) -> CliConfig
                 terminates?
                 reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
                 crashes? Trap
                 crashes? Abort
-                requires arg_buffer.length > 0u64 && arg_buffer.length <= raw.length
                 requires action != 6u8
             {
                 |byte_buffer|::buffer_close(move arg_buffer);
                 let next_state: CliConfig = move state;
                 transition action == 1u8 {
                     true -> parse_host(arg_index, move next_state),
-                    false -> handle_arg_step_4(arg_index, raw, action, move next_state)
+                    false -> handle_arg_step_4(arg_index, action, move next_state)
                 }
 
                 machine handle_arg_step_4(
                     arg_index: u64,
-                    raw: @[u8],
                     action: u8,
                     next_state: CliConfig
                 ) -> CliConfig
@@ -567,12 +556,11 @@ machine parse_cli(
                 {
                     transition action == 2u8 {
                         true -> parse_path_slot(arg_index, move next_state, 1u8),
-                        false -> handle_arg_step_6(arg_index, raw, action, move next_state)
+                        false -> handle_arg_step_6(arg_index, action, move next_state)
                     }
 
                     machine handle_arg_step_6(
                         arg_index: u64,
-                        raw: @[u8],
                         action: u8,
                         next_state: CliConfig
                     ) -> CliConfig
@@ -586,12 +574,11 @@ machine parse_cli(
                     {
                         transition action == 3u8 {
                             true -> parse_suite(arg_index, move next_state),
-                            false -> handle_arg_step_7(arg_index, raw, action, move next_state)
+                            false -> handle_arg_step_7(arg_index, action, move next_state)
                         }
 
                         machine handle_arg_step_7(
                             arg_index: u64,
-                            raw: @[u8],
                             action: u8,
                             next_state: CliConfig
                         ) -> CliConfig
@@ -606,12 +593,11 @@ machine parse_cli(
                         {
                             transition action == 4u8 {
                                 true -> parse_seconds(arg_index, move next_state),
-                                false -> handle_arg_step_8(arg_index, raw, action, move next_state)
+                                false -> handle_arg_step_8(arg_index, action, move next_state)
                             }
 
                             machine handle_arg_step_8(
                                 arg_index: u64,
-                                raw: @[u8],
                                 action: u8,
                                 next_state: CliConfig
                             ) -> CliConfig
@@ -810,21 +796,24 @@ machine parse_cli(
                 crashes? Abort
             {
                 let raw: @[u8] = |pages|::as_slice::<u8>(@suite_buffer.run);
-                transition suite_buffer.length <= raw.length {
-                    false -> parse_suite_step_4(move state, move suite_buffer, raw),
-                    true -> parse_suite_step_5(arg_index, move state, move suite_buffer, raw)
+                let valid: bool8 = suite_buffer.length <= raw.length;
+                let code: u8 = match valid {
+                    true -> suite_code_of(@raw[0..suite_buffer.length]),
+                    false -> 0u8
+                };
+                transition valid {
+                    false -> parse_suite_step_4(move state, move suite_buffer),
+                    true -> parse_suite_step_5(arg_index, move state, move suite_buffer, code)
                 }
 
                 machine parse_suite_step_4(
                     state: CliConfig,
-                    suite_buffer: |byte_buffer|::ByteBuffer,
-                    raw: @[u8]
+                    suite_buffer: |byte_buffer|::ByteBuffer
                 ) -> CliConfig
                     terminates?
                     reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
                     crashes? Trap
                     crashes? Abort
-                    requires suite_buffer.length > raw.length
                 {
                     |byte_buffer|::buffer_close(move suite_buffer);
                     mark_failed(move state)
@@ -834,25 +823,22 @@ machine parse_cli(
                     arg_index: u64,
                     state: CliConfig,
                     suite_buffer: |byte_buffer|::ByteBuffer,
-                    raw: @[u8]
+                    code: u8
                 ) -> CliConfig
                     terminates?
                     reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
                     crashes? Trap
                     crashes? Abort
-                    requires suite_buffer.length <= raw.length
                 {
-                    let code: u8 = suite_code_of(@raw[0..suite_buffer.length]);
                     |byte_buffer|::buffer_close(move suite_buffer);
                     transition code == 0u8 {
                         true -> mark_failed(move state),
-                        false -> parse_suite_step_6(arg_index, move state, raw, code)
+                        false -> parse_suite_step_6(arg_index, move state, code)
                     }
 
                     machine parse_suite_step_6(
                         arg_index: u64,
                         state: CliConfig,
-                        raw: @[u8],
                         code: u8
                     ) -> CliConfig
                         terminates?
@@ -1071,21 +1057,24 @@ machine parse_cli(
                 crashes? Abort
             {
                 let raw: @[u8] = |pages|::as_slice::<u8>(@sec_buffer.run);
-                transition sec_buffer.length <= raw.length {
-                    false -> parse_seconds_step_4(move state, move sec_buffer, raw),
-                    true -> parse_seconds_step_5(arg_index, move state, move sec_buffer, raw)
+                let valid: bool8 = sec_buffer.length <= raw.length;
+                let parsed: |byte_buffer|::ParseU64Outcome = match valid {
+                    true -> |byte_buffer|::parse_u64(@raw[0..sec_buffer.length]),
+                    false -> |byte_buffer|::ParseU64Outcome::Invalid
+                };
+                transition valid {
+                    false -> parse_seconds_step_4(move state, move sec_buffer),
+                    true -> parse_seconds_step_5(arg_index, move state, move sec_buffer, parsed)
                 }
 
                 machine parse_seconds_step_4(
                     state: CliConfig,
-                    sec_buffer: |byte_buffer|::ByteBuffer,
-                    raw: @[u8]
+                    sec_buffer: |byte_buffer|::ByteBuffer
                 ) -> CliConfig
                     terminates?
                     reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
                     crashes? Trap
                     crashes? Abort
-                    requires sec_buffer.length > raw.length
                 {
                     |byte_buffer|::buffer_close(move sec_buffer);
                     mark_failed(move state)
@@ -1095,25 +1084,22 @@ machine parse_cli(
                     arg_index: u64,
                     state: CliConfig,
                     sec_buffer: |byte_buffer|::ByteBuffer,
-                    raw: @[u8]
+                    parsed: |byte_buffer|::ParseU64Outcome
                 ) -> CliConfig
                     terminates?
                     reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
                     crashes? Trap
                     crashes? Abort
-                    requires sec_buffer.length <= raw.length
                 {
-                    let parsed: |byte_buffer|::ParseU64Outcome = |byte_buffer|::parse_u64(@raw[0..sec_buffer.length]);
                     |byte_buffer|::buffer_close(move sec_buffer);
                     transition parsed {
                         |byte_buffer|::ParseU64Outcome::Invalid -> mark_failed(move state),
-                        |byte_buffer|::ParseU64Outcome::Ok { value } -> parse_seconds_step_6(arg_index, move state, raw, value)
+                        |byte_buffer|::ParseU64Outcome::Ok { value } -> parse_seconds_step_6(arg_index, move state, value)
                     }
 
                     machine parse_seconds_step_6(
                         arg_index: u64,
                         state: CliConfig,
-                        raw: @[u8],
                         value: u64
                     ) -> CliConfig
                         terminates?
@@ -1123,13 +1109,12 @@ machine parse_cli(
                     {
                         transition value == 0u64 {
                             true -> mark_failed(move state),
-                            false -> parse_seconds_step_7(arg_index, move state, raw, value)
+                            false -> parse_seconds_step_7(arg_index, move state, value)
                         }
 
                         machine parse_seconds_step_7(
                             arg_index: u64,
                             state: CliConfig,
-                            raw: @[u8],
                             value: u64
                         ) -> CliConfig
                             terminates?

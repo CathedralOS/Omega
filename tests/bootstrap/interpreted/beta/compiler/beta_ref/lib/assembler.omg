@@ -755,7 +755,7 @@ machine assemble_operands(
             operand_kind_1: u8,
             operand_kind_0: u8
         ) -> AssembleOutcome
-            requires cursor <= source.length, operand_index <= 4u64
+            requires cursor <= source.length, operand_index < 3u64
             reaches none
             terminates by 4u64 - operand_index
         {
@@ -788,7 +788,7 @@ machine assemble_operands(
                 start: u64,
                 kind: u8
             ) -> AssembleOutcome
-                requires cursor <= source.length, operand_index <= 4u64
+                requires cursor <= source.length, operand_index < 3u64
                 reaches none
                 terminates by 4u64 - operand_index
             {
@@ -810,7 +810,7 @@ machine assemble_operands(
                     start: u64,
                     kind: u8
                 ) -> AssembleOutcome
-                    requires cursor <= source.length, operand_index <= 4u64
+                    requires cursor <= source.length, operand_index < 3u64
                     reaches none
                     terminates by 4u64 - operand_index
                     requires start <= end && end <= source.length && next_cursor > cursor && next_cursor <= source.length
@@ -901,10 +901,9 @@ machine assemble_loop(
                 requires remaining_steps > 0u64
                 requires start < end && end <= source.length && next_cursor <= source.length
             {
-                let token: @[u8] = @source[start..end];
-                transition token[token.length - 1u64] == 58u8 {
-                    true -> assemble_loop_step_4(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token),
-                    false -> assemble_loop_step_5(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token)
+                transition source[end - 1u64] == 58u8 {
+                    true -> assemble_loop_step_4(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start),
+                    false -> assemble_loop_step_5(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start)
                 }
 
                 machine assemble_loop_step_4(
@@ -916,21 +915,19 @@ machine assemble_loop(
                     remaining_steps: u64,
                     next_cursor: u64,
                     end: u64,
-                    start: u64,
-                    token: @[u8]
+                    start: u64
                 ) -> AssembleOutcome
                     requires cursor <= source.length
                     reaches none
                     terminates by remaining_steps
                     requires remaining_steps > 0u64
                     requires start < end && end <= source.length && next_cursor <= source.length
-                    requires token[token.length - 1u64] == 58u8
                 {
-                    let selected_branch: WordParse = parse_hex_word(@token[0..token.length - 1u64]);
+                    let selected_branch: WordParse = parse_hex_word(@source[start..end - 1u64]);
                     transition selected_branch {
                         WordParse::Invalid -> AssembleOutcome::MalformedAssertion,
                         WordParse::Ok { value as expected_offset } ->
-                            assemble_loop_step_6(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token, expected_offset)
+                            assemble_loop_step_6(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, expected_offset)
                     }
 
                     machine assemble_loop_step_6(
@@ -943,7 +940,6 @@ machine assemble_loop(
                         next_cursor: u64,
                         end: u64,
                         start: u64,
-                        token: @[u8],
                         expected_offset: u64
                     ) -> AssembleOutcome
                         requires cursor <= source.length
@@ -951,24 +947,10 @@ machine assemble_loop(
                         terminates by remaining_steps
                         requires remaining_steps > 0u64
                         requires start < end && end <= source.length && next_cursor <= source.length
-                        requires token[token.length - 1u64] == 58u8
                     {
                         transition expected_offset == write_pos {
                             false -> AssembleOutcome::AddressMismatch,
-                            true ->
-                                assemble_loop_step_8(
-                                    source,
-                                    cursor,
-                                    output,
-                                    write_pos,
-                                    counts,
-                                    remaining_steps,
-                                    next_cursor,
-                                    end,
-                                    start,
-                                    token,
-                                    expected_offset
-                                )
+                            true -> assemble_loop_step_8(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, expected_offset)
                         }
 
                         machine assemble_loop_step_8(
@@ -981,7 +963,6 @@ machine assemble_loop(
                             next_cursor: u64,
                             end: u64,
                             start: u64,
-                            token: @[u8],
                             expected_offset: u64
                         ) -> AssembleOutcome
                             requires cursor <= source.length
@@ -989,7 +970,6 @@ machine assemble_loop(
                             terminates by remaining_steps
                             requires remaining_steps > 0u64
                             requires start < end && end <= source.length && next_cursor <= source.length
-                            requires token[token.length - 1u64] == 58u8
                             requires expected_offset == write_pos
                         {
                             counts[0] = counts[0] +% 1u64;
@@ -1007,22 +987,18 @@ machine assemble_loop(
                     remaining_steps: u64,
                     next_cursor: u64,
                     end: u64,
-                    start: u64,
-                    token: @[u8]
+                    start: u64
                 ) -> AssembleOutcome
                     requires cursor <= source.length
                     reaches none
                     terminates by remaining_steps
                     requires remaining_steps > 0u64
                     requires start < end && end <= source.length && next_cursor <= source.length
-                    requires token[token.length - 1u64] != 58u8
                 {
-                    let selected_branch: bool8 = bytes_eq(token, "dw");
+                    let selected_branch: bool8 = bytes_eq(@source[start..end], "dw");
                     transition selected_branch {
-                        true ->
-                            assemble_loop_step_6(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token, selected_branch),
-                        false ->
-                            assemble_loop_step_7(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token, selected_branch)
+                        true -> assemble_loop_step_6(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, selected_branch),
+                        false -> assemble_loop_step_7(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, selected_branch)
                     }
 
                     machine assemble_loop_step_6(
@@ -1035,7 +1011,6 @@ machine assemble_loop(
                         next_cursor: u64,
                         end: u64,
                         start: u64,
-                        token: @[u8],
                         selected_branch: bool8
                     ) -> AssembleOutcome
                         requires cursor <= source.length
@@ -1043,7 +1018,6 @@ machine assemble_loop(
                         terminates by remaining_steps
                         requires remaining_steps > 0u64
                         requires start < end && end <= source.length && next_cursor <= source.length
-                        requires token[token.length - 1u64] != 58u8
                         requires selected_branch
                     {
                         let selected_branch_next: Span = next_token(source, next_cursor);
@@ -1060,7 +1034,6 @@ machine assemble_loop(
                                     next_cursor,
                                     end,
                                     start,
-                                    token,
                                     selected_branch,
                                     after_word,
                                     w_end,
@@ -1078,7 +1051,6 @@ machine assemble_loop(
                             next_cursor: u64,
                             end: u64,
                             start: u64,
-                            token: @[u8],
                             selected_branch: bool8,
                             after_word: u64,
                             w_end: u64,
@@ -1089,7 +1061,6 @@ machine assemble_loop(
                             terminates by remaining_steps
                             requires remaining_steps > 0u64
                             requires start < end && end <= source.length && next_cursor <= source.length
-                            requires token[token.length - 1u64] != 58u8
                             requires selected_branch
                         {
                             transition w_start <= w_end && w_end <= source.length && after_word <= source.length {
@@ -1105,7 +1076,6 @@ machine assemble_loop(
                                         next_cursor,
                                         end,
                                         start,
-                                        token,
                                         selected_branch,
                                         after_word,
                                         w_end,
@@ -1123,7 +1093,6 @@ machine assemble_loop(
                                 next_cursor: u64,
                                 end: u64,
                                 start: u64,
-                                token: @[u8],
                                 selected_branch: bool8,
                                 after_word: u64,
                                 w_end: u64,
@@ -1134,7 +1103,6 @@ machine assemble_loop(
                                 terminates by remaining_steps
                                 requires remaining_steps > 0u64
                                 requires start < end && end <= source.length && next_cursor <= source.length
-                                requires token[token.length - 1u64] != 58u8
                                 requires selected_branch
                                 requires w_start <= w_end && w_end <= source.length && after_word <= source.length
                             {
@@ -1152,7 +1120,6 @@ machine assemble_loop(
                                             next_cursor,
                                             end,
                                             start,
-                                            token,
                                             selected_branch,
                                             after_word,
                                             w_end,
@@ -1171,7 +1138,6 @@ machine assemble_loop(
                                     next_cursor: u64,
                                     end: u64,
                                     start: u64,
-                                    token: @[u8],
                                     selected_branch: bool8,
                                     after_word: u64,
                                     w_end: u64,
@@ -1183,7 +1149,6 @@ machine assemble_loop(
                                     terminates by remaining_steps
                                     requires remaining_steps > 0u64
                                     requires start < end && end <= source.length && next_cursor <= source.length
-                                    requires token[token.length - 1u64] != 58u8
                                     requires selected_branch
                                     requires w_start <= w_end && w_end <= source.length && after_word <= source.length
                                 {
@@ -1201,7 +1166,6 @@ machine assemble_loop(
                                                 next_cursor,
                                                 end,
                                                 start,
-                                                token,
                                                 selected_branch,
                                                 after_word,
                                                 w_end,
@@ -1220,7 +1184,6 @@ machine assemble_loop(
                                         next_cursor: u64,
                                         end: u64,
                                         start: u64,
-                                        token: @[u8],
                                         selected_branch: bool8,
                                         after_word: u64,
                                         w_end: u64,
@@ -1232,7 +1195,6 @@ machine assemble_loop(
                                         terminates by remaining_steps
                                         requires remaining_steps > 0u64
                                         requires start < end && end <= source.length && next_cursor <= source.length
-                                        requires token[token.length - 1u64] != 58u8
                                         requires selected_branch
                                         requires w_start <= w_end && w_end <= source.length && after_word <= source.length
                                         requires selected_branch_next
@@ -1255,7 +1217,6 @@ machine assemble_loop(
                         next_cursor: u64,
                         end: u64,
                         start: u64,
-                        token: @[u8],
                         selected_branch: bool8
                     ) -> AssembleOutcome
                         requires cursor <= source.length
@@ -1263,10 +1224,9 @@ machine assemble_loop(
                         terminates by remaining_steps
                         requires remaining_steps > 0u64
                         requires start < end && end <= source.length && next_cursor <= source.length
-                        requires token[token.length - 1u64] != 58u8
                         requires !(selected_branch)
                     {
-                        let spec: OpcodeSpec = lookup_opcode(token);
+                        let spec: OpcodeSpec = lookup_opcode(@source[start..end]);
                         transition spec {
                             OpcodeSpec::Unknown -> AssembleOutcome::UnknownMnemonic,
                             OpcodeSpec::Spec { opcode,.. } ->
@@ -1280,7 +1240,6 @@ machine assemble_loop(
                                     next_cursor,
                                     end,
                                     start,
-                                    token,
                                     selected_branch,
                                     opcode,
                                     spec
@@ -1297,7 +1256,6 @@ machine assemble_loop(
                             next_cursor: u64,
                             end: u64,
                             start: u64,
-                            token: @[u8],
                             selected_branch: bool8,
                             opcode: u8,
                             spec: OpcodeSpec
@@ -1307,7 +1265,6 @@ machine assemble_loop(
                             terminates by remaining_steps
                             requires remaining_steps > 0u64
                             requires start < end && end <= source.length && next_cursor <= source.length
-                            requires token[token.length - 1u64] != 58u8
                             requires !(selected_branch)
                         {
                             let selected_branch_next: bool8 = emit_byte(output, write_pos, opcode);
@@ -1324,7 +1281,6 @@ machine assemble_loop(
                                         next_cursor,
                                         end,
                                         start,
-                                        token,
                                         selected_branch,
                                         spec,
                                         selected_branch_next
@@ -1341,7 +1297,6 @@ machine assemble_loop(
                                 next_cursor: u64,
                                 end: u64,
                                 start: u64,
-                                token: @[u8],
                                 selected_branch: bool8,
                                 spec: OpcodeSpec,
                                 selected_branch_next: bool8
@@ -1351,7 +1306,6 @@ machine assemble_loop(
                                 terminates by remaining_steps
                                 requires remaining_steps > 0u64
                                 requires start < end && end <= source.length && next_cursor <= source.length
-                                requires token[token.length - 1u64] != 58u8
                                 requires !(selected_branch)
                                 requires selected_branch_next
                             {
@@ -1376,7 +1330,6 @@ machine assemble_loop(
                                             next_cursor,
                                             end,
                                             start,
-                                            token,
                                             selected_branch,
                                             selected_branch_next,
                                             end_pos,
@@ -1394,7 +1347,6 @@ machine assemble_loop(
                                     next_cursor: u64,
                                     end: u64,
                                     start: u64,
-                                    token: @[u8],
                                     selected_branch: bool8,
                                     selected_branch_next: bool8,
                                     end_pos: u64,
@@ -1405,7 +1357,6 @@ machine assemble_loop(
                                     terminates by remaining_steps
                                     requires remaining_steps > 0u64
                                     requires start < end && end <= source.length && next_cursor <= source.length
-                                    requires token[token.length - 1u64] != 58u8
                                     requires !(selected_branch)
                                     requires selected_branch_next
                                 {

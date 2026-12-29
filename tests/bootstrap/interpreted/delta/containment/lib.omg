@@ -389,25 +389,21 @@ public machine push_balanced_add_tree(
             crashes? Abort
             requires stack.length >= 9u64
         {
-            let stack_raw: @[u8] = |pages|::as_slice::<u8>(@stack.run);
+            let stack_raw_len: u64 = |pages|::as_slice::<u8>(@stack.run).length;
             let top_offset: u64 = stack.length - 9u64;
-            transition stack_raw.length >= 9u64 && top_offset <= stack_raw.length - 9u64 {
-                false -> step_tree_step_2(move output, move stack, top_offset, stack_raw),
-                true -> step_tree_step_3(move output, move stack, top_offset, stack_raw)
+            transition stack_raw_len >= 9u64 && top_offset <= stack_raw_len - 9u64 {
+                false -> step_tree_step_2(move output, move stack),
+                true -> step_tree_step_3(move output, move stack, top_offset)
             }
 
             machine step_tree_step_2(
                 output: |byte_buffer|::ByteBuffer,
-                stack: |byte_buffer|::ByteBuffer,
-                top_offset: u64,
-                stack_raw: @[u8]
+                stack: |byte_buffer|::ByteBuffer
             ) -> |byte_buffer|::BufferGrowOutcome
                 terminates?
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort
-                requires stack.length >= 9u64
-                requires !(stack_raw.length >= 9u64 && top_offset <= stack_raw.length - 9u64)
             {
                 |byte_buffer|::buffer_close(move stack);
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
@@ -416,29 +412,52 @@ public machine push_balanced_add_tree(
             machine step_tree_step_3(
                 output: |byte_buffer|::ByteBuffer,
                 stack: |byte_buffer|::ByteBuffer,
-                top_offset: u64,
-                stack_raw: @[u8]
+                top_offset: u64
             ) -> |byte_buffer|::BufferGrowOutcome
                 terminates?
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort
                 requires stack.length >= 9u64
-                requires stack_raw.length >= 9u64 && top_offset <= stack_raw.length - 9u64
             {
-                let kind: u8 = stack_raw[top_offset];
-                let node_count: u64 = read_frame_count(stack_raw, top_offset + 1u64);
+                let stack_raw: @[u8] = |pages|::as_slice::<u8>(@stack.run);
+                let ok_frame: bool8 = stack_raw.length >= 9u64 && top_offset <= stack_raw.length - 9u64;
+                let kind: u8 = match ok_frame {
+                    true -> stack_raw[top_offset],
+                    false -> 0u8
+                };
+                let node_count: u64 = match ok_frame {
+                    true -> read_frame_count(stack_raw, top_offset + 1u64),
+                    false -> 0u64
+                };
                 mutable popped_stack: |byte_buffer|::ByteBuffer = move stack;
                 popped_stack.length = top_offset;
-                transition kind == 1u8 {
-                    true -> step_tree_step_4(move output, top_offset, stack_raw, move popped_stack, kind),
-                    false -> step_tree_step_5(move output, top_offset, stack_raw, move popped_stack, node_count, kind)
+                transition ok_frame {
+                    false -> step_tree_step_2(move output, move popped_stack),
+                    true -> step_tree_step_3_dispatch(move output, top_offset, move popped_stack, node_count, kind)
+                }
+
+                machine step_tree_step_3_dispatch(
+                    output: |byte_buffer|::ByteBuffer,
+                    top_offset: u64,
+                    popped_stack: |byte_buffer|::ByteBuffer,
+                    node_count: u64,
+                    kind: u8
+                ) -> |byte_buffer|::BufferGrowOutcome
+                    terminates?
+                    reaches |virtual_memory|::OsPageMemory
+                    crashes? Trap
+                    crashes? Abort
+                {
+                    transition kind == 1u8 {
+                        true -> step_tree_step_4(move output, top_offset, move popped_stack, kind),
+                        false -> step_tree_step_5(move output, top_offset, move popped_stack, node_count, kind)
+                    }
                 }
 
                 machine step_tree_step_4(
                     output: |byte_buffer|::ByteBuffer,
                     top_offset: u64,
-                    stack_raw: @[u8],
                     popped_stack: |byte_buffer|::ByteBuffer,
                     kind: u8
                 ) -> |byte_buffer|::BufferGrowOutcome
@@ -446,19 +465,17 @@ public machine push_balanced_add_tree(
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
                     crashes? Abort
-                    requires stack_raw.length >= 9u64 && top_offset <= stack_raw.length - 9u64
                     requires kind == 1u8
                 {
                     let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move output, 32u8);
                     transition selected_branch {
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                            step_tree_step_8(top_offset, stack_raw, move popped_stack, kind, move kept_buffer),
+                            step_tree_step_8(top_offset, move popped_stack, kind, move kept_buffer),
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_output } -> step_tree(move next_output, move popped_stack)
                     }
 
                     machine step_tree_step_8(
                         top_offset: u64,
-                        stack_raw: @[u8],
                         popped_stack: |byte_buffer|::ByteBuffer,
                         kind: u8,
                         kept_buffer: |byte_buffer|::ByteBuffer
@@ -467,7 +484,6 @@ public machine push_balanced_add_tree(
                         reaches |virtual_memory|::OsPageMemory
                         crashes? Trap
                         crashes? Abort
-                        requires stack_raw.length >= 9u64 && top_offset <= stack_raw.length - 9u64
                         requires kind == 1u8
                     {
                         |byte_buffer|::buffer_close(move popped_stack);
@@ -478,7 +494,6 @@ public machine push_balanced_add_tree(
                 machine step_tree_step_5(
                     output: |byte_buffer|::ByteBuffer,
                     top_offset: u64,
-                    stack_raw: @[u8],
                     popped_stack: |byte_buffer|::ByteBuffer,
                     node_count: u64,
                     kind: u8
@@ -487,18 +502,16 @@ public machine push_balanced_add_tree(
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
                     crashes? Abort
-                    requires stack_raw.length >= 9u64 && top_offset <= stack_raw.length - 9u64
                     requires kind != 1u8
                 {
                     transition kind == 2u8 {
-                        true -> step_tree_step_6(move output, top_offset, stack_raw, move popped_stack, kind),
-                        false -> step_tree_step_7(move output, top_offset, stack_raw, move popped_stack, node_count, kind)
+                        true -> step_tree_step_6(move output, top_offset, move popped_stack, kind),
+                        false -> step_tree_step_7(move output, top_offset, move popped_stack, node_count, kind)
                     }
 
                     machine step_tree_step_6(
                         output: |byte_buffer|::ByteBuffer,
                         top_offset: u64,
-                        stack_raw: @[u8],
                         popped_stack: |byte_buffer|::ByteBuffer,
                         kind: u8
                     ) -> |byte_buffer|::BufferGrowOutcome
@@ -506,20 +519,18 @@ public machine push_balanced_add_tree(
                         reaches |virtual_memory|::OsPageMemory
                         crashes? Trap
                         crashes? Abort
-                        requires stack_raw.length >= 9u64 && top_offset <= stack_raw.length - 9u64
                         requires kind != 1u8
                         requires kind == 2u8
                     {
                         let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move output, 41u8);
                         transition selected_branch {
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                step_tree_step_11(top_offset, stack_raw, move popped_stack, kind, move kept_buffer),
+                                step_tree_step_11(top_offset, move popped_stack, kind, move kept_buffer),
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_output } -> step_tree(move next_output, move popped_stack)
                         }
 
                         machine step_tree_step_11(
                             top_offset: u64,
-                            stack_raw: @[u8],
                             popped_stack: |byte_buffer|::ByteBuffer,
                             kind: u8,
                             kept_buffer: |byte_buffer|::ByteBuffer
@@ -528,7 +539,6 @@ public machine push_balanced_add_tree(
                             reaches |virtual_memory|::OsPageMemory
                             crashes? Trap
                             crashes? Abort
-                            requires stack_raw.length >= 9u64 && top_offset <= stack_raw.length - 9u64
                             requires kind != 1u8
                             requires kind == 2u8
                         {
@@ -540,7 +550,6 @@ public machine push_balanced_add_tree(
                     machine step_tree_step_7(
                         output: |byte_buffer|::ByteBuffer,
                         top_offset: u64,
-                        stack_raw: @[u8],
                         popped_stack: |byte_buffer|::ByteBuffer,
                         node_count: u64,
                         kind: u8
@@ -549,19 +558,17 @@ public machine push_balanced_add_tree(
                         reaches |virtual_memory|::OsPageMemory
                         crashes? Trap
                         crashes? Abort
-                        requires stack_raw.length >= 9u64 && top_offset <= stack_raw.length - 9u64
                         requires kind != 1u8
                         requires kind != 2u8
                     {
                         transition node_count == 0u64 {
-                            true -> step_tree_step_9(move output, top_offset, stack_raw, move popped_stack, node_count, kind),
-                            false -> step_tree_step_10(move output, top_offset, stack_raw, move popped_stack, node_count, kind)
+                            true -> step_tree_step_9(move output, top_offset, move popped_stack, node_count, kind),
+                            false -> step_tree_step_10(move output, top_offset, move popped_stack, node_count, kind)
                         }
 
                         machine step_tree_step_9(
                             output: |byte_buffer|::ByteBuffer,
                             top_offset: u64,
-                            stack_raw: @[u8],
                             popped_stack: |byte_buffer|::ByteBuffer,
                             node_count: u64,
                             kind: u8
@@ -570,7 +577,6 @@ public machine push_balanced_add_tree(
                             reaches |virtual_memory|::OsPageMemory
                             crashes? Trap
                             crashes? Abort
-                            requires stack_raw.length >= 9u64 && top_offset <= stack_raw.length - 9u64
                             requires kind != 1u8
                             requires kind != 2u8
                             requires node_count == 0u64
@@ -578,13 +584,12 @@ public machine push_balanced_add_tree(
                             let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move output, 49u8);
                             transition selected_branch {
                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                    step_tree_step_12(top_offset, stack_raw, move popped_stack, node_count, kind, move kept_buffer),
+                                    step_tree_step_12(top_offset, move popped_stack, node_count, kind, move kept_buffer),
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_output } -> step_tree(move next_output, move popped_stack)
                             }
 
                             machine step_tree_step_12(
                                 top_offset: u64,
-                                stack_raw: @[u8],
                                 popped_stack: |byte_buffer|::ByteBuffer,
                                 node_count: u64,
                                 kind: u8,
@@ -594,7 +599,6 @@ public machine push_balanced_add_tree(
                                 reaches |virtual_memory|::OsPageMemory
                                 crashes? Trap
                                 crashes? Abort
-                                requires stack_raw.length >= 9u64 && top_offset <= stack_raw.length - 9u64
                                 requires kind != 1u8
                                 requires kind != 2u8
                                 requires node_count == 0u64
@@ -607,7 +611,6 @@ public machine push_balanced_add_tree(
                         machine step_tree_step_10(
                             output: |byte_buffer|::ByteBuffer,
                             top_offset: u64,
-                            stack_raw: @[u8],
                             popped_stack: |byte_buffer|::ByteBuffer,
                             node_count: u64,
                             kind: u8
@@ -616,7 +619,6 @@ public machine push_balanced_add_tree(
                             reaches |virtual_memory|::OsPageMemory
                             crashes? Trap
                             crashes? Abort
-                            requires stack_raw.length >= 9u64 && top_offset <= stack_raw.length - 9u64
                             requires kind != 1u8
                             requires kind != 2u8
                             requires node_count > 0u64
@@ -626,15 +628,14 @@ public machine push_balanced_add_tree(
                             let selected_branch: |byte_buffer|::BufferGrowOutcome = push_four_frames(move popped_stack, left, right);
                             transition selected_branch {
                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_stack } ->
-                                    step_tree_step_12(move output, top_offset, stack_raw, node_count, kind, move kept_stack),
+                                    step_tree_step_12(move output, top_offset, node_count, kind, move kept_stack),
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_stack } ->
-                                    step_tree_step_13(move output, top_offset, stack_raw, node_count, kind, move next_stack)
+                                    step_tree_step_13(move output, top_offset, node_count, kind, move next_stack)
                             }
 
                             machine step_tree_step_12(
                                 output: |byte_buffer|::ByteBuffer,
                                 top_offset: u64,
-                                stack_raw: @[u8],
                                 node_count: u64,
                                 kind: u8,
                                 kept_stack: |byte_buffer|::ByteBuffer
@@ -643,7 +644,6 @@ public machine push_balanced_add_tree(
                                 reaches |virtual_memory|::OsPageMemory
                                 crashes? Trap
                                 crashes? Abort
-                                requires stack_raw.length >= 9u64 && top_offset <= stack_raw.length - 9u64
                                 requires kind != 1u8
                                 requires kind != 2u8
                                 requires node_count > 0u64
@@ -655,7 +655,6 @@ public machine push_balanced_add_tree(
                             machine step_tree_step_13(
                                 output: |byte_buffer|::ByteBuffer,
                                 top_offset: u64,
-                                stack_raw: @[u8],
                                 node_count: u64,
                                 kind: u8,
                                 next_stack: |byte_buffer|::ByteBuffer
@@ -664,7 +663,6 @@ public machine push_balanced_add_tree(
                                 reaches |virtual_memory|::OsPageMemory
                                 crashes? Trap
                                 crashes? Abort
-                                requires stack_raw.length >= 9u64 && top_offset <= stack_raw.length - 9u64
                                 requires kind != 1u8
                                 requires kind != 2u8
                                 requires node_count > 0u64
@@ -672,13 +670,12 @@ public machine push_balanced_add_tree(
                                 let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, "(+ ");
                                 transition selected_branch {
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                        step_tree_step_14(top_offset, stack_raw, node_count, kind, move next_stack, move kept_buffer),
+                                        step_tree_step_14(top_offset, node_count, kind, move next_stack, move kept_buffer),
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_output } -> step_tree(move next_output, move next_stack)
                                 }
 
                                 machine step_tree_step_14(
                                     top_offset: u64,
-                                    stack_raw: @[u8],
                                     node_count: u64,
                                     kind: u8,
                                     next_stack: |byte_buffer|::ByteBuffer,
@@ -688,7 +685,6 @@ public machine push_balanced_add_tree(
                                     reaches |virtual_memory|::OsPageMemory
                                     crashes? Trap
                                     crashes? Abort
-                                    requires stack_raw.length >= 9u64 && top_offset <= stack_raw.length - 9u64
                                     requires kind != 1u8
                                     requires kind != 2u8
                                     requires node_count > 0u64

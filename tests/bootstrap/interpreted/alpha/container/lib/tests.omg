@@ -169,7 +169,8 @@ public machine test_pe_rejects_embedded_tapes()
     mutable pristine: [u8; 2048];
     build_synthetic_pe(@mutable pristine);
     require_true(!|container_parser|::validate_container(@pristine[..], |container_parser|::ContainerFormat::Pe));
-    write_bytes_at(@mutable pristine[..], s0 + 40u64, ".data");
+    let text_section_offset: u64 = 0x84u64 + 20u64 + 0xF0u64;
+    write_bytes_at(@mutable pristine[..], text_section_offset + 40u64, ".data");
     require_true(|container_parser|::validate_container(@pristine[..], |container_parser|::ContainerFormat::Pe));
 }
 
