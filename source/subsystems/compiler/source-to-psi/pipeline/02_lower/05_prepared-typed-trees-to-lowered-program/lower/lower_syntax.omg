@@ -5795,16 +5795,30 @@ machine finish_lower_expr(
                                     let operand_handle: |relocation|::PageHandle = expression.operand;
                                     let operand_value: u32 = get_expr_val(val_map, operand_handle);
                                     match expression.operator {
-                                        |exprs|::UnaryOperator::LogicalNot ->
-                                            |lowered_program|::append_inst(
-                                                program,
-                                                block_id,
-                                                |lowered_program|::OP_LOG_NOT,
-                                                expression_type,
-                                                operand_value,
-                                                0u32,
-                                                0u64
-                                            ),
+                                        |exprs|::UnaryOperator::LogicalNot -> {
+                                            let type_guard: u8 = eval_compile_time_type_guard(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                @mutable val_map.substitutions,
+                                                handle,
+                                                64u64
+                                            );
+                                            match type_guard == TYPE_GUARD_TRUE || type_guard == TYPE_GUARD_FALSE {
+                                                true -> scalar_bit(typed, expression_type, block_id, type_guard == TYPE_GUARD_TRUE, program),
+                                                false ->
+                                                    |lowered_program|::append_inst(
+                                                        program,
+                                                        block_id,
+                                                        |lowered_program|::OP_LOG_NOT,
+                                                        expression_type,
+                                                        operand_value,
+                                                        0u32,
+                                                        0u64
+                                                    )
+                                            }
+                                        },
                                         |exprs|::UnaryOperator::Dereference -> {
                                             |lowered_program|::append_inst(
                                                 program,
@@ -5895,6 +5909,15 @@ machine finish_lower_expr(
                                     }
                                 },
                                 |exprs|::ExpressionNode::Binary { expression } -> {
+                                    let type_guard: u8 = eval_compile_time_type_guard(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        @mutable val_map.substitutions,
+                                        handle,
+                                        64u64
+                                    );
                                     let left_operand_value: u32 = get_expr_val(val_map, expression.left);
                                     let right_operand_value: u32 = get_expr_val(val_map, expression.right);
                                     let operation_entry: u8 = |binary|::opcode(expression.operator);
@@ -5904,6 +5927,8 @@ machine finish_lower_expr(
                                     let invalid_policy: bool8 = (suffix > 3) || (suffix != 0u64 && strict_operation == 0u64) || (|s5_policy|::is_shift_op(strict_operation)
                                         && suffix <= 2u64 && |s5_policy|::policy_term_kind(strict_operation, suffix, true) == 0u64);
                                     match {
+                                        type_guard == TYPE_GUARD_TRUE || type_guard == TYPE_GUARD_FALSE ->
+                                            scalar_bit(typed, expression_type, block_id, type_guard == TYPE_GUARD_TRUE, program),
                                         |typed_syntax_side_table|::call_targets_get(typed, slot) != 0 -> {
                                             let target_symbol: u32 = |typed_syntax_side_table|::call_targets_get(typed, slot);
                                             let target_slot: u64 = (target_symbol as u64) -| 1u64;
@@ -6886,12 +6911,440 @@ machine pending_completion(
     outcome
 }
 
+const TYPE_GUARD_NONE: u8 = 0u8;
+const TYPE_GUARD_FALSE: u8 = 1u8;
+const TYPE_GUARD_TRUE: u8 = 2u8;
+
+data RowTypeGuard [copy] {
+    case None;
+    case SkipArm;
+    case TakeUnconditionally(suppress_captures: bool8);
+    case DropLeadingSelector(suppress_captures: bool8);
+}
+
+machine unwrap_single_expression_handle(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |relocation|::PageHandle,
+    remaining: u64
+) -> |relocation|::PageHandle
+    terminates by remaining
+{
+    let outcome: |relocation|::PageHandle = match {
+        remaining == 0u64 || handle.arena_index == 0u32 -> handle,
+        _ -> {
+            let expr_slot: u64 = (handle.arena_index - 1u32) as u64;
+            match expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length {
+                false -> handle,
+                true ->
+                    match |exprs|::expr_nodes_get(@tables.expressions, expr_slot) {
+                        |exprs|::ExpressionNode::Block { value } ->
+                            match value.statements.count == 0u32 && value.tail.arena_index != 0u32 {
+                                true -> unwrap_single_expression_handle(tables, value.tail, remaining - 1u64),
+                                false -> {
+                                    let first_stmt: u64 = (value.statements.start.arena_index as u64) -| 1u64;
+                                    match value.statements.count == 1u32 && value.tail.arena_index == 0u32 && value.statements.start.arena_index != 0u32
+                                            && first_stmt < tables.statements.block_statements.length {
+                                        false -> handle,
+                                        true -> {
+                                            let stmt_handle: |relocation|::PageHandle = |flow|::stmt_block_statements_get(@tables.statements, first_stmt);
+                                            let stmt_slot: u64 = (stmt_handle.arena_index as u64) -| 1u64;
+                                            match stmt_handle.arena_index != 0u32 && stmt_slot < (tables.statements.count as u64) && stmt_slot < tables.statements.statements.length {
+                                                false -> handle,
+                                                true ->
+                                                    match |flow|::stmt_statements_get(@tables.statements, stmt_slot) {
+                                                        |flow|::StatementNode::Expression { expression } ->
+                                                            unwrap_single_expression_handle(tables, expression, remaining - 1u64),
+                                                        _ -> handle
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        _ -> handle
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine resolve_type_operand_for_equality(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    substitutions: @mutable |instance_types|::Substitution,
+    operand: |relocation|::PageHandle
+) -> u32 {
+    let target: |relocation|::PageHandle = unwrap_single_expression_handle(tables, operand, 16u64);
+    let expr_slot: u64 = (target.arena_index as u64) -| 1u64;
+    let declared_type: u32 = match target.arena_index != 0u32 && expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length
+            && expr_slot < typed.expr_types.length && expr_slot < resolved.expr_syms.length {
+        false -> |typed_syntax_side_table|::TYPE_NONE,
+        true ->
+            match |exprs|::expr_nodes_get(@tables.expressions, expr_slot) {
+                |exprs|::ExpressionNode::TypeExpression { .. } -> |typed_syntax_side_table|::expr_types_get(typed, expr_slot),
+                |exprs|::ExpressionNode::Name { .. } -> {
+                    let symbol_id: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, expr_slot);
+                    let symbol_slot: u64 = (symbol_id as u64) -| 1u64;
+                    match symbol_id != 0u32 && symbol_slot < resolved.symbol_kind.length {
+                        false -> |typed_syntax_side_table|::TYPE_NONE,
+                        true -> {
+                            let symbol_kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_slot);
+                            let candidate: u32 = |typed_syntax_side_table|::expr_types_get(typed, expr_slot);
+                            match {
+                                symbol_kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE || symbol_kind == |resolved_syntax_side_table|::KIND_DATA || symbol_kind == |resolved_syntax_side_table|::KIND_TYPE_ALIAS ->
+                                    candidate,
+                                symbol_kind == |resolved_syntax_side_table|::KIND_GENERIC_PARAM && |typed_syntax_side_table|::type_kind(@typed.pool, candidate) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM ->
+                                    candidate,
+                                _ -> |typed_syntax_side_table|::TYPE_NONE
+                            }
+                        }
+                    }
+                },
+                _ -> |typed_syntax_side_table|::TYPE_NONE
+            }
+    };
+    let outcome: u32 = match declared_type == |typed_syntax_side_table|::TYPE_NONE {
+        true -> |typed_syntax_side_table|::TYPE_NONE,
+        false -> {
+            let concrete: u32 = |instance_types|::resolve(resolved, typed, prepared, substitutions, declared_type);
+            match concrete == |typed_syntax_side_table|::TYPE_NONE || |typed_syntax_side_table|::type_kind(@typed.pool, concrete) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM {
+                true -> |typed_syntax_side_table|::TYPE_NONE,
+                false -> concrete
+            }
+        }
+    };
+    outcome
+}
+
+machine eval_type_equality_binary(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    substitutions: @mutable |instance_types|::Substitution,
+    left: |relocation|::PageHandle,
+    right: |relocation|::PageHandle,
+    operator: |exprs|::BinaryOperator
+) -> u8 {
+    let outcome: u8 = match operator in |exprs|::BinaryOperator::Equal || operator in |exprs|::BinaryOperator::NotEqual {
+        false -> TYPE_GUARD_NONE,
+        true -> {
+            let left_type: u32 = resolve_type_operand_for_equality(tables, resolved, typed, prepared, substitutions, left);
+            let right_type: u32 = resolve_type_operand_for_equality(tables, resolved, typed, prepared, substitutions, right);
+            match left_type != |typed_syntax_side_table|::TYPE_NONE && right_type != |typed_syntax_side_table|::TYPE_NONE {
+                false -> TYPE_GUARD_NONE,
+                true -> {
+                    let equal: bool8 = left_type == right_type;
+                    let matched: bool8 = match operator in |exprs|::BinaryOperator::Equal {
+                        true -> equal,
+                        false -> !equal
+                    };
+                    match matched {
+                        true -> TYPE_GUARD_TRUE,
+                        false -> TYPE_GUARD_FALSE
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+const TYPE_GUARD_OP_EVAL: u8 = 0u8;
+const TYPE_GUARD_OP_NOT: u8 = 1u8;
+const TYPE_GUARD_OP_AND: u8 = 2u8;
+const TYPE_GUARD_OP_OR: u8 = 3u8;
+
+data TypeGuardOp [copy] {
+    kind: u8;
+    handle: |relocation|::PageHandle;
+}
+
+machine combine_type_guard_not(
+    value: u8
+) -> u8 {
+    transition {
+        value == TYPE_GUARD_TRUE -> TYPE_GUARD_FALSE,
+        value == TYPE_GUARD_FALSE -> TYPE_GUARD_TRUE,
+        _ -> TYPE_GUARD_NONE
+    }
+}
+
+machine combine_type_guard_and(
+    left_value: u8,
+    right_value: u8
+) -> u8 {
+    transition {
+        left_value == TYPE_GUARD_NONE || right_value == TYPE_GUARD_NONE -> TYPE_GUARD_NONE,
+        left_value == TYPE_GUARD_TRUE && right_value == TYPE_GUARD_TRUE -> TYPE_GUARD_TRUE,
+        _ -> TYPE_GUARD_FALSE
+    }
+}
+
+machine combine_type_guard_or(
+    left_value: u8,
+    right_value: u8
+) -> u8 {
+    transition {
+        left_value == TYPE_GUARD_NONE || right_value == TYPE_GUARD_NONE -> TYPE_GUARD_NONE,
+        left_value == TYPE_GUARD_TRUE || right_value == TYPE_GUARD_TRUE -> TYPE_GUARD_TRUE,
+        _ -> TYPE_GUARD_FALSE
+    }
+}
+
+data TypeGuardStep [copy] {
+    ok: bool8;
+    op_top: u64;
+    val_top: u64;
+}
+
+machine push_type_guard_value(
+    values: @mutable [u8],
+    op_top: u64,
+    val_top: u64,
+    value: u8
+) -> TypeGuardStep {
+    let outcome: TypeGuardStep = match val_top < values.length {
+        false -> TypeGuardStep { ok: false, op_top: 0u64, val_top: 0u64 },
+        true -> {
+            values[val_top] = value;
+            TypeGuardStep { ok: true, op_top: op_top, val_top: val_top + 1u64 }
+        }
+    };
+    outcome
+}
+
+machine push_type_guard_binary(
+    operations: @mutable [TypeGuardOp],
+    op_top: u64,
+    val_top: u64,
+    op_kind: u8,
+    left: |relocation|::PageHandle,
+    right: |relocation|::PageHandle
+) -> TypeGuardStep {
+    let outcome: TypeGuardStep = match operations.length >= 3u64 && op_top <= operations.length - 3u64 {
+        false -> TypeGuardStep { ok: false, op_top: 0u64, val_top: 0u64 },
+        true -> {
+            operations[op_top] = TypeGuardOp { kind: op_kind, handle: |relocation|::PageHandle { .. } };
+            operations[op_top + 1u64] = TypeGuardOp { kind: TYPE_GUARD_OP_EVAL, handle: right };
+            operations[op_top + 2u64] = TypeGuardOp { kind: TYPE_GUARD_OP_EVAL, handle: left };
+            TypeGuardStep { ok: true, op_top: op_top + 3u64, val_top: val_top }
+        }
+    };
+    outcome
+}
+
+machine push_type_guard_unary(
+    operations: @mutable [TypeGuardOp],
+    op_top: u64,
+    val_top: u64,
+    operand: |relocation|::PageHandle
+) -> TypeGuardStep {
+    let outcome: TypeGuardStep = match operations.length >= 2u64 && op_top <= operations.length - 2u64 {
+        false -> TypeGuardStep { ok: false, op_top: 0u64, val_top: 0u64 },
+        true -> {
+            operations[op_top] = TypeGuardOp {
+                kind: TYPE_GUARD_OP_NOT,
+                handle: |relocation|::PageHandle { .. }
+            };
+            operations[op_top + 1u64] = TypeGuardOp { kind: TYPE_GUARD_OP_EVAL, handle: operand };
+            TypeGuardStep { ok: true, op_top: op_top + 2u64, val_top: val_top }
+        }
+    };
+    outcome
+}
+
+machine step_type_guard_eval(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    substitutions: @mutable |instance_types|::Substitution,
+    handle: |relocation|::PageHandle,
+    operations: @mutable [TypeGuardOp],
+    op_top: u64,
+    values: @mutable [u8],
+    val_top: u64
+) -> TypeGuardStep {
+    let target: |relocation|::PageHandle = unwrap_single_expression_handle(tables, handle, 16u64);
+    let expr_slot: u64 = (target.arena_index as u64) -| 1u64;
+    let outcome: TypeGuardStep = match target.arena_index != 0u32 && expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length {
+        false -> push_type_guard_value(values, op_top, val_top, TYPE_GUARD_NONE),
+        true ->
+            match |exprs|::expr_nodes_get(@tables.expressions, expr_slot) {
+                |exprs|::ExpressionNode::Binary { expression } ->
+                    match {
+                        expression.operator in |exprs|::BinaryOperator::Equal || expression.operator in |exprs|::BinaryOperator::NotEqual -> {
+                            let eq_val: u8 = eval_type_equality_binary(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                substitutions,
+                                expression.left,
+                                expression.right,
+                                expression.operator
+                            );
+                            push_type_guard_value(values, op_top, val_top, eq_val)
+                        },
+                        expression.operator in |exprs|::BinaryOperator::And ->
+                            push_type_guard_binary(operations, op_top, val_top, TYPE_GUARD_OP_AND, expression.left, expression.right),
+                        expression.operator in |exprs|::BinaryOperator::Or ->
+                            push_type_guard_binary(operations, op_top, val_top, TYPE_GUARD_OP_OR, expression.left, expression.right),
+                        _ -> push_type_guard_value(values, op_top, val_top, TYPE_GUARD_NONE)
+                    },
+                |exprs|::ExpressionNode::Unary { expression } ->
+                    match expression.operator in |exprs|::UnaryOperator::LogicalNot {
+                        true -> push_type_guard_unary(operations, op_top, val_top, expression.operand),
+                        false -> push_type_guard_value(values, op_top, val_top, TYPE_GUARD_NONE)
+                    },
+                _ -> push_type_guard_value(values, op_top, val_top, TYPE_GUARD_NONE)
+            }
+    };
+    outcome
+}
+
+machine step_type_guard_reduce(
+    op_kind: u8,
+    values: @mutable [u8],
+    op_top: u64,
+    val_top: u64
+) -> TypeGuardStep {
+    let outcome: TypeGuardStep = match {
+        op_kind == TYPE_GUARD_OP_NOT && val_top >= 1u64 && val_top <= values.length -> {
+            values[val_top - 1u64] = combine_type_guard_not(values[val_top - 1u64]);
+            TypeGuardStep { ok: true, op_top: op_top, val_top: val_top }
+        },
+        op_kind == TYPE_GUARD_OP_AND && val_top >= 2u64 && val_top <= values.length -> {
+            let combined: u8 = combine_type_guard_and(values[val_top - 2u64], values[val_top - 1u64]);
+            values[val_top - 2u64] = combined;
+            TypeGuardStep { ok: true, op_top: op_top, val_top: val_top - 1u64 }
+        },
+        op_kind == TYPE_GUARD_OP_OR && val_top >= 2u64 && val_top <= values.length -> {
+            let combined: u8 = combine_type_guard_or(values[val_top - 2u64], values[val_top - 1u64]);
+            values[val_top - 2u64] = combined;
+            TypeGuardStep { ok: true, op_top: op_top, val_top: val_top - 1u64 }
+        },
+        _ -> TypeGuardStep { ok: false, op_top: 0u64, val_top: 0u64 }
+    };
+    outcome
+}
+
+machine eval_compile_time_type_guard(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    substitutions: @mutable |instance_types|::Substitution,
+    handle: |relocation|::PageHandle,
+    remaining: u64
+) -> u8 {
+    mutable operations: [TypeGuardOp; 64];
+    mutable values: [u8; 64];
+    operations[0u64] = TypeGuardOp { kind: TYPE_GUARD_OP_EVAL, handle: handle };
+    step(tables, resolved, typed, prepared, substitutions, @mutable operations[..], 1u64, @mutable values[..], 0u64, remaining *| 4u64)
+
+    machine step(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        substitutions: @mutable |instance_types|::Substitution,
+        operations: @mutable [TypeGuardOp],
+        op_top: u64,
+        values: @mutable [u8],
+        val_top: u64,
+        budget: u64
+    ) -> u8
+        terminates by budget
+    {
+        let outcome: u8 = match {
+            op_top == 0u64 ->
+                match val_top == 1u64 && values.length > 0u64 {
+                    true -> values[0u64],
+                    false -> TYPE_GUARD_NONE
+                },
+            budget == 0u64 || op_top > operations.length || val_top > values.length -> TYPE_GUARD_NONE,
+            _ -> {
+                let next_op: u64 = op_top - 1u64;
+                let current: TypeGuardOp = operations[next_op];
+                let stepped: TypeGuardStep = match current.kind == TYPE_GUARD_OP_EVAL {
+                    true -> step_type_guard_eval(tables, resolved, typed, prepared, substitutions, current.handle, operations, next_op, values, val_top),
+                    false -> step_type_guard_reduce(current.kind, values, next_op, val_top)
+                };
+                match stepped.ok {
+                    false -> TYPE_GUARD_NONE,
+                    true -> step(tables, resolved, typed, prepared, substitutions, operations, stepped.op_top, values, stepped.val_top, budget - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine classify_compile_time_row(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    substitutions: @mutable |instance_types|::Substitution,
+    expression: |rows|::Dispatch,
+    selectors: @[|rows|::Selector],
+    selector_count: u64
+) -> RowTypeGuard {
+    let outcome: RowTypeGuard = match {
+        expression.subjects.count == 0u32 && selector_count == 1u64 && selectors.length > 0u64 ->
+            match selectors[0u64] {
+                |rows|::Selector::Predicate { condition } -> {
+                    let guard_val: u8 = eval_compile_time_type_guard(tables, resolved, typed, prepared, substitutions, condition, 64u64);
+                    match {
+                        guard_val == TYPE_GUARD_FALSE -> RowTypeGuard::SkipArm,
+                        guard_val == TYPE_GUARD_TRUE -> RowTypeGuard::TakeUnconditionally { suppress_captures: false },
+                        _ -> RowTypeGuard::None
+                    }
+                },
+                _ -> RowTypeGuard::None
+            },
+        expression.subjects.count == 1u32 -> {
+            let subject_handle: |relocation|::PageHandle = |rows|::subject_at(tables, expression, 0u32);
+            let subject_val: u8 = eval_compile_time_type_guard(tables, resolved, typed, prepared, substitutions, subject_handle, 64u64);
+            match subject_val == TYPE_GUARD_TRUE || subject_val == TYPE_GUARD_FALSE {
+                false -> RowTypeGuard::None,
+                true ->
+                    match {
+                        selector_count == 0u64 -> RowTypeGuard::TakeUnconditionally { suppress_captures: true },
+                        selectors.length > 0u64 ->
+                            match selectors[0u64] {
+                                |rows|::Selector::Boolean { tag,.. } -> {
+                                    let arm_matches: bool8 = (tag == 2u8 && subject_val == TYPE_GUARD_TRUE) || (tag == 1u8 && subject_val == TYPE_GUARD_FALSE);
+                                    match {
+                                        !arm_matches -> RowTypeGuard::SkipArm,
+                                        selector_count == 1u64 -> RowTypeGuard::TakeUnconditionally { suppress_captures: true },
+                                        _ -> RowTypeGuard::DropLeadingSelector { suppress_captures: true }
+                                    }
+                                },
+                                _ -> RowTypeGuard::None
+                            },
+                        _ -> RowTypeGuard::None
+                    }
+            }
+        },
+        _ -> RowTypeGuard::None
+    };
+    outcome
+}
+
 // Schedule one authored row at a time over the same completed captures.
 // Terminal dispatches exit directly. Match expressions share one join.
 machine expand_row(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    substitutions: @mutable |instance_types|::Substitution,
     work: LowerWorkItem,
     expression: |rows|::Dispatch,
     result: u32,
@@ -6911,57 +7364,29 @@ machine expand_row(
     mutable row: |rows|::SmallRow;
     |rows|::read_small(tables, resolved, typed, expression, offset, @mutable row);
     match row.state.refusal == |lowered_program|::LOWER_REFUSAL_CAPACITY {
-        true -> expand_row_large(tables, resolved, typed, work, expression, result, span, stack, program, 1u8),
-        false -> {
-            let last: bool8 = (offset as u64) + 1 == arms.count as u64 || row.state.count == 0;
-            let followed: bool8 = work.kind == WORK_STMT && stack.len != 0;
-            let limit: u64 = match terminal {
-                true -> tables.statements.dispatches.used.arms as u64,
-                false -> tables.expressions.arm_count as u64
-            };
-            let refusal: u8 = match {
-                end > limit + 1 || work.handle.generation == 0 || arms.start.generation != work.handle.generation ->
-                    |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
-                subjects.count != 0 && (subjects.start.generation != work.handle.generation || subjects.count as u64 > tables.expressions.subjects.length) ->
-                    |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
-                row.state.refusal != 0 -> row.state.refusal,
-                terminal && row.state.value.arena_index == 0 && result != |typed_syntax_side_table|::TYPE_UNIT ->
-                    |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION,
-                last && row.state.count != 0 && followed -> |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION,
-                last && row.state.count != 0 ->
-                    |order|::check_final_row_with_equations(
-                        tables,
-                        resolved,
-                        typed,
-                        expression,
-                        row.state.finite,
-                        program.case_type_equation_count != 0u64,
-                        span,
-                        @mutable stack.final_guards
-                    ),
-                _ -> |lowered_program|::LOWER_REFUSAL_NONE
-            };
-            finish_expand_row(
+        true -> expand_row_large(tables, resolved, typed, prepared, substitutions, work, expression, result, span, stack, program, 1u8),
+        false ->
+            dispatch_read_row(
                 tables,
                 resolved,
                 typed,
+                prepared,
+                substitutions,
                 expression,
                 work,
                 offset,
                 first,
-                last,
-                followed,
                 terminal,
                 subjects,
+                arms,
+                end,
                 result,
                 span,
-                refusal,
                 @row.selectors[..],
                 row.state,
                 stack,
                 program
             )
-        }
     };
 }
 
@@ -6969,6 +7394,8 @@ machine expand_row_large(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    substitutions: @mutable |instance_types|::Substitution,
     work: LowerWorkItem,
     expression: |rows|::Dispatch,
     result: u32,
@@ -6980,7 +7407,7 @@ machine expand_row_large(
     terminates by enter as u64
 {
     match enter > 1u8 {
-        true -> expand_row_large(tables, resolved, typed, work, expression, result, span, stack, program, enter - 1u8),
+        true -> expand_row_large(tables, resolved, typed, prepared, substitutions, work, expression, result, span, stack, program, enter - 1u8),
         false -> {
             let terminal: bool8 = expression.terminal;
             let offset: u32 = match work.kind == WORK_EXPR_EXPAND || work.kind == WORK_SUSPENSION_ROOT {
@@ -7003,49 +7430,22 @@ machine expand_row_large(
                         finite: row.finite,
                         guard: row.guard
                     };
-                    let last: bool8 = (offset as u64) + 1 == arms.count as u64 || state.count == 0;
-                    let followed: bool8 = work.kind == WORK_STMT && stack.len != 0;
-                    let limit: u64 = match terminal {
-                        true -> tables.statements.dispatches.used.arms as u64,
-                        false -> tables.expressions.arm_count as u64
-                    };
-                    let refusal: u8 = match {
-                        end > limit + 1 || work.handle.generation == 0 || arms.start.generation != work.handle.generation ->
-                            |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
-                        subjects.count != 0 && (subjects.start.generation != work.handle.generation || subjects.count as u64 > tables.expressions.subjects.length) ->
-                            |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
-                        state.refusal != 0 -> state.refusal,
-                        terminal && state.value.arena_index == 0 && result != |typed_syntax_side_table|::TYPE_UNIT ->
-                            |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION,
-                        last && state.count != 0 && followed -> |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION,
-                        last && state.count != 0 ->
-                            |order|::check_final_row_with_equations(
-                                tables,
-                                resolved,
-                                typed,
-                                expression,
-                                state.finite,
-                                program.case_type_equation_count != 0u64,
-                                span,
-                                @mutable stack.final_guards
-                            ),
-                        _ -> |lowered_program|::LOWER_REFUSAL_NONE
-                    };
-                    finish_expand_row(
+                    dispatch_read_row(
                         tables,
                         resolved,
                         typed,
+                        prepared,
+                        substitutions,
                         expression,
                         work,
                         offset,
                         first,
-                        last,
-                        followed,
                         terminal,
                         subjects,
+                        arms,
+                        end,
                         result,
                         span,
-                        refusal,
                         |rows|::row_selectors_slice(@row),
                         state,
                         stack,
@@ -7054,6 +7454,203 @@ machine expand_row_large(
                     |rows|::row_release(move row);
                 }
             }
+        }
+    };
+}
+
+machine dispatch_read_row(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    substitutions: @mutable |instance_types|::Substitution,
+    expression: |rows|::Dispatch,
+    work: LowerWorkItem,
+    offset: u32,
+    first: bool8,
+    terminal: bool8,
+    subjects: |relocation|::PageHandleSpan,
+    arms: |relocation|::PageHandleSpan,
+    end: u64,
+    result: u32,
+    span: |relocation|::SyntaxSpan,
+    selectors: @[|rows|::Selector],
+    state: |rows|::RowState,
+    stack: @mutable LowerWorkStack,
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    let limit: u64 = match terminal {
+        true -> tables.statements.dispatches.used.arms as u64,
+        false -> tables.expressions.arm_count as u64
+    };
+    let structural_refusal: u8 = match {
+        end > limit + 1 || work.handle.generation == 0 || arms.start.generation != work.handle.generation -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
+        subjects.count != 0 && (subjects.start.generation != work.handle.generation || subjects.count as u64 > tables.expressions.subjects.length) ->
+            |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
+        state.refusal != 0 -> state.refusal,
+        _ -> |lowered_program|::LOWER_REFUSAL_NONE
+    };
+    let guard_action: RowTypeGuard = match structural_refusal == |lowered_program|::LOWER_REFUSAL_NONE {
+        true -> classify_compile_time_row(tables, resolved, typed, prepared, substitutions, expression, selectors, state.count),
+        false -> RowTypeGuard::None
+    };
+    match guard_action {
+        RowTypeGuard::SkipArm -> {
+            match offset >= 4294967295u32 || (offset as u64) + 1u64 >= (arms.count as u64) {
+                true ->
+                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION, span.start as u64, span.end as u64, 0u32),
+                false -> {
+                    let join: u32 = match first && !terminal {
+                        true -> |lowered_program|::append_block(program),
+                        false -> work.local_id
+                    };
+                    let empty: |relocation|::PageHandle = |relocation|::PageHandle { .. };
+                    match first && !terminal {
+                        true -> push_work_ext(stack, WORK_VALUE_JOIN, work.handle, empty, join, result, program),
+                        false -> {}
+                    };
+                    let resume: u8 = match terminal {
+                        true -> work.kind,
+                        false -> WORK_MATCH_ROW
+                    };
+                    push_work_ext(stack, resume, work.handle, empty, join, offset + 1u32, program);
+                }
+            };
+        },
+        RowTypeGuard::TakeUnconditionally { suppress_captures } -> {
+            let effective_state: |rows|::RowState = |rows|::RowState {
+                count: 0u64,
+                value: state.value,
+                refusal: state.refusal,
+                finite: state.finite,
+                guard: state.guard
+            };
+            let followed: bool8 = work.kind == WORK_STMT && stack.len != 0;
+            let refusal: u8 = match {
+                structural_refusal != 0 -> structural_refusal,
+                terminal && effective_state.value.arena_index == 0 && result != |typed_syntax_side_table|::TYPE_UNIT ->
+                    |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION,
+                _ -> |lowered_program|::LOWER_REFUSAL_NONE
+            };
+            finish_expand_row(
+                tables,
+                resolved,
+                typed,
+                expression,
+                work,
+                offset,
+                first,
+                true,
+                followed,
+                terminal,
+                suppress_captures,
+                subjects,
+                result,
+                span,
+                refusal,
+                selectors,
+                effective_state,
+                stack,
+                program
+            );
+        },
+        RowTypeGuard::DropLeadingSelector { suppress_captures } -> {
+            let effective_count: u64 = state.count -| 1u64;
+            let effective_state: |rows|::RowState = |rows|::RowState {
+                count: effective_count,
+                value: state.value,
+                refusal: state.refusal,
+                finite: state.finite,
+                guard: state.guard
+            };
+            let last: bool8 = (offset as u64) + 1 == arms.count as u64 || effective_state.count == 0;
+            let followed: bool8 = work.kind == WORK_STMT && stack.len != 0;
+            let refusal: u8 = match {
+                structural_refusal != 0 -> structural_refusal,
+                terminal && effective_state.value.arena_index == 0 && result != |typed_syntax_side_table|::TYPE_UNIT ->
+                    |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION,
+                last && effective_state.count != 0 && followed -> |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION,
+                last && effective_state.count != 0 ->
+                    |order|::check_final_row_with_equations(
+                        tables,
+                        resolved,
+                        typed,
+                        expression,
+                        effective_state.finite,
+                        program.case_type_equation_count != 0u64,
+                        span,
+                        @mutable stack.final_guards
+                    ),
+                _ -> |lowered_program|::LOWER_REFUSAL_NONE
+            };
+            let tail_selectors: @[|rows|::Selector] = match selectors.length > 0u64 {
+                true -> @selectors[1u64..],
+                false -> selectors
+            };
+            finish_expand_row(
+                tables,
+                resolved,
+                typed,
+                expression,
+                work,
+                offset,
+                first,
+                last,
+                followed,
+                terminal,
+                suppress_captures,
+                subjects,
+                result,
+                span,
+                refusal,
+                tail_selectors,
+                effective_state,
+                stack,
+                program
+            );
+        },
+        RowTypeGuard::None -> {
+            let last: bool8 = (offset as u64) + 1 == arms.count as u64 || state.count == 0;
+            let followed: bool8 = work.kind == WORK_STMT && stack.len != 0;
+            let refusal: u8 = match {
+                structural_refusal != 0 -> structural_refusal,
+                terminal && state.value.arena_index == 0 && result != |typed_syntax_side_table|::TYPE_UNIT ->
+                    |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION,
+                last && state.count != 0 && followed -> |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION,
+                last && state.count != 0 ->
+                    |order|::check_final_row_with_equations(
+                        tables,
+                        resolved,
+                        typed,
+                        expression,
+                        state.finite,
+                        program.case_type_equation_count != 0u64,
+                        span,
+                        @mutable stack.final_guards
+                    ),
+                _ -> |lowered_program|::LOWER_REFUSAL_NONE
+            };
+            finish_expand_row(
+                tables,
+                resolved,
+                typed,
+                expression,
+                work,
+                offset,
+                first,
+                last,
+                followed,
+                terminal,
+                false,
+                subjects,
+                result,
+                span,
+                refusal,
+                selectors,
+                state,
+                stack,
+                program
+            );
         }
     };
 }
@@ -7069,6 +7666,7 @@ machine finish_expand_row(
     last: bool8,
     followed: bool8,
     terminal: bool8,
+    suppress_captures: bool8,
     subjects: |relocation|::PageHandleSpan,
     result: u32,
     span: |relocation|::SyntaxSpan,
@@ -7161,7 +7759,7 @@ machine finish_expand_row(
                 },
                 false -> {}
             };
-            match first && !direct {
+            match first && !direct && !suppress_captures {
                 true -> schedule_captures(tables, expression, subjects.count, stack, program),
                 false -> {}
             }
@@ -8371,7 +8969,7 @@ machine drain_lower_worklist(
                                         },
                                         |exprs|::ExpressionNode::Binary { expression } -> {
                                             match {
-                                                folded.kind == |prepared_syntax_side_table|::CONST_UINT || folded.kind == |prepared_syntax_side_table|::CONST_INT || folded.kind == |prepared_syntax_side_table|::CONST_BOOL || folded.kind == |prepared_syntax_side_table|::CONST_INTEGER128 ->
+                                                folded.kind == |prepared_syntax_side_table|::CONST_UINT || folded.kind == |prepared_syntax_side_table|::CONST_INT || folded.kind == |prepared_syntax_side_table|::CONST_BOOL || folded.kind == |prepared_syntax_side_table|::CONST_INTEGER128 || eval_compile_time_type_guard(tables, resolved, typed, prepared, @mutable val_map.substitutions, work.handle, 64u64) != TYPE_GUARD_NONE ->
                                                     push_work(stack, WORK_EXPR_FINISH, work.handle, 0, program),
                                                 expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or -> {
                                                     let result: u32 = instance_type(
@@ -8404,25 +9002,29 @@ machine drain_lower_worklist(
                                         |exprs|::ExpressionNode::Match { value } ->
                                             match folded.kind == |prepared_syntax_side_table|::CONST_UINT || folded.kind == |prepared_syntax_side_table|::CONST_INT
                                                     || folded.kind == |prepared_syntax_side_table|::CONST_BOOL || folded.kind == |prepared_syntax_side_table|::CONST_INTEGER128 {
-                                                false ->
+                                                false -> {
+                                                    let match_result: u32 = instance_type(
+                                                        resolved,
+                                                        typed,
+                                                        prepared,
+                                                        @mutable val_map.substitutions,
+                                                        |typed_syntax_side_table|::expr_types_get(typed, slot),
+                                                        program
+                                                    );
                                                     expand_row(
                                                         tables,
                                                         resolved,
                                                         typed,
+                                                        prepared,
+                                                        @mutable val_map.substitutions,
                                                         work,
                                                         |rows|::Dispatch { subjects: value.subjects, arms: value.arms, terminal: false },
-                                                        instance_type(
-                                                            resolved,
-                                                            typed,
-                                                            prepared,
-                                                            @mutable val_map.substitutions,
-                                                            |typed_syntax_side_table|::expr_types_get(typed, slot),
-                                                            program
-                                                        ),
+                                                        match_result,
                                                         |exprs|::expr_spans_get(@tables.expressions, slot).span,
                                                         stack,
                                                         program
-                                                    ),
+                                                    )
+                                                },
                                                 true -> push_work(stack, WORK_EXPR_FINISH, work.handle, 0, program)
                                             },
                                         |exprs|::ExpressionNode::Cast { slot as cast_slot } ->
@@ -8450,7 +9052,18 @@ machine drain_lower_worklist(
                                                 false -> {
                                                     match node {
                                                         |exprs|::ExpressionNode::Unary { expression } ->
-                                                            push_work(stack, WORK_EXPR_EXPAND, expression.operand, 0u32, program),
+                                                            match expression.operator in |exprs|::UnaryOperator::LogicalNot && eval_compile_time_type_guard(
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    @mutable val_map.substitutions,
+                                                                    work.handle,
+                                                                    64u64
+                                                                ) != TYPE_GUARD_NONE {
+                                                                true -> {},
+                                                                false -> push_work(stack, WORK_EXPR_EXPAND, expression.operand, 0u32, program)
+                                                            },
                                                         |exprs|::ExpressionNode::Borrow { expression } ->
                                                             push_work(stack, WORK_EXPR_EXPAND, expression.target, 0u32, program),
                                                         |exprs|::ExpressionNode::Call { slot as call_slot } -> {
@@ -8767,7 +9380,19 @@ machine drain_lower_worklist(
                                                         terminal: true
                                                     };
                                                     let result: u32 = stack.machine_result;
-                                                    expand_row(tables, resolved, typed, work, row, result, dispatch.source_span.span, stack, program);
+                                                    expand_row(
+                                                        tables,
+                                                        resolved,
+                                                        typed,
+                                                        prepared,
+                                                        @mutable val_map.substitutions,
+                                                        work,
+                                                        row,
+                                                        result,
+                                                        dispatch.source_span.span,
+                                                        stack,
+                                                        program
+                                                    );
                                                 }
                                             };
                                         },
@@ -8791,9 +9416,27 @@ machine drain_lower_worklist(
                                                     let guard: |flow|::TransitionGuardNode = value.guard;
                                                     match guard {
                                                         |flow|::TransitionGuardNode::When { condition } -> {
-                                                            _ = |s5_trans|::transition_arm_label(true, pattern_count, false, false);
-                                                            push_work(stack, WORK_TRANSITION_BRANCH, work.handle, work.local_id, program);
-                                                            push_work(stack, WORK_EXPR_EXPAND, condition, 0u32, program);
+                                                            let guard_val: u8 = eval_compile_time_type_guard(
+                                                                tables,
+                                                                resolved,
+                                                                typed,
+                                                                prepared,
+                                                                @mutable val_map.substitutions,
+                                                                condition,
+                                                                64u64
+                                                            );
+                                                            match {
+                                                                guard_val == TYPE_GUARD_FALSE -> {},
+                                                                guard_val == TYPE_GUARD_TRUE -> {
+                                                                    _ = |s5_trans|::transition_arm_label(false, pattern_count, false, false);
+                                                                    push_work(stack, WORK_TRANSITION_BODY, work.handle, work.local_id, program);
+                                                                },
+                                                                _ -> {
+                                                                    _ = |s5_trans|::transition_arm_label(true, pattern_count, false, false);
+                                                                    push_work(stack, WORK_TRANSITION_BRANCH, work.handle, work.local_id, program);
+                                                                    push_work(stack, WORK_EXPR_EXPAND, condition, 0u32, program);
+                                                                }
+                                                            };
                                                         },
                                                         |flow|::TransitionGuardNode::Always -> {
                                                             _ = |s5_trans|::transition_arm_label(false, pattern_count, false, false);

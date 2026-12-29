@@ -5325,6 +5325,53 @@ machine call_normal_binary_range(
     outcome
 }
 
+machine check_boundary_provider_invoked_param(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    machine_idx: u32,
+    block_idx: u32,
+    instruction_id: u32,
+    local: u64,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let machine_slot: u64 = (machine_idx as u64) -| 1u64;
+    let requirement_symbol: u32 = match machine_idx > 0u32 && machine_slot < program.machine_meta.length && machine_slot < program.machines.length {
+        true -> |lowered_program|::machine_requirement_at(program, machine_slot),
+        false -> 0u32
+    };
+    let requirement_slot: u64 = (requirement_symbol as u64) -| 1u64;
+    let is_boundary_provider: bool8 = requirement_symbol != 0u32 && requirement_slot < |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT && |lowered_types|::boundary_owner_at(
+        facts,
+        requirement_slot
+    ) != 0u32;
+    match is_boundary_provider && |cverdict|::is_ok(verdict) {
+        true -> {
+            let machine_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_slot);
+            let param_start: u64 = machine_row.param_start as u64;
+            let param_end: u64 = param_start +| (machine_row.param_count as u64);
+            match local > param_start && local <= param_end {
+                true -> {
+                    let parameter_index: u64 = local - 1u64 - param_start;
+                    match |lowered_program|::requirement_allows_invoked_param(program, requirement_symbol, parameter_index) {
+                        true -> {},
+                        false ->
+                            |cverdict|::record_refusal(
+                                verdict,
+                                |cverdict|::CHECK_REFUSAL_PRECONDITION,
+                                machine_idx,
+                                block_idx,
+                                instruction_id,
+                                requirement_symbol
+                            )
+                    };
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
+
 machine check_instruction(
     program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -8704,6 +8751,7 @@ machine check_instruction(
                                     ),
                                 false -> {}
                             };
+                            check_boundary_provider_invoked_param(program, facts, machine_idx, block_idx, instruction_id, local, verdict);
                         },
                         false -> {}
                     };
