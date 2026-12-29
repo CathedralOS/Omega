@@ -187,6 +187,7 @@ data OmegaRecordTemplate {
 data OmegaMonoTypeNodeKind {
     case Unsupported;
     case Erased;
+    case StaticValue;
     case Concrete;
     case TypeParam;
     case Reference;

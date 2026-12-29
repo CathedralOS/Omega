@@ -102,10 +102,51 @@ machine omega_mono_args_equal(left: OmegaMonoArgs, right: OmegaMonoArgs) -> i32 
         (left.arg6 == right.arg6) && (left.arg7 == right.arg7);
 }
 
+machine omega_static_value_tag(source: @[u8], start: i32, end: i32) -> i32 {
+    transition (start >= 0) && (start < end) && (end <= source.len) {
+        true -> find_tail(start, start)
+        _ -> -2
+    }
+    machine find_tail(pos: i32, tail: i32) {
+        transition pos + 1 < end {
+            true -> check_colon(pos, tail)
+            _ -> hash_loop(tail, 5381)
+        }
+    }
+    machine check_colon(pos: i32, tail: i32) {
+        transition (source[pos] == ':') && (source[pos + 1] == ':') {
+            true -> find_tail(pos + 2, pos + 2)
+            _ -> find_tail(pos + 1, tail)
+        }
+    }
+    machine hash_loop(pos: i32, acc: i32) {
+        transition pos < end {
+            true -> hash_loop(pos + 1, ((acc & 16777215) * 33 + source[pos]) & 1073741823)
+            _ -> 0 - 2 - acc
+        }
+    }
+}
+
+machine OmegaScalarCompiler::expr_static_value_tag(@mutable self, source: @[u8], expr_index: i32) -> i32 {
+    transition (expr_index >= 0) && (expr_index < self.parser.expression_count) {
+        true -> dispatch(self.parser.expressions[expr_index])
+        _ -> -2
+    }
+    machine dispatch(expr: OmegaExpressionSyntax) {
+        transition expr.kind {
+            OmegaExpressionKind::Integer -> omega_static_value_tag(source, expr.payload0, expr.payload1)
+            OmegaExpressionKind::Boolean -> omega_static_value_tag(source, expr.payload0, expr.payload1)
+            OmegaExpressionKind::Path -> omega_static_value_tag(source, expr.payload0, expr.payload1)
+            _ -> -2
+        }
+    }
+}
+
 // Check whether a data declaration qualifies as a check-light generic type
-// template: 1..8 pure Type static parameters with hygienic distinct names,
-// no lifetimes, non-opaque, non-erased, and not already classified as
-// Independent or ScalarArray.
+// template: 1..8 Type/Const/Value static parameters with hygienic distinct
+// names, no lifetimes, non-opaque, non-erased, and not already classified as
+// Independent or ScalarArray. Const/Value parameters can only appear in erased
+// witness fields or static argument lists; runtime type positions fail closed.
 machine OmegaScalarCompiler::is_generic_data_candidate(
     @mutable self, source: @[u8], row: OmegaDataSyntax
 ) -> i32 {
@@ -124,6 +165,8 @@ machine OmegaScalarCompiler::is_generic_data_candidate(
     machine check_param(offset: i32, sp: OmegaStaticParameterSyntax) {
         transition sp.kind {
             OmegaStaticParameterKind::Type -> check_name(offset, sp.name)
+            OmegaStaticParameterKind::Const -> check_name(offset, sp.name)
+            OmegaStaticParameterKind::Value -> check_name(offset, sp.name)
             _ -> 0
         }
     }
@@ -150,10 +193,19 @@ machine OmegaScalarCompiler::is_generic_data_candidate(
     }
 }
 
+// Encode static parameter kind for monomorphization checks:
+//   0 = Type, 1 = Type [copy], 2 = Const, 3 = Value.
 machine OmegaScalarCompiler::static_param_requires_copy(@mutable self, sp: OmegaStaticParameterSyntax) -> i32 {
-    transition sp.property {
-        OmegaMultiplicitySyntax::Specified{multiplicity} -> check_mult(multiplicity)
-        _ -> 0
+    transition sp.kind {
+        OmegaStaticParameterKind::Const -> 2
+        OmegaStaticParameterKind::Value -> 3
+        _ -> check_prop()
+    }
+    machine check_prop() {
+        transition sp.property {
+            OmegaMultiplicitySyntax::Specified{multiplicity} -> check_mult(multiplicity)
+            _ -> 0
+        }
     }
     machine check_mult(mult: OmegaDataMultiplicity) {
         transition mult {
@@ -196,7 +248,8 @@ machine OmegaScalarCompiler::find_type_param_index(
         transition sp.kind {
             OmegaStaticParameterKind::Lifetime -> scan(offset + 1, type_ordinal)
             OmegaStaticParameterKind::Type -> compare(offset, type_ordinal, sp.name)
-            _ -> -1
+            OmegaStaticParameterKind::Const -> compare(offset, type_ordinal, sp.name)
+            OmegaStaticParameterKind::Value -> compare(offset, type_ordinal, sp.name)
         }
     }
     machine compare(offset: i32, type_ordinal: i32, span: OmegaRelativeSpan) {
@@ -223,6 +276,7 @@ machine OmegaScalarCompiler::capture_mono_type_node(
             OmegaTypeReferenceKind::Slice -> slice(row)
             OmegaTypeReferenceKind::FixedArray -> fixed_array(row)
             OmegaTypeReferenceKind::Applied -> applied(type_ref)
+            OmegaTypeReferenceKind::AppliedValue -> applied(type_ref)
             OmegaTypeReferenceKind::Constrained -> self.alloc_mono_type_node(OmegaMonoTypeNodeKind::Unsupported, 0, 0, 0)
             _ -> concrete_fallback()
         }
@@ -245,7 +299,23 @@ machine OmegaScalarCompiler::capture_mono_type_node(
         let data_id: i32 = self.resolve_data(source, row.payload0, row.payload1);
         transition (data_id >= 0) && (self.runtime_record(data_id) == 1) {
             true -> self.alloc_mono_type_node(OmegaMonoTypeNodeKind::Concrete, 1000000 + data_id, 0, 0)
-            _ -> concrete_fallback()
+            _ -> named_stored_or_value(row)
+        }
+    }
+    machine named_stored_or_value(row: OmegaTypeReferenceSyntax) {
+        let kind: i32 = self.stored_field_type(source, type_ref);
+        transition kind > 0 {
+            true -> self.alloc_mono_type_node(OmegaMonoTypeNodeKind::Concrete, kind, 0, 0)
+            _ -> named_static_value(row)
+        }
+    }
+    machine named_static_value(row: OmegaTypeReferenceSyntax) {
+        // Inside an Applied argument list, a non-type path such as `|region|::Access::ReadWrite`
+        // may supply a Const/Value static parameter. Runtime type positions fail closed because
+        // StaticValue evaluates to a negative tag rejected by every `kind > 0` type check.
+        transition depth > 0 {
+            true -> self.alloc_mono_type_node(OmegaMonoTypeNodeKind::StaticValue, omega_static_value_tag(source, row.payload0, row.payload1), 0, 0)
+            _ -> self.alloc_mono_type_node(OmegaMonoTypeNodeKind::Unsupported, 0, 0, 0)
         }
     }
     machine concrete_fallback() {
@@ -303,40 +373,57 @@ machine OmegaScalarCompiler::capture_mono_type_node(
         }
     }
     machine applied(root: i32) {
-        // Peel left-associated Applied chain (1..8 args), storing refs in reverse order.
-        transition true { true -> peel(root, 0, self.empty_mono_args) }
+        // Peel left-associated Applied / AppliedValue chain (1..8 args), storing refs in reverse order.
+        transition true { true -> peel(root, 0, self.empty_mono_args, self.empty_mono_args) }
     }
-    machine peel(cur: i32, arity: i32, rev_refs: OmegaMonoArgs) {
+    machine peel(cur: i32, arity: i32, rev_refs: OmegaMonoArgs, rev_value_flags: OmegaMonoArgs) {
         let node: OmegaTypeReferenceSyntax = self.parser.type_references[cur];
         transition node.kind {
-            OmegaTypeReferenceKind::Applied -> peel_push(node, arity, rev_refs)
-            OmegaTypeReferenceKind::Named -> peel_head(node, arity, rev_refs)
+            OmegaTypeReferenceKind::Applied -> peel_push(node, arity, rev_refs, rev_value_flags, 0)
+            OmegaTypeReferenceKind::AppliedValue -> peel_push(node, arity, rev_refs, rev_value_flags, 1)
+            OmegaTypeReferenceKind::Named -> peel_head(node, arity, rev_refs, rev_value_flags)
             _ -> self.alloc_mono_type_node(OmegaMonoTypeNodeKind::Unsupported, 0, 0, 0)
         }
     }
-    machine peel_push(node: OmegaTypeReferenceSyntax, arity: i32, rev_refs: OmegaMonoArgs) {
+    machine peel_push(node: OmegaTypeReferenceSyntax, arity: i32, rev_refs: OmegaMonoArgs, rev_value_flags: OmegaMonoArgs, is_val: i32) {
         transition arity < 8 {
-            true -> peel(node.payload0, arity + 1, omega_set_mono_arg(rev_refs, arity, node.payload1))
+            true -> peel(node.payload0, arity + 1,
+                omega_set_mono_arg(rev_refs, arity, node.payload1),
+                omega_set_mono_arg(rev_value_flags, arity, is_val))
             _ -> self.alloc_mono_type_node(OmegaMonoTypeNodeKind::Unsupported, 0, 0, 0)
         }
     }
-    machine peel_head(head: OmegaTypeReferenceSyntax, arity: i32, rev_refs: OmegaMonoArgs) {
+    machine peel_head(head: OmegaTypeReferenceSyntax, arity: i32, rev_refs: OmegaMonoArgs, rev_value_flags: OmegaMonoArgs) {
         let target: i32 = self.resolve_declaration(source, head.payload0, head.payload1, OmegaDeclarationKind::Data);
         transition (target >= 0) && (arity >= 1) && (self.mono_type_arg_count + arity <= 65536) {
-            true -> capture_args(target, arity, rev_refs, 0, self.empty_mono_args)
+            true -> capture_args(target, arity, rev_refs, rev_value_flags, 0, self.empty_mono_args)
             _ -> concrete_fallback()
         }
     }
-    machine capture_args(target: i32, arity: i32, rev_refs: OmegaMonoArgs, offset: i32, captured: OmegaMonoArgs) {
+    machine capture_args(target: i32, arity: i32, rev_refs: OmegaMonoArgs, rev_value_flags: OmegaMonoArgs, offset: i32, captured: OmegaMonoArgs) {
         transition offset < arity {
-            true -> capture_one(target, arity, rev_refs, offset, captured, omega_mono_arg(rev_refs, arity - 1 - offset))
+            true -> capture_one_kind(target, arity, rev_refs, rev_value_flags, offset, captured,
+                omega_mono_arg(rev_refs, arity - 1 - offset), omega_mono_arg(rev_value_flags, arity - 1 - offset))
             _ -> store_args(target, arity, self.mono_type_arg_count, 0, captured)
         }
     }
-    machine capture_one(target: i32, arity: i32, rev_refs: OmegaMonoArgs, offset: i32, captured: OmegaMonoArgs, arg_ref: i32) {
+    machine capture_one_kind(target: i32, arity: i32, rev_refs: OmegaMonoArgs, rev_value_flags: OmegaMonoArgs, offset: i32, captured: OmegaMonoArgs, arg_ref: i32, is_val: i32) {
+        transition is_val {
+            1 -> capture_one_value(target, arity, rev_refs, rev_value_flags, offset, captured, arg_ref)
+            _ -> capture_one(target, arity, rev_refs, rev_value_flags, offset, captured, arg_ref)
+        }
+    }
+    machine capture_one_value(target: i32, arity: i32, rev_refs: OmegaMonoArgs, rev_value_flags: OmegaMonoArgs, offset: i32, captured: OmegaMonoArgs, expr_idx: i32) {
+        let node_id: i32 = self.capture_mono_value_arg(source, expr_idx, first_sp, sp_count);
+        transition node_id >= 0 {
+            true -> capture_args(target, arity, rev_refs, rev_value_flags, offset + 1, omega_set_mono_arg(captured, offset, node_id))
+            _ -> -1
+        }
+    }
+    machine capture_one(target: i32, arity: i32, rev_refs: OmegaMonoArgs, rev_value_flags: OmegaMonoArgs, offset: i32, captured: OmegaMonoArgs, arg_ref: i32) {
         let node_id: i32 = self.capture_mono_type_node(source, arg_ref, first_sp, sp_count, depth + 1);
         transition node_id >= 0 {
-            true -> capture_args(target, arity, rev_refs, offset + 1, omega_set_mono_arg(captured, offset, node_id))
+            true -> capture_args(target, arity, rev_refs, rev_value_flags, offset + 1, omega_set_mono_arg(captured, offset, node_id))
             _ -> -1
         }
     }
@@ -353,6 +440,28 @@ machine OmegaScalarCompiler::capture_mono_type_node(
     machine finish_applied(target: i32, arity: i32, base: i32) {
         self.mono_type_arg_count = base + arity;
         return self.alloc_mono_type_node(OmegaMonoTypeNodeKind::AppliedData, target, base, arity);
+    }
+}
+
+machine OmegaScalarCompiler::capture_mono_value_arg(
+    @mutable self, source: @[u8], expr_index: i32, first_sp: i32, sp_count: i32
+) -> i32 {
+    transition (expr_index >= 0) && (expr_index < self.parser.expression_count) {
+        true -> inspect(self.parser.expressions[expr_index])
+        _ -> self.alloc_mono_type_node(OmegaMonoTypeNodeKind::StaticValue, -2, 0, 0)
+    }
+    machine inspect(expr: OmegaExpressionSyntax) {
+        transition expr.kind {
+            OmegaExpressionKind::Path -> path_or_value(expr)
+            _ -> self.alloc_mono_type_node(OmegaMonoTypeNodeKind::StaticValue, self.expr_static_value_tag(source, expr_index), 0, 0)
+        }
+    }
+    machine path_or_value(expr: OmegaExpressionSyntax) {
+        let param_idx: i32 = self.find_type_param_index(source, first_sp, sp_count, expr.payload0, expr.payload1);
+        transition param_idx >= 0 {
+            true -> self.alloc_mono_type_node(OmegaMonoTypeNodeKind::TypeParam, param_idx, 0, 0)
+            _ -> self.alloc_mono_type_node(OmegaMonoTypeNodeKind::StaticValue, omega_static_value_tag(source, expr.payload0, expr.payload1), 0, 0)
+        }
     }
 }
 
@@ -526,6 +635,7 @@ machine OmegaScalarCompiler::eval_mono_type_node(
     }
     machine step(node: OmegaMonoTypeNode) {
         transition node.kind {
+            OmegaMonoTypeNodeKind::StaticValue -> node.payload0
             OmegaMonoTypeNodeKind::Concrete -> node.payload0
             OmegaMonoTypeNodeKind::TypeParam -> param(node.payload0)
             OmegaMonoTypeNodeKind::Reference -> eval_ref(node.payload0, node.payload1)
@@ -599,7 +709,7 @@ machine OmegaScalarCompiler::eval_mono_type_node(
     }
     machine eval_applied_one(target: i32, arg_base: i32, count: i32, offset: i32, evaluated: OmegaMonoArgs) {
         let kind: i32 = self.eval_mono_type_node(source, self.mono_type_args[arg_base + offset], args, arity);
-        transition kind > 0 {
+        transition kind != 0 {
             true -> eval_applied_loop(target, arg_base, count, offset + 1, omega_set_mono_arg(evaluated, offset, kind))
             _ -> fail_eval_applied()
         }
@@ -663,51 +773,111 @@ machine OmegaScalarCompiler::check_mono_type_arg(
     }
 }
 
-// Resolve a syntax Applied type reference as a concrete GenericData instance.
+// Resolve a syntax Applied / AppliedValue type reference as a concrete GenericData instance.
 machine OmegaScalarCompiler::resolve_generic_data_application(
     @mutable self, source: @[u8], ref: OmegaTypeReferenceSyntax, expose: i32
 ) -> i32 {
     transition ref.kind {
-        OmegaTypeReferenceKind::Applied -> peel(ref.payload0, 1, omega_set_mono_arg(self.empty_mono_args, 0, ref.payload1))
+        OmegaTypeReferenceKind::Applied -> peel(ref.payload0, 1,
+            omega_set_mono_arg(self.empty_mono_args, 0, ref.payload1), self.empty_mono_args)
+        OmegaTypeReferenceKind::AppliedValue -> peel(ref.payload0, 1,
+            omega_set_mono_arg(self.empty_mono_args, 0, ref.payload1),
+            omega_set_mono_arg(self.empty_mono_args, 0, 1))
         _ -> 0
     }
-    machine peel(cur: i32, arity: i32, rev_refs: OmegaMonoArgs) {
+    machine peel(cur: i32, arity: i32, rev_refs: OmegaMonoArgs, rev_value_flags: OmegaMonoArgs) {
         let node: OmegaTypeReferenceSyntax = self.parser.type_references[cur];
         transition node.kind {
-            OmegaTypeReferenceKind::Applied -> push(node, arity, rev_refs)
-            OmegaTypeReferenceKind::Named -> head(node, arity, rev_refs)
+            OmegaTypeReferenceKind::Applied -> push(node, arity, rev_refs, rev_value_flags, 0)
+            OmegaTypeReferenceKind::AppliedValue -> push(node, arity, rev_refs, rev_value_flags, 1)
+            OmegaTypeReferenceKind::Named -> head(node, arity, rev_refs, rev_value_flags)
             _ -> 0
         }
     }
-    machine push(node: OmegaTypeReferenceSyntax, arity: i32, rev_refs: OmegaMonoArgs) {
+    machine push(node: OmegaTypeReferenceSyntax, arity: i32, rev_refs: OmegaMonoArgs, rev_value_flags: OmegaMonoArgs, is_val: i32) {
         transition arity < 8 {
-            true -> peel(node.payload0, arity + 1, omega_set_mono_arg(rev_refs, arity, node.payload1))
+            true -> peel(node.payload0, arity + 1,
+                omega_set_mono_arg(rev_refs, arity, node.payload1),
+                omega_set_mono_arg(rev_value_flags, arity, is_val))
             _ -> 0
         }
     }
-    machine head(node: OmegaTypeReferenceSyntax, arity: i32, rev_refs: OmegaMonoArgs) {
+    machine head(node: OmegaTypeReferenceSyntax, arity: i32, rev_refs: OmegaMonoArgs, rev_value_flags: OmegaMonoArgs) {
         let owner: i32 = self.resolve_declaration(source, node.payload0, node.payload1, OmegaDeclarationKind::Data);
         transition (owner >= 0) && (self.demand.types[owner] == 1) && (self.mono_data_tmpl_of_decl[owner] > 0) {
-            true -> visibility(owner, arity, rev_refs)
+            true -> visibility(owner, arity, rev_refs, rev_value_flags)
             _ -> 0
         }
     }
-    machine visibility(owner: i32, arity: i32, rev_refs: OmegaMonoArgs) {
+    machine visibility(owner: i32, arity: i32, rev_refs: OmegaMonoArgs, rev_value_flags: OmegaMonoArgs) {
         transition (expose == 0) || (self.declaration_public(OmegaDeclarationKind::Data, owner) == 1) {
-            true -> resolve_args(owner, arity, rev_refs, 0, self.empty_mono_args)
+            true -> check_arity(owner, arity, rev_refs, rev_value_flags, self.mono_data_templates[self.mono_data_tmpl_of_decl[owner] - 1])
             _ -> -1
         }
     }
-    machine resolve_args(owner: i32, arity: i32, rev_refs: OmegaMonoArgs, offset: i32, resolved: OmegaMonoArgs) {
+    machine check_arity(owner: i32, arity: i32, rev_refs: OmegaMonoArgs, rev_value_flags: OmegaMonoArgs, tmpl: OmegaMonoDataTemplate) {
+        transition arity == tmpl.param_count {
+            true -> resolve_args(owner, arity, rev_refs, rev_value_flags, tmpl, 0, self.empty_mono_args)
+            _ -> 0
+        }
+    }
+    machine resolve_args(owner: i32, arity: i32, rev_refs: OmegaMonoArgs, rev_value_flags: OmegaMonoArgs, tmpl: OmegaMonoDataTemplate, offset: i32, resolved: OmegaMonoArgs) {
         transition offset < arity {
-            true -> resolve_one(owner, arity, rev_refs, offset, resolved, omega_mono_arg(rev_refs, arity - 1 - offset))
+            true -> resolve_dispatch(owner, arity, rev_refs, rev_value_flags, tmpl, offset, resolved,
+                omega_mono_arg(rev_refs, arity - 1 - offset),
+                omega_mono_arg(rev_value_flags, arity - 1 - offset),
+                omega_mono_arg(tmpl.param_copy, offset))
             _ -> self.intern_generic_data(source, owner, resolved, arity)
         }
     }
-    machine resolve_one(owner: i32, arity: i32, rev_refs: OmegaMonoArgs, offset: i32, resolved: OmegaMonoArgs, arg_ref: i32) {
+    machine resolve_dispatch(owner: i32, arity: i32, rev_refs: OmegaMonoArgs, rev_value_flags: OmegaMonoArgs, tmpl: OmegaMonoDataTemplate, offset: i32, resolved: OmegaMonoArgs, arg_ref: i32, is_val: i32, param_kind: i32) {
+        transition param_kind >= 2 {
+            true -> resolve_static_value(owner, arity, rev_refs, rev_value_flags, tmpl, offset, resolved, arg_ref, is_val, param_kind)
+            _ -> resolve_type_arg(owner, arity, rev_refs, rev_value_flags, tmpl, offset, resolved, arg_ref, is_val)
+        }
+    }
+    machine resolve_static_value(owner: i32, arity: i32, rev_refs: OmegaMonoArgs, rev_value_flags: OmegaMonoArgs, tmpl: OmegaMonoDataTemplate, offset: i32, resolved: OmegaMonoArgs, arg_ref: i32, is_val: i32, param_kind: i32) {
+        transition param_kind == 3 {
+            true -> resolve_args(owner, arity, rev_refs, rev_value_flags, tmpl, offset + 1, omega_set_mono_arg(resolved, offset, -1))
+            _ -> resolve_const_arg(owner, arity, rev_refs, rev_value_flags, tmpl, offset, resolved, arg_ref, is_val)
+        }
+    }
+    machine resolve_const_arg(owner: i32, arity: i32, rev_refs: OmegaMonoArgs, rev_value_flags: OmegaMonoArgs, tmpl: OmegaMonoDataTemplate, offset: i32, resolved: OmegaMonoArgs, arg_ref: i32, is_val: i32) {
+        transition is_val {
+            1 -> resolve_args(owner, arity, rev_refs, rev_value_flags, tmpl, offset + 1,
+                omega_set_mono_arg(resolved, offset, self.expr_static_value_tag(source, arg_ref)))
+            _ -> resolve_const_named(owner, arity, rev_refs, rev_value_flags, tmpl, offset, resolved, self.parser.type_references[arg_ref])
+        }
+    }
+    machine resolve_const_named(owner: i32, arity: i32, rev_refs: OmegaMonoArgs, rev_value_flags: OmegaMonoArgs, tmpl: OmegaMonoDataTemplate, offset: i32, resolved: OmegaMonoArgs, row: OmegaTypeReferenceSyntax) {
+        transition row.kind {
+            OmegaTypeReferenceKind::Named -> resolve_args(owner, arity, rev_refs, rev_value_flags, tmpl, offset + 1,
+                omega_set_mono_arg(resolved, offset, omega_static_value_tag(source, row.payload0, row.payload1)))
+            _ -> 0
+        }
+    }
+    machine resolve_type_arg(owner: i32, arity: i32, rev_refs: OmegaMonoArgs, rev_value_flags: OmegaMonoArgs, tmpl: OmegaMonoDataTemplate, offset: i32, resolved: OmegaMonoArgs, arg_ref: i32, is_val: i32) {
+        transition is_val {
+            0 -> check_type_public(owner, arity, rev_refs, rev_value_flags, tmpl, offset, resolved, arg_ref)
+            _ -> 0
+        }
+    }
+    machine check_type_public(owner: i32, arity: i32, rev_refs: OmegaMonoArgs, rev_value_flags: OmegaMonoArgs, tmpl: OmegaMonoDataTemplate, offset: i32, resolved: OmegaMonoArgs, arg_ref: i32) {
+        transition expose {
+            1 -> check_exposed_arg(owner, arity, rev_refs, rev_value_flags, tmpl, offset, resolved, arg_ref)
+            _ -> resolve_one(owner, arity, rev_refs, rev_value_flags, tmpl, offset, resolved, arg_ref)
+        }
+    }
+    machine check_exposed_arg(owner: i32, arity: i32, rev_refs: OmegaMonoArgs, rev_value_flags: OmegaMonoArgs, tmpl: OmegaMonoDataTemplate, offset: i32, resolved: OmegaMonoArgs, arg_ref: i32) {
+        transition self.public_type(source, arg_ref) {
+            OmegaTypeVisibility::Public -> resolve_one(owner, arity, rev_refs, rev_value_flags, tmpl, offset, resolved, arg_ref)
+            _ -> -1
+        }
+    }
+    machine resolve_one(owner: i32, arity: i32, rev_refs: OmegaMonoArgs, rev_value_flags: OmegaMonoArgs, tmpl: OmegaMonoDataTemplate, offset: i32, resolved: OmegaMonoArgs, arg_ref: i32) {
         let kind: i32 = self.scalar_type(source, arg_ref);
         transition kind > 0 {
-            true -> resolve_args(owner, arity, rev_refs, offset + 1, omega_set_mono_arg(resolved, offset, kind))
+            true -> resolve_args(owner, arity, rev_refs, rev_value_flags, tmpl, offset + 1, omega_set_mono_arg(resolved, offset, kind))
             _ -> 0
         }
     }
@@ -724,47 +894,65 @@ machine OmegaScalarCompiler::intern_generic_data(
     }
     machine check_arity(tmpl: OmegaMonoDataTemplate) {
         transition arity == tmpl.param_count {
-            true -> check_args(tmpl, 0)
+            true -> check_args(tmpl, 0, args)
             _ -> 0
         }
     }
-    machine check_args(tmpl: OmegaMonoDataTemplate, offset: i32) {
+    machine check_args(tmpl: OmegaMonoDataTemplate, offset: i32, norm_args: OmegaMonoArgs) {
         transition offset < arity {
-            true -> check_one_arg(tmpl, offset)
-            _ -> find(tmpl, 0)
+            true -> check_one_arg(tmpl, offset, norm_args, omega_mono_arg(norm_args, offset), omega_mono_arg(tmpl.param_copy, offset))
+            _ -> find(tmpl, 0, norm_args)
         }
     }
-    machine check_one_arg(tmpl: OmegaMonoDataTemplate, offset: i32) {
-        transition self.check_mono_type_arg(source, omega_mono_arg(args, offset), omega_mono_arg(tmpl.param_copy, offset)) {
-            1 -> check_args(tmpl, offset + 1)
+    machine check_one_arg(tmpl: OmegaMonoDataTemplate, offset: i32, norm_args: OmegaMonoArgs, arg_val: i32, param_kind: i32) {
+        transition param_kind >= 2 {
+            true -> check_static_arg(tmpl, offset, norm_args, arg_val, param_kind)
+            _ -> check_type_arg(tmpl, offset, norm_args, arg_val, param_kind)
+        }
+    }
+    machine check_static_arg(tmpl: OmegaMonoDataTemplate, offset: i32, norm_args: OmegaMonoArgs, arg_val: i32, param_kind: i32) {
+        transition arg_val < 0 {
+            true -> normalize_static_arg(tmpl, offset, norm_args, param_kind)
             _ -> 0
         }
     }
-    machine find(tmpl: OmegaMonoDataTemplate, idx: i32) {
+    machine normalize_static_arg(tmpl: OmegaMonoDataTemplate, offset: i32, norm_args: OmegaMonoArgs, param_kind: i32) {
+        transition param_kind == 3 {
+            true -> check_args(tmpl, offset + 1, omega_set_mono_arg(norm_args, offset, -1))
+            _ -> check_args(tmpl, offset + 1, norm_args)
+        }
+    }
+    machine check_type_arg(tmpl: OmegaMonoDataTemplate, offset: i32, norm_args: OmegaMonoArgs, arg_val: i32, param_kind: i32) {
+        transition self.check_mono_type_arg(source, arg_val, param_kind) {
+            1 -> check_args(tmpl, offset + 1, norm_args)
+            _ -> 0
+        }
+    }
+    machine find(tmpl: OmegaMonoDataTemplate, idx: i32, norm_args: OmegaMonoArgs) {
         transition idx < self.mono_data_instance_count {
-            true -> compare(tmpl, idx, self.mono_data_instances[idx])
-            _ -> allocate(tmpl)
+            true -> compare(tmpl, idx, self.mono_data_instances[idx], norm_args)
+            _ -> allocate(tmpl, norm_args)
         }
     }
-    machine compare(tmpl: OmegaMonoDataTemplate, idx: i32, inst: OmegaMonoDataInstance) {
+    machine compare(tmpl: OmegaMonoDataTemplate, idx: i32, inst: OmegaMonoDataInstance, norm_args: OmegaMonoArgs) {
         transition (inst.owner == owner) && (inst.arity == arity) &&
-            (omega_mono_args_equal(inst.args, args) == 1) {
+            (omega_mono_args_equal(inst.args, norm_args) == 1) {
             true -> 1000000 + inst.slot
-            _ -> find(tmpl, idx + 1)
+            _ -> find(tmpl, idx + 1, norm_args)
         }
     }
-    machine allocate(tmpl: OmegaMonoDataTemplate) {
+    machine allocate(tmpl: OmegaMonoDataTemplate, norm_args: OmegaMonoArgs) {
         let slot: i32 = self.parser.data_count + self.application_count;
         transition (slot < 16384) && (self.mono_data_instance_count < 4096) {
-            true -> install(tmpl, slot, self.mono_data_instance_count)
+            true -> install(tmpl, slot, self.mono_data_instance_count, norm_args)
             _ -> 0
         }
     }
-    machine install(tmpl: OmegaMonoDataTemplate, slot: i32, inst_id: i32) {
+    machine install(tmpl: OmegaMonoDataTemplate, slot: i32, inst_id: i32, norm_args: OmegaMonoArgs) {
         self.mono_data_instances[inst_id].owner = owner;
         self.mono_data_instances[inst_id].slot = slot;
         self.mono_data_instances[inst_id].arity = arity;
-        self.mono_data_instances[inst_id].args = args;
+        self.mono_data_instances[inst_id].args = norm_args;
         self.mono_data_instance_count = inst_id + 1;
         self.application_count = self.application_count + 1;
         self.mono_data_of_slot[slot] = inst_id + 1;

@@ -461,7 +461,8 @@ machine OmegaScalarCompiler::public_type(@mutable self, source: @[u8], index: i3
         _ -> OmegaTypeVisibility::Private
     }
     machine application(row: OmegaTypeReferenceSyntax) {
-        transition (self.atomic_cell(source, index) == 1) || ((self.aliases_ready == 1) && (self.record_application(source, row, 1) > 0)) {
+        transition (self.atomic_cell(source, index) == 1) ||
+            ((self.aliases_ready == 1) && ((self.record_application(source, row, 1) > 0) || (self.resolve_generic_data_application(source, row, 1) > 0))) {
             true -> OmegaTypeVisibility::Public
             _ -> OmegaTypeVisibility::Private
         }
