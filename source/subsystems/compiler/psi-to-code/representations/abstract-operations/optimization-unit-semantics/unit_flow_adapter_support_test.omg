@@ -1,0 +1,742 @@
+use storage_and_access.omg as storage_access;
+use unit_flow_adapter.omg as adapter;
+use unit_flow_operations_and_calls.omg as flow_ops;
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_basic_type(
+    type_id: u64,
+    identity_index: u32
+) -> |flow_ops|::StructuralTypeMetadataRow {
+    |flow_ops|::StructuralTypeMetadataRow {
+        type_id: type_id,
+        identity_index: identity_index,
+        declared_owned_multiplicity: |storage_access|::MULT_UNRESTRICTED,
+        ..
+    }
+}
+
+machine make_reference_type(
+    type_id: u64,
+    identity_index: u32,
+    access_origin_slot_count: u64
+) -> |flow_ops|::StructuralTypeMetadataRow {
+    |flow_ops|::StructuralTypeMetadataRow {
+        type_id: type_id,
+        identity_index: identity_index,
+        is_reference: true,
+        reference_slot_count: 1u64,
+        access_origin_slot_count: access_origin_slot_count,
+        declared_owned_multiplicity: |storage_access|::MULT_UNRESTRICTED,
+        ..
+    }
+}
+
+machine make_view_type(
+    type_id: u64,
+    identity_index: u32
+) -> |flow_ops|::StructuralTypeMetadataRow {
+    |flow_ops|::StructuralTypeMetadataRow {
+        type_id: type_id,
+        identity_index: identity_index,
+        is_view_descriptor: true,
+        view_slot_count: 1u64,
+        declared_owned_multiplicity: |storage_access|::MULT_UNRESTRICTED,
+        ..
+    }
+}
+
+machine make_basic_function(
+    machine_id: u64,
+    entry_block_id: u64
+) -> |flow_ops|::FunctionSummaryInputRow {
+    |flow_ops|::FunctionSummaryInputRow {
+        machine_id: machine_id,
+        entry_block_id: entry_block_id,
+        is_unit_result: true,
+        first_structural_param_access: |storage_access|::ACCESS_OWNED,
+        first_structural_param_multiplicity: |storage_access|::MULT_UNRESTRICTED,
+        ..
+    }
+}
+
+machine make_basic_node(
+    block_id: u64,
+    node_index: u32,
+    operation_kind: u8
+) -> |flow_ops|::UnitNodeInputRow {
+    |flow_ops|::UnitNodeInputRow {
+        block_id: block_id,
+        node_index: node_index,
+        operation_kind: operation_kind,
+        source_access: |storage_access|::ACCESS_OWNED,
+        source_exact_location: true,
+        destination_exact_location: true,
+        call_arguments_all_have_contents: true,
+        ..
+    }
+}
+
+machine make_result_node(
+    block_id: u64,
+    node_index: u32,
+    operation_kind: u8,
+    psi_operation_id: u64,
+    result_place_id: u64,
+    result_type_id: u64
+) -> |flow_ops|::UnitNodeInputRow {
+    mutable node: |flow_ops|::UnitNodeInputRow = make_basic_node(block_id, node_index, operation_kind);
+    node.psi_operation_id = psi_operation_id;
+    node.has_structural_result = true;
+    node.result_place_id = result_place_id;
+    node.result_type_id = result_type_id;
+    node
+}
+
+machine make_boundary_call_node(
+    block_id: u64,
+    node_index: u32,
+    boundary_id: u64,
+    result_place_id: u64,
+    result_type_id: u64
+) -> |flow_ops|::UnitNodeInputRow {
+    mutable node: |flow_ops|::UnitNodeInputRow = make_result_node(
+        block_id,
+        node_index,
+        |flow_ops|::OPERATION_BOUNDARY_CALL,
+        boundary_id,
+        result_place_id,
+        result_type_id
+    );
+    node.boundary_id = boundary_id;
+    node
+}
+
+machine make_place_declaration(
+    place_id: u64,
+    kind: u8,
+    block_id: u64,
+    position: u32,
+    producer_operation_id: u64,
+    structural_type_id: u64
+) -> |flow_ops|::StructuralPlaceDeclarationRow {
+    |flow_ops|::StructuralPlaceDeclarationRow {
+        place_id: place_id,
+        kind: kind,
+        block_id: block_id,
+        position: position,
+        producer_operation_id: producer_operation_id,
+        structural_type_id: structural_type_id
+    }
+}
+
+machine make_parameter_row(
+    place_id: u64,
+    position: u32,
+    structural_type_id: u64,
+    access: u8,
+    multiplicity: u8
+) -> |flow_ops|::StructuralParameterRow {
+    |flow_ops|::StructuralParameterRow {
+        place_id: place_id,
+        position: position,
+        structural_type_id: structural_type_id,
+        access: access,
+        multiplicity: multiplicity
+    }
+}
+
+machine make_block_summary(
+    block_id: u64,
+    structural_parameter_count: u64,
+    node_offset: u64,
+    node_count: u64
+) -> |flow_ops|::BlockSummaryInputRow {
+    |flow_ops|::BlockSummaryInputRow {
+        block_id: block_id,
+        scalar_parameter_count: 0u64,
+        structural_parameter_offset: 0u64,
+        structural_parameter_count: structural_parameter_count,
+        node_offset: node_offset,
+        node_count: node_count
+    }
+}
+
+machine make_cohort_slice(
+    place_offset: u64,
+    place_count: u64,
+    parameter_offset: u64,
+    parameter_count: u64,
+    block_offset: u64,
+    block_count: u64
+) -> |adapter|::CohortFunctionSliceRow {
+    |adapter|::CohortFunctionSliceRow {
+        structural_place_offset: place_offset,
+        structural_place_count: place_count,
+        structural_parameter_offset: parameter_offset,
+        structural_parameter_count: parameter_count,
+        block_offset: block_offset,
+        block_count: block_count
+    }
+}
+
+machine make_owned_cleanup_action(
+    edge_id: u64,
+    action_ordinal: u32,
+    is_invoke_owned: bool8,
+    subject_place_id: u64,
+    cleanup_machine_id: u64
+) -> |flow_ops|::CleanupActionInputRow {
+    |flow_ops|::CleanupActionInputRow {
+        edge_id: edge_id,
+        action_ordinal: action_ordinal,
+        is_invoke_owned: is_invoke_owned,
+        subject_place_id: subject_place_id,
+        subject_access: |storage_access|::ACCESS_OWNED,
+        subject_tip_type_id: 3u64,
+        declared_structural_type_id: 3u64,
+        cleanup_machine_id: cleanup_machine_id,
+        ..
+    }
+}
+
+machine make_successor_edge(
+    psi_edge_id: u64,
+    target_block_id: u64,
+    structural_binding_count: u64,
+    cleanup_offset: u64,
+    cleanup_count: u64
+) -> |flow_ops|::SuccessorEdgeInputRow {
+    |flow_ops|::SuccessorEdgeInputRow {
+        psi_edge_id: psi_edge_id,
+        target_block_id: target_block_id,
+        scalar_binding_count: 0u64,
+        scalar_bindings_match_target: true,
+        structural_binding_offset: 0u64,
+        structural_binding_count: structural_binding_count,
+        cleanup_offset: cleanup_offset,
+        cleanup_count: cleanup_count
+    }
+}
+
+machine make_boundary_declaration(
+    boundary_id: u64,
+    execution_kind: u8,
+    has_reference_outputs: bool8
+) -> |flow_ops|::BoundaryDeclarationRow {
+    |flow_ops|::BoundaryDeclarationRow {
+        boundary_id: boundary_id,
+        execution_kind: execution_kind,
+        access_view_slot_path_hash: 0u64,
+        completion_preserves_descriptor_storage: false,
+        has_reference_outputs: has_reference_outputs
+    }
+}
+
+machine make_closed_mutable_argument(
+    place_id: u64
+) -> |flow_ops|::CallArgumentInputRow {
+    |flow_ops|::CallArgumentInputRow {
+        place_id: place_id,
+        access: |storage_access|::ACCESS_MUTABLE_BORROW,
+        shared_mutation_kind: |flow_ops|::SHARED_MUTATION_NONE,
+        tip_shape_kind: |flow_ops|::PAYLOAD_SHAPE_OTHER,
+        tip_is_descriptor: false,
+        storage_is_closed: true,
+        may_write_indirect_contents: false,
+        writable_slot_count: 1u64
+    }
+}
+
+machine initialize_cohort(
+    cohort: @mutable [|flow_ops|::FunctionSummaryInputRow],
+    index: u64
+)
+    requires index <= cohort.length
+    terminates by cohort.length - index
+{
+    match index < cohort.length {
+        true -> {
+            cohort[index] = make_basic_function(cohort.length - index, 1u64);
+            initialize_cohort(cohort, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine adapt_cohort_with_cleanups(
+    outputs: @mutable [|flow_ops|::UnitGraphOutput],
+    machine_ids: @mutable [u64],
+    types: @[|flow_ops|::StructuralTypeMetadataRow],
+    cohort_functions: @[|flow_ops|::FunctionSummaryInputRow],
+    function_slices: @[|adapter|::CohortFunctionSliceRow],
+    slot_kind: u8,
+    declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    function_parameters: @[|flow_ops|::StructuralParameterRow],
+    blocks: @[|flow_ops|::BlockSummaryInputRow],
+    nodes: @[|flow_ops|::UnitNodeInputRow],
+    successor_edges: @[|flow_ops|::SuccessorEdgeInputRow],
+    cleanup_actions: @[|flow_ops|::CleanupActionInputRow]
+) -> u8 {
+    mutable declarations_scratch: [|flow_ops|::StructuralPlaceDeclarationRow; 65];
+    let empty_zeroed: [|flow_ops|::ZeroedCaseTemplateRow; 0] = [];
+    let empty_sum_slots: [|flow_ops|::SumCaseSlotRow; 0] = [];
+    let empty_boundaries: [|flow_ops|::BoundaryDeclarationRow; 0] = [];
+    let empty_formal_scalars: [|flow_ops|::ScalarParameterTypeRow; 0] = [];
+    let empty_actual_scalars: [|flow_ops|::ScalarArgumentInputRow; 0] = [];
+    let empty_block_parameters: [|flow_ops|::StructuralParameterRow; 0] = [];
+    let empty_call_arguments: [|flow_ops|::CallArgumentInputRow; 0] = [];
+    let empty_bindings: [|flow_ops|::StructuralBindingInputRow; 0] = [];
+    let empty_indices: [u64; 0] = [];
+    let empty_cases: [|flow_ops|::CaseSuccessorInputRow; 0] = [];
+
+    |adapter|::adapt_cohort_units(
+        outputs,
+        machine_ids,
+        @mutable declarations_scratch[..],
+        types,
+        @empty_zeroed[..],
+        @empty_sum_slots[..],
+        @empty_boundaries[..],
+        cohort_functions,
+        function_slices,
+        @empty_formal_scalars[..],
+        @empty_actual_scalars[..],
+        slot_kind,
+        declarations,
+        function_parameters,
+        blocks,
+        @empty_block_parameters[..],
+        nodes,
+        @empty_call_arguments[..],
+        successor_edges,
+        @empty_bindings[..],
+        @empty_indices[..],
+        @empty_cases[..],
+        cleanup_actions
+    )
+}
+
+machine adapt_single_unit_minimal(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    types: @[|flow_ops|::StructuralTypeMetadataRow],
+    cohort_functions: @[|flow_ops|::FunctionSummaryInputRow],
+    current_function: |flow_ops|::FunctionSummaryInputRow,
+    slot_kind: u8,
+    track_native_address_effects: bool8,
+    declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    function_parameters: @[|flow_ops|::StructuralParameterRow],
+    blocks: @[|flow_ops|::BlockSummaryInputRow],
+    block_parameters: @[|flow_ops|::StructuralParameterRow],
+    nodes: @[|flow_ops|::UnitNodeInputRow]
+) -> u8 {
+    mutable declarations_scratch: [|flow_ops|::StructuralPlaceDeclarationRow; 65];
+    let empty_zeroed: [|flow_ops|::ZeroedCaseTemplateRow; 0] = [];
+    let empty_sum_slots: [|flow_ops|::SumCaseSlotRow; 0] = [];
+    let empty_boundaries: [|flow_ops|::BoundaryDeclarationRow; 0] = [];
+    let empty_formal_scalars: [|flow_ops|::ScalarParameterTypeRow; 0] = [];
+    let empty_actual_scalars: [|flow_ops|::ScalarArgumentInputRow; 0] = [];
+    let empty_call_arguments: [|flow_ops|::CallArgumentInputRow; 0] = [];
+    let empty_successors: [|flow_ops|::SuccessorEdgeInputRow; 0] = [];
+    let empty_bindings: [|flow_ops|::StructuralBindingInputRow; 0] = [];
+    let empty_indices: [u64; 0] = [];
+    let empty_cases: [|flow_ops|::CaseSuccessorInputRow; 0] = [];
+    let empty_cleanups: [|flow_ops|::CleanupActionInputRow; 0] = [];
+
+    |adapter|::adapt_function_unit(
+        output,
+        @mutable declarations_scratch[..],
+        types,
+        @empty_zeroed[..],
+        @empty_sum_slots[..],
+        @empty_boundaries[..],
+        cohort_functions,
+        @empty_formal_scalars[..],
+        @empty_actual_scalars[..],
+        current_function,
+        slot_kind,
+        track_native_address_effects,
+        declarations,
+        function_parameters,
+        blocks,
+        block_parameters,
+        nodes,
+        @empty_call_arguments[..],
+        @empty_successors[..],
+        @empty_bindings[..],
+        @empty_indices[..],
+        @empty_cases[..],
+        @empty_cleanups[..]
+    )
+}
+
+machine adapt_single_unit_with_cases(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    types: @[|flow_ops|::StructuralTypeMetadataRow],
+    zeroed_templates: @[|flow_ops|::ZeroedCaseTemplateRow],
+    sum_case_slots: @[|flow_ops|::SumCaseSlotRow],
+    cohort_functions: @[|flow_ops|::FunctionSummaryInputRow],
+    current_function: |flow_ops|::FunctionSummaryInputRow,
+    slot_kind: u8,
+    declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    blocks: @[|flow_ops|::BlockSummaryInputRow],
+    nodes: @[|flow_ops|::UnitNodeInputRow]
+) -> u8 {
+    mutable declarations_scratch: [|flow_ops|::StructuralPlaceDeclarationRow; 65];
+    let empty_boundaries: [|flow_ops|::BoundaryDeclarationRow; 0] = [];
+    let empty_formal_scalars: [|flow_ops|::ScalarParameterTypeRow; 0] = [];
+    let empty_actual_scalars: [|flow_ops|::ScalarArgumentInputRow; 0] = [];
+    let empty_parameters: [|flow_ops|::StructuralParameterRow; 0] = [];
+    let empty_call_arguments: [|flow_ops|::CallArgumentInputRow; 0] = [];
+    let empty_successors: [|flow_ops|::SuccessorEdgeInputRow; 0] = [];
+    let empty_bindings: [|flow_ops|::StructuralBindingInputRow; 0] = [];
+    let empty_indices: [u64; 0] = [];
+    let empty_cases: [|flow_ops|::CaseSuccessorInputRow; 0] = [];
+    let empty_cleanups: [|flow_ops|::CleanupActionInputRow; 0] = [];
+
+    |adapter|::adapt_function_unit(
+        output,
+        @mutable declarations_scratch[..],
+        types,
+        zeroed_templates,
+        sum_case_slots,
+        @empty_boundaries[..],
+        cohort_functions,
+        @empty_formal_scalars[..],
+        @empty_actual_scalars[..],
+        current_function,
+        slot_kind,
+        false,
+        declarations,
+        @empty_parameters[..],
+        blocks,
+        @empty_parameters[..],
+        nodes,
+        @empty_call_arguments[..],
+        @empty_successors[..],
+        @empty_bindings[..],
+        @empty_indices[..],
+        @empty_cases[..],
+        @empty_cleanups[..]
+    )
+}
+
+machine adapt_single_unit_with_boundaries(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    types: @[|flow_ops|::StructuralTypeMetadataRow],
+    boundaries: @[|flow_ops|::BoundaryDeclarationRow],
+    cohort_functions: @[|flow_ops|::FunctionSummaryInputRow],
+    formal_scalars: @[|flow_ops|::ScalarParameterTypeRow],
+    actual_scalars: @[|flow_ops|::ScalarArgumentInputRow],
+    current_function: |flow_ops|::FunctionSummaryInputRow,
+    slot_kind: u8,
+    declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    function_parameters: @[|flow_ops|::StructuralParameterRow],
+    blocks: @[|flow_ops|::BlockSummaryInputRow],
+    nodes: @[|flow_ops|::UnitNodeInputRow],
+    call_arguments: @[|flow_ops|::CallArgumentInputRow]
+) -> u8 {
+    mutable declarations_scratch: [|flow_ops|::StructuralPlaceDeclarationRow; 65];
+    let empty_zeroed: [|flow_ops|::ZeroedCaseTemplateRow; 0] = [];
+    let empty_sum_slots: [|flow_ops|::SumCaseSlotRow; 0] = [];
+    let empty_block_parameters: [|flow_ops|::StructuralParameterRow; 0] = [];
+    let empty_successors: [|flow_ops|::SuccessorEdgeInputRow; 0] = [];
+    let empty_bindings: [|flow_ops|::StructuralBindingInputRow; 0] = [];
+    let empty_indices: [u64; 0] = [];
+    let empty_cases: [|flow_ops|::CaseSuccessorInputRow; 0] = [];
+    let empty_cleanups: [|flow_ops|::CleanupActionInputRow; 0] = [];
+
+    |adapter|::adapt_function_unit(
+        output,
+        @mutable declarations_scratch[..],
+        types,
+        @empty_zeroed[..],
+        @empty_sum_slots[..],
+        boundaries,
+        cohort_functions,
+        formal_scalars,
+        actual_scalars,
+        current_function,
+        slot_kind,
+        false,
+        declarations,
+        function_parameters,
+        blocks,
+        @empty_block_parameters[..],
+        nodes,
+        call_arguments,
+        @empty_successors[..],
+        @empty_bindings[..],
+        @empty_indices[..],
+        @empty_cases[..],
+        @empty_cleanups[..]
+    )
+}
+
+machine adapt_single_unit_with_successors(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    types: @[|flow_ops|::StructuralTypeMetadataRow],
+    cohort_functions: @[|flow_ops|::FunctionSummaryInputRow],
+    current_function: |flow_ops|::FunctionSummaryInputRow,
+    slot_kind: u8,
+    declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    function_parameters: @[|flow_ops|::StructuralParameterRow],
+    blocks: @[|flow_ops|::BlockSummaryInputRow],
+    block_parameters: @[|flow_ops|::StructuralParameterRow],
+    nodes: @[|flow_ops|::UnitNodeInputRow],
+    successor_edges: @[|flow_ops|::SuccessorEdgeInputRow],
+    structural_bindings: @[|flow_ops|::StructuralBindingInputRow],
+    binding_indices: @[u64],
+    case_successors: @[|flow_ops|::CaseSuccessorInputRow]
+) -> u8 {
+    mutable declarations_scratch: [|flow_ops|::StructuralPlaceDeclarationRow; 65];
+    let empty_zeroed: [|flow_ops|::ZeroedCaseTemplateRow; 0] = [];
+    let empty_sum_slots: [|flow_ops|::SumCaseSlotRow; 0] = [];
+    let empty_boundaries: [|flow_ops|::BoundaryDeclarationRow; 0] = [];
+    let empty_formal_scalars: [|flow_ops|::ScalarParameterTypeRow; 0] = [];
+    let empty_actual_scalars: [|flow_ops|::ScalarArgumentInputRow; 0] = [];
+    let empty_call_arguments: [|flow_ops|::CallArgumentInputRow; 0] = [];
+    let empty_cleanups: [|flow_ops|::CleanupActionInputRow; 0] = [];
+
+    |adapter|::adapt_function_unit(
+        output,
+        @mutable declarations_scratch[..],
+        types,
+        @empty_zeroed[..],
+        @empty_sum_slots[..],
+        @empty_boundaries[..],
+        cohort_functions,
+        @empty_formal_scalars[..],
+        @empty_actual_scalars[..],
+        current_function,
+        slot_kind,
+        false,
+        declarations,
+        function_parameters,
+        blocks,
+        block_parameters,
+        nodes,
+        @empty_call_arguments[..],
+        successor_edges,
+        structural_bindings,
+        binding_indices,
+        case_successors,
+        @empty_cleanups[..]
+    )
+}
+
+machine register_places_only(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    types: @[|flow_ops|::StructuralTypeMetadataRow],
+    declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
+    function_parameters: @[|flow_ops|::StructuralParameterRow]
+) -> u8 {
+    mutable declarations_scratch: [|flow_ops|::StructuralPlaceDeclarationRow; 65];
+    let empty_blocks: [|flow_ops|::BlockSummaryInputRow; 0] = [];
+    let empty_block_parameters: [|flow_ops|::StructuralParameterRow; 0] = [];
+    let empty_nodes: [|flow_ops|::UnitNodeInputRow; 0] = [];
+    |flow_ops|::reset_unit_graph_output(output, 1u64, 1u64, false, false);
+    |adapter|::register_unit_structural_places(
+        output,
+        @mutable declarations_scratch[..],
+        types,
+        declarations,
+        0u64,
+        declarations.length,
+        function_parameters,
+        0u64,
+        function_parameters.length,
+        @empty_blocks[..],
+        0u64,
+        0u64,
+        @empty_block_parameters[..],
+        @empty_nodes[..]
+    )
+}
+
+machine insert_invocation_checked(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    block_id: u64,
+    node_index: u32,
+    owner_kind: u8,
+    owner_id: u64,
+    action_ordinal: u32,
+    callee_machine_id: u64
+) -> u8
+    crashes? Trap
+{
+    transition output.place_count <= output.places.length && output.flow_step_count <= output.flow_steps.length && output.flow_edge_count <= output.flow_edges.length
+            && output.case_constructor_count <= output.case_constructors.length && output.case_successor_count <= output.case_successors.length
+            && output.call_count <= output.calls.length && output.origination_count <= output.originations.length && output.normal_exit_count <= output.normal_exits.length
+            && output.return_count <= output.returns.length && output.index_literal_count <= output.index_literals.length && output.storage_derivation_count <= output.storage_derivations.length
+            && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length {
+        true -> |flow_ops|::insert_invocation(output, block_id, node_index, owner_kind, owner_id, action_ordinal, callee_machine_id),
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine record_structural_result_checked(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    types: @[|flow_ops|::StructuralTypeMetadataRow],
+    slot_kind: u8,
+    block_id: u64,
+    node_index: u32,
+    result_place_id: u64,
+    result_type_id: u64
+) -> u8
+    crashes? Trap
+{
+    mutable accumulator: |flow_ops|::NodeFlowStepAccumulator = |flow_ops|::NodeFlowStepAccumulator { .. };
+    transition output.place_count <= output.places.length && output.flow_step_count <= output.flow_steps.length && output.flow_edge_count <= output.flow_edges.length
+            && output.case_constructor_count <= output.case_constructors.length && output.case_successor_count <= output.case_successors.length
+            && output.call_count <= output.calls.length && output.origination_count <= output.originations.length && output.normal_exit_count <= output.normal_exits.length
+            && output.return_count <= output.returns.length && output.index_literal_count <= output.index_literals.length && output.storage_derivation_count <= output.storage_derivations.length
+            && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length {
+        true -> |flow_ops|::record_structural_result(output, types, slot_kind, block_id, node_index, result_place_id, result_type_id, @mutable accumulator),
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_place_definition(
+    output: @|flow_ops|::UnitGraphOutput,
+    index: u64,
+    expected_place_id: u64,
+    expected_definition_kind: u8
+)
+    crashes? Trap
+{
+    match index < output.places.length {
+        true -> {
+            require_true(output.places[index].place_id == expected_place_id);
+            require_true(output.places[index].definition_kind == expected_definition_kind);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_place_producer(
+    output: @|flow_ops|::UnitGraphOutput,
+    index: u64,
+    expected_place_id: u64,
+    expected_producer_node_index: u32
+)
+    crashes? Trap
+{
+    match index < output.places.length {
+        true -> {
+            require_true(output.places[index].place_id == expected_place_id);
+            require_true(output.places[index].has_producer);
+            require_true(output.places[index].producer_node_index == expected_producer_node_index);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_cleanup_call_at(
+    output: @|flow_ops|::UnitGraphOutput,
+    index: u64,
+    expected_owner_id: u64,
+    expected_action_ordinal: u32
+)
+    crashes? Trap
+{
+    match index < output.calls.length {
+        true -> {
+            require_true(output.calls[index].owner_kind == |flow_ops|::INVOCATION_OWNER_CLEANUP);
+            require_true(output.calls[index].owner_id == expected_owner_id);
+            require_true(output.calls[index].action_ordinal == expected_action_ordinal);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_case_constructor_at(
+    output: @|flow_ops|::UnitGraphOutput,
+    index: u64,
+    expected_case_id: u64
+)
+    crashes? Trap
+{
+    match index < output.case_constructors.length {
+        true -> {
+            require_true(output.case_constructors[index].case_id == expected_case_id);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_step_derivations(
+    output: @|flow_ops|::UnitGraphOutput,
+    index: u64,
+    expected_derivation_count: u64,
+    expected_authority_count: u64
+)
+    crashes? Trap
+{
+    match index < output.flow_steps.length {
+        true -> {
+            require_true(output.flow_steps[index].derivation_count == expected_derivation_count);
+            require_true(output.flow_steps[index].authority_derivation_count == expected_authority_count);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_step_escape(
+    output: @|flow_ops|::UnitGraphOutput,
+    index: u64,
+    expected_may_escape: bool8
+)
+    crashes? Trap
+{
+    match index < output.flow_steps.length {
+        true -> {
+            require_true(output.flow_steps[index].may_escape == expected_may_escape);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_index_literal_at(
+    output: @|flow_ops|::UnitGraphOutput,
+    index: u64,
+    expected_value_id: u64
+)
+    crashes? Trap
+{
+    match index < output.index_literals.length {
+        true -> {
+            require_true(output.index_literals[index].value_id == expected_value_id);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}

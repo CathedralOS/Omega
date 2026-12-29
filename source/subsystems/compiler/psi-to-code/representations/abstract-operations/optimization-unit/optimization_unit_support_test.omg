@@ -1,0 +1,369 @@
+use {function_identity}/function_identity.omg;
+use {wire}/hashes/digest_encoder.omg;
+use graph/dominance.omg;
+use graph/proof_and_graph.omg;
+use graph/seed_construction.omg;
+use identity/identity_and_unoptimized.omg;
+use identity/proposition_identity.omg;
+use identity/operation_and_unit_identity.omg;
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine fill_byte(
+    buffer: @mutable [u8],
+    value: u8,
+    byte_index: u64
+)
+    requires byte_index <= buffer.length
+    terminates by buffer.length - byte_index
+{
+    match byte_index < buffer.length {
+        false -> {},
+        true -> {
+            buffer[byte_index] = value;
+            fill_byte(buffer, value, byte_index + 1u64)
+        }
+    };
+}
+
+machine sample_ascending_digest(
+    byte0: u8,
+    byte1: u8,
+    byte2: u8,
+    byte3: u8
+) -> [u8; 32] {
+    [
+        byte0,
+        byte1,
+        byte2,
+        byte3,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8,
+        20u8,
+        21u8,
+        22u8,
+        23u8,
+        24u8,
+        25u8,
+        26u8,
+        27u8,
+        28u8,
+        29u8,
+        30u8,
+        31u8,
+        32u8
+    ]
+}
+
+machine fixed_int_type(
+    is_signed: bool8,
+    bits: u16
+) -> |proposition_identity|::WireIntType {
+    |proposition_identity|::WireIntType {
+        carrier: |identity_and_unoptimized|::CARRIER_FIXED,
+        is_signed: is_signed,
+        bits: bits
+    }
+}
+
+machine scalar_int_type(
+    int_type: |proposition_identity|::WireIntType
+) -> |proposition_identity|::WireScalarType {
+    |proposition_identity|::WireScalarType {
+        kind: |proposition_identity|::SCALAR_INTEGER,
+        int_type: int_type,
+        float_fmt: 0u8,
+        callable_contract: 0u64
+    }
+}
+
+machine obligation_fact_record(
+    identity: [u8; 32],
+    psi: |function_identity|::TerminalPsiIdentity,
+    bundle_fingerprint: [u8; 32],
+    owner_kind: u8
+) -> |proof_and_graph|::AcceptedObligationFactRecord {
+    |proof_and_graph|::AcceptedObligationFactRecord {
+        identity: identity,
+        psi: psi,
+        proof_bundle_fp: bundle_fingerprint,
+        machine: 10u64,
+        owner_kind: owner_kind,
+        owner_id: 100u64,
+        obligation: 1u64,
+        prop_offset: 0u64,
+        prop_len: 4u64,
+        has_scalar_receiving: false,
+        recv_offset: 0u64,
+        recv_len: 0u64
+    }
+}
+
+machine structural_type_entry(
+    type_id: u64,
+    shape_kind: u8,
+    referent_or_element: u64,
+    access: u8,
+    member_count: u64
+) -> |proof_and_graph|::StructuralTypeEntry {
+    |proof_and_graph|::StructuralTypeEntry {
+        type_id: type_id,
+        shape_kind: shape_kind,
+        referent_or_element: referent_or_element,
+        access: access,
+        member_offset: 0u64,
+        member_count: member_count
+    }
+}
+
+machine path_segment(
+    kind: u8,
+    id_or_index: u64
+) -> |proof_and_graph|::PathSegment {
+    |proof_and_graph|::PathSegment { kind: kind, id_or_index: id_or_index }
+}
+
+machine scalar_term_node(
+    kind: u8,
+    id_or_root: u64,
+    child_a: u32,
+    child_b: u32,
+    steps_len: u32,
+    scalar_u64: |proposition_identity|::WireScalarType,
+    unsigned_64: |proposition_identity|::WireIntType,
+    signed_64: |proposition_identity|::WireIntType,
+    int_val: |proposition_identity|::WireInt128,
+    clause_decl: |proposition_identity|::WireClauseDecl
+) -> |proposition_identity|::WireScalarTermNode {
+    |proposition_identity|::WireScalarTermNode {
+        kind: kind,
+        id_or_root: id_or_root,
+        scalar_type: scalar_u64,
+        int_type_a: unsigned_64,
+        int_type_b: signed_64,
+        int_val: int_val,
+        child_a: child_a,
+        child_b: child_b,
+        steps_len: steps_len,
+        clause_decl: clause_decl,
+        ..
+    }
+}
+
+machine prop_node(
+    kind: u8,
+    u8_b: u8,
+    child_a: u32,
+    child_b: u32,
+    children_len: u32,
+    target_int: |proposition_identity|::WireIntType,
+    float_contract: |proposition_identity|::WireFloatContract,
+    float_sem: |proposition_identity|::WireFloatSemContract
+) -> |proposition_identity|::WirePropNode {
+    |proposition_identity|::WirePropNode {
+        kind: kind,
+        u8_b: u8_b,
+        child_a: child_a,
+        child_b: child_b,
+        children_len: children_len,
+        target_int: target_int,
+        float_contract: float_contract,
+        float_sem: float_sem,
+        ..
+    }
+}
+
+machine wire_accepted_fact(
+    digest: [u8; 32],
+    owner_kind: u8,
+    has_scalar_receiving: bool8,
+    recv_len: u32
+) -> |operation_and_unit_identity|::WireAcceptedFact {
+    |operation_and_unit_identity|::WireAcceptedFact {
+        identity: digest,
+        vocabulary_marker: 5u16,
+        program_fingerprint: digest,
+        proof_bundle_fingerprint: digest,
+        machine_id: 1u64,
+        owner_kind: owner_kind,
+        owner_id: 10u64,
+        obligation_id: 20u64,
+        prop_start: 0u32,
+        prop_len: 4u32,
+        has_scalar_receiving: has_scalar_receiving,
+        recv_start: 0u32,
+        recv_len: recv_len
+    }
+}
+
+machine fill_chain65(
+    chain_blocks: @mutable [u64],
+    chain_offsets: @mutable [u32],
+    chain_sources: @mutable [u32],
+    index: u64
+)
+    requires index <= 65u64 && 65u64 <= chain_blocks.length && 66u64 <= chain_offsets.length && 64u64 <= chain_sources.length
+    terminates by 65u64 - index
+{
+    match index < 65u64 {
+        true -> {
+            chain_blocks[index] = 101u64 + index * 3u64;
+            chain_offsets[index] = index as u32;
+            match index < 64u64 {
+                true -> {
+                    chain_sources[index] = (index + 1u64) as u32;
+                },
+                false -> {}
+            };
+            fill_chain65(chain_blocks, chain_offsets, chain_sources, index + 1u64)
+        },
+        false -> {
+            chain_offsets[65u64] = 64u32;
+        }
+    };
+}
+
+machine check_chain65(
+    rows: @[u64],
+    chain_blocks: @[u64],
+    right: u64
+)
+    requires right <= 65u64 && 65u64 <= chain_blocks.length && 130u64 <= rows.length
+    crashes? Trap
+    terminates by 65u64 - right
+{
+    match right < 65u64 {
+        true -> {
+            require_true((rows[right * 2u64 + 1u64] >> 1u64) == 0u64);
+            require_true(|dominance|::dom_contains_slices(chain_blocks, 2u64, rows, chain_blocks[right], chain_blocks[right]));
+            require_true(|dominance|::dom_contains_slices(chain_blocks, 2u64, rows, chain_blocks[right], chain_blocks[64u64]));
+            match right > 0u64 {
+                true -> {
+                    require_true(!|dominance|::dom_contains_slices(chain_blocks, 2u64, rows, chain_blocks[right], chain_blocks[right - 1u64]));
+                },
+                false -> {}
+            };
+            check_chain65(rows, chain_blocks, right + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine init_192_diamond_loop(
+    blocks: @mutable [u64],
+    incoming_offsets: @mutable [u32],
+    incoming_sources: @mutable [u32],
+    index: u64
+)
+    requires
+    blocks.length == 192u64 && incoming_offsets.length == 193u64 && incoming_sources.length == 193u64 && index <= 192u64
+    terminates by 192u64 - index
+{
+    match index < 192u64 {
+        true -> {
+            blocks[index] = 101u64 + index * 3u64;
+            match index == 0u64 {
+                true -> {
+                    incoming_offsets[0u64] = 0u32;
+                },
+                false ->
+                    match index == 1u64 {
+                        true -> {
+                            incoming_offsets[1u64] = 0u32;
+                            incoming_sources[0u64] = 0u32;
+                        },
+                        false ->
+                            match index == 2u64 {
+                                true -> {
+                                    incoming_offsets[2u64] = 1u32;
+                                    incoming_sources[1u64] = 0u32;
+                                },
+                                false ->
+                                    match index == 3u64 {
+                                        true -> {
+                                            incoming_offsets[3u64] = 2u32;
+                                            incoming_sources[2u64] = 1u32;
+                                            incoming_sources[3u64] = 2u32;
+                                            incoming_sources[4u64] = 191u32;
+                                        },
+                                        false -> {
+                                            let edge_position: u64 = index + 1u64;
+                                            incoming_offsets[index] = edge_position as u32;
+                                            incoming_sources[edge_position] = (index - 1u64) as u32;
+                                        }
+                                    }
+                            }
+                    }
+            };
+            init_192_diamond_loop(blocks, incoming_offsets, incoming_sources, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine init_80_seed_inputs(
+    blocks: @mutable [|seed_construction|::SeedBlockInput],
+    claims: @mutable [|seed_construction|::SeedEntryClaim],
+    operations: @mutable [|seed_construction|::SeedOperationPlace],
+    index: u64
+)
+    requires
+    blocks.length == 80u64 && claims.length == 80u64 && operations.length == 80u64 && index <= 80u64
+    terminates by 80u64 - index
+{
+    match index < 80u64 {
+        false -> {},
+        true -> {
+            let reverse_index: u64 = 79u64 - index;
+            blocks[index] = |seed_construction|::SeedBlockInput {
+                block_id: 10u64 + index,
+                parameter_count: 1u64,
+                operation_count: 1u64
+            };
+            claims[index] = |seed_construction|::SeedEntryClaim {
+                input_place: 1000u64 + reverse_index,
+                claim_id: 5000u64 + reverse_index
+            };
+            operations[index] = |seed_construction|::SeedOperationPlace { place_id: 1000u64 + index, has_obligation: true };
+            init_80_seed_inputs(blocks, claims, operations, index + 1u64)
+        }
+    };
+}
+
+machine encode_atomic_event_digest(
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    domain: @[u8],
+    event: |operation_and_unit_identity|::WireAtomicEvent,
+    location_bytes: @[u8],
+    output_bytes: @[u8]
+) -> [u8; 32]
+    crashes? Trap
+{
+    |digest_encoder|::dde_init(encoder, domain);
+    require_true(|operation_and_unit_identity|::encode_atomic_event(encoder, event, location_bytes, output_bytes));
+    |digest_encoder|::dde_finish(encoder)
+}

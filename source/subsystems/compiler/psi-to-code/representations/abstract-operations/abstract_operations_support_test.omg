@@ -1,0 +1,459 @@
+use {function_identity}/function_identity.omg;
+use {native_optimization_unit}/graph/proof_and_graph.omg;
+use abstract_operation_program.omg;
+use abstract_operations.omg;
+use operations/calls.omg;
+use semantics/atomic_coherence.omg;
+use semantics/quotients.omg;
+use semantics/storage_mutations.omg;
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine block_span(
+    op_start: u64,
+    op_count: u64,
+    pred_start: u64,
+    pred_count: u64
+) -> |atomic_coherence|::BlockSpan {
+    |atomic_coherence|::BlockSpan {
+        op_start: op_start,
+        op_count: op_count,
+        pred_start: pred_start,
+        pred_count: pred_count
+    }
+}
+
+machine atomic_write_op(
+    psi_operation: u32,
+    location_id: u32
+) -> |atomic_coherence|::AtomicOpRow {
+    |atomic_coherence|::AtomicOpRow {
+        psi_operation: psi_operation,
+        is_atomic_event: true,
+        observes_resident: false,
+        joins_modification_order: true,
+        location_id: location_id,
+        invalidates_location: false
+    }
+}
+
+machine atomic_load_op(
+    psi_operation: u32,
+    location_id: u32
+) -> |atomic_coherence|::AtomicOpRow {
+    |atomic_coherence|::AtomicOpRow {
+        psi_operation: psi_operation,
+        is_atomic_event: true,
+        observes_resident: true,
+        joins_modification_order: false,
+        location_id: location_id,
+        invalidates_location: false
+    }
+}
+
+machine invalidating_effect_op(
+    psi_operation: u32,
+    location_id: u32
+) -> |atomic_coherence|::AtomicOpRow {
+    |atomic_coherence|::AtomicOpRow {
+        psi_operation: psi_operation,
+        is_atomic_event: false,
+        observes_resident: false,
+        joins_modification_order: false,
+        location_id: location_id,
+        invalidates_location: true
+    }
+}
+
+machine atomic_event(
+    psi_operation: u32,
+    block_idx: u32,
+    position: u32,
+    location_id: u32,
+    joins_modification_order: bool8
+) -> |atomic_coherence|::AtomicEventInfo {
+    |atomic_coherence|::AtomicEventInfo {
+        psi_operation: psi_operation,
+        block_idx: block_idx,
+        position: position,
+        location_id: location_id,
+        joins_modification_order: joins_modification_order
+    }
+}
+
+machine residency_source(
+    kind: u8,
+    operation: u32
+) -> |atomic_coherence|::AtomicResidencySource {
+    |atomic_coherence|::AtomicResidencySource { kind: kind, operation: operation }
+}
+
+machine residency_edge(
+    kind: u8,
+    operation: u32,
+    alt_start: u64,
+    alt_count: u64
+) -> |atomic_coherence|::AtomicResidencyEdge {
+    |atomic_coherence|::AtomicResidencyEdge {
+        kind: kind,
+        operation: operation,
+        alt_start: alt_start,
+        alt_count: alt_count
+    }
+}
+
+machine structural_param(
+    place: u64,
+    position: u32,
+    structural_type: u64,
+    access: u8
+) -> |calls|::StructuralParamRow {
+    |calls|::StructuralParamRow {
+        place: place,
+        position: position,
+        structural_type: structural_type,
+        multiplicity: 0u8,
+        access: access
+    }
+}
+
+machine quotient_adaptation(
+    copy_op: u64,
+    source: u64,
+    source_type: u64,
+    result: u64,
+    result_type: u64,
+    license_kind: u8
+) -> |quotients|::QuotientAdaptationRow {
+    |quotients|::QuotientAdaptationRow {
+        machine_id: 1u64,
+        copy_op: copy_op,
+        source: source,
+        source_type: source_type,
+        result: result,
+        result_type: result_type,
+        representation: 0u32,
+        license_kind: license_kind,
+        license_operation: 0u32,
+        license_position: 0u32
+    }
+}
+
+machine quotient_result(
+    place: u64,
+    structural_type: u64,
+    multiplicity: u8
+) -> |quotients|::QuotientResultSummary {
+    |quotients|::QuotientResultSummary {
+        place: place,
+        structural_type: structural_type,
+        multiplicity: multiplicity,
+        ..
+    }
+}
+
+machine publication_trace_row(
+    operation_id: u32,
+    event_kind: u8,
+    ordering: u8,
+    reads_from: u32,
+    preceded_by_publish_fence: bool8,
+    followed_by_receive_fence: bool8
+) -> |atomic_coherence|::PublicationTraceRow {
+    |atomic_coherence|::PublicationTraceRow {
+        operation_id: operation_id,
+        event_kind: event_kind,
+        ordering: ordering,
+        location_id: 1u32,
+        reads_from: reads_from,
+        preceded_by_publish_fence: preceded_by_publish_fence,
+        followed_by_receive_fence: followed_by_receive_fence
+    }
+}
+
+machine carrier_segment(
+    kind: u8,
+    payload: u64
+) -> |storage_mutations|::CarrierSegment {
+    |storage_mutations|::CarrierSegment { kind: kind, payload: payload }
+}
+
+machine check_single_mutation(
+    operation: |storage_mutations|::MutationOperationDescriptor,
+    expected_place: u64,
+    expected_start: u64,
+    expected_count: u64,
+    expected_field: u64
+)
+    crashes? Trap
+{
+    let empty_arguments: [|storage_mutations|::StructuralArgumentDescriptor; 0] = [];
+    let mutation: |storage_mutations|::StorageMutation = |storage_mutations|::next_storage_mutation(@operation, @empty_arguments[..], 0u64);
+    require_true(mutation.place_id == expected_place && mutation.field_id == expected_field);
+    require_true(mutation.segment_start == expected_start && mutation.segment_count == expected_count);
+    require_true((mutation.resume_at != 0u64) == (expected_place != 0u64));
+    let end: |storage_mutations|::StorageMutation = |storage_mutations|::next_storage_mutation(@operation, @empty_arguments[..], mutation.resume_at);
+    require_true(end.resume_at == 0u64 && end.place_id == 0u64);
+}
+
+machine check_path_alternatives_claim(
+    reached: @[|atomic_coherence|::ReachingWrite],
+    covered: @mutable [u8],
+    reached_count: u64,
+    events: @[|atomic_coherence|::AtomicEventInfo],
+    sources: @[|atomic_coherence|::AtomicResidencySource]
+) -> u32
+    requires reached_count <= reached.length
+{
+    let edge: |atomic_coherence|::AtomicResidencyEdge = residency_edge(|atomic_coherence|::EDGE_PATH_ALTERNATIVES, 0u32, 0u64, sources.length);
+    let dominance: [bool8; 1] = [true];
+    |atomic_coherence|::residency_edge_violation_with_scratch(
+        true,
+        0u32,
+        1u32,
+        1u32,
+        edge,
+        events,
+        sources,
+        @dominance[..],
+        1u64,
+        reached,
+        reached_count,
+        false,
+        covered
+    )
+}
+
+machine fill_effects(
+    reached: @mutable [|atomic_coherence|::ReachingWrite],
+    sources: @mutable [|atomic_coherence|::AtomicResidencySource],
+    index: u64
+)
+    requires index <= 32u64 && 32u64 <= reached.length && 33u64 <= sources.length
+    terminates by 32u64 - index
+{
+    let operation: u32 = (index + 1u64) as u32;
+    sources[index] = residency_source(|atomic_coherence|::SOURCE_AFTER_EFFECT, operation);
+    match index < 32u64 {
+        true -> {
+            reached[index] = |atomic_coherence|::ReachingWrite {
+                kind: |atomic_coherence|::WRITE_EFFECT,
+                block_or_op: operation,
+                position: 0u32
+            };
+            fill_effects(reached, sources, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine fill_long_publication_trace(
+    trace: @mutable [|atomic_coherence|::PublicationTraceRow],
+    index: u64
+)
+    requires index <= 140u64 && 140u64 <= trace.length
+    terminates by 140u64 - index
+{
+    match index < 140u64 {
+        true -> {
+            let operation: u32 = (index + 1u64) as u32;
+            trace[index] = match index == 0u64 || index == 129u64 {
+                true -> publication_trace_row(operation, |atomic_coherence|::PUB_EVENT_STORE, |atomic_coherence|::ORDER_PUBLISH, 0u32, false, false),
+                false ->
+                    publication_trace_row(
+                        operation,
+                        match index == 139u64 {
+                            true -> |atomic_coherence|::PUB_EVENT_LOAD,
+                            false -> |atomic_coherence|::PUB_EVENT_RMW
+                        },
+                        match index == 139u64 {
+                            true -> |atomic_coherence|::ORDER_RECEIVE,
+                            false -> |atomic_coherence|::ORDER_NO_ORDERING
+                        },
+                        index as u32,
+                        false,
+                        false
+                    )
+            };
+            fill_long_publication_trace(trace, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine fill_unsorted_writes(
+    buffer: @mutable [|atomic_coherence|::ReachingWrite],
+    slot_index: u64
+)
+    requires slot_index <= 32u64 && 32u64 <= buffer.length
+    terminates by 32u64 - slot_index
+{
+    match slot_index < 32u64 {
+        false -> {},
+        true -> {
+            let reversed_id: u32 = (7u64 - (slot_index & 7u64)) as u32;
+            buffer[slot_index] = |atomic_coherence|::ReachingWrite {
+                kind: |atomic_coherence|::WRITE_ATOMIC,
+                block_or_op: reversed_id,
+                position: reversed_id * 2u32
+            };
+            fill_unsorted_writes(buffer, slot_index + 1u64)
+        }
+    };
+}
+
+machine verify_sorted_writes(
+    buffer: @[|atomic_coherence|::ReachingWrite],
+    slot_index: u64,
+    limit: u64
+)
+    requires slot_index <= limit && limit <= buffer.length && limit <= 1024u64
+    crashes? Trap
+    terminates by limit - slot_index
+{
+    match slot_index < limit {
+        false -> {},
+        true -> {
+            let expected_id: u32 = slot_index as u32;
+            let row: |atomic_coherence|::ReachingWrite = buffer[slot_index];
+            require_true(row.kind == |atomic_coherence|::WRITE_ATOMIC && row.block_or_op == expected_id && row.position == expected_id * 2u32);
+            verify_sorted_writes(buffer, slot_index + 1u64, limit)
+        }
+    };
+}
+
+machine check_integer_bit_widths(
+    bits: u16
+)
+    crashes? Trap
+    requires bits > 0 && bits <= 64
+    terminates by bits
+{
+    let signed_type: u8 = |abstract_operation_program|::integer_type(bits, true);
+    let unsigned_type: u8 = |abstract_operation_program|::integer_type(bits, false);
+    require_true(|abstract_operation_program|::integer_bits(signed_type) == bits && |abstract_operation_program|::signed_integer(signed_type));
+    require_true(|abstract_operation_program|::integer_bits(unsigned_type) == bits && !|abstract_operation_program|::signed_integer(unsigned_type));
+    let trapping_add: |abstract_operation_program|::TrappingInteger = |abstract_operation_program|::TrappingInteger {
+        primitive: |abstract_operation_program|::TRAPPING_ADD,
+        operand_type: signed_type
+    };
+    require_true(|abstract_operation_program|::valid_trapping_integer(1, trapping_add, signed_type, 2));
+    require_true(!|abstract_operation_program|::valid_trapping_integer(0, trapping_add, signed_type, 2));
+    require_true(!|abstract_operation_program|::valid_trapping_integer(1, trapping_add, unsigned_type, 2));
+    transition bits == 1 {
+        true -> {},
+        false -> check_integer_bit_widths(bits - 1)
+    }
+}
+
+machine solve_diamond_dominance(
+    target_block: u64,
+    dominator_block: u64
+) -> bool8 {
+    let blocks: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    let incoming_offsets: [u32; 5] = [0u32, 0u32, 1u32, 2u32, 4u32];
+    let incoming_sources: [u32; 4] = [0u32, 0u32, 1u32, 2u32];
+    mutable outgoing_offsets: [u32; 5];
+    mutable outgoing_cursor: [u32; 4];
+    mutable outgoing_targets: [u32; 4];
+    mutable postorder: [u32; 4];
+    mutable seen: [bool8; 4];
+    mutable stack_node: [u32; 4];
+    mutable stack_edge: [u32; 4];
+    mutable dirty: [bool8; 4];
+    mutable next_row: [u64; 1];
+    mutable rows: [u64; 4];
+    |abstract_operations|::solve_optimization_unit_dominance(
+        @blocks[..],
+        1u64,
+        @incoming_offsets[..],
+        @incoming_sources[..],
+        @mutable outgoing_offsets[..],
+        @mutable outgoing_cursor[..],
+        @mutable outgoing_targets[..],
+        @mutable postorder[..],
+        @mutable seen[..],
+        @mutable stack_node[..],
+        @mutable stack_edge[..],
+        @mutable dirty[..],
+        @mutable next_row[..],
+        @mutable rows[..],
+        target_block,
+        dominator_block
+    )
+}
+
+machine fill_atomic_fan_in_graph(
+    index: u64,
+    writer_count: u64,
+    blocks: @mutable [|atomic_coherence|::BlockSpan],
+    operations: @mutable [|atomic_coherence|::AtomicOpRow],
+    predecessors: @mutable [u64],
+    events: @mutable [|atomic_coherence|::AtomicEventInfo],
+    alternatives: @mutable [|atomic_coherence|::AtomicResidencySource]
+)
+    requires index <= writer_count && writer_count + 2u64 <=
+    blocks.length
+        && writer_count + 1u64 <= operations.length
+        && writer_count + writer_count <= predecessors.length
+        && writer_count <= events.length
+        && writer_count <= alternatives.length
+        && writer_count <= 70u64
+    terminates by writer_count - index
+{
+    match index < writer_count {
+        true -> {
+            let block_index: u64 = index + 1u64;
+            let operation_id: u32 = (index as u32) + 100u32;
+            blocks[block_index] = block_span(index, 1u64, index, 1u64);
+            operations[index] = atomic_write_op(operation_id, 7u32);
+            predecessors[index] = 0u64;
+            predecessors[writer_count + index] = block_index;
+            events[index] = atomic_event(operation_id, block_index as u32, 0u32, 7u32, true);
+            alternatives[index] = residency_source(|atomic_coherence|::SOURCE_WRITE, operation_id);
+            fill_atomic_fan_in_graph(index + 1u64, writer_count, blocks, operations, predecessors, events, alternatives)
+        },
+        false -> {}
+    };
+}
+
+machine fill_reverse_facts(
+    destination: @mutable [|proof_and_graph|::AcceptedObligationFactRecord],
+    psi_identity: |function_identity|::TerminalPsiIdentity,
+    bundle_fingerprint: [u8; 32],
+    slot_index: u64
+)
+    requires destination.length == 80u64 && slot_index <= 80u64
+    terminates by 80u64 - slot_index
+{
+    match slot_index < 80u64 {
+        false -> {},
+        true -> {
+            let operation_id: u64 = 80u64 - slot_index;
+            mutable fact_identity: [u8; 32];
+            fact_identity[0u64] = 1u8;
+            destination[slot_index] = |proof_and_graph|::AcceptedObligationFactRecord {
+                identity: fact_identity,
+                psi: psi_identity,
+                proof_bundle_fp: bundle_fingerprint,
+                machine: 1u64,
+                owner_kind: |proof_and_graph|::OWNER_OPERATION,
+                owner_id: operation_id,
+                obligation: operation_id,
+                ..
+            };
+            fill_reverse_facts(destination, psi_identity, bundle_fingerprint, slot_index + 1u64)
+        }
+    };
+}
