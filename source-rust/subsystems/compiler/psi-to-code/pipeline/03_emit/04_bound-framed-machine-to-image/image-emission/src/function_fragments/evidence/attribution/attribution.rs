@@ -76,19 +76,6 @@ pub(super) fn produce_current(
         let length = instruction.bytes.len();
         let mut push =
             |site: SemanticCodeSite, code_offset: usize, byte_count: usize| -> Result<(), Error> {
-                // Fast inline coalescing: consecutive instructions emitted for the same
-                // Psi operation/edge extend the trailing interval directly without
-                // re-querying `ordinal` or inflating the subsequent sort.
-                if let Some(last) = rows.last_mut()
-                    && last.site == site
-                    && last.code_offset.checked_add(last.byte_count) == Some(code_offset)
-                {
-                    last.byte_count = last
-                        .byte_count
-                        .checked_add(byte_count)
-                        .ok_or(Error::Overflow)?;
-                    return Ok(());
-                }
                 let operation_ordinal = if let Some((cached_site, cached_ord)) = mru0
                     && cached_site == site
                 {

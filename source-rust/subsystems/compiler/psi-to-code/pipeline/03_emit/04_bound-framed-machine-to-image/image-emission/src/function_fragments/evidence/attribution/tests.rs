@@ -515,3 +515,67 @@ fn contiguous_membership_cannot_be_forged_as_nonmaximal_intervals() {
     rows.insert(1, second);
     assert!(validate(&fragment, &source, &rows).is_err());
 }
+
+#[test]
+fn duplicate_provenance_entries_on_adjacent_instruction_coalesce_cleanly() {
+    let first = OperationId::new(1).unwrap();
+    let edge = EdgeId::new(3).unwrap();
+
+    // Adjacent instruction carrying duplicate operation provenance `[first, first]`
+    // must deduplicate before coalescing, matching canonical set-then-coalesce order.
+    let (mut fragment, source) = fixture();
+    fragment.blocks[0].instructions[1].provenance.operations = vec![first, first];
+    let rows = produce(&fragment, &source).unwrap();
+    assert_eq!((rows[0].code_offset, rows[0].byte_count), (0, 5));
+    validate(&fragment, &source, &rows).unwrap();
+
+    // Adjacent instructions carrying duplicate edge provenance `[edge, edge]` on Control::None.
+    let (mut edge_fragment, edge_source) = fixture();
+    edge_fragment.blocks[0].instructions[0]
+        .provenance
+        .operations
+        .clear();
+    edge_fragment.blocks[0].instructions[0].provenance.edges = vec![edge];
+    edge_fragment.blocks[0].instructions[1]
+        .provenance
+        .operations
+        .clear();
+    edge_fragment.blocks[0].instructions[1].provenance.edges = vec![edge, edge];
+    let edge_rows = produce(&edge_fragment, &edge_source).unwrap();
+    let coalesced_edge = edge_rows
+        .iter()
+        .find(|row| row.site == SemanticCodeSite::Edge(edge) && row.code_offset == 0)
+        .unwrap();
+    assert_eq!(coalesced_edge.byte_count, 5);
+    validate(&edge_fragment, &edge_source, &edge_rows).unwrap();
+}
+
+#[test]
+fn unordered_zero_byte_anchor_at_coalesced_boundary_coalesces_cleanly() {
+    let (mut fragment, source) = fixture();
+    let mut marker = fragment.blocks[0].instructions[0].clone();
+    marker.instruction = SelectedInstructionId(4);
+    marker.offset = 2;
+    marker.bytes.clear();
+    fragment.blocks[0].instructions.push(marker);
+    let rows = produce(&fragment, &source).unwrap();
+    assert_eq!((rows[0].code_offset, rows[0].byte_count), (0, 5));
+    validate(&fragment, &source, &rows).unwrap();
+}
+
+#[test]
+fn overlapping_instruction_matching_coalesced_span_fails_closed() {
+    let (mut fragment, source) = fixture();
+    let mut forged = fragment.blocks[0].instructions[0].clone();
+    forged.instruction = SelectedInstructionId(4);
+    forged.offset = 0;
+    forged.bytes = vec![0x90; 5].into();
+    fragment.blocks[0].instructions.push(forged);
+    let error = produce(&fragment, &source).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("semantic physical intervals overlap"),
+        "expected overlap error, got: {error}"
+    );
+}
