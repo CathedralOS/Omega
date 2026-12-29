@@ -84,7 +84,7 @@ machine OmegaScalarCompiler::check_pattern_subject(
         }
     }
     machine subject(value: i32, kind: i32) {
-        transition self.require_cell(source, state, 262144 + slot, kind) {
+        transition self.require_cell(source, state, 393216 + slot, kind) {
             1 -> self.check_owned_value(source, owner, state, before, value, kind, 0)
             _ -> 0
         }
@@ -106,7 +106,7 @@ machine OmegaScalarCompiler::check_pattern_local(
         }
     }
     machine retain(field: i32) {
-        return self.require_cell(source, state, 262144 + slot, self.field_types[field]);
+        return self.require_cell(source, state, 393216 + slot, self.field_types[field]);
     }
     machine duplicate(at: i32) { self.record_reject(10, 4, at); return 0; }
 }

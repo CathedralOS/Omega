@@ -108,7 +108,7 @@ machine OmegaScalarCompiler::resolve_payload_field(
     }
     machine compare(slot: i32, limit: i32, name: OmegaRelativeSpan) {
         transition self.span_equals(source, start, end, source[name.start..name.end]) {
-            1 -> 65536 + slot
+            1 -> 131072 + slot
             _ -> next(slot + 1, limit)
         }
     }
@@ -240,7 +240,7 @@ machine OmegaScalarCompiler::check_case_value(@mutable self, source: @[u8], expr
 // Both bare cases and case literals begin with their checked ordinal. A literal
 // then establishes its active fields in authored order before returning the value.
 machine OmegaScalarCompiler::emit_case_value(@mutable self, expression: i32) -> i32 {
-    let address: i32 = self.cell_address(294912 + expression);
+    let address: i32 = self.cell_address(458752 + expression);
     transition (self.tape.emit_imm(0, self.value_payloads[expression], 0) == 1) &&
         (self.emit_cell_address(1, address) == 1) &&
         (self.tape.emit_rr(11, 1, 0) == 1) &&
@@ -415,7 +415,7 @@ machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], o
         }
     }
     machine name(slot: i32, limit: i32, size: i32, item: OmegaDataFieldSyntax) {
-        transition self.resolve_payload_field(source, case_slot, item.name.start, item.name.end) == 65536 + slot {
+        transition self.resolve_payload_field(source, case_slot, item.name.start, item.name.end) == 131072 + slot {
             true -> payload_relevance(slot, limit, size, item)
             _ -> duplicate(item.name.start)
         }
@@ -427,13 +427,13 @@ machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], o
         }
     }
     machine erased_payload(slot: i32, limit: i32, size: i32) {
-        self.field_types[65536 + slot] = 0;
-        self.field_offsets[65536 + slot] = -1;
+        self.field_types[131072 + slot] = 0;
+        self.field_offsets[131072 + slot] = -1;
         transition true { true -> field(slot + 1, limit, size) }
     }
     machine payload_type(slot: i32, limit: i32, size: i32, type_index: i32) {
         transition (self.construction.active == 1) || (owner >= self.parser.data_count) {
-            true -> kind(slot, limit, size, self.field_types[65536 + slot])
+            true -> kind(slot, limit, size, self.field_types[131072 + slot])
             _ -> kind(slot, limit, size, self.stored_field_type(source, type_index))
         }
     }
@@ -543,9 +543,9 @@ machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], o
         }
     }
     machine retain(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
-        self.field_types[65536 + slot] = kind;
-        self.field_offsets[65536 + slot] = size;
-        self.field_extents[65536 + slot] = extent;
+        self.field_types[131072 + slot] = kind;
+        self.field_offsets[131072 + slot] = size;
+        self.field_extents[131072 + slot] = extent;
         transition true { true -> field(slot + 1, limit, size + extent) }
     }
     machine duplicate(coordinate: i32) { self.record_reject(10, 4, coordinate); return 0; }

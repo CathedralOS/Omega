@@ -36,7 +36,7 @@ machine OmegaScalarCompiler::fold_expression(
     // The subtree is bounded by the parser's expression arena, so the collect
     // worklist can never exceed its capacity; the guard is the bounded form.
     machine collect_binary(expression: i32) {
-        transition self.eval_count + 2 <= 16384 {
+        transition self.eval_count + 2 <= 32768 {
             true -> collect_binary_bounded(expression)
             _ -> fail_internal()
         }
@@ -52,7 +52,7 @@ machine OmegaScalarCompiler::fold_expression(
     }
 
     machine collect_unary(expression: i32) {
-        transition self.eval_count < 16384 {
+        transition self.eval_count < 32768 {
             true -> collect_unary_bounded(expression)
             _ -> fail_internal()
         }
@@ -1026,7 +1026,7 @@ machine OmegaScalarCompiler::value_cell(
         transition (name.end - name.start == want_len) && (want_len > 0) &&
             (source[start] == source[name.start]) &&
             (self.span_equals(source, start, end, source[name.start..name.end]) == 1) {
-            true -> 262144 + local_index
+            true -> 393216 + local_index
             _ -> local(first_stmt, want_len, offset + 1)
         }
     }
@@ -1037,11 +1037,11 @@ machine OmegaScalarCompiler::check_invocation_target(
 ) -> i32 {
     // A copy body keeps its element stride across self transfers. Refuse
     // any other call until a nested invocation can preserve the stride.
-    // Monomorphized instances (target >= 57344) are already concrete.
+    // Monomorphized instances (target >= 65536) are already concrete.
     transition ((self.copy_binders[caller].end > 0) && (caller != target)) ||
         (self.state_owners[target] < 0) ||
-        ((target < 57344) && (self.matches_selection(self.state_owners[target], selected) == 0)) ||
-        ((target >= 57344) && (selected >= 0)) {
+        ((target < 65536) && (self.matches_selection(self.state_owners[target], selected) == 0)) ||
+        ((target >= 65536) && (selected >= 0)) {
         true -> abstract_target()
         _ -> 1
     }
@@ -1056,7 +1056,7 @@ machine OmegaScalarCompiler::retain_state_invocation(
         _ -> 0
     }
     machine capacity() {
-        transition self.state_invocation_count < 262144 {
+        transition self.state_invocation_count < 524288 {
             true -> retain(self.state_invocation_count)
             _ -> fail()
         }

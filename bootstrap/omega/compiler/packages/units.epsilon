@@ -104,8 +104,9 @@ data OmegaConstructionDirectory {
     deferred_count: i32;
     unit_root_parameters: i32;
     max_nested_parameters: i32;
-    parameter_rows: [i32; 262144];
-    parameter_states: [i32; 262144];
+    parameter_rows: [i32; 393216];
+    parameter_states: [i32; 393216];
+    unit_literal_bases: [i32; 16384];
     // Persistent array shapes by owner: 32768 compact field and payload array
     // shapes, then 16384 parameters, 8192 array constants and 16384 state
     // results. The last 4096 rows intern plain scalar arrays used as elements.
@@ -330,6 +331,7 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
         }
     }
     machine unit_demanded(unit: i32, eligible: i32) {
+        self.construction.unit_literal_bases[unit] = 0;
         transition self.parser.sources.unit_included(unit) {
             1 -> parse(unit, eligible)
             _ -> units(unit + 1, eligible)
@@ -407,10 +409,10 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
                     self.parser.type_alias_count + self.parser.domain_count + self.parser.ordinary_trait_count))) &&
             (self.parser.type_alias_count <= 4096 - self.construction.total.alias_count) &&
             (self.parser.data_count <= 16384 - self.construction.total.data_count) &&
-            // Record fields own 0..65536 and case payloads own 65536..131072.
-            (self.parser.data_field_count <= 65536 - self.construction.total.field_count) &&
-            (self.parser.data_case_count <= 16384 - self.construction.total.case_count) &&
-            (self.parser.data_payload_field_count <= 65536 - self.construction.total.payload_count) &&
+            // Record fields own 0..131072 and case payloads own 131072..262144.
+            (self.parser.data_field_count <= 131072 - self.construction.total.field_count) &&
+            (self.parser.data_case_count <= 32768 - self.construction.total.case_count) &&
+            (self.parser.data_payload_field_count <= 131072 - self.construction.total.payload_count) &&
             (self.parser.machine_count <= 65536 - self.construction.total.machine_count) &&
             (self.parser.machine_state_count <= 65536 - self.construction.total.state_count) &&
             (self.parser.boundary_trait_count <= 4096 - self.construction.total.service_count) &&
@@ -1220,7 +1222,7 @@ machine OmegaScalarCompiler::retain_construction_data_fields(@mutable self, sour
         }
     }
     machine payload(saved_unit: i32, owner_unit: i32, case_idx: i32, case_limit: i32, index: i32, limit: i32) {
-        self.retain_record_field(source, 65536 + index, self.parser.data_payload_fields[index]);
+        self.retain_record_field(source, 131072 + index, self.parser.data_payload_fields[index]);
         transition true { true -> payloads(saved_unit, owner_unit, case_idx, case_limit, index + 1, limit) }
     }
     machine restore_saved(saved_unit: i32) {
@@ -1381,8 +1383,8 @@ machine OmegaScalarCompiler::program_state_count(@mutable self) -> i32 {
 }
 
 machine OmegaScalarCompiler::local_state_row(@mutable self, index: i32) -> i32 {
-    transition index >= 57344 {
-        true -> self.mono_state_local_row[index - 57344]
+    transition index >= 65536 {
+        true -> self.mono_state_local_row[index - 65536]
         _ -> ordinary()
     }
     machine ordinary() {
@@ -1394,8 +1396,8 @@ machine OmegaScalarCompiler::local_state_row(@mutable self, index: i32) -> i32 {
 }
 
 machine OmegaScalarCompiler::state_first_parameter(@mutable self, index: i32) -> i32 {
-    transition index >= 57344 {
-        true -> self.mono_state_first_param[index - 57344]
+    transition index >= 65536 {
+        true -> self.mono_state_first_param[index - 65536]
         _ -> ordinary()
     }
     machine ordinary() {
@@ -1407,8 +1409,8 @@ machine OmegaScalarCompiler::state_first_parameter(@mutable self, index: i32) ->
 }
 
 machine OmegaScalarCompiler::state_parameter_count(@mutable self, index: i32) -> i32 {
-    transition index >= 57344 {
-        true -> self.mono_state_param_count[index - 57344]
+    transition index >= 65536 {
+        true -> self.mono_state_param_count[index - 65536]
         _ -> ordinary()
     }
     machine ordinary() {
@@ -1441,8 +1443,8 @@ machine OmegaScalarCompiler::state_has_terminates(@mutable self, index: i32) -> 
 }
 
 machine OmegaScalarCompiler::state_name_start(@mutable self, index: i32) -> i32 {
-    transition index >= 57344 {
-        true -> self.mono_state_name_start[index - 57344]
+    transition index >= 65536 {
+        true -> self.mono_state_name_start[index - 65536]
         _ -> ordinary()
     }
     machine ordinary() {

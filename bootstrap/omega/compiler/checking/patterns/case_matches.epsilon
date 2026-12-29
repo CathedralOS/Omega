@@ -41,7 +41,7 @@ machine OmegaScalarCompiler::check_case_match_body(@mutable self, source: @[u8],
         }
     }
     machine wildcard_cell(kind: i32) {
-        transition self.require_cell(source, state, 294912 + row.payload2, kind) {
+        transition self.require_cell(source, state, 458752 + row.payload2, kind) {
             1 -> arm(-1, row.payload0)
             _ -> 0
         }
@@ -828,14 +828,14 @@ machine OmegaScalarCompiler::check_tuple_scalar_match(@mutable self, source: @[u
     machine unsupported() { self.record_incomplete(4, row.payload3); return 0; }
     machine check_first_subject() {
         transition (self.check_value(source, owner, state, before, row.payload2, kind1) == 1) &&
-            (self.require_cell(source, state, 294912 + row.payload2, kind1) == 1) {
+            (self.require_cell(source, state, 458752 + row.payload2, kind1) == 1) {
             true -> check_second_subject()
             _ -> 0
         }
     }
     machine check_second_subject() {
         transition (self.check_value(source, owner, state, before, row.payload5, kind2) == 1) &&
-            (self.require_cell(source, state, 294912 + row.payload5, kind2) == 1) {
+            (self.require_cell(source, state, 458752 + row.payload5, kind2) == 1) {
             true -> arm(row.payload0)
             _ -> 0
         }
@@ -955,6 +955,6 @@ machine OmegaScalarCompiler::check_tuple_scalar_match(@mutable self, source: @[u
     machine done() {
         self.value_kinds[expression] = OmegaCheckedValueKind::CaseMatch;
         self.value_payloads[expression] = expression;
-        return self.require_cell(source, state, 294912 + expression, expected);
+        return self.require_cell(source, state, 458752 + expression, expected);
     }
 }

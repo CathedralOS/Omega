@@ -124,7 +124,7 @@ machine OmegaScalarCompiler::emit_trapping_arithmetic(
         // Save the original left word; a wrapped u64 sum is less than it.
         transition (self.tape.emit_rr(2, 4, 0) == 1) &&
             (self.tape.emit_rr(3, 0, 2) == 1) {
-            true -> add_carrier(trap, complete, self.cell_types[294912 + expression])
+            true -> add_carrier(trap, complete, self.cell_types[458752 + expression])
             _ -> 0
         }
     }
@@ -151,7 +151,7 @@ machine OmegaScalarCompiler::emit_trapping_arithmetic(
         }
     }
     machine multiply(trap: i32, complete: i32) {
-        transition self.cell_types[294912 + expression] {
+        transition self.cell_types[458752 + expression] {
             288 -> u32_product(trap, complete)
             320 -> u64_product(trap, complete)
             _ -> self.tape.fail_internal(expression)
@@ -280,7 +280,7 @@ machine OmegaScalarCompiler::emit_match_pattern_test(@mutable self, expression: 
         _ -> compare(row.payload0, row.payload1)
     }
     machine capture(subject: i32, pattern: i32) {
-        transition (self.emit_value(subject) == 1) && (self.emit_value_store(294912 + subject) == 1) {
+        transition (self.emit_value(subject) == 1) && (self.emit_value_store(458752 + subject) == 1) {
             true -> compare(subject, pattern)
             _ -> 0
         }
@@ -290,7 +290,7 @@ machine OmegaScalarCompiler::emit_match_pattern_test(@mutable self, expression: 
         let done: i32 = self.tape.new_label();
         return (matched >= 0) && (done >= 0) &&
             (self.emit_value(pattern) == 1) && (self.tape.emit_rr(2, 2, 0) == 1) &&
-            (self.emit_value_load(294912 + subject) == 1) && (self.tape.emit_rr(4, 0, 2) == 1) &&
+            (self.emit_value_load(458752 + subject) == 1) && (self.tape.emit_rr(4, 0, 2) == 1) &&
             (self.tape.emit_rx_label(13, 0, matched) == 1) &&
             (self.tape.emit_imm(0, 0, 0) == 1) && (self.tape.emit_jump_label(12, done) == 1) &&
             (self.tape.define_label(matched) == 1) && (self.tape.emit_imm(0, 1, 0) == 1) &&
@@ -300,10 +300,10 @@ machine OmegaScalarCompiler::emit_match_pattern_test(@mutable self, expression: 
 
 machine OmegaScalarCompiler::emit_io_out_set(@mutable self, first_arg: i32) -> i32 {
     return (self.emit_value(self.parser.call_arguments[first_arg]) == 1) &&
-        (self.emit_save_address(294912 + self.parser.call_arguments[first_arg]) == 1) &&
+        (self.emit_save_address(458752 + self.parser.call_arguments[first_arg]) == 1) &&
         (self.emit_value(self.parser.call_arguments[first_arg + 1]) == 1) &&
         (self.tape.emit_rr(2, 2, 0) == 1) &&
-        (self.emit_restore_address(294912 + self.parser.call_arguments[first_arg]) == 1) &&
+        (self.emit_restore_address(458752 + self.parser.call_arguments[first_arg]) == 1) &&
         (self.tape.emit_rr(2, 1, 0) == 1) && (self.tape.emit_rr(2, 0, 2) == 1) &&
         (self.tape.emit_imm(2, 1610678272, 0) == 1) &&
         (self.tape.emit_rr(3, 1, 2) == 1) &&
@@ -311,8 +311,8 @@ machine OmegaScalarCompiler::emit_io_out_set(@mutable self, first_arg: i32) -> i
 }
 
 machine OmegaScalarCompiler::emit_io_intrinsic(@mutable self, expression: i32, packed: i32) -> i32 {
-    let kind: i32 = packed / 16384;
-    let call_idx: i32 = packed % 16384;
+    let kind: i32 = packed / 65536;
+    let call_idx: i32 = packed % 65536;
     transition kind {
         6 -> emit_console_read_byte(expression)
         7 -> emit_console_read_stdin_bytes(expression,
@@ -332,7 +332,7 @@ machine OmegaScalarCompiler::emit_io_intrinsic(@mutable self, expression: i32, p
         }
     }
     machine emit_console_read_stdin_bytes(expr_idx: i32, arg: i32) {
-        let addr: i32 = self.cell_address(294912 + expr_idx);
+        let addr: i32 = self.cell_address(458752 + expr_idx);
         let lp: i32 = self.tape.new_label();
         let err_chk: i32 = self.tape.new_label();
         let store_lbl: i32 = self.tape.new_label();
@@ -378,7 +378,7 @@ machine OmegaScalarCompiler::emit_io_intrinsic(@mutable self, expression: i32, p
             (self.emit_cell_address(0, addr) == 1);
     }
     machine emit_console_write_stdout_bytes(expr_idx: i32, arg: i32) {
-        let addr: i32 = self.cell_address(294912 + expr_idx);
+        let addr: i32 = self.cell_address(458752 + expr_idx);
         let lp: i32 = self.tape.new_label();
         let ok_lbl: i32 = self.tape.new_label();
         return (lp >= 0) && (ok_lbl >= 0) &&
@@ -405,7 +405,7 @@ machine OmegaScalarCompiler::emit_io_intrinsic(@mutable self, expression: i32, p
             (self.emit_cell_address(0, addr) == 1);
     }
     machine emit_console_read_byte(expr_idx: i32) {
-        let addr: i32 = self.cell_address(294912 + expr_idx);
+        let addr: i32 = self.cell_address(458752 + expr_idx);
         let eof_lbl: i32 = self.tape.new_label();
         let err_lbl: i32 = self.tape.new_label();
         let byte_lbl: i32 = self.tape.new_label();
@@ -1612,7 +1612,7 @@ machine OmegaScalarCompiler::type_zeroable(
         }
     }
     machine payload_field_check(slot: i32, limit: i32) {
-        transition self.type_zeroable(source, self.field_types[65536 + slot], depth - 1) {
+        transition self.type_zeroable(source, self.field_types[131072 + slot], depth - 1) {
             1 -> payload_field(slot + 1, limit)
             _ -> 0
         }
@@ -1620,14 +1620,14 @@ machine OmegaScalarCompiler::type_zeroable(
 }
 
 machine OmegaScalarCompiler::emit_zero_value(@mutable self, expression: i32) -> i32 {
-    transition self.emit_zero_cell(294912 + expression) {
-        1 -> self.emit_cell_address(0, self.cell_address(294912 + expression))
+    transition self.emit_zero_cell(458752 + expression) {
+        1 -> self.emit_cell_address(0, self.cell_address(458752 + expression))
         _ -> 0
     }
 }
 
 machine OmegaScalarCompiler::intern_wide128(@mutable self, w0: i32, w1: i32, w2: i32, w3: i32) -> i32 {
-    transition self.wide128_count < 4096 {
+    transition self.wide128_count < 16384 {
         true -> store(self.wide128_count)
         _ -> -1
     }

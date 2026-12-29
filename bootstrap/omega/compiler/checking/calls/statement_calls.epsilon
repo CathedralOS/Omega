@@ -74,7 +74,7 @@ machine OmegaScalarCompiler::check_statement_destination(@mutable self, source: 
         }
     }
     machine generic_lexical(member: OmegaRelativeSpan, target: i32) {
-        transition target >= 57344 {
+        transition target >= 65536 {
             true -> visible(member, target)
             _ -> generic_global(member)
         }

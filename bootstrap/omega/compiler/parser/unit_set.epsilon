@@ -576,10 +576,11 @@ machine OmegaParser::mark_data_scope(@mutable self, coordinate: i32) {
 }
 
 // Keep the ordinary per-file type budget when a Build holds earlier files'
-// signatures. Only Build lookups retain the additional source-anchored rows.
+// signatures. Only retained Product files get the widened 32768 budget.
 machine OmegaParser::type_rows_fit(@mutable self, needed: i32) -> i32 {
-    return (needed >= 0) && (needed <= 16384) &&
-        (self.type_reference_count - self.unit_first_type_reference <= 16384 - needed) &&
+    let limit: i32 = 16384 + (self.body_row_limit > 16384) * 16384;
+    return (needed >= 0) && (needed <= limit) &&
+        (self.type_reference_count - self.unit_first_type_reference <= limit - needed) &&
         (self.type_reference_count <= 524288 - needed);
 }
 
@@ -588,7 +589,7 @@ machine OmegaParser::type_rows_fit(@mutable self, needed: i32) -> i32 {
 // earlier paths, so every append must fit the shared arena independently.
 machine OmegaParser::path_rows_fit(@mutable self, needed: i32) -> i32 {
     return (needed >= 0) && (needed <= 16384) &&
-        (((self.body_row_limit > 16384) && (self.member_count <= 32768 - needed)) ||
+        (((self.body_row_limit > 16384) && (self.member_count <= 65536 - needed)) ||
          (self.member_count - self.unit_first_path_member <= 16384 - needed)) &&
         (self.member_count <= 131072 - needed);
 }

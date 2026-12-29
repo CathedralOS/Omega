@@ -46,6 +46,7 @@ machine OmegaScalarCompiler::demand_vm_companions(@mutable self, source: @[u8], 
     transition kind {
         OmegaVmCallKind::Blake3UpdateNonfinalGroup -> enqueue_name(unit, "update_slice")
         OmegaVmCallKind::Blake3HashBatch -> enqueue_name(unit, "hash_slice")
+        OmegaVmCallKind::LexerUnitReusing -> enqueue_name(unit, "lex_unit_scalar")
         OmegaVmCallKind::None -> {}
         OmegaVmCallKind::PagesAllocateZeroed -> {}
         OmegaVmCallKind::PagesAllocateBytes -> {}

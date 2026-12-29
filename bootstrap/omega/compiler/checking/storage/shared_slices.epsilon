@@ -410,7 +410,7 @@ machine OmegaScalarCompiler::check_slice_endpoints(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, collection: i32,
     range: OmegaRangeExpressionSyntax, expected: i32, backing: OmegaSliceBacking, endpoints_checked: i32
 ) -> i32 {
-    transition self.require_cell(source, state_index, 294912 + expression, expected) {
+    transition self.require_cell(source, state_index, 458752 + expression, expected) {
         1 -> start()
         _ -> 0
     }
@@ -459,9 +459,9 @@ machine OmegaScalarCompiler::check_slice_endpoints(
 }
 
 machine OmegaScalarCompiler::view_cell_type(@mutable self, slot: i32) -> i32 {
-    transition (slot >= 0) && (slot < 262144) { true -> self.parameter_types[slot] _ -> local() }
+    transition (slot >= 0) && (slot < 393216) { true -> self.parameter_types[slot] _ -> local() }
     machine local() {
-        transition (slot >= 262144) && (slot < 278528) { true -> self.cell_types[slot] _ -> 0 }
+        transition (slot >= 393216) && (slot < 425984) { true -> self.cell_types[slot] _ -> 0 }
     }
 }
 
@@ -683,7 +683,7 @@ machine OmegaScalarCompiler::check_array_view_cast(@mutable self, source: @[u8],
         }
     }
     machine reference_root(slot: i32) {
-        transition (self.place_indirect[cast.value] == 1) && (slot >= 0) && (slot < 278528) &&
+        transition (self.place_indirect[cast.value] == 1) && (slot >= 0) && (slot < 425984) &&
             (omega_array_reference_row(self.view_cell_type(slot)) >= 0) {
             true -> array(cast.value, self.indexable_array_row(self.place_types[cast.value], 0))
             _ -> other_operand()

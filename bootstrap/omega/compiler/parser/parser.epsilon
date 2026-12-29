@@ -3215,9 +3215,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     // Nested calls may allocate arguments between two components.
     // Link only the finished roots, in their written order.
     machine append_rank_argument(last: i32) {
-        transition self.pending_argument_count < 16384 {
+        transition self.pending_argument_count < 32768 {
             true -> link_rank_argument(last, self.pending_argument_count)
-            _ -> resource_failure(OmegaParserResource::Expressions, 16384, self.pending_argument_count + 1)
+            _ -> resource_failure(OmegaParserResource::Expressions, 32768, self.pending_argument_count + 1)
         }
     }
     machine link_rank_argument(last: i32, slot: i32) {
@@ -3972,9 +3972,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine admit_crash_statement() {
-        transition self.statement_count < 16384 {
+        transition self.statement_count < 32768 {
             true -> retain_crash_statement()
-            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
+            _ -> resource_failure(OmegaParserResource::Statements, 32768, self.statement_count + 1)
         }
     }
 
@@ -4590,9 +4590,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine unary_capacity(continuation: i32, stop: i32) {
-        transition self.unary_expression_count < 16384 {
+        transition self.unary_expression_count < 32768 {
             true -> retain_unary_expression_bounded(continuation, stop)
-            _ -> resource_failure(OmegaParserResource::Expressions, 16384,
+            _ -> resource_failure(OmegaParserResource::Expressions, 32768,
                 self.unary_expression_count + 1)
         }
     }
@@ -5447,7 +5447,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine retain_binary_expression(continuation: i32) {
         transition (self.expression_frame_value_count >= 2) &&
             (self.expression_count < self.body_row_limit) &&
-            (self.binary_expression_count < 16384) {
+            (self.binary_expression_count < 32768) {
             true -> retain_binary_expression_bounded(continuation)
             _ -> binary_expression_failure()
         }
@@ -5604,7 +5604,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine join_membership_term(continuation: i32, left: i32, operator: OmegaBinaryOperatorKind, start: i32, end: i32) {
-        transition (self.expression_count < self.body_row_limit) && (self.binary_expression_count < 16384) {
+        transition (self.expression_count < self.body_row_limit) && (self.binary_expression_count < 32768) {
             true -> join_bounded(continuation, left, operator, start, end)
             _ -> expression_rows_full(1)
         }
@@ -5755,11 +5755,11 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine retain_unit_expression_bounded() {
-        transition self.statement_count < 16384 {
+        transition self.statement_count < 32768 {
             true -> emit_unit_expression_statement()
             _ -> resource_failure(
                 OmegaParserResource::Statements,
-                16384,
+                32768,
                 self.statement_count + 1
             )
         }
@@ -5946,7 +5946,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine pattern_prefix_space(site: OmegaIntegerPatternSite, start: i32, end: i32) {
-        transition (self.expression_count < self.body_row_limit) && (self.unary_expression_count < 16384) {
+        transition (self.expression_count < self.body_row_limit) && (self.unary_expression_count < 32768) {
             true -> signed_pattern(site, start, end)
             _ -> expression_rows_full(1)
         }
@@ -6059,7 +6059,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine pattern_const_arith_rhs_bounds() {
         transition (self.scan.numeric_empty_digits == 0) &&
-            (self.expression_count + 2 <= self.body_row_limit) && (self.binary_expression_count < 16384) {
+            (self.expression_count + 2 <= self.body_row_limit) && (self.binary_expression_count < 32768) {
             true -> pattern_const_arith_finish(self.match_depth - 1)
             _ -> incomplete_root()
         }
@@ -6328,9 +6328,15 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_transition_destructure_field() {
-        transition (self.transition_pattern_field_count < 16384) && (self.path_rows_fit(1) == 1) {
+        transition (self.transition_pattern_field_count < 32768) && (self.path_rows_fit(1) == 1) {
             true -> begin_transition_destructure_field_bounded()
-            _ -> paired_path_failure(self.transition_pattern_field_count, 1)
+            _ -> transition_pattern_field_failure()
+        }
+    }
+    machine transition_pattern_field_failure() {
+        transition self.transition_pattern_field_count >= 32768 {
+            true -> resource_failure(OmegaParserResource::PathMembers, 32768, self.transition_pattern_field_count + 1)
+            _ -> path_rows_exhausted(1)
         }
     }
 
@@ -7478,7 +7484,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine match_inverted_guard_capacity() {
-        transition (self.expression_count < self.body_row_limit) && (self.unary_expression_count < 16384) {
+        transition (self.expression_count < self.body_row_limit) && (self.unary_expression_count < 32768) {
             true -> match_inverted_guard_ok()
             _ -> expression_rows_full(1)
         }
@@ -7550,7 +7556,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine integer_arm(index: i32, arm: OmegaMatchExpressionFrame) {
         let needed: i32 = 1 + (arm.pending_guard >= 0);
         transition (self.expression_count <= self.body_row_limit - needed) &&
-            ((arm.pending_guard < 0) || (self.binary_expression_count < 16384)) {
+            ((arm.pending_guard < 0) || (self.binary_expression_count < 32768)) {
             true -> integer_test(index, arm, self.expression_count)
             _ -> expression_rows_full(needed)
         }
@@ -7682,9 +7688,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine flush_arm_stmt_capacity(arm: i32, mode: i32) {
-        transition self.statement_count <= 16380 {
+        transition self.statement_count <= 32764 {
             true -> flush_one_arm(arm, mode, self.match_arms[arm])
-            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 3)
+            _ -> resource_failure(OmegaParserResource::Statements, 32768, self.statement_count + 3)
         }
     }
     machine flush_one_arm(arm: i32, mode: i32, value: OmegaValueMatchArm) {
@@ -7709,15 +7715,15 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine open_otherwise_block_binder_cap(test: i32) {
-        transition (self.statement_count <= 16382) && (self.local_data_statement_count < 16384) {
+        transition (self.statement_count <= 32766) && (self.local_data_statement_count < 32768) {
             true -> open_otherwise(self.statement_count, test)
-            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 2)
+            _ -> resource_failure(OmegaParserResource::Statements, 32768, self.statement_count + 2)
         }
     }
     machine open_otherwise_block_plain_cap(test: i32) {
-        transition self.statement_count < 16384 {
+        transition self.statement_count < 32768 {
             true -> open_otherwise(self.statement_count, test)
-            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
+            _ -> resource_failure(OmegaParserResource::Statements, 32768, self.statement_count + 1)
         }
     }
     machine open_nested_arm_ready(frame: OmegaMatchExpressionFrame) {
@@ -7729,9 +7735,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     // Open the current non-default arm in a promoted match chain:
     // mode 0 = block `{ ... }`, mode 1 = nested `match`, mode 2 = plain expression.
     machine open_chain_arm_capacity(mode: i32) {
-        transition self.statement_count <= 16381 {
+        transition self.statement_count <= 32765 {
             true -> open_chain_arm_emit(mode, self.match_frames[self.match_depth - 1].subject)
-            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 2)
+            _ -> resource_failure(OmegaParserResource::Statements, 32768, self.statement_count + 2)
         }
     }
     machine open_chain_arm_emit(mode: i32, subject: i32) {
@@ -7755,15 +7761,15 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine start_otherwise_operand_binder_cap(test: i32) {
-        transition (self.statement_count <= 16382) && (self.local_data_statement_count < 16384) {
+        transition (self.statement_count <= 32766) && (self.local_data_statement_count < 32768) {
             true -> otherwise_operand(self.statement_count, test)
-            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 2)
+            _ -> resource_failure(OmegaParserResource::Statements, 32768, self.statement_count + 2)
         }
     }
     machine start_otherwise_operand_plain_cap(test: i32) {
-        transition self.statement_count < 16384 {
+        transition self.statement_count < 32768 {
             true -> otherwise_operand(self.statement_count, test)
-            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
+            _ -> resource_failure(OmegaParserResource::Statements, 32768, self.statement_count + 1)
         }
     }
     machine otherwise_operand(arm: i32, test: i32) {
@@ -7801,9 +7807,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine open_named_block() {
-        transition self.statement_count < 16384 {
+        transition self.statement_count < 32768 {
             true -> enter_named_block(self.statement_count)
-            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
+            _ -> resource_failure(OmegaParserResource::Statements, 32768, self.statement_count + 1)
         }
     }
     machine enter_named_block(arm: i32) {
@@ -7919,9 +7925,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine promote_flush_stmt_cap(idx: i32, arm: i32, mode: i32) {
-        transition self.statement_count <= 16380 {
+        transition self.statement_count <= 32764 {
             true -> promote_flush_one(idx, self.match_arms[arm], mode)
-            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 3)
+            _ -> resource_failure(OmegaParserResource::Statements, 32768, self.statement_count + 3)
         }
     }
     machine promote_flush_one(idx: i32, value: OmegaValueMatchArm, mode: i32) {
@@ -7940,9 +7946,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine promote_open_otherwise_cap(idx: i32, test: i32, mode: i32) {
-        transition self.statement_count < 16384 {
+        transition self.statement_count < 32768 {
             true -> promote_open_otherwise(idx, test, mode)
-            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
+            _ -> resource_failure(OmegaParserResource::Statements, 32768, self.statement_count + 1)
         }
     }
     machine promote_open_otherwise(idx: i32, test: i32, mode: i32) {
@@ -7952,9 +7958,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> promote_mark_child(idx, mode) }
     }
     machine promote_open_arm_stmt_cap(idx: i32, mode: i32) {
-        transition self.statement_count <= 16381 {
+        transition self.statement_count <= 32765 {
             true -> promote_open_arm_emit(idx, self.match_frames[idx].subject, mode)
-            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 2)
+            _ -> resource_failure(OmegaParserResource::Statements, 32768, self.statement_count + 2)
         }
     }
     machine promote_open_arm_emit(idx: i32, subject: i32, mode: i32) {
@@ -8007,9 +8013,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine close_statement_arm() {
-        transition self.statement_count < 16384 {
+        transition self.statement_count < 32768 {
             true -> retain_block_result(-1)
-            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
+            _ -> resource_failure(OmegaParserResource::Statements, 32768, self.statement_count + 1)
         }
     }
     machine retain_block_result(expression: i32) {
@@ -8036,9 +8042,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine named_tail_capacity(arm: i32, expression: i32) {
-        transition self.statement_count < 16384 {
+        transition self.statement_count < 32768 {
             true -> retain_named_body(arm, expression, self.expression_count)
-            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
+            _ -> resource_failure(OmegaParserResource::Statements, 32768, self.statement_count + 1)
         }
     }
     machine retain_named_body(arm: i32, expression: i32, index: i32) {
@@ -8172,9 +8178,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> close_match_chain(frame, frame.block_test) }
     }
     machine close_match_chain(frame: OmegaMatchExpressionFrame, test_statement_index: i32) {
-        transition self.statement_count < 16384 {
+        transition self.statement_count < 32768 {
             true -> close_match_chain_step(frame, test_statement_index, self.match_ends[test_statement_index])
-            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
+            _ -> resource_failure(OmegaParserResource::Statements, 32768, self.statement_count + 1)
         }
     }
     machine close_match_chain_step(frame: OmegaMatchExpressionFrame, test_statement_index: i32, previous_test_index: i32) {
@@ -8322,9 +8328,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine true_operand_end() {
-        transition self.statement_count < 16384 {
+        transition self.statement_count < 32768 {
             true -> retain_true_operand()
-            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
+            _ -> resource_failure(OmegaParserResource::Statements, 32768, self.statement_count + 1)
         }
     }
     machine retain_true_operand() {
@@ -8337,9 +8343,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine match_after_true_value_arm() {
-        transition self.match_arm_count < 16384 {
+        transition self.match_arm_count < 32768 {
             true -> retain_match_value_arm()
-            _ -> resource_failure(OmegaParserResource::Expressions, 16384, self.match_arm_count + 1)
+            _ -> resource_failure(OmegaParserResource::Expressions, 32768, self.match_arm_count + 1)
         }
     }
     machine retain_match_value_arm() {
@@ -8570,9 +8576,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine otherwise_operand_end() {
-        transition self.statement_count < 16384 {
+        transition self.statement_count < 32768 {
             true -> retain_otherwise_operand()
-            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
+            _ -> resource_failure(OmegaParserResource::Statements, 32768, self.statement_count + 1)
         }
     }
     machine retain_otherwise_operand() {
@@ -8677,12 +8683,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_transition_statement(resume_cursor: i32) {
-        transition (self.statement_count < 16384) &&
-            (self.transition_statement_count < 16384) {
+        transition (self.statement_count < 32768) &&
+            (self.transition_statement_count < 32768) {
             true -> retain_transition_statement_bounded(resume_cursor)
             _ -> resource_failure(
                 OmegaParserResource::Statements,
-                16384,
+                32768,
                 self.statement_count + 1
             )
         }
@@ -9301,7 +9307,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_indexed_expression_capacity() {
-        transition (self.expression_count < self.body_row_limit) && (self.indexed_expression_count < 16384) {
+        transition (self.expression_count < self.body_row_limit) && (self.indexed_expression_count < 32768) {
             true -> retain_indexed_expression()
             _ -> expression_rows_full(1)
         }
@@ -9373,7 +9379,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine retain_index_range() {
         transition (self.expression_count < self.body_row_limit) &&
-            (self.range_expression_count < 16384) {
+            (self.range_expression_count < 32768) {
             true -> retain_index_range_bounded()
             _ -> expression_rows_full(1)
         }
@@ -9464,11 +9470,11 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_expression_statement() {
-        transition self.statement_count < 16384 {
+        transition self.statement_count < 32768 {
             true -> retain_expression_statement_bounded()
             _ -> resource_failure(
                 OmegaParserResource::Statements,
-                16384,
+                32768,
                 self.statement_count + 1
             )
         }
@@ -9517,9 +9523,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine call_static_argument_token() {
-        transition self.static_machine_argument_count < 16384 {
+        transition self.static_machine_argument_count < 32768 {
             true -> static_operand()
-            _ -> resource_failure(OmegaParserResource::StaticArguments, 16384, self.static_machine_argument_count + 1)
+            _ -> resource_failure(OmegaParserResource::StaticArguments, 32768, self.static_machine_argument_count + 1)
         }
     }
     machine static_operand() {
@@ -10889,10 +10895,10 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_struct_literal_field() {
-        transition self.pending_struct_field_count < 16384 {
+        transition self.pending_struct_field_count < 32768 {
             true -> retain_struct_literal_field_bounded()
             _ -> resource_failure(OmegaParserResource::Expressions,
-                16384, self.pending_struct_field_count + 1)
+                32768, self.pending_struct_field_count + 1)
         }
     }
 
@@ -10935,7 +10941,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine retain_struct_literal(has_omission: i32, end: i32) {
         self.expression_end = end;
         transition (self.expression_count < self.body_row_limit) &&
-            (self.struct_literal_count < 16384) {
+            (self.struct_literal_count < 32768) {
             true -> retain_struct_literal_bounded(has_omission)
             _ -> expression_rows_full(1)
         }
@@ -11041,11 +11047,11 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_call_argument_capacity() {
-        transition self.call_argument_count < 16384 {
+        transition self.call_argument_count < 32768 {
             true -> retain_path_expression_bounded()
             _ -> resource_failure(
                 OmegaParserResource::Expressions,
-                16384,
+                32768,
                 self.call_argument_count + 1
             )
         }
@@ -11174,10 +11180,10 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine publish_call_argument_capacity(pending: i32) {
-        transition self.call_argument_count < 16384 {
+        transition self.call_argument_count < 32768 {
             true -> publish_call_argument(pending)
             _ -> resource_failure(OmegaParserResource::Expressions,
-                16384, self.call_argument_count + 1)
+                32768, self.call_argument_count + 1)
         }
     }
 
@@ -11402,7 +11408,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition (required_expressions >= 1) &&
             (required_expressions <= 2) &&
             (self.expression_count <= self.body_row_limit - required_expressions) &&
-            (self.call_expression_count < 16384) {
+            (self.call_expression_count < 32768) {
             true -> begin_retain_call_expression()
             _ -> expression_rows_full(required_expressions)
         }
@@ -11597,12 +11603,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_call_statement() {
-        transition (self.statement_count < 16384) &&
-            (self.call_statement_count < 16384) {
+        transition (self.statement_count < 32768) &&
+            (self.call_statement_count < 32768) {
             true -> retain_call_statement_bounded()
             _ -> resource_failure(
                 OmegaParserResource::Statements,
-                16384,
+                32768,
                 self.statement_count + 1
             )
         }
@@ -12042,11 +12048,11 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_call_argument_expression() {
-        transition self.pending_argument_count < 16384 {
+        transition self.pending_argument_count < 32768 {
             true -> retain_call_argument_expression_bounded()
             _ -> resource_failure(
                 OmegaParserResource::Expressions,
-                16384,
+                32768,
                 self.pending_argument_count + 1
             )
         }
@@ -12097,12 +12103,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_assignment_statement() {
-        transition (self.statement_count < 16384) &&
-            (self.assignment_statement_count < 16384) {
+        transition (self.statement_count < 32768) &&
+            (self.assignment_statement_count < 32768) {
             true -> retain_assignment_statement_bounded()
             _ -> resource_failure(
                 OmegaParserResource::Statements,
-                16384,
+                32768,
                 self.statement_count + 1
             )
         }
@@ -12148,12 +12154,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_local_data_statement(next_cursor: i32) {
-        transition (self.statement_count < 16384) &&
-            (self.local_data_statement_count < 16384) {
+        transition (self.statement_count < 32768) &&
+            (self.local_data_statement_count < 32768) {
             true -> retain_local_data_statement_bounded(next_cursor)
             _ -> resource_failure(
                 OmegaParserResource::Statements,
-                16384,
+                32768,
                 self.statement_count + 1
             )
         }
@@ -12212,9 +12218,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine pattern_field_space(subject: i32, offset: i32, field: i32) {
-        transition (self.statement_count < 16384) && (self.local_data_statement_count < 16384) {
+        transition (self.statement_count < 32768) && (self.local_data_statement_count < 32768) {
             true -> pattern_field_local(subject, offset, field, self.local_data_statement_count)
-            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
+            _ -> resource_failure(OmegaParserResource::Statements, 32768, self.statement_count + 1)
         }
     }
     machine pattern_field_local(subject: i32, offset: i32, field: i32, slot: i32) {
@@ -16399,7 +16405,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine retain_cast_expression() {
         transition (self.expression_count < self.body_row_limit) &&
-            (self.cast_expression_count < 16384) {
+            (self.cast_expression_count < 32768) {
             true -> retain_cast_expression_bounded()
             _ -> expression_rows_full(1)
         }
@@ -16780,13 +16786,15 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine pooled_array(member_end: i32, next_cursor: i32) {
-        transition self.build_array_count < 49152 {
+        let limit: i32 = 4096 + self.build_type_pool_active * 45056;
+        transition self.build_array_count < limit {
             true -> retain_array_handle(member_end, next_cursor, self.build_array_count)
-            _ -> resource_failure(OmegaParserResource::TypeNodes, 49152, self.build_array_count + 1)
+            _ -> resource_failure(OmegaParserResource::TypeNodes, limit, self.build_array_count + 1)
         }
     }
     machine retain_array_handle(member_end: i32, next_cursor: i32, index: i32) {
-        self.type_references[self.type_reference_count].payload3 = 16384 + index;
+        self.type_references[self.type_reference_count].payload3 =
+            16384 + (self.build_type_pool_active == 0) * 77824 + index;
         self.build_array_types[index] = self.type_reference_count;
         self.build_array_count = index + 1;
         transition true { true -> fixed_array_node(member_end, next_cursor) }
@@ -17185,7 +17193,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine path_rows_exhausted(needed: i32) {
         let local: i32 = self.member_count - self.unit_first_path_member + needed;
-        let limit: i32 = 16384 + (self.body_row_limit > 16384) * 16384;
+        let limit: i32 = 16384 + (self.body_row_limit > 16384) * 49152;
         transition local > limit {
             true -> resource_failure(OmegaParserResource::PathMembers, limit, local)
             _ -> resource_failure(OmegaParserResource::PathMembers, 131072, self.member_count + needed)
@@ -17193,8 +17201,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine type_rows_exhausted(needed: i32) {
         let local: i32 = self.type_reference_count - self.unit_first_type_reference + needed;
-        transition local > 16384 {
-            true -> resource_failure(OmegaParserResource::TypeNodes, 16384, local)
+        let limit: i32 = 16384 + (self.body_row_limit > 16384) * 16384;
+        transition local > limit {
+            true -> resource_failure(OmegaParserResource::TypeNodes, limit, local)
             _ -> resource_failure(OmegaParserResource::TypeNodes, 524288, self.type_reference_count + needed)
         }
     }
@@ -17204,7 +17213,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition self.expression_count > self.body_row_limit - needed {
             true -> resource_failure(OmegaParserResource::Expressions,
                 self.body_row_limit, self.expression_count + needed)
-            _ -> resource_failure(OmegaParserResource::Expressions, 16384, 16385)
+            _ -> resource_failure(OmegaParserResource::Expressions, 32768, 32769)
         }
     }
     machine resource_failure(

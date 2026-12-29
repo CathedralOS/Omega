@@ -609,8 +609,8 @@ machine OmegaScalarCompiler::template_index(
         }
     }
     machine field_name(start: i32, slot: i32) {
-        transition slot >= 65536 {
-            true -> earlier(start, self.parser.data_payload_fields[slot - 65536])
+        transition slot >= 131072 {
+            true -> earlier(start, self.parser.data_payload_fields[slot - 131072])
             _ -> earlier(start, self.parser.data_fields[slot])
         }
     }
@@ -1004,7 +1004,7 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
         }
     }
     machine plain_payload_type(index: i32, offset: i32, slot: i32, limit: i32, row: OmegaDataFieldSyntax) {
-        transition self.field_types[65536 + slot] == 0 {
+        transition self.field_types[131072 + slot] == 0 {
             true -> zero_payload_layout(index, offset, slot, limit, row)
             _ -> ordinary_payload_type(index, offset, slot, limit, row)
         }
