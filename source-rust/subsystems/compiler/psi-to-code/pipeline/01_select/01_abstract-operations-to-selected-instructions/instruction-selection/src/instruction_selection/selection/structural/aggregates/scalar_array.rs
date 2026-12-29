@@ -571,8 +571,12 @@ impl ByteSliceArrayAliasPlan {
                 } = &row.kind
                 {
                     let total_bytes = storage.shape().byte_size;
+                    let dest_spec = ctx.vector_ssa.spec(result.place);
                     if !block_reads.is_empty()
-                        && ctx.vector_ssa.spec(result.place).is_none()
+                        && dest_spec.is_none_or(|spec| {
+                            spec.total_bytes == total_bytes
+                                && matches!(spec.chunk_bytes, 16 | 32 | 64)
+                        })
                         && result.claims.is_empty()
                         && result.qualification_establishments.is_empty()
                         && ctx
@@ -617,13 +621,34 @@ impl ByteSliceArrayAliasPlan {
                         if all_found {
                             let mut candidate_widths = [0u32; 2];
                             let mut candidate_len = 0usize;
-                            if block_has_256 && total_bytes >= 32 {
-                                candidate_widths[candidate_len] = 32;
-                                candidate_len += 1;
-                            }
-                            if has_128 {
-                                candidate_widths[candidate_len] = 16;
-                                candidate_len += 1;
+                            if let Some(spec) = dest_spec {
+                                match spec.chunk_bytes {
+                                    64 if total_bytes == 64
+                                        && block_has_256
+                                        && block_has_512_join =>
+                                    {
+                                        candidate_widths[0] = 32;
+                                        candidate_len = 1;
+                                    }
+                                    32 if block_has_256 && total_bytes >= 32 => {
+                                        candidate_widths[0] = 32;
+                                        candidate_len = 1;
+                                    }
+                                    16 if has_128 => {
+                                        candidate_widths[0] = 16;
+                                        candidate_len = 1;
+                                    }
+                                    _ => {}
+                                }
+                            } else {
+                                if block_has_256 && total_bytes >= 32 {
+                                    candidate_widths[candidate_len] = 32;
+                                    candidate_len += 1;
+                                }
+                                if has_128 {
+                                    candidate_widths[candidate_len] = 16;
+                                    candidate_len += 1;
+                                }
                             }
                             for &chunk_bytes in &candidate_widths[..candidate_len] {
                                 let chunk_count = (total_bytes / chunk_bytes) as usize;
@@ -658,7 +683,8 @@ impl ByteSliceArrayAliasPlan {
                                         valid = false;
                                         break;
                                     }
-                                    if let Some(src_spec) = ctx.vector_ssa.spec(first.place)
+                                    if !first.deref_referent
+                                        && let Some(src_spec) = ctx.vector_ssa.spec(first.place)
                                         && (src_spec.chunk_bytes != chunk_bytes
                                             || !first
                                                 .byte_offset
@@ -678,7 +704,8 @@ impl ByteSliceArrayAliasPlan {
                                     let use_zmm_join = total_bytes == 64
                                         && chunk_bytes == 32
                                         && chunk_count == 2
-                                        && block_has_512_join;
+                                        && block_has_512_join
+                                        && dest_spec.is_none_or(|spec| spec.chunk_bytes == 64);
                                     self.packed_chunk_copies.push(PackedChunkArrayCopy {
                                         operation: row.operation,
                                         chunk_bytes,
@@ -864,17 +891,14 @@ fn instruction_preserves_scalar_reads(kind: &Kind) -> bool {
     }
 }
 
-fn emit_packed_chunk_array_copy(
+fn load_packed_chunk_array_copy_chunks(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     row: &LegalizedScalarInstruction,
     builder: &mut Builder<'_>,
-    slot: selected_instructions::LocalStorageSlotId,
-    dest_place: PlaceId,
-    dest_pointer: selected_instructions::VirtualRegisterId,
     copy: PackedChunkArrayCopy,
-) -> Result<(), SelectedInstructionError> {
+    prov_slot: &mut Option<selected_instructions::SelectedInstructionProvenance>,
+) -> Result<[selected_instructions::VirtualRegisterId; 4], SelectedInstructionError> {
     let origin = selected_instructions::SelectedMemoryAccessOrigin::Operation(row.operation);
-    let prov = super::super::provenance_for(builder, row);
     let (load_key, width_bits) = match copy.chunk_bytes {
         16 => (
             builder
@@ -895,14 +919,19 @@ fn emit_packed_chunk_array_copy(
     let count = usize::from(copy.chunk_count);
     let mut chunk_regs = [selected_instructions::VirtualRegisterId(0); 4];
     for (chunk_index, chunk) in copy.chunks.iter().take(count).enumerate() {
-        if let Some(reg) =
-            builder
-                .transport
-                .packed_vector_chunk(chunk.place, chunk.byte_offset, copy.chunk_bytes)
+        if !chunk.deref_referent
+            && let Some(reg) = builder.transport.packed_vector_chunk(
+                chunk.place,
+                chunk.byte_offset,
+                copy.chunk_bytes,
+            )
         {
             chunk_regs[chunk_index] = reg;
             continue;
         }
+        let prov = prov_slot
+            .get_or_insert_with(|| super::super::provenance_for(builder, row))
+            .clone();
         let empty_slots: [target_vocabulary::TargetCasePointerSlot; 0] = [];
         let (base_opt, _) = super::super::runtime_address::projection_origin(
             source,
@@ -954,9 +983,81 @@ fn emit_packed_chunk_array_copy(
             },
             _ => return Err(SelectedInstructionError::custody()),
         };
-        builder.emit(load_kind, load_key, &[input, value], prov.clone())?;
+        builder.emit(load_kind, load_key, &[input, value], prov)?;
         chunk_regs[chunk_index] = value;
     }
+    Ok(chunk_regs)
+}
+
+fn emit_packed_chunk_array_copy_into_vector_ssa(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+    builder: &mut Builder<'_>,
+    dest_place: PlaceId,
+    vec_spec: super::super::vector_ssa::VectorSsaSpec,
+    copy: PackedChunkArrayCopy,
+) -> Result<(), SelectedInstructionError> {
+    let mut prov_slot = None;
+    let chunk_regs =
+        load_packed_chunk_array_copy_chunks(source, row, builder, copy, &mut prov_slot)?;
+    let count = usize::from(copy.chunk_count);
+    if copy.use_zmm_join {
+        if vec_spec.chunk_bytes != 64 || count != 2 {
+            return Err(SelectedInstructionError::custody());
+        }
+        let prov = prov_slot
+            .get_or_insert_with(|| super::super::provenance_for(builder, row))
+            .clone();
+        let insert_key = builder
+            .constraints
+            .packed_insert_high_256_of_512_reg
+            .ok_or_else(SelectedInstructionError::custody)?;
+        let wide = super::super::vector_ssa::alloc_vector_register(builder, insert_key, 2, 512)?;
+        builder.emit(
+            selected_instructions::SelectedInstructionKind::PackedInsertHigh256Of512Reg,
+            insert_key,
+            &[chunk_regs[0], chunk_regs[1], wide],
+            prov,
+        )?;
+        builder
+            .transport
+            .push_packed_vector(dest_place, 0, 64, wide);
+        return Ok(());
+    }
+    if vec_spec.chunk_bytes != copy.chunk_bytes || count != vec_spec.chunk_count() {
+        return Err(SelectedInstructionError::custody());
+    }
+    for (chunk_index, &chunk_reg) in chunk_regs.iter().take(count).enumerate() {
+        let cursor = (chunk_index as u32) * copy.chunk_bytes;
+        builder
+            .transport
+            .push_packed_vector(dest_place, cursor, copy.chunk_bytes, chunk_reg);
+    }
+    if prov_slot.is_none() {
+        builder.pending_provenance.operations.push(row.operation);
+        builder
+            .pending_provenance
+            .work
+            .extend(row.work.iter().copied());
+    }
+    Ok(())
+}
+
+fn emit_packed_chunk_array_copy(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+    builder: &mut Builder<'_>,
+    slot: selected_instructions::LocalStorageSlotId,
+    dest_place: PlaceId,
+    dest_pointer: selected_instructions::VirtualRegisterId,
+    copy: PackedChunkArrayCopy,
+) -> Result<(), SelectedInstructionError> {
+    let origin = selected_instructions::SelectedMemoryAccessOrigin::Operation(row.operation);
+    let mut prov_slot = None;
+    let chunk_regs =
+        load_packed_chunk_array_copy_chunks(source, row, builder, copy, &mut prov_slot)?;
+    let prov = prov_slot.unwrap_or_else(|| super::super::provenance_for(builder, row));
+    let count = usize::from(copy.chunk_count);
 
     if copy.use_zmm_join {
         let insert_key = builder
@@ -1245,6 +1346,21 @@ pub(crate) fn establish(
         && shape.byte_size == vec_spec.total_bytes
         && !elements.is_empty()
     {
+        if let Some(copy) = builder
+            .transport
+            .byte_slice_aliases
+            .packed_chunk_copy(row.operation)
+        {
+            emit_packed_chunk_array_copy_into_vector_ssa(
+                source,
+                row,
+                builder,
+                established.place,
+                vec_spec,
+                copy,
+            )?;
+            return Ok(());
+        }
         if elements.iter().all(|&element| element == elements[0])
             && let Some((_, lane_width)) = storage.element_offset(0)
             && super::super::vector_ssa::emit_splat_into_packed_vectors(

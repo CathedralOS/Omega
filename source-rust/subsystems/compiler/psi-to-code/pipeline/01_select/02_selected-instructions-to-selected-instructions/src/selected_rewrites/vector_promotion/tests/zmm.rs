@@ -562,3 +562,293 @@ fn late_feature_checks_respect_entry_proofs_after_an_unproved_body() {
         assert_eq!(enabled, expected);
     }
 }
+
+#[test]
+fn interleaved_loads_hoist_into_zmm_combine_unless_blocked_by_aliasing_store() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let build = |insert_aliasing_store: bool| {
+        let mut rows = Vec::new();
+        let mut registers = Vec::new();
+        let ptr_class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+        let left_in = VirtualRegisterId(0);
+        let right_in = VirtualRegisterId(1);
+        let out_in = VirtualRegisterId(2);
+        for vreg in [left_in, right_in, out_in] {
+            registers.push(VirtualRegister {
+                id: vreg,
+                scalar_type: ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+                ),
+                class: ptr_class,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(u64::from(vreg.0) + 1).unwrap(),
+                    parameter_index: vreg.0 as usize,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            });
+        }
+        let mut emit =
+            |kind, key: Option<RegisterConstraintKey>, inputs: &[VirtualRegisterId], bits| {
+                let constraint = environment.constraint(key.unwrap()).unwrap();
+                let id = SelectedInstructionId(rows.len() as u32);
+                let mut operands = inputs.to_vec();
+                let result = VirtualRegisterId(registers.len() as u32);
+                if bits != 0 {
+                    let mut register = make_vreg(
+                        result,
+                        constraint.operands[inputs.len()].class,
+                        id,
+                        inputs.len() as u16,
+                    );
+                    register.scalar_type =
+                        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).unwrap());
+                    registers.push(register);
+                    operands.push(result);
+                }
+                rows.push(instruction(id, kind, constraint, &operands));
+                result
+            };
+        let left = emit(Kind::CopyI64, Some(keys.copy_i64), &[left_in], 64);
+        let right = emit(Kind::CopyI64, Some(keys.copy_i64), &[right_in], 64);
+        let out = emit(Kind::CopyI64, Some(keys.copy_i64), &[out_in], 64);
+        let l0 = emit(
+            Kind::PackedLoad256 { byte_offset: 0 },
+            keys.packed_load_256,
+            &[left],
+            256,
+        );
+        let r0 = emit(
+            Kind::PackedLoad256 { byte_offset: 0 },
+            keys.packed_load_256,
+            &[right],
+            256,
+        );
+        let sum0 = emit(
+            Kind::PackedAddU8x32Reg,
+            keys.packed_add_f32x8_reg,
+            &[l0, r0],
+            256,
+        );
+        if insert_aliasing_store {
+            emit(
+                Kind::PackedStore256 { byte_offset: 0 },
+                keys.packed_store_256,
+                &[out, sum0],
+                0,
+            );
+        }
+        let l1 = emit(
+            Kind::PackedLoad256 { byte_offset: 32 },
+            keys.packed_load_256,
+            &[left],
+            256,
+        );
+        let r1 = emit(
+            Kind::PackedLoad256 { byte_offset: 32 },
+            keys.packed_load_256,
+            &[right],
+            256,
+        );
+        let sum1 = emit(
+            Kind::PackedAddU8x32Reg,
+            keys.packed_add_f32x8_reg,
+            &[l1, r1],
+            256,
+        );
+        let wide = emit(
+            Kind::PackedInsertHigh256Of512Reg,
+            keys.packed_insert_high_256_of_512_reg,
+            &[sum0, sum1],
+            512,
+        );
+        emit(
+            Kind::PackedStore512 { byte_offset: 0 },
+            keys.packed_store_512,
+            &[out, wide],
+            0,
+        );
+        let end = SelectedInstructionId(rows.len() as u32);
+        base_function(Vec::new(), registers, rows, end, keys.return_unit)
+    };
+
+    let mut clean = build(false);
+    promote(&mut clean, Feature::Avx512bw);
+    assert_eq!(
+        clean
+            .instructions()
+            .filter(|row| row.kind
+                == Kind::PackedIntegerBinary512 {
+                    operation: Binary::AddByte,
+                })
+            .count(),
+        1
+    );
+    assert!(
+        !clean
+            .instructions()
+            .any(|row| row.kind == Kind::PackedAddU8x32Reg)
+    );
+
+    let mut aliasing = build(true);
+    let before = aliasing.clone();
+    promote(&mut aliasing, Feature::Avx512bw);
+    assert_eq!(aliasing, before);
+}
+
+#[test]
+fn interleaved_average_trees_fold_into_zmm_and_retire_extracts() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let mut rows = Vec::new();
+    let mut registers = Vec::new();
+    let ptr_class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    for idx in 0..3u32 {
+        registers.push(VirtualRegister {
+            id: VirtualRegisterId(idx),
+            scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
+            class: ptr_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(u64::from(idx) + 1).unwrap(),
+                parameter_index: idx as usize,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+    }
+    let mut emit =
+        |kind, key: Option<RegisterConstraintKey>, inputs: &[VirtualRegisterId], bits| {
+            let constraint = environment.constraint(key.unwrap()).unwrap();
+            let id = SelectedInstructionId(rows.len() as u32);
+            let mut operands = inputs.to_vec();
+            let result = VirtualRegisterId(registers.len() as u32);
+            if bits != 0 {
+                let mut register = make_vreg(
+                    result,
+                    constraint.operands[inputs.len()].class,
+                    id,
+                    inputs.len() as u16,
+                );
+                register.scalar_type =
+                    ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).unwrap());
+                registers.push(register);
+                operands.push(result);
+            }
+            rows.push(instruction(id, kind, constraint, &operands));
+            result
+        };
+    let left = emit(
+        Kind::CopyI64,
+        Some(keys.copy_i64),
+        &[VirtualRegisterId(0)],
+        64,
+    );
+    let right = emit(
+        Kind::CopyI64,
+        Some(keys.copy_i64),
+        &[VirtualRegisterId(1)],
+        64,
+    );
+    let out = emit(
+        Kind::CopyI64,
+        Some(keys.copy_i64),
+        &[VirtualRegisterId(2)],
+        64,
+    );
+    let mut halves = [VirtualRegisterId(0); 2];
+    for (half_index, byte_offset) in [0u32, 32u32].into_iter().enumerate() {
+        let l = emit(
+            Kind::PackedLoad256 { byte_offset },
+            keys.packed_load_256,
+            &[left],
+            256,
+        );
+        let r = emit(
+            Kind::PackedLoad256 { byte_offset },
+            keys.packed_load_256,
+            &[right],
+            256,
+        );
+        let ll = emit(
+            Kind::PackedExtractLow128Of256Reg,
+            keys.packed_extract_128_of_256_reg,
+            &[l],
+            128,
+        );
+        let rl = emit(
+            Kind::PackedExtractLow128Of256Reg,
+            keys.packed_extract_128_of_256_reg,
+            &[r],
+            128,
+        );
+        let lo = emit(
+            Kind::PackedAvgU8x16Reg,
+            keys.packed_avg_u8x16_reg,
+            &[ll, rl],
+            128,
+        );
+        let lh = emit(
+            Kind::PackedExtractHigh128Of256Reg,
+            keys.packed_extract_128_of_256_reg,
+            &[l],
+            128,
+        );
+        let rh = emit(
+            Kind::PackedExtractHigh128Of256Reg,
+            keys.packed_extract_128_of_256_reg,
+            &[r],
+            128,
+        );
+        let hi = emit(
+            Kind::PackedAvgU8x16Reg,
+            keys.packed_avg_u8x16_reg,
+            &[lh, rh],
+            128,
+        );
+        halves[half_index] = emit(
+            Kind::PackedInsertHigh128Of256Reg,
+            keys.packed_insert_high_128_of_256_reg,
+            &[lo, hi],
+            256,
+        );
+    }
+    let wide = emit(
+        Kind::PackedInsertHigh256Of512Reg,
+        keys.packed_insert_high_256_of_512_reg,
+        &halves,
+        512,
+    );
+    emit(
+        Kind::PackedStore512 { byte_offset: 0 },
+        keys.packed_store_512,
+        &[out, wide],
+        0,
+    );
+    let end = SelectedInstructionId(rows.len() as u32);
+    let mut function = base_function(Vec::new(), registers, rows, end, keys.return_unit);
+    promote(&mut function, Feature::Avx512bw);
+    assert_eq!(
+        function
+            .instructions()
+            .filter(|row| row.kind
+                == Kind::PackedIntegerBinary512 {
+                    operation: Binary::AverageUnsignedByte,
+                })
+            .count(),
+        1
+    );
+    assert!(
+        !function
+            .instructions()
+            .any(|row| row.kind == Kind::PackedAvgU8x16Reg)
+    );
+    assert!(!function.instructions().any(|row| matches!(
+        row.kind,
+        Kind::PackedExtractLow128Of256Reg | Kind::PackedExtractHigh128Of256Reg
+    )));
+}

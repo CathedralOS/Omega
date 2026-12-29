@@ -708,7 +708,7 @@ fn frame_waves_release_temporary_callees_but_keep_summaries_and_input_rows() {
     let mut module = TerminalModule::for_entry(id(ROOT));
     module.machines.push(machine(ROOT, Vec::new()));
     module.machines.push(machine(SELECTING, Vec::new()));
-    for caller in 3..=260 {
+    for caller in 3..=516 {
         module
             .machines
             .push(machine(caller, vec![call(1, ROOT), call(2, SELECTING)]));
@@ -724,7 +724,7 @@ fn frame_waves_release_temporary_callees_but_keep_summaries_and_input_rows() {
     .unwrap();
     assert_eq!(frames.get(id(ROOT)), Some(&None));
     assert_eq!(frames.get(id(SELECTING)), Some(&None));
-    assert_eq!(frames.get(id(260)), Some(&Some(Vec::new())));
+    assert_eq!(frames.get(id(516)), Some(&Some(Vec::new())));
     let family = analyses.family(kind);
     assert!(family.adapted(0).is_some());
     assert_eq!(family.populated_rows(), 1);

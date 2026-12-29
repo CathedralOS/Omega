@@ -251,7 +251,22 @@ impl Evidence {
 
     pub fn gap(&self, profile: target::TargetProfile, probe: &Probe) -> Option<String> {
         let arm = profile == target::TargetProfile::MacosArm64;
-        let required = if arm { 128 } else { probe.width.max(128) };
+        // On x86-64, extracting a memory-passed vector half lowers directly to
+        // a half-width packed load+store rather than a wasted full-width load
+        // plus lane-crossing extract.
+        let half_extract = !arm
+            && probe.width >= 256
+            && matches!(
+                probe.name.as_str(),
+                "low" | "high" | "low_lane" | "high_lane"
+            );
+        let required = if arm {
+            128
+        } else if half_extract {
+            probe.width / 2
+        } else {
+            probe.width.max(128)
+        };
         let transfers = matches!(
             probe.name.as_str(),
             "load"
@@ -278,11 +293,14 @@ impl Evidence {
                 | "to_u8x32"
                 | "from_u8x64"
                 | "to_u8x64"
-        ) || (arm && probe.width > 128 && halves(&probe.name));
+        ) || (arm && probe.width > 128 && halves(&probe.name))
+            || half_extract;
         // An incidental full-width store cannot rescue a split load,
         // nor can loading a wide input rescue narrow arithmetic.
         let observed = if transfers {
-            if probe.name.starts_with("store")
+            if half_extract {
+                self.load.min(self.store)
+            } else if probe.name.starts_with("store")
                 || (probe.name.starts_with("to_") && !(arm && probe.width == 128))
             {
                 self.store
@@ -355,4 +373,37 @@ fn reject_scalar_and_half_width_work_behind_wide_moves() {
     native.scalar_loads = 0;
     native.cycle = true;
     assert!(native.gap(WindowsX64, probe).is_some());
+
+    let half_256 = probes
+        .iter()
+        .find(|probe| probe.module == "i16x16" && probe.name == "high")
+        .unwrap();
+    let direct_half = Evidence {
+        load: 128,
+        store: 128,
+        ..Default::default()
+    };
+    assert_eq!(direct_half.gap(WindowsX64, half_256), None);
+    let scalar_half = Evidence {
+        load: 128,
+        store: 128,
+        scalar_loads: 4,
+        ..Default::default()
+    };
+    assert!(scalar_half.gap(WindowsX64, half_256).is_some());
+
+    let half_512 = probes
+        .iter()
+        .find(|probe| probe.module == "u8x64" && probe.name == "high")
+        .unwrap();
+    assert_eq!(
+        direct_half.gap(WindowsX64, half_512).as_deref(),
+        Some("128-bit operation for 256-bit vector")
+    );
+    let direct_256_half = Evidence {
+        load: 256,
+        store: 256,
+        ..Default::default()
+    };
+    assert_eq!(direct_256_half.gap(WindowsX64, half_512), None);
 }
