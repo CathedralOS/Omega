@@ -996,13 +996,13 @@ machine alloc_stack_block_bufs(
     let outcome: StackBlockBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarBlock>(|scalar|::MAX_BLOCKS) {
         |dynamic_buffer|::CreateOutcome::Failed -> StackBlockBuffersOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as br_buf } ->
-            match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarValue>(|scalar|::MAX_BLOCK_PARAMS) {
+            match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarValue>(|scalar|::DEFAULT_BLOCK_PARAM_SLOTS) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|scalar|::ScalarBlock>(move br_buf);
                     StackBlockBuffersOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as bp_buf } ->
-                    match |dynamic_buffer|::allocate_zeroed::<u8>(|scalar|::MAX_BYTE_LITERAL_POOL) {
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(|scalar|::DEFAULT_BYTE_LITERAL_POOL_BYTES) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<|scalar|::ScalarBlock>(move br_buf);
                             |dynamic_buffer|::release::<|scalar|::ScalarValue>(move bp_buf);
@@ -1030,7 +1030,7 @@ machine alloc_stack_block_bufs_tail(
             StackBlockBuffersOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as rec_buf } ->
-            match |dynamic_buffer|::allocate_zeroed::<[u64; 4]>(|scalar|::MAX_COLD_PROOFS) {
+            match |dynamic_buffer|::allocate_zeroed::<[u64; 4]>(|scalar|::DEFAULT_COLD_PROOF_SLOTS) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|scalar|::ScalarBlock>(move br_buffer);
                     |dynamic_buffer|::release::<|scalar|::ScalarValue>(move bp_buffer);
@@ -1039,7 +1039,7 @@ machine alloc_stack_block_bufs_tail(
                     StackBlockBuffersOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as pr_buf } ->
-                    match |dynamic_buffer|::allocate_zeroed::<|scalar|::RuntimeIndex>(|scalar|::MAX_COLD_RUNTIME_INDICES) {
+                    match |dynamic_buffer|::allocate_zeroed::<|scalar|::RuntimeIndex>(|scalar|::DEFAULT_COLD_RUNTIME_INDEX_SLOTS) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<|scalar|::ScalarBlock>(move br_buffer);
                             |dynamic_buffer|::release::<|scalar|::ScalarValue>(move bp_buffer);
@@ -1049,7 +1049,7 @@ machine alloc_stack_block_bufs_tail(
                             StackBlockBuffersOutcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as rt_buf } ->
-                            match |dynamic_buffer|::allocate_zeroed::<|inputs|::RecordResult>(|scalar|::MAX_COLD_RECORD_RESULTS) {
+                            match |dynamic_buffer|::allocate_zeroed::<|inputs|::RecordResult>(|scalar|::DEFAULT_COLD_RECORD_RESULT_SLOTS) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                     |dynamic_buffer|::release::<|scalar|::ScalarBlock>(move br_buffer);
                                     |dynamic_buffer|::release::<|scalar|::ScalarValue>(move bp_buffer);

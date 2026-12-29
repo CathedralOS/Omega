@@ -1310,7 +1310,8 @@ public machine project_view(
 ) -> ViewProjection {
     let depth: u64 = (source.path.len as u64) + (relative.len as u64);
     let outcome: ViewProjection = match {
-        depth > |storage|::MAX_PATH_DEPTH || vm.byte_field_count > |dynamic_buffer|::len::<|storage|::ByteFieldCell>(@vm.byte_fields) -> ViewProjection::Invalid,
+        depth > |storage|::CANONICAL_PATH_SEGMENTS || vm.byte_field_count > |dynamic_buffer|::len::<|storage|::ByteFieldCell>(@vm.byte_fields) ->
+            ViewProjection::Invalid,
         relative.len == 0 && source.kind != |storage|::PLACE_HOME -> ViewProjection::Descriptor { binding: source },
         _ -> {
             let path: |storage|::PathKey = |storage|::path_concat_loop(source.path, relative, 0);
@@ -1337,7 +1338,7 @@ public machine project_view(
                         false -> {
                             let field: |storage|::ByteFieldCell = views_read_only[found.index];
                             match {
-                                field.path.len as u64 > |storage|::MAX_PATH_DEPTH -> ViewProjection::Invalid,
+                                field.path.len as u64 > |storage|::CANONICAL_PATH_SEGMENTS -> ViewProjection::Invalid,
                                 field.path.len == path.len -> ViewProjection::Descriptor { binding: field.binding },
                                 _ -> select_element(vm, field.binding, |storage|::path_concat_loop(|storage|::empty_path(), path, field.path.len as u64))
                             }

@@ -3557,7 +3557,7 @@ machine find_structural_row_loop(
 // Record the same selections used by membership tests, case dispatch and
 // subtree copies. An uninitialized home (operation 103) has no selections.
 // A scalar-only array needs no per-element work after the first element.
-// The column of pending parents is bounded by MAX_PATH_DEPTH. Keep a
+// The column of pending parents is bounded by CANONICAL_PATH_SEGMENTS. Keep a
 // separate traversal budget, matching Rust's MAX_ZEROED_LEAVES ceiling,
 // so a malformed or highly shared type graph cannot expand without bound.
 const ZERO_INIT_VISIT_BUDGET: u64 = 131072u64;
@@ -3590,7 +3590,7 @@ machine establish_empty_view(
     let shapes_read_only: @[|storage|::ZeroShape] = |storage|::opt_as_slice::<|storage|::ZeroShape>(@interpreter.zero_shapes);
     let outcome: ZeroStep = match {
         !row.found || row.index >= shapes_read_only.length || !|storage|::shared_bytes(@shapes_read_only[row.index]) -> ZeroStep::Invalid,
-        parent.len as u64 >= |storage|::MAX_PATH_DEPTH -> ZeroStep::Invalid,
+        parent.len as u64 >= |storage|::CANONICAL_PATH_SEGMENTS -> ZeroStep::Invalid,
         _ -> {
             let path: |storage|::PathKey = |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, identity as u64);
             let empty: |storage|::PlaceBinding = |storage|::PlaceBinding {
@@ -3648,7 +3648,7 @@ machine next_zero_step(
                         array.element == 0 -> ZeroStep::Invalid,
                         frame.cursor >= array.extent || (!frame.materialize_input && frame.cursor > 0 && interpreter.case_count == frame.prior_cases && interpreter.byte_field_count == frame.prior_byte_fields) ->
                             ZeroStep::Done,
-                        frame.path.len as u64 >= |storage|::MAX_PATH_DEPTH -> ZeroStep::Invalid,
+                        frame.path.len as u64 >= |storage|::CANONICAL_PATH_SEGMENTS -> ZeroStep::Invalid,
                         _ -> ZeroStep::Child {
                                 type_id: array.element,
                                 path: |storage|::path_append(frame.path, |storage|::SEG_KIND_INDEX, frame.cursor)
@@ -3680,13 +3680,18 @@ machine next_zero_step(
                                 child == 0 && frame.materialize_input && zero.tag == |scalar_values|::VAL_UNIT -> ZeroStep::Invalid,
                                 child == 0 && (payload || frame.materialize_input) && zero.tag != |scalar_values|::VAL_UNIT -> {
                                     let scalar_path: |storage|::PathKey = scalar_field_path(frame.path, payload, ident as u64);
-                                    match (frame.path.len as u64) < |storage|::MAX_PATH_DEPTH && |storage|::cell_set(interpreter, root, scalar_path, zero) {
+                                    match (frame.path.len as u64) < |storage|::CANONICAL_PATH_SEGMENTS && |storage|::cell_set(
+                                            interpreter,
+                                            root,
+                                            scalar_path,
+                                            zero
+                                        ) {
                                         true -> ZeroStep::Advance,
                                         false -> ZeroStep::Invalid
                                     }
                                 },
                                 child == 0 -> ZeroStep::Advance,
-                                base.len as u64 >= |storage|::MAX_PATH_DEPTH || (payload && base.len == frame.path.len) -> ZeroStep::Invalid,
+                                base.len as u64 >= |storage|::CANONICAL_PATH_SEGMENTS || (payload && base.len == frame.path.len) -> ZeroStep::Invalid,
                                 _ -> ZeroStep::Child {
                                         type_id: child,
                                         path: |storage|::path_append(base, |storage|::SEG_KIND_FIELD, ident as u64)

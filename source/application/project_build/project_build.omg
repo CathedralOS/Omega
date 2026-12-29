@@ -9205,7 +9205,7 @@ machine run_build_root_with_artifact(
 {
     let step: BuildRootOutcome = match artifact_buf.length == 0u64 {
         true ->
-            match |dynamic_buffer|::allocate_zeroed::<u8>(|executable|::MAX_ARTIFACT_BYTES) {
+            match |dynamic_buffer|::allocate_zeroed::<u8>(|executable|::INITIAL_ARTIFACT_BYTES) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |stderr|::ErrorConsole::write_line("omega: virtual memory allocation failed");
                     BuildRootOutcome {

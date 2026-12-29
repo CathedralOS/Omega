@@ -486,12 +486,12 @@ machine alloc_saved_block_bufs(
         |dynamic_buffer|::CreateOutcome::Ok { buffer as br_buf } ->
             match |page_slab|::alloc_hetero8::<|scalar_body|::ScalarValue,
         u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>(
-            |scalar_body|::MAX_BLOCK_PARAMS,
-            |scalar_body|::MAX_BYTE_LITERAL_POOL,
+            |scalar_body|::DEFAULT_BLOCK_PARAM_SLOTS,
+            |scalar_body|::DEFAULT_BYTE_LITERAL_POOL_BYTES,
             1024u64,
-            |scalar_body|::MAX_COLD_PROOFS,
-            |scalar_body|::MAX_COLD_RUNTIME_INDICES,
-            |scalar_body|::MAX_COLD_RECORD_RESULTS,
+            |scalar_body|::DEFAULT_COLD_PROOF_SLOTS,
+            |scalar_body|::DEFAULT_COLD_RUNTIME_INDEX_SLOTS,
+            |scalar_body|::DEFAULT_COLD_RECORD_RESULT_SLOTS,
             1u64,
             1u64
         ) {

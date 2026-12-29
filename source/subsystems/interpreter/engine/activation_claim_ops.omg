@@ -504,7 +504,7 @@ machine read_descriptor_key(
     let outcome: DescriptorKeyRead = match {
         count_read.status != |codec|::CODEC_OK || place_read.value == 0u64 -> invalid,
         access_read.value != |tags|::ACCESS_OWNED && access_read.value != |tags|::ACCESS_MUTABLE_BORROW -> invalid,
-        (count_read.value as u64) > |st|::MAX_PATH_DEPTH -> invalid,
+        (count_read.value as u64) > |st|::CANONICAL_PATH_SEGMENTS -> invalid,
         _ -> {
             let root_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, place_read.value);
             match !root_lookup.found || root_lookup.binding.kind != |st|::PLACE_HOME || root_lookup.binding.root_id == 0u64 || (root_lookup.binding.access != |tags|::ACCESS_OWNED

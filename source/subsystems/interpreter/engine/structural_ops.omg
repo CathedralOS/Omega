@@ -773,7 +773,7 @@ machine exec_struct_field_store_general(
     segment_count: |wire|::ReadU32Result
 ) -> |engine|::OpOutcome {
     let places: @[|storage|::PlaceSlot] = |storage|::opt_as_slice::<|storage|::PlaceSlot>(@interpreter.places);
-    let outcome: |engine|::OpOutcome = match place_slot < places.length && segment_count.status == |codec|::CODEC_OK && segment_count.value as u64 <= |storage|::MAX_PATH_DEPTH {
+    let outcome: |engine|::OpOutcome = match place_slot < places.length && segment_count.status == |codec|::CODEC_OK && segment_count.value as u64 <= |storage|::CANONICAL_PATH_SEGMENTS {
         false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 84u8 }),
         true -> {
             mutable origin: |storage|::PlaceBinding = places[place_slot].binding;
@@ -820,7 +820,7 @@ machine exec_struct_field_store_general(
                     let owner: u64 = |indexing|::unwrap_ref_type_loop(structural_types, pr.type_id, 8);
                     let identity: u64 = resolve_case_field_identity(interpreter, owner, selected, fid.value);
                     match {
-                        (parent.len as u64) >= |storage|::MAX_PATH_DEPTH -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 85 }),
+                        (parent.len as u64) >= |storage|::CANONICAL_PATH_SEGMENTS -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 85 }),
                         selected != 0 && |storage|::case_get_ref(interpreter, base_root, @parent).case_id != selected ->
                             |engine|::yield_op(|engine|::RunEvent::Malformed { code: 85 }),
                         identity == 4294967296u64 -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 85 }),
@@ -949,14 +949,14 @@ machine form_storage_loan(
                 target == 0 || array.element == 0 || byte.tag != |places|::SCALAR_INTEGER || byte.element_bytes != 1 || byte.sub_tag != |places|::INT_WIRE_UNSIGNED ->
                     invalid,
                 !offset.found || offset.val.tag != |scalar_values|::VAL_INT || offset.val.sign != |places|::INT_WIRE_UNSIGNED || offset.val.hi != 0 -> invalid,
-                offset.val.lo > array.extent || source.path.len as u64 >= |storage|::MAX_PATH_DEPTH -> invalid,
+                offset.val.lo > array.extent || source.path.len as u64 >= |storage|::CANONICAL_PATH_SEGMENTS -> invalid,
                 _ -> {
                     let layout: |storage|::ScalarViewLayout = |paths|::resolved_view_layout(
                         semantic,
                         structural_types,
                         interpreter,
                         target,
-                        |storage|::MAX_PATH_DEPTH
+                        |storage|::CANONICAL_PATH_SEGMENTS
                     );
                     let stride: |representation|::CheckedMulRep = |paths|::representation_stride(layout);
                     match {
@@ -998,7 +998,7 @@ machine read_storage_loan(
     let first: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
     let outcome: |engine|::OpOutcome = match {
         target == 0 || loan.access != |tags|::ACCESS_SHARED_BORROW -> invalid,
-        count.status != |codec|::CODEC_OK || count.value < 2 || count.value as u64 > |storage|::MAX_PATH_DEPTH -> invalid,
+        count.status != |codec|::CODEC_OK || count.value < 2 || count.value as u64 > |storage|::CANONICAL_PATH_SEGMENTS -> invalid,
         first.status != |codec|::CODEC_OK || first.value != |places|::SEG_REFERENT -> invalid,
         _ -> {
             mutable origin: |storage|::PlaceBinding = loan;
@@ -1019,7 +1019,7 @@ machine read_storage_loan(
                 target,
                 target,
                 1,
-                |storage|::MAX_PATH_DEPTH
+                |storage|::CANONICAL_PATH_SEGMENTS
             );
             let value: |storage|::ScalarLookupResult = |storage|::read_projected_scalar(semantic, interpreter, loan, 0, layout, leaf.path, result.scalar_type);
             match leaf.status == |codec|::CODEC_OK && value.found && publish_read(interpreter, result, value.val) {
@@ -1328,7 +1328,7 @@ machine exec_struct_leaf_copy(
                                 place_result_type,
                                 place_result_type,
                                 1u64,
-                                |storage|::MAX_PATH_DEPTH
+                                |storage|::CANONICAL_PATH_SEGMENTS
                             );
                             let stride: |representation|::CheckedMulRep = |paths|::representation_stride(target);
                             match {
@@ -1509,7 +1509,7 @@ machine exec_projected_release_reference(
         true -> |wire|::read_u32(reader, semantic),
         false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 }
     };
-    let outcome: |engine|::OpOutcome = match segment_count.status == |codec|::CODEC_OK && segment_count.value > 0u32 && (segment_count.value as u64) <= |storage|::MAX_PATH_DEPTH {
+    let outcome: |engine|::OpOutcome = match segment_count.status == |codec|::CODEC_OK && segment_count.value > 0u32 && (segment_count.value as u64) <= |storage|::CANONICAL_PATH_SEGMENTS {
         false -> invalid,
         true -> {
             let proj: |paths|::PathRead = eval_projected_release_segments_loop(

@@ -32,7 +32,7 @@ machine child(
         |catalog|::NamedField::Found { value } -> {
             match {
                 value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || value.header.has_inline_carrier -> absent,
-                (parent.path.len as u64) >= |storage|::MAX_PATH_DEPTH -> absent,
+                (parent.path.len as u64) >= |storage|::CANONICAL_PATH_SEGMENTS -> absent,
                 _ ->
                     match value.field_type {
                         |fields|::FieldType::Structural { type_id } ->
@@ -70,7 +70,8 @@ machine scalar(
                 _ -> 0
             };
             match {
-                width == 0 || value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || (parent.path.len as u64) >= |storage|::MAX_PATH_DEPTH -> absent,
+                width == 0 || value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || (parent.path.len as u64) >= |storage|::CANONICAL_PATH_SEGMENTS ->
+                    absent,
                 _ -> {
                     let tag: u8 = match payload {
                         true -> |storage|::SEG_KIND_CASE_FIELD,
@@ -228,7 +229,7 @@ public machine read(
                     let align: Scalar = scalar(vm, home, |catalog|::find_field(semantic, identities, records, home.type_id, "align"), false, false);
                     let length: u64 = count.bits;
                     match {
-                        array.type_id == 0 || (array.path.len as u64) >= |storage|::MAX_PATH_DEPTH || shape.element == 0 || shape.extent != output.entries.length ->
+                        array.type_id == 0 || (array.path.len as u64) >= |storage|::CANONICAL_PATH_SEGMENTS || shape.element == 0 || shape.extent != output.entries.length ->
                             false,
                         !count.present || !size.present || !dynamic.present || !align.present || length > output.entries.length -> false,
                         !entries(semantic, identities, records, vm, array, shape.element, @mutable output.entries[..length], 0) -> false,

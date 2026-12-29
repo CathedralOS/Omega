@@ -318,7 +318,7 @@ machine eval_place_path(
     let start_type: u64 = origin.type_id;
     let count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
     let outcome: PathRead = match {
-        count.status != |codec|::CODEC_OK || count.value as u64 > |storage|::MAX_PATH_DEPTH ->
+        count.status != |codec|::CODEC_OK || count.value as u64 > |storage|::CANONICAL_PATH_SEGMENTS ->
             PathRead {
                 status: match count.status == |codec|::CODEC_OK {
                     true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -360,7 +360,7 @@ machine eval_canonical_path(
         true -> {
             let leaf: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
             let invalid: PathRead = PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. };
-            match leaf.status == |codec|::CODEC_OK && (place.path.len as u64) < |storage|::MAX_PATH_DEPTH {
+            match leaf.status == |codec|::CODEC_OK && (place.path.len as u64) < |storage|::CANONICAL_PATH_SEGMENTS {
                 false -> invalid,
                 true -> {
                     let owner: u64 = |indexing|::unwrap_ref_type_loop(structural_types, place.type_id, 8u64);
@@ -473,7 +473,7 @@ machine eval_canonical_path_general(
                     true -> PathRead { status: |codec|::CODEC_OK, path: path, type_id: current },
                     false -> invalid
                 },
-            depth >= |storage|::MAX_PATH_DEPTH -> invalid,
+            depth >= |storage|::CANONICAL_PATH_SEGMENTS -> invalid,
             path.len != 0 && owner != current && index == segments.length -> invalid,
             index >= segments.length -> {
                 let field: u64 = declared_field_slot(interpreter, owner, selected, leaf);
@@ -805,7 +805,7 @@ machine read_argument_into(
             match {
                 count.status != |codec|::CODEC_OK -> count.status,
                 // A Referent can vanish during projection. Check the wire length first.
-                source.path_length > |storage|::MAX_PATH_DEPTH || (policy.whole && count.value != 0) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                source.path_length > |storage|::CANONICAL_PATH_SEGMENTS || (policy.whole && count.value != 0) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 // The empty operand path selects the descriptor. Its captured
                 // path into the backing home can itself be nonempty.
                 count.value == 0 && request.value == |tags|::ACCESS_OWNED && result.owned_multiplicity != 0 -> |codec|::CODEC_OK,
@@ -1219,7 +1219,8 @@ machine byte_leaf(
     let slot: u64 = declared_field_slot(interpreter, owner, |storage|::parent_case_id_ref(@prefix), leaf);
     let metadata_read_only: @[|storage|::FieldMeta] = |storage|::opt_as_slice::<|storage|::FieldMeta>(@interpreter.field_meta);
     let outcome: PathRead = match {
-        owner == 0 || slot >= interpreter.field_map_count || slot >= metadata_read_only.length || (prefix.len as u64) >= |storage|::MAX_PATH_DEPTH -> invalid,
+        owner == 0 || slot >= interpreter.field_map_count || slot >= metadata_read_only.length || (prefix.len as u64) >= |storage|::CANONICAL_PATH_SEGMENTS ->
+            invalid,
         view_store && metadata_read_only[slot].shared_byte_type == 0 -> invalid,
         _ ->
             PathRead {
@@ -1348,11 +1349,11 @@ machine representation_backing_layout(
                     };
                     leaf.cells_per_element = cells;
                     let nested: u64 = leaf.path_depth as u64;
-                    match remaining > |storage|::MAX_PATH_DEPTH || nested >= remaining {
+                    match remaining > |storage|::CANONICAL_PATH_SEGMENTS || nested >= remaining {
                         true -> |storage|::plain_layout(),
                         false -> {
-                            let depth: u64 = |storage|::MAX_PATH_DEPTH - remaining + nested;
-                            match depth < |storage|::MAX_PATH_DEPTH {
+                            let depth: u64 = |storage|::CANONICAL_PATH_SEGMENTS - remaining + nested;
+                            match depth < |storage|::CANONICAL_PATH_SEGMENTS {
                                 false -> |storage|::plain_layout(),
                                 true -> {
                                     leaf.path_depth = depth as u8;
@@ -1435,7 +1436,7 @@ machine resolve_pending_fields_pass_loop(
                         target,
                         target,
                         1u64,
-                        |storage|::MAX_PATH_DEPTH
+                        |storage|::CANONICAL_PATH_SEGMENTS
                     );
                     let stride: u64 = match child.record_bytes == 0u64 {
                         true -> child.element_bytes as u64,
@@ -1528,7 +1529,7 @@ machine resolved_view_layout(
     let outcome: |storage|::ScalarViewLayout = match initial.tag == 0u8 && initial.record_bytes == 0u64 && !interpreter.fields_resolved {
         false -> initial,
         true -> {
-            resolve_field_layouts(semantic, structural_types, interpreter, |storage|::MAX_PATH_DEPTH);
+            resolve_field_layouts(semantic, structural_types, interpreter, |storage|::CANONICAL_PATH_SEGMENTS);
             interpreter.fields_resolved = true;
             representation_backing_layout(semantic, structural_types, interpreter, element, element, 1u64, remaining)
         }
@@ -1554,7 +1555,7 @@ machine indexed_path(
 ) -> PathRead {
     let missing: PathRead = PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. };
     let outcome: PathRead = match {
-        source.kind != |storage|::PLACE_ELEM_VIEW || (source.path.len as u64) + (relative.len as u64) > |storage|::MAX_PATH_DEPTH -> missing,
+        source.kind != |storage|::PLACE_ELEM_VIEW || (source.path.len as u64) + (relative.len as u64) > |storage|::CANONICAL_PATH_SEGMENTS -> missing,
         source.offset > |element_views|::U64_MAX_EV - source.len -> missing,
         _ -> {
             let window: |element_views|::ElementViewMeta = structural_window(source, |element_views|::ACCESS_SHARED_BORROW);

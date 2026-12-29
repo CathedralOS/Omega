@@ -355,7 +355,7 @@ machine read_byte_field(
                 leaf.status != |codec|::CODEC_OK -> invalid,
                 leaf.value == 0 && view_store && parent.path.len == 0 && home.binding.path.len == 0 && readable_byte_home(structural_types, interpreter, home.binding.type_id) ->
                     parent,
-                leaf.value == 0 || (home.binding.path.len as u64) + (parent.path.len as u64) >= |storage|::MAX_PATH_DEPTH -> invalid,
+                leaf.value == 0 || (home.binding.path.len as u64) + (parent.path.len as u64) >= |storage|::CANONICAL_PATH_SEGMENTS -> invalid,
                 _ -> {
                     let prefix: |storage|::PathKey = |storage|::path_concat_loop(home.binding.path, parent.path, 0);
                     |paths|::byte_leaf(structural_types, interpreter, parent.type_id, prefix, leaf.value, view_store)
@@ -580,7 +580,7 @@ machine exec_struct_byte_view_field_store(
                 leaf.status != |codec|::CODEC_OK -> |paths|::PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
                 leaf.value == 0u64 && parent.path.len == 0u8 && destination_path_length == 0u8 && readable_byte_home(structural_types, interpreter, destination_type) ->
                     parent,
-                leaf.value == 0u64 || (destination_path_length as u64) + (parent.path.len as u64) >= |storage|::MAX_PATH_DEPTH ->
+                leaf.value == 0u64 || (destination_path_length as u64) + (parent.path.len as u64) >= |storage|::CANONICAL_PATH_SEGMENTS ->
                     |paths|::PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
                 destination_path_length == 0u8 -> |paths|::byte_leaf(structural_types, interpreter, parent.type_id, parent.path, leaf.value, true),
                 _ -> {
@@ -701,7 +701,7 @@ machine exec_elem_view_read(
                         element,
                         element,
                         1u64,
-                        |storage|::MAX_PATH_DEPTH
+                        |storage|::CANONICAL_PATH_SEGMENTS
                     );
                     let scalar: |storage|::ScalarLookupResult = |storage|::read_projected_scalar(
                         semantic,
@@ -944,13 +944,26 @@ machine bind_whole_representation(
         true -> |indexing|::lookup_elem_target_type(structural_types, source.type_id),
         false -> source.type_id
     };
-    let target: |storage|::ScalarViewLayout = |paths|::resolved_view_layout(semantic, structural_types, interpreter, whole.type_id, |storage|::MAX_PATH_DEPTH);
+    let target: |storage|::ScalarViewLayout = |paths|::resolved_view_layout(
+        semantic,
+        structural_types,
+        interpreter,
+        whole.type_id,
+        |storage|::CANONICAL_PATH_SEGMENTS
+    );
     let depth: u64 = source.path.len as u64;
     let converted: bool8 = source.layout.backing_bytes != 0u8;
     let original: |storage|::ScalarViewLayout = match {
         converted -> source.layout,
-        depth >= |storage|::MAX_PATH_DEPTH -> |storage|::plain_layout(),
-        _ -> |paths|::resolved_view_layout(semantic, structural_types, interpreter, source_element, |scalar_values|::wsub64(|storage|::MAX_PATH_DEPTH, depth))
+        depth >= |storage|::CANONICAL_PATH_SEGMENTS -> |storage|::plain_layout(),
+        _ ->
+            |paths|::resolved_view_layout(
+                semantic,
+                structural_types,
+                interpreter,
+                source_element,
+                |scalar_values|::wsub64(|storage|::CANONICAL_PATH_SEGMENTS, depth)
+            )
     };
     let source_width: u64 = original.element_bytes as u64;
     let target_width: u64 = target.element_bytes as u64;
@@ -1047,7 +1060,7 @@ machine bind_byte_representation(
                 false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 143u8 })
             },
         source.kind != |storage|::PLACE_HOME -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
-        source.path.len as u64 >= |storage|::MAX_PATH_DEPTH -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 142u8 }),
+        source.path.len as u64 >= |storage|::CANONICAL_PATH_SEGMENTS -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 142u8 }),
         _ -> {
             // The byte origin need not align to a target element. Subsequent
             // subslices change the element offset relative to this origin.

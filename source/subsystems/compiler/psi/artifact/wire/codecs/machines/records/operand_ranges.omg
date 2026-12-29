@@ -85,7 +85,7 @@ machine matching_pending(
 {
     let blocks: @[|scalar|::ScalarBlock] = @block_rows[body.first_block..body.first_block + body.block_count];
     mutable pending: RangeInputs;
-    mutable pending_ids: [u64; |scalar|::MAX_BLOCK_PARAMS];
+    mutable pending_ids: [u64; |scalar|::DEFAULT_BLOCK_PARAM_SLOTS];
     // A repeated formal on an acyclic graph is a shared input.
     // On a loop it could denote an unproved recurrence.
     pending.check_result = check_result;
