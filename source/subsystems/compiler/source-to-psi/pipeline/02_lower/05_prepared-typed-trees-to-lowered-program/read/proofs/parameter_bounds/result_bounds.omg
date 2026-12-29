@@ -1898,8 +1898,11 @@ public machine retain_parameters(
     rhs: |relocation|::PageHandle,
     program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
-    let width: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, carrier);
-    let left_direct: u32 = parameter(tables, resolved, typed, target, carrier, generation, lhs, program);
+    let effective_carrier: u32 = |typed_syntax_side_table|::runtime_carrier(typed, carrier);
+    let width: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, effective_carrier);
+    let unsigned_int: bool8 = |typed_syntax_side_table|::type_data_a(@typed.pool, effective_carrier) == 0u32;
+    let signed_int: bool8 = |typed_syntax_side_table|::type_data_a(@typed.pool, effective_carrier) == 1u32;
+    let left_direct: u32 = parameter(tables, resolved, typed, target, effective_carrier, generation, lhs, program);
     let left_slice: u32 = match left_direct == |lowered_program|::LOCAL_NONE {
         true -> slice_length_parameter(tables, resolved, typed, prepared, target, generation, lhs, program),
         false -> |lowered_program|::LOCAL_NONE
@@ -1909,7 +1912,7 @@ public machine retain_parameters(
         true -> left_slice,
         false -> left_direct
     };
-    let right_direct: u32 = parameter(tables, resolved, typed, target, carrier, generation, rhs, program);
+    let right_direct: u32 = parameter(tables, resolved, typed, target, effective_carrier, generation, rhs, program);
     let right_slice: u32 = match right_direct == |lowered_program|::LOCAL_NONE {
         true -> slice_length_parameter(tables, resolved, typed, prepared, target, generation, rhs, program),
         false -> |lowered_program|::LOCAL_NONE
@@ -1923,8 +1926,9 @@ public machine retain_parameters(
     let strict: bool8 = operator in |exprs|::BinaryOperator::Less || operator in |exprs|::BinaryOperator::Greater;
     let equal: bool8 = operator in |exprs|::BinaryOperator::Equal;
     let outcome: bool8 = match {
-        |typed_syntax_side_table|::type_kind(@typed.pool, carrier) != |typed_syntax_side_table|::TY_KIND_INT || |typed_syntax_side_table|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 ->
+        effective_carrier == |typed_syntax_side_table|::TYPE_NONE || |typed_syntax_side_table|::type_kind(@typed.pool, effective_carrier) != |typed_syntax_side_table|::TY_KIND_INT || (!unsigned_int && !signed_int) || width == 0u32 || width > 64u32 ->
             false,
+        signed_int && (left_is_length || right_is_length) -> false,
         left == |lowered_program|::LOCAL_NONE || right == |lowered_program|::LOCAL_NONE -> false,
         !equal && !strict && !reverse && !(operator in |exprs|::BinaryOperator::LessOrEqual) -> false,
         _ ->
@@ -1932,7 +1936,7 @@ public machine retain_parameters(
                 program,
                 |lowered_program|::ParameterComparison {
                     owner: owner,
-                    carrier: carrier,
+                    carrier: effective_carrier,
                     left: match reverse {
                         true -> right,
                         false -> left
@@ -2018,7 +2022,7 @@ public machine retain_parameters(
     ) -> u32 {
         let index: u64 = handle.arena_index as u64;
         let outcome: u32 = match {
-            handle.generation != generation || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length || |typed_syntax_side_table|::expr_types_get(typed, index - 1) != carrier ->
+            handle.generation != generation || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length || carrier == |typed_syntax_side_table|::TYPE_NONE || |typed_syntax_side_table|::runtime_carrier(typed, |typed_syntax_side_table|::expr_types_get(typed, index - 1)) != carrier ->
                 |lowered_program|::LOCAL_NONE,
             _ -> {
                 let raw_slot: u64 = index - 1u64;
@@ -2044,7 +2048,7 @@ public machine retain_parameters(
                 );
                 let local_id: u64 = local as u64;
                 let local_type: u32 = match local_id > 0 && local_id <= program.locals.length {
-                    true -> |lowered_program|::locals_at(program, local_id - 1).type_id as u32,
+                    true -> |typed_syntax_side_table|::runtime_carrier(typed, |lowered_program|::locals_at(program, local_id - 1).type_id as u32),
                     false -> |typed_syntax_side_table|::TYPE_NONE
                 };
                 let type_valid: bool8 = local_type == carrier || (widened && carrier == |typed_syntax_side_table|::TYPE_U64 && |typed_syntax_side_table|::type_kind(
