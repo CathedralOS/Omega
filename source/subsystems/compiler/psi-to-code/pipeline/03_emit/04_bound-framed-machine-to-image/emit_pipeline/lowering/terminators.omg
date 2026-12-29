@@ -176,6 +176,88 @@ machine emit_jump_target(
     outcome
 }
 
+// Emits an AArch64 conditional branch (`TB14`, `CBZ19`, `CBNZ19`, or `BCOND19`).
+// When the target is out of range for the short instruction (or a forward
+// target lies inside a text buffer exceeding that instruction's reach), relaxes
+// to an inverted short branch skipping `+8` bytes over `B imm26` (`+/- 128 MiB`).
+machine emit_arm64_cond_branch_target(
+    text_store: @mutable [u8],
+    emitted_block_count: u64,
+    branch_target: u64,
+    patch_kind: u8,
+    placeholder_word: u32,
+    patch_aux: u8,
+    text_length: u64,
+    workspace: @mutable |pipeline|::EmitScratch,
+    block_ids: @[u64],
+    block_offsets: @[u64],
+    patch_text_offsets: @mutable [u64],
+    patch_target_blocks: @mutable [u64],
+    patch_kinds: @mutable [u8],
+    patch_condition_codes: @mutable [u8]
+) -> u64
+    requires emitted_block_count <= block_ids.length && emitted_block_count <= block_offsets.length
+{
+    let relax: bool8 = |patches|::arm64_needs_relaxation(
+        workspace,
+        block_ids,
+        block_offsets,
+        emitted_block_count,
+        branch_target,
+        text_length,
+        text_store.length,
+        patch_kind
+    );
+    let outcome: u64 = match relax {
+        false -> {
+            let after_branch: u64 = |text|::append_u32_le_text(placeholder_word, text_length, text_store);
+            match after_branch <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                    workspace,
+                    patch_text_offsets,
+                    patch_target_blocks,
+                    patch_kinds,
+                    patch_condition_codes,
+                    text_length,
+                    branch_target,
+                    patch_kind,
+                    patch_aux
+                ) {
+                true -> after_branch,
+                false -> |text|::INVALID_OFFSET
+            }
+        },
+        true -> {
+            let inverted_skip_word: u32 = |patches|::arm64_inverted_skip_one_word(patch_kind, placeholder_word, patch_aux);
+            match inverted_skip_word == 0u32 {
+                true -> |text|::INVALID_OFFSET,
+                false -> {
+                    let after_skip: u64 = |text|::append_u32_le_text(inverted_skip_word, text_length, text_store);
+                    let b_patch: u64 = after_skip;
+                    let after_b: u64 = match after_skip <= |text|::REL32_SPAN {
+                        true -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_B, after_skip, text_store),
+                        false -> |text|::INVALID_OFFSET
+                    };
+                    match after_b <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                            workspace,
+                            patch_text_offsets,
+                            patch_target_blocks,
+                            patch_kinds,
+                            patch_condition_codes,
+                            b_patch,
+                            branch_target,
+                            |patches|::PATCH_ARM64_B26,
+                            0u8
+                        ) {
+                        true -> after_b,
+                        false -> |text|::INVALID_OFFSET
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine encode_terminator(
     text_store: @mutable [u8],
     target_arch: u8,
@@ -448,7 +530,7 @@ machine encode_terminator(
                                                 }
                                             },
                                         false -> {
-                                            // Single-instruction 4-byte AArch64 `TBZ`/`TBNZ Rt, #bit_idx, target`!
+                                            // AArch64 `TBZ`/`TBNZ Rt, #bit_idx, target` (relaxed to inverted `TB` `+8` + `B26` past `+/- 32 KiB`).
                                             let b5: u32 = ((bit_index >> 5u8) & 1u8) as u32;
                                             let b40: u32 = (bit_index & 31u8) as u32;
                                             let tb_base: u32 = match is_tbnz {
@@ -456,19 +538,23 @@ machine encode_terminator(
                                                 false -> |opcodes|::ARM64_OPC_TBZ
                                             };
                                             let tb_word: u32 = tb_base | (b5 <<% 31u32) | (b40 <<% 19u32) | ((terminator.condition_preg & 31u8) as u32);
-                                            let tb_patch: u64 = cursor.text_len;
-                                            let after_tb: u64 = |text|::append_u32_le_text(tb_word, cursor.text_len, text_store);
-                                            let ok_tb: bool8 = after_tb <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                                            let after_tb: u64 = emit_arm64_cond_branch_target(
+                                                text_store,
+                                                emitted_block_count,
+                                                branch_target,
+                                                |patches|::PATCH_ARM64_TB14,
+                                                tb_word,
+                                                0u8,
+                                                cursor.text_len,
                                                 workspace,
+                                                block_ids,
+                                                block_offsets,
                                                 patch_text_offsets,
                                                 patch_target_blocks,
                                                 patch_kinds,
-                                                patch_condition_codes,
-                                                tb_patch,
-                                                branch_target,
-                                                |patches|::PATCH_ARM64_TB14,
-                                                0u8
+                                                patch_condition_codes
                                             );
+                                            let ok_tb: bool8 = after_tb <= |text|::REL32_SPAN;
                                             match needs_fallthrough_jmp {
                                                 false ->
                                                     match ok_tb {
@@ -734,7 +820,6 @@ machine encode_terminator(
                                             },
                                         false -> {
                                             let use_cbz_cbnz: bool8 = !is_fused && (emit_condition == 2u64 || emit_condition == 3u64);
-                                            let bcond_patch: u64 = cursor.text_len;
                                             let patch_kind: u8 = match {
                                                 use_cbz_cbnz && emit_condition == 3u64 -> |patches|::PATCH_ARM64_CBZ19,
                                                 use_cbz_cbnz -> |patches|::PATCH_ARM64_CBNZ19,
@@ -749,18 +834,23 @@ machine encode_terminator(
                                                 use_cbz_cbnz -> |opcodes|::ARM64_OPC_CBNZ_X | (terminator.condition_preg as u32),
                                                 _ -> |opcodes|::ARM64_OPC_BCOND | (patch_aux as u32)
                                             };
-                                            let after_bcond: u64 = |text|::append_u32_le_text(placeholder_word, cursor.text_len, text_store);
-                                            let ok_bcond: bool8 = after_bcond <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                                            let after_bcond: u64 = emit_arm64_cond_branch_target(
+                                                text_store,
+                                                emitted_block_count,
+                                                branch_target,
+                                                patch_kind,
+                                                placeholder_word,
+                                                patch_aux,
+                                                cursor.text_len,
                                                 workspace,
+                                                block_ids,
+                                                block_offsets,
                                                 patch_text_offsets,
                                                 patch_target_blocks,
                                                 patch_kinds,
-                                                patch_condition_codes,
-                                                bcond_patch,
-                                                branch_target,
-                                                patch_kind,
-                                                patch_aux
+                                                patch_condition_codes
                                             );
+                                            let ok_bcond: bool8 = after_bcond <= |text|::REL32_SPAN;
                                             match needs_fallthrough_jmp {
                                                 false ->
                                                     match ok_bcond {
