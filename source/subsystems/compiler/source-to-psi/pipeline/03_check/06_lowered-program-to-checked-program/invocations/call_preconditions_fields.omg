@@ -46,8 +46,24 @@ machine call_param_field_bound_extra(
     let outcome: bool8 = match arg_val == 0u32 || bound.depth == 0u64 || bound.depth > bound.offsets.length || requirement_minimum > requirement_maximum {
         true -> false,
         false -> {
-            // Path 1: Nested OP_STRUCT_INIT field extraction
-            let extracted: u32 = extract_nested_init(program, arg_val, bound, bound.depth);
+            // Path 1: Nested OP_STRUCT_INIT field extraction (or straight-line
+            // reaching field value across field-preserving effects for depth 1)
+            let direct_init: u32 = extract_nested_init(program, arg_val, bound, bound.depth);
+            let extracted: u32 = match {
+                direct_init != 0u32 -> direct_init,
+                bound.depth == 1u64 && !bound.has_index -> {
+                    let arg_slot: u64 = (arg_val as u64) -| 1u64;
+                    let start_effect: u32 = match workspace.history.latest == arg_val && arg_slot < program.insts.length && |lowered_program|::insts_at(
+                            program,
+                            arg_slot
+                        ).op == |lowered_program|::OP_BORROW {
+                        true -> |projections|::previous_at(@workspace.history, arg_val as u64),
+                        false -> workspace.history.latest
+                    };
+                    |projections|::reaching_field_value(program, facts, @workspace.history, start_effect, arg_val, bound.offsets[0])
+                },
+                _ -> 0u32
+            };
             let init_ok: bool8 = extracted != 0u32 && match bound.is_length {
                 true ->
                     ((extracted as u64) <= (program.inst_count as u64) && |integer_bounds|::within(

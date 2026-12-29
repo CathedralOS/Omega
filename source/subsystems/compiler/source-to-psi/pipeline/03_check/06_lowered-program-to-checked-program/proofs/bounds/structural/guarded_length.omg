@@ -361,6 +361,280 @@ public machine minimum_length(
     outcome
 }
 
+// Derive a sound `collection_length` interval for an `OP_CALL` returning a slice
+// from its unconditional `ResultFieldIdentity` (`result.length == param` or
+// `result.length == param.field`).
+// - Scalar parameter identity: intersects with `value_range_at(verdict, actual)`.
+// - Direct field identity: requires `|call_facts|::preserves_source` and recovers
+//   either the reaching field initializer's checked value range (via
+//   `projection::reaching_field_value` with fail-closed non-mutation verification)
+//   or caller `ParameterFieldBound` on an unmodified parameter record.
+public machine identity_length(
+    program: @|lowered|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    state: @|workspace|::MachineCheckWorkspace,
+    current: @|workspace|::Dominators,
+    caller_machine_idx: u32,
+    callee: |lowered|::LoweredMachine,
+    owner: u64,
+    instruction: |lowered|::LoweredInst,
+    view_id: u32
+) -> |checks|::Interval {
+    let view: Call = Call {
+        id: view_id,
+        owner: owner,
+        first_parameter: callee.param_start,
+        first_argument: instruction.arg_b,
+        count: callee.param_count
+    };
+    let invalid: bool8 = owner >= program.machine_meta.length || |lowered|::residual_ensures_at(program, owner) || instruction.imm_u64 != callee.param_count as u64
+        || program.result_field_identity_count == 0u64 || program.result_field_identity_count > program.result_field_identities.length;
+    let outcome: |checks|::Interval = match invalid {
+        true -> |checks|::Interval { .. },
+        false ->
+            scan_identities(program, facts, verdict, state, current, caller_machine_idx, view, program.result_field_identity_count, |checks|::Interval { .. })
+    };
+    outcome
+
+    machine merge_interval(
+        current: |checks|::Interval,
+        incoming: |checks|::Interval
+    ) -> |checks|::Interval {
+        let clamped_min: i128 = match incoming.minimum < 0i128 {
+            true -> 0i128,
+            false -> incoming.minimum
+        };
+        let clamped_max: i128 = match incoming.maximum > 18446744073709551615i128 {
+            true -> 18446744073709551615i128,
+            false -> incoming.maximum
+        };
+        let valid_incoming: bool8 = incoming.known && clamped_min <= clamped_max && clamped_min <= 18446744073709551615i128 && clamped_max >= 0i128;
+        let outcome: |checks|::Interval = match {
+            !valid_incoming -> current,
+            !current.known -> |checks|::Interval { known: true, minimum: clamped_min, maximum: clamped_max },
+            _ -> {
+                let lo: i128 = match current.minimum >= clamped_min {
+                    true -> current.minimum,
+                    false -> clamped_min
+                };
+                let hi: i128 = match current.maximum <= clamped_max {
+                    true -> current.maximum,
+                    false -> clamped_max
+                };
+                match lo <= hi {
+                    true -> |checks|::Interval { known: true, minimum: lo, maximum: hi },
+                    false -> current
+                }
+            }
+        };
+        outcome
+    }
+
+    machine value_interval(
+        program: @|lowered|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        state: @|workspace|::MachineCheckWorkspace,
+        current: @|workspace|::Dominators,
+        value_id: u32
+    ) -> |checks|::Interval {
+        let pos: u64 = value_id as u64;
+        let outcome: |checks|::Interval = match value_id == 0u32 || pos > program.insts.length || pos > |checks|::CHECKED_VALUE_HANDLE_LIMIT {
+            true -> |checks|::Interval { .. },
+            false ->
+                match |record_limits|::unsigned_cursor(|lowered|::insts_at(program, pos - 1u64).type_id as u32) {
+                    false -> |checks|::Interval { .. },
+                    true -> {
+                        let base_iv: |checks|::Interval = match |checks|::range_known_at(verdict, pos - 1u64) {
+                            true -> |checks|::value_range_at(verdict, pos - 1u64),
+                            false -> |checks|::unsigned_interval(0u64, 18446744073709551615u64)
+                        };
+                        let max_limit: u64 = match current.positive.limit > current.negative.limit {
+                            true -> current.positive.limit,
+                            false -> current.negative.limit
+                        };
+                        let branch_limit: u64 = match max_limit <= state.branches.length {
+                            true -> max_limit,
+                            false -> state.branches.length
+                        };
+                        narrow_by_dominators(program, facts, verdict, state, current, value_id, 0u64, branch_limit, base_iv)
+                    }
+                }
+        };
+        outcome
+
+        machine narrow_by_dominators(
+            program: @|lowered|::LoweredProgram,
+            facts: @|types|::LoweredTypes,
+            verdict: @|checks|::CheckedProgramVerdict,
+            state: @|workspace|::MachineCheckWorkspace,
+            current: @|workspace|::Dominators,
+            value_id: u32,
+            cursor: u64,
+            branch_limit: u64,
+            accumulated: |checks|::Interval
+        ) -> |checks|::Interval
+            requires cursor <= branch_limit
+            terminates by branch_limit - cursor
+        {
+            let next_slot: u64 = |bounds|::next_dominating_branch(@current.positive, @current.negative, cursor, branch_limit);
+            let narrowed_out: |checks|::Interval = match next_slot >= branch_limit {
+                true -> accumulated,
+                false -> {
+                    let dom_branch: |bounds|::Branch = |workspace|::branches_at(state, next_slot);
+                    let destination: u64 = match |bounds|::has_block(@current.positive, next_slot) {
+                        true -> dom_branch.positive,
+                        false -> dom_branch.negative
+                    };
+                    let step_iv: |checks|::Interval = match destination != 0u64 {
+                        true -> |bounds|::narrow_value_with_program(program, facts, verdict, dom_branch, destination, value_id, accumulated),
+                        false -> accumulated
+                    };
+                    narrow_by_dominators(program, facts, verdict, state, current, value_id, next_slot + 1u64, branch_limit, step_iv)
+                }
+            };
+            narrowed_out
+        }
+    }
+
+    machine param_field_interval(
+        program: @|lowered|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projection|::History,
+        start_effect: u32,
+        caller_machine_idx: u32,
+        receiver: u32,
+        field_offset: u32
+    ) -> |checks|::Interval {
+        let base: u32 = place(program, receiver);
+        let root_local: u32 = |bounds|::loaded_local(program, base);
+        let local_slot: u64 = (root_local as u64) -| 1u64;
+        let caller_owner: u64 = (caller_machine_idx as u64) -| 1u64;
+        let outcome: |checks|::Interval = match caller_machine_idx == 0u32 || root_local == 0u32 || local_slot >= program.locals.length || program.param_field_bound_count == 0u64
+                || program.param_field_bound_count > program.param_field_bounds.length {
+            true -> |checks|::Interval { .. },
+            false -> {
+                let row: |lowered|::LoweredLocal = |lowered|::locals_at(program, local_slot);
+                let ty: u32 = row.type_id as u32;
+                let shared_or_imm: bool8 = !row.is_mutable && (|types|::type_kind(@facts.pool, ty) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(
+                    @facts.pool,
+                    ty
+                ) == |types|::REF_ACCESS_SHARED);
+                let intact: bool8 = row.is_param && (shared_or_imm || |projection|::unchanged_with_types(
+                    program,
+                    facts,
+                    history,
+                    start_effect,
+                    0u32,
+                    root_local,
+                    (field_offset as u64) +| 1u64,
+                    program.insts.length
+                ));
+                match intact {
+                    false -> |checks|::Interval { .. },
+                    true -> scan_pfb(program, caller_owner, root_local, field_offset, program.param_field_bound_count, |checks|::Interval { .. })
+                }
+            }
+        };
+        outcome
+
+        machine scan_pfb(
+            program: @|lowered|::LoweredProgram,
+            caller_owner: u64,
+            param_local: u32,
+            field_offset: u32,
+            remaining: u64,
+            prior: |checks|::Interval
+        ) -> |checks|::Interval
+            requires remaining <= program.param_field_bounds.length
+            terminates by remaining
+        {
+            let outcome: |checks|::Interval = match remaining == 0u64 {
+                true -> prior,
+                false -> {
+                    let row: |lowered|::ParameterFieldBound = |lowered|::param_field_bounds_at(program, remaining - 1u64);
+                    let hit: bool8 = row.owner == caller_owner && row.param_local == param_local && !row.is_length && !row.has_index && row.depth == 1u64
+                        && row.offsets[0] == field_offset;
+                    let candidate: |checks|::Interval = match {
+                        !hit -> |checks|::Interval { .. },
+                        row.lower && (!row.strict || row.endpoint < 18446744073709551615u64) -> {
+                            let lo: u64 = match row.strict {
+                                true -> row.endpoint +| 1u64,
+                                false -> row.endpoint
+                            };
+                            |checks|::unsigned_interval(lo, 18446744073709551615u64)
+                        },
+                        row.upper && (!row.strict || row.endpoint > 0u64) -> {
+                            let hi: u64 = match row.strict {
+                                true -> row.endpoint -| 1u64,
+                                false -> row.endpoint
+                            };
+                            |checks|::unsigned_interval(0u64, hi)
+                        },
+                        _ -> |checks|::Interval { .. }
+                    };
+                    scan_pfb(program, caller_owner, param_local, field_offset, remaining - 1u64, merge_interval(prior, candidate))
+                }
+            };
+            outcome
+        }
+    }
+
+    machine scan_identities(
+        program: @|lowered|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        state: @|workspace|::MachineCheckWorkspace,
+        current: @|workspace|::Dominators,
+        caller_machine_idx: u32,
+        view: Call,
+        remaining: u64,
+        prior: |checks|::Interval
+    ) -> |checks|::Interval
+        requires remaining <= program.result_field_identities.length
+        terminates by remaining
+    {
+        let outcome: |checks|::Interval = match remaining == 0u64 {
+            true -> prior,
+            false -> {
+                let entry: |lowered|::ResultFieldIdentity = |lowered|::result_field_identities_at(program, remaining - 1u64);
+                let eligible: bool8 = entry.owner == view.owner && entry.result_is_length && entry.position == 0u32 && entry.extra_prefix_depth == 0u8;
+                let actual: u32 = match eligible {
+                    true -> argument(program, view, entry.parameter),
+                    false -> 0u32
+                };
+                let next_prior: |checks|::Interval = match {
+                    actual == 0u32 || (actual as u64) > program.insts.length -> prior,
+                    !entry.source_has_field -> merge_interval(prior, value_interval(program, facts, verdict, state, current, actual)),
+                    !|call_facts|::preserves_source(program, facts, entry) -> prior,
+                    _ -> {
+                        let actual_inst: |lowered|::LoweredInst = |lowered|::insts_at(program, (actual as u64) - 1u64);
+                        let start_effect: u32 = match state.history.latest == actual && actual_inst.op == |lowered|::OP_BORROW {
+                            true -> |projection|::previous_at(@state.history, actual as u64),
+                            false -> state.history.latest
+                        };
+                        let field_val: u32 = |projection|::reaching_field_value(program, facts, @state.history, start_effect, actual, entry.source_position);
+                        let from_init: |checks|::Interval = value_interval(program, facts, verdict, state, current, field_val);
+                        let from_pfb: |checks|::Interval = param_field_interval(
+                            program,
+                            facts,
+                            @state.history,
+                            start_effect,
+                            caller_machine_idx,
+                            actual,
+                            entry.source_position
+                        );
+                        merge_interval(merge_interval(prior, from_init), from_pfb)
+                    }
+                };
+                scan_identities(program, facts, verdict, state, current, caller_machine_idx, view, remaining - 1u64, next_prior)
+            }
+        };
+        outcome
+    }
+}
+
 public machine covers_access(
     program: @|lowered|::LoweredProgram,
     facts: @|types|::LoweredTypes,

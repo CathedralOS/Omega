@@ -4918,6 +4918,96 @@ public machine test_writing_a_sibling_preserves_the_length()
     );
 }
 
+machine expect_projected_length_verdict(
+    source: @[u8],
+    expected_refusal: u8
+)
+    crashes? Trap
+{
+    match |envelope|::stage06_workspace_create() {
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage06Workspace = move work_init;
+            let result: |envelope|::ParseThroughCheckResult = |envelope|::parse_through_check_text(source, @mutable work);
+            match expected_refusal == |verdict|::CHECK_REFUSAL_NONE {
+                true -> check(result in |envelope|::ParseThroughCheckResult::Complete),
+                false -> {
+                    check(result in |envelope|::ParseThroughCheckResult::CheckRefused);
+                    check(work.verdict.refusal.kind == expected_refusal);
+                }
+            };
+            |envelope|::stage06_workspace_release(move work);
+        }
+    };
+}
+
+public machine test_rfi_pos1_slab_precondition_window_and_index()
+    satisfies ProjectedLengthTests::run
+    crashes? Trap
+{
+    expect_projected_length_verdict(
+        "data MappedEnv<T> { backing: [T; 4]; count: u64; } machine as_slice<'v, T>(buffer: @'v MappedEnv<T>) -> @'v [T] requires buffer.count <= 4u64 ensures result.length == buffer.count { @buffer.backing[..buffer.count] } machine as_mut_slice<'v, T>(buffer: @'v mutable MappedEnv<T>) -> @'v mutable [T] requires buffer.count <= 4u64 ensures result.length == buffer.count { @mutable buffer.backing[..buffer.count] } machine read_env(slab: @mutable [u8]) -> u64 requires slab.length >= 2u64 { slab[0] = 7u8; slab[1] = 8u8; 2u64 } machine consume(view: @[u8]) -> u64 { view.length } machine pack(length: u64) -> u64 requires length <= 4u64 { let out: u64 = match length >= 2u64 { false -> 0u64, true -> { mutable slab_buffer: MappedEnv<u8> = MappedEnv::<u8> { backing: [0u8, 0u8, 0u8, 0u8], count: length }; let total_bytes: u64 = read_env(as_mut_slice::<u8>(@mutable slab_buffer)); let inner: u64 = match total_bytes < length { false -> 0u64, true -> { let slab_view: @[u8] = as_slice::<u8>(@slab_buffer); let elem: u8 = slab_view[total_bytes]; consume(@slab_view[..total_bytes]) +| (elem as u64) } }; inner } }; out }",
+        |verdict|::CHECK_REFUSAL_NONE
+    );
+}
+
+public machine test_rfi_pos2_boundary_sibling_field_preservation()
+    satisfies ProjectedLengthTests::run
+    crashes? Trap
+{
+    expect_projected_length_verdict(
+        "data Live { tag: u64; } data MappedBuf<T> { backing: [T; 4]; count: u64; live: Live; } boundary trait LiveOps { machine touch_live(n: u64, live: @mutable Live) -> u64 reaches none; machine inspect_live(n: u64, live: @Live) -> u64 reaches none; } machine as_mut<'v, T>(buffer: @'v mutable MappedBuf<T>) -> @'v mutable [T] requires buffer.count <= 4u64 ensures result.length == buffer.count reaches LiveOps { _ = LiveOps::touch_live(buffer.count, @mutable buffer.live); @mutable buffer.backing[..buffer.count] } machine as_ro<'v, T>(buffer: @'v MappedBuf<T>) -> @'v [T] requires buffer.count <= 4u64 ensures result.length == buffer.count reaches LiveOps { _ = LiveOps::inspect_live(buffer.count, @buffer.live); @buffer.backing[..buffer.count] } machine fill(slab: @mutable [u8]) -> u64 requires slab.length >= 2u64 { slab[0] = 1u8; slab[1] = 2u8; 2u64 } machine pack(length: u64) -> u64 requires length <= 4u64 reaches LiveOps { let out: u64 = match length >= 2u64 { false -> 0u64, true -> { mutable buf: MappedBuf<u8> = MappedBuf::<u8> { backing: [0u8, 0u8, 0u8, 0u8], count: length, live: Live { tag: 0u64 } }; let used: u64 = fill(as_mut::<u8>(@mutable buf)); let inner: u64 = match used < length { false -> 0u64, true -> { let view: @[u8] = as_ro::<u8>(@buf); let win: @[u8] = @view[..used]; win.length } }; inner } }; out }",
+        |verdict|::CHECK_REFUSAL_NONE
+    );
+}
+
+public machine test_rfi_pos3_param_field_bound_and_scalar_identity()
+    satisfies ProjectedLengthTests::run
+    crashes? Trap
+{
+    expect_projected_length_verdict(
+        "data Buf { backing: [u8; 4]; count: u64; } machine as_slice<'v>(buffer: @'v Buf) -> @'v [u8] requires buffer.count <= 4u64 ensures result.length == buffer.count { @buffer.backing[..buffer.count] } machine take_n<'v>(arr: @'v [u8; 4], n: u64) -> @'v [u8] requires n <= 4u64 ensures result.length == n { @arr[..n] } machine need_two(s: @[u8]) -> u64 requires s.length >= 2u64 { s.length } machine caller(buffer: @Buf, arr: @[u8; 4], n: u64, k: u64) -> u64 requires buffer.count >= 2u64 && buffer.count <= 4u64 && n >= 2u64 && n <= 4u64 && k < n { let a: u64 = need_two(as_slice(buffer)); let s: @[u8] = take_n(arr, n); let b: u64 = need_two(s); let w: @[u8] = @s[..k]; a +| b +| w.length +| (s[k] as u64) }",
+        |verdict|::CHECK_REFUSAL_NONE
+    );
+}
+
+public machine test_rfi_neg_twins_fail_closed()
+    satisfies ProjectedLengthTests::run
+    crashes? Trap
+{
+    // Negative twin A (fail-closed PRECONDITION): omitting `length >= 2u64` must refuse `read_env`.
+    expect_projected_length_verdict(
+        "data MappedEnv<T> { backing: [T; 4]; count: u64; } machine as_mut_slice<'v, T>(buffer: @'v mutable MappedEnv<T>) -> @'v mutable [T] requires buffer.count <= 4u64 ensures result.length == buffer.count { @mutable buffer.backing[..buffer.count] } machine read_env(slab: @mutable [u8]) -> u64 requires slab.length >= 2u64 { slab[0] = 7u8; slab[1] = 8u8; 2u64 } machine pack_bad(length: u64) -> u64 requires length <= 4u64 { mutable slab_buffer: MappedEnv<u8> = MappedEnv::<u8> { backing: [0u8, 0u8, 0u8, 0u8], count: length }; read_env(as_mut_slice::<u8>(@mutable slab_buffer)) }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+
+    // Negative twin B (fail-closed INDEX_OUT_OF_BOUNDS): intervening callee mutates `buffer.count = 0u64`.
+    expect_projected_length_verdict(
+        "data MappedEnv<T> { backing: [T; 4]; count: u64; } machine as_slice<'v, T>(buffer: @'v MappedEnv<T>) -> @'v [T] requires buffer.count <= 4u64 ensures result.length == buffer.count { @buffer.backing[..buffer.count] } machine clobber_count<T>(buffer: @mutable MappedEnv<T>) { buffer.count = 0u64; } machine consume(view: @[u8]) -> u64 { view.length } machine pack_clobber(length: u64, total_bytes: u64) -> u64 requires length >= 2u64 && length <= 4u64 && total_bytes < length { mutable slab_buffer: MappedEnv<u8> = MappedEnv::<u8> { backing: [0u8, 0u8, 0u8, 0u8], count: length }; clobber_count::<u8>(@mutable slab_buffer); let out: u64 = match slab_buffer.count <= 4u64 { false -> 0u64, true -> { let slab_view: @[u8] = as_slice::<u8>(@slab_buffer); consume(@slab_view[..total_bytes]) } }; out }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS
+    );
+
+    // Negative twin C (fail-closed INDEX_OUT_OF_BOUNDS): caller directly mutates `slab_buffer.count = 0u64`.
+    expect_projected_length_verdict(
+        "data MappedEnv<T> { backing: [T; 4]; count: u64; } machine as_slice<'v, T>(buffer: @'v MappedEnv<T>) -> @'v [T] requires buffer.count <= 4u64 ensures result.length == buffer.count { @buffer.backing[..buffer.count] } machine consume(view: @[u8]) -> u64 { view.length } machine pack_write(length: u64, total_bytes: u64) -> u64 requires length >= 2u64 && length <= 4u64 && total_bytes < length { mutable slab_buffer: MappedEnv<u8> = MappedEnv::<u8> { backing: [0u8, 0u8, 0u8, 0u8], count: length }; slab_buffer.count = 0u64; let slab_view: @[u8] = as_slice::<u8>(@slab_buffer); consume(@slab_view[..total_bytes]) }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS
+    );
+
+    // Negative twin D (fail-closed INDEX_OUT_OF_BOUNDS): unguarded `total_bytes <= length + 1`.
+    expect_projected_length_verdict(
+        "data MappedEnv<T> { backing: [T; 4]; count: u64; } machine as_slice<'v, T>(buffer: @'v MappedEnv<T>) -> @'v [T] requires buffer.count <= 4u64 ensures result.length == buffer.count { @buffer.backing[..buffer.count] } machine consume(view: @[u8]) -> u64 { view.length } machine pack_unguarded(length: u64, total_bytes: u64) -> u64 requires length >= 2u64 && length <= 3u64 && total_bytes <= length + 1u64 { mutable slab_buffer: MappedEnv<u8> = MappedEnv::<u8> { backing: [0u8, 0u8, 0u8, 0u8], count: length }; let slab_view: @[u8] = as_slice::<u8>(@slab_buffer); consume(@slab_view[..total_bytes]) }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS
+    );
+
+    // Negative twin E (fail-closed INDEX_OUT_OF_BOUNDS): boundary call mutating `@mutable buffer.count`.
+    expect_projected_length_verdict(
+        "data Live { tag: u64; } data MappedBuf<T> { backing: [T; 4]; count: u64; live: Live; } boundary trait ClobberOps { machine clobber_field(count: @mutable u64) -> u64 reaches none; } machine as_ro<'v, T>(buffer: @'v MappedBuf<T>) -> @'v [T] requires buffer.count <= 4u64 ensures result.length == buffer.count { @buffer.backing[..buffer.count] } machine touch_count<T>(buffer: @mutable MappedBuf<T>) -> u64 reaches ClobberOps { ClobberOps::clobber_field(@mutable buffer.count) } machine pack_bad_boundary(length: u64, used: u64) -> u64 requires length >= 2u64 && length <= 4u64 && used < length reaches ClobberOps { mutable buf: MappedBuf<u8> = MappedBuf::<u8> { backing: [0u8, 0u8, 0u8, 0u8], count: length, live: Live { tag: 0u64 } }; _ = touch_count::<u8>(@mutable buf); let out: u64 = match buf.count <= 4u64 { false -> 0u64, true -> { let view: @[u8] = as_ro::<u8>(@buf); let win: @[u8] = @view[..used]; win.length } }; out }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS
+    );
+}
+
 public machine test_collection_lengths_are_not_field_projections()
     satisfies LowerSourceBatchTests::run
     crashes? Trap

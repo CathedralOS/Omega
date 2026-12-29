@@ -99,7 +99,8 @@ machine operand_effect(
         operation == |ir|::OP_NONE || operation > |ir|::OP_ATOMIC_FENCE -> |ir|::FieldEffect::Invalid,
         operation == |ir|::OP_PACKED_OPERATION || operation == |ir|::OP_ATOMIC_FENCE -> |ir|::FieldEffect::None,
         operation == |ir|::OP_CALL && row.imm_u64 <= 4294967295u64 -> |ir|::FieldEffect::Signature { spec: row.arg_a, arity: row.imm_u64 as u32 },
-        operation == |ir|::OP_BOUNDARY_CALL || operation == |ir|::OP_INDIRECT_CALL -> |ir|::FieldEffect::Direct { root: 0, field: 0 },
+        operation == |ir|::OP_INDIRECT_CALL -> |ir|::FieldEffect::Direct { root: 0, field: 0 },
+        operation == |ir|::OP_BOUNDARY_CALL -> |ir|::FieldEffect::None,
         operation == |ir|::OP_STRUCT_INIT || operation == |ir|::OP_ARRAY_INIT || operation == |ir|::OP_CASE_INIT || operation == |ir|::OP_REGISTER_ACCESS || operation == |ir|::OP_DESCRIPTOR_OP ->
             |ir|::FieldEffect::None,
         operation == |ir|::OP_FIELD_WRITE -> header(program, owner, row.arg_a, row.imm_u64 +| 1, source(program, owner, row.arg_b, 4), 4),
@@ -157,6 +158,38 @@ machine operand_effect(
     effect
 }
 
+machine non_exclusive_boundary_argument(
+    program: @|ir|::LoweredProgram,
+    kinds: @[u8],
+    access: @[u32],
+    row: |ir|::LoweredInst,
+    value: u32
+) -> bool8 {
+    let value_id: u64 = value as u64;
+    let outcome: bool8 = match row.op != |ir|::OP_BOUNDARY_CALL || value_id == 0 || value_id > program.inst_count as u64 || value_id > program.insts.length {
+        true -> false,
+        false -> {
+            let arg_type: u64 = |ir|::insts_at(program, value_id - 1).type_id as u64;
+            match arg_type == 0 || arg_type > kinds.length || arg_type > access.length {
+                true -> false,
+                false -> {
+                    let kind: u8 = kinds[arg_type - 1];
+                    match {
+                        kind == |types|::TY_KIND_REFERENCE -> access[arg_type - 1] == |types|::REF_ACCESS_SHARED,
+                        kind == |types|::TY_KIND_UNIT || kind == |types|::TY_KIND_BOOL || kind == |types|::TY_KIND_NEVER || kind == |types|::TY_KIND_STR -> true,
+                        kind == |types|::TY_KIND_INT || kind == |types|::TY_KIND_FLOAT || kind == |types|::TY_KIND_POLICY_INTEGER || kind == |types|::TY_KIND_CONST_INTEGER ->
+                            true,
+                        kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY || kind == |types|::TY_KIND_TUPLE || kind == |types|::TY_KIND_GENERIC_INSTANCE || kind == |types|::TY_KIND_MACHINE ->
+                            true,
+                        _ -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine direct_effect(
     program: @|ir|::LoweredProgram,
     kinds: @[u8],
@@ -174,6 +207,7 @@ machine direct_effect(
             match {
                 type_id == 0 || type_id > kinds.length || type_id > access.length -> |ir|::FieldEffect::Invalid,
                 kinds[type_id - 1] != |types|::TY_KIND_REFERENCE || access[type_id - 1] == |types|::REF_ACCESS_SHARED -> |ir|::FieldEffect::None,
+                non_exclusive_boundary_argument(program, kinds, access, row, value) -> |ir|::FieldEffect::None,
                 |write_targets|::is_disjoint_write_value(program, kinds, value, local) -> |ir|::FieldEffect::None,
                 _ -> {
                     let same: bool8 = |value_sources|::loaded_local(program, value) == local;
@@ -257,7 +291,7 @@ machine inspect(
                                 || row.op == |ir|::OP_ATOMIC_FENCE || (row.op == |ir|::OP_ATOMIC_OP && row.arg_a != |ir|::ATOMIC_OP_LOAD);
                             let probes: u64 = match {
                                 barrier -> 1,
-                                row.op == |ir|::OP_FIELD_WRITE || row.op == |ir|::OP_INDEX_WRITE || (row.op == |ir|::OP_BORROW && row.arg_b != |types|::REF_ACCESS_SHARED) || (row.op == |ir|::OP_CALL && at.argument > 0) ->
+                                row.op == |ir|::OP_FIELD_WRITE || row.op == |ir|::OP_INDEX_WRITE || (row.op == |ir|::OP_BORROW && row.arg_b != |types|::REF_ACCESS_SHARED) || ((row.op == |ir|::OP_CALL || row.op == |ir|::OP_BOUNDARY_CALL) && at.argument > 0) ->
                                     owner.param_count as u64,
                                 _ -> 0
                             };
