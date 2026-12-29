@@ -6,6 +6,7 @@ use instructions/values.omg as scalar_values;
 use {interpreter_embedding_boundary_effects}/crash_and_loans.omg as crash_fx;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/terms/proposition_table.omg as prop_table;
 use {psi_declaration_encoding}/wire.omg;
@@ -213,4 +214,50 @@ public machine test_crash_predicates_and_storage_layout_dynamic_spill_twins()
     mutable cyclic_writer: |wire|::WireWriter = |wire|::WireWriter { offset: cyclic_start, role: |wire|::ROLE_CLOSED_PUBLICATION };
     require_ok(|wire|::write_u64(@mutable cyclic_writer, @mutable layout_semantic[..], 70u64) == |codec|::CODEC_OK);
     require_ok(!|align_ops|::type_layout_into(@layout_semantic[..], @layout_rows[..], 70u64, @mutable layout_result));
+}
+
+public machine test_crash_predicates_wide_boolean_parameter_twins()
+    satisfies ContainedTests::run
+    reaches |memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    let bool16_wire: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_BOOLEAN_BITS,
+        sub_tag: 0u8,
+        width_bits: 16u16,
+        contract_id: 0u64
+    };
+    // Proposition: Equal(Value(id=1, bool16), Boolean(true)).
+    mutable prop_bytes: [u8; 64];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    require_ok(|wire|::write_u8(@mutable writer, @mutable prop_bytes[..], |prop_table|::EQUAL) == |codec|::CODEC_OK);
+    // Left ScalarTerm: 1 row -> Value(id=1, bool16).
+    require_ok(|wire|::write_u32(@mutable writer, @mutable prop_bytes[..], 1u32) == |codec|::CODEC_OK);
+    require_ok(|wire|::write_u8(@mutable writer, @mutable prop_bytes[..], 1u8) == |codec|::CODEC_OK);
+    require_ok(|wire|::write_id(@mutable writer, @mutable prop_bytes[..], 1u64) == |codec|::CODEC_OK);
+    require_ok(|places|::encode_scalar_type_wire(@mutable writer, @mutable prop_bytes[..], bool16_wire) == |codec|::CODEC_OK);
+    // Right ScalarTerm: 1 row -> Boolean(true).
+    require_ok(|wire|::write_u32(@mutable writer, @mutable prop_bytes[..], 1u32) == |codec|::CODEC_OK);
+    require_ok(|wire|::write_u8(@mutable writer, @mutable prop_bytes[..], 2u8) == |codec|::CODEC_OK);
+    require_ok(|wire|::write_bool(@mutable writer, @mutable prop_bytes[..], true) == |codec|::CODEC_OK);
+
+    let statement: |prop_table|::Statement = |prop_table|::Statement {
+        status: |codec|::CODEC_OK,
+        tag: |prop_table|::EQUAL,
+        start: 0u64,
+        end: writer.offset,
+        rows: 1u64,
+        ..
+    };
+
+    // Positive twins: matching bool16 argument evaluates TRUE for true, FALSE for false.
+    let true_bool16: [|scalar_values|::ScalarVal; 1] = [|scalar_values|::bool_val_from_type(bool16_wire, true)];
+    require_ok(|crash_predicates|::evaluate_statement(@prop_bytes[..], statement, @true_bool16[..], 1u64) == |crash_fx|::CRASH_GUARD_PREDICATE_TRUE);
+    let false_bool16: [|scalar_values|::ScalarVal; 1] = [|scalar_values|::bool_val_from_type(bool16_wire, false)];
+    require_ok(|crash_predicates|::evaluate_statement(@prop_bytes[..], statement, @false_bool16[..], 1u64) == |crash_fx|::CRASH_GUARD_PREDICATE_FALSE);
+
+    // Negative twin: bool8 argument fails closed as UNSUPPORTED against bool16 parameter expectation.
+    let mismatched_bool8: [|scalar_values|::ScalarVal; 1] = [|scalar_values|::bool_val(true)];
+    require_ok(|crash_predicates|::evaluate_statement(@prop_bytes[..], statement, @mismatched_bool8[..], 1u64) == |crash_fx|::CRASH_GUARD_PREDICATE_UNSUPPORTED);
 }

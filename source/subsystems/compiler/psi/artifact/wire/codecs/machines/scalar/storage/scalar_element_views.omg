@@ -36,7 +36,11 @@ public machine view_stride(
     scalar: |scalar|::ScalarType
 ) -> u64 {
     let outcome: u64 = match {
-        |scalar|::is_boolean(scalar) -> 1,
+        scalar.tag == |places|::SCALAR_BOOLEAN && scalar.width == 0u16 -> 1,
+        scalar.tag == |places|::SCALAR_BOOLEAN_BITS && scalar.width > 0u16 && scalar.width <= 8u16 && scalar.width != |places|::BOOLEAN_STORAGE_BITS -> 1,
+        scalar.tag == |places|::SCALAR_BOOLEAN_BITS && scalar.width > 8u16 && scalar.width <= 16u16 -> 2,
+        scalar.tag == |places|::SCALAR_BOOLEAN_BITS && scalar.width > 16u16 && scalar.width <= 32u16 -> 4,
+        scalar.tag == |places|::SCALAR_BOOLEAN_BITS && scalar.width > 32u16 && scalar.width <= 64u16 -> 8,
         |scalar|::is_float(scalar) -> (scalar.width / 8u16) as u64,
         !|scalar|::fixed_integer(scalar) -> 0,
         scalar.width <= 8 -> 1,

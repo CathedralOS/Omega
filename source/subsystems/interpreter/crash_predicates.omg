@@ -373,8 +373,9 @@ machine scalar_types_match(
     expected: |places|::ScalarTypeWire,
     actual: |scalar_values|::ScalarVal
 ) -> bool8 {
+    let bool_width: u16 = |places|::boolean_width(expected);
     transition {
-        expected.tag == |places|::SCALAR_BOOLEAN -> actual.tag == |scalar_values|::VAL_BOOL,
+        bool_width != 0u16 -> actual.tag == |scalar_values|::VAL_BOOL && actual.width_bits == bool_width,
         expected.tag == |places|::SCALAR_INTEGER ->
             actual.tag == |scalar_values|::VAL_INT && actual.sign == expected.sub_tag && actual.width_bits == expected.width_bits,
         _ -> false
