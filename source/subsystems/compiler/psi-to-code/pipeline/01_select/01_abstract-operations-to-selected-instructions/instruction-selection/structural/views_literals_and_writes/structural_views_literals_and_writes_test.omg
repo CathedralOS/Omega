@@ -1,5 +1,6 @@
 use byte_and_element_views_lowering.omg;
 use structural_views_literals_and_writes.omg;
+use structural_views_literals_and_writes_support_test.omg as test_support;
 use views_literals_and_writes_lowering.omg;
 
 public trait StructuralViewsLiteralsAndWritesTests {
@@ -15,41 +16,21 @@ public machine run_structural_views_literals_and_writes_test<const Test: Structu
     Test();
 }
 
-machine assert_true(
-    condition: bool8
-)
-    crashes? Trap
-{
-    transition condition {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    }
-}
-
 public machine test_byte_literal_and_field_read_plans()
     satisfies StructuralViewsLiteralsAndWritesTests::run
     crashes? Trap
 {
-    let lit_ok: |structural_views_literals_and_writes|::ByteLiteralEstablishPlan = |structural_views_literals_and_writes|::plan_byte_literal_establish(
+    let literal_plan: |structural_views_literals_and_writes|::ByteLiteralEstablishPlan = |structural_views_literals_and_writes|::plan_byte_literal_establish(
         false,
         true,
         true,
         false,
         42u64
     );
-    assert_true(lit_ok.valid && lit_ok.slot_bytes == 16u64 && lit_ok.slot_align == 8u64 && lit_ok.length_value == 42u64);
+    |test_support|::assert_true(literal_plan.valid && literal_plan.slot_bytes == 16u64 && literal_plan.slot_align == 8u64 && literal_plan.length_value == 42u64);
 
     // Duplicate pointer registration rejected.
-    let lit_dup: |structural_views_literals_and_writes|::ByteLiteralEstablishPlan = |structural_views_literals_and_writes|::plan_byte_literal_establish(
-        false,
-        true,
-        true,
-        true,
-        42u64
-    );
-    assert_true(!lit_dup.valid);
+    |test_support|::assert_true(!|structural_views_literals_and_writes|::plan_byte_literal_establish(false, true, true, true, 42u64).valid);
 
     // Byte field read: descriptor emits Load64 + footprint; inline emits AddressOffset.
     let read_descriptor: |structural_views_literals_and_writes|::ByteFieldReadPlan = |structural_views_literals_and_writes|::plan_byte_field_read(
@@ -60,7 +41,8 @@ public machine test_byte_literal_and_field_read_plans()
         true,
         16u64
     );
-    assert_true(read_descriptor.valid && read_descriptor.payload_op == |structural_views_literals_and_writes|::PAYLOAD_OP_LOAD64 && read_descriptor.reads_footprint);
+    |test_support|::assert_true(read_descriptor.valid && read_descriptor.payload_op == |structural_views_literals_and_writes|::PAYLOAD_OP_LOAD64
+        && read_descriptor.reads_footprint);
 
     let read_inline: |structural_views_literals_and_writes|::ByteFieldReadPlan = |structural_views_literals_and_writes|::plan_byte_field_read(
         true,
@@ -70,18 +52,11 @@ public machine test_byte_literal_and_field_read_plans()
         false,
         8u64
     );
-    assert_true(read_inline.valid && read_inline.payload_op == |structural_views_literals_and_writes|::PAYLOAD_OP_ADDRESS_OFFSET && !read_inline.reads_footprint);
+    |test_support|::assert_true(read_inline.valid && read_inline.payload_op == |structural_views_literals_and_writes|::PAYLOAD_OP_ADDRESS_OFFSET
+        && !read_inline.reads_footprint);
 
     // Non-u8 result rejected.
-    let read_bad: |structural_views_literals_and_writes|::ByteFieldReadPlan = |structural_views_literals_and_writes|::plan_byte_field_read(
-        true,
-        true,
-        true,
-        false,
-        false,
-        8u64
-    );
-    assert_true(!read_bad.valid);
+    |test_support|::assert_true(!|structural_views_literals_and_writes|::plan_byte_field_read(true, true, true, false, false, 8u64).valid);
 }
 
 public machine test_element_view_write_and_byte_view_field_store()
@@ -89,7 +64,7 @@ public machine test_element_view_write_and_byte_view_field_store()
     crashes? Trap
 {
     // Active view with empty path uses active backing pointer + byte view index.
-    let w_act: |structural_views_literals_and_writes|::ElementViewWritePlan = |structural_views_literals_and_writes|::plan_element_view_write(
+    let active_write: |structural_views_literals_and_writes|::ElementViewWritePlan = |structural_views_literals_and_writes|::plan_element_view_write(
         false,
         true,
         true,
@@ -100,13 +75,11 @@ public machine test_element_view_write_and_byte_view_field_store()
         4u64,
         4u64
     );
-    assert_true(w_act.valid);
-    assert_true(w_act.stride == 16u64);
-    assert_true(w_act.pointer_mode == |structural_views_literals_and_writes|::VIEW_PTR_ACTIVE);
-    assert_true(w_act.address_mode == |structural_views_literals_and_writes|::VIEW_ADDR_BYTE_VIEW_INDEX);
+    |test_support|::assert_true(active_write.valid && active_write.stride == 16u64 && active_write.pointer_mode == |structural_views_literals_and_writes|::VIEW_PTR_ACTIVE
+        && active_write.address_mode == |structural_views_literals_and_writes|::VIEW_ADDR_BYTE_VIEW_INDEX);
 
     // Projected path ignores active view and uses projected backing + scaled stride.
-    let w_proj: |structural_views_literals_and_writes|::ElementViewWritePlan = |structural_views_literals_and_writes|::plan_element_view_write(
+    let projected_write: |structural_views_literals_and_writes|::ElementViewWritePlan = |structural_views_literals_and_writes|::plan_element_view_write(
         false,
         true,
         true,
@@ -117,17 +90,16 @@ public machine test_element_view_write_and_byte_view_field_store()
         4u64,
         4u64
     );
-    assert_true(w_proj.valid);
-    assert_true(w_proj.pointer_mode == |structural_views_literals_and_writes|::VIEW_PTR_PROJECTED_BACKING);
-    assert_true(w_proj.address_mode == |structural_views_literals_and_writes|::VIEW_ADDR_SCALED_STRIDE);
+    |test_support|::assert_true(projected_write.valid && projected_write.pointer_mode == |structural_views_literals_and_writes|::VIEW_PTR_PROJECTED_BACKING
+        && projected_write.address_mode == |structural_views_literals_and_writes|::VIEW_ADDR_SCALED_STRIDE);
 
     // Negative twins: alignment > u16::MAX, non-power-of-two scalar store width (3 bytes), and leaf past element size fail closed.
-    assert_true(!|structural_views_literals_and_writes|::plan_element_view_write(false, true, true, 16u64, 65536u64, true, true, 0u64, 4u64).valid);
-    assert_true(!|structural_views_literals_and_writes|::plan_element_view_write(false, true, true, 16u64, 8u64, true, true, 0u64, 3u64).valid);
-    assert_true(!|structural_views_literals_and_writes|::plan_element_view_write(false, true, true, 12u64, 8u64, true, true, 10u64, 4u64).valid);
+    |test_support|::assert_true(!|structural_views_literals_and_writes|::plan_element_view_write(false, true, true, 16u64, 65536u64, true, true, 0u64, 4u64).valid);
+    |test_support|::assert_true(!|structural_views_literals_and_writes|::plan_element_view_write(false, true, true, 16u64, 8u64, true, true, 0u64, 3u64).valid);
+    |test_support|::assert_true(!|structural_views_literals_and_writes|::plan_element_view_write(false, true, true, 12u64, 8u64, true, true, 10u64, 4u64).valid);
 
     // Byte view field store: valid MutableBorrow field store -> extent_offset = desc + 8.
-    let s_ok: |structural_views_literals_and_writes|::ByteViewFieldStorePlan = |structural_views_literals_and_writes|::plan_byte_view_field_store(
+    let store_plan: |structural_views_literals_and_writes|::ByteViewFieldStorePlan = |structural_views_literals_and_writes|::plan_byte_view_field_store(
         false,
         true,
         |structural_views_literals_and_writes|::ACCESS_MUTABLE_BORROW,
@@ -137,10 +109,10 @@ public machine test_element_view_write_and_byte_view_field_store()
         true,
         24u64
     );
-    assert_true(s_ok.valid && s_ok.uses_projection_base && s_ok.descriptor_offset == 24u64 && s_ok.extent_offset == 32u64);
+    |test_support|::assert_true(store_plan.valid && store_plan.uses_projection_base && store_plan.descriptor_offset == 24u64 && store_plan.extent_offset == 32u64);
 
     // Self-aliasing (src == dst) or non-owned whole-home (has_field == false, MutableBorrow) rejected.
-    let s_alias: |structural_views_literals_and_writes|::ByteViewFieldStorePlan = |structural_views_literals_and_writes|::plan_byte_view_field_store(
+    |test_support|::assert_true(!|structural_views_literals_and_writes|::plan_byte_view_field_store(
         false,
         true,
         |structural_views_literals_and_writes|::ACCESS_MUTABLE_BORROW,
@@ -149,10 +121,8 @@ public machine test_element_view_write_and_byte_view_field_store()
         true,
         true,
         24u64
-    );
-    assert_true(!s_alias.valid);
-
-    let s_whole_mut: |structural_views_literals_and_writes|::ByteViewFieldStorePlan = |structural_views_literals_and_writes|::plan_byte_view_field_store(
+    ).valid);
+    |test_support|::assert_true(!|structural_views_literals_and_writes|::plan_byte_view_field_store(
         false,
         false,
         |structural_views_literals_and_writes|::ACCESS_MUTABLE_BORROW,
@@ -161,94 +131,41 @@ public machine test_element_view_write_and_byte_view_field_store()
         true,
         true,
         0u64
-    );
-    assert_true(!s_whole_mut.valid);
+    ).valid);
 }
 
 public machine test_byte_views_length_read_and_backing_index()
     satisfies StructuralViewsLiteralsAndWritesTests::run
     crashes? Trap
 {
-    assert_true(|structural_views_literals_and_writes|::plan_byte_sequence_length_route(true, false, 0u64, true, false, false) == |structural_views_literals_and_writes|::BYTE_LENGTH_ROUTE_BOUNDED_CONST);
-    assert_true(|structural_views_literals_and_writes|::plan_byte_sequence_length_route(false, true, 0u64, true, true, true) == |structural_views_literals_and_writes|::BYTE_LENGTH_ROUTE_VIEW_ALIAS);
-    assert_true(|structural_views_literals_and_writes|::plan_byte_sequence_length_route(false, true, 8u64, true, true, true) == |structural_views_literals_and_writes|::BYTE_LENGTH_ROUTE_INVALID);
-    assert_true(|structural_views_literals_and_writes|::plan_byte_sequence_length_route(false, false, 8u64, true, true, false) == |structural_views_literals_and_writes|::BYTE_LENGTH_ROUTE_VIEW_COPY);
-    assert_true(|structural_views_literals_and_writes|::plan_byte_sequence_length_route(false, false, 8u64, false, true, true) == |structural_views_literals_and_writes|::BYTE_LENGTH_ROUTE_PRIMITIVE_READ);
-    assert_true(|structural_views_literals_and_writes|::plan_byte_sequence_length_route(false, false, 0u64, true, false, false) == |structural_views_literals_and_writes|::BYTE_LENGTH_ROUTE_INVALID);
+    |test_support|::assert_true(|structural_views_literals_and_writes|::plan_byte_sequence_length_route(true, false, 0u64, true, false, false) == |structural_views_literals_and_writes|::BYTE_LENGTH_ROUTE_BOUNDED_CONST);
+    |test_support|::assert_true(|structural_views_literals_and_writes|::plan_byte_sequence_length_route(false, true, 0u64, true, true, true) == |structural_views_literals_and_writes|::BYTE_LENGTH_ROUTE_VIEW_ALIAS);
+    |test_support|::assert_true(|structural_views_literals_and_writes|::plan_byte_sequence_length_route(false, true, 8u64, true, true, true) == |structural_views_literals_and_writes|::BYTE_LENGTH_ROUTE_INVALID);
+    |test_support|::assert_true(|structural_views_literals_and_writes|::plan_byte_sequence_length_route(false, false, 8u64, true, true, false) == |structural_views_literals_and_writes|::BYTE_LENGTH_ROUTE_VIEW_COPY);
+    |test_support|::assert_true(|structural_views_literals_and_writes|::plan_byte_sequence_length_route(false, false, 8u64, false, true, true) == |structural_views_literals_and_writes|::BYTE_LENGTH_ROUTE_PRIMITIVE_READ);
+    |test_support|::assert_true(|structural_views_literals_and_writes|::plan_byte_sequence_length_route(false, false, 0u64, true, false, false) == |structural_views_literals_and_writes|::BYTE_LENGTH_ROUTE_INVALID);
 
-    assert_true(|structural_views_literals_and_writes|::classify_byte_sequence_read_form(true, 8u64) == |structural_views_literals_and_writes|::BYTE_READ_FORM_LOAD8_INDEXED);
-    assert_true(|structural_views_literals_and_writes|::classify_byte_sequence_read_form(true, 32u64) == |structural_views_literals_and_writes|::BYTE_READ_FORM_ADDR_LOAD32);
-    assert_true(|structural_views_literals_and_writes|::classify_byte_sequence_read_form(true, 64u64) == |structural_views_literals_and_writes|::BYTE_READ_FORM_ADDR_LOAD64);
-    assert_true(|structural_views_literals_and_writes|::classify_byte_sequence_read_form(true, 16u64) == |structural_views_literals_and_writes|::BYTE_READ_FORM_INVALID);
-    assert_true(|structural_views_literals_and_writes|::classify_byte_sequence_read_form(false, 8u64) == |structural_views_literals_and_writes|::BYTE_READ_FORM_INVALID);
+    |test_support|::assert_true(|structural_views_literals_and_writes|::classify_byte_sequence_read_form(true, 8u64) == |structural_views_literals_and_writes|::BYTE_READ_FORM_LOAD8_INDEXED);
+    |test_support|::assert_true(|structural_views_literals_and_writes|::classify_byte_sequence_read_form(true, 32u64) == |structural_views_literals_and_writes|::BYTE_READ_FORM_ADDR_LOAD32);
+    |test_support|::assert_true(|structural_views_literals_and_writes|::classify_byte_sequence_read_form(true, 64u64) == |structural_views_literals_and_writes|::BYTE_READ_FORM_ADDR_LOAD64);
+    |test_support|::assert_true(|structural_views_literals_and_writes|::classify_byte_sequence_read_form(true, 16u64) == |structural_views_literals_and_writes|::BYTE_READ_FORM_INVALID);
+    |test_support|::assert_true(|structural_views_literals_and_writes|::classify_byte_sequence_read_form(false, 8u64) == |structural_views_literals_and_writes|::BYTE_READ_FORM_INVALID);
 
-    assert_true(|structural_views_literals_and_writes|::classify_byte_backing_index_mode(false, true, 0u64) == |structural_views_literals_and_writes|::BACKING_INDEX_RAW);
-    assert_true(|structural_views_literals_and_writes|::classify_byte_backing_index_mode(true, true, 0u64) == |structural_views_literals_and_writes|::BACKING_INDEX_FOLDED_ZERO);
-    assert_true(|structural_views_literals_and_writes|::classify_byte_backing_index_mode(true, true, 12u64) == |structural_views_literals_and_writes|::BACKING_INDEX_FOLDED_IMMEDIATE);
-    assert_true(|structural_views_literals_and_writes|::classify_byte_backing_index_mode(true, false, 0u64) == |structural_views_literals_and_writes|::BACKING_INDEX_DYNAMIC_ADD);
-}
-
-machine default_keys(
-) -> |views_literals_and_writes_lowering|::ViewConstraintKeys {
-    |views_literals_and_writes_lowering|::ViewConstraintKeys {
-        materialize_i64: 1u32,
-        byte_literal_image_address: 2u32,
-        has_byte_literal_image_address: true,
-        frame_address: 3u32,
-        address_offset: 4u32,
-        byte_view_address: 5u32,
-        word_binary: 6u32,
-        extend_integer_word: 7u32,
-        load8: 8u32,
-        has_load8: true,
-        load16: 9u32,
-        has_load16: true,
-        load32: 10u32,
-        has_load32: true,
-        load64: 11u32,
-        has_load64: true,
-        load8_indexed: 12u32,
-        has_load8_indexed: true,
-        store: 13u32,
-        packed_load_128: 14u32,
-        packed_store_128: 15u32,
-        has_packed_128: true,
-        packed_load_256: 16u32,
-        packed_store_256: 17u32,
-        has_packed_256: true,
-        packed_load_512: 18u32,
-        packed_store_512: 19u32,
-        has_packed_512: true,
-        copy_bytes: 20u32,
-        has_copy_bytes: true,
-        streaming_copy: 21u32,
-        has_streaming_copy: true
-    }
+    |test_support|::assert_true(|structural_views_literals_and_writes|::classify_byte_backing_index_mode(false, true, 0u64) == |structural_views_literals_and_writes|::BACKING_INDEX_RAW);
+    |test_support|::assert_true(|structural_views_literals_and_writes|::classify_byte_backing_index_mode(true, true, 0u64) == |structural_views_literals_and_writes|::BACKING_INDEX_FOLDED_ZERO);
+    |test_support|::assert_true(|structural_views_literals_and_writes|::classify_byte_backing_index_mode(true, true, 12u64) == |structural_views_literals_and_writes|::BACKING_INDEX_FOLDED_IMMEDIATE);
+    |test_support|::assert_true(|structural_views_literals_and_writes|::classify_byte_backing_index_mode(true, false, 0u64) == |structural_views_literals_and_writes|::BACKING_INDEX_DYNAMIC_ADD);
 }
 
 public machine test_literal_establish_field_read_and_view_field_store()
     satisfies StructuralViewsLiteralsAndWritesTests::run
     crashes? Trap
 {
-    mutable emission_state: |views_literals_and_writes_lowering|::ViewEmitState = |views_literals_and_writes_lowering|::ViewEmitState {
-        arch: |views_literals_and_writes_lowering|::ARCH_X86_64,
-        allow_vector128_copy: true,
-        has_avx512f: false,
-        keys: default_keys(),
-        next_vreg: 100u32,
-        inst_len: 0u64,
-        fp_len: 0u64,
-        slot_len: 0u64,
-        ptr_len: 0u64,
-        offset_cache_len: 0u64
-    };
-    mutable instructions: [|views_literals_and_writes_lowering|::ViewEmittedInst; 32];
-    mutable fps: [|views_literals_and_writes_lowering|::ViewEmittedFootprint; 32];
-    mutable slots: [|views_literals_and_writes_lowering|::ViewLocalSlot; 8];
-    mutable pointers: [|views_literals_and_writes_lowering|::ViewPlacePointer; 8];
+    mutable context: |test_support|::ViewEmitContext;
+    |test_support|::initialize_view_context(@mutable context, 100u32, false);
 
     // 1. Byte literal establishment (`literals.rs`).
-    let lit_spec: |views_literals_and_writes_lowering|::ByteLiteralSpec = |views_literals_and_writes_lowering|::ByteLiteralSpec {
+    let literal_spec: |views_literals_and_writes_lowering|::ByteLiteralSpec = |views_literals_and_writes_lowering|::ByteLiteralSpec {
         operation: 7u64,
         place: 11u64,
         has_scalar_result: false,
@@ -256,37 +173,21 @@ public machine test_literal_establish_field_read_and_view_field_store()
         is_borrowed_byte_view: true,
         byte_len: 42u64
     };
-    let ls: u8 = |views_literals_and_writes_lowering|::emit_byte_literal_establish(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable slots[..],
-        @mutable pointers[..],
-        lit_spec
-    );
-    assert_true(ls == |views_literals_and_writes_lowering|::VLW_OK);
-    assert_true(emission_state.slot_len == 1u64 && slots[0u64].byte_size == 16u32 && slots[0u64].alignment == 8u32);
-    assert_true(emission_state.ptr_len == 1u64 && pointers[0u64].place == 11u64);
-    assert_true(emission_state.inst_len == 5u64);
-    assert_true(instructions[0u64].kind == |views_literals_and_writes_lowering|::IK_IMAGE_ADDRESS_BYTE_LITERAL);
-    assert_true(instructions[1u64].kind == |views_literals_and_writes_lowering|::IK_FRAME_ADDRESS);
-    assert_true(instructions[2u64].kind == |views_literals_and_writes_lowering|::IK_STORE && instructions[2u64].imm_u32 == 0u32 && instructions[2u64].imm_u8 == 8u8);
-    assert_true(instructions[3u64].kind == |views_literals_and_writes_lowering|::IK_MATERIALIZE_I64 && instructions[3u64].imm_u64 == 42u64);
-    assert_true(instructions[4u64].kind == |views_literals_and_writes_lowering|::IK_STORE && instructions[4u64].imm_u32 == 8u32 && instructions[4u64].imm_u8 == 8u8);
+    |test_support|::assert_true(|test_support|::run_byte_literal_establish(@mutable context, literal_spec) == |views_literals_and_writes_lowering|::VLW_OK);
+    |test_support|::assert_true(context.state.slot_len == 1u64 && context.slots[0u64].byte_size == 16u32 && context.slots[0u64].alignment == 8u32);
+    |test_support|::assert_true(context.state.ptr_len == 1u64 && context.pointers[0u64].place == 11u64 && context.state.inst_len == 5u64);
+    |test_support|::assert_true(context.instructions[0u64].kind == |views_literals_and_writes_lowering|::IK_IMAGE_ADDRESS_BYTE_LITERAL && context.instructions[1u64].kind == |views_literals_and_writes_lowering|::IK_FRAME_ADDRESS
+        && context.instructions[2u64].kind == |views_literals_and_writes_lowering|::IK_STORE && context.instructions[2u64].imm_u32 == 0u32 && context.instructions[2u64].imm_u8 == 8u8
+        && context.instructions[3u64].kind == |views_literals_and_writes_lowering|::IK_MATERIALIZE_I64 && context.instructions[3u64].imm_u64 == 42u64
+        && context.instructions[4u64].kind == |views_literals_and_writes_lowering|::IK_STORE && context.instructions[4u64].imm_u32 == 8u32 && context.instructions[4u64].imm_u8 == 8u8);
 
     // Negative twin: duplicate literal place fails closed.
-    let ls_dup: u8 = |views_literals_and_writes_lowering|::emit_byte_literal_establish(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable slots[..],
-        @mutable pointers[..],
-        lit_spec
-    );
-    assert_true(ls_dup == |views_literals_and_writes_lowering|::VLW_ERR_INVALID);
+    |test_support|::assert_true(|test_support|::run_byte_literal_establish(@mutable context, literal_spec) == |views_literals_and_writes_lowering|::VLW_ERR_INVALID);
 
     // 2. Byte sequence field read (`byte_field_read.rs`): descriptor + pointer-slot crossing + runtime index.
     let index_rows: [|views_literals_and_writes_lowering|::RuntimeIndexRow; 1] = [|views_literals_and_writes_lowering|::RuntimeIndexRow { index_vreg: 50u32, stride: 16u64 }];
     let cross_rows: [|views_literals_and_writes_lowering|::PointerSlotCrossRow; 1] = [|views_literals_and_writes_lowering|::PointerSlotCrossRow { index_count: 1u64, slot_offset: 8u32 }];
-    let read_spec: |views_literals_and_writes_lowering|::ByteFieldReadSpec = |views_literals_and_writes_lowering|::ByteFieldReadSpec {
+    mutable read_spec: |views_literals_and_writes_lowering|::ByteFieldReadSpec = |views_literals_and_writes_lowering|::ByteFieldReadSpec {
         place: 12u64,
         root_vreg: 20u32,
         index_vreg: 21u32,
@@ -301,50 +202,27 @@ public machine test_literal_establish_field_read_and_view_field_store()
         is_descriptor: true,
         payload_offset: 24u32
     };
-    let rr: |views_literals_and_writes_lowering|::ViewVregResult = |views_literals_and_writes_lowering|::emit_byte_field_read(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
+    let read_result: |views_literals_and_writes_lowering|::ViewVregResult = |test_support|::run_byte_field_read(
+        @mutable context,
         read_spec,
         @index_rows[..],
         @cross_rows[..]
     );
-    assert_true(rr.status == |views_literals_and_writes_lowering|::VLW_OK);
     // ShiftLeft(4) + ByteViewAddress + Load64(slot 8) + Load64(desc 24) + Load8Indexed = 5 instructions (5..9), 3 footprints (0..2).
-    assert_true(emission_state.inst_len == 10u64);
-    assert_true(instructions[5u64].kind == |views_literals_and_writes_lowering|::IK_SHIFT_LEFT_I64_IMM && instructions[5u64].imm_u8 == 4u8);
-    assert_true(instructions[9u64].kind == |views_literals_and_writes_lowering|::IK_LOAD8_INDEXED && instructions[9u64].op2 == rr.vreg);
-    assert_true(emission_state.fp_len == 3u64);
-    assert_true(fps[2u64].role == |views_literals_and_writes_lowering|::FP_READ_BYTE_SEQUENCE && fps[2u64].obligation == 400u64);
+    |test_support|::assert_true(read_result.status == |views_literals_and_writes_lowering|::VLW_OK && context.state.inst_len == 10u64 && context.instructions[5u64].kind == |views_literals_and_writes_lowering|::IK_SHIFT_LEFT_I64_IMM
+        && context.instructions[5u64].imm_u8 == 4u8 && context.instructions[9u64].kind == |views_literals_and_writes_lowering|::IK_LOAD8_INDEXED
+        && context.instructions[9u64].op2 == read_result.vreg && context.state.fp_len == 3u64 && context.footprints[2u64].role == |views_literals_and_writes_lowering|::FP_READ_BYTE_SEQUENCE
+        && context.footprints[2u64].obligation == 400u64);
 
     // Negative twin: non-u8 result fails closed.
-    let bad_read: |views_literals_and_writes_lowering|::ByteFieldReadSpec = |views_literals_and_writes_lowering|::ByteFieldReadSpec {
-        place: 12u64,
-        root_vreg: 20u32,
-        index_vreg: 21u32,
-        index_value: 300u64,
-        length_value: 301u64,
-        obligation: 400u64,
-        accepted_fact: 401u64,
-        has_result: true,
-        index_is_u64: true,
-        length_is_u64: true,
-        result_is_u8: false,
-        is_descriptor: false,
-        payload_offset: 8u32
-    };
-    assert_true(|views_literals_and_writes_lowering|::emit_byte_field_read(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        bad_read,
-        @index_rows[..],
-        @cross_rows[..]
-    ).status == |views_literals_and_writes_lowering|::VLW_ERR_INVALID);
+    read_spec.result_is_u8 = false;
+    read_spec.is_descriptor = false;
+    read_spec.payload_offset = 8u32;
+    |test_support|::assert_true(|test_support|::run_byte_field_read(@mutable context, read_spec, @index_rows[..], @cross_rows[..]).status == |views_literals_and_writes_lowering|::VLW_ERR_INVALID);
 
     // 3. Byte view field store (`byte_view_field_store.rs`): copies backing + extent from literal place 11 to place 13.
     let no_index: [|views_literals_and_writes_lowering|::RuntimeIndexRow; 0] = [];
-    let bvfs: |views_literals_and_writes_lowering|::ByteViewFieldStoreSpec = |views_literals_and_writes_lowering|::ByteViewFieldStoreSpec {
+    mutable field_store_spec: |views_literals_and_writes_lowering|::ByteViewFieldStoreSpec = |views_literals_and_writes_lowering|::ByteViewFieldStoreSpec {
         has_scalar_result: false,
         has_field: true,
         dst_access: |structural_views_literals_and_writes|::ACCESS_MUTABLE_BORROW,
@@ -356,69 +234,29 @@ public machine test_literal_establish_field_read_and_view_field_store()
         has_projection_base: true,
         projection_base_vreg: 30u32
     };
-    assert_true(|views_literals_and_writes_lowering|::emit_byte_view_field_store(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        @pointers[..],
-        bvfs,
-        @no_index[..]
-    ) == |views_literals_and_writes_lowering|::VLW_OK);
+    |test_support|::assert_true(|test_support|::run_byte_view_field_store(@mutable context, field_store_spec, @no_index[..]) == |views_literals_and_writes_lowering|::VLW_OK);
     // Load64(0), Load64(8), Store(32, 8), Store(40, 8) = instructions 10..13 + 4 footprints (3..6).
-    assert_true(emission_state.inst_len == 14u64);
-    assert_true(instructions[10u64].kind == |views_literals_and_writes_lowering|::IK_LOAD64 && instructions[10u64].imm_u32 == 0u32);
-    assert_true(instructions[11u64].kind == |views_literals_and_writes_lowering|::IK_LOAD64 && instructions[11u64].imm_u32 == 8u32);
-    assert_true(instructions[12u64].kind == |views_literals_and_writes_lowering|::IK_STORE && instructions[12u64].imm_u32 == 32u32);
-    assert_true(instructions[13u64].kind == |views_literals_and_writes_lowering|::IK_STORE && instructions[13u64].imm_u32 == 40u32);
-    assert_true(emission_state.fp_len == 7u64);
+    |test_support|::assert_true(context.state.inst_len == 14u64 && context.state.fp_len == 7u64 && context.instructions[10u64].kind == |views_literals_and_writes_lowering|::IK_LOAD64
+        && context.instructions[10u64].imm_u32 == 0u32 && context.instructions[11u64].kind == |views_literals_and_writes_lowering|::IK_LOAD64
+        && context.instructions[11u64].imm_u32 == 8u32 && context.instructions[12u64].kind == |views_literals_and_writes_lowering|::IK_STORE && context.instructions[12u64].imm_u32 == 32u32
+        && context.instructions[13u64].kind == |views_literals_and_writes_lowering|::IK_STORE && context.instructions[13u64].imm_u32 == 40u32);
 
     // Negative twin: self-aliasing src_place == dst_place rejected.
-    let bad_bvfs: |views_literals_and_writes_lowering|::ByteViewFieldStoreSpec = |views_literals_and_writes_lowering|::ByteViewFieldStoreSpec {
-        has_scalar_result: false,
-        has_field: true,
-        dst_access: |structural_views_literals_and_writes|::ACCESS_MUTABLE_BORROW,
-        src_place: 11u64,
-        dst_place: 11u64,
-        src_is_borrowed_byte_view: true,
-        indices_match: true,
-        descriptor_offset: 32u32,
-        has_projection_base: true,
-        projection_base_vreg: 30u32
-    };
-    assert_true(|views_literals_and_writes_lowering|::emit_byte_view_field_store(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        @pointers[..],
-        bad_bvfs,
-        @no_index[..]
-    ) == |views_literals_and_writes_lowering|::VLW_ERR_INVALID);
+    field_store_spec.dst_place = 11u64;
+    |test_support|::assert_true(|test_support|::run_byte_view_field_store(@mutable context, field_store_spec, @no_index[..]) == |views_literals_and_writes_lowering|::VLW_ERR_INVALID);
 }
 
 public machine test_element_view_write_byte_field_store_and_byte_copy()
     satisfies StructuralViewsLiteralsAndWritesTests::run
     crashes? Trap
 {
-    mutable emission_state: |views_literals_and_writes_lowering|::ViewEmitState = |views_literals_and_writes_lowering|::ViewEmitState {
-        arch: |views_literals_and_writes_lowering|::ARCH_X86_64,
-        allow_vector128_copy: true,
-        has_avx512f: true,
-        keys: default_keys(),
-        next_vreg: 200u32,
-        inst_len: 0u64,
-        fp_len: 0u64,
-        slot_len: 0u64,
-        ptr_len: 1u64,
-        offset_cache_len: 0u64
-    };
-    mutable instructions: [|views_literals_and_writes_lowering|::ViewEmittedInst; 64];
-    mutable fps: [|views_literals_and_writes_lowering|::ViewEmittedFootprint; 64];
-    mutable pointers: [|views_literals_and_writes_lowering|::ViewPlacePointer; 4];
-    pointers[0u64] = |views_literals_and_writes_lowering|::ViewPlacePointer { place: 22u64, vreg: 60u32 };
-    mutable cache: [|views_literals_and_writes_lowering|::OffsetAddressCacheEntry; 16];
+    mutable context: |test_support|::ViewEmitContext;
+    |test_support|::initialize_view_context(@mutable context, 200u32, true);
+    context.pointers[0u64] = |views_literals_and_writes_lowering|::ViewPlacePointer { place: 22u64, vreg: 60u32 };
+    context.state.ptr_len = 1u64;
 
     // 1. Element view write (`element_view_write.rs`): active view with offset fold, stride 16 (12 aligned to 8).
-    let evw: |views_literals_and_writes_lowering|::ElementViewWriteSpec = |views_literals_and_writes_lowering|::ElementViewWriteSpec {
+    let element_write_spec: |views_literals_and_writes_lowering|::ElementViewWriteSpec = |views_literals_and_writes_lowering|::ElementViewWriteSpec {
         place: 21u64,
         has_scalar_result: false,
         index_is_u64: true,
@@ -441,17 +279,20 @@ public machine test_element_view_write_byte_field_store_and_byte_copy()
         obligation: 502u64,
         accepted_fact: 503u64
     };
-    assert_true(|views_literals_and_writes_lowering|::emit_element_view_write(@mutable emission_state, @mutable instructions[..], @mutable fps[..], evw) == |views_literals_and_writes_lowering|::VLW_OK);
+    |test_support|::assert_true(|views_literals_and_writes_lowering|::emit_element_view_write(
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.footprints[..],
+        element_write_spec
+    ) == |views_literals_and_writes_lowering|::VLW_OK);
     // ShiftLeft(4), Add(view_offset, scaled), ByteViewAddress, Store(4, 4) = instructions 0..3.
-    assert_true(emission_state.inst_len == 4u64);
-    assert_true(instructions[0u64].kind == |views_literals_and_writes_lowering|::IK_SHIFT_LEFT_I64_IMM && instructions[0u64].imm_u8 == 4u8);
-    assert_true(instructions[1u64].kind == |views_literals_and_writes_lowering|::IK_ADD_I64);
-    assert_true(instructions[2u64].kind == |views_literals_and_writes_lowering|::IK_BYTE_VIEW_ADDRESS);
-    assert_true(instructions[3u64].kind == |views_literals_and_writes_lowering|::IK_STORE && instructions[3u64].imm_u32 == 4u32 && instructions[3u64].imm_u8 == 4u8);
-    assert_true(emission_state.fp_len == 1u64 && fps[0u64].role == |views_literals_and_writes_lowering|::FP_WRITE_ELEMENT_VIEW);
+    |test_support|::assert_true(context.state.inst_len == 4u64 && context.instructions[0u64].kind == |views_literals_and_writes_lowering|::IK_SHIFT_LEFT_I64_IMM
+        && context.instructions[0u64].imm_u8 == 4u8 && context.instructions[1u64].kind == |views_literals_and_writes_lowering|::IK_ADD_I64 && context.instructions[2u64].kind == |views_literals_and_writes_lowering|::IK_BYTE_VIEW_ADDRESS
+        && context.instructions[3u64].kind == |views_literals_and_writes_lowering|::IK_STORE && context.instructions[3u64].imm_u32 == 4u32 && context.instructions[3u64].imm_u8 == 4u8
+        && context.state.fp_len == 1u64 && context.footprints[0u64].role == |views_literals_and_writes_lowering|::FP_WRITE_ELEMENT_VIEW);
 
     // 2. Byte sequence store (`byte_field_store.rs::replace`) & single-byte field store (`replace_byte`).
-    let bss: |views_literals_and_writes_lowering|::ByteSequenceStoreSpec = |views_literals_and_writes_lowering|::ByteSequenceStoreSpec {
+    let byte_store_spec: |views_literals_and_writes_lowering|::ByteSequenceStoreSpec = |views_literals_and_writes_lowering|::ByteSequenceStoreSpec {
         has_scalar_result: false,
         has_field: false,
         dst_place: 22u64,
@@ -476,19 +317,19 @@ public machine test_element_view_write_byte_field_store_and_byte_copy()
         obligation: 601u64,
         accepted_fact: 602u64
     };
-    assert_true(|views_literals_and_writes_lowering|::emit_byte_sequence_store(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        @pointers[..],
-        bss
+    |test_support|::assert_true(|views_literals_and_writes_lowering|::emit_byte_sequence_store(
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.footprints[..],
+        @context.pointers[..],
+        byte_store_spec
     ) == |views_literals_and_writes_lowering|::VLW_OK);
     // ByteViewAddress(src), AddressOffset(dst, 8), CopyBytes, Store(meta=0, 8) = instructions 4..7.
-    assert_true(emission_state.inst_len == 8u64);
-    assert_true(instructions[6u64].kind == |views_literals_and_writes_lowering|::IK_COPY_BYTES && instructions[6u64].op_count == 5u8);
-    assert_true(instructions[7u64].kind == |views_literals_and_writes_lowering|::IK_STORE && instructions[7u64].imm_u32 == 0u32 && instructions[7u64].imm_u8 == 8u8);
+    |test_support|::assert_true(context.state.inst_len == 8u64 && context.instructions[6u64].kind == |views_literals_and_writes_lowering|::IK_COPY_BYTES
+        && context.instructions[6u64].op_count == 5u8 && context.instructions[7u64].kind == |views_literals_and_writes_lowering|::IK_STORE && context.instructions[7u64].imm_u32 == 0u32
+        && context.instructions[7u64].imm_u8 == 8u8);
 
-    let bfbs: |views_literals_and_writes_lowering|::ByteFieldByteStoreSpec = |views_literals_and_writes_lowering|::ByteFieldByteStoreSpec {
+    mutable field_byte_store: |views_literals_and_writes_lowering|::ByteFieldByteStoreSpec = |views_literals_and_writes_lowering|::ByteFieldByteStoreSpec {
         has_scalar_result: false,
         dst_place: 22u64,
         dst_access: |structural_views_literals_and_writes|::ACCESS_MUTABLE_BORROW,
@@ -507,211 +348,73 @@ public machine test_element_view_write_byte_field_store_and_byte_copy()
         obligation: 702u64,
         accepted_fact: 703u64
     };
-    assert_true(|views_literals_and_writes_lowering|::emit_byte_sequence_field_byte_store(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        @pointers[..],
-        bfbs
+    |test_support|::assert_true(|views_literals_and_writes_lowering|::emit_byte_sequence_field_byte_store(
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.footprints[..],
+        @context.pointers[..],
+        field_byte_store
     ) == |views_literals_and_writes_lowering|::VLW_OK);
     // AddressOffset(24), ByteViewAddress, Store(0, 1) = instructions 8..10.
-    assert_true(emission_state.inst_len == 11u64);
-    assert_true(instructions[8u64].kind == |views_literals_and_writes_lowering|::IK_ADDRESS_OFFSET && instructions[8u64].imm_u32 == 24u32);
-    assert_true(instructions[10u64].kind == |views_literals_and_writes_lowering|::IK_STORE && instructions[10u64].imm_u8 == 1u8);
+    |test_support|::assert_true(context.state.inst_len == 11u64 && context.instructions[8u64].kind == |views_literals_and_writes_lowering|::IK_ADDRESS_OFFSET
+        && context.instructions[8u64].imm_u32 == 24u32 && context.instructions[10u64].kind == |views_literals_and_writes_lowering|::IK_STORE && context.instructions[10u64].imm_u8 == 1u8);
 
     // Negative twin: linear multiplicity rejected on field byte store.
-    let bad_bfbs: |views_literals_and_writes_lowering|::ByteFieldByteStoreSpec = |views_literals_and_writes_lowering|::ByteFieldByteStoreSpec {
-        has_scalar_result: false,
-        dst_place: 22u64,
-        dst_access: |structural_views_literals_and_writes|::ACCESS_MUTABLE_BORROW,
-        param_access: |structural_views_literals_and_writes|::ACCESS_MUTABLE_BORROW,
-        dst_multiplicity: |views_literals_and_writes_lowering|::MULT_LINEAR,
-        has_qualifications: false,
-        has_projected_qualifications: false,
-        metadata_offset: 16u32,
-        index_is_u64: true,
-        length_is_u64: true,
-        value_is_u8: true,
-        index_vreg: 70u32,
-        value_vreg: 71u32,
-        index_value: 700u64,
-        length_value: 701u64,
-        obligation: 702u64,
-        accepted_fact: 703u64
-    };
-    assert_true(|views_literals_and_writes_lowering|::emit_byte_sequence_field_byte_store(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        @pointers[..],
-        bad_bfbs
+    field_byte_store.dst_multiplicity = |views_literals_and_writes_lowering|::MULT_LINEAR;
+    |test_support|::assert_true(|views_literals_and_writes_lowering|::emit_byte_sequence_field_byte_store(
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.footprints[..],
+        @context.pointers[..],
+        field_byte_store
     ) == |views_literals_and_writes_lowering|::VLW_ERR_INVALID);
 
     // 3. Exact extent copy (`byte_copy.rs`):
-    let source_end: |views_literals_and_writes_lowering|::CopyEndSpec = |views_literals_and_writes_lowering|::CopyEndSpec {
-        place: 30u64,
-        pointer_vreg: 80u32,
-        byte_offset: 0u32,
-        has_dynamic_elements: false
-    };
-    let destination_end: |views_literals_and_writes_lowering|::CopyEndSpec = |views_literals_and_writes_lowering|::CopyEndSpec {
-        place: 31u64,
-        pointer_vreg: 81u32,
-        byte_offset: 16u32,
-        has_dynamic_elements: false
-    };
+    let source_end: |views_literals_and_writes_lowering|::CopyEndSpec = |test_support|::copy_end(30u64, 80u32, 0u32);
+    let destination_end: |views_literals_and_writes_lowering|::CopyEndSpec = |test_support|::copy_end(31u64, 81u32, 16u32);
 
     // 3a. 64B on x86_64 with AVX-512F -> single PackedLoad512 + PackedStore512 (instructions 11..12).
-    assert_true(|views_literals_and_writes_lowering|::emit_byte_copy(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        @mutable cache[..],
-        source_end,
-        destination_end,
-        64u32,
-        true
-    ) == |views_literals_and_writes_lowering|::VLW_OK);
-    assert_true(emission_state.inst_len == 13u64);
-    assert_true(instructions[11u64].kind == |views_literals_and_writes_lowering|::IK_PACKED_LOAD512);
-    assert_true(instructions[12u64].kind == |views_literals_and_writes_lowering|::IK_PACKED_STORE512 && instructions[12u64].imm_u32 == 16u32);
+    |test_support|::assert_true(|test_support|::run_byte_copy(@mutable context, source_end, destination_end, 64u32) == |views_literals_and_writes_lowering|::VLW_OK);
+    |test_support|::assert_true(context.state.inst_len == 13u64 && context.instructions[11u64].kind == |views_literals_and_writes_lowering|::IK_PACKED_LOAD512
+        && context.instructions[12u64].kind == |views_literals_and_writes_lowering|::IK_PACKED_STORE512 && context.instructions[12u64].imm_u32 == 16u32);
 
     // 3b. 45B on x86_64 -> Packed256 (32) + Load64/Store(8) + Load32/Store(4) + Load8/Store(1) = instructions 13..20.
-    assert_true(|views_literals_and_writes_lowering|::emit_byte_copy(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        @mutable cache[..],
-        source_end,
-        destination_end,
-        45u32,
-        true
-    ) == |views_literals_and_writes_lowering|::VLW_OK);
-    assert_true(emission_state.inst_len == 21u64);
-    assert_true(instructions[13u64].kind == |views_literals_and_writes_lowering|::IK_PACKED_LOAD256);
-    assert_true(instructions[15u64].kind == |views_literals_and_writes_lowering|::IK_LOAD64 && instructions[15u64].imm_u32 == 32u32);
-    assert_true(instructions[17u64].kind == |views_literals_and_writes_lowering|::IK_LOAD32 && instructions[17u64].imm_u32 == 40u32);
-    assert_true(instructions[19u64].kind == |views_literals_and_writes_lowering|::IK_LOAD8 && instructions[19u64].imm_u32 == 44u32);
+    |test_support|::assert_true(|test_support|::run_byte_copy(@mutable context, source_end, destination_end, 45u32) == |views_literals_and_writes_lowering|::VLW_OK);
+    |test_support|::assert_true(context.state.inst_len == 21u64 && context.instructions[13u64].kind == |views_literals_and_writes_lowering|::IK_PACKED_LOAD256
+        && context.instructions[15u64].kind == |views_literals_and_writes_lowering|::IK_LOAD64 && context.instructions[15u64].imm_u32 == 32u32
+        && context.instructions[17u64].kind == |views_literals_and_writes_lowering|::IK_LOAD32 && context.instructions[17u64].imm_u32 == 40u32
+        && context.instructions[19u64].kind == |views_literals_and_writes_lowering|::IK_LOAD8 && context.instructions[19u64].imm_u32 == 44u32);
 
     // 3c. >64B (128B) -> bulk CopyBytes (AddressOffset(dst, 16) + MaterializeI64(128) + CopyBytes = instructions 21..23).
-    assert_true(|views_literals_and_writes_lowering|::emit_byte_copy(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        @mutable cache[..],
-        source_end,
-        destination_end,
-        128u32,
-        true
-    ) == |views_literals_and_writes_lowering|::VLW_OK);
-    assert_true(emission_state.inst_len == 24u64);
-    assert_true(instructions[21u64].kind == |views_literals_and_writes_lowering|::IK_ADDRESS_OFFSET && instructions[21u64].imm_u32 == 16u32);
-    assert_true(instructions[22u64].kind == |views_literals_and_writes_lowering|::IK_MATERIALIZE_I64 && instructions[22u64].imm_u64 == 128u64);
-    assert_true(instructions[23u64].kind == |views_literals_and_writes_lowering|::IK_COPY_BYTES);
+    |test_support|::assert_true(|test_support|::run_byte_copy(@mutable context, source_end, destination_end, 128u32) == |views_literals_and_writes_lowering|::VLW_OK);
+    |test_support|::assert_true(context.state.inst_len == 24u64 && context.instructions[21u64].kind == |views_literals_and_writes_lowering|::IK_ADDRESS_OFFSET
+        && context.instructions[21u64].imm_u32 == 16u32 && context.instructions[22u64].kind == |views_literals_and_writes_lowering|::IK_MATERIALIZE_I64
+        && context.instructions[22u64].imm_u64 == 128u64 && context.instructions[23u64].kind == |views_literals_and_writes_lowering|::IK_COPY_BYTES);
 
     // 3d. AArch64 32B copy with unaligned byte_offset=3 emits AddressOffset + caches it + PackedLoad128/Store128 (instructions 24..29).
-    emission_state.arch = |views_literals_and_writes_lowering|::ARCH_AARCH64;
-    let a64_source: |views_literals_and_writes_lowering|::CopyEndSpec = |views_literals_and_writes_lowering|::CopyEndSpec {
-        place: 32u64,
-        pointer_vreg: 90u32,
-        byte_offset: 3u32,
-        has_dynamic_elements: false
-    };
-    let a64_destination: |views_literals_and_writes_lowering|::CopyEndSpec = |views_literals_and_writes_lowering|::CopyEndSpec {
-        place: 33u64,
-        pointer_vreg: 91u32,
-        byte_offset: 0u32,
-        has_dynamic_elements: false
-    };
-    assert_true(|views_literals_and_writes_lowering|::emit_byte_copy(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        @mutable cache[..],
-        a64_source,
-        a64_destination,
-        32u32,
-        true
-    ) == |views_literals_and_writes_lowering|::VLW_OK);
-    assert_true(emission_state.offset_cache_len == 2u64);
-    assert_true(emission_state.inst_len == 30u64);
-    assert_true(instructions[24u64].kind == |views_literals_and_writes_lowering|::IK_ADDRESS_OFFSET && instructions[24u64].imm_u32 == 3u32);
-    assert_true(instructions[25u64].kind == |views_literals_and_writes_lowering|::IK_PACKED_LOAD128 && instructions[25u64].imm_u32 == 0u32);
+    context.state.arch = |views_literals_and_writes_lowering|::ARCH_AARCH64;
+    let aarch64_source: |views_literals_and_writes_lowering|::CopyEndSpec = |test_support|::copy_end(32u64, 90u32, 3u32);
+    let aarch64_destination: |views_literals_and_writes_lowering|::CopyEndSpec = |test_support|::copy_end(33u64, 91u32, 0u32);
+    |test_support|::assert_true(|test_support|::run_byte_copy(@mutable context, aarch64_source, aarch64_destination, 32u32) == |views_literals_and_writes_lowering|::VLW_OK);
+    |test_support|::assert_true(context.state.offset_cache_len == 2u64 && context.state.inst_len == 30u64 && context.instructions[24u64].kind == |views_literals_and_writes_lowering|::IK_ADDRESS_OFFSET
+        && context.instructions[24u64].imm_u32 == 3u32 && context.instructions[25u64].kind == |views_literals_and_writes_lowering|::IK_PACKED_LOAD128
+        && context.instructions[25u64].imm_u32 == 0u32);
 
     // 3e. Explicit streaming copy (instructions 30..31) + negative twin when streaming_copy key absent.
-    assert_true(|views_literals_and_writes_lowering|::emit_bulk_byte_copy(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        source_end,
-        a64_destination,
-        256u32,
-        true
-    ) == |views_literals_and_writes_lowering|::VLW_OK);
-    assert_true(emission_state.inst_len == 32u64);
-    assert_true(instructions[31u64].kind == |views_literals_and_writes_lowering|::IK_STREAMING_COPY);
-    emission_state.keys.has_streaming_copy = false;
-    assert_true(|views_literals_and_writes_lowering|::emit_bulk_byte_copy(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        source_end,
-        a64_destination,
-        256u32,
-        true
-    ) == |views_literals_and_writes_lowering|::VLW_ERR_CUSTODY);
-}
-
-machine default_bev_keys(
-) -> |byte_and_element_views_lowering|::BevConstraintKeys {
-    |byte_and_element_views_lowering|::BevConstraintKeys {
-        materialize_i64: 1u32,
-        copy_i64: 2u32,
-        frame_address: 3u32,
-        address_offset: 4u32,
-        byte_view_address: 5u32,
-        add_i64: 6u32,
-        add_i64_immediate: 7u32,
-        subtract_i64: 8u32,
-        divide_u64: 9u32,
-        word_binary: 10u32,
-        extend_integer_word: 11u32,
-        load8: 12u32,
-        has_load8: true,
-        load16: 13u32,
-        has_load16: true,
-        load32: 14u32,
-        has_load32: true,
-        load64: 15u32,
-        has_load64: true,
-        load8_indexed: 16u32,
-        has_load8_indexed: true,
-        store: 17u32,
-        scan_byte_sequence: 18u32,
-        has_scan_byte_sequence: true,
-        compare_byte_sequences: 19u32,
-        has_compare_byte_sequences: true
-    }
+    |test_support|::assert_true(|test_support|::run_bulk_byte_copy(@mutable context, source_end, aarch64_destination, 256u32) == |views_literals_and_writes_lowering|::VLW_OK);
+    |test_support|::assert_true(context.state.inst_len == 32u64 && context.instructions[31u64].kind == |views_literals_and_writes_lowering|::IK_STREAMING_COPY);
+    context.state.keys.has_streaming_copy = false;
+    |test_support|::assert_true(|test_support|::run_bulk_byte_copy(@mutable context, source_end, aarch64_destination, 256u32) == |views_literals_and_writes_lowering|::VLW_ERR_CUSTODY);
 }
 
 public machine test_byte_views_read_write_length_predicate_and_equal()
     satisfies StructuralViewsLiteralsAndWritesTests::run
     crashes? Trap
 {
-    mutable emission_state: |byte_and_element_views_lowering|::BevEmitState = |byte_and_element_views_lowering|::BevEmitState {
-        arch: |views_literals_and_writes_lowering|::ARCH_X86_64,
-        keys: default_bev_keys(),
-        next_vreg: 300u32,
-        inst_len: 0u64,
-        fp_len: 0u64,
-        slot_len: 0u64,
-        ptr_len: 0u64,
-        pending_alias_count: 0u64
-    };
-    mutable instructions: [|byte_and_element_views_lowering|::BevEmittedInst; 64];
-    mutable fps: [|byte_and_element_views_lowering|::BevEmittedFootprint; 32];
+    mutable context: |test_support|::BevEmitContext;
+    |test_support|::initialize_bev_context(@mutable context, 300u32);
 
-    let view: |byte_and_element_views_lowering|::ActiveByteView = |byte_and_element_views_lowering|::ActiveByteView {
+    let active_view: |byte_and_element_views_lowering|::ActiveByteView = |byte_and_element_views_lowering|::ActiveByteView {
         backing_pointer: 10u32,
         byte_offset: 11u32,
         byte_length: 12u32,
@@ -721,7 +424,7 @@ public machine test_byte_views_read_write_length_predicate_and_equal()
     let no_roots: [|byte_and_element_views_lowering|::BackingRootRow; 0] = [];
 
     // 1. ByteSequenceWrite (32-bit, active view, folded imm=4): ExactAddI64Imm(4), ByteViewAddress, Store(0, 4) = insts 0..2.
-    let ws: |byte_and_element_views_lowering|::ByteSequenceWriteSpec = |byte_and_element_views_lowering|::ByteSequenceWriteSpec {
+    mutable write_spec: |byte_and_element_views_lowering|::ByteSequenceWriteSpec = |byte_and_element_views_lowering|::ByteSequenceWriteSpec {
         place: 1u64,
         has_result: false,
         path_is_empty: true,
@@ -730,7 +433,7 @@ public machine test_byte_views_read_write_length_predicate_and_equal()
         value_is_unsigned_int: true,
         value_bits: 32u64,
         has_active_view: true,
-        active_view: view,
+        active_view: active_view,
         direct_backing_vreg: 0u32,
         projected_backing_vreg: 0u32,
         has_index_vreg: false,
@@ -743,52 +446,19 @@ public machine test_byte_views_read_write_length_predicate_and_equal()
         obligation: 102u64,
         accepted_fact: 103u64
     };
-    assert_true(|byte_and_element_views_lowering|::emit_byte_sequence_write(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        ws,
-        @roots[..]
-    ) == |byte_and_element_views_lowering|::BEV_OK);
-    assert_true(emission_state.inst_len == 3u64);
-    assert_true(instructions[0u64].kind == |byte_and_element_views_lowering|::BIK_EXACT_ADD_I64_IMM && instructions[0u64].imm_u64 == 4u64);
-    assert_true(instructions[1u64].kind == |byte_and_element_views_lowering|::BIK_BYTE_VIEW_ADDRESS);
-    assert_true(instructions[2u64].kind == |byte_and_element_views_lowering|::BIK_STORE && instructions[2u64].imm_u8 == 4u8);
-    assert_true(emission_state.fp_len == 1u64 && fps[0u64].role == |byte_and_element_views_lowering|::BFP_WRITE_BYTE_SPAN && fps[0u64].place == 5u64);
+    |test_support|::assert_true(|test_support|::run_byte_sequence_write(@mutable context, write_spec, @roots[..]) == |byte_and_element_views_lowering|::BEV_OK);
+    |test_support|::assert_true(context.state.inst_len == 3u64 && context.instructions[0u64].kind == |byte_and_element_views_lowering|::BIK_EXACT_ADD_I64_IMM
+        && context.instructions[0u64].imm_u64 == 4u64 && context.instructions[1u64].kind == |byte_and_element_views_lowering|::BIK_BYTE_VIEW_ADDRESS
+        && context.instructions[2u64].kind == |byte_and_element_views_lowering|::BIK_STORE && context.instructions[2u64].imm_u8 == 4u8 && context.state.fp_len == 1u64
+        && context.footprints[0u64].role == |byte_and_element_views_lowering|::BFP_WRITE_BYTE_SPAN && context.footprints[0u64].place == 5u64);
 
     // Negative twin: unsupported u16 write rejected.
-    let bad_ws: |byte_and_element_views_lowering|::ByteSequenceWriteSpec = |byte_and_element_views_lowering|::ByteSequenceWriteSpec {
-        place: 1u64,
-        has_result: false,
-        path_is_empty: true,
-        runtime_indices_match: true,
-        index_is_u64: true,
-        value_is_unsigned_int: true,
-        value_bits: 16u64,
-        has_active_view: true,
-        active_view: view,
-        direct_backing_vreg: 0u32,
-        projected_backing_vreg: 0u32,
-        has_index_vreg: false,
-        index_vreg: 0u32,
-        has_folded_imm: true,
-        folded_imm: 0u64,
-        value_vreg: 20u32,
-        index_value: 100u64,
-        length_value: 101u64,
-        obligation: 102u64,
-        accepted_fact: 103u64
-    };
-    assert_true(|byte_and_element_views_lowering|::emit_byte_sequence_write(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        bad_ws,
-        @roots[..]
-    ) == |byte_and_element_views_lowering|::BEV_ERR_INVALID);
+    write_spec.value_bits = 16u64;
+    write_spec.folded_imm = 0u64;
+    |test_support|::assert_true(|test_support|::run_byte_sequence_write(@mutable context, write_spec, @roots[..]) == |byte_and_element_views_lowering|::BEV_ERR_INVALID);
 
     // 2. ByteSequenceRead (u8, active view, folded imm=0): direct Load8Indexed = inst 3, zero_offset_folded = true.
-    let byte_sequence_read_specification_1: |byte_and_element_views_lowering|::ByteSequenceReadSpec = |byte_and_element_views_lowering|::ByteSequenceReadSpec {
+    mutable read_spec: |byte_and_element_views_lowering|::ByteSequenceReadSpec = |byte_and_element_views_lowering|::ByteSequenceReadSpec {
         place: 2u64,
         has_result: true,
         path_is_empty: true,
@@ -797,7 +467,7 @@ public machine test_byte_views_read_write_length_predicate_and_equal()
         result_is_unsigned_int: true,
         result_bits: 8u64,
         has_active_view: true,
-        active_view: view,
+        active_view: active_view,
         direct_backing_vreg: 0u32,
         projected_backing_vreg: 0u32,
         has_index_vreg: false,
@@ -810,103 +480,44 @@ public machine test_byte_views_read_write_length_predicate_and_equal()
         obligation: 202u64,
         accepted_fact: 203u64
     };
-    let second_register: |byte_and_element_views_lowering|::BevVregResult = |byte_and_element_views_lowering|::emit_byte_sequence_read(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        byte_sequence_read_specification_1,
-        @no_roots[..]
-    );
-    assert_true(second_register.status == |byte_and_element_views_lowering|::BEV_OK && second_register.zero_offset_folded);
-    assert_true(emission_state.inst_len == 4u64 && instructions[3u64].kind == |byte_and_element_views_lowering|::BIK_LOAD8_INDEXED && instructions[3u64].op1 == 11u32);
-    assert_true(emission_state.fp_len == 2u64 && fps[1u64].role == |byte_and_element_views_lowering|::BFP_READ_BYTE_SEQUENCE && fps[1u64].byte_offset == 8u32
-        && fps[1u64].inst_index == 3u64);
+    let read_u8_result: |byte_and_element_views_lowering|::BevVregResult = |test_support|::run_byte_sequence_read(@mutable context, read_spec, @no_roots[..]);
+    |test_support|::assert_true(read_u8_result.status == |byte_and_element_views_lowering|::BEV_OK && read_u8_result.zero_offset_folded && context.state.inst_len == 4u64
+        && context.instructions[3u64].kind == |byte_and_element_views_lowering|::BIK_LOAD8_INDEXED && context.instructions[3u64].op1 == 11u32
+        && context.state.fp_len == 2u64 && context.footprints[1u64].role == |byte_and_element_views_lowering|::BFP_READ_BYTE_SEQUENCE && context.footprints[1u64].byte_offset == 8u32
+        && context.footprints[1u64].inst_index == 3u64);
 
     // 3. ByteSequenceRead (u64, active view, dynamic index): ExactAddI64 + ByteViewAddress + Load64 = insts 4..6.
     //    Footprints must attach to Load64 (inst 6), not ByteViewAddress (inst 5).
-    let byte_sequence_read_specification_8: |byte_and_element_views_lowering|::ByteSequenceReadSpec = |byte_and_element_views_lowering|::ByteSequenceReadSpec {
-        place: 2u64,
-        has_result: true,
-        path_is_empty: true,
-        runtime_indices_match: true,
-        index_is_u64: true,
-        result_is_unsigned_int: true,
-        result_bits: 64u64,
-        has_active_view: true,
-        active_view: view,
-        direct_backing_vreg: 0u32,
-        projected_backing_vreg: 0u32,
-        has_index_vreg: true,
-        index_vreg: 25u32,
-        has_folded_imm: false,
-        folded_imm: 0u64,
-        is_owner_layout_place: false,
-        index_value: 200u64,
-        length_value: 201u64,
-        obligation: 202u64,
-        accepted_fact: 203u64
-    };
-    let r8: |byte_and_element_views_lowering|::BevVregResult = |byte_and_element_views_lowering|::emit_byte_sequence_read(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        byte_sequence_read_specification_8,
-        @roots[..]
-    );
-    assert_true(r8.status == |byte_and_element_views_lowering|::BEV_OK && !r8.zero_offset_folded);
-    assert_true(emission_state.inst_len == 7u64 && instructions[4u64].kind == |byte_and_element_views_lowering|::BIK_EXACT_ADD_I64 && instructions[5u64].kind == |byte_and_element_views_lowering|::BIK_BYTE_VIEW_ADDRESS
-        && instructions[6u64].kind == |byte_and_element_views_lowering|::BIK_LOAD64);
-    assert_true(emission_state.fp_len == 3u64 && fps[2u64].role == |byte_and_element_views_lowering|::BFP_READ_BYTE_SPAN && fps[2u64].inst_index == 6u64);
+    read_spec.result_bits = 64u64;
+    read_spec.has_index_vreg = true;
+    read_spec.index_vreg = 25u32;
+    read_spec.has_folded_imm = false;
+    read_spec.is_owner_layout_place = false;
+    let read_u64_result: |byte_and_element_views_lowering|::BevVregResult = |test_support|::run_byte_sequence_read(@mutable context, read_spec, @roots[..]);
+    |test_support|::assert_true(read_u64_result.status == |byte_and_element_views_lowering|::BEV_OK && !read_u64_result.zero_offset_folded && context.state.inst_len == 7u64
+        && context.instructions[4u64].kind == |byte_and_element_views_lowering|::BIK_EXACT_ADD_I64 && context.instructions[5u64].kind == |byte_and_element_views_lowering|::BIK_BYTE_VIEW_ADDRESS
+        && context.instructions[6u64].kind == |byte_and_element_views_lowering|::BIK_LOAD64 && context.state.fp_len == 3u64 && context.footprints[2u64].role == |byte_and_element_views_lowering|::BFP_READ_BYTE_SPAN
+        && context.footprints[2u64].inst_index == 6u64);
 
     // 3b. ByteSequenceRead (u32, non-empty path): ByteViewAddress + Load32 -> footprint attaches to Load32.
-    mutable bev_emit_state_32: |byte_and_element_views_lowering|::BevEmitState = |byte_and_element_views_lowering|::BevEmitState {
-        arch: |views_literals_and_writes_lowering|::ARCH_X86_64,
-        keys: default_bev_keys(),
-        next_vreg: 100u32,
-        inst_len: 0u64,
-        fp_len: 0u64,
-        slot_len: 0u64,
-        ptr_len: 0u64,
-        pending_alias_count: 0u64
-    };
-    mutable insts32: [|byte_and_element_views_lowering|::BevEmittedInst; 8];
-    mutable fps32: [|byte_and_element_views_lowering|::BevEmittedFootprint; 4];
-    let byte_sequence_read_specification_4: |byte_and_element_views_lowering|::ByteSequenceReadSpec = |byte_and_element_views_lowering|::ByteSequenceReadSpec {
-        place: 2u64,
-        has_result: true,
-        path_is_empty: false,
-        runtime_indices_match: true,
-        index_is_u64: true,
-        result_is_unsigned_int: true,
-        result_bits: 32u64,
-        has_active_view: false,
-        active_view: view,
-        direct_backing_vreg: 0u32,
-        projected_backing_vreg: 10u32,
-        has_index_vreg: true,
-        index_vreg: 11u32,
-        has_folded_imm: false,
-        folded_imm: 0u64,
-        is_owner_layout_place: false,
-        index_value: 200u64,
-        length_value: 201u64,
-        obligation: 202u64,
-        accepted_fact: 203u64
-    };
-    let byte_sequence_read_result_4: |byte_and_element_views_lowering|::BevVregResult = |byte_and_element_views_lowering|::emit_byte_sequence_read(
-        @mutable bev_emit_state_32,
-        @mutable insts32[..],
-        @mutable fps32[..],
-        byte_sequence_read_specification_4,
+    mutable context_u32: |test_support|::BevEmitContext;
+    |test_support|::initialize_bev_context(@mutable context_u32, 100u32);
+    read_spec.path_is_empty = false;
+    read_spec.result_bits = 32u64;
+    read_spec.has_active_view = false;
+    read_spec.projected_backing_vreg = 10u32;
+    read_spec.index_vreg = 11u32;
+    let read_u32_result: |byte_and_element_views_lowering|::BevVregResult = |test_support|::run_byte_sequence_read(
+        @mutable context_u32,
+        read_spec,
         @no_roots[..]
     );
-    assert_true(byte_sequence_read_result_4.status == |byte_and_element_views_lowering|::BEV_OK && bev_emit_state_32.inst_len == 2u64 && insts32[0u64].kind == |byte_and_element_views_lowering|::BIK_BYTE_VIEW_ADDRESS
-        && insts32[1u64].kind == |byte_and_element_views_lowering|::BIK_LOAD32);
-    assert_true(bev_emit_state_32.fp_len == 1u64 && fps32[0u64].role == |byte_and_element_views_lowering|::BFP_READ_BYTE_SEQUENCE && fps32[0u64].byte_count == 4u32
-        && fps32[0u64].inst_index == 1u64);
+    |test_support|::assert_true(read_u32_result.status == |byte_and_element_views_lowering|::BEV_OK && context_u32.state.inst_len == 2u64 && context_u32.instructions[0u64].kind == |byte_and_element_views_lowering|::BIK_BYTE_VIEW_ADDRESS
+        && context_u32.instructions[1u64].kind == |byte_and_element_views_lowering|::BIK_LOAD32 && context_u32.state.fp_len == 1u64 && context_u32.footprints[0u64].role == |byte_and_element_views_lowering|::BFP_READ_BYTE_SEQUENCE
+        && context_u32.footprints[0u64].byte_count == 4u32 && context_u32.footprints[0u64].inst_index == 1u64);
 
     // 4. ByteSequenceLength: bounded const (inst 7), active alias (0 insts), active copy (inst 8), primitive read (inst 9).
-    let l_const: |byte_and_element_views_lowering|::ByteSequenceLengthSpec = |byte_and_element_views_lowering|::ByteSequenceLengthSpec {
+    mutable length_spec: |byte_and_element_views_lowering|::ByteSequenceLengthSpec = |byte_and_element_views_lowering|::ByteSequenceLengthSpec {
         place: 3u64,
         has_result: true,
         result_is_u64: true,
@@ -916,54 +527,31 @@ public machine test_byte_views_read_write_length_predicate_and_equal()
         length_byte_offset: 0u32,
         path_is_empty: true,
         has_active_view: false,
-        active_view: view,
+        active_view: active_view,
         can_alias_length: false,
         source_ptr_vreg: 30u32
     };
-    assert_true(|byte_and_element_views_lowering|::emit_byte_sequence_length(@mutable emission_state, @mutable instructions[..], @mutable fps[..], l_const).status == |byte_and_element_views_lowering|::BEV_OK);
-    assert_true(emission_state.inst_len == 8u64 && instructions[7u64].kind == |byte_and_element_views_lowering|::BIK_MATERIALIZE_I64 && instructions[7u64].imm_u64 == 64u64);
+    |test_support|::assert_true(|test_support|::run_byte_sequence_length(@mutable context, length_spec).status == |byte_and_element_views_lowering|::BEV_OK);
+    |test_support|::assert_true(context.state.inst_len == 8u64 && context.instructions[7u64].kind == |byte_and_element_views_lowering|::BIK_MATERIALIZE_I64
+        && context.instructions[7u64].imm_u64 == 64u64);
 
-    let l_alias: |byte_and_element_views_lowering|::ByteSequenceLengthSpec = |byte_and_element_views_lowering|::ByteSequenceLengthSpec {
-        place: 3u64,
-        has_result: true,
-        result_is_u64: true,
-        is_bounded_view: false,
-        bounded_capacity: 0u64,
-        is_bounded_owned: false,
-        length_byte_offset: 8u32,
-        path_is_empty: true,
-        has_active_view: true,
-        active_view: view,
-        can_alias_length: true,
-        source_ptr_vreg: 30u32
-    };
-    let la_r: |byte_and_element_views_lowering|::BevVregResult = |byte_and_element_views_lowering|::emit_byte_sequence_length(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        l_alias
-    );
-    assert_true(la_r.status == |byte_and_element_views_lowering|::BEV_OK && la_r.vreg == 12u32 && emission_state.inst_len == 8u64 && emission_state.pending_alias_count == 1u64);
+    length_spec.is_bounded_view = false;
+    length_spec.bounded_capacity = 0u64;
+    length_spec.length_byte_offset = 8u32;
+    length_spec.has_active_view = true;
+    length_spec.can_alias_length = true;
+    let alias_result: |byte_and_element_views_lowering|::BevVregResult = |test_support|::run_byte_sequence_length(@mutable context, length_spec);
+    |test_support|::assert_true(alias_result.status == |byte_and_element_views_lowering|::BEV_OK && alias_result.vreg == 12u32 && context.state.inst_len == 8u64
+        && context.state.pending_alias_count == 1u64);
 
-    let l_copy: |byte_and_element_views_lowering|::ByteSequenceLengthSpec = |byte_and_element_views_lowering|::ByteSequenceLengthSpec {
-        place: 3u64,
-        has_result: true,
-        result_is_u64: true,
-        is_bounded_view: false,
-        bounded_capacity: 0u64,
-        is_bounded_owned: true,
-        length_byte_offset: 0u32,
-        path_is_empty: true,
-        has_active_view: true,
-        active_view: view,
-        can_alias_length: false,
-        source_ptr_vreg: 30u32
-    };
-    assert_true(|byte_and_element_views_lowering|::emit_byte_sequence_length(@mutable emission_state, @mutable instructions[..], @mutable fps[..], l_copy).status == |byte_and_element_views_lowering|::BEV_OK);
-    assert_true(emission_state.inst_len == 9u64 && instructions[8u64].kind == |byte_and_element_views_lowering|::BIK_COPY_I64);
+    length_spec.is_bounded_owned = true;
+    length_spec.length_byte_offset = 0u32;
+    length_spec.can_alias_length = false;
+    |test_support|::assert_true(|test_support|::run_byte_sequence_length(@mutable context, length_spec).status == |byte_and_element_views_lowering|::BEV_OK);
+    |test_support|::assert_true(context.state.inst_len == 9u64 && context.instructions[8u64].kind == |byte_and_element_views_lowering|::BIK_COPY_I64);
 
     // 5. ByteSequencePredicate (inst 9) and ByteSequenceEqual (inst 10).
-    let predicate: |byte_and_element_views_lowering|::BytePredicateSpec = |byte_and_element_views_lowering|::BytePredicateSpec {
+    let predicate_spec: |byte_and_element_views_lowering|::BytePredicateSpec = |byte_and_element_views_lowering|::BytePredicateSpec {
         has_result: true,
         result_is_bool: true,
         count_is_u64: true,
@@ -972,16 +560,17 @@ public machine test_byte_views_read_write_length_predicate_and_equal()
         count_vreg: 41u32,
         span_offset: 0u32
     };
-    assert_true(|byte_and_element_views_lowering|::emit_byte_sequence_predicate(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        predicate,
+    |test_support|::assert_true(|byte_and_element_views_lowering|::emit_byte_sequence_predicate(
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.footprints[..],
+        predicate_spec,
         @roots[..]
     ).status == |byte_and_element_views_lowering|::BEV_OK);
-    assert_true(emission_state.inst_len == 10u64 && instructions[9u64].kind == |byte_and_element_views_lowering|::BIK_SCAN_BYTE_SEQUENCE && instructions[9u64].op_count == 5u8);
+    |test_support|::assert_true(context.state.inst_len == 10u64 && context.instructions[9u64].kind == |byte_and_element_views_lowering|::BIK_SCAN_BYTE_SEQUENCE
+        && context.instructions[9u64].op_count == 5u8);
 
-    let eq: |byte_and_element_views_lowering|::ByteEqualSpec = |byte_and_element_views_lowering|::ByteEqualSpec {
+    let equal_spec: |byte_and_element_views_lowering|::ByteEqualSpec = |byte_and_element_views_lowering|::ByteEqualSpec {
         has_result: true,
         result_is_bool: true,
         left_count_is_u64: true,
@@ -993,39 +582,28 @@ public machine test_byte_views_read_write_length_predicate_and_equal()
         right_count_vreg: 45u32,
         right_span_offset: 8u32
     };
-    assert_true(|byte_and_element_views_lowering|::emit_byte_sequence_equal(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        eq,
+    |test_support|::assert_true(|byte_and_element_views_lowering|::emit_byte_sequence_equal(
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.footprints[..],
+        equal_spec,
         @roots[..],
         @roots[..]
     ).status == |byte_and_element_views_lowering|::BEV_OK);
-    assert_true(emission_state.inst_len == 11u64 && instructions[10u64].kind == |byte_and_element_views_lowering|::BIK_COMPARE_BYTE_SEQUENCES
-        && instructions[10u64].op_count == 8u8);
+    |test_support|::assert_true(context.state.inst_len == 11u64 && context.instructions[10u64].kind == |byte_and_element_views_lowering|::BIK_COMPARE_BYTE_SEQUENCES
+        && context.instructions[10u64].op_count == 8u8);
 }
 
 public machine test_element_views_and_element_establishment()
     satisfies StructuralViewsLiteralsAndWritesTests::run
     crashes? Trap
 {
-    mutable emission_state: |byte_and_element_views_lowering|::BevEmitState = |byte_and_element_views_lowering|::BevEmitState {
-        arch: |views_literals_and_writes_lowering|::ARCH_X86_64,
-        keys: default_bev_keys(),
-        next_vreg: 400u32,
-        inst_len: 0u64,
-        fp_len: 0u64,
-        slot_len: 0u64,
-        ptr_len: 1u64,
-        pending_alias_count: 0u64
-    };
-    mutable instructions: [|byte_and_element_views_lowering|::BevEmittedInst; 64];
-    mutable fps: [|byte_and_element_views_lowering|::BevEmittedFootprint; 32];
-    mutable slots: [|views_literals_and_writes_lowering|::ViewLocalSlot; 8];
-    mutable pointers: [|views_literals_and_writes_lowering|::ViewPlacePointer; 8];
-    pointers[0u64] = |views_literals_and_writes_lowering|::ViewPlacePointer { place: 50u64, vreg: 80u32 };
+    mutable context: |test_support|::BevEmitContext;
+    |test_support|::initialize_bev_context(@mutable context, 400u32);
+    context.pointers[0u64] = |views_literals_and_writes_lowering|::ViewPlacePointer { place: 50u64, vreg: 80u32 };
+    context.state.ptr_len = 1u64;
 
-    let eview: |byte_and_element_views_lowering|::ActiveElementView = |byte_and_element_views_lowering|::ActiveElementView {
+    let active_element_view: |byte_and_element_views_lowering|::ActiveElementView = |byte_and_element_views_lowering|::ActiveElementView {
         backing_pointer: 70u32,
         has_byte_offset: true,
         byte_offset: 71u32,
@@ -1035,14 +613,14 @@ public machine test_element_views_and_element_establishment()
     };
 
     // 1. ElementViewRead (`element_views.rs`): stride=12 (non-pow2 -> Mat(12)+Mul), add offset, BVA, Load16, SignExtendI16 = insts 0..5.
-    let evr: |byte_and_element_views_lowering|::ElementViewReadSpec = |byte_and_element_views_lowering|::ElementViewReadSpec {
+    let read_spec: |byte_and_element_views_lowering|::ElementViewReadSpec = |byte_and_element_views_lowering|::ElementViewReadSpec {
         place: 50u64,
         has_result: true,
         index_is_u64: true,
         path_is_empty: true,
         runtime_indices_match: true,
         has_active_view: true,
-        active_view: eview,
+        active_view: active_element_view,
         fallback_stride: 0u32,
         fallback_backing_vreg: 0u32,
         index_vreg: 73u32,
@@ -1054,51 +632,50 @@ public machine test_element_views_and_element_establishment()
         obligation: 802u64,
         accepted_fact: 803u64
     };
-    assert_true(|byte_and_element_views_lowering|::emit_element_view_read(@mutable emission_state, @mutable instructions[..], @mutable fps[..], evr).status == |byte_and_element_views_lowering|::BEV_OK);
-    assert_true(emission_state.inst_len == 6u64);
-    assert_true(instructions[0u64].kind == |byte_and_element_views_lowering|::BIK_MATERIALIZE_I64 && instructions[0u64].imm_u64 == 12u64);
-    assert_true(instructions[1u64].kind == |byte_and_element_views_lowering|::BIK_MUL_I64);
-    assert_true(instructions[2u64].kind == |byte_and_element_views_lowering|::BIK_EXACT_ADD_I64);
-    assert_true(instructions[3u64].kind == |byte_and_element_views_lowering|::BIK_BYTE_VIEW_ADDRESS);
-    assert_true(instructions[4u64].kind == |byte_and_element_views_lowering|::BIK_LOAD16 && instructions[4u64].imm_u32 == 2u32);
-    assert_true(instructions[5u64].kind == |byte_and_element_views_lowering|::BIK_SIGN_EXTEND_I16);
+    |test_support|::assert_true(|byte_and_element_views_lowering|::emit_element_view_read(
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.footprints[..],
+        read_spec
+    ).status == |byte_and_element_views_lowering|::BEV_OK);
+    |test_support|::assert_true(context.state.inst_len == 6u64 && context.instructions[0u64].kind == |byte_and_element_views_lowering|::BIK_MATERIALIZE_I64
+        && context.instructions[0u64].imm_u64 == 12u64 && context.instructions[1u64].kind == |byte_and_element_views_lowering|::BIK_MUL_I64 && context.instructions[2u64].kind == |byte_and_element_views_lowering|::BIK_EXACT_ADD_I64
+        && context.instructions[3u64].kind == |byte_and_element_views_lowering|::BIK_BYTE_VIEW_ADDRESS && context.instructions[4u64].kind == |byte_and_element_views_lowering|::BIK_LOAD16
+        && context.instructions[4u64].imm_u32 == 2u32 && context.instructions[5u64].kind == |byte_and_element_views_lowering|::BIK_SIGN_EXTEND_I16);
 
     // 2. ElementViewLength (active alias = 0 insts) + ElementBackingPointer (fallback Load64(0) = inst 6).
-    let evl: |byte_and_element_views_lowering|::ElementViewLengthSpec = |byte_and_element_views_lowering|::ElementViewLengthSpec {
+    let length_spec: |byte_and_element_views_lowering|::ElementViewLengthSpec = |byte_and_element_views_lowering|::ElementViewLengthSpec {
         place: 50u64,
         has_result: true,
         result_is_u64: true,
         length_byte_offset: 8u32,
         path_is_empty: true,
         has_active_view: true,
-        active_view: eview,
+        active_view: active_element_view,
         can_alias_length: true,
         source_ptr_vreg: 80u32
     };
-    let evl_r: |byte_and_element_views_lowering|::BevVregResult = |byte_and_element_views_lowering|::emit_element_view_length(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        evl
+    let length_result: |byte_and_element_views_lowering|::BevVregResult = |byte_and_element_views_lowering|::emit_element_view_length(
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.footprints[..],
+        length_spec
     );
-    assert_true(evl_r.status == |byte_and_element_views_lowering|::BEV_OK && evl_r.vreg == 72u32 && emission_state.inst_len == 6u64);
-    let bp_r: |byte_and_element_views_lowering|::BevVregResult = |byte_and_element_views_lowering|::emit_element_backing_pointer(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        @pointers[..],
+    |test_support|::assert_true(length_result.status == |byte_and_element_views_lowering|::BEV_OK && length_result.vreg == 72u32 && context.state.inst_len == 6u64);
+    let backing_result: |byte_and_element_views_lowering|::BevVregResult = |byte_and_element_views_lowering|::emit_element_backing_pointer(
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.footprints[..],
+        @context.pointers[..],
         50u64,
         false,
         0u32
     );
-    assert_true(bp_r.status == |byte_and_element_views_lowering|::BEV_OK && emission_state.inst_len == 7u64 && instructions[6u64].kind == |byte_and_element_views_lowering|::BIK_LOAD64);
+    |test_support|::assert_true(backing_result.status == |byte_and_element_views_lowering|::BEV_OK && context.state.inst_len == 7u64 && context.instructions[6u64].kind == |byte_and_element_views_lowering|::BIK_LOAD64);
 
     // 3. EstablishElementView (`element_establishment.rs`):
-    let no_index: [|views_literals_and_writes_lowering|::RuntimeIndexRow; 0] = [];
-    let no_cross: [|views_literals_and_writes_lowering|::PointerSlotCrossRow; 0] = [];
-
     // 3a. WholeCollection + Fixed(0) + StoredLength -> Mat(0), Mat(0), FrameAddr, Store(0), Store(8) = insts 7..11.
-    let establish_element_view_specification_0: |byte_and_element_views_lowering|::EstablishElementViewSpec = |byte_and_element_views_lowering|::EstablishElementViewSpec {
+    mutable establish_spec: |byte_and_element_views_lowering|::EstablishElementViewSpec = |byte_and_element_views_lowering|::EstablishElementViewSpec {
         operation: 10u64,
         destination: 51u64,
         source_place: 50u64,
@@ -1133,190 +710,104 @@ public machine test_element_views_and_element_establishment()
         end_vreg: 0u32,
         element_stride: 4u32
     };
-    assert_true(|byte_and_element_views_lowering|::emit_establish_element_view(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        @mutable slots[..],
-        @mutable pointers[..],
-        establish_element_view_specification_0,
-        @no_index[..],
-        @no_cross[..]
-    ) == |byte_and_element_views_lowering|::BEV_OK);
-    assert_true(emission_state.slot_len == 1u64 && slots[0u64].byte_size == 16u32);
-    assert_true(emission_state.ptr_len == 2u64 && pointers[1u64].place == 51u64);
-    assert_true(emission_state.inst_len == 12u64 && instructions[7u64].kind == |byte_and_element_views_lowering|::BIK_MATERIALIZE_I64 && instructions[11u64].kind == |byte_and_element_views_lowering|::BIK_STORE);
+    |test_support|::assert_true(|test_support|::run_establish_element_view(@mutable context, establish_spec) == |byte_and_element_views_lowering|::BEV_OK);
+    |test_support|::assert_true(context.state.slot_len == 1u64 && context.slots[0u64].byte_size == 16u32 && context.state.ptr_len == 2u64 && context.pointers[1u64].place == 51u64
+        && context.state.inst_len == 12u64 && context.instructions[7u64].kind == |byte_and_element_views_lowering|::BIK_MATERIALIZE_I64 && context.instructions[11u64].kind == |byte_and_element_views_lowering|::BIK_STORE);
 
     // Negative twin: duplicate destination 51 fails closed.
-    assert_true(|byte_and_element_views_lowering|::emit_establish_element_view(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        @mutable slots[..],
-        @mutable pointers[..],
-        establish_element_view_specification_0,
-        @no_index[..],
-        @no_cross[..]
-    ) == |byte_and_element_views_lowering|::BEV_ERR_INVALID);
+    |test_support|::assert_true(|test_support|::run_establish_element_view(@mutable context, establish_spec) == |byte_and_element_views_lowering|::BEV_ERR_INVALID);
 
     // 3b. RepresentationBytes + non-pow2 stride=12 on x86_64 -> BVA, ExactSub, Mat(12), ExactDivU64(op_count=4), FrameAddr, Store(0), Store(8) = insts 12..18.
-    let e_rep: |byte_and_element_views_lowering|::EstablishElementViewSpec = |byte_and_element_views_lowering|::EstablishElementViewSpec {
-        operation: 11u64,
-        destination: 52u64,
-        source_place: 50u64,
-        has_scalar_result: false,
-        result_matches_destination: true,
-        result_multiplicity: |views_literals_and_writes_lowering|::MULT_AFFINE,
-        has_qualifications: false,
-        projected_quals_all_elements: true,
-        has_claims: false,
-        source_access: |structural_views_literals_and_writes|::ACCESS_MUTABLE_BORROW,
-        place_matches_op_result: true,
-        shape_matches_element: true,
-        runtime_indices_match: true,
-        descriptor_kind: |byte_and_element_views_lowering|::DESC_STORED_LENGTH,
-        storage_kind: |byte_and_element_views_lowering|::STORAGE_INLINE,
-        extent_kind: |byte_and_element_views_lowering|::EXTENT_STORED_LENGTH,
-        fixed_length: 0u64,
-        live_length_header: 0u32,
-        field_offset: 0u32,
-        region_kind: |byte_and_element_views_lowering|::REGION_REPRESENTATION_BYTES,
-        has_accepted_fact: true,
-        has_completed_words: false,
-        completed_backing_vreg: 0u32,
-        completed_length_vreg: 0u32,
-        source_base_vreg: 80u32,
-        length_scale: 0u64,
-        source_length_is_u64: false,
-        source_length_vreg: 0u32,
-        start_is_u64: true,
-        end_is_u64: true,
-        start_vreg: 90u32,
-        end_vreg: 91u32,
-        element_stride: 12u32
-    };
-    assert_true(|byte_and_element_views_lowering|::emit_establish_element_view(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        @mutable slots[..],
-        @mutable pointers[..],
-        e_rep,
-        @no_index[..],
-        @no_cross[..]
-    ) == |byte_and_element_views_lowering|::BEV_OK);
-    assert_true(emission_state.inst_len == 19u64);
-    assert_true(instructions[12u64].kind == |byte_and_element_views_lowering|::BIK_BYTE_VIEW_ADDRESS);
-    assert_true(instructions[13u64].kind == |byte_and_element_views_lowering|::BIK_EXACT_SUB_I64);
-    assert_true(instructions[14u64].kind == |byte_and_element_views_lowering|::BIK_MATERIALIZE_I64 && instructions[14u64].imm_u64 == 12u64);
-    assert_true(instructions[15u64].kind == |byte_and_element_views_lowering|::BIK_EXACT_DIV_U64 && instructions[15u64].op_count == 4u8);
+    establish_spec.operation = 11u64;
+    establish_spec.destination = 52u64;
+    establish_spec.result_multiplicity = |views_literals_and_writes_lowering|::MULT_AFFINE;
+    establish_spec.source_access = |structural_views_literals_and_writes|::ACCESS_MUTABLE_BORROW;
+    establish_spec.extent_kind = |byte_and_element_views_lowering|::EXTENT_STORED_LENGTH;
+    establish_spec.region_kind = |byte_and_element_views_lowering|::REGION_REPRESENTATION_BYTES;
+    establish_spec.has_accepted_fact = true;
+    establish_spec.start_is_u64 = true;
+    establish_spec.end_is_u64 = true;
+    establish_spec.start_vreg = 90u32;
+    establish_spec.end_vreg = 91u32;
+    establish_spec.element_stride = 12u32;
+    |test_support|::assert_true(|test_support|::run_establish_element_view(@mutable context, establish_spec) == |byte_and_element_views_lowering|::BEV_OK);
+    |test_support|::assert_true(context.state.inst_len == 19u64 && context.instructions[12u64].kind == |byte_and_element_views_lowering|::BIK_BYTE_VIEW_ADDRESS
+        && context.instructions[13u64].kind == |byte_and_element_views_lowering|::BIK_EXACT_SUB_I64 && context.instructions[14u64].kind == |byte_and_element_views_lowering|::BIK_MATERIALIZE_I64
+        && context.instructions[14u64].imm_u64 == 12u64 && context.instructions[15u64].kind == |byte_and_element_views_lowering|::BIK_EXACT_DIV_U64
+        && context.instructions[15u64].op_count == 4u8);
 
     // 3c. WholeRepresentation + length_scale=8 + DeclaredLength (8-byte slot, 1 store): ShiftLeft(3), FrameAddr, Store(0) = insts 19..21.
-    let e_wr: |byte_and_element_views_lowering|::EstablishElementViewSpec = |byte_and_element_views_lowering|::EstablishElementViewSpec {
-        operation: 12u64,
-        destination: 53u64,
-        source_place: 50u64,
-        has_scalar_result: false,
-        result_matches_destination: true,
-        result_multiplicity: |views_literals_and_writes_lowering|::MULT_UNRESTRICTED,
-        has_qualifications: false,
-        projected_quals_all_elements: true,
-        has_claims: false,
-        source_access: |structural_views_literals_and_writes|::ACCESS_SHARED_BORROW,
-        place_matches_op_result: true,
-        shape_matches_element: true,
-        runtime_indices_match: true,
-        descriptor_kind: |byte_and_element_views_lowering|::DESC_DECLARED_LENGTH,
-        storage_kind: |byte_and_element_views_lowering|::STORAGE_INLINE,
-        extent_kind: |byte_and_element_views_lowering|::EXTENT_FIXED,
-        fixed_length: 4u64,
-        live_length_header: 0u32,
-        field_offset: 0u32,
-        region_kind: |byte_and_element_views_lowering|::REGION_WHOLE_REPRESENTATION,
-        has_accepted_fact: true,
-        has_completed_words: false,
-        completed_backing_vreg: 0u32,
-        completed_length_vreg: 0u32,
-        source_base_vreg: 80u32,
-        length_scale: 8u64,
-        source_length_is_u64: true,
-        source_length_vreg: 92u32,
-        start_is_u64: false,
-        end_is_u64: false,
-        start_vreg: 0u32,
-        end_vreg: 0u32,
-        element_stride: 4u32
-    };
-    assert_true(|byte_and_element_views_lowering|::emit_establish_element_view(
-        @mutable emission_state,
-        @mutable instructions[..],
-        @mutable fps[..],
-        @mutable slots[..],
-        @mutable pointers[..],
-        e_wr,
-        @no_index[..],
-        @no_cross[..]
-    ) == |byte_and_element_views_lowering|::BEV_OK);
-    assert_true(emission_state.slot_len == 3u64 && slots[2u64].byte_size == 8u32);
-    assert_true(emission_state.inst_len == 22u64 && instructions[19u64].kind == |byte_and_element_views_lowering|::BIK_SHIFT_LEFT_I64_IMM && instructions[19u64].imm_u8 == 3u8);
+    establish_spec.operation = 12u64;
+    establish_spec.destination = 53u64;
+    establish_spec.result_multiplicity = |views_literals_and_writes_lowering|::MULT_UNRESTRICTED;
+    establish_spec.source_access = |structural_views_literals_and_writes|::ACCESS_SHARED_BORROW;
+    establish_spec.descriptor_kind = |byte_and_element_views_lowering|::DESC_DECLARED_LENGTH;
+    establish_spec.extent_kind = |byte_and_element_views_lowering|::EXTENT_FIXED;
+    establish_spec.fixed_length = 4u64;
+    establish_spec.region_kind = |byte_and_element_views_lowering|::REGION_WHOLE_REPRESENTATION;
+    establish_spec.length_scale = 8u64;
+    establish_spec.source_length_is_u64 = true;
+    establish_spec.source_length_vreg = 92u32;
+    establish_spec.start_is_u64 = false;
+    establish_spec.end_is_u64 = false;
+    establish_spec.start_vreg = 0u32;
+    establish_spec.end_vreg = 0u32;
+    establish_spec.element_stride = 4u32;
+    |test_support|::assert_true(|test_support|::run_establish_element_view(@mutable context, establish_spec) == |byte_and_element_views_lowering|::BEV_OK);
+    |test_support|::assert_true(context.state.slot_len == 3u64 && context.slots[2u64].byte_size == 8u32 && context.state.inst_len == 22u64 && context.instructions[19u64].kind == |byte_and_element_views_lowering|::BIK_SHIFT_LEFT_I64_IMM
+        && context.instructions[19u64].imm_u8 == 3u8);
 }
 
 public machine test_wired_views_literals_and_writes_entrypoints()
     satisfies StructuralViewsLiteralsAndWritesTests::run
     crashes? Trap
 {
-    let lit_ok: |structural_views_literals_and_writes|::ByteLiteralEstablishPlan = |structural_views_literals_and_writes|::plan_byte_literal_establish(
+    let valid_literal: |structural_views_literals_and_writes|::ByteLiteralEstablishPlan = |structural_views_literals_and_writes|::plan_byte_literal_establish(
         false,
         true,
         true,
         false,
         12u64
     );
-    let lit_bad: |structural_views_literals_and_writes|::ByteLiteralEstablishPlan = |structural_views_literals_and_writes|::plan_byte_literal_establish(
-        true,
-        true,
-        true,
-        false,
-        12u64
-    );
-    assert_true(lit_ok.valid && lit_ok.length_value == 12u64);
-    assert_true(!lit_bad.valid);
+    |test_support|::assert_true(valid_literal.valid && valid_literal.length_value == 12u64);
+    |test_support|::assert_true(!|structural_views_literals_and_writes|::plan_byte_literal_establish(true, true, true, false, 12u64).valid);
+
     mutable pointers: [|views_literals_and_writes_lowering|::ViewPlacePointer; 1];
     pointers[0u64].place = 7u64;
     pointers[0u64].vreg = 33u32;
-    let hit: |views_literals_and_writes_lowering|::ViewVregResult = |views_literals_and_writes_lowering|::lookup_place_pointer(@pointers[..], 1u64, 7u64);
-    let miss: |views_literals_and_writes_lowering|::ViewVregResult = |views_literals_and_writes_lowering|::lookup_place_pointer(@pointers[..], 1u64, 9u64);
-    assert_true(hit.status == 0u8 && hit.vreg == 33u32);
-    assert_true(miss.status != 0u8);
-    mutable bev_st: |byte_and_element_views_lowering|::BevEmitState;
-    mutable bev_instructions: [|byte_and_element_views_lowering|::BevEmittedInst; 1];
-    mutable bev_fps: [|byte_and_element_views_lowering|::BevEmittedFootprint; 1];
-    mutable length_spec: |byte_and_element_views_lowering|::ByteSequenceLengthSpec;
-    let length_bad: |byte_and_element_views_lowering|::BevVregResult = |byte_and_element_views_lowering|::emit_byte_sequence_length(
-        @mutable bev_st,
-        @mutable bev_instructions[..],
-        @mutable bev_fps[..],
-        length_spec
+    let pointer_hit: |views_literals_and_writes_lowering|::ViewVregResult = |views_literals_and_writes_lowering|::lookup_place_pointer(
+        @pointers[..],
+        1u64,
+        7u64
     );
-    assert_true(length_bad.status == |byte_and_element_views_lowering|::BEV_ERR_INVALID);
+    let pointer_miss: |views_literals_and_writes_lowering|::ViewVregResult = |views_literals_and_writes_lowering|::lookup_place_pointer(
+        @pointers[..],
+        1u64,
+        9u64
+    );
+    |test_support|::assert_true(pointer_hit.status == 0u8 && pointer_hit.vreg == 33u32 && pointer_miss.status != 0u8);
+
+    mutable bev_context: |test_support|::BevEmitContext;
+    mutable length_spec: |byte_and_element_views_lowering|::ByteSequenceLengthSpec;
+    |test_support|::assert_true(|test_support|::run_byte_sequence_length(@mutable bev_context, length_spec).status == |byte_and_element_views_lowering|::BEV_ERR_INVALID);
 }
 
 public machine test_wide_element_view_width_and_location()
     satisfies StructuralViewsLiteralsAndWritesTests::run
     crashes? Trap
 {
-    assert_true(|byte_and_element_views_lowering|::wide_element_view_mem_bytes(64u64) == 0u32);
-    assert_true(|byte_and_element_views_lowering|::wide_element_view_mem_bytes(65u64) == 9u32);
-    assert_true(|byte_and_element_views_lowering|::wide_element_view_mem_bytes(128u64) == 16u32);
-    assert_true(|byte_and_element_views_lowering|::wide_element_view_mem_bytes(4096u64) == 512u32);
-    assert_true(|byte_and_element_views_lowering|::wide_element_view_mem_bytes(4097u64) == 0u32);
-    assert_true(|byte_and_element_views_lowering|::validate_element_view_access_width(true, 128u64, 16u32) == |byte_and_element_views_lowering|::BEV_OK);
-    assert_true(|byte_and_element_views_lowering|::validate_element_view_access_width(true, 128u64, 8u32) == |byte_and_element_views_lowering|::BEV_ERR_CUSTODY);
-    assert_true(|byte_and_element_views_lowering|::validate_element_view_access_width(false, 0u64, 8u32) == |byte_and_element_views_lowering|::BEV_OK);
-    assert_true(|byte_and_element_views_lowering|::validate_element_view_access_width(false, 0u64, 16u32) == |byte_and_element_views_lowering|::BEV_ERR_INVALID);
+    |test_support|::assert_true(|byte_and_element_views_lowering|::wide_element_view_mem_bytes(64u64) == 0u32);
+    |test_support|::assert_true(|byte_and_element_views_lowering|::wide_element_view_mem_bytes(65u64) == 9u32);
+    |test_support|::assert_true(|byte_and_element_views_lowering|::wide_element_view_mem_bytes(128u64) == 16u32);
+    |test_support|::assert_true(|byte_and_element_views_lowering|::wide_element_view_mem_bytes(4096u64) == 512u32);
+    |test_support|::assert_true(|byte_and_element_views_lowering|::wide_element_view_mem_bytes(4097u64) == 0u32);
+    |test_support|::assert_true(|byte_and_element_views_lowering|::validate_element_view_access_width(true, 128u64, 16u32) == |byte_and_element_views_lowering|::BEV_OK);
+    |test_support|::assert_true(|byte_and_element_views_lowering|::validate_element_view_access_width(true, 128u64, 8u32) == |byte_and_element_views_lowering|::BEV_ERR_CUSTODY);
+    |test_support|::assert_true(|byte_and_element_views_lowering|::validate_element_view_access_width(false, 0u64, 8u32) == |byte_and_element_views_lowering|::BEV_OK);
+    |test_support|::assert_true(|byte_and_element_views_lowering|::validate_element_view_access_width(false, 0u64, 16u32) == |byte_and_element_views_lowering|::BEV_ERR_INVALID);
 
-    mutable bev_st: |byte_and_element_views_lowering|::BevEmitState;
-    bev_st.next_vreg = 10u32;
+    mutable bev_state: |byte_and_element_views_lowering|::BevEmitState;
+    bev_state.next_vreg = 10u32;
     mutable bev_instructions: [|byte_and_element_views_lowering|::BevEmittedInst; 8];
     mutable spec: |byte_and_element_views_lowering|::ElementViewReadSpec;
     spec.has_result = true;
@@ -1327,19 +818,19 @@ public machine test_wide_element_view_width_and_location()
     spec.index_vreg = 2u32;
     spec.byte_count = 16u32;
     let wide_ok: |byte_and_element_views_lowering|::ElementViewReadLocationResult = |byte_and_element_views_lowering|::resolve_element_view_read_location(
-        @mutable bev_st,
+        @mutable bev_state,
         @mutable bev_instructions[..],
         spec,
         true,
         128u64
     );
-    assert_true(wide_ok.status == |byte_and_element_views_lowering|::BEV_OK && wide_ok.stride == 16u32 && wide_ok.byte_count == 16u32);
+    |test_support|::assert_true(wide_ok.status == |byte_and_element_views_lowering|::BEV_OK && wide_ok.stride == 16u32 && wide_ok.byte_count == 16u32);
     let wide_bad: |byte_and_element_views_lowering|::ElementViewReadLocationResult = |byte_and_element_views_lowering|::resolve_element_view_read_location(
-        @mutable bev_st,
+        @mutable bev_state,
         @mutable bev_instructions[..],
         spec,
         true,
         256u64
     );
-    assert_true(wide_bad.status == |byte_and_element_views_lowering|::BEV_ERR_CUSTODY);
+    |test_support|::assert_true(wide_bad.status == |byte_and_element_views_lowering|::BEV_ERR_CUSTODY);
 }

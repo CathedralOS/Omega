@@ -1,0 +1,454 @@
+use ieee_float_arithmetic.omg;
+use ieee_float_lowering.omg;
+
+data BarrierScratch260 [copy] {
+    queued: [bool8; 260];
+    worklist: [u64; 260];
+}
+
+data Float64PropScratch260 [copy] {
+    worklist: [u64; 260];
+    reverse_offsets: [u64; 261];
+    reverse_cursors: [u64; 260];
+    reverse_arguments: [u64; 260];
+}
+
+data PackScratch80 [copy] {
+    order: [u64; 80];
+    pressure: [u64; 300];
+    selected: [u32; 80];
+}
+
+data FloatLoweringContext [copy] {
+    state: |ieee_float_lowering|::FloatBuilderState;
+    instructions: [|ieee_float_lowering|::FloatInst; 24];
+    virtual_registers: [|ieee_float_lowering|::FloatVreg; 24];
+    live: [|ieee_float_arithmetic|::LiveFloatEntry; 8];
+    entries: [|ieee_float_arithmetic|::LiveFloatEntry; 1];
+    float64_defs: [|ieee_float_lowering|::FloatF64Def; 4];
+    gpr_defs: [|ieee_float_lowering|::FloatGprDef; 4];
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine cfg_block(
+    successor_start: u64,
+    successor_count: u64
+) -> |ieee_float_arithmetic|::CfgBlockSuccessors {
+    |ieee_float_arithmetic|::CfgBlockSuccessors { succ_start: successor_start, succ_count: successor_count }
+}
+
+machine float_interval(
+    value_id: u32,
+    definition_index: u32,
+    last_use_index: u32,
+    eligible: bool8
+) -> |ieee_float_arithmetic|::IntraBlockFloatInterval {
+    |ieee_float_arithmetic|::IntraBlockFloatInterval {
+        value_id: value_id,
+        def_index: definition_index,
+        last_use_index: last_use_index,
+        eligible: eligible
+    }
+}
+
+machine float64_candidate(
+    value_id: u32,
+    origin_kind: u8,
+    block_index: u32,
+    has_fp_use: bool8,
+    unsupported: bool8
+) -> |ieee_float_arithmetic|::Float64CandidateRow {
+    |ieee_float_arithmetic|::Float64CandidateRow {
+        value_id: value_id,
+        origin_kind: origin_kind,
+        block_index: block_index,
+        def_index: 0u32,
+        last_use_index: 0u32,
+        used_in_other_block: false,
+        has_fp_use: has_fp_use,
+        unsupported: unsupported
+    }
+}
+
+machine live_float(
+    value_id: u32,
+    register_id: u32,
+    vec_only: bool8
+) -> |ieee_float_arithmetic|::LiveFloatEntry {
+    |ieee_float_arithmetic|::LiveFloatEntry {
+        value_id: value_id,
+        register_id: register_id,
+        vec_only: vec_only
+    }
+}
+
+machine run_barrier_propagation(
+    blocks: @[|ieee_float_arithmetic|::CfgBlockSuccessors],
+    successor_pool: @[u64],
+    block_has_barrier: @[bool8],
+    after_barrier: @mutable [bool8],
+    scratch: @mutable BarrierScratch260
+) -> u64
+    requires
+    blocks.length == block_has_barrier.length &&
+    blocks.length == after_barrier.length &&
+    blocks.length <= 260u64
+{
+    |ieee_float_arithmetic|::propagate_barrier_to_block_entries_with_scratch(
+        blocks,
+        successor_pool,
+        block_has_barrier,
+        after_barrier,
+        @mutable scratch.queued[..],
+        @mutable scratch.worklist[..]
+    )
+}
+
+machine run_float64_propagation(
+    edges: @[|ieee_float_arithmetic|::Float64BindingEdge],
+    candidates: @mutable [|ieee_float_arithmetic|::Float64CandidateRow],
+    scratch: @mutable Float64PropScratch260
+) -> u64
+    requires candidates.length <= 260u64 && edges.length <= 260u64
+{
+    |ieee_float_arithmetic|::propagate_float64_fp_uses_with_scratch(
+        edges,
+        candidates,
+        @mutable scratch.worklist[..],
+        @mutable scratch.reverse_offsets[..],
+        @mutable scratch.reverse_cursors[..],
+        @mutable scratch.reverse_arguments[..]
+    )
+}
+
+machine run_pack_intervals(
+    intervals: @[|ieee_float_arithmetic|::IntraBlockFloatInterval],
+    block_instruction_count: u64,
+    pressure_cap: u64,
+    scratch: @mutable PackScratch80
+) -> u64
+    requires intervals.length <= 80u64 && block_instruction_count <= 300u64
+    ensures result <= 80u64
+{
+    |ieee_float_arithmetic|::pack_intra_block_float_candidates_with_order(
+        intervals,
+        block_instruction_count,
+        pressure_cap,
+        @mutable scratch.order[..],
+        @mutable scratch.pressure[..],
+        @mutable scratch.selected[..]
+    )
+}
+
+machine make_float_context(
+    architecture: u8,
+    uses_float64: bool8
+) -> FloatLoweringContext {
+    mutable context: FloatLoweringContext;
+    context.state = |ieee_float_lowering|::FloatBuilderState {
+        arch: architecture,
+        has_reg_keys: true,
+        reg_keys: |ieee_float_lowering|::NativeFloatRegKeys {
+            uses_float64: uses_float64,
+            binary_key: 10u32,
+            unary_key: 11u32,
+            compare_key: 12u32,
+            from_gpr32_key: 13u32,
+            to_gpr32_key: 14u32,
+            from_gpr64_key: 15u32,
+            to_gpr64_key: 16u32,
+            has_f64_to_vec128: !uses_float64,
+            f64_to_vec128_key: 17u32,
+            has_vec128_to_f64: !uses_float64,
+            vec128_to_f64_key: 18u32,
+            has_materialize_imm: true,
+            materialize_imm_key: 19u32,
+            has_compare_flags: true,
+            compare_flags_key: 20u32,
+            has_copy_float64: true,
+            copy_float64_key: 21u32,
+            max_live_gpr_shadows: 4u64
+        },
+        semantic_float_key: 30u32,
+        has_semantic_float_key: true,
+        policy_key: 31u32,
+        has_policy_key: true,
+        inst_len: 0u64,
+        vreg_len: 4u64,
+        live_len: 0u64,
+        entry_len: 0u64,
+        entry_clobbered_in_block: false,
+        f64_def_len: 0u64,
+        gpr_def_len: 0u64
+    };
+    context
+}
+
+machine emit_immediate_constant(
+    value_id: u32,
+    is_vec_only: bool8,
+    bits: u64,
+    context: @mutable FloatLoweringContext
+) -> bool8 {
+    |ieee_float_lowering|::try_emit_immediate_constant(
+        value_id,
+        is_vec_only,
+        |ieee_float_lowering|::FloatFormat::Binary64,
+        bits,
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.virtual_registers[..],
+        @mutable context.live[..]
+    )
+}
+
+machine emit_binary64_branch_compare(
+    relation: |ieee_float_lowering|::FloatCmpRel,
+    left_value_id: u32,
+    right_value_id: u32,
+    context: @mutable FloatLoweringContext
+) -> |ieee_float_lowering|::FloatStatus {
+    |ieee_float_lowering|::emit_branch_compare(
+        true,
+        |ieee_float_lowering|::FloatFormat::Binary64,
+        relation,
+        left_value_id,
+        right_value_id,
+        true,
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.virtual_registers[..],
+        @mutable context.live[..],
+        @context.entries[..],
+        @mutable context.float64_defs[..],
+        @mutable context.gpr_defs[..]
+    )
+}
+
+machine binary64_arith_request(
+    op_kind: u8,
+    arg_count: u64,
+    arg0_value_id: u32,
+    arg1_value_id: u32,
+    result_value_id: u32,
+    is_vec_only: bool8,
+    is_float64: bool8
+) -> |ieee_float_lowering|::FloatArithRequest {
+    |ieee_float_lowering|::FloatArithRequest {
+        supports_target: true,
+        op_kind: op_kind,
+        format: |ieee_float_lowering|::FloatFormat::Binary64,
+        operand_format: |ieee_float_lowering|::FloatFormat::Binary64,
+        result_format: |ieee_float_lowering|::FloatFormat::Binary64,
+        result_is_bool: false,
+        cmp_rel: |ieee_float_lowering|::FloatCmpRel::Equal,
+        arg_count: arg_count,
+        arg0_value_id: arg0_value_id,
+        arg1_value_id: arg1_value_id,
+        result_value_id: result_value_id,
+        is_vec_only: is_vec_only,
+        is_float64: is_float64
+    }
+}
+
+machine emit_float_arith(
+    request: |ieee_float_lowering|::FloatArithRequest,
+    context: @mutable FloatLoweringContext
+) -> |ieee_float_lowering|::FloatVregRes {
+    |ieee_float_lowering|::emit_ieee_float_arithmetic(
+        request,
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.virtual_registers[..],
+        @mutable context.live[..],
+        @context.entries[..],
+        @mutable context.float64_defs[..],
+        @mutable context.gpr_defs[..]
+    )
+}
+
+machine emit_binary64_result_policy(
+    policy_kind: |ieee_float_lowering|::FloatPolicyKind,
+    result_value_id: u32,
+    raw_value_id: u32,
+    eligible_value_id: u32,
+    context: @mutable FloatLoweringContext
+) -> |ieee_float_lowering|::FloatVregRes {
+    |ieee_float_lowering|::emit_float_result_policy(
+        |ieee_float_lowering|::FloatResultPolicyRequest {
+            format: |ieee_float_lowering|::FloatFormat::Binary64,
+            policy_kind: policy_kind,
+            result_value_id: result_value_id,
+            result_matches_format: true,
+            raw_value_id: raw_value_id,
+            eligible_value_id: eligible_value_id
+        },
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.virtual_registers[..],
+        @mutable context.gpr_defs[..]
+    )
+}
+
+machine fill_barrier_chain(
+    blocks: @mutable [|ieee_float_arithmetic|::CfgBlockSuccessors],
+    successor_pool: @mutable [u64],
+    block_index: u64
+)
+    requires
+    blocks.length == 260u64 && successor_pool.length == 259u64 && block_index <=
+    blocks.length
+    terminates by
+    blocks.length - block_index
+{
+    match block_index < blocks.length {
+        false -> {},
+        true -> {
+            match block_index < successor_pool.length {
+                true -> {
+                    blocks[block_index] = cfg_block(block_index, 1u64);
+                    successor_pool[block_index] = block_index + 1u64;
+                },
+                false -> {
+                    blocks[block_index] = cfg_block(259u64, 0u64);
+                }
+            };
+            fill_barrier_chain(blocks, successor_pool, block_index + 1u64)
+        }
+    };
+}
+
+machine fill_float64_chain(
+    candidates: @mutable [|ieee_float_arithmetic|::Float64CandidateRow],
+    edges: @mutable [|ieee_float_arithmetic|::Float64BindingEdge],
+    candidate_index: u64
+)
+    requires candidates.length == 260u64 && edges.length == 259u64 && candidate_index <= candidates.length
+    terminates by candidates.length - candidate_index
+{
+    match candidate_index < candidates.length {
+        false -> {},
+        true -> {
+            candidates[candidate_index] = |ieee_float_arithmetic|::Float64CandidateRow {
+                value_id: candidate_index as u32,
+                origin_kind: |ieee_float_arithmetic|::ORIGIN_BLOCK_PARAM,
+                block_index: 0u32,
+                def_index: 0u32,
+                last_use_index: 1u32,
+                used_in_other_block: false,
+                has_fp_use: false,
+                unsupported: false
+            };
+            match candidate_index < edges.length {
+                true -> {
+                    edges[candidate_index] = |ieee_float_arithmetic|::Float64BindingEdge {
+                        arg_slot: candidate_index as u32,
+                        param_slot: (candidate_index + 1u64) as u32
+                    };
+                },
+                false -> {}
+            };
+            fill_float64_chain(candidates, edges, candidate_index + 1u64)
+        }
+    };
+}
+
+machine fill_80_float_intervals(
+    intervals: @mutable [|ieee_float_arithmetic|::IntraBlockFloatInterval],
+    interval_index: u64
+)
+    requires intervals.length == 80u64 && interval_index <= 78u64
+    terminates by 78u64 - interval_index
+{
+    match interval_index == 78u64 {
+        true -> {},
+        false -> {
+            let start_index: u32 = (3u64 * interval_index) as u32;
+            intervals[interval_index] = float_interval((100u64 + interval_index) as u32, start_index, start_index + 2u32, true);
+            fill_80_float_intervals(intervals, interval_index + 1u64)
+        }
+    };
+}
+
+machine fill_80_unsorted_float_intervals(
+    intervals: @mutable [|ieee_float_arithmetic|::IntraBlockFloatInterval],
+    interval_index: u64
+)
+    requires intervals.length == 80u64 && interval_index <= 80u64
+    terminates by 80u64 - interval_index
+{
+    match interval_index < 80u64 {
+        false -> {},
+        true -> {
+            let bucket: u64 = ((79u64 - interval_index) * 7u64) % 20u64;
+            let start_index: u32 = (bucket * 12u64) as u32;
+            intervals[interval_index] = float_interval((500u64 + interval_index) as u32, start_index, start_index + 20u32, (interval_index % 10u64) != 9u64);
+            fill_80_unsorted_float_intervals(intervals, interval_index + 1u64)
+        }
+    };
+}
+
+machine verify_selected_order_and_eligibility(
+    intervals: @[|ieee_float_arithmetic|::IntraBlockFloatInterval],
+    selected: @[u32],
+    count: u64,
+    selected_index: u64,
+    has_previous: bool8,
+    previous_definition: u32,
+    previous_slot: u64
+) -> bool8
+    requires intervals.length == 80u64 && count <= selected.length && selected_index <= count
+    terminates by count - selected_index
+{
+    let outcome: bool8 = match selected_index < count {
+        false -> true,
+        true -> {
+            let value_id: u32 = selected[selected_index];
+            match value_id >= 500u32 && (value_id - 500u32) < 80u32 {
+                false -> false,
+                true -> {
+                    let slot: u64 = (value_id - 500u32) as u64;
+                    let interval_row: |ieee_float_arithmetic|::IntraBlockFloatInterval = intervals[slot];
+                    let order_ok: bool8 = !has_previous || interval_row.def_index > previous_definition || (interval_row.def_index == previous_definition
+                        && slot > previous_slot);
+                    match interval_row.eligible && order_ok {
+                        false -> false,
+                        true -> verify_selected_order_and_eligibility(intervals, selected, count, selected_index + 1u64, true, interval_row.def_index, slot)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine max_pressure_within_cap(
+    pressure: @[u64],
+    capacity: u64,
+    instruction_index: u64
+) -> bool8
+    requires instruction_index <= pressure.length
+    terminates by pressure.length - instruction_index
+{
+    let outcome: bool8 = match instruction_index < pressure.length {
+        false -> true,
+        true ->
+            match pressure[instruction_index] <= capacity {
+                false -> false,
+                true -> max_pressure_within_cap(pressure, capacity, instruction_index + 1u64)
+            }
+    };
+    outcome
+}

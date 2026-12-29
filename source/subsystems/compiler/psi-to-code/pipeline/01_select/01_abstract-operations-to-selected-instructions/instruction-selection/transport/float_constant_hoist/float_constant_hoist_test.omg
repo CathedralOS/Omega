@@ -1,5 +1,6 @@
-use tests/scale.omg;
 use float_constant_hoist.omg;
+use float_constant_hoist_support_test.omg as test_support;
+use tests/scale.omg;
 
 public trait FloatConstantHoistTests {
     machine run()
@@ -14,98 +15,13 @@ public machine run_float_constant_hoist_test<const Test: FloatConstantHoistTestF
     Test();
 }
 
-machine require_true(
-    condition: bool8
-)
-    crashes? Trap
-{
-    transition condition {
-        true -> ok(),
-        _ -> fail()
-    }
-
-    machine ok() {
-    }
-
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
-    }
-}
-
-machine default_register_meta(
-    register_class: u32,
-    scalar_type_tag: u32,
-    is_float_or_wide_vector: bool8,
-    use_count: u32
-) -> |float_constant_hoist|::RegisterMetadata {
-    |float_constant_hoist|::RegisterMetadata {
-        register_class: register_class,
-        scalar_type_tag: scalar_type_tag,
-        is_float_or_wide_vector: is_float_or_wide_vector,
-        is_ssa_value: true,
-        use_count: use_count,
-        is_entry_fixed: false,
-        is_edge_transported: false,
-        has_tied_use: false,
-        has_fixed_operand: false,
-        is_block_parameter: false,
-        block_parameter_block: 0u32
-    }
-}
-
-machine default_instruction_meta(
-    instruction_id: u32,
-    kind: u8
-) -> |float_constant_hoist|::InstructionMetadata {
-    |float_constant_hoist|::InstructionMetadata {
-        instruction_id: instruction_id,
-        kind: kind,
-        float_format_tag: |float_constant_hoist|::FLOAT_FORMAT_BINARY64,
-        constant_bits: 0u64,
-        has_valid_constant_bits: false,
-        operand_count: 0u32,
-        source_register: 0u32,
-        source_is_use: false,
-        destination_register: 0u32,
-        has_single_unpinned_def: false,
-        destination_is_def: false,
-        has_clobbers: false,
-        clobber_count: 0u32,
-        has_implicit_defs: false,
-        has_implicit_uses: false,
-        has_memory_accesses: false,
-        is_foreign_call_operation: false,
-        has_provenance_edges: false,
-        has_provenance_obligations: false,
-        has_provenance_work: false,
-        has_provenance_operations_or_values: false,
-        has_pinned_or_tied_operand: false
-    }
-}
-
 public machine test_dead_pure_materializations()
     satisfies FloatConstantHoistTests::run
     crashes? Trap
 {
     let blocks: [|float_constant_hoist|::CfgBlockSpan; 2] = [
-        |float_constant_hoist|::CfgBlockSpan {
-            predecessor_start: 0u32,
-            predecessor_count: 0u32,
-            successor_start: 0u32,
-            successor_count: 1u32,
-            is_jump_terminator: true,
-            terminator_accepts_merged_provenance: true
-        },
-        |float_constant_hoist|::CfgBlockSpan {
-            predecessor_start: 0u32,
-            predecessor_count: 1u32,
-            successor_start: 1u32,
-            successor_count: 0u32,
-            is_jump_terminator: false,
-            terminator_accepts_merged_provenance: false
-        }
+        |test_support|::cfg_block_span(0u32, 0u32, 0u32, 1u32, true, true),
+        |test_support|::cfg_block_span(0u32, 1u32, 1u32, 0u32, false, false)
     ];
     let block_spans: [|float_constant_hoist|::BlockInstructionSpan; 2] = [
         |float_constant_hoist|::BlockInstructionSpan { instruction_start: 0u32, instruction_count: 3u32 },
@@ -116,39 +32,23 @@ public machine test_dead_pure_materializations()
     // Reg 3: dead SSA with provenance work in block 1 (terminator rejects provenance) -> kept;
     // Reg 4: dead SSA with empty provenance in block 1 -> deleted.
     mutable registers: [|float_constant_hoist|::RegisterMetadata; 5] = [
-        default_register_meta(0u32, 0u32, false, 0u32),
-        default_register_meta(0u32, 0u32, false, 1u32),
-        default_register_meta(0u32, 0u32, false, 0u32),
-        default_register_meta(0u32, 0u32, false, 0u32),
-        default_register_meta(0u32, 0u32, false, 0u32)
+        |test_support|::default_register_metadata(0u32, 0u32, false, 0u32),
+        |test_support|::default_register_metadata(0u32, 0u32, false, 1u32),
+        |test_support|::default_register_metadata(0u32, 0u32, false, 0u32),
+        |test_support|::default_register_metadata(0u32, 0u32, false, 0u32),
+        |test_support|::default_register_metadata(0u32, 0u32, false, 0u32)
     ];
     registers[2u64].is_edge_transported = true;
 
-    mutable inst0: |float_constant_hoist|::InstructionMetadata = default_instruction_meta(0u32, |float_constant_hoist|::INST_MATERIALIZE_I64);
-    inst0.destination_register = 0u32;
-    inst0.has_single_unpinned_def = true;
-    inst0.has_provenance_work = true;
-
-    mutable inst1: |float_constant_hoist|::InstructionMetadata = default_instruction_meta(1u32, |float_constant_hoist|::INST_MATERIALIZE_I64);
-    inst1.destination_register = 1u32;
-    inst1.has_single_unpinned_def = true;
-
-    mutable inst2: |float_constant_hoist|::InstructionMetadata = default_instruction_meta(2u32, |float_constant_hoist|::INST_MATERIALIZE_I64);
-    inst2.destination_register = 2u32;
-    inst2.has_single_unpinned_def = true;
-
-    mutable inst3: |float_constant_hoist|::InstructionMetadata = default_instruction_meta(3u32, |float_constant_hoist|::INST_MATERIALIZE_I64);
-    inst3.destination_register = 3u32;
-    inst3.has_single_unpinned_def = true;
-    inst3.has_provenance_work = true;
-
-    mutable inst4: |float_constant_hoist|::InstructionMetadata = default_instruction_meta(4u32, |float_constant_hoist|::INST_MATERIALIZE_I64);
-    inst4.destination_register = 4u32;
-    inst4.has_single_unpinned_def = true;
-
-    let instructions: [|float_constant_hoist|::InstructionMetadata; 5] = [inst0, inst1, inst2, inst3, inst4];
+    let instructions: [|float_constant_hoist|::InstructionMetadata; 5] = [
+        |test_support|::materialize_i64_instruction(0u32, 0u32, true, false, 0u64),
+        |test_support|::materialize_i64_instruction(1u32, 1u32, false, false, 0u64),
+        |test_support|::materialize_i64_instruction(2u32, 2u32, false, false, 0u64),
+        |test_support|::materialize_i64_instruction(3u32, 3u32, true, false, 0u64),
+        |test_support|::materialize_i64_instruction(4u32, 4u32, false, false, 0u64)
+    ];
     mutable deleted_flags: [bool8; 5];
-    mutable merged_prov: [bool8; 2];
+    mutable merged_provenance: [bool8; 2];
 
     let summary: |float_constant_hoist|::DeadMaterializeSummary = |float_constant_hoist|::plan_dead_pure_materialization_deletions(
         @blocks[..],
@@ -156,11 +56,11 @@ public machine test_dead_pure_materializations()
         @instructions[..],
         @registers[..],
         @mutable deleted_flags[..],
-        @mutable merged_prov[..]
+        @mutable merged_provenance[..]
     );
-    require_true(summary.deleted_count == 2u64 && summary.merged_provenance_count == 1u64);
-    require_true(deleted_flags[0u64] && !deleted_flags[1u64] && !deleted_flags[2u64] && !deleted_flags[3u64] && deleted_flags[4u64]);
-    require_true(merged_prov[0u64] && !merged_prov[1u64]);
+    |test_support|::require_true(summary.deleted_count == 2u64 && summary.merged_provenance_count == 1u64);
+    |test_support|::require_true(deleted_flags[0u64] && !deleted_flags[1u64] && !deleted_flags[2u64] && !deleted_flags[3u64] && deleted_flags[4u64]);
+    |test_support|::require_true(merged_provenance[0u64] && !merged_provenance[1u64]);
 }
 
 public machine test_natural_loop_collection_preheader_and_barriers()
@@ -168,108 +68,32 @@ public machine test_natural_loop_collection_preheader_and_barriers()
     crashes? Trap
 {
     // Fast pre-scan gates.
-    require_true(|float_constant_hoist|::should_run_float_constant_hoist(2u64, 4u64, true, true, true));
-    require_true(!|float_constant_hoist|::should_run_float_constant_hoist(1u64, 4u64, true, true, true));
-    require_true(!|float_constant_hoist|::should_run_float_constant_hoist(2u64, 0u64, true, true, true));
-    require_true(!|float_constant_hoist|::should_run_float_constant_hoist(2u64, 4u64, false, true, true));
-    require_true(!|float_constant_hoist|::should_run_float_constant_hoist(2u64, 4u64, true, false, true));
-    require_true(!|float_constant_hoist|::should_run_float_constant_hoist(2u64, 4u64, true, true, false));
+    |test_support|::require_true(|float_constant_hoist|::should_run_float_constant_hoist(2u64, 4u64, true, true, true));
+    |test_support|::require_true(!|float_constant_hoist|::should_run_float_constant_hoist(1u64, 4u64, true, true, true));
+    |test_support|::require_true(!|float_constant_hoist|::should_run_float_constant_hoist(2u64, 0u64, true, true, true));
+    |test_support|::require_true(!|float_constant_hoist|::should_run_float_constant_hoist(2u64, 4u64, false, true, true));
+    |test_support|::require_true(!|float_constant_hoist|::should_run_float_constant_hoist(2u64, 4u64, true, false, true));
+    |test_support|::require_true(!|float_constant_hoist|::should_run_float_constant_hoist(2u64, 4u64, true, true, false));
 
     // Nested loop CFG:
-    // B0 (entry Jump -> B1)
-    // B1 (outer header -> B2, B4)
-    // B2 (inner header -> B3)
-    // B3 (inner latch -> B2, B4)
-    // B4 (outer latch -> B1, exit B5)
-    // B5 (exit)
+    // B0 (entry Jump -> B1), B1 (outer header -> B2, B4), B2 (inner header -> B3),
+    // B3 (inner latch -> B2, B4), B4 (outer latch -> B1, exit B5), B5 (exit).
     let blocks: [|float_constant_hoist|::CfgBlockSpan; 6] = [
-        |float_constant_hoist|::CfgBlockSpan {
-            predecessor_start: 0u32,
-            predecessor_count: 0u32,
-            successor_start: 0u32,
-            successor_count: 1u32,
-            is_jump_terminator: true,
-            terminator_accepts_merged_provenance: true
-        },
-        |float_constant_hoist|::CfgBlockSpan {
-            predecessor_start: 0u32,
-            predecessor_count: 2u32,
-            successor_start: 1u32,
-            successor_count: 1u32,
-            is_jump_terminator: true,
-            terminator_accepts_merged_provenance: true
-        },
-        |float_constant_hoist|::CfgBlockSpan {
-            predecessor_start: 2u32,
-            predecessor_count: 2u32,
-            successor_start: 2u32,
-            successor_count: 1u32,
-            is_jump_terminator: true,
-            terminator_accepts_merged_provenance: true
-        },
-        |float_constant_hoist|::CfgBlockSpan {
-            predecessor_start: 4u32,
-            predecessor_count: 1u32,
-            successor_start: 3u32,
-            successor_count: 2u32,
-            is_jump_terminator: false,
-            terminator_accepts_merged_provenance: true
-        },
-        |float_constant_hoist|::CfgBlockSpan {
-            predecessor_start: 5u32,
-            predecessor_count: 1u32,
-            successor_start: 5u32,
-            successor_count: 2u32,
-            is_jump_terminator: false,
-            terminator_accepts_merged_provenance: true
-        },
-        |float_constant_hoist|::CfgBlockSpan {
-            predecessor_start: 6u32,
-            predecessor_count: 1u32,
-            successor_start: 7u32,
-            successor_count: 0u32,
-            is_jump_terminator: false,
-            terminator_accepts_merged_provenance: true
-        }
+        |test_support|::cfg_block_span(0u32, 0u32, 0u32, 1u32, true, true),
+        |test_support|::cfg_block_span(0u32, 2u32, 1u32, 1u32, true, true),
+        |test_support|::cfg_block_span(2u32, 2u32, 2u32, 1u32, true, true),
+        |test_support|::cfg_block_span(4u32, 1u32, 3u32, 2u32, false, true),
+        |test_support|::cfg_block_span(5u32, 1u32, 5u32, 2u32, false, true),
+        |test_support|::cfg_block_span(6u32, 1u32, 7u32, 0u32, false, true)
     ];
     let predecessor_pool: [u64; 7] = [0u64, 4u64, 1u64, 3u64, 2u64, 3u64, 4u64];
     let dominators: [|float_constant_hoist|::DominatorInterval; 6] = [
-        |float_constant_hoist|::DominatorInterval {
-            immediate_dominator: 0u64,
-            tour_enter: 1u32,
-            tour_exit: 6u32,
-            in_loop: false
-        },
-        |float_constant_hoist|::DominatorInterval {
-            immediate_dominator: 0u64,
-            tour_enter: 2u32,
-            tour_exit: 6u32,
-            in_loop: true
-        },
-        |float_constant_hoist|::DominatorInterval {
-            immediate_dominator: 1u64,
-            tour_enter: 3u32,
-            tour_exit: 6u32,
-            in_loop: true
-        },
-        |float_constant_hoist|::DominatorInterval {
-            immediate_dominator: 2u64,
-            tour_enter: 4u32,
-            tour_exit: 6u32,
-            in_loop: true
-        },
-        |float_constant_hoist|::DominatorInterval {
-            immediate_dominator: 3u64,
-            tour_enter: 5u32,
-            tour_exit: 6u32,
-            in_loop: true
-        },
-        |float_constant_hoist|::DominatorInterval {
-            immediate_dominator: 4u64,
-            tour_enter: 6u32,
-            tour_exit: 6u32,
-            in_loop: false
-        }
+        |test_support|::dominator_interval(0u64, 1u32, 6u32, false),
+        |test_support|::dominator_interval(0u64, 2u32, 6u32, true),
+        |test_support|::dominator_interval(1u64, 3u32, 6u32, true),
+        |test_support|::dominator_interval(2u64, 4u32, 6u32, true),
+        |test_support|::dominator_interval(3u64, 5u32, 6u32, true),
+        |test_support|::dominator_interval(4u64, 6u32, 6u32, false)
     ];
     let block_has_float_const: [bool8; 6] = [false, false, false, true, false, false];
     mutable in_body: [bool8; 6];
@@ -288,15 +112,14 @@ public machine test_natural_loop_collection_preheader_and_barriers()
         @mutable loops[..]
     );
     // Inner loop (header 2, body [2, 3], size 2) MUST precede outer loop (header 1, body [1, 2, 3, 4], size 4).
-    require_true(loop_count == 2u64);
-    require_true(loops[0u64].header_block == 2u32 && loops[0u64].body_count == 2u32);
-    require_true(loops[1u64].header_block == 1u32 && loops[1u64].body_count == 4u32);
+    |test_support|::require_true(loop_count == 2u64 && loops[0u64].header_block == 2u32 && loops[0u64].body_count == 2u32 && loops[1u64].header_block == 1u32
+        && loops[1u64].body_count == 4u32);
     let inner_start: u64 = loops[0u64].body_start as u64;
     let inner_body_matches: bool8 = match inner_start < 15u64 {
         true -> body_pool[inner_start] == 2u64 && body_pool[inner_start + 1u64] == 3u64,
         false -> false
     };
-    require_true(inner_body_matches);
+    |test_support|::require_true(inner_body_matches);
 
     // Unique Jump preheader check for inner loop: B1 is the unique outside Jump predecessor of B2.
     let inner_loop_position: [u32; 6] = [
@@ -307,33 +130,34 @@ public machine test_natural_loop_collection_preheader_and_barriers()
         |float_constant_hoist|::NO_SLOT,
         |float_constant_hoist|::NO_SLOT
     ];
-    let inner_preheader: u64 = |float_constant_hoist|::find_unique_jump_preheader(
+    |test_support|::require_true(|float_constant_hoist|::find_unique_jump_preheader(
         2u64,
         0u64,
         @blocks[..],
         @predecessor_pool[..],
         @dominators[..],
         @inner_loop_position[..]
-    );
-    require_true(inner_preheader == 1u64);
+    ) == 1u64);
     // Header == entry must return NO_BLOCK.
-    let entry_preheader: u64 = |float_constant_hoist|::find_unique_jump_preheader(
+    |test_support|::require_true(|float_constant_hoist|::find_unique_jump_preheader(
         0u64,
         0u64,
         @blocks[..],
         @predecessor_pool[..],
         @dominators[..],
         @inner_loop_position[..]
-    );
-    require_true(entry_preheader == |float_constant_hoist|::NO_BLOCK);
+    ) == |float_constant_hoist|::NO_BLOCK);
 
     // Barrier scanning: ordinary machine call allowed on Win64/AArch64 (callee_saved > 0), rejected on SysV x86-64 (0).
     let call_loop_blocks: [u64; 1] = [0u64];
     let call_block_spans: [|float_constant_hoist|::BlockInstructionSpan; 1] = [|float_constant_hoist|::BlockInstructionSpan { instruction_start: 0u32, instruction_count: 2u32 }];
-    mutable machine_call_instruction: |float_constant_hoist|::InstructionMetadata = default_instruction_meta(1u32, |float_constant_hoist|::INST_MACHINE_CALL);
+    mutable machine_call_instruction: |float_constant_hoist|::InstructionMetadata = |test_support|::default_instruction_metadata(
+        1u32,
+        |float_constant_hoist|::INST_MACHINE_CALL
+    );
     machine_call_instruction.clobber_count = 8u32;
     let call_instructions: [|float_constant_hoist|::InstructionMetadata; 2] = [
-        default_instruction_meta(0u32, |float_constant_hoist|::INST_OTHER),
+        |test_support|::default_instruction_metadata(0u32, |float_constant_hoist|::INST_OTHER),
         machine_call_instruction
     ];
     let win64_barriers: |float_constant_hoist|::LoopBarrierSummary = |float_constant_hoist|::scan_loop_call_barriers(
@@ -342,19 +166,19 @@ public machine test_natural_loop_collection_preheader_and_barriers()
         @call_instructions[..],
         10u64
     );
-    require_true(win64_barriers.loop_has_machine_call && !win64_barriers.loop_has_unsafe_barrier && !win64_barriers.hoisting_disallowed);
+    |test_support|::require_true(win64_barriers.loop_has_machine_call && !win64_barriers.loop_has_unsafe_barrier && !win64_barriers.hoisting_disallowed);
     let sysv_barriers: |float_constant_hoist|::LoopBarrierSummary = |float_constant_hoist|::scan_loop_call_barriers(
         @call_loop_blocks[..],
         @call_block_spans[..],
         @call_instructions[..],
         0u64
     );
-    require_true(sysv_barriers.loop_has_machine_call && !sysv_barriers.loop_has_unsafe_barrier && sysv_barriers.hoisting_disallowed);
+    |test_support|::require_true(sysv_barriers.loop_has_machine_call && !sysv_barriers.loop_has_unsafe_barrier && sysv_barriers.hoisting_disallowed);
 
     // Unsafe barrier (foreign/hosted call or >2 clobbers on non-call) always disallows hoisting.
     let unsafe_instructions: [|float_constant_hoist|::InstructionMetadata; 2] = [
-        default_instruction_meta(0u32, |float_constant_hoist|::INST_OTHER),
-        default_instruction_meta(1u32, |float_constant_hoist|::INST_UNSAFE_BARRIER)
+        |test_support|::default_instruction_metadata(0u32, |float_constant_hoist|::INST_OTHER),
+        |test_support|::default_instruction_metadata(1u32, |float_constant_hoist|::INST_UNSAFE_BARRIER)
     ];
     let unsafe_barriers: |float_constant_hoist|::LoopBarrierSummary = |float_constant_hoist|::scan_loop_call_barriers(
         @call_loop_blocks[..],
@@ -362,7 +186,7 @@ public machine test_natural_loop_collection_preheader_and_barriers()
         @unsafe_instructions[..],
         8u64
     );
-    require_true(unsafe_barriers.loop_has_unsafe_barrier && unsafe_barriers.hoisting_disallowed);
+    |test_support|::require_true(unsafe_barriers.loop_has_unsafe_barrier && unsafe_barriers.hoisting_disallowed);
 }
 
 public machine test_block_param_csr_and_candidate_discovery()
@@ -371,12 +195,12 @@ public machine test_block_param_csr_and_candidate_discovery()
 {
     // Build block-parameter CSR across 3 blocks.
     mutable registers: [|float_constant_hoist|::RegisterMetadata; 6] = [
-        default_register_meta(0u32, 0u32, false, 1u32),
-        default_register_meta(1u32, 1u32, true, 3u32),
-        default_register_meta(1u32, 1u32, true, 2u32),
-        default_register_meta(0u32, 0u32, false, 2u32),
-        default_register_meta(1u32, 1u32, true, 1u32),
-        default_register_meta(1u32, 2u32, true, 4u32)
+        |test_support|::default_register_metadata(0u32, 0u32, false, 1u32),
+        |test_support|::default_register_metadata(1u32, 1u32, true, 3u32),
+        |test_support|::default_register_metadata(1u32, 1u32, true, 2u32),
+        |test_support|::default_register_metadata(0u32, 0u32, false, 2u32),
+        |test_support|::default_register_metadata(1u32, 1u32, true, 1u32),
+        |test_support|::default_register_metadata(1u32, 2u32, true, 4u32)
     ];
     registers[1u64].is_block_parameter = true;
     registers[1u64].block_parameter_block = 2u32;
@@ -395,60 +219,32 @@ public machine test_block_param_csr_and_candidate_discovery()
         @mutable csr_cursors[..],
         @mutable csr_params[..]
     );
-    require_true(param_total == 3u64);
-    require_true(csr_offsets[0u64] == 0u64 && csr_offsets[1u64] == 0u64 && csr_offsets[2u64] == 1u64 && csr_offsets[3u64] == 3u64);
-    require_true(csr_params[0u64] == 2u32 && csr_params[1u64] == 1u32 && csr_params[2u64] == 4u32);
+    |test_support|::require_true(param_total == 3u64 && csr_offsets[0u64] == 0u64 && csr_offsets[1u64] == 0u64 && csr_offsets[2u64] == 1u64 && csr_offsets[3u64] == 3u64
+        && csr_params[0u64] == 2u32 && csr_params[1u64] == 1u32 && csr_params[2u64] == 4u32);
 
     // Candidate discovery inside loop block 0:
-    // pos 0: MaterializeI64 reg 0 (1 use, bits 0x3fd0...)
-    // pos 1: BitsToFloat64 src=0 -> dst=1 (accepted as paired candidate!)
-    // pos 2: MaterializeI64 reg 3 (2 uses -> NOT single-use, rejected for pairing!)
-    // pos 3: BitsToFloat64 src=3 -> dst=4 (rejected because src 3 wasn't recorded!)
+    // pos 0: MaterializeI64 reg 0 (1 use, bits 0x3fd0...), pos 1: BitsToFloat64 src=0 -> dst=1 (accepted as paired candidate!)
+    // pos 2: MaterializeI64 reg 3 (2 uses -> rejected), pos 3: BitsToFloat64 src=3 -> dst=4 (rejected)
     // pos 4: MaterializeScalarFloatImmediate dst=5 (splat f32 bits -> accepted!)
-    let blocks: [|float_constant_hoist|::CfgBlockSpan; 1] = [|float_constant_hoist|::CfgBlockSpan { predecessor_start: 0u32, predecessor_count: 0u32, successor_start: 0u32, successor_count: 0u32, is_jump_terminator: false, terminator_accepts_merged_provenance: true }];
+    let blocks: [|float_constant_hoist|::CfgBlockSpan; 1] = [|test_support|::cfg_block_span(0u32, 0u32, 0u32, 0u32, false, true)];
     let block_spans: [|float_constant_hoist|::BlockInstructionSpan; 1] = [|float_constant_hoist|::BlockInstructionSpan { instruction_start: 0u32, instruction_count: 5u32 }];
 
-    mutable mat_single: |float_constant_hoist|::InstructionMetadata = default_instruction_meta(0u32, |float_constant_hoist|::INST_MATERIALIZE_I64);
-    mat_single.operand_count = 1u32;
-    mat_single.destination_register = 0u32;
-    mat_single.has_single_unpinned_def = true;
-    mat_single.has_valid_constant_bits = true;
-    mat_single.constant_bits = 4598175219545276416u64;
-
-    mutable conv_paired: |float_constant_hoist|::InstructionMetadata = default_instruction_meta(1u32, |float_constant_hoist|::INST_BITS_TO_FLOAT64);
-    conv_paired.operand_count = 2u32;
-    conv_paired.source_register = 0u32;
-    conv_paired.source_is_use = true;
-    conv_paired.destination_register = 1u32;
-    conv_paired.destination_is_def = true;
-
-    mutable mat_multi_use: |float_constant_hoist|::InstructionMetadata = default_instruction_meta(2u32, |float_constant_hoist|::INST_MATERIALIZE_I64);
-    mat_multi_use.operand_count = 1u32;
-    mat_multi_use.destination_register = 3u32;
-    mat_multi_use.has_single_unpinned_def = true;
-    mat_multi_use.has_valid_constant_bits = true;
-    mat_multi_use.constant_bits = 4607182418800017408u64;
-
-    mutable conv_unpaired: |float_constant_hoist|::InstructionMetadata = default_instruction_meta(3u32, |float_constant_hoist|::INST_BITS_TO_FLOAT64);
-    conv_unpaired.operand_count = 2u32;
-    conv_unpaired.source_register = 3u32;
-    conv_unpaired.source_is_use = true;
-    conv_unpaired.destination_register = 4u32;
-    conv_unpaired.destination_is_def = true;
-
-    mutable splat_imm: |float_constant_hoist|::InstructionMetadata = default_instruction_meta(4u32, |float_constant_hoist|::INST_MATERIALIZE_FLOAT_IMMEDIATE);
-    splat_imm.operand_count = 1u32;
-    splat_imm.destination_register = 5u32;
-    splat_imm.has_single_unpinned_def = true;
-    splat_imm.float_format_tag = |float_constant_hoist|::FLOAT_FORMAT_SPLAT_F32;
-    splat_imm.constant_bits = 1065353216u64;
+    mutable splat_immediate: |float_constant_hoist|::InstructionMetadata = |test_support|::default_instruction_metadata(
+        4u32,
+        |float_constant_hoist|::INST_MATERIALIZE_FLOAT_IMMEDIATE
+    );
+    splat_immediate.operand_count = 1u32;
+    splat_immediate.destination_register = 5u32;
+    splat_immediate.has_single_unpinned_def = true;
+    splat_immediate.float_format_tag = |float_constant_hoist|::FLOAT_FORMAT_SPLAT_F32;
+    splat_immediate.constant_bits = 1065353216u64;
 
     let instructions: [|float_constant_hoist|::InstructionMetadata; 5] = [
-        mat_single,
-        conv_paired,
-        mat_multi_use,
-        conv_unpaired,
-        splat_imm
+        |test_support|::materialize_i64_instruction(0u32, 0u32, false, true, 4598175219545276416u64),
+        |test_support|::bits_to_float64_instruction(1u32, 0u32, 1u32),
+        |test_support|::materialize_i64_instruction(2u32, 3u32, false, true, 4607182418800017408u64),
+        |test_support|::bits_to_float64_instruction(3u32, 3u32, 4u32),
+        splat_immediate
     ];
     let loop_blocks: [u64; 1] = [0u64];
     mutable local_mat_regs: [u32; 8];
@@ -467,73 +263,10 @@ public machine test_block_param_csr_and_candidate_discovery()
         @mutable local_mat_bits[..],
         @mutable candidates[..]
     );
-    require_true(candidate_count == 2u64);
-    require_true(candidates[0u64].has_materialize_pair && candidates[0u64].materialize_position == 0u32 && candidates[0u64].conversion_position == 1u32);
-    require_true(candidates[0u64].format_tag == |float_constant_hoist|::FLOAT_FORMAT_BINARY64 && candidates[0u64].constant_bits == 4598175219545276416u64);
-    require_true(!candidates[1u64].has_materialize_pair && candidates[1u64].materialize_position == |float_constant_hoist|::NO_POSITION && candidates[1u64].conversion_position == 4u32);
-    require_true(candidates[1u64].format_tag == |float_constant_hoist|::FLOAT_FORMAT_SPLAT_F32 && candidates[1u64].constant_bits == 1065353216u64);
-}
-
-machine init_70_fp_liveness_data(
-    registers: @mutable [|float_constant_hoist|::RegisterMetadata],
-    liveness_instructions: @mutable [|float_constant_hoist|::LivenessInstructionSpan],
-    operands: @mutable [|float_constant_hoist|::OperandRef],
-    pair_index: u64
-)
-    requires
-    registers.length == 70u64 && liveness_instructions.length == 140u64 && operands.length == 140u64
-    requires pair_index <= 70u64
-    terminates by 70u64 - pair_index
-{
-    match pair_index < 70u64 {
-        false -> {},
-        true -> {
-            registers[pair_index] = default_register_meta(1u32, 1u32, true, 1u32);
-            let mat_inst_index: u64 = pair_index * 2u64;
-            let use_inst_index: u64 = mat_inst_index + 1u64;
-            liveness_instructions[mat_inst_index] = |float_constant_hoist|::LivenessInstructionSpan {
-                operand_start: mat_inst_index as u32,
-                operand_count: 1u32,
-                is_machine_call: false
-            };
-            liveness_instructions[use_inst_index] = |float_constant_hoist|::LivenessInstructionSpan {
-                operand_start: use_inst_index as u32,
-                operand_count: 1u32,
-                is_machine_call: false
-            };
-            operands[mat_inst_index] = |float_constant_hoist|::OperandRef {
-                virtual_register: pair_index as u32,
-                is_use: false,
-                is_def: true,
-                is_pure_def: true
-            };
-            operands[use_inst_index] = |float_constant_hoist|::OperandRef {
-                virtual_register: pair_index as u32,
-                is_use: true,
-                is_def: false,
-                is_pure_def: false
-            };
-            init_70_fp_liveness_data(registers, liveness_instructions, operands, pair_index + 1u64)
-        }
-    };
-}
-
-machine verify_slots_all_reset(
-    slots: @[u32],
-    slot_index: u64
-) -> bool8
-    requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
-    let outcome: bool8 = match slot_index < slots.length {
-        false -> true,
-        true ->
-            match slots[slot_index] == |float_constant_hoist|::NO_SLOT {
-                false -> false,
-                true -> verify_slots_all_reset(slots, slot_index + 1u64)
-            }
-    };
-    outcome
+    |test_support|::require_true(candidate_count == 2u64 && candidates[0u64].has_materialize_pair && candidates[0u64].materialize_position == 0u32
+        && candidates[0u64].conversion_position == 1u32 && candidates[0u64].format_tag == |float_constant_hoist|::FLOAT_FORMAT_BINARY64 && candidates[0u64].constant_bits == 4598175219545276416u64
+        && !candidates[1u64].has_materialize_pair && candidates[1u64].materialize_position == |float_constant_hoist|::NO_POSITION && candidates[1u64].conversion_position == 4u32
+        && candidates[1u64].format_tag == |float_constant_hoist|::FLOAT_FORMAT_SPLAT_F32 && candidates[1u64].constant_bits == 1065353216u64);
 }
 
 public machine test_multi_word_bitset_liveness_and_block_params()
@@ -542,125 +275,45 @@ public machine test_multi_word_bitset_liveness_and_block_params()
 {
     // Part A: 2-block loop B1 -> B2 -> B1 with machine call in B1 and block-parameter masking in B2.
     let small_blocks: [|float_constant_hoist|::CfgBlockSpan; 3] = [
-        |float_constant_hoist|::CfgBlockSpan {
-            predecessor_start: 0u32,
-            predecessor_count: 0u32,
-            successor_start: 0u32,
-            successor_count: 1u32,
-            is_jump_terminator: true,
-            terminator_accepts_merged_provenance: true
-        },
-        |float_constant_hoist|::CfgBlockSpan {
-            predecessor_start: 0u32,
-            predecessor_count: 2u32,
-            successor_start: 1u32,
-            successor_count: 1u32,
-            is_jump_terminator: false,
-            terminator_accepts_merged_provenance: true
-        },
-        |float_constant_hoist|::CfgBlockSpan {
-            predecessor_start: 2u32,
-            predecessor_count: 1u32,
-            successor_start: 2u32,
-            successor_count: 1u32,
-            is_jump_terminator: true,
-            terminator_accepts_merged_provenance: true
-        }
+        |test_support|::cfg_block_span(0u32, 0u32, 0u32, 1u32, true, true),
+        |test_support|::cfg_block_span(0u32, 2u32, 1u32, 1u32, false, true),
+        |test_support|::cfg_block_span(2u32, 1u32, 2u32, 1u32, true, true)
     ];
-    let small_succ_pool: [u64; 3] = [1u64, 2u64, 1u64];
+    let small_successor_pool: [u64; 3] = [1u64, 2u64, 1u64];
     let small_block_to_loop: [u32; 3] = [|float_constant_hoist|::NO_SLOT, 0u32, 1u32];
     let small_loop_blocks: [u64; 2] = [1u64, 2u64];
     let small_registers: [|float_constant_hoist|::RegisterMetadata; 3] = [
-        default_register_meta(1u32, 1u32, true, 1u32),
-        default_register_meta(1u32, 1u32, true, 1u32),
-        default_register_meta(1u32, 1u32, true, 1u32)
+        |test_support|::default_register_metadata(1u32, 1u32, true, 1u32),
+        |test_support|::default_register_metadata(1u32, 1u32, true, 1u32),
+        |test_support|::default_register_metadata(1u32, 1u32, true, 1u32)
     ];
     // B1: inst0 uses reg0; inst1 is machine call. B2: inst2 uses reg1 and defines reg2.
     let small_live_blocks: [|float_constant_hoist|::LivenessBlockSpan; 3] = [
-        |float_constant_hoist|::LivenessBlockSpan {
-            block_index: 0u32,
-            instruction_start: 0u32,
-            instruction_count: 0u32,
-            terminator_use_start: 0u32,
-            terminator_use_count: 0u32,
-            edge_argument_start: 0u32,
-            edge_argument_count: 0u32
-        },
-        |float_constant_hoist|::LivenessBlockSpan {
-            block_index: 1u32,
-            instruction_start: 0u32,
-            instruction_count: 2u32,
-            terminator_use_start: 0u32,
-            terminator_use_count: 0u32,
-            edge_argument_start: 0u32,
-            edge_argument_count: 0u32
-        },
-        |float_constant_hoist|::LivenessBlockSpan {
-            block_index: 2u32,
-            instruction_start: 2u32,
-            instruction_count: 1u32,
-            terminator_use_start: 0u32,
-            terminator_use_count: 0u32,
-            edge_argument_start: 0u32,
-            edge_argument_count: 0u32
-        }
+        |test_support|::liveness_block_span(0u32, 0u32, 0u32, 0u32),
+        |test_support|::liveness_block_span(1u32, 0u32, 2u32, 0u32),
+        |test_support|::liveness_block_span(2u32, 2u32, 1u32, 0u32)
     ];
     let small_live_instructions: [|float_constant_hoist|::LivenessInstructionSpan; 3] = [
-        |float_constant_hoist|::LivenessInstructionSpan {
-            operand_start: 0u32,
-            operand_count: 1u32,
-            is_machine_call: false
-        },
-        |float_constant_hoist|::LivenessInstructionSpan {
-            operand_start: 1u32,
-            operand_count: 0u32,
-            is_machine_call: true
-        },
-        |float_constant_hoist|::LivenessInstructionSpan {
-            operand_start: 1u32,
-            operand_count: 2u32,
-            is_machine_call: false
-        }
+        |test_support|::liveness_instruction_span(0u32, 1u32, false),
+        |test_support|::liveness_instruction_span(1u32, 0u32, true),
+        |test_support|::liveness_instruction_span(1u32, 2u32, false)
     ];
     let small_operands: [|float_constant_hoist|::OperandRef; 3] = [
-        |float_constant_hoist|::OperandRef {
-            virtual_register: 0u32,
-            is_use: true,
-            is_def: false,
-            is_pure_def: false
-        },
-        |float_constant_hoist|::OperandRef {
-            virtual_register: 1u32,
-            is_use: true,
-            is_def: false,
-            is_pure_def: false
-        },
-        |float_constant_hoist|::OperandRef {
-            virtual_register: 2u32,
-            is_use: false,
-            is_def: true,
-            is_pure_def: true
-        }
+        |test_support|::operand_ref(0u32, true, false),
+        |test_support|::operand_ref(1u32, true, false),
+        |test_support|::operand_ref(2u32, false, true)
     ];
     let empty_u32: [u32; 1] = [0u32];
     let parameter_offsets_masked: [u64; 4] = [0u64, 0u64, 0u64, 1u64];
     let parameter_registers_masked: [u32; 1] = [1u32];
 
-    mutable small_slots: [u32; 3];
-    |float_constant_hoist|::init_fp_register_slots(@mutable small_slots[..]);
-    mutable small_touched: [u64; 3];
-    mutable small_parameter_bits: [u64; 4];
-    mutable small_use_bits: [u64; 4];
-    mutable small_definition_bits: [u64; 4];
-    mutable small_edge_bits: [u64; 4];
-    mutable small_live_in: [u64; 4];
-    mutable small_live_output: [u64; 4];
-    mutable small_live_words: [u64; 2];
+    mutable small_scratch: |test_support|::SmallLivenessScratch;
+    |float_constant_hoist|::init_fp_register_slots(@mutable small_scratch.slots[..]);
 
-    let unmasked_peaks: |float_constant_hoist|::MultiWordLivenessPeaks = |float_constant_hoist|::compute_loop_fp_liveness_with_scratch(
+    let unmasked_peaks: |float_constant_hoist|::MultiWordLivenessPeaks = |test_support|::run_small_liveness(
         @small_loop_blocks[..],
         @small_blocks[..],
-        @small_succ_pool[..],
+        @small_successor_pool[..],
         @small_block_to_loop[..],
         false,
         @parameter_offsets_masked[..],
@@ -668,28 +321,17 @@ public machine test_multi_word_bitset_liveness_and_block_params()
         @small_live_blocks[..],
         @small_live_instructions[..],
         @small_operands[..],
-        @empty_u32[..],
-        @empty_u32[..],
         @small_registers[..],
-        1u32,
-        @mutable small_slots[..],
-        @mutable small_touched[..],
-        @mutable small_parameter_bits[..],
-        @mutable small_use_bits[..],
-        @mutable small_definition_bits[..],
-        @mutable small_edge_bits[..],
-        @mutable small_live_in[..],
-        @mutable small_live_output[..],
-        @mutable small_live_words[..]
+        @mutable small_scratch
     );
-    require_true(unmasked_peaks.word_count == 1u64 && unmasked_peaks.peak_live_fp == 2u64 && unmasked_peaks.peak_live_across_call == 2u64);
-    require_true(verify_slots_all_reset(@small_slots[..], 0u64));
+    |test_support|::require_true(unmasked_peaks.word_count == 1u64 && unmasked_peaks.peak_live_fp == 2u64 && unmasked_peaks.peak_live_across_call == 2u64);
+    |test_support|::require_true(|test_support|::verify_slots_all_reset(@small_scratch.slots[..3u64], 0u64));
 
     // When reg 1 is a block parameter of B2, it does NOT propagate back across the call in B1.
-    let masked_peaks: |float_constant_hoist|::MultiWordLivenessPeaks = |float_constant_hoist|::compute_loop_fp_liveness_with_scratch(
+    let masked_peaks: |float_constant_hoist|::MultiWordLivenessPeaks = |test_support|::run_small_liveness(
         @small_loop_blocks[..],
         @small_blocks[..],
-        @small_succ_pool[..],
+        @small_successor_pool[..],
         @small_block_to_loop[..],
         true,
         @parameter_offsets_masked[..],
@@ -697,86 +339,34 @@ public machine test_multi_word_bitset_liveness_and_block_params()
         @small_live_blocks[..],
         @small_live_instructions[..],
         @small_operands[..],
-        @empty_u32[..],
-        @empty_u32[..],
         @small_registers[..],
-        1u32,
-        @mutable small_slots[..],
-        @mutable small_touched[..],
-        @mutable small_parameter_bits[..],
-        @mutable small_use_bits[..],
-        @mutable small_definition_bits[..],
-        @mutable small_edge_bits[..],
-        @mutable small_live_in[..],
-        @mutable small_live_output[..],
-        @mutable small_live_words[..]
+        @mutable small_scratch
     );
-    require_true(masked_peaks.peak_live_across_call == 1u64 && masked_peaks.peak_live_fp == 2u64);
-    require_true(verify_slots_all_reset(@small_slots[..], 0u64));
+    |test_support|::require_true(masked_peaks.peak_live_across_call == 1u64 && masked_peaks.peak_live_fp == 2u64);
+    |test_support|::require_true(|test_support|::verify_slots_all_reset(@small_scratch.slots[..3u64], 0u64));
 
     // Part B: 70 short-lived FP registers in a self-loop -> exercises multi-word (word_count == 2) bitsets!
     let wide_blocks: [|float_constant_hoist|::CfgBlockSpan; 2] = [
-        |float_constant_hoist|::CfgBlockSpan {
-            predecessor_start: 0u32,
-            predecessor_count: 0u32,
-            successor_start: 0u32,
-            successor_count: 1u32,
-            is_jump_terminator: true,
-            terminator_accepts_merged_provenance: true
-        },
-        |float_constant_hoist|::CfgBlockSpan {
-            predecessor_start: 0u32,
-            predecessor_count: 2u32,
-            successor_start: 1u32,
-            successor_count: 1u32,
-            is_jump_terminator: false,
-            terminator_accepts_merged_provenance: true
-        }
+        |test_support|::cfg_block_span(0u32, 0u32, 0u32, 1u32, true, true),
+        |test_support|::cfg_block_span(0u32, 2u32, 1u32, 1u32, false, true)
     ];
-    let wide_succ_pool: [u64; 2] = [1u64, 1u64];
+    let wide_successor_pool: [u64; 2] = [1u64, 1u64];
     let wide_block_to_loop: [u32; 2] = [|float_constant_hoist|::NO_SLOT, 0u32];
     let wide_loop_blocks: [u64; 1] = [1u64];
     let wide_live_blocks: [|float_constant_hoist|::LivenessBlockSpan; 2] = [
-        |float_constant_hoist|::LivenessBlockSpan {
-            block_index: 0u32,
-            instruction_start: 0u32,
-            instruction_count: 0u32,
-            terminator_use_start: 0u32,
-            terminator_use_count: 0u32,
-            edge_argument_start: 0u32,
-            edge_argument_count: 0u32
-        },
-        |float_constant_hoist|::LivenessBlockSpan {
-            block_index: 1u32,
-            instruction_start: 0u32,
-            instruction_count: 140u32,
-            terminator_use_start: 0u32,
-            terminator_use_count: 0u32,
-            edge_argument_start: 0u32,
-            edge_argument_count: 0u32
-        }
+        |test_support|::liveness_block_span(0u32, 0u32, 0u32, 0u32),
+        |test_support|::liveness_block_span(1u32, 0u32, 140u32, 0u32)
     ];
     mutable wide_registers: [|float_constant_hoist|::RegisterMetadata; 70];
     mutable wide_instructions: [|float_constant_hoist|::LivenessInstructionSpan; 140];
     mutable wide_operands: [|float_constant_hoist|::OperandRef; 140];
-    init_70_fp_liveness_data(@mutable wide_registers[..], @mutable wide_instructions[..], @mutable wide_operands[..], 0u64);
-
-    mutable wide_slots: [u32; 70];
-    |float_constant_hoist|::init_fp_register_slots(@mutable wide_slots[..]);
-    mutable wide_touched: [u64; 70];
-    mutable wide_parameter_bits: [u64; 4];
-    mutable wide_use_bits: [u64; 4];
-    mutable wide_definition_bits: [u64; 4];
-    mutable wide_edge_bits: [u64; 4];
-    mutable wide_live_in: [u64; 4];
-    mutable wide_live_output: [u64; 4];
-    mutable wide_live_words: [u64; 4];
+    |test_support|::init_70_fp_liveness_data(@mutable wide_registers[..], @mutable wide_instructions[..], @mutable wide_operands[..], 0u64);
     let wide_empty_offsets: [u64; 3] = [0u64, 0u64, 0u64];
 
-    let wide_peaks: |float_constant_hoist|::MultiWordLivenessPeaks = |float_constant_hoist|::compute_loop_fp_liveness_with_scratch(
+    let wide_peaks: |float_constant_hoist|::MultiWordLivenessPeaks = |test_support|::run_small_liveness(
         @wide_loop_blocks[..],
         @wide_blocks[..],
-        @wide_succ_pool[..],
+        @wide_successor_pool[..],
         @wide_block_to_loop[..],
         false,
         @wide_empty_offsets[..],
@@ -784,22 +374,11 @@ public machine test_multi_word_bitset_liveness_and_block_params()
         @wide_live_blocks[..],
         @wide_instructions[..],
         @wide_operands[..],
-        @empty_u32[..],
-        @empty_u32[..],
         @wide_registers[..],
-        1u32,
-        @mutable wide_slots[..],
-        @mutable wide_touched[..],
-        @mutable wide_parameter_bits[..],
-        @mutable wide_use_bits[..],
-        @mutable wide_definition_bits[..],
-        @mutable wide_edge_bits[..],
-        @mutable wide_live_in[..],
-        @mutable wide_live_output[..],
-        @mutable wide_live_words[..]
+        @mutable small_scratch
     );
-    require_true(wide_peaks.word_count == 2u64 && wide_peaks.peak_live_fp == 1u64 && wide_peaks.peak_live_across_call == 0u64);
-    require_true(verify_slots_all_reset(@wide_slots[..], 0u64));
+    |test_support|::require_true(wide_peaks.word_count == 2u64 && wide_peaks.peak_live_fp == 1u64 && wide_peaks.peak_live_across_call == 0u64);
+    |test_support|::require_true(|test_support|::verify_slots_all_reset(@small_scratch.slots[..], 0u64));
 }
 
 public machine test_budget_priority_dedup_rewrites_and_compaction()
@@ -807,74 +386,56 @@ public machine test_budget_priority_dedup_rewrites_and_compaction()
     crashes? Trap
 {
     // Target FP headroom budgets matching float_constant_hoist.rs lines 691-702.
-    require_true(|float_constant_hoist|::compute_float_hoist_budget(true, 8u64, 10u64, 2u64) == 4u64);
-    require_true(|float_constant_hoist|::compute_float_hoist_budget(true, 8u64, 10u64, 5u64) == 2u64);
-    require_true(|float_constant_hoist|::compute_float_hoist_budget(true, 0u64, 0u64, 0u64) == 0u64);
-    require_true(|float_constant_hoist|::compute_float_hoist_budget(false, 8u64, 17u64, 0u64) == 3u64);
-    require_true(|float_constant_hoist|::compute_float_hoist_budget(false, 0u64, 6u64, 0u64) == 2u64);
+    |test_support|::require_true(|float_constant_hoist|::compute_float_hoist_budget(true, 8u64, 10u64, 2u64) == 4u64);
+    |test_support|::require_true(|float_constant_hoist|::compute_float_hoist_budget(true, 8u64, 10u64, 5u64) == 2u64);
+    |test_support|::require_true(|float_constant_hoist|::compute_float_hoist_budget(true, 0u64, 0u64, 0u64) == 0u64);
+    |test_support|::require_true(|float_constant_hoist|::compute_float_hoist_budget(false, 8u64, 17u64, 0u64) == 3u64);
+    |test_support|::require_true(|float_constant_hoist|::compute_float_hoist_budget(false, 0u64, 6u64, 0u64) == 2u64);
 
     // 4 registers: regs 0, 1, 2 share (class 1, f64 tag 1); reg 3 has (class 1, f32 tag 0).
     let registers: [|float_constant_hoist|::RegisterMetadata; 4] = [
-        default_register_meta(1u32, 1u32, true, 5u32),
-        default_register_meta(1u32, 1u32, true, 1u32),
-        default_register_meta(1u32, 1u32, true, 2u32),
-        default_register_meta(1u32, 0u32, true, 3u32)
+        |test_support|::default_register_metadata(1u32, 1u32, true, 5u32),
+        |test_support|::default_register_metadata(1u32, 1u32, true, 1u32),
+        |test_support|::default_register_metadata(1u32, 1u32, true, 2u32),
+        |test_support|::default_register_metadata(1u32, 0u32, true, 3u32)
     ];
 
     // Candidates with budget = 1:
-    // cand 0: immediate f64 1.0, uses=5 (block 1, pos 0)
-    // cand 1: paired MaterializeI64+BitsToFloat64 f64 2.0, uses=1 (block 1, mat=1, conv=2) -> prioritized FIRST!
-    // cand 2: immediate f64 2.0, uses=2 (block 1, pos 4) -> deduplicated onto cand 1 (reg 2 -> reg 1)!
-    // cand 3: immediate f32 with same low bits as 2.0, uses=3 (block 1, pos 5) -> distinct format tag, skipped by budget=1!
+    // cand 0: immediate f64 1.0, uses=5; cand 1: paired f64 2.0 -> prioritized FIRST!
+    // cand 2: immediate f64 2.0 -> deduplicated onto cand 1 (reg 2 -> reg 1)!
+    // cand 3: immediate f32 with same low bits -> distinct format tag, skipped by budget=1!
     mutable candidates: [|float_constant_hoist|::FloatConstantCandidate; 4] = [
-        |float_constant_hoist|::FloatConstantCandidate {
-            block_index: 1u32,
-            has_materialize_pair: false,
-            materialize_position: |float_constant_hoist|::NO_POSITION,
-            conversion_position: 0u32,
-            format_tag: |float_constant_hoist|::FLOAT_FORMAT_BINARY64,
-            constant_bits: 4607182418800017408u64,
-            destination_register: 0u32,
-            register_class: 1u32,
-            scalar_type_tag: 1u32,
-            use_count: 5u32
-        },
-        |float_constant_hoist|::FloatConstantCandidate {
-            block_index: 1u32,
-            has_materialize_pair: true,
-            materialize_position: 1u32,
-            conversion_position: 2u32,
-            format_tag: |float_constant_hoist|::FLOAT_FORMAT_BINARY64,
-            constant_bits: 4611686018427387904u64,
-            destination_register: 1u32,
-            register_class: 1u32,
-            scalar_type_tag: 1u32,
-            use_count: 1u32
-        },
-        |float_constant_hoist|::FloatConstantCandidate {
-            block_index: 1u32,
-            has_materialize_pair: false,
-            materialize_position: |float_constant_hoist|::NO_POSITION,
-            conversion_position: 4u32,
-            format_tag: |float_constant_hoist|::FLOAT_FORMAT_BINARY64,
-            constant_bits: 4611686018427387904u64,
-            destination_register: 2u32,
-            register_class: 1u32,
-            scalar_type_tag: 1u32,
-            use_count: 2u32
-        },
-        |float_constant_hoist|::FloatConstantCandidate {
-            block_index: 1u32,
-            has_materialize_pair: false,
-            materialize_position: |float_constant_hoist|::NO_POSITION,
-            conversion_position: 5u32,
-            format_tag: |float_constant_hoist|::FLOAT_FORMAT_BINARY32,
-            constant_bits: 4611686018427387904u64,
-            destination_register: 3u32,
-            register_class: 1u32,
-            scalar_type_tag: 0u32,
-            use_count: 3u32
-        }
+        |test_support|::float_constant_candidate(
+            false,
+            |float_constant_hoist|::NO_POSITION,
+            0u32,
+            |float_constant_hoist|::FLOAT_FORMAT_BINARY64,
+            4607182418800017408u64,
+            0u32,
+            1u32,
+            5u32
+        ),
+        |test_support|::float_constant_candidate(true, 1u32, 2u32, |float_constant_hoist|::FLOAT_FORMAT_BINARY64, 4611686018427387904u64, 1u32, 1u32, 1u32),
+        |test_support|::float_constant_candidate(
+            false,
+            |float_constant_hoist|::NO_POSITION,
+            4u32,
+            |float_constant_hoist|::FLOAT_FORMAT_BINARY64,
+            4611686018427387904u64,
+            2u32,
+            1u32,
+            2u32
+        ),
+        |test_support|::float_constant_candidate(
+            false,
+            |float_constant_hoist|::NO_POSITION,
+            5u32,
+            |float_constant_hoist|::FLOAT_FORMAT_BINARY32,
+            4611686018427387904u64,
+            3u32,
+            0u32,
+            3u32
+        )
     ];
     mutable actions: [|float_constant_hoist|::FloatHoistRewriteAction; 8];
     mutable removals: [|float_constant_hoist|::RemovalPosition; 8];
@@ -889,173 +450,29 @@ public machine test_budget_priority_dedup_rewrites_and_compaction()
         @mutable removals[..],
         @mutable substitutions[..]
     );
-    require_true(plan.hoisted_distinct_count == 1u64);
-    require_true(plan.action_count == 2u64);
-    require_true(plan.substitution_count == 1u64);
-    require_true(plan.preheader_instruction_count == 2u64);
-    require_true(plan.removal_count == 3u64);
-
-    require_true(actions[0u64].action_kind == |float_constant_hoist|::HOIST_ACTION_MOVE_TO_PREHEADER && actions[0u64].destination_register == 1u32);
-    require_true(actions[1u64].action_kind == |float_constant_hoist|::HOIST_ACTION_REUSE_HOISTED && actions[1u64].destination_register == 2u32
+    |test_support|::require_true(plan.hoisted_distinct_count == 1u64 && plan.action_count == 2u64 && plan.substitution_count == 1u64 && plan.preheader_instruction_count == 2u64
+        && plan.removal_count == 3u64);
+    |test_support|::require_true(actions[0u64].action_kind == |float_constant_hoist|::HOIST_ACTION_MOVE_TO_PREHEADER && actions[0u64].destination_register == 1u32);
+    |test_support|::require_true(actions[1u64].action_kind == |float_constant_hoist|::HOIST_ACTION_REUSE_HOISTED && actions[1u64].destination_register == 2u32
         && actions[1u64].reuse_register == 1u32);
-    require_true(substitutions[0u64].original_register == 2u32 && substitutions[0u64].replacement_register == 1u32);
-    require_true(removals[0u64].instruction_position == 1u32 && removals[1u64].instruction_position == 2u32 && removals[2u64].instruction_position == 4u32);
+    |test_support|::require_true(substitutions[0u64].original_register == 2u32 && substitutions[0u64].replacement_register == 1u32);
+    |test_support|::require_true(removals[0u64].instruction_position == 1u32 && removals[1u64].instruction_position == 2u32 && removals[2u64].instruction_position == 4u32);
 
     // Compact block 1 instructions [10, 11, 12, 13, 14, 15] removing positions 1, 2, 4 -> [10, 13, 15].
-    mutable block_inst_ids: [u32; 6] = [10u32, 11u32, 12u32, 13u32, 14u32, 15u32];
+    mutable block_instruction_ids: [u32; 6] = [10u32, 11u32, 12u32, 13u32, 14u32, 15u32];
     match plan.removal_count <= 8u64 {
         true -> {
             let retained_count: u64 = |float_constant_hoist|::compact_block_instructions_excluding_removals(
-                @mutable block_inst_ids[..],
+                @mutable block_instruction_ids[..],
                 6u64,
                 1u32,
                 @removals[..],
                 plan.removal_count
             );
-            require_true(retained_count == 3u64);
-            require_true(block_inst_ids[0u64] == 10u32 && block_inst_ids[1u64] == 13u32 && block_inst_ids[2u64] == 15u32);
+            |test_support|::require_true(retained_count == 3u64 && block_instruction_ids[0u64] == 10u32 && block_instruction_ids[1u64] == 13u32
+                && block_instruction_ids[2u64] == 15u32);
         },
-        false -> require_true(false)
-    };
-}
-
-machine init_large_cfg_and_doms_loop(
-    blocks: @mutable [|float_constant_hoist|::CfgBlockSpan],
-    doms: @mutable [|float_constant_hoist|::DominatorInterval],
-    has_fc: @mutable [bool8],
-    index: u64
-)
-    requires
-    blocks.length == doms.length &&
-    blocks.length == has_fc.length && index <=
-    blocks.length
-    terminates by
-    blocks.length - index
-{
-    match index < blocks.length {
-        false -> {},
-        true -> {
-            blocks[index] = |float_constant_hoist|::CfgBlockSpan {
-                predecessor_start: 0u32,
-                predecessor_count: 0u32,
-                successor_start: 0u32,
-                successor_count: 0u32,
-                is_jump_terminator: true,
-                terminator_accepts_merged_provenance: true
-            };
-            doms[index] = |float_constant_hoist|::DominatorInterval {
-                immediate_dominator: 0u64,
-                tour_enter: 0u32,
-                tour_exit: 0u32,
-                in_loop: false
-            };
-            has_fc[index] = false;
-            init_large_cfg_and_doms_loop(blocks, doms, has_fc, index + 1u64)
-        }
-    };
-}
-
-machine init_large_registers_loop(
-    regs: @mutable [|float_constant_hoist|::RegisterMetadata],
-    index: u64
-)
-    requires index <= regs.length
-    terminates by regs.length - index
-{
-    match index < regs.length {
-        false -> {},
-        true -> {
-            regs[index] = default_register_meta(1u32, 1u32, true, 1u32);
-            init_large_registers_loop(regs, index + 1u64)
-        }
-    };
-}
-
-machine init_large_chain_loop(
-    loop_blocks: @mutable [u64],
-    blocks: @mutable [|float_constant_hoist|::CfgBlockSpan],
-    succ_pool: @mutable [u64],
-    block_to_loop: @mutable [u32],
-    live_blocks: @mutable [|float_constant_hoist|::LivenessBlockSpan],
-    index: u64
-)
-    requires loop_blocks.length == 300u64 &&
-    blocks.length == 1100u64 && succ_pool.length == 300u64
-    requires block_to_loop.length == 1100u64 && live_blocks.length == 1100u64 && index <= 300u64
-    terminates by 300u64 - index
-{
-    match index < 300u64 {
-        false -> {},
-        true -> {
-            let blk: u64 = 700u64 + index;
-            loop_blocks[index] = blk;
-            block_to_loop[blk] = index as u32;
-            let next_block: u64 = match index + 1u64 < 300u64 {
-                true -> blk + 1u64,
-                false -> 700u64
-            };
-            succ_pool[index] = next_block;
-            blocks[blk] = |float_constant_hoist|::CfgBlockSpan {
-                predecessor_start: 0u32,
-                predecessor_count: 0u32,
-                successor_start: index as u32,
-                successor_count: 1u32,
-                is_jump_terminator: true,
-                terminator_accepts_merged_provenance: true
-            };
-            live_blocks[blk] = |float_constant_hoist|::LivenessBlockSpan {
-                block_index: blk as u32,
-                instruction_start: 0u32,
-                instruction_count: 0u32,
-                terminator_use_start: 0u32,
-                terminator_use_count: 0u32,
-                edge_argument_start: 0u32,
-                edge_argument_count: 0u32
-            };
-            init_large_chain_loop(loop_blocks, blocks, succ_pool, block_to_loop, live_blocks, index + 1u64)
-        }
-    };
-}
-
-machine init_block_to_loop_none(
-    block_to_loop: @mutable [u32],
-    live_blocks: @mutable [|float_constant_hoist|::LivenessBlockSpan],
-    index: u64
-)
-    requires block_to_loop.length == live_blocks.length && index <= block_to_loop.length
-    terminates by block_to_loop.length - index
-{
-    match index < block_to_loop.length {
-        false -> {},
-        true -> {
-            block_to_loop[index] = |float_constant_hoist|::NO_SLOT;
-            live_blocks[index] = |float_constant_hoist|::LivenessBlockSpan {
-                block_index: 0u32,
-                instruction_start: 0u32,
-                instruction_count: 0u32,
-                terminator_use_start: 0u32,
-                terminator_use_count: 0u32,
-                edge_argument_start: 0u32,
-                edge_argument_count: 0u32
-            };
-            init_block_to_loop_none(block_to_loop, live_blocks, index + 1u64)
-        }
-    };
-}
-
-machine init_seq_u32_loop(
-    values: @mutable [u32],
-    index: u64
-)
-    requires index <= values.length && values.length <= 4200u64
-    terminates by values.length - index
-{
-    match index < values.length {
-        false -> {},
-        true -> {
-            values[index] = index as u32;
-            init_seq_u32_loop(values, index + 1u64)
-        }
+        false -> |test_support|::require_true(false)
     };
 }
 
@@ -1063,32 +480,22 @@ public machine test_lifted_block_loop_register_and_word_caps()
     satisfies FloatConstantHoistTests::run
     crashes? Trap
 {
-    require_true(|scale|::wide_rows());
+    |test_support|::require_true(|scale|::wide_rows());
     // 1. collect_natural_loops and build_block_parameter_csr above 1,024 blocks & 4,096 registers.
     mutable cfg_blocks: [|float_constant_hoist|::CfgBlockSpan; 1100];
-    mutable doms: [|float_constant_hoist|::DominatorInterval; 1100];
-    mutable has_fc: [bool8; 1100];
-    init_large_cfg_and_doms_loop(@mutable cfg_blocks[..], @mutable doms[..], @mutable has_fc[..], 0u64);
+    mutable dominators: [|float_constant_hoist|::DominatorInterval; 1100];
+    mutable has_float_const: [bool8; 1100];
+    |test_support|::init_large_cfg_and_doms_loop(@mutable cfg_blocks[..], @mutable dominators[..], @mutable has_float_const[..], 0u64);
 
     // Loop at blocks 1050 (header) <-> 1051 (body with float constant).
-    let pred_pool: [u64; 2] = [1051u64, 1050u64];
+    let predecessor_pool: [u64; 2] = [1051u64, 1050u64];
     cfg_blocks[1050u64].predecessor_start = 0u32;
     cfg_blocks[1050u64].predecessor_count = 1u32;
     cfg_blocks[1051u64].predecessor_start = 1u32;
     cfg_blocks[1051u64].predecessor_count = 1u32;
-    doms[1050u64] = |float_constant_hoist|::DominatorInterval {
-        immediate_dominator: 0u64,
-        tour_enter: 1u32,
-        tour_exit: 10u32,
-        in_loop: true
-    };
-    doms[1051u64] = |float_constant_hoist|::DominatorInterval {
-        immediate_dominator: 1050u64,
-        tour_enter: 2u32,
-        tour_exit: 5u32,
-        in_loop: true
-    };
-    has_fc[1051u64] = true;
+    dominators[1050u64] = |test_support|::dominator_interval(0u64, 1u32, 10u32, true);
+    dominators[1051u64] = |test_support|::dominator_interval(1050u64, 2u32, 5u32, true);
+    has_float_const[1051u64] = true;
 
     mutable in_body: [bool8; 1100];
     mutable worklist: [u64; 1100];
@@ -1096,54 +503,51 @@ public machine test_lifted_block_loop_register_and_word_caps()
     mutable loops_output: [|float_constant_hoist|::NaturalLoopRange; 4];
     let loop_count: u64 = |float_constant_hoist|::collect_natural_loops(
         @cfg_blocks[..],
-        @pred_pool[..],
-        @doms[..],
-        @has_fc[..],
+        @predecessor_pool[..],
+        @dominators[..],
+        @has_float_const[..],
         @mutable in_body[..],
         @mutable worklist[..],
         @mutable body_pool[..],
         @mutable loops_output[..]
     );
-    require_true(loop_count == 1u64);
-    require_true(loops_output[0u64].header_block == 1050u32 && loops_output[0u64].body_count == 2u32);
-    require_true(body_pool[0u64] == 1050u64 && body_pool[1u64] == 1051u64);
+    |test_support|::require_true(loop_count == 1u64 && loops_output[0u64].header_block == 1050u32 && loops_output[0u64].body_count == 2u32 && body_pool[0u64] == 1050u64
+        && body_pool[1u64] == 1051u64);
 
     // 2. build_block_parameter_csr with 1,100 blocks and 4,200 registers.
-    mutable regs: [|float_constant_hoist|::RegisterMetadata; 4200];
-    init_large_registers_loop(@mutable regs[..], 0u64);
-    regs[10u64].is_block_parameter = true;
-    regs[10u64].block_parameter_block = 0u32;
-    regs[4100u64].is_block_parameter = true;
-    regs[4100u64].block_parameter_block = 1050u32;
-    regs[4199u64].is_block_parameter = true;
-    regs[4199u64].block_parameter_block = 1099u32;
+    mutable registers: [|float_constant_hoist|::RegisterMetadata; 4200];
+    |test_support|::init_large_registers_loop(@mutable registers[..], 0u64);
+    registers[10u64].is_block_parameter = true;
+    registers[10u64].block_parameter_block = 0u32;
+    registers[4100u64].is_block_parameter = true;
+    registers[4100u64].block_parameter_block = 1050u32;
+    registers[4199u64].is_block_parameter = true;
+    registers[4199u64].block_parameter_block = 1099u32;
 
     mutable parameter_offsets: [u64; 1101];
     mutable parameter_cursors: [u64; 1100];
     mutable parameter_registers: [u32; 8];
     let total_parameters: u64 = |float_constant_hoist|::build_block_parameter_csr(
         1100u64,
-        @regs[..],
+        @registers[..],
         @mutable parameter_offsets[..],
         @mutable parameter_cursors[..],
         @mutable parameter_registers[..]
     );
-    require_true(total_parameters == 3u64);
-    require_true(parameter_offsets[0u64] == 0u64 && parameter_offsets[1u64] == 1u64);
-    require_true(parameter_offsets[1050u64] == 1u64 && parameter_offsets[1051u64] == 2u64);
-    require_true(parameter_offsets[1099u64] == 2u64 && parameter_offsets[1100u64] == 3u64);
-    require_true(parameter_registers[0u64] == 10u32 && parameter_registers[1u64] == 4100u32 && parameter_registers[2u64] == 4199u32);
+    |test_support|::require_true(total_parameters == 3u64 && parameter_offsets[0u64] == 0u64 && parameter_offsets[1u64] == 1u64 && parameter_offsets[1050u64] == 1u64
+        && parameter_offsets[1051u64] == 2u64 && parameter_offsets[1099u64] == 2u64 && parameter_offsets[1100u64] == 3u64 && parameter_registers[0u64] == 10u32
+        && parameter_registers[1u64] == 4100u32 && parameter_registers[2u64] == 4199u32);
 
     // 3. compute_loop_fp_liveness_multi_word with 300 loop blocks (> 256 cap), 1,100 CFG blocks, 4,200 registers.
     mutable loop_blocks_300: [u64; 300];
-    mutable succ_pool_300: [u64; 300];
+    mutable successor_pool_300: [u64; 300];
     mutable block_to_loop: [u32; 1100];
     mutable live_blocks: [|float_constant_hoist|::LivenessBlockSpan; 1100];
-    init_block_to_loop_none(@mutable block_to_loop[..], @mutable live_blocks[..], 0u64);
-    init_large_chain_loop(
+    |test_support|::init_block_to_loop_none(@mutable block_to_loop[..], @mutable live_blocks[..], 0u64);
+    |test_support|::init_large_chain_loop(
         @mutable loop_blocks_300[..],
         @mutable cfg_blocks[..],
-        @mutable succ_pool_300[..],
+        @mutable successor_pool_300[..],
         @mutable block_to_loop[..],
         @mutable live_blocks[..],
         0u64
@@ -1151,164 +555,87 @@ public machine test_lifted_block_loop_register_and_word_caps()
 
     // Block 850 (loop pos 150) has a machine call; block 999 (loop pos 299) uses reg 4150.
     let chain_instructions: [|float_constant_hoist|::LivenessInstructionSpan; 2] = [
-        |float_constant_hoist|::LivenessInstructionSpan {
-            operand_start: 0u32,
-            operand_count: 0u32,
-            is_machine_call: true
-        },
-        |float_constant_hoist|::LivenessInstructionSpan {
-            operand_start: 0u32,
-            operand_count: 1u32,
-            is_machine_call: false
-        }
+        |test_support|::liveness_instruction_span(0u32, 0u32, true),
+        |test_support|::liveness_instruction_span(0u32, 1u32, false)
     ];
-    let chain_operands: [|float_constant_hoist|::OperandRef; 1] = [|float_constant_hoist|::OperandRef { virtual_register: 4150u32, is_use: true, is_def: false, is_pure_def: false }];
+    let chain_operands: [|float_constant_hoist|::OperandRef; 1] = [|test_support|::operand_ref(4150u32, true, false)];
     live_blocks[850u64].instruction_start = 0u32;
     live_blocks[850u64].instruction_count = 1u32;
     live_blocks[999u64].instruction_start = 1u32;
     live_blocks[999u64].instruction_count = 1u32;
 
     let empty_u32: [u32; 1] = [0u32];
-    mutable slots_4200: [u32; 4200];
-    |float_constant_hoist|::init_fp_register_slots(@mutable slots_4200[..]);
-    mutable touched_4200: [u64; 4200];
-    mutable bits_param_300: [u64; 300];
-    mutable bits_use_300: [u64; 300];
-    mutable bits_def_300: [u64; 300];
-    mutable bits_edge_300: [u64; 300];
-    mutable bits_in_300: [u64; 300];
-    mutable bits_out_300: [u64; 300];
-    mutable live_words_65: [u64; 65];
+    mutable large_scratch: |test_support|::LargeLivenessScratch;
+    |float_constant_hoist|::init_fp_register_slots(@mutable large_scratch.slots[..]);
 
-    let chain_peaks: |float_constant_hoist|::MultiWordLivenessPeaks = |float_constant_hoist|::compute_loop_fp_liveness_with_scratch(
+    let chain_peaks: |float_constant_hoist|::MultiWordLivenessPeaks = |test_support|::run_large_liveness(
         @loop_blocks_300[..],
         @cfg_blocks[..],
-        @succ_pool_300[..],
+        @successor_pool_300[..],
         @block_to_loop[..],
-        false,
         @parameter_offsets[..],
         @parameter_registers[..],
         @live_blocks[..],
         @chain_instructions[..],
         @chain_operands[..],
         @empty_u32[..],
-        @empty_u32[..],
-        @regs[..],
-        1u32,
-        @mutable slots_4200[..],
-        @mutable touched_4200[..],
-        @mutable bits_param_300[..],
-        @mutable bits_use_300[..],
-        @mutable bits_def_300[..],
-        @mutable bits_edge_300[..],
-        @mutable bits_in_300[..],
-        @mutable bits_out_300[..],
-        @mutable live_words_65[..]
+        @registers[..],
+        65u64,
+        @mutable large_scratch
     );
-    require_true(chain_peaks.word_count == 1u64 && chain_peaks.peak_live_fp == 1u64 && chain_peaks.peak_live_across_call == 1u64);
-    require_true(verify_slots_all_reset(@slots_4200[..], 0u64));
+    |test_support|::require_true(chain_peaks.word_count == 1u64 && chain_peaks.peak_live_fp == 1u64 && chain_peaks.peak_live_across_call == 1u64);
+    |test_support|::require_true(|test_support|::verify_slots_all_reset(@large_scratch.slots[..], 0u64));
 
     // 4. > 64 bitset words (4,160 distinct touched FP regs -> 65 words > old 64-word cap).
     let wide_loop_blocks: [u64; 2] = [0u64, 1u64];
     let wide_cfg_blocks: [|float_constant_hoist|::CfgBlockSpan; 2] = [
-        |float_constant_hoist|::CfgBlockSpan {
-            predecessor_start: 0u32,
-            predecessor_count: 1u32,
-            successor_start: 0u32,
-            successor_count: 1u32,
-            is_jump_terminator: true,
-            terminator_accepts_merged_provenance: true
-        },
-        |float_constant_hoist|::CfgBlockSpan {
-            predecessor_start: 1u32,
-            predecessor_count: 1u32,
-            successor_start: 1u32,
-            successor_count: 1u32,
-            is_jump_terminator: true,
-            terminator_accepts_merged_provenance: true
-        }
+        |test_support|::cfg_block_span(0u32, 1u32, 0u32, 1u32, true, true),
+        |test_support|::cfg_block_span(1u32, 1u32, 1u32, 1u32, true, true)
     ];
-    let wide_succ_pool: [u64; 2] = [1u64, 0u64];
+    let wide_successor_pool: [u64; 2] = [1u64, 0u64];
     let wide_block_to_loop: [u32; 2] = [0u32, 1u32];
     let wide_live_blocks: [|float_constant_hoist|::LivenessBlockSpan; 2] = [
-        |float_constant_hoist|::LivenessBlockSpan {
-            block_index: 0u32,
-            instruction_start: 0u32,
-            instruction_count: 1u32,
-            terminator_use_start: 0u32,
-            terminator_use_count: 0u32,
-            edge_argument_start: 0u32,
-            edge_argument_count: 0u32
-        },
-        |float_constant_hoist|::LivenessBlockSpan {
-            block_index: 1u32,
-            instruction_start: 0u32,
-            instruction_count: 0u32,
-            terminator_use_start: 0u32,
-            terminator_use_count: 4160u32,
-            edge_argument_start: 0u32,
-            edge_argument_count: 0u32
-        }
+        |test_support|::liveness_block_span(0u32, 0u32, 1u32, 0u32),
+        |test_support|::liveness_block_span(1u32, 0u32, 0u32, 4160u32)
     ];
-    mutable term_uses_4160: [u32; 4160];
-    init_seq_u32_loop(@mutable term_uses_4160[..], 0u64);
+    mutable terminator_uses_4160: [u32; 4160];
+    |test_support|::init_sequence_u32_loop(@mutable terminator_uses_4160[..], 0u64);
     let empty_offsets: [u64; 3] = [0u64, 0u64, 0u64];
 
-    let wide_peaks: |float_constant_hoist|::MultiWordLivenessPeaks = |float_constant_hoist|::compute_loop_fp_liveness_with_scratch(
+    let wide_peaks: |float_constant_hoist|::MultiWordLivenessPeaks = |test_support|::run_large_liveness(
         @wide_loop_blocks[..],
         @wide_cfg_blocks[..],
-        @wide_succ_pool[..],
+        @wide_successor_pool[..],
         @wide_block_to_loop[..],
-        false,
         @empty_offsets[..],
         @empty_u32[..],
         @wide_live_blocks[..],
         @chain_instructions[..],
         @chain_operands[..],
-        @term_uses_4160[..],
-        @empty_u32[..],
-        @regs[..],
-        1u32,
-        @mutable slots_4200[..],
-        @mutable touched_4200[..],
-        @mutable bits_param_300[..],
-        @mutable bits_use_300[..],
-        @mutable bits_def_300[..],
-        @mutable bits_edge_300[..],
-        @mutable bits_in_300[..],
-        @mutable bits_out_300[..],
-        @mutable live_words_65[..]
+        @terminator_uses_4160[..],
+        @registers[..],
+        65u64,
+        @mutable large_scratch
     );
-    require_true(wide_peaks.word_count == 65u64 && wide_peaks.peak_live_fp == 4160u64 && wide_peaks.peak_live_across_call == 4160u64);
-    require_true(verify_slots_all_reset(@slots_4200[..], 0u64));
+    |test_support|::require_true(wide_peaks.word_count == 65u64 && wide_peaks.peak_live_fp == 4160u64 && wide_peaks.peak_live_across_call == 4160u64);
+    |test_support|::require_true(|test_support|::verify_slots_all_reset(@large_scratch.slots[..], 0u64));
 
     // Negative twin: undersized live_words_scratch (64 < 65) fails closed and still resets all touched slots.
-    mutable live_words_64: [u64; 64];
-    let short_peaks: |float_constant_hoist|::MultiWordLivenessPeaks = |float_constant_hoist|::compute_loop_fp_liveness_with_scratch(
+    let short_peaks: |float_constant_hoist|::MultiWordLivenessPeaks = |test_support|::run_large_liveness(
         @wide_loop_blocks[..],
         @wide_cfg_blocks[..],
-        @wide_succ_pool[..],
+        @wide_successor_pool[..],
         @wide_block_to_loop[..],
-        false,
         @empty_offsets[..],
         @empty_u32[..],
         @wide_live_blocks[..],
         @chain_instructions[..],
         @chain_operands[..],
-        @term_uses_4160[..],
-        @empty_u32[..],
-        @regs[..],
-        1u32,
-        @mutable slots_4200[..],
-        @mutable touched_4200[..],
-        @mutable bits_param_300[..],
-        @mutable bits_use_300[..],
-        @mutable bits_def_300[..],
-        @mutable bits_edge_300[..],
-        @mutable bits_in_300[..],
-        @mutable bits_out_300[..],
-        @mutable live_words_64[..]
+        @terminator_uses_4160[..],
+        @registers[..],
+        64u64,
+        @mutable large_scratch
     );
-    require_true(!short_peaks.supported && short_peaks.word_count == 65u64 && short_peaks.peak_live_fp == 0u64 && short_peaks.peak_live_across_call == 0u64);
-    require_true(verify_slots_all_reset(@slots_4200[..], 0u64));
+    |test_support|::require_true(!short_peaks.supported && short_peaks.word_count == 65u64 && short_peaks.peak_live_fp == 0u64 && short_peaks.peak_live_across_call == 0u64);
+    |test_support|::require_true(|test_support|::verify_slots_all_reset(@large_scratch.slots[..], 0u64));
 }

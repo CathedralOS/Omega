@@ -1,8 +1,9 @@
 use {structural_arguments}/structural_arguments.omg;
+use control_flow_and_calls_support_test.omg as test_support;
 use lowering/call_routing.omg;
-use model/control_flow_model.omg;
 use lowering/roster_and_borrowed_calls.omg;
-use lowering/terminator.omg as term;
+use lowering/terminator.omg;
+use model/control_flow_model.omg;
 
 public trait ControlFlowAndCallsTests {
     machine run()
@@ -19,30 +20,6 @@ public machine run_control_flow_and_calls_test<const Test: ControlFlowAndCallsTe
     Test();
 }
 
-machine require_true(
-    condition: bool8
-)
-    crashes? Trap
-    reaches none
-{
-    transition condition {
-        true -> pass(),
-        _ -> fail()
-    }
-
-    machine pass()
-        reaches none
-    {
-    }
-
-    machine fail()
-        crashes? Trap
-        reaches none
-    {
-        crash Trap;
-    }
-}
-
 public machine test_block_params()
     satisfies ControlFlowAndCallsTests::run
     crashes? Trap
@@ -50,137 +27,32 @@ public machine test_block_params()
 {
     // Single-pass block structural-parameter classification + duplicate owned & invalid access rejection
     mutable parameters: [|control_flow_model|::BlockParamSpec; 5];
-    parameters[0u64] = |control_flow_model|::BlockParamSpec {
-        place: 1u64,
-        access: |control_flow_model|::ACCESS_SHARED_BORROW,
-        is_address_join: true
-    };
-    parameters[1u64] = |control_flow_model|::BlockParamSpec {
-        place: 2u64,
-        access: |control_flow_model|::ACCESS_MUTABLE_BORROW,
-        is_address_join: false
-    };
-    parameters[2u64] = |control_flow_model|::BlockParamSpec {
-        place: 3u64,
-        access: |control_flow_model|::ACCESS_OWNED,
-        is_address_join: false
-    };
+    parameters[0u64] = |test_support|::block_param(1u64, |control_flow_model|::ACCESS_SHARED_BORROW, true);
+    parameters[1u64] = |test_support|::block_param(2u64, |control_flow_model|::ACCESS_MUTABLE_BORROW, false);
+    parameters[2u64] = |test_support|::block_param(3u64, |control_flow_model|::ACCESS_OWNED, false);
     mutable owned: [u64; 4];
-    let cls: |control_flow_model|::ClassifiedBlockParams = |control_flow_model|::classify_block_structural_params(@parameters[0u64..3u64], @mutable owned[..]);
-    require_true(cls.error == |control_flow_model|::ERR_OK);
-    require_true(cls.join_count == 1u64);
-    require_true(cls.view_count == 1u64);
-    require_true(cls.owned_count == 1u64);
-    require_true(owned[0u64] == 3u64);
+    let classified: |control_flow_model|::ClassifiedBlockParams = |control_flow_model|::classify_block_structural_params(
+        @parameters[0u64..3u64],
+        @mutable owned[..]
+    );
+    |test_support|::require_true(classified.error == |control_flow_model|::ERR_OK && classified.join_count == 1u64 && classified.view_count == 1u64
+        && classified.owned_count == 1u64 && owned[0u64] == 3u64);
 
-    parameters[3u64] = |control_flow_model|::BlockParamSpec {
-        place: 3u64,
-        access: |control_flow_model|::ACCESS_OWNED,
-        is_address_join: false
-    };
-    require_true(|control_flow_model|::classify_block_structural_params(@parameters[0u64..4u64], @mutable owned[..]).error == |control_flow_model|::ERR_DUPLICATE_OWNED_HOME);
+    parameters[3u64] = |test_support|::block_param(3u64, |control_flow_model|::ACCESS_OWNED, false);
+    |test_support|::require_true(|control_flow_model|::classify_block_structural_params(@parameters[0u64..4u64], @mutable owned[..]).error == |control_flow_model|::ERR_DUPLICATE_OWNED_HOME);
 
-    parameters[3u64] = |control_flow_model|::BlockParamSpec { place: 4u64, access: 99u8, is_address_join: false };
-    require_true(|control_flow_model|::classify_block_structural_params(@parameters[0u64..4u64], @mutable owned[..]).error == |control_flow_model|::ERR_INVALID_ACCESS);
+    parameters[3u64] = |test_support|::block_param(4u64, 99u8, false);
+    |test_support|::require_true(|control_flow_model|::classify_block_structural_params(@parameters[0u64..4u64], @mutable owned[..]).error == |control_flow_model|::ERR_INVALID_ACCESS);
 
     // classify_block_structural_params lifts the 16-param fixed cap.
     mutable wide_parameters: [|control_flow_model|::BlockParamSpec; 18];
-    wide_parameters[0u64] = |control_flow_model|::BlockParamSpec {
-        place: 100u64,
-        access: |control_flow_model|::ACCESS_OWNED,
-        is_address_join: false
-    };
-    wide_parameters[1u64] = |control_flow_model|::BlockParamSpec {
-        place: 101u64,
-        access: |control_flow_model|::ACCESS_OWNED,
-        is_address_join: false
-    };
-    wide_parameters[2u64] = |control_flow_model|::BlockParamSpec {
-        place: 102u64,
-        access: |control_flow_model|::ACCESS_OWNED,
-        is_address_join: false
-    };
-    wide_parameters[3u64] = |control_flow_model|::BlockParamSpec {
-        place: 103u64,
-        access: |control_flow_model|::ACCESS_OWNED,
-        is_address_join: false
-    };
-    wide_parameters[4u64] = |control_flow_model|::BlockParamSpec {
-        place: 104u64,
-        access: |control_flow_model|::ACCESS_OWNED,
-        is_address_join: false
-    };
-    wide_parameters[5u64] = |control_flow_model|::BlockParamSpec {
-        place: 105u64,
-        access: |control_flow_model|::ACCESS_OWNED,
-        is_address_join: false
-    };
-    wide_parameters[6u64] = |control_flow_model|::BlockParamSpec {
-        place: 106u64,
-        access: |control_flow_model|::ACCESS_OWNED,
-        is_address_join: false
-    };
-    wide_parameters[7u64] = |control_flow_model|::BlockParamSpec {
-        place: 107u64,
-        access: |control_flow_model|::ACCESS_OWNED,
-        is_address_join: false
-    };
-    wide_parameters[8u64] = |control_flow_model|::BlockParamSpec {
-        place: 108u64,
-        access: |control_flow_model|::ACCESS_OWNED,
-        is_address_join: false
-    };
-    wide_parameters[9u64] = |control_flow_model|::BlockParamSpec {
-        place: 109u64,
-        access: |control_flow_model|::ACCESS_OWNED,
-        is_address_join: false
-    };
-    wide_parameters[10u64] = |control_flow_model|::BlockParamSpec {
-        place: 110u64,
-        access: |control_flow_model|::ACCESS_OWNED,
-        is_address_join: false
-    };
-    wide_parameters[11u64] = |control_flow_model|::BlockParamSpec {
-        place: 111u64,
-        access: |control_flow_model|::ACCESS_OWNED,
-        is_address_join: false
-    };
-    wide_parameters[12u64] = |control_flow_model|::BlockParamSpec {
-        place: 112u64,
-        access: |control_flow_model|::ACCESS_OWNED,
-        is_address_join: false
-    };
-    wide_parameters[13u64] = |control_flow_model|::BlockParamSpec {
-        place: 113u64,
-        access: |control_flow_model|::ACCESS_OWNED,
-        is_address_join: false
-    };
-    wide_parameters[14u64] = |control_flow_model|::BlockParamSpec {
-        place: 114u64,
-        access: |control_flow_model|::ACCESS_OWNED,
-        is_address_join: false
-    };
-    wide_parameters[15u64] = |control_flow_model|::BlockParamSpec {
-        place: 115u64,
-        access: |control_flow_model|::ACCESS_OWNED,
-        is_address_join: false
-    };
-    wide_parameters[16u64] = |control_flow_model|::BlockParamSpec {
-        place: 116u64,
-        access: |control_flow_model|::ACCESS_OWNED,
-        is_address_join: false
-    };
-    wide_parameters[17u64] = |control_flow_model|::BlockParamSpec {
-        place: 117u64,
-        access: |control_flow_model|::ACCESS_OWNED,
-        is_address_join: false
-    };
+    |test_support|::fill_owned_block_params(@mutable wide_parameters[..], 100u64, 0u64);
     mutable wide_owned: [u64; 18];
-    let wide_cls: |control_flow_model|::ClassifiedBlockParams = |control_flow_model|::classify_block_structural_params(
+    let wide_classified: |control_flow_model|::ClassifiedBlockParams = |control_flow_model|::classify_block_structural_params(
         @wide_parameters[..],
         @mutable wide_owned[..]
     );
-    require_true(wide_cls.error == |control_flow_model|::ERR_OK && wide_cls.owned_count == 18u64 && wide_owned[17u64] == 117u64);
+    |test_support|::require_true(wide_classified.error == |control_flow_model|::ERR_OK && wide_classified.owned_count == 18u64 && wide_owned[17u64] == 117u64);
 }
 
 public machine test_calls_owned_args_and_access_lifecycles()
@@ -190,150 +62,150 @@ public machine test_calls_owned_args_and_access_lifecycles()
 {
     // Result qualification matching: empty fast path, sorted-equal fast path,
     // minted union + dedup, duplicate-actual rejection, and >16-element scratch path.
-    mutable exp_scratch: [u64; 18];
-    mutable act_scratch: [u64; 18];
-    mutable cq: [u64; 3];
+    mutable expected_scratch: [u64; 18];
+    mutable actual_scratch: [u64; 18];
+    mutable callee_qualifications: [u64; 3];
     mutable minted: [u64; 2];
     mutable actual: [u64; 3];
-    require_true(|control_flow_model|::result_qualifications_match(
-        @cq[0u64..0u64],
+    |test_support|::require_true(|control_flow_model|::result_qualifications_match(
+        @callee_qualifications[0u64..0u64],
         @minted[0u64..0u64],
         @actual[0u64..0u64],
-        @mutable exp_scratch[..],
-        @mutable act_scratch[..]
+        @mutable expected_scratch[..],
+        @mutable actual_scratch[..]
     ));
 
-    cq[0u64] = 5u64;
-    cq[1u64] = 12u64;
+    callee_qualifications[0u64] = 5u64;
+    callee_qualifications[1u64] = 12u64;
     actual[0u64] = 5u64;
     actual[1u64] = 12u64;
-    require_true(|control_flow_model|::result_qualifications_match(
-        @cq[0u64..2u64],
+    |test_support|::require_true(|control_flow_model|::result_qualifications_match(
+        @callee_qualifications[0u64..2u64],
         @minted[0u64..0u64],
         @actual[0u64..2u64],
-        @mutable exp_scratch[..],
-        @mutable act_scratch[..]
+        @mutable expected_scratch[..],
+        @mutable actual_scratch[..]
     ));
 
     minted[0u64] = 8u64;
     actual[0u64] = 12u64;
     actual[1u64] = 5u64;
     actual[2u64] = 8u64;
-    require_true(|control_flow_model|::result_qualifications_match(
-        @cq[0u64..2u64],
+    |test_support|::require_true(|control_flow_model|::result_qualifications_match(
+        @callee_qualifications[0u64..2u64],
         @minted[0u64..1u64],
         @actual[0u64..3u64],
-        @mutable exp_scratch[..],
-        @mutable act_scratch[..]
+        @mutable expected_scratch[..],
+        @mutable actual_scratch[..]
     ));
 
     // Duplicate in actual must fail closed
     actual[2u64] = 5u64;
-    require_true(!|control_flow_model|::result_qualifications_match(
-        @cq[0u64..2u64],
+    |test_support|::require_true(!|control_flow_model|::result_qualifications_match(
+        @callee_qualifications[0u64..2u64],
         @minted[0u64..1u64],
         @actual[0u64..3u64],
-        @mutable exp_scratch[..],
-        @mutable act_scratch[..]
+        @mutable expected_scratch[..],
+        @mutable actual_scratch[..]
     ));
 
     // A union of eighteen qualifications needs room for every member.
-    let wide_cq: [u64; 17] = [
+    let wide_qualifications: [u64; 17] = [
         1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64
     ];
     let wide_minted: [u64; 1] = [18u64];
     let wide_actual: [u64; 18] = [
         18u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64
     ];
-    require_true(|control_flow_model|::result_qualifications_match(
-        @wide_cq[..],
+    |test_support|::require_true(|control_flow_model|::result_qualifications_match(
+        @wide_qualifications[..],
         @wide_minted[..],
         @wide_actual[..],
-        @mutable exp_scratch[..],
-        @mutable act_scratch[..]
+        @mutable expected_scratch[..],
+        @mutable actual_scratch[..]
     ));
-    require_true(!|control_flow_model|::result_qualifications_match(
-        @wide_cq[..],
+    |test_support|::require_true(!|control_flow_model|::result_qualifications_match(
+        @wide_qualifications[..],
         @wide_minted[..],
         @wide_actual[..],
-        @mutable exp_scratch[..17],
-        @mutable act_scratch[..]
+        @mutable expected_scratch[..17],
+        @mutable actual_scratch[..]
     ));
 
     // Dynamic access call guard: empty access views fast-pass, matching carrier fails closed, >16 slices supported
     let formals: [u64; 1] = [77u64];
     let carriers: [u64; 1] = [77u64];
-    require_true(|control_flow_model|::validate_dynamic_access_call(false, @formals[..], @carriers[0u64..0u64]) == |control_flow_model|::ERR_OK);
-    require_true(|control_flow_model|::validate_dynamic_access_call(false, @formals[..], @carriers[..]) == |control_flow_model|::ERR_DYNAMIC_ACCESS_CALL);
-    require_true(|control_flow_model|::validate_dynamic_access_call(true, @formals[..], @carriers[..]) == |control_flow_model|::ERR_OK);
+    |test_support|::require_true(|control_flow_model|::validate_dynamic_access_call(false, @formals[..], @carriers[0u64..0u64]) == |control_flow_model|::ERR_OK);
+    |test_support|::require_true(|control_flow_model|::validate_dynamic_access_call(false, @formals[..], @carriers[..]) == |control_flow_model|::ERR_DYNAMIC_ACCESS_CALL);
+    |test_support|::require_true(|control_flow_model|::validate_dynamic_access_call(true, @formals[..], @carriers[..]) == |control_flow_model|::ERR_OK);
     mutable wide_formals: [u64; 18];
     wide_formals[17u64] = 999u64;
     mutable wide_carriers: [u64; 18];
     wide_carriers[17u64] = 999u64;
-    require_true(|control_flow_model|::validate_dynamic_access_call(false, @wide_formals[..], @wide_carriers[..]) == |control_flow_model|::ERR_DYNAMIC_ACCESS_CALL);
+    |test_support|::require_true(|control_flow_model|::validate_dynamic_access_call(false, @wide_formals[..], @wide_carriers[..]) == |control_flow_model|::ERR_DYNAMIC_ACCESS_CALL);
 
     // Cleanup call & call signature plan arity (unbounded without overflow)
-    mutable clean: |control_flow_model|::CleanupCallSpec;
-    clean.has_nominal_cleanup = true;
-    clean.cleanup_machine_matches = true;
-    clean.declaration_identity_matches = true;
-    clean.subject_access = |control_flow_model|::ACCESS_OWNED;
-    clean.callee_result_is_unit = true;
-    clean.callee_struct_params = 1u64;
-    clean.param_type_matches = true;
-    clean.param_access = |control_flow_model|::ACCESS_OWNED;
-    clean.param_mult_matches = true;
-    clean.sig_struct_params = 1u64;
-    require_true(|control_flow_model|::validate_cleanup_call(@clean) == |control_flow_model|::ERR_OK);
+    mutable cleanup_spec: |control_flow_model|::CleanupCallSpec;
+    cleanup_spec.has_nominal_cleanup = true;
+    cleanup_spec.cleanup_machine_matches = true;
+    cleanup_spec.declaration_identity_matches = true;
+    cleanup_spec.subject_access = |control_flow_model|::ACCESS_OWNED;
+    cleanup_spec.callee_result_is_unit = true;
+    cleanup_spec.callee_struct_params = 1u64;
+    cleanup_spec.param_type_matches = true;
+    cleanup_spec.param_access = |control_flow_model|::ACCESS_OWNED;
+    cleanup_spec.param_mult_matches = true;
+    cleanup_spec.sig_struct_params = 1u64;
+    |test_support|::require_true(|control_flow_model|::validate_cleanup_call(@cleanup_spec) == |control_flow_model|::ERR_OK);
 
-    clean.callee_result_is_unit = false;
-    require_true(|control_flow_model|::validate_cleanup_call(@clean) == |control_flow_model|::ERR_CLEANUP_INVALID);
-    require_true(|control_flow_model|::check_call_signature_plan_arity(3u64, 2u64, 5u64) == |control_flow_model|::ERR_OK);
-    require_true(|control_flow_model|::check_call_signature_plan_arity(100u64, 200u64, 300u64) == |control_flow_model|::ERR_OK);
-    require_true(|control_flow_model|::check_call_signature_plan_arity(3u64, 2u64, 4u64) == |control_flow_model|::ERR_ABI_COUNT_MISMATCH);
+    cleanup_spec.callee_result_is_unit = false;
+    |test_support|::require_true(|control_flow_model|::validate_cleanup_call(@cleanup_spec) == |control_flow_model|::ERR_CLEANUP_INVALID);
+    |test_support|::require_true(|control_flow_model|::check_call_signature_plan_arity(3u64, 2u64, 5u64) == |control_flow_model|::ERR_OK);
+    |test_support|::require_true(|control_flow_model|::check_call_signature_plan_arity(100u64, 200u64, 300u64) == |control_flow_model|::ERR_OK);
+    |test_support|::require_true(|control_flow_model|::check_call_signature_plan_arity(3u64, 2u64, 4u64) == |control_flow_model|::ERR_ABI_COUNT_MISMATCH);
 
     // Owned argument validation (trivial affine local must be 0-sized & empty path)
-    mutable oa: |control_flow_model|::OwnedArgSpec;
-    oa.decl_access = |control_flow_model|::ACCESS_OWNED;
-    oa.arg_access = |control_flow_model|::ACCESS_OWNED;
-    oa.dest_shape_matches = true;
-    oa.expected_byte_size = 0u64;
-    oa.path_empty = true;
-    oa.source_kind = |control_flow_model|::OWNED_SRC_TRIVIAL_AFFINE;
-    oa.source_type_matches = true;
-    oa.decl_multiplicity = |control_flow_model|::MULT_AFFINE;
-    require_true(|control_flow_model|::validate_owned_argument(@oa) == |control_flow_model|::ERR_OK);
+    mutable owned_arg: |control_flow_model|::OwnedArgSpec;
+    owned_arg.decl_access = |control_flow_model|::ACCESS_OWNED;
+    owned_arg.arg_access = |control_flow_model|::ACCESS_OWNED;
+    owned_arg.dest_shape_matches = true;
+    owned_arg.expected_byte_size = 0u64;
+    owned_arg.path_empty = true;
+    owned_arg.source_kind = |control_flow_model|::OWNED_SRC_TRIVIAL_AFFINE;
+    owned_arg.source_type_matches = true;
+    owned_arg.decl_multiplicity = |control_flow_model|::MULT_AFFINE;
+    |test_support|::require_true(|control_flow_model|::validate_owned_argument(@owned_arg) == |control_flow_model|::ERR_OK);
 
-    oa.expected_byte_size = 8u64;
-    require_true(|control_flow_model|::validate_owned_argument(@oa) == |control_flow_model|::ERR_OWNED_ARG_INVALID);
+    owned_arg.expected_byte_size = 8u64;
+    |test_support|::require_true(|control_flow_model|::validate_owned_argument(@owned_arg) == |control_flow_model|::ERR_OWNED_ARG_INVALID);
 
     // Access lifecycle validation (Initialize + Relocate with profile)
-    mutable lf: |control_flow_model|::AccessLifecycleSpec;
-    lf.op_kind = |control_flow_model|::LIFE_INITIALIZE;
-    lf.settlement_matches = true;
-    lf.has_profile = true;
-    lf.storage_carrier = 10u64;
-    lf.owner_carrier = 11u64;
-    lf.schema_type = 12u64;
-    lf.profile_type = 13u64;
-    lf.arg_types[0u64] = 10u64;
-    lf.arg_types[1u64] = 12u64;
-    lf.arg_types[2u64] = 13u64;
-    lf.arg_count = 3u64;
-    lf.result_is_structural = true;
-    lf.result_home_fresh = true;
-    require_true(|control_flow_model|::validate_access_lifecycle(@lf) == |control_flow_model|::ERR_OK);
+    mutable lifecycle: |control_flow_model|::AccessLifecycleSpec;
+    lifecycle.op_kind = |control_flow_model|::LIFE_INITIALIZE;
+    lifecycle.settlement_matches = true;
+    lifecycle.has_profile = true;
+    lifecycle.storage_carrier = 10u64;
+    lifecycle.owner_carrier = 11u64;
+    lifecycle.schema_type = 12u64;
+    lifecycle.profile_type = 13u64;
+    lifecycle.arg_types[0u64] = 10u64;
+    lifecycle.arg_types[1u64] = 12u64;
+    lifecycle.arg_types[2u64] = 13u64;
+    lifecycle.arg_count = 3u64;
+    lifecycle.result_is_structural = true;
+    lifecycle.result_home_fresh = true;
+    |test_support|::require_true(|control_flow_model|::validate_access_lifecycle(@lifecycle) == |control_flow_model|::ERR_OK);
 
-    lf.op_kind = |control_flow_model|::LIFE_RELOCATE;
-    lf.arg_types[0u64] = 11u64;
-    lf.arg_types[1u64] = 10u64;
-    lf.arg_types[2u64] = 13u64;
-    lf.arg_types[3u64] = 13u64;
-    lf.arg_count = 4u64;
-    require_true(|control_flow_model|::validate_access_lifecycle(@lf) == |control_flow_model|::ERR_OK);
+    lifecycle.op_kind = |control_flow_model|::LIFE_RELOCATE;
+    lifecycle.arg_types[0u64] = 11u64;
+    lifecycle.arg_types[1u64] = 10u64;
+    lifecycle.arg_types[2u64] = 13u64;
+    lifecycle.arg_types[3u64] = 13u64;
+    lifecycle.arg_count = 4u64;
+    |test_support|::require_true(|control_flow_model|::validate_access_lifecycle(@lifecycle) == |control_flow_model|::ERR_OK);
 
-    lf.arg_types[3u64] = 99u64;
-    require_true(|control_flow_model|::validate_access_lifecycle(@lf) == |control_flow_model|::ERR_LIFECYCLE_INVALID);
+    lifecycle.arg_types[3u64] = 99u64;
+    |test_support|::require_true(|control_flow_model|::validate_access_lifecycle(@lifecycle) == |control_flow_model|::ERR_LIFECYCLE_INVALID);
 }
 
 public machine test_single_pass_topological_and_arrival_relower()
@@ -341,85 +213,78 @@ public machine test_single_pass_topological_and_arrival_relower()
     crashes? Trap
 {
     // The two arms of a diamond share the same target span.
-    mutable blocks: [|control_flow_model|::BlockTermSpec; 4];
-    blocks[0] = |control_flow_model|::BlockTermSpec {
-        block_id: 10,
-        term_kind: |control_flow_model|::TERM_CONDITIONAL,
-        target_start: 0,
-        target_count: 2
-    };
-    blocks[1] = |control_flow_model|::BlockTermSpec {
-        block_id: 20,
-        term_kind: |control_flow_model|::TERM_JUMP,
-        target_start: 2,
-        target_count: 1
-    };
-    blocks[2] = |control_flow_model|::BlockTermSpec {
-        block_id: 30,
-        term_kind: |control_flow_model|::TERM_JUMP,
-        target_start: 2,
-        target_count: 1
-    };
-    blocks[3] = |control_flow_model|::BlockTermSpec {
-        block_id: 40,
-        term_kind: |control_flow_model|::TERM_RETURN_OR_EXIT,
-        target_start: 3,
-        target_count: 0
-    };
-    let targets: [u64; 4] = [20, 30, 40, 20];
-    mutable output_offsets: [u64; 5];
-    mutable outgoing: [u64; 5];
-    mutable in_offsets: [u64; 5];
-    mutable cursors: [u64; 4];
-    mutable incoming: [u64; 5];
-    mutable seen: [bool8; 4];
-    let adj: |control_flow_model|::CfgAdjacency = |control_flow_model|::build_cfg_adjacency(
-        @blocks[..],
-        @targets[..],
-        10,
-        @mutable output_offsets[..],
-        @mutable outgoing[..],
-        @mutable in_offsets[..],
-        @mutable cursors[..],
-        @mutable incoming[..]
-    );
-    require_true(adj.error == |control_flow_model|::ERR_OK && adj.entry_position == 0);
-    require_true(output_offsets[1] == 2 && in_offsets[3] == 2 && in_offsets[4] == 4);
-    require_true(incoming[2] == 1 && incoming[3] == 2);
-    let topo: [u64; 4] = [0, 1, 2, 3];
-    let early_join: [u64; 4] = [0, 1, 3, 2];
-    require_true(|control_flow_model|::schedule_is_single_pass_topological(0, @in_offsets[..], @incoming[..], @topo[..], 4, @mutable seen[..]));
-    require_true(!|control_flow_model|::schedule_is_single_pass_topological(0, @in_offsets[..], @incoming[..], @early_join[..], 4, @mutable seen[..]));
+    mutable blocks: [|control_flow_model|::BlockTermSpec; 4] = [
+        |test_support|::block_term(10u64, |control_flow_model|::TERM_CONDITIONAL, 0u64, 2u64),
+        |test_support|::block_term(20u64, |control_flow_model|::TERM_JUMP, 2u64, 1u64),
+        |test_support|::block_term(30u64, |control_flow_model|::TERM_JUMP, 2u64, 1u64),
+        |test_support|::block_term(40u64, |control_flow_model|::TERM_RETURN_OR_EXIT, 3u64, 0u64)
+    ];
+    let targets: [u64; 4] = [20u64, 30u64, 40u64, 20u64];
+    mutable cfg_scratch: |test_support|::CfgAdjacencyScratch4;
+    let adjacency: |control_flow_model|::CfgAdjacency = |test_support|::build_cfg_adjacency_4(@blocks[..], @targets[..], 10u64, @mutable cfg_scratch);
+    |test_support|::require_true(adjacency.error == |control_flow_model|::ERR_OK && adjacency.entry_position == 0u64);
+    |test_support|::require_true(cfg_scratch.output_offsets[1u64] == 2u64 && cfg_scratch.incoming_offsets[3u64] == 2u64 && cfg_scratch.incoming_offsets[4u64] == 4u64);
+    |test_support|::require_true(cfg_scratch.incoming[2u64] == 1u64 && cfg_scratch.incoming[3u64] == 2u64);
+    let topological_order: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
+    let early_join: [u64; 4] = [0u64, 1u64, 3u64, 2u64];
+    |test_support|::require_true(|control_flow_model|::schedule_is_single_pass_topological(
+        0u64,
+        @cfg_scratch.incoming_offsets[..],
+        @cfg_scratch.incoming[..],
+        @topological_order[..],
+        4u64,
+        @mutable cfg_scratch.seen[..]
+    ));
+    |test_support|::require_true(!|control_flow_model|::schedule_is_single_pass_topological(
+        0u64,
+        @cfg_scratch.incoming_offsets[..],
+        @cfg_scratch.incoming[..],
+        @early_join[..],
+        4u64,
+        @mutable cfg_scratch.seen[..]
+    ));
 
     // A nonempty entry row cannot be skipped by the schedule checker.
-    let with_entry: [u64; 5] = [0, 1, 2, 3, 5];
-    let with_back_edge: [u64; 5] = [3, 0, 0, 1, 2];
-    require_true(!|control_flow_model|::schedule_is_single_pass_topological(0, @with_entry[..], @with_back_edge[..], @topo[..], 4, @mutable seen[..]));
+    let with_entry: [u64; 5] = [0u64, 1u64, 2u64, 3u64, 5u64];
+    let with_back_edge: [u64; 5] = [3u64, 0u64, 0u64, 1u64, 2u64];
+    |test_support|::require_true(!|control_flow_model|::schedule_is_single_pass_topological(
+        0u64,
+        @with_entry[..],
+        @with_back_edge[..],
+        @topological_order[..],
+        4u64,
+        @mutable cfg_scratch.seen[..]
+    ));
 
     // A new dependency on block 30 requires moving block 20 later.
-    blocks[2].term_kind = |control_flow_model|::TERM_CONDITIONAL;
-    blocks[2].target_count = 2;
-    let reordered_adj: |control_flow_model|::CfgAdjacency = |control_flow_model|::build_cfg_adjacency(
-        @blocks[..],
-        @targets[..],
-        10,
-        @mutable output_offsets[..],
-        @mutable outgoing[..],
-        @mutable in_offsets[..],
-        @mutable cursors[..],
-        @mutable incoming[..]
-    );
-    require_true(reordered_adj.error == |control_flow_model|::ERR_OK);
-    require_true(!|control_flow_model|::schedule_is_single_pass_topological(0, @in_offsets[..], @incoming[..], @topo[..], 4, @mutable seen[..]));
+    blocks[2u64].term_kind = |control_flow_model|::TERM_CONDITIONAL;
+    blocks[2u64].target_count = 2u64;
+    let reordered_adjacency: |control_flow_model|::CfgAdjacency = |test_support|::build_cfg_adjacency_4(@blocks[..], @targets[..], 10u64, @mutable cfg_scratch);
+    |test_support|::require_true(reordered_adjacency.error == |control_flow_model|::ERR_OK);
+    |test_support|::require_true(!|control_flow_model|::schedule_is_single_pass_topological(
+        0u64,
+        @cfg_scratch.incoming_offsets[..],
+        @cfg_scratch.incoming[..],
+        @topological_order[..],
+        4u64,
+        @mutable cfg_scratch.seen[..]
+    ));
 
-    let reordered: [u64; 4] = [0, 2, 1, 3];
-    require_true(|control_flow_model|::schedule_is_single_pass_topological(0, @in_offsets[..], @incoming[..], @reordered[..], 4, @mutable seen[..]));
+    let reordered_order: [u64; 4] = [0u64, 2u64, 1u64, 3u64];
+    |test_support|::require_true(|control_flow_model|::schedule_is_single_pass_topological(
+        0u64,
+        @cfg_scratch.incoming_offsets[..],
+        @cfg_scratch.incoming[..],
+        @reordered_order[..],
+        4u64,
+        @mutable cfg_scratch.seen[..]
+    ));
 
     // Arrival re-lower decisions: entry only lowers once; non-entry skips when unchanged.
-    require_true(|control_flow_model|::should_relower_block_after_arrival(true, false, false, false, false));
-    require_true(!|control_flow_model|::should_relower_block_after_arrival(true, true, false, false, false));
-    require_true(!|control_flow_model|::should_relower_block_after_arrival(false, true, true, true, true));
-    require_true(|control_flow_model|::should_relower_block_after_arrival(false, true, true, false, true));
+    |test_support|::require_true(|control_flow_model|::should_relower_block_after_arrival(true, false, false, false, false));
+    |test_support|::require_true(!|control_flow_model|::should_relower_block_after_arrival(true, true, false, false, false));
+    |test_support|::require_true(!|control_flow_model|::should_relower_block_after_arrival(false, true, true, true, true));
+    |test_support|::require_true(|control_flow_model|::should_relower_block_after_arrival(false, true, true, false, true));
 }
 
 public machine test_terminator_cleanup_return_and_conditional_fast_paths()
@@ -427,55 +292,28 @@ public machine test_terminator_cleanup_return_and_conditional_fast_paths()
     crashes? Trap
 {
     // RetireHome admits owned root, retired root, disposable view, or retirable reference arrival.
-    require_true(|term|::validate_plain_home_cleanup_action(|term|::CleanupActionRequest {
-        action_kind: |term|::CLEANUP_RETIRE_HOME,
-        has_owned_root_type: false,
-        is_retired_reference_root: false,
-        has_disposable_view_carrier: true,
-        disposable_view_is_affine: false,
-        is_retirable_reference_arrival: false,
-        is_live_view_or_block_view: true,
-        has_live_reference_entry: false,
-        subtree_matches_expected: false
-    }));
-    require_true(!|term|::validate_plain_home_cleanup_action(|term|::CleanupActionRequest {
-        action_kind: |term|::CLEANUP_RETIRE_HOME,
-        has_owned_root_type: false,
-        is_retired_reference_root: false,
-        has_disposable_view_carrier: false,
-        disposable_view_is_affine: false,
-        is_retirable_reference_arrival: false,
-        is_live_view_or_block_view: false,
-        has_live_reference_entry: false,
-        subtree_matches_expected: false
-    }));
+    mutable cleanup_request: |terminator|::CleanupActionRequest;
+    cleanup_request.action_kind = |terminator|::CLEANUP_RETIRE_HOME;
+    cleanup_request.has_disposable_view_carrier = true;
+    cleanup_request.is_live_view_or_block_view = true;
+    |test_support|::require_true(|terminator|::validate_plain_home_cleanup_action(cleanup_request));
+
+    cleanup_request.has_disposable_view_carrier = false;
+    cleanup_request.is_live_view_or_block_view = false;
+    |test_support|::require_true(!|terminator|::validate_plain_home_cleanup_action(cleanup_request));
 
     // DiscardRoot on live view requires affine disposable carrier; non-view admits live reference or owned root.
-    require_true(|term|::validate_plain_home_cleanup_action(|term|::CleanupActionRequest {
-        action_kind: |term|::CLEANUP_DISCARD_ROOT,
-        has_owned_root_type: false,
-        is_retired_reference_root: false,
-        has_disposable_view_carrier: true,
-        disposable_view_is_affine: true,
-        is_retirable_reference_arrival: false,
-        is_live_view_or_block_view: true,
-        has_live_reference_entry: false,
-        subtree_matches_expected: false
-    }));
-    require_true(!|term|::validate_plain_home_cleanup_action(|term|::CleanupActionRequest {
-        action_kind: |term|::CLEANUP_DISCARD_ROOT,
-        has_owned_root_type: false,
-        is_retired_reference_root: false,
-        has_disposable_view_carrier: true,
-        disposable_view_is_affine: false,
-        is_retirable_reference_arrival: false,
-        is_live_view_or_block_view: true,
-        has_live_reference_entry: false,
-        subtree_matches_expected: false
-    }));
+    cleanup_request.action_kind = |terminator|::CLEANUP_DISCARD_ROOT;
+    cleanup_request.has_disposable_view_carrier = true;
+    cleanup_request.disposable_view_is_affine = true;
+    cleanup_request.is_live_view_or_block_view = true;
+    |test_support|::require_true(|terminator|::validate_plain_home_cleanup_action(cleanup_request));
+
+    cleanup_request.disposable_view_is_affine = false;
+    |test_support|::require_true(!|terminator|::validate_plain_home_cleanup_action(cleanup_request));
 
     // Descriptor return arrival: unrestricted mutable borrow can satisfy affine result; shared borrow cannot.
-    require_true(|term|::validate_descriptor_return_arrival(|term|::DescriptorReturnArrivalRequest {
+    mutable arrival_request: |terminator|::DescriptorReturnArrivalRequest = |terminator|::DescriptorReturnArrivalRequest {
         is_entry_or_block_view: true,
         parameter_access: |control_flow_model|::ACCESS_MUTABLE_BORROW,
         parameter_multiplicity: |control_flow_model|::MULT_UNRESTRICTED,
@@ -485,39 +323,31 @@ public machine test_terminator_cleanup_return_and_conditional_fast_paths()
         has_returned_claims: false,
         has_trivial_affine_locals: false,
         result_has_two_word_abi: true
-    }));
-    require_true(!|term|::validate_descriptor_return_arrival(|term|::DescriptorReturnArrivalRequest {
-        is_entry_or_block_view: true,
-        parameter_access: |control_flow_model|::ACCESS_SHARED_BORROW,
-        parameter_multiplicity: |control_flow_model|::MULT_UNRESTRICTED,
-        result_multiplicity: |control_flow_model|::MULT_AFFINE,
-        projected_qualifications_valid: true,
-        source_type_matches: true,
-        has_returned_claims: false,
-        has_trivial_affine_locals: false,
-        result_has_two_word_abi: true
-    }));
+    };
+    |test_support|::require_true(|terminator|::validate_descriptor_return_arrival(arrival_request));
+    arrival_request.parameter_access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    |test_support|::require_true(!|terminator|::validate_descriptor_return_arrival(arrival_request));
 
     // Jump residual discard overlap checks bidirectional path prefix.
     let parent_path: [u64; 1] = [3u64];
     let child_path: [u64; 2] = [3u64, 7u64];
     let sibling_path: [u64; 2] = [4u64, 7u64];
-    require_true(|term|::jump_residual_overlaps_binding(10u64, 10u64, @parent_path[..], @child_path[..]));
-    require_true(|term|::jump_residual_overlaps_binding(10u64, 10u64, @child_path[..], @parent_path[..]));
-    require_true(!|term|::jump_residual_overlaps_binding(10u64, 10u64, @child_path[..], @sibling_path[..]));
-    require_true(!|term|::jump_residual_overlaps_binding(10u64, 11u64, @parent_path[..], @child_path[..]));
+    |test_support|::require_true(|terminator|::jump_residual_overlaps_binding(10u64, 10u64, @parent_path[..], @child_path[..]));
+    |test_support|::require_true(|terminator|::jump_residual_overlaps_binding(10u64, 10u64, @child_path[..], @parent_path[..]));
+    |test_support|::require_true(!|terminator|::jump_residual_overlaps_binding(10u64, 10u64, @child_path[..], @sibling_path[..]));
+    |test_support|::require_true(!|terminator|::jump_residual_overlaps_binding(10u64, 11u64, @parent_path[..], @child_path[..]));
 
     // Conditional boolean source precedence & branch clone planning.
-    require_true(|term|::select_conditional_boolean_source(true, true, true, true) == |term|::BOOL_SRC_PARAMETER);
-    require_true(|term|::select_conditional_boolean_source(false, true, true, true) == |term|::BOOL_SRC_IMMEDIATE);
-    require_true(|term|::select_conditional_boolean_source(false, false, true, true) == |term|::BOOL_SRC_SCALAR_HOME);
-    require_true(|term|::select_conditional_boolean_source(false, false, false, true) == |term|::BOOL_SRC_BLOCK_PARAMETER);
-    require_true(|term|::select_conditional_boolean_source(false, false, false, false) == |term|::BOOL_SRC_NONE);
+    |test_support|::require_true(|terminator|::select_conditional_boolean_source(true, true, true, true) == |terminator|::BOOL_SRC_PARAMETER);
+    |test_support|::require_true(|terminator|::select_conditional_boolean_source(false, true, true, true) == |terminator|::BOOL_SRC_IMMEDIATE);
+    |test_support|::require_true(|terminator|::select_conditional_boolean_source(false, false, true, true) == |terminator|::BOOL_SRC_SCALAR_HOME);
+    |test_support|::require_true(|terminator|::select_conditional_boolean_source(false, false, false, true) == |terminator|::BOOL_SRC_BLOCK_PARAMETER);
+    |test_support|::require_true(|terminator|::select_conditional_boolean_source(false, false, false, false) == |terminator|::BOOL_SRC_NONE);
 
-    require_true(|term|::conditional_branch_clone_plan(false, false, false, false) == |term|::BRANCH_CLONE_NONE);
-    require_true(|term|::conditional_branch_clone_plan(true, false, false, false) == |term|::BRANCH_CLONE_TRUE_ONLY);
-    require_true(|term|::conditional_branch_clone_plan(false, false, false, true) == |term|::BRANCH_CLONE_FALSE_ONLY);
-    require_true(|term|::conditional_branch_clone_plan(false, true, true, false) == |term|::BRANCH_CLONE_BOTH);
+    |test_support|::require_true(|terminator|::conditional_branch_clone_plan(false, false, false, false) == |terminator|::BRANCH_CLONE_NONE);
+    |test_support|::require_true(|terminator|::conditional_branch_clone_plan(true, false, false, false) == |terminator|::BRANCH_CLONE_TRUE_ONLY);
+    |test_support|::require_true(|terminator|::conditional_branch_clone_plan(false, false, false, true) == |terminator|::BRANCH_CLONE_FALSE_ONLY);
+    |test_support|::require_true(|terminator|::conditional_branch_clone_plan(false, true, true, false) == |terminator|::BRANCH_CLONE_BOTH);
 }
 
 public machine test_call_contract_opened_args_and_structural_routing()
@@ -525,51 +355,30 @@ public machine test_call_contract_opened_args_and_structural_routing()
     crashes? Trap
 {
     // Published scalar result placement: narrow vs wide (indirect or all-register).
-    require_true(|call_routing|::validate_published_scalar_result_placement(|call_routing|::PublishedScalarPlacementRequest {
+    mutable placement: |call_routing|::PublishedScalarPlacementRequest = |call_routing|::PublishedScalarPlacementRequest {
         result_byte_size: 8u64,
         placement_shape_matches: true,
         location_count: 1u64,
         single_indirect_matches_size: false,
         all_locations_are_registers: true,
         single_register_zero_offset_matches_size: true
-    }));
-    require_true(!|call_routing|::validate_published_scalar_result_placement(|call_routing|::PublishedScalarPlacementRequest {
-        result_byte_size: 4u64,
-        placement_shape_matches: true,
-        location_count: 1u64,
-        single_indirect_matches_size: false,
-        all_locations_are_registers: true,
-        single_register_zero_offset_matches_size: false
-    }));
-    require_true(|call_routing|::validate_published_scalar_result_placement(|call_routing|::PublishedScalarPlacementRequest {
-        result_byte_size: 16u64,
-        placement_shape_matches: true,
-        location_count: 2u64,
-        single_indirect_matches_size: false,
-        all_locations_are_registers: true,
-        single_register_zero_offset_matches_size: false
-    }));
-    require_true(!|call_routing|::validate_published_scalar_result_placement(|call_routing|::PublishedScalarPlacementRequest {
-        result_byte_size: 16u64,
-        placement_shape_matches: false,
-        location_count: 1u64,
-        single_indirect_matches_size: true,
-        all_locations_are_registers: false,
-        single_register_zero_offset_matches_size: false
-    }));
+    };
+    |test_support|::require_true(|call_routing|::validate_published_scalar_result_placement(placement));
+    placement.result_byte_size = 4u64;
+    placement.single_register_zero_offset_matches_size = false;
+    |test_support|::require_true(!|call_routing|::validate_published_scalar_result_placement(placement));
+    placement.result_byte_size = 16u64;
+    placement.location_count = 2u64;
+    |test_support|::require_true(|call_routing|::validate_published_scalar_result_placement(placement));
+    placement.placement_shape_matches = false;
+    placement.location_count = 1u64;
+    placement.single_indirect_matches_size = true;
+    placement.all_locations_are_registers = false;
+    |test_support|::require_true(!|call_routing|::validate_published_scalar_result_placement(placement));
 
     // Opened call argument rewriting: owned mismatch & invalid access tag rejected, borrowed referent preserved.
-    let owned_mismatch: |call_routing|::OpenedArgumentResolution = |call_routing|::resolve_opened_call_argument(
-        |control_flow_model|::ACCESS_OWNED,
-        100u64,
-        true,
-        200u64,
-        false
-    );
-    require_true(!owned_mismatch.admitted);
-
-    let invalid_access: |call_routing|::OpenedArgumentResolution = |call_routing|::resolve_opened_call_argument(99u8, 100u64, true, 200u64, true);
-    require_true(!invalid_access.admitted);
+    |test_support|::require_true(!|call_routing|::resolve_opened_call_argument(|control_flow_model|::ACCESS_OWNED, 100u64, true, 200u64, false).admitted);
+    |test_support|::require_true(!|call_routing|::resolve_opened_call_argument(99u8, 100u64, true, 200u64, true).admitted);
 
     let borrowed_opened: |call_routing|::OpenedArgumentResolution = |call_routing|::resolve_opened_call_argument(
         |control_flow_model|::ACCESS_SHARED_BORROW,
@@ -578,82 +387,50 @@ public machine test_call_contract_opened_args_and_structural_routing()
         200u64,
         true
     );
-    require_true(borrowed_opened.admitted && borrowed_opened.effective_structural_type == 200u64 && borrowed_opened.has_opened_referent && borrowed_opened.opened_referent == 100u64);
+    |test_support|::require_true(borrowed_opened.admitted && borrowed_opened.effective_structural_type == 200u64 && borrowed_opened.has_opened_referent
+        && borrowed_opened.opened_referent == 100u64);
 
     // Structural argument routing precedence.
     mutable base_facts: |call_routing|::StructuralArgumentRoutingFacts;
     base_facts.path_empty = true;
     base_facts.argument_access = |control_flow_model|::ACCESS_SHARED_BORROW;
     base_facts.has_structural_home = true;
-    require_true(
-        match |call_routing|::select_structural_argument_route(base_facts) {
-            |call_routing|::StructuralArgumentRoute::StructuralHome -> true,
-            _ -> false
-        }
-    );
+    |test_support|::require_true(|call_routing|::select_structural_argument_route(base_facts) in |call_routing|::StructuralArgumentRoute::StructuralHome);
 
     mutable projection_facts: |call_routing|::StructuralArgumentRoutingFacts = base_facts;
     projection_facts.path_empty = false;
     projection_facts.has_source_parameter = true;
     projection_facts.source_parameter_is_owned = false;
-    require_true(
-        match |call_routing|::select_structural_argument_route(projection_facts) {
-            |call_routing|::StructuralArgumentRoute::StorageArgument -> true,
-            _ -> false
-        }
-    );
+    |test_support|::require_true(|call_routing|::select_structural_argument_route(projection_facts) in |call_routing|::StructuralArgumentRoute::StorageArgument);
 
     mutable direct_facts: |call_routing|::StructuralArgumentRoutingFacts = base_facts;
     direct_facts.opaque_direct_referent_eligible = true;
-    require_true(
-        match |call_routing|::select_structural_argument_route(direct_facts) {
-            |call_routing|::StructuralArgumentRoute::DirectOpaqueReferent -> true,
-            _ -> false
-        }
-    );
+    |test_support|::require_true(|call_routing|::select_structural_argument_route(direct_facts) in |call_routing|::StructuralArgumentRoute::DirectOpaqueReferent);
 
     mutable referent_facts: |call_routing|::StructuralArgumentRoutingFacts = base_facts;
     referent_facts.path_contains_referent = true;
-    require_true(
-        match |call_routing|::select_structural_argument_route(referent_facts) {
-            |call_routing|::StructuralArgumentRoute::ReferentPath -> true,
-            _ -> false
-        }
-    );
+    |test_support|::require_true(|call_routing|::select_structural_argument_route(referent_facts) in |call_routing|::StructuralArgumentRoute::ReferentPath);
 
-    require_true(|call_routing|::result_registers_live_view(true, false));
-    require_true(|call_routing|::result_registers_live_view(false, true));
-    require_true(!|call_routing|::result_registers_live_view(false, false));
+    |test_support|::require_true(|call_routing|::result_registers_live_view(true, false));
+    |test_support|::require_true(|call_routing|::result_registers_live_view(false, true));
+    |test_support|::require_true(!|call_routing|::result_registers_live_view(false, false));
 
     // Invalid argument_access tag must not route as borrowed StorageArgument.
     mutable invalid_access_facts: |call_routing|::StructuralArgumentRoutingFacts = projection_facts;
     invalid_access_facts.argument_access = 99u8;
-    require_true(
-        match |call_routing|::select_structural_argument_route(invalid_access_facts) {
-            |call_routing|::StructuralArgumentRoute::StorageArgument -> false,
-            _ -> true
-        }
-    );
+    |test_support|::require_true(!(|call_routing|::select_structural_argument_route(invalid_access_facts) in |call_routing|::StructuralArgumentRoute::StorageArgument));
 
     // Distinct ERR_OWNED_CAPACITY_EXCEEDED when owned output slice fills with distinct homes.
     let two_owned: [|control_flow_model|::BlockParamSpec; 2] = [
-        |control_flow_model|::BlockParamSpec {
-            place: 10u64,
-            access: |control_flow_model|::ACCESS_OWNED,
-            is_address_join: false
-        },
-        |control_flow_model|::BlockParamSpec {
-            place: 20u64,
-            access: |control_flow_model|::ACCESS_OWNED,
-            is_address_join: false
-        }
+        |test_support|::block_param(10u64, |control_flow_model|::ACCESS_OWNED, false),
+        |test_support|::block_param(20u64, |control_flow_model|::ACCESS_OWNED, false)
     ];
     mutable one_slot: [u64; 1];
     let capacity_error: |control_flow_model|::ClassifiedBlockParams = |control_flow_model|::classify_block_structural_params(
         @two_owned[..],
         @mutable one_slot[..]
     );
-    require_true(capacity_error.error == |control_flow_model|::ERR_OWNED_CAPACITY_EXCEEDED && capacity_error.owned_count == 1u64);
+    |test_support|::require_true(capacity_error.error == |control_flow_model|::ERR_OWNED_CAPACITY_EXCEEDED && capacity_error.owned_count == 1u64);
 }
 
 public machine test_roster_structural_argument_and_array_view_loans()
@@ -665,175 +442,168 @@ public machine test_roster_structural_argument_and_array_view_loans()
     let ref8: |roster_and_borrowed_calls|::ShapeKey = |roster_and_borrowed_calls|::ShapeKey { is_borrowed_ref: true, byte_size: 8u64, alignment: 8u64 };
 
     // 1. fixed_array_view_argument: byte window with BoundedView (stored_extent = 8)
-    mutable fv: |roster_and_borrowed_calls|::FixedArrayViewSpec;
-    fv.place = 7u64;
-    fv.access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    fv.path_empty = true;
-    fv.root_type = 100u64;
-    fv.root_byte_size = 24u64;
-    fv.root_is_borrowed_byte_carrier = false;
-    fv.root_is_bounded_byte_view = true;
-    fv.callee_type = 200u64;
-    fv.shape = ref16;
-    fv.carrier_byte_size = 16u64;
-    fv.carrier_alignment = 8u64;
-    fv.has_byte_window = true;
-    fv.byte_window_backing_offset = 8u64;
-    fv.byte_window_offset = 4u64;
-    fv.byte_window_length = 12u64;
-    fv.byte_window_backing_length = 64u64;
-    fv.unchanged_presentation = false;
-    fv.source_kind = |structural_arguments|::ARG_SRC_PLACEMENT;
-    fv.source_op_or_block = 3u64;
-    let fv_byte: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::fixed_array_view_argument(fv);
-    require_true(fv_byte.target.derivation in |structural_arguments|::StructuralArgumentDerivation::FixedByteView);
-    require_true(fv_byte.err == |roster_and_borrowed_calls|::RBC_OK && fv_byte.matched);
-    require_true(fv_byte.target.source_byte_offset == 12u64);
-    require_true(fv_byte.target.has_fixed_array_length && fv_byte.target.fixed_array_length == 12u64);
-    require_true(fv_byte.target.has_element_stride && fv_byte.target.element_stride == 1u64);
+    mutable byte_view_spec: |roster_and_borrowed_calls|::FixedArrayViewSpec;
+    byte_view_spec.place = 7u64;
+    byte_view_spec.access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    byte_view_spec.path_empty = true;
+    byte_view_spec.root_type = 100u64;
+    byte_view_spec.root_byte_size = 24u64;
+    byte_view_spec.root_is_bounded_byte_view = true;
+    byte_view_spec.callee_type = 200u64;
+    byte_view_spec.shape = ref16;
+    byte_view_spec.carrier_byte_size = 16u64;
+    byte_view_spec.carrier_alignment = 8u64;
+    byte_view_spec.has_byte_window = true;
+    byte_view_spec.byte_window_backing_offset = 8u64;
+    byte_view_spec.byte_window_offset = 4u64;
+    byte_view_spec.byte_window_length = 12u64;
+    byte_view_spec.byte_window_backing_length = 64u64;
+    byte_view_spec.source_kind = |structural_arguments|::ARG_SRC_PLACEMENT;
+    byte_view_spec.source_op_or_block = 3u64;
+    let byte_view_out: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::fixed_array_view_argument(byte_view_spec);
+    |test_support|::require_true((byte_view_out.target.derivation in |structural_arguments|::StructuralArgumentDerivation::FixedByteView) && byte_view_out.err == |roster_and_borrowed_calls|::RBC_OK
+        && byte_view_out.matched && byte_view_out.target.source_byte_offset == 12u64 && byte_view_out.target.has_fixed_array_length && byte_view_out.target.fixed_array_length == 12u64
+        && byte_view_out.target.has_element_stride && byte_view_out.target.element_stride == 1u64);
 
     // Negative twin: non-bounded byte view checks backing_length (8 + 64 > 24 -> TYPE_MISMATCH)
-    fv.root_is_bounded_byte_view = false;
-    let fv_over: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::fixed_array_view_argument(fv);
-    require_true(fv_over.err == |roster_and_borrowed_calls|::RBC_ERR_TYPE_MISMATCH && !fv_over.matched);
+    byte_view_spec.root_is_bounded_byte_view = false;
+    let overrun_out: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::fixed_array_view_argument(byte_view_spec);
+    |test_support|::require_true(overrun_out.err == |roster_and_borrowed_calls|::RBC_ERR_TYPE_MISMATCH && !overrun_out.matched);
 
     // Early none when root_type == callee_type && root_is_borrowed_byte_carrier && path_empty
-    fv.root_is_borrowed_byte_carrier = true;
-    fv.callee_type = 100u64;
-    let fv_none: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::fixed_array_view_argument(fv);
-    require_true(fv_none.err == |roster_and_borrowed_calls|::RBC_OK && !fv_none.matched);
+    byte_view_spec.root_is_borrowed_byte_carrier = true;
+    byte_view_spec.callee_type = 100u64;
+    let unmatched_out: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::fixed_array_view_argument(byte_view_spec);
+    |test_support|::require_true(unmatched_out.err == |roster_and_borrowed_calls|::RBC_OK && !unmatched_out.matched);
 
     // Fixed element array extent: 5 elements of (size=6, align=4) -> stride=8, extent=40
-    mutable fe: |roster_and_borrowed_calls|::FixedArrayViewSpec;
-    fe.place = 9u64;
-    fe.access = |control_flow_model|::ACCESS_MUTABLE_BORROW;
-    fe.path_empty = true;
-    fe.root_type = 101u64;
-    fe.root_byte_size = 48u64;
-    fe.callee_type = 201u64;
-    fe.shape = ref16;
-    fe.carrier_byte_size = 16u64;
-    fe.carrier_alignment = 8u64;
-    fe.has_elem_extent = true;
-    fe.elem_backing_offset = 8u64;
-    fe.elem_length = 5u64;
-    fe.elem_is_fixed_array = true;
-    fe.elem_byte_size = 6u64;
-    fe.elem_alignment = 4u64;
-    fe.unchanged_presentation = false;
-    fe.source_kind = |structural_arguments|::ARG_SRC_STRUCTURAL_HOME;
-    fe.source_op_or_block = 42u64;
-    let fe_ok: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::fixed_array_view_argument(fe);
-    require_true(fe_ok.target.derivation in |structural_arguments|::StructuralArgumentDerivation::FixedElementView);
-    require_true(fe_ok.err == |roster_and_borrowed_calls|::RBC_OK && fe_ok.matched);
-    require_true(fe_ok.target.has_element_stride && fe_ok.target.element_stride == 8u64);
-    require_true(fe_ok.target.has_fixed_array_length && fe_ok.target.fixed_array_length == 5u64);
+    mutable element_view_spec: |roster_and_borrowed_calls|::FixedArrayViewSpec;
+    element_view_spec.place = 9u64;
+    element_view_spec.access = |control_flow_model|::ACCESS_MUTABLE_BORROW;
+    element_view_spec.path_empty = true;
+    element_view_spec.root_type = 101u64;
+    element_view_spec.root_byte_size = 48u64;
+    element_view_spec.callee_type = 201u64;
+    element_view_spec.shape = ref16;
+    element_view_spec.carrier_byte_size = 16u64;
+    element_view_spec.carrier_alignment = 8u64;
+    element_view_spec.has_elem_extent = true;
+    element_view_spec.elem_backing_offset = 8u64;
+    element_view_spec.elem_length = 5u64;
+    element_view_spec.elem_is_fixed_array = true;
+    element_view_spec.elem_byte_size = 6u64;
+    element_view_spec.elem_alignment = 4u64;
+    element_view_spec.source_kind = |structural_arguments|::ARG_SRC_STRUCTURAL_HOME;
+    element_view_spec.source_op_or_block = 42u64;
+    let element_view_out: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::fixed_array_view_argument(element_view_spec);
+    |test_support|::require_true((element_view_out.target.derivation in |structural_arguments|::StructuralArgumentDerivation::FixedElementView)
+        && element_view_out.err == |roster_and_borrowed_calls|::RBC_OK && element_view_out.matched && element_view_out.target.has_element_stride
+        && element_view_out.target.element_stride == 8u64 && element_view_out.target.has_fixed_array_length && element_view_out.target.fixed_array_length == 5u64);
 
     // Unchanged presentation clears fixed_array_length & element_stride
-    fe.unchanged_presentation = true;
-    let fe_unchanged: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::fixed_array_view_argument(fe);
-    require_true(fe_unchanged.target.derivation in |structural_arguments|::StructuralArgumentDerivation::WholeBorrow);
-    require_true(fe_unchanged.err == |roster_and_borrowed_calls|::RBC_OK && fe_unchanged.matched);
-    require_true(!fe_unchanged.target.has_fixed_array_length && !fe_unchanged.target.has_element_stride);
+    element_view_spec.unchanged_presentation = true;
+    let unchanged_out: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::fixed_array_view_argument(element_view_spec);
+    |test_support|::require_true((unchanged_out.target.derivation in |structural_arguments|::StructuralArgumentDerivation::WholeBorrow) && unchanged_out.err == |roster_and_borrowed_calls|::RBC_OK
+        && unchanged_out.matched && !unchanged_out.target.has_fixed_array_length && !unchanged_out.target.has_element_stride);
 
     // Negative twin: stride * length overflows root_byte_size (8 + 8*6 = 56 > 48)
-    fe.elem_length = 6u64;
-    require_true(|roster_and_borrowed_calls|::fixed_array_view_argument(fe).err == |roster_and_borrowed_calls|::RBC_ERR_TYPE_MISMATCH);
+    element_view_spec.elem_length = 6u64;
+    |test_support|::require_true(|roster_and_borrowed_calls|::fixed_array_view_argument(element_view_spec).err == |roster_and_borrowed_calls|::RBC_ERR_TYPE_MISMATCH);
 
     // 2. local_array_loan: accepts reading borrow with affine/unrestricted and empty claims
-    mutable ll: |roster_and_borrowed_calls|::LocalArrayLoanSpec;
-    ll.has_op_result = true;
-    ll.result_place_matches = true;
-    ll.result_multiplicity = |control_flow_model|::MULT_AFFINE;
-    ll.result_claims_empty = true;
-    ll.producer_op = 77u64;
-    ll.view_spec = fe;
-    ll.view_spec.elem_length = 5u64;
-    ll.view_spec.unchanged_presentation = false;
-    let ll_ok: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::local_array_loan(ll);
-    require_true(ll_ok.err == |roster_and_borrowed_calls|::RBC_OK && ll_ok.matched && ll_ok.target.source_op_or_block == 77u64);
-    require_true(ll_ok.target.source_kind == |structural_arguments|::ARG_SRC_STRUCTURAL_HOME);
+    mutable local_loan_spec: |roster_and_borrowed_calls|::LocalArrayLoanSpec;
+    local_loan_spec.has_op_result = true;
+    local_loan_spec.result_place_matches = true;
+    local_loan_spec.result_multiplicity = |control_flow_model|::MULT_AFFINE;
+    local_loan_spec.result_claims_empty = true;
+    local_loan_spec.producer_op = 77u64;
+    local_loan_spec.view_spec = element_view_spec;
+    local_loan_spec.view_spec.elem_length = 5u64;
+    local_loan_spec.view_spec.unchanged_presentation = false;
+    let local_loan_out: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::local_array_loan(local_loan_spec);
+    |test_support|::require_true(local_loan_out.err == |roster_and_borrowed_calls|::RBC_OK && local_loan_out.matched && local_loan_out.target.source_op_or_block == 77u64
+        && local_loan_out.target.source_kind == |structural_arguments|::ARG_SRC_STRUCTURAL_HOME);
 
     // Negative twin: MULT_LINEAR or non-empty claims rejected (returns unmatched none)
-    ll.result_multiplicity = |roster_and_borrowed_calls|::MULT_LINEAR;
-    require_true(!|roster_and_borrowed_calls|::local_array_loan(ll).matched && |roster_and_borrowed_calls|::local_array_loan(ll).err == |roster_and_borrowed_calls|::RBC_OK);
-    ll.result_multiplicity = |control_flow_model|::MULT_UNRESTRICTED;
-    ll.result_claims_empty = false;
-    require_true(!|roster_and_borrowed_calls|::local_array_loan(ll).matched);
+    local_loan_spec.result_multiplicity = |roster_and_borrowed_calls|::MULT_LINEAR;
+    |test_support|::require_true(!|roster_and_borrowed_calls|::local_array_loan(local_loan_spec).matched && |roster_and_borrowed_calls|::local_array_loan(local_loan_spec).err == |roster_and_borrowed_calls|::RBC_OK);
+    local_loan_spec.result_multiplicity = |control_flow_model|::MULT_UNRESTRICTED;
+    local_loan_spec.result_claims_empty = false;
+    |test_support|::require_true(!|roster_and_borrowed_calls|::local_array_loan(local_loan_spec).matched);
 
     // 3. lower_roster_structural_argument across all 5 tiers
     // Tier 1: owned_owner_home (EstablishByteSequenceConcatenation)
-    mutable ra: |roster_and_borrowed_calls|::RosterArgSpec;
-    ra.place = 12u64;
-    ra.access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    ra.path_empty = true;
-    ra.callee_type = 300u64;
-    ra.callee_access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    ra.callee_multiplicity = |control_flow_model|::MULT_UNRESTRICTED;
-    ra.callee_quals_empty = true;
-    ra.callee_proj_quals_empty = true;
-    ra.shape = ref8;
-    ra.is_owner_loan_param = true;
-    ra.has_local_home = true;
-    ra.home_is_concat_op_result = true;
-    ra.home_producer_op = 91u64;
-    ra.home_matches_owner_loan = true;
-    ra.home_owner_param_shape = ref8;
-    let t1: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_roster_structural_argument(ra);
-    require_true(t1.err == |roster_and_borrowed_calls|::RBC_OK && t1.matched && t1.target.source_kind == |structural_arguments|::ARG_SRC_STRUCTURAL_HOME
-        && t1.target.source_op_or_block == 91u64);
+    mutable roster_spec: |roster_and_borrowed_calls|::RosterArgSpec;
+    roster_spec.place = 12u64;
+    roster_spec.access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    roster_spec.path_empty = true;
+    roster_spec.callee_type = 300u64;
+    roster_spec.callee_access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    roster_spec.callee_multiplicity = |control_flow_model|::MULT_UNRESTRICTED;
+    roster_spec.callee_quals_empty = true;
+    roster_spec.callee_proj_quals_empty = true;
+    roster_spec.shape = ref8;
+    roster_spec.is_owner_loan_param = true;
+    roster_spec.has_local_home = true;
+    roster_spec.home_is_concat_op_result = true;
+    roster_spec.home_producer_op = 91u64;
+    roster_spec.home_matches_owner_loan = true;
+    roster_spec.home_owner_param_shape = ref8;
+    let tier1_out: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_roster_structural_argument(roster_spec);
+    |test_support|::require_true(tier1_out.err == |roster_and_borrowed_calls|::RBC_OK && tier1_out.matched && tier1_out.target.source_kind == |structural_arguments|::ARG_SRC_STRUCTURAL_HOME
+        && tier1_out.target.source_op_or_block == 91u64);
 
     // Tier 2: established byte view 16B SharedBorrow
-    ra.has_local_home = false;
-    ra.has_established_view = true;
-    ra.established_view_source_kind = |structural_arguments|::ARG_SRC_ESTABLISHED_BYTE_VIEW;
-    ra.established_view_op_or_block = 55u64;
-    ra.established_view_type = 300u64;
-    ra.callee_is_immutable_byte_carrier = true;
-    ra.shape = ref16;
-    let t2: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_roster_structural_argument(ra);
-    require_true(t2.err == |roster_and_borrowed_calls|::RBC_OK && t2.matched && t2.target.source_kind == |structural_arguments|::ARG_SRC_ESTABLISHED_BYTE_VIEW
-        && t2.target.source_op_or_block == 55u64);
+    roster_spec.has_local_home = false;
+    roster_spec.has_established_view = true;
+    roster_spec.established_view_source_kind = |structural_arguments|::ARG_SRC_ESTABLISHED_BYTE_VIEW;
+    roster_spec.established_view_op_or_block = 55u64;
+    roster_spec.established_view_type = 300u64;
+    roster_spec.callee_is_immutable_byte_carrier = true;
+    roster_spec.shape = ref16;
+    let tier2_out: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_roster_structural_argument(roster_spec);
+    |test_support|::require_true(tier2_out.err == |roster_and_borrowed_calls|::RBC_OK && tier2_out.matched && tier2_out.target.source_kind == |structural_arguments|::ARG_SRC_ESTABLISHED_BYTE_VIEW
+        && tier2_out.target.source_op_or_block == 55u64);
 
     // Negative twin Tier 2: MutableBorrow on immutable byte view fails closed
-    ra.access = |control_flow_model|::ACCESS_MUTABLE_BORROW;
-    require_true(|roster_and_borrowed_calls|::lower_roster_structural_argument(ra).err == |roster_and_borrowed_calls|::RBC_ERR_TYPE_MISMATCH);
+    roster_spec.access = |control_flow_model|::ACCESS_MUTABLE_BORROW;
+    |test_support|::require_true(|roster_and_borrowed_calls|::lower_roster_structural_argument(roster_spec).err == |roster_and_borrowed_calls|::RBC_ERR_TYPE_MISMATCH);
 
     // Tier 3: unknown place when neither param nor result nor local_array_loan matches
-    ra.has_established_view = false;
-    ra.access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    ra.callee_access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    require_true(|roster_and_borrowed_calls|::lower_roster_structural_argument(ra).err == |roster_and_borrowed_calls|::RBC_ERR_UNKNOWN_PLACE);
+    roster_spec.has_established_view = false;
+    roster_spec.access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    roster_spec.callee_access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    |test_support|::require_true(|roster_and_borrowed_calls|::lower_roster_structural_argument(roster_spec).err == |roster_and_borrowed_calls|::RBC_ERR_UNKNOWN_PLACE);
 
     // Tier 5: BYTE_CARRIER_BOUNDED_OWNED subloan + capacity overrun negative twin
-    ra.has_param_source = true;
-    ra.param_access = |control_flow_model|::ACCESS_MUTABLE_BORROW;
-    ra.param_multiplicity = |control_flow_model|::MULT_UNRESTRICTED;
-    ra.param_proj_quals_empty = true;
-    ra.param_type_matches_structural = true;
-    ra.source_structural_type = 400u64;
-    ra.source_byte_size = 40u64;
-    ra.byte_carrier_kind = |roster_and_borrowed_calls|::BYTE_CARRIER_BOUNDED_OWNED;
-    ra.byte_field_capacity = 24u64;
-    ra.source_byte_offset = 8u64;
-    ra.callee_is_borrowed_byte_view = true;
-    ra.callee_is_shared_readable_byte_view = true;
-    ra.projected_param_shape = ref16;
-    ra.shape = ref16;
-    let t5: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_roster_structural_argument(ra);
-    require_true(t5.target.derivation in |structural_arguments|::StructuralArgumentDerivation::ByteOwnerView);
-    require_true(t5.err == |roster_and_borrowed_calls|::RBC_OK && t5.matched && t5.target.source_byte_offset == 8u64 && t5.target.root_structural_type == 400u64);
+    roster_spec.has_param_source = true;
+    roster_spec.param_access = |control_flow_model|::ACCESS_MUTABLE_BORROW;
+    roster_spec.param_multiplicity = |control_flow_model|::MULT_UNRESTRICTED;
+    roster_spec.param_proj_quals_empty = true;
+    roster_spec.param_type_matches_structural = true;
+    roster_spec.source_structural_type = 400u64;
+    roster_spec.source_byte_size = 40u64;
+    roster_spec.byte_carrier_kind = |roster_and_borrowed_calls|::BYTE_CARRIER_BOUNDED_OWNED;
+    roster_spec.byte_field_capacity = 24u64;
+    roster_spec.source_byte_offset = 8u64;
+    roster_spec.callee_is_borrowed_byte_view = true;
+    roster_spec.callee_is_shared_readable_byte_view = true;
+    roster_spec.projected_param_shape = ref16;
+    roster_spec.shape = ref16;
+    let tier5_out: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_roster_structural_argument(roster_spec);
+    |test_support|::require_true((tier5_out.target.derivation in |structural_arguments|::StructuralArgumentDerivation::ByteOwnerView) && tier5_out.err == |roster_and_borrowed_calls|::RBC_OK
+        && tier5_out.matched && tier5_out.target.source_byte_offset == 8u64 && tier5_out.target.root_structural_type == 400u64);
 
     // Negative twin Tier 5: WriteOnlyBorrow forbidden on borrowed byte view
-    ra.access = |control_flow_model|::ACCESS_WRITE_ONLY_BORROW;
-    ra.callee_access = |control_flow_model|::ACCESS_WRITE_ONLY_BORROW;
-    require_true(|roster_and_borrowed_calls|::lower_roster_structural_argument(ra).err == |roster_and_borrowed_calls|::RBC_ERR_TYPE_MISMATCH);
+    roster_spec.access = |control_flow_model|::ACCESS_WRITE_ONLY_BORROW;
+    roster_spec.callee_access = |control_flow_model|::ACCESS_WRITE_ONLY_BORROW;
+    |test_support|::require_true(|roster_and_borrowed_calls|::lower_roster_structural_argument(roster_spec).err == |roster_and_borrowed_calls|::RBC_ERR_TYPE_MISMATCH);
 
     // Negative twin Tier 5: offset + 8 + capacity > source_byte_size (8 + 8 + 32 = 48 > 40)
-    ra.access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    ra.callee_access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    ra.byte_field_capacity = 32u64;
-    require_true(|roster_and_borrowed_calls|::lower_roster_structural_argument(ra).err == |roster_and_borrowed_calls|::RBC_ERR_TYPE_MISMATCH);
+    roster_spec.access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    roster_spec.callee_access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    roster_spec.byte_field_capacity = 32u64;
+    |test_support|::require_true(|roster_and_borrowed_calls|::lower_roster_structural_argument(roster_spec).err == |roster_and_borrowed_calls|::RBC_ERR_TYPE_MISMATCH);
 }
 
 public machine test_borrowed_calls_storage_window_views_and_byte_arguments()
@@ -845,202 +615,196 @@ public machine test_borrowed_calls_storage_window_views_and_byte_arguments()
     let ref8: |roster_and_borrowed_calls|::ShapeKey = |roster_and_borrowed_calls|::ShapeKey { is_borrowed_ref: true, byte_size: 8u64, alignment: 8u64 };
 
     // 1. lower_borrowed_storage_argument: owned arrival & mutable->shared reborrow
-    mutable bs: |roster_and_borrowed_calls|::BorrowedStorageArgSpec;
-    bs.place = 5u64;
-    bs.access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    bs.decl_access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    bs.decl_multiplicity = |control_flow_model|::MULT_UNRESTRICTED;
-    bs.decl_type = 500u64;
-    bs.dest_shape = ref8;
-    bs.root_resolved = true;
-    bs.root_type = 501u64;
-    bs.root_access = |control_flow_model|::ACCESS_OWNED;
-    bs.in_owned_arrivals = true;
-    bs.projection_accessible = true;
-    bs.selected_type = 500u64;
-    bs.param_shape = ref8;
-    bs.offset = 16u64;
-    bs.source_kind = |structural_arguments|::ARG_SRC_BLOCK_PARAM;
-    bs.source_op_or_block = 3u64;
-    let bs_ok: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_borrowed_storage_argument(bs);
-    require_true(bs_ok.target.derivation in |structural_arguments|::StructuralArgumentDerivation::InlineLoan);
-    require_true(bs_ok.err == |roster_and_borrowed_calls|::RBC_OK && bs_ok.matched && bs_ok.target.source_byte_offset == 16u64);
+    mutable borrowed_storage: |roster_and_borrowed_calls|::BorrowedStorageArgSpec;
+    borrowed_storage.place = 5u64;
+    borrowed_storage.access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    borrowed_storage.decl_access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    borrowed_storage.decl_multiplicity = |control_flow_model|::MULT_UNRESTRICTED;
+    borrowed_storage.decl_type = 500u64;
+    borrowed_storage.dest_shape = ref8;
+    borrowed_storage.root_resolved = true;
+    borrowed_storage.root_type = 501u64;
+    borrowed_storage.root_access = |control_flow_model|::ACCESS_OWNED;
+    borrowed_storage.in_owned_arrivals = true;
+    borrowed_storage.projection_accessible = true;
+    borrowed_storage.selected_type = 500u64;
+    borrowed_storage.param_shape = ref8;
+    borrowed_storage.offset = 16u64;
+    borrowed_storage.source_kind = |structural_arguments|::ARG_SRC_BLOCK_PARAM;
+    borrowed_storage.source_op_or_block = 3u64;
+    let borrowed_storage_out: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_borrowed_storage_argument(borrowed_storage);
+    |test_support|::require_true((borrowed_storage_out.target.derivation in |structural_arguments|::StructuralArgumentDerivation::InlineLoan)
+        && borrowed_storage_out.err == |roster_and_borrowed_calls|::RBC_OK && borrowed_storage_out.matched && borrowed_storage_out.target.source_byte_offset == 16u64);
 
     // Negative twin: ACCESS_OWNED without in_owned_arrivals fails closed
-    bs.in_owned_arrivals = false;
-    require_true(|roster_and_borrowed_calls|::lower_borrowed_storage_argument(bs).err == |roster_and_borrowed_calls|::RBC_ERR_UNSUPPORTED_CONTROL_FLOW);
+    borrowed_storage.in_owned_arrivals = false;
+    |test_support|::require_true(|roster_and_borrowed_calls|::lower_borrowed_storage_argument(borrowed_storage).err == |roster_and_borrowed_calls|::RBC_ERR_UNSUPPORTED_CONTROL_FLOW);
 
     // Negative twin: SharedBorrow root cannot grant MutableBorrow arg
-    bs.root_access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    bs.access = |control_flow_model|::ACCESS_MUTABLE_BORROW;
-    bs.decl_access = |control_flow_model|::ACCESS_MUTABLE_BORROW;
-    require_true(|roster_and_borrowed_calls|::lower_borrowed_storage_argument(bs).err == |roster_and_borrowed_calls|::RBC_ERR_UNSUPPORTED_CONTROL_FLOW);
+    borrowed_storage.root_access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    borrowed_storage.access = |control_flow_model|::ACCESS_MUTABLE_BORROW;
+    borrowed_storage.decl_access = |control_flow_model|::ACCESS_MUTABLE_BORROW;
+    |test_support|::require_true(|roster_and_borrowed_calls|::lower_borrowed_storage_argument(borrowed_storage).err == |roster_and_borrowed_calls|::RBC_ERR_UNSUPPORTED_CONTROL_FLOW);
 
     // 2. lower_address_join_window_argument
-    mutable aj: |roster_and_borrowed_calls|::StoredDescriptorArgSpec;
-    aj.in_address_joins = true;
-    aj.place = 8u64;
-    aj.access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    aj.decl_access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    aj.decl_multiplicity = |control_flow_model|::MULT_AFFINE;
-    aj.decl_type = 600u64;
-    aj.dest_shape = ref16;
-    aj.root_resolved = true;
-    aj.root_type = 601u64;
-    aj.root_backing_bytes = 64u64;
-    aj.projection_accessible = true;
-    aj.regions_valid = true;
-    aj.geometry_matches = true;
-    aj.projected_bytes = 16u64;
-    aj.projected_align = 8u64;
-    aj.offset = 48u64;
-    aj.source_kind = |structural_arguments|::ARG_SRC_BLOCK_PARAM;
-    aj.source_op_or_block = 11u64;
-    let aj_ok: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_address_join_window_argument(aj);
-    require_true(aj_ok.err == |roster_and_borrowed_calls|::RBC_OK && aj_ok.matched && aj_ok.target.source_byte_offset == 48u64);
+    mutable address_join: |roster_and_borrowed_calls|::StoredDescriptorArgSpec;
+    address_join.in_address_joins = true;
+    address_join.place = 8u64;
+    address_join.access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    address_join.decl_access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    address_join.decl_multiplicity = |control_flow_model|::MULT_AFFINE;
+    address_join.decl_type = 600u64;
+    address_join.dest_shape = ref16;
+    address_join.root_resolved = true;
+    address_join.root_type = 601u64;
+    address_join.root_backing_bytes = 64u64;
+    address_join.projection_accessible = true;
+    address_join.regions_valid = true;
+    address_join.geometry_matches = true;
+    address_join.projected_bytes = 16u64;
+    address_join.projected_align = 8u64;
+    address_join.offset = 48u64;
+    address_join.source_kind = |structural_arguments|::ARG_SRC_BLOCK_PARAM;
+    address_join.source_op_or_block = 11u64;
+    let address_join_out: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_address_join_window_argument(address_join);
+    |test_support|::require_true(address_join_out.err == |roster_and_borrowed_calls|::RBC_OK && address_join_out.matched && address_join_out.target.source_byte_offset == 48u64);
 
     // Negative twin: offset + projected_bytes > root_backing_bytes (56 + 16 > 64)
-    aj.offset = 56u64;
-    require_true(|roster_and_borrowed_calls|::lower_address_join_window_argument(aj).err == |roster_and_borrowed_calls|::RBC_ERR_UNSUPPORTED_CONTROL_FLOW);
+    address_join.offset = 56u64;
+    |test_support|::require_true(|roster_and_borrowed_calls|::lower_address_join_window_argument(address_join).err == |roster_and_borrowed_calls|::RBC_ERR_UNSUPPORTED_CONTROL_FLOW);
 
     // 3. resolve_established_view_source: ElementView & ByteView + negative twins
-    mutable ev: |roster_and_borrowed_calls|::EstablishedViewSpec;
-    ev.in_live_views = true;
-    ev.in_structural_homes = false;
-    ev.is_view_descriptor = true;
-    ev.producer_op = 88u64;
-    ev.view_type = 700u64;
-    ev.is_element_view = true;
-    ev.resolved_identity = 700u64;
-    ev.resolved_access = |control_flow_model|::ACCESS_MUTABLE_BORROW;
-    ev.path_empty = true;
-    ev.arg_access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    let ev_ok: |roster_and_borrowed_calls|::EstablishedViewOut = |roster_and_borrowed_calls|::resolve_established_view_source(ev);
-    require_true(ev_ok.err == |roster_and_borrowed_calls|::RBC_OK && ev_ok.matched && ev_ok.source_kind == |structural_arguments|::ARG_SRC_ESTABLISHED_ELEMENT_VIEW
-        && ev_ok.producer_op == 88u64);
+    mutable established_view: |roster_and_borrowed_calls|::EstablishedViewSpec;
+    established_view.in_live_views = true;
+    established_view.is_view_descriptor = true;
+    established_view.producer_op = 88u64;
+    established_view.view_type = 700u64;
+    established_view.is_element_view = true;
+    established_view.resolved_identity = 700u64;
+    established_view.resolved_access = |control_flow_model|::ACCESS_MUTABLE_BORROW;
+    established_view.path_empty = true;
+    established_view.arg_access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    let established_view_out: |roster_and_borrowed_calls|::EstablishedViewOut = |roster_and_borrowed_calls|::resolve_established_view_source(established_view);
+    |test_support|::require_true(established_view_out.err == |roster_and_borrowed_calls|::RBC_OK && established_view_out.matched && established_view_out.source_kind == |structural_arguments|::ARG_SRC_ESTABLISHED_ELEMENT_VIEW
+        && established_view_out.producer_op == 88u64);
 
     // Negative twin: MutableBorrow arg against SharedBorrow referent fails closed
-    ev.arg_access = |control_flow_model|::ACCESS_MUTABLE_BORROW;
-    ev.resolved_access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    require_true(|roster_and_borrowed_calls|::resolve_established_view_source(ev).err == |roster_and_borrowed_calls|::RBC_ERR_UNSUPPORTED_CONTROL_FLOW);
+    established_view.arg_access = |control_flow_model|::ACCESS_MUTABLE_BORROW;
+    established_view.resolved_access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    |test_support|::require_true(|roster_and_borrowed_calls|::resolve_established_view_source(established_view).err == |roster_and_borrowed_calls|::RBC_ERR_UNSUPPORTED_CONTROL_FLOW);
 
     // 4. lower_borrowed_call_argument: Referent path delegate, EstablishPrimitiveLocal, and prepared param
-    mutable bc: |roster_and_borrowed_calls|::BorrowedCallArgSpec;
-    bc.place = 15u64;
-    bc.access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    bc.path_empty = false;
-    bc.path_contains_referent = true;
-    bc.decl_access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    bc.decl_multiplicity = |control_flow_model|::MULT_UNRESTRICTED;
-    bc.decl_type = 800u64;
-    bc.dest_shape = ref8;
-    require_true(|roster_and_borrowed_calls|::lower_borrowed_call_argument(bc).err == |roster_and_borrowed_calls|::RBC_ERR_UNSUPPORTED_CONTROL_FLOW);
-    bc.storage_spec = bs;
-    bc.storage_spec.place = bc.place;
-    bc.storage_spec.access = bc.access;
-    bc.storage_spec.decl_access = bc.decl_access;
-    bc.storage_spec.decl_type = bc.decl_type;
-    bc.storage_spec.selected_type = bc.decl_type;
-    bc.storage_spec.slot_start = 3u64;
-    bc.storage_spec.slot_count = 2u64;
-    bc.storage_spec.index_count = 1u64;
-    bc.storage_spec.has_opened_referent = true;
-    bc.storage_spec.opened_referent = 801u64;
-    require_true(|roster_and_borrowed_calls|::lower_borrowed_call_argument(bc).err == |roster_and_borrowed_calls|::RBC_ERR_UNSUPPORTED_CONTROL_FLOW);
-    bc.storage_spec.offset = 0u64;
-    let bc_reference: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_borrowed_call_argument(bc);
-    require_true(bc_reference.target.has_opened_referent && bc_reference.target.opened_referent == 801u64);
-    require_true(bc_reference.err == |roster_and_borrowed_calls|::RBC_OK && bc_reference.matched && bc_reference.target.source_kind == |structural_arguments|::ARG_SRC_BLOCK_PARAM);
-    require_true(
-        match bc_reference.target.derivation {
-            |structural_arguments|::StructuralArgumentDerivation::IndirectLoan { slot_start, slot_count } -> slot_start == 3u64 && slot_count == 2u64,
-            _ -> false
-        }
-    );
+    mutable borrowed_call: |roster_and_borrowed_calls|::BorrowedCallArgSpec;
+    borrowed_call.place = 15u64;
+    borrowed_call.access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    borrowed_call.path_contains_referent = true;
+    borrowed_call.decl_access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    borrowed_call.decl_multiplicity = |control_flow_model|::MULT_UNRESTRICTED;
+    borrowed_call.decl_type = 800u64;
+    borrowed_call.dest_shape = ref8;
+    |test_support|::require_true(|roster_and_borrowed_calls|::lower_borrowed_call_argument(borrowed_call).err == |roster_and_borrowed_calls|::RBC_ERR_UNSUPPORTED_CONTROL_FLOW);
+    borrowed_call.storage_spec = borrowed_storage;
+    borrowed_call.storage_spec.place = borrowed_call.place;
+    borrowed_call.storage_spec.access = borrowed_call.access;
+    borrowed_call.storage_spec.decl_access = borrowed_call.decl_access;
+    borrowed_call.storage_spec.decl_type = borrowed_call.decl_type;
+    borrowed_call.storage_spec.selected_type = borrowed_call.decl_type;
+    borrowed_call.storage_spec.slot_start = 3u64;
+    borrowed_call.storage_spec.slot_count = 2u64;
+    borrowed_call.storage_spec.index_count = 1u64;
+    borrowed_call.storage_spec.has_opened_referent = true;
+    borrowed_call.storage_spec.opened_referent = 801u64;
+    |test_support|::require_true(|roster_and_borrowed_calls|::lower_borrowed_call_argument(borrowed_call).err == |roster_and_borrowed_calls|::RBC_ERR_UNSUPPORTED_CONTROL_FLOW);
+    borrowed_call.storage_spec.offset = 0u64;
+    let referent_out: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_borrowed_call_argument(borrowed_call);
+    |test_support|::require_true(referent_out.target.has_opened_referent && referent_out.target.opened_referent == 801u64 && referent_out.err == |roster_and_borrowed_calls|::RBC_OK
+        && referent_out.matched && referent_out.target.source_kind == |structural_arguments|::ARG_SRC_BLOCK_PARAM && |test_support|::is_indirect_loan(
+        referent_out.target.derivation,
+        3u64,
+        2u64
+    ));
 
     // EstablishPrimitiveLocal direct referent
-    bc.path_empty = true;
-    bc.path_contains_referent = false;
-    bc.has_home = true;
-    bc.home_is_primitive_local = true;
-    bc.home_producer_op = 123u64;
-    bc.home_type = 800u64;
-    bc.home_access = |control_flow_model|::ACCESS_MUTABLE_BORROW;
-    bc.home_byte_size = 8u64;
-    bc.decl_is_primitive_referent = true;
-    bc.referent_matches = true;
-    let bc_prim: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_borrowed_call_argument(bc);
-    require_true(bc_prim.target.derivation in |structural_arguments|::StructuralArgumentDerivation::PrimitiveLocal);
-    require_true(bc_prim.err == |roster_and_borrowed_calls|::RBC_OK && bc_prim.matched && bc_prim.target.source_kind == |structural_arguments|::ARG_SRC_ESTABLISHED_PRIMITIVE_LOCAL
-        && bc_prim.target.source_op_or_block == 123u64);
+    borrowed_call.path_empty = true;
+    borrowed_call.path_contains_referent = false;
+    borrowed_call.has_home = true;
+    borrowed_call.home_is_primitive_local = true;
+    borrowed_call.home_producer_op = 123u64;
+    borrowed_call.home_type = 800u64;
+    borrowed_call.home_access = |control_flow_model|::ACCESS_MUTABLE_BORROW;
+    borrowed_call.home_byte_size = 8u64;
+    borrowed_call.decl_is_primitive_referent = true;
+    borrowed_call.referent_matches = true;
+    let primitive_out: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_borrowed_call_argument(borrowed_call);
+    |test_support|::require_true((primitive_out.target.derivation in |structural_arguments|::StructuralArgumentDerivation::PrimitiveLocal) && primitive_out.err == |roster_and_borrowed_calls|::RBC_OK
+        && primitive_out.matched && primitive_out.target.source_kind == |structural_arguments|::ARG_SRC_ESTABLISHED_PRIMITIVE_LOCAL && primitive_out.target.source_op_or_block == 123u64);
 
     // 5. lower_borrowed_byte_argument: 8B BoundedView vs 16B carrier across Tiers 1, 2, 3, 4
-    mutable bb: |roster_and_borrowed_calls|::BorrowedByteArgSpec;
-    bb.place = 21u64;
-    bb.access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    bb.path_empty = true;
-    bb.decl_access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    bb.decl_multiplicity = |control_flow_model|::MULT_UNRESTRICTED;
-    bb.decl_type = 900u64;
-    bb.decl_is_bounded_byte_view = false;
-    bb.decl_is_byte_or_elem_view_param = true;
-    bb.dest_shape = ref16;
-    bb.referent_matches = true;
+    mutable borrowed_byte: |roster_and_borrowed_calls|::BorrowedByteArgSpec;
+    borrowed_byte.place = 21u64;
+    borrowed_byte.access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    borrowed_byte.path_empty = true;
+    borrowed_byte.decl_access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    borrowed_byte.decl_multiplicity = |control_flow_model|::MULT_UNRESTRICTED;
+    borrowed_byte.decl_type = 900u64;
+    borrowed_byte.decl_is_byte_or_elem_view_param = true;
+    borrowed_byte.dest_shape = ref16;
+    borrowed_byte.referent_matches = true;
     // Tier 1: completed_descriptor
-    bb.has_completed_desc = true;
-    bb.completed_desc_op = 44u64;
-    bb.completed_desc_type = 900u64;
-    bb.completed_desc_access_valid = true;
-    bb.completed_desc_access = |control_flow_model|::ACCESS_MUTABLE_BORROW;
-    bb.completed_desc_home_matches = true;
-    let bb_t1: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_borrowed_byte_argument(bb);
-    require_true(bb_t1.err == |roster_and_borrowed_calls|::RBC_OK && bb_t1.matched && bb_t1.target.source_op_or_block == 44u64);
+    borrowed_byte.has_completed_desc = true;
+    borrowed_byte.completed_desc_op = 44u64;
+    borrowed_byte.completed_desc_type = 900u64;
+    borrowed_byte.completed_desc_access_valid = true;
+    borrowed_byte.completed_desc_access = |control_flow_model|::ACCESS_MUTABLE_BORROW;
+    borrowed_byte.completed_desc_home_matches = true;
+    let byte_tier1: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_borrowed_byte_argument(borrowed_byte);
+    |test_support|::require_true(byte_tier1.err == |roster_and_borrowed_calls|::RBC_OK && byte_tier1.matched && byte_tier1.target.source_op_or_block == 44u64);
 
     // Tier 2: established_view_source (8B BoundedView shape)
-    bb.has_completed_desc = false;
-    bb.decl_is_bounded_byte_view = true;
-    bb.dest_shape = ref8;
-    bb.established_view = ev;
-    bb.established_view.is_element_view = false;
-    bb.established_view.view_type = 900u64;
-    bb.established_view.arg_access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    bb.established_view.resolved_access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    let bb_t2: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_borrowed_byte_argument(bb);
-    require_true(bb_t2.err == |roster_and_borrowed_calls|::RBC_OK && bb_t2.matched && bb_t2.target.source_kind == |structural_arguments|::ARG_SRC_ESTABLISHED_BYTE_VIEW);
+    borrowed_byte.has_completed_desc = false;
+    borrowed_byte.decl_is_bounded_byte_view = true;
+    borrowed_byte.dest_shape = ref8;
+    borrowed_byte.established_view = established_view;
+    borrowed_byte.established_view.is_element_view = false;
+    borrowed_byte.established_view.view_type = 900u64;
+    borrowed_byte.established_view.arg_access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    borrowed_byte.established_view.resolved_access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    let byte_tier2: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_borrowed_byte_argument(borrowed_byte);
+    |test_support|::require_true(byte_tier2.err == |roster_and_borrowed_calls|::RBC_OK && byte_tier2.matched && byte_tier2.target.source_kind == |structural_arguments|::ARG_SRC_ESTABLISHED_BYTE_VIEW);
 
     // Tier 3: block_views / owned_arrivals -> RBC_ERR_STATE_BINDING_MISMATCH when neither borrow nor owned transfer applies
-    bb.established_view.in_live_views = false;
-    bb.in_block_views_or_owned = true;
-    bb.has_block_param = true;
-    bb.block_id = 5u64;
-    bb.block_param_type = 900u64;
-    bb.block_param_access = |control_flow_model|::ACCESS_OWNED;
-    bb.block_param_mult = |control_flow_model|::MULT_UNRESTRICTED;
-    bb.block_desc_access_valid = true;
-    bb.block_desc_access = |control_flow_model|::ACCESS_OWNED;
-    bb.access = |control_flow_model|::ACCESS_OWNED;
-    bb.decl_access = |control_flow_model|::ACCESS_OWNED;
-    bb.descriptor_value_transfer_matches = false;
-    require_true(|roster_and_borrowed_calls|::lower_borrowed_byte_argument(bb).err == |roster_and_borrowed_calls|::RBC_ERR_STATE_BINDING_MISMATCH);
+    borrowed_byte.established_view.in_live_views = false;
+    borrowed_byte.in_block_views_or_owned = true;
+    borrowed_byte.has_block_param = true;
+    borrowed_byte.block_id = 5u64;
+    borrowed_byte.block_param_type = 900u64;
+    borrowed_byte.block_param_access = |control_flow_model|::ACCESS_OWNED;
+    borrowed_byte.block_param_mult = |control_flow_model|::MULT_UNRESTRICTED;
+    borrowed_byte.block_desc_access_valid = true;
+    borrowed_byte.block_desc_access = |control_flow_model|::ACCESS_OWNED;
+    borrowed_byte.access = |control_flow_model|::ACCESS_OWNED;
+    borrowed_byte.decl_access = |control_flow_model|::ACCESS_OWNED;
+    borrowed_byte.descriptor_value_transfer_matches = false;
+    |test_support|::require_true(|roster_and_borrowed_calls|::lower_borrowed_byte_argument(borrowed_byte).err == |roster_and_borrowed_calls|::RBC_ERR_STATE_BINDING_MISMATCH);
 
     // Positive twin Tier 3: descriptor_value_transfer_matches = true succeeds
-    bb.descriptor_value_transfer_matches = true;
-    let bb_t3: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_borrowed_byte_argument(bb);
-    require_true(bb_t3.err == |roster_and_borrowed_calls|::RBC_OK && bb_t3.matched && bb_t3.target.source_kind == |structural_arguments|::ARG_SRC_BLOCK_PARAM
-        && bb_t3.target.source_op_or_block == 5u64);
+    borrowed_byte.descriptor_value_transfer_matches = true;
+    let byte_tier3: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_borrowed_byte_argument(borrowed_byte);
+    |test_support|::require_true(byte_tier3.err == |roster_and_borrowed_calls|::RBC_OK && byte_tier3.matched && byte_tier3.target.source_kind == |structural_arguments|::ARG_SRC_BLOCK_PARAM
+        && byte_tier3.target.source_op_or_block == 5u64);
 
     // Tier 4: prepared parameter
-    bb.in_block_views_or_owned = false;
-    bb.access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    bb.decl_access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    bb.has_prepared_param = true;
-    bb.prepared_param_type = 900u64;
-    bb.prepared_param_access = |control_flow_model|::ACCESS_SHARED_BORROW;
-    bb.prepared_param_mult = |control_flow_model|::MULT_UNRESTRICTED;
-    bb.prepared_proj_quals_valid = true;
-    bb.prepared_param_shape = ref8;
-    let bb_t4: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_borrowed_byte_argument(bb);
-    require_true(bb_t4.err == |roster_and_borrowed_calls|::RBC_OK && bb_t4.matched && bb_t4.target.source_kind == |structural_arguments|::ARG_SRC_PLACEMENT);
+    borrowed_byte.in_block_views_or_owned = false;
+    borrowed_byte.access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    borrowed_byte.decl_access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    borrowed_byte.has_prepared_param = true;
+    borrowed_byte.prepared_param_type = 900u64;
+    borrowed_byte.prepared_param_access = |control_flow_model|::ACCESS_SHARED_BORROW;
+    borrowed_byte.prepared_param_mult = |control_flow_model|::MULT_UNRESTRICTED;
+    borrowed_byte.prepared_proj_quals_valid = true;
+    borrowed_byte.prepared_param_shape = ref8;
+    let byte_tier4: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::lower_borrowed_byte_argument(borrowed_byte);
+    |test_support|::require_true(byte_tier4.err == |roster_and_borrowed_calls|::RBC_OK && byte_tier4.matched && byte_tier4.target.source_kind == |structural_arguments|::ARG_SRC_PLACEMENT);
 }
 
 public machine test_empty_block_params_and_missing_call_evidence()
@@ -1049,32 +813,25 @@ public machine test_empty_block_params_and_missing_call_evidence()
     reaches none
 {
     // 1. call_routing.omg (zeroed placement request fails closed)
-    mutable place_req: |call_routing|::PublishedScalarPlacementRequest;
-    let p_ok: bool8 = |call_routing|::validate_published_scalar_result_placement(place_req);
-    require_true(!p_ok);
-    place_req.single_register_zero_offset_matches_size = true;
-    require_true(|call_routing|::validate_published_scalar_result_placement(place_req));
+    mutable placement_request: |call_routing|::PublishedScalarPlacementRequest;
+    |test_support|::require_true(!|call_routing|::validate_published_scalar_result_placement(placement_request));
+    placement_request.single_register_zero_offset_matches_size = true;
+    |test_support|::require_true(|call_routing|::validate_published_scalar_result_placement(placement_request));
 
     // 2. control_flow_and_calls.omg (empty params -> 0 owned places)
     let empty_parameters: [|control_flow_model|::BlockParamSpec; 0] = [];
     mutable owned_output: [u64; 2];
-    let sum: |control_flow_model|::ClassifiedBlockParams = |control_flow_model|::classify_block_structural_params(
-        @empty_parameters[..],
-        @mutable owned_output[..]
-    );
-    require_true(sum.owned_count == 0u64);
+    |test_support|::require_true(|control_flow_model|::classify_block_structural_params(@empty_parameters[..], @mutable owned_output[..]).owned_count == 0u64);
 
     // 3. roster_and_borrowed_calls.omg (zeroed fixed array view spec fails closed / unmatched)
-    mutable fav: |roster_and_borrowed_calls|::FixedArrayViewSpec;
-    let fav_output: |roster_and_borrowed_calls|::TargetArgOut = |roster_and_borrowed_calls|::fixed_array_view_argument(fav);
-    require_true(!fav_output.matched);
+    mutable empty_view_spec: |roster_and_borrowed_calls|::FixedArrayViewSpec;
+    |test_support|::require_true(!|roster_and_borrowed_calls|::fixed_array_view_argument(empty_view_spec).matched);
 
     // 4. terminator.omg (zeroed cleanup action request)
-    mutable creq: |term|::CleanupActionRequest;
-    let c_ok: bool8 = |term|::validate_plain_home_cleanup_action(creq);
-    require_true(!c_ok);
-    creq.has_owned_root_type = true;
-    require_true(|term|::validate_plain_home_cleanup_action(creq));
+    mutable cleanup_request: |terminator|::CleanupActionRequest;
+    |test_support|::require_true(!|terminator|::validate_plain_home_cleanup_action(cleanup_request));
+    cleanup_request.has_owned_root_type = true;
+    |test_support|::require_true(|terminator|::validate_plain_home_cleanup_action(cleanup_request));
 }
 
 public machine test_dom_euler_tour_and_dominating_storage_scope_and_fail_closed()
@@ -1085,94 +842,46 @@ public machine test_dom_euler_tour_and_dominating_storage_scope_and_fail_closed(
     // Dominator tree: 0 -> {1, 3}, 1 -> {2}, 4 unreachable.
     let child_offsets: [u32; 6] = [0u32, 2u32, 3u32, 3u32, 3u32, 3u32];
     let child_targets: [u32; 3] = [1u32, 3u32, 2u32];
-    mutable tin: [u32; 5] = zero_value::<[u32; 5]>();
-    mutable tout: [u32; 5] = zero_value::<[u32; 5]>();
-    mutable stack_b: [u32; 10] = zero_value::<[u32; 10]>();
-    mutable stack_e: [bool8; 10] = zero_value::<[bool8; 10]>();
+    mutable euler_scratch: |test_support|::DomEulerScratch5;
 
-    require_true(|control_flow_model|::compute_dom_euler_tour(
-        @child_offsets[..],
-        @child_targets[..],
-        5u64,
-        0u64,
-        @mutable tin[..],
-        @mutable tout[..],
-        @mutable stack_b[..],
-        @mutable stack_e[..]
+    |test_support|::require_true(|test_support|::run_dom_euler_tour_5(@child_offsets[..], @child_targets[..], 0u64, 10u64, @mutable euler_scratch));
+    |test_support|::require_true(|control_flow_model|::dom_euler_is_reachable(@euler_scratch.tin[..], 0u64) && |control_flow_model|::dom_euler_is_reachable(
+        @euler_scratch.tin[..],
+        3u64
     ));
-    require_true(|control_flow_model|::dom_euler_is_reachable(@tin[..], 0u64) && |control_flow_model|::dom_euler_is_reachable(@tin[..], 3u64));
-    require_true(!|control_flow_model|::dom_euler_is_reachable(@tin[..], 4u64));
-    require_true(|control_flow_model|::dom_euler_dominates(@tin[..], @tout[..], 0u64, 2u64));
-    require_true(|control_flow_model|::dom_euler_strictly_dominates(@tin[..], @tout[..], 1u64, 2u64));
-    require_true(!|control_flow_model|::dom_euler_dominates(@tin[..], @tout[..], 1u64, 3u64));
-    require_true(!|control_flow_model|::dom_euler_dominates(@tin[..], @tout[..], 0u64, 4u64));
+    |test_support|::require_true(!|control_flow_model|::dom_euler_is_reachable(@euler_scratch.tin[..], 4u64));
+    |test_support|::require_true(|control_flow_model|::dom_euler_dominates(@euler_scratch.tin[..], @euler_scratch.tout[..], 0u64, 2u64));
+    |test_support|::require_true(|control_flow_model|::dom_euler_strictly_dominates(@euler_scratch.tin[..], @euler_scratch.tout[..], 1u64, 2u64));
+    |test_support|::require_true(!|control_flow_model|::dom_euler_dominates(@euler_scratch.tin[..], @euler_scratch.tout[..], 1u64, 3u64));
+    |test_support|::require_true(!|control_flow_model|::dom_euler_dominates(@euler_scratch.tin[..], @euler_scratch.tout[..], 0u64, 4u64));
 
     // EntryParam visible at all reachable blocks, never at unreachable block 4.
-    let entry_definition: |control_flow_model|::StorageDefRecord = |control_flow_model|::StorageDefRecord {
-        kind: |control_flow_model|::STORAGE_DEF_ENTRY_PARAM,
-        block_idx: 0u32
-    };
-    require_true(|control_flow_model|::storage_scope_contains(@tin[..], @tout[..], entry_definition, 2u64));
-    require_true(!|control_flow_model|::storage_scope_contains(@tin[..], @tout[..], entry_definition, 4u64));
+    let entry_definition: |control_flow_model|::StorageDefRecord = |test_support|::storage_definition(|control_flow_model|::STORAGE_DEF_ENTRY_PARAM, 0u32);
+    |test_support|::require_true(|control_flow_model|::storage_scope_contains(@euler_scratch.tin[..], @euler_scratch.tout[..], entry_definition, 2u64));
+    |test_support|::require_true(!|control_flow_model|::storage_scope_contains(@euler_scratch.tin[..], @euler_scratch.tout[..], entry_definition, 4u64));
 
     // BlockParam(1) visible at 1 and 2, not at 0 or 3.
-    let storage_definition_record_1: |control_flow_model|::StorageDefRecord = |control_flow_model|::StorageDefRecord {
-        kind: |control_flow_model|::STORAGE_DEF_BLOCK_PARAM,
-        block_idx: 1u32
-    };
-    require_true(|control_flow_model|::storage_scope_contains(@tin[..], @tout[..], storage_definition_record_1, 1u64));
-    require_true(|control_flow_model|::storage_scope_contains(@tin[..], @tout[..], storage_definition_record_1, 2u64));
-    require_true(!|control_flow_model|::storage_scope_contains(@tin[..], @tout[..], storage_definition_record_1, 0u64));
-    require_true(!|control_flow_model|::storage_scope_contains(@tin[..], @tout[..], storage_definition_record_1, 3u64));
+    let block_param_definition: |control_flow_model|::StorageDefRecord = |test_support|::storage_definition(|control_flow_model|::STORAGE_DEF_BLOCK_PARAM, 1u32);
+    |test_support|::require_true(|control_flow_model|::storage_scope_contains(@euler_scratch.tin[..], @euler_scratch.tout[..], block_param_definition, 1u64));
+    |test_support|::require_true(|control_flow_model|::storage_scope_contains(@euler_scratch.tin[..], @euler_scratch.tout[..], block_param_definition, 2u64));
+    |test_support|::require_true(!|control_flow_model|::storage_scope_contains(@euler_scratch.tin[..], @euler_scratch.tout[..], block_param_definition, 0u64));
+    |test_support|::require_true(!|control_flow_model|::storage_scope_contains(@euler_scratch.tin[..], @euler_scratch.tout[..], block_param_definition, 3u64));
 
     // OpResult(1) visible strictly at 2, NOT at block 1 itself or sibling 3.
-    let storage_definition_record_1_2: |control_flow_model|::StorageDefRecord = |control_flow_model|::StorageDefRecord {
-        kind: |control_flow_model|::STORAGE_DEF_OP_RESULT,
-        block_idx: 1u32
-    };
-    require_true(!|control_flow_model|::storage_scope_contains(@tin[..], @tout[..], storage_definition_record_1_2, 1u64));
-    require_true(|control_flow_model|::storage_scope_contains(@tin[..], @tout[..], storage_definition_record_1_2, 2u64));
-    require_true(!|control_flow_model|::storage_scope_contains(@tin[..], @tout[..], storage_definition_record_1_2, 3u64));
+    let op_result_definition: |control_flow_model|::StorageDefRecord = |test_support|::storage_definition(|control_flow_model|::STORAGE_DEF_OP_RESULT, 1u32);
+    |test_support|::require_true(!|control_flow_model|::storage_scope_contains(@euler_scratch.tin[..], @euler_scratch.tout[..], op_result_definition, 1u64));
+    |test_support|::require_true(|control_flow_model|::storage_scope_contains(@euler_scratch.tin[..], @euler_scratch.tout[..], op_result_definition, 2u64));
+    |test_support|::require_true(!|control_flow_model|::storage_scope_contains(@euler_scratch.tin[..], @euler_scratch.tout[..], op_result_definition, 3u64));
 
     // Absent definition fails closed.
-    let abs: |control_flow_model|::StorageDefRecord = |control_flow_model|::StorageDefRecord {
-        kind: |control_flow_model|::STORAGE_DEF_ABSENT,
-        block_idx: 0u32
-    };
-    require_true(!|control_flow_model|::storage_scope_contains(@tin[..], @tout[..], abs, 0u64));
+    let absent_definition: |control_flow_model|::StorageDefRecord = |test_support|::storage_definition(|control_flow_model|::STORAGE_DEF_ABSENT, 0u32);
+    |test_support|::require_true(!|control_flow_model|::storage_scope_contains(@euler_scratch.tin[..], @euler_scratch.tout[..], absent_definition, 0u64));
 
     // Fail-closed twins: OOB entry, undersized stack buffer, and cyclic child edge (1 -> 0).
-    require_true(!|control_flow_model|::compute_dom_euler_tour(
-        @child_offsets[..],
-        @child_targets[..],
-        5u64,
-        5u64,
-        @mutable tin[..],
-        @mutable tout[..],
-        @mutable stack_b[..],
-        @mutable stack_e[..]
-    ));
-    require_true(!|control_flow_model|::compute_dom_euler_tour(
-        @child_offsets[..],
-        @child_targets[..],
-        5u64,
-        0u64,
-        @mutable tin[..],
-        @mutable tout[..],
-        @mutable stack_b[0u64..8u64],
-        @mutable stack_e[0u64..8u64]
-    ));
-    let cyc_targets: [u32; 3] = [1u32, 3u32, 0u32];
-    require_true(!|control_flow_model|::compute_dom_euler_tour(
-        @child_offsets[..],
-        @cyc_targets[..],
-        5u64,
-        0u64,
-        @mutable tin[..],
-        @mutable tout[..],
-        @mutable stack_b[..],
-        @mutable stack_e[..]
-    ));
+    |test_support|::require_true(!|test_support|::run_dom_euler_tour_5(@child_offsets[..], @child_targets[..], 5u64, 10u64, @mutable euler_scratch));
+    |test_support|::require_true(!|test_support|::run_dom_euler_tour_5(@child_offsets[..], @child_targets[..], 0u64, 8u64, @mutable euler_scratch));
+    let cyclic_targets: [u32; 3] = [1u32, 3u32, 0u32];
+    |test_support|::require_true(!|test_support|::run_dom_euler_tour_5(@child_offsets[..], @cyclic_targets[..], 0u64, 10u64, @mutable euler_scratch));
 }
 
 public machine test_unbounded_cfg_adjacency_csr_and_topological_schedule()
@@ -1188,216 +897,52 @@ public machine test_unbounded_cfg_adjacency_csr_and_topological_schedule()
     // Total unique edges = 11 + 11 + 11 = 33.
     mutable blocks: [|control_flow_model|::BlockTermSpec; 24];
     mutable targets: [u64; 35];
-    init_24_block_fan_dag(@mutable blocks[..], @mutable targets[..], 0u64);
+    |test_support|::init_24_block_fan_dag(@mutable blocks[..], @mutable targets[..], 0u64);
 
-    mutable output_offsets: [u64; 25];
-    mutable outgoing: [u64; 33];
-    mutable in_offsets: [u64; 25];
-    mutable in_cursors: [u64; 24];
-    mutable incoming: [u64; 33];
-
+    mutable cfg_scratch: |test_support|::CfgAdjacencyScratch24;
     // A previous graph may have left the same tag in the cursor buffer.
-    in_cursors[1] = 1;
-    in_cursors[23] = 13;
-    let ok_sum: |control_flow_model|::CfgAdjacency = |control_flow_model|::build_cfg_adjacency(
-        @blocks[..],
-        @targets[..],
-        100u64,
-        @mutable output_offsets[..],
-        @mutable outgoing[..],
-        @mutable in_offsets[..],
-        @mutable in_cursors[..],
-        @mutable incoming[..]
-    );
-    require_true(ok_sum.error == |control_flow_model|::ERR_OK && ok_sum.entry_position == 0u64 && ok_sum.edge_count == 33u64);
-    require_true(output_offsets[0u64] == 0u64 && output_offsets[1u64] == 11u64 && output_offsets[24u64] == 33u64);
-    require_true(in_offsets[23u64] == 22u64 && in_offsets[24u64] == 33u64);
+    cfg_scratch.incoming_cursors[1u64] = 1u64;
+    cfg_scratch.incoming_cursors[23u64] = 13u64;
+    let summary: |control_flow_model|::CfgAdjacency = |test_support|::build_cfg_adjacency_24(@blocks[..], @targets[..], 33u64, @mutable cfg_scratch);
+    |test_support|::require_true(summary.error == |control_flow_model|::ERR_OK && summary.entry_position == 0u64 && summary.edge_count == 33u64);
+    |test_support|::require_true(cfg_scratch.output_offsets[0u64] == 0u64 && cfg_scratch.output_offsets[1u64] == 11u64 && cfg_scratch.output_offsets[24u64] == 33u64);
+    |test_support|::require_true(cfg_scratch.incoming_offsets[23u64] == 22u64 && cfg_scratch.incoming_offsets[24u64] == 33u64);
 
     // Valid topological order [0, 1, ..., 23] passes O(B+E) single-pass verifier.
     mutable order: [u64; 24];
-    init_identity_order(@mutable order[..], 0u64);
-    mutable seen: [bool8; 24];
-    require_true(|control_flow_model|::schedule_is_single_pass_topological(
-        ok_sum.entry_position,
-        @in_offsets[..],
-        @incoming[..],
+    |test_support|::init_identity_order(@mutable order[..], 0u64);
+    |test_support|::require_true(|control_flow_model|::schedule_is_single_pass_topological(
+        summary.entry_position,
+        @cfg_scratch.incoming_offsets[..],
+        @cfg_scratch.incoming[..33u64],
         @order[..],
         24u64,
-        @mutable seen[..]
+        @mutable cfg_scratch.seen[..]
     ));
 
     // Negative twin 1: swapping merge block 23 before predecessor 22 fails topological check.
     order[22u64] = 23u64;
     order[23u64] = 22u64;
-    require_true(!|control_flow_model|::schedule_is_single_pass_topological(
-        ok_sum.entry_position,
-        @in_offsets[..],
-        @incoming[..],
+    |test_support|::require_true(!|control_flow_model|::schedule_is_single_pass_topological(
+        summary.entry_position,
+        @cfg_scratch.incoming_offsets[..],
+        @cfg_scratch.incoming[..33u64],
         @order[..],
         24u64,
-        @mutable seen[..]
+        @mutable cfg_scratch.seen[..]
     ));
 
     // Negative twin 2: undersized incoming edge buffer (32 < 33) fails closed with ERR_EDGE_CAPACITY_EXCEEDED.
-    let capacity_error: |control_flow_model|::CfgAdjacency = |control_flow_model|::build_cfg_adjacency(
-        @blocks[..],
-        @targets[..],
-        100u64,
-        @mutable output_offsets[..],
-        @mutable outgoing[..],
-        @mutable in_offsets[..],
-        @mutable in_cursors[..],
-        @mutable incoming[0u64..32u64]
-    );
-    require_true(capacity_error.error == |control_flow_model|::ERR_EDGE_CAPACITY_EXCEEDED);
+    |test_support|::require_true(|test_support|::build_cfg_adjacency_24(@blocks[..], @targets[..], 32u64, @mutable cfg_scratch).error == |control_flow_model|::ERR_EDGE_CAPACITY_EXCEEDED);
 
     // Negative twin 3: backedge from block 23 to entry block 0 (id 100) fails closed with ERR_ENTRY_HAS_PREDECESSOR.
-    mutable targets_back: [u64; 36];
-    copy_35_targets(@targets[..], @mutable targets_back[..], 0u64);
-    targets_back[35u64] = 100u64;
-    blocks[23u64] = |control_flow_model|::BlockTermSpec {
-        block_id: 123u64,
-        target_start: 35u64,
-        target_count: 1u64,
-        term_kind: |control_flow_model|::TERM_JUMP
-    };
-    mutable out34: [u64; 34];
-    mutable in34: [u64; 34];
-    let back_error: |control_flow_model|::CfgAdjacency = |control_flow_model|::build_cfg_adjacency(
-        @blocks[..],
-        @targets_back[..],
-        100u64,
-        @mutable output_offsets[..],
-        @mutable out34[..],
-        @mutable in_offsets[..],
-        @mutable in_cursors[..],
-        @mutable in34[..]
-    );
-    require_true(back_error.error == |control_flow_model|::ERR_ENTRY_HAS_PREDECESSOR);
+    mutable targets_with_backedge: [u64; 36];
+    |test_support|::copy_35_targets(@targets[..], @mutable targets_with_backedge[..], 0u64);
+    targets_with_backedge[35u64] = 100u64;
+    blocks[23u64] = |test_support|::block_term(123u64, |control_flow_model|::TERM_JUMP, 35u64, 1u64);
+    |test_support|::require_true(|test_support|::build_cfg_adjacency_24(@blocks[..], @targets_with_backedge[..], 34u64, @mutable cfg_scratch).error == |control_flow_model|::ERR_ENTRY_HAS_PREDECESSOR);
 
     // Negative twin 4: unsorted block ID at index 23 fails closed with ERR_UNSORTED_BLOCKS.
     blocks[23u64].block_id = 122u64;
-    let sort_error: |control_flow_model|::CfgAdjacency = |control_flow_model|::build_cfg_adjacency(
-        @blocks[..],
-        @targets_back[..],
-        100u64,
-        @mutable output_offsets[..],
-        @mutable out34[..],
-        @mutable in_offsets[..],
-        @mutable in_cursors[..],
-        @mutable in34[..]
-    );
-    require_true(sort_error.error == |control_flow_model|::ERR_UNSORTED_BLOCKS);
-
-    machine init_24_block_fan_dag(
-        blks: @mutable [|control_flow_model|::BlockTermSpec],
-        tgts: @mutable [u64],
-        index: u64
-    )
-        requires blks.length == 24u64 && tgts.length == 35u64 && index <= 24u64
-        terminates by 24u64 - index
-    {
-        match index < 24u64 {
-            false -> {},
-            true -> {
-                match index == 0u64 {
-                    true -> {
-                        init_entry_targets(tgts, 0u64);
-                        tgts[11u64] = 101u64;
-                        tgts[12u64] = 111u64;
-                        blks[0u64] = |control_flow_model|::BlockTermSpec {
-                            block_id: 100u64,
-                            target_start: 0u64,
-                            target_count: 13u64,
-                            term_kind: |control_flow_model|::TERM_CASE
-                        };
-                    },
-                    false ->
-                        match index <= 11u64 {
-                            true -> {
-                                let tpos: u64 = 12u64 + index;
-                                tgts[tpos] = 111u64 + index;
-                                blks[index] = |control_flow_model|::BlockTermSpec {
-                                    block_id: 100u64 + index,
-                                    target_start: tpos,
-                                    target_count: 1u64,
-                                    term_kind: |control_flow_model|::TERM_JUMP
-                                };
-                            },
-                            false ->
-                                match index <= 22u64 {
-                                    true -> {
-                                        let tpos: u64 = 12u64 + index;
-                                        tgts[tpos] = 123u64;
-                                        blks[index] = |control_flow_model|::BlockTermSpec {
-                                            block_id: 100u64 + index,
-                                            target_start: tpos,
-                                            target_count: 1u64,
-                                            term_kind: |control_flow_model|::TERM_JUMP
-                                        };
-                                    },
-                                    false -> {
-                                        blks[23u64] = |control_flow_model|::BlockTermSpec {
-                                            block_id: 123u64,
-                                            target_start: 35u64,
-                                            target_count: 0u64,
-                                            term_kind: |control_flow_model|::TERM_RETURN_OR_EXIT
-                                        };
-                                    }
-                                }
-                        }
-                };
-                init_24_block_fan_dag(blks, tgts, index + 1u64)
-            }
-        };
-    }
-
-    machine init_entry_targets(
-        tgts: @mutable [u64],
-        key: u64
-    )
-        requires tgts.length == 35u64 && key <= 11u64
-        terminates by 11u64 - key
-    {
-        match key < 11u64 {
-            false -> {},
-            true -> {
-                tgts[key] = 101u64 + key;
-                init_entry_targets(tgts, key + 1u64)
-            }
-        };
-    }
-
-    machine init_identity_order(
-        array: @mutable [u64],
-        index: u64
-    )
-        requires array.length == 24u64 && index <= 24u64
-        terminates by 24u64 - index
-    {
-        match index < 24u64 {
-            false -> {},
-            true -> {
-                array[index] = index;
-                init_identity_order(array, index + 1u64)
-            }
-        };
-    }
-
-    machine copy_35_targets(
-        source: @[u64],
-        destination: @mutable [u64],
-        index: u64
-    )
-        requires source.length == 35u64 && destination.length == 36u64 && index <= 35u64
-        terminates by 35u64 - index
-    {
-        match index < 35u64 {
-            false -> {},
-            true -> {
-                destination[index] = source[index];
-                copy_35_targets(source, destination, index + 1u64)
-            }
-        };
-    }
+    |test_support|::require_true(|test_support|::build_cfg_adjacency_24(@blocks[..], @targets_with_backedge[..], 34u64, @mutable cfg_scratch).error == |control_flow_model|::ERR_UNSORTED_BLOCKS);
 }

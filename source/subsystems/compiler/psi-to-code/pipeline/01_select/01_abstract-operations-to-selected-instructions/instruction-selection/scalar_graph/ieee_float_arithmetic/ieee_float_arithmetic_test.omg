@@ -1,4 +1,5 @@
 use ieee_float_arithmetic.omg;
+use ieee_float_arithmetic_support_test.omg as test_support;
 use ieee_float_lowering.omg;
 
 public trait IeeeFloatArithmeticTests {
@@ -14,26 +15,6 @@ public machine run_ieee_float_arithmetic_test<const Test: IeeeFloatArithmeticTes
     Test();
 }
 
-machine require_true(
-    condition: bool8
-)
-    crashes? Trap
-{
-    transition condition {
-        true -> ok(),
-        _ -> fail()
-    }
-
-    machine ok() {
-    }
-
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
-    }
-}
-
 public machine test_residency_caps_op_classification_and_barrier_propagation()
     satisfies IeeeFloatArithmeticTests::run
     crashes? Trap
@@ -42,9 +23,9 @@ public machine test_residency_caps_op_classification_and_barrier_propagation()
         |ieee_float_arithmetic|::ARCH_AARCH64,
         |ieee_float_arithmetic|::FMT_MACHO
     );
-    require_true(arm_caps.max_pure_vec_live == 12u64 && arm_caps.max_live_gpr_shadows == 12u64 && arm_caps.max_float64_block_params == 6u64);
+    |test_support|::require_true(arm_caps.max_pure_vec_live == 12u64 && arm_caps.max_live_gpr_shadows == 12u64 && arm_caps.max_float64_block_params == 6u64);
 
-    require_true(|ieee_float_arithmetic|::allow_float64_residency(
+    |test_support|::require_true(|ieee_float_arithmetic|::allow_float64_residency(
         |ieee_float_arithmetic|::ARCH_X86_64,
         |ieee_float_arithmetic|::FMT_COFF,
         true,
@@ -53,7 +34,7 @@ public machine test_residency_caps_op_classification_and_barrier_propagation()
         false,
         false
     ));
-    require_true(!|ieee_float_arithmetic|::allow_float64_residency(
+    |test_support|::require_true(!|ieee_float_arithmetic|::allow_float64_residency(
         |ieee_float_arithmetic|::ARCH_X86_64,
         |ieee_float_arithmetic|::FMT_COFF,
         true,
@@ -62,7 +43,7 @@ public machine test_residency_caps_op_classification_and_barrier_propagation()
         false,
         false
     ));
-    require_true(!|ieee_float_arithmetic|::allow_float64_residency(
+    |test_support|::require_true(!|ieee_float_arithmetic|::allow_float64_residency(
         |ieee_float_arithmetic|::ARCH_X86_64,
         |ieee_float_arithmetic|::FMT_COFF,
         true,
@@ -71,7 +52,7 @@ public machine test_residency_caps_op_classification_and_barrier_propagation()
         false,
         true
     ));
-    require_true(!|ieee_float_arithmetic|::allow_float64_residency(
+    |test_support|::require_true(!|ieee_float_arithmetic|::allow_float64_residency(
         |ieee_float_arithmetic|::ARCH_X86_64,
         |ieee_float_arithmetic|::FMT_ELF,
         true,
@@ -80,407 +61,280 @@ public machine test_residency_caps_op_classification_and_barrier_propagation()
         true,
         false
     ));
-    let win_caps: |ieee_float_arithmetic|::FloatResidencyCaps = |ieee_float_arithmetic|::target_float_residency_caps(
+
+    let windows_caps: |ieee_float_arithmetic|::FloatResidencyCaps = |ieee_float_arithmetic|::target_float_residency_caps(
         |ieee_float_arithmetic|::ARCH_X86_64,
         |ieee_float_arithmetic|::FMT_COFF
     );
-    require_true(win_caps.max_pure_vec_live == 6u64 && win_caps.max_float64_block_params == 6u64 && win_caps.max_float64_entry_params == 4u64);
+    |test_support|::require_true(windows_caps.max_pure_vec_live == 6u64 && windows_caps.max_float64_block_params == 6u64 && windows_caps.max_float64_entry_params == 4u64);
 
     let sysv_caps: |ieee_float_arithmetic|::FloatResidencyCaps = |ieee_float_arithmetic|::target_float_residency_caps(
         |ieee_float_arithmetic|::ARCH_X86_64,
         |ieee_float_arithmetic|::FMT_ELF
     );
-    require_true(sysv_caps.max_float64_block_params == 4u64 && sysv_caps.max_float64_intra_block == 3u64 && sysv_caps.max_float64_entry_params == 2u64);
+    |test_support|::require_true(sysv_caps.max_float64_block_params == 4u64 && sysv_caps.max_float64_intra_block == 3u64 && sysv_caps.max_float64_entry_params == 2u64);
 
-    require_true(|ieee_float_arithmetic|::is_register_float_placement(true, 1u64, true, 0u32, 8u32, 8u32));
-    require_true(!|ieee_float_arithmetic|::is_register_float_placement(true, 1u64, true, 0u32, 16u32, 16u32));
-    require_true(|ieee_float_arithmetic|::classify_supported_float_op(true, |ieee_float_arithmetic|::FLOAT_OP_ADD, 2u64) == |ieee_float_arithmetic|::SUPPORTED_BINARY);
-    require_true(|ieee_float_arithmetic|::classify_supported_float_op(true, |ieee_float_arithmetic|::FLOAT_OP_SQUARE_ROOT, 1u64) == |ieee_float_arithmetic|::SUPPORTED_UNARY);
-    require_true(|ieee_float_arithmetic|::classify_supported_float_op(true, |ieee_float_arithmetic|::FLOAT_OP_COMPARE_ORDERED, 2u64) == |ieee_float_arithmetic|::SUPPORTED_COMPARE);
-    require_true(|ieee_float_arithmetic|::classify_supported_float_op(false, |ieee_float_arithmetic|::FLOAT_OP_ADD, 2u64) == |ieee_float_arithmetic|::SUPPORTED_NONE);
+    |test_support|::require_true(|ieee_float_arithmetic|::is_register_float_placement(true, 1u64, true, 0u32, 8u32, 8u32));
+    |test_support|::require_true(!|ieee_float_arithmetic|::is_register_float_placement(true, 1u64, true, 0u32, 16u32, 16u32));
+    |test_support|::require_true(|ieee_float_arithmetic|::classify_supported_float_op(true, |ieee_float_arithmetic|::FLOAT_OP_ADD, 2u64) == |ieee_float_arithmetic|::SUPPORTED_BINARY);
+    |test_support|::require_true(|ieee_float_arithmetic|::classify_supported_float_op(true, |ieee_float_arithmetic|::FLOAT_OP_SQUARE_ROOT, 1u64) == |ieee_float_arithmetic|::SUPPORTED_UNARY);
+    |test_support|::require_true(|ieee_float_arithmetic|::classify_supported_float_op(true, |ieee_float_arithmetic|::FLOAT_OP_COMPARE_ORDERED, 2u64) == |ieee_float_arithmetic|::SUPPORTED_COMPARE);
+    |test_support|::require_true(|ieee_float_arithmetic|::classify_supported_float_op(false, |ieee_float_arithmetic|::FLOAT_OP_ADD, 2u64) == |ieee_float_arithmetic|::SUPPORTED_NONE);
 
     // CFG: B0 -> {B1, B2}, B1 (barrier) -> B3, B2 (clean) -> B3.
-    // B3 is reachable after a barrier through B1; B0, B1, B2 are clean at entry.
     let blocks: [|ieee_float_arithmetic|::CfgBlockSuccessors; 4] = [
-        |ieee_float_arithmetic|::CfgBlockSuccessors { succ_start: 0u64, succ_count: 2u64 },
-        |ieee_float_arithmetic|::CfgBlockSuccessors { succ_start: 2u64, succ_count: 1u64 },
-        |ieee_float_arithmetic|::CfgBlockSuccessors { succ_start: 3u64, succ_count: 1u64 },
-        |ieee_float_arithmetic|::CfgBlockSuccessors { succ_start: 4u64, succ_count: 0u64 }
+        |test_support|::cfg_block(0u64, 2u64),
+        |test_support|::cfg_block(2u64, 1u64),
+        |test_support|::cfg_block(3u64, 1u64),
+        |test_support|::cfg_block(4u64, 0u64)
     ];
-    let succ_pool: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
+    let successor_pool: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
     let has_barrier: [bool8; 4] = [false, true, false, false];
     mutable after_barrier: [bool8; 4];
-    mutable queued4: [bool8; 4];
-    mutable worklist4: [u64; 4];
-    let rounds: u64 = |ieee_float_arithmetic|::propagate_barrier_to_block_entries_with_scratch(
+    mutable barrier_scratch: |test_support|::BarrierScratch260;
+    let rounds: u64 = |test_support|::run_barrier_propagation(
         @blocks[..],
-        @succ_pool[..],
+        @successor_pool[..],
         @has_barrier[..],
         @mutable after_barrier[..],
-        @mutable queued4[..],
-        @mutable worklist4[..]
+        @mutable barrier_scratch
     );
-    require_true(rounds >= 1u64);
-    require_true(!after_barrier[0u64] && !after_barrier[1u64] && !after_barrier[2u64] && after_barrier[3u64]);
+    |test_support|::require_true(rounds >= 1u64);
+    |test_support|::require_true(!after_barrier[0u64] && !after_barrier[1u64] && !after_barrier[2u64] && after_barrier[3u64]);
 
     // Loop backedge from B2 -> B1 marks B1 as after-barrier at entry while B0 stays clean.
     let loop_blocks: [|ieee_float_arithmetic|::CfgBlockSuccessors; 3] = [
-        |ieee_float_arithmetic|::CfgBlockSuccessors { succ_start: 0u64, succ_count: 1u64 },
-        |ieee_float_arithmetic|::CfgBlockSuccessors { succ_start: 1u64, succ_count: 1u64 },
-        |ieee_float_arithmetic|::CfgBlockSuccessors { succ_start: 2u64, succ_count: 1u64 }
+        |test_support|::cfg_block(0u64, 1u64),
+        |test_support|::cfg_block(1u64, 1u64),
+        |test_support|::cfg_block(2u64, 1u64)
     ];
-    let loop_succ_pool: [u64; 3] = [1u64, 2u64, 1u64];
+    let loop_successor_pool: [u64; 3] = [1u64, 2u64, 1u64];
     let loop_barriers: [bool8; 3] = [false, true, false];
     mutable loop_after: [bool8; 3];
-    let loop_visited: u64 = |ieee_float_arithmetic|::propagate_barrier_to_block_entries_with_scratch(
+    let loop_visited: u64 = |test_support|::run_barrier_propagation(
         @loop_blocks[..],
-        @loop_succ_pool[..],
+        @loop_successor_pool[..],
         @loop_barriers[..],
         @mutable loop_after[..],
-        @mutable queued4[..],
-        @mutable worklist4[..]
+        @mutable barrier_scratch
     );
-    require_true(loop_visited == 2u64);
-    require_true(!loop_after[0u64] && loop_after[1u64] && loop_after[2u64]);
+    |test_support|::require_true(loop_visited == 2u64);
+    |test_support|::require_true(!loop_after[0u64] && loop_after[1u64] && loop_after[2u64]);
 }
 
 public machine test_interval_pressure_packer_float64_propagation_and_shadow_eviction()
     satisfies IeeeFloatArithmeticTests::run
     crashes? Trap
 {
-    // Greedy interval pressure packing with cap=2:
-    // - v10: [0, 4] (admitted, pressure=1 on 0..=4)
-    // - v11: [1, 3] (admitted, pressure=2 on 1..=3)
-    // - v12: [2, 5] (rejected: pressure[2] == 2)
-    // - v13: [4, 5] (admitted: pressure[4] == 1 < 2, pressure[5] == 0 < 2)
     let intervals: [|ieee_float_arithmetic|::IntraBlockFloatInterval; 4] = [
-        |ieee_float_arithmetic|::IntraBlockFloatInterval {
-            value_id: 12u32,
-            def_index: 2u32,
-            last_use_index: 5u32,
-            eligible: true
-        },
-        |ieee_float_arithmetic|::IntraBlockFloatInterval {
-            value_id: 10u32,
-            def_index: 0u32,
-            last_use_index: 4u32,
-            eligible: true
-        },
-        |ieee_float_arithmetic|::IntraBlockFloatInterval {
-            value_id: 13u32,
-            def_index: 4u32,
-            last_use_index: 5u32,
-            eligible: true
-        },
-        |ieee_float_arithmetic|::IntraBlockFloatInterval {
-            value_id: 11u32,
-            def_index: 1u32,
-            last_use_index: 3u32,
-            eligible: true
-        }
+        |test_support|::float_interval(12u32, 2u32, 5u32, true),
+        |test_support|::float_interval(10u32, 0u32, 4u32, true),
+        |test_support|::float_interval(13u32, 4u32, 5u32, true),
+        |test_support|::float_interval(11u32, 1u32, 3u32, true)
     ];
-    mutable order_scratch: [u64; 4];
-    mutable pressure: [u64; 6];
-    mutable selected: [u32; 4];
-    let packed_count: u64 = |ieee_float_arithmetic|::pack_intra_block_float_candidates_with_order(
-        @intervals[..],
-        6u64,
-        2u64,
-        @mutable order_scratch[..],
-        @mutable pressure[..],
-        @mutable selected[..]
-    );
-    require_true(packed_count == 3u64);
-    require_true(selected[0u64] == 10u32 && selected[1u64] == 11u32 && selected[2u64] == 13u32);
+    mutable pack_scratch: |test_support|::PackScratch80;
+    let packed_count: u64 = |test_support|::run_pack_intervals(@intervals[..], 6u64, 2u64, @mutable pack_scratch);
+    |test_support|::require_true(packed_count == 3u64);
+    |test_support|::require_true(pack_scratch.selected[0u64] == 10u32 && pack_scratch.selected[1u64] == 11u32 && pack_scratch.selected[2u64] == 13u32);
 
     // Backward FP-use propagation: slot 0 -> slot 1 -> slot 2 (has_fp_use=true), slot 3 unsupported.
-    mutable cands: [|ieee_float_arithmetic|::Float64CandidateRow; 4] = [
-        |ieee_float_arithmetic|::Float64CandidateRow {
-            value_id: 1u32,
-            origin_kind: |ieee_float_arithmetic|::ORIGIN_ENTRY_PARAM,
-            block_index: 0u32,
-            def_index: 0u32,
-            last_use_index: 0u32,
-            used_in_other_block: false,
-            has_fp_use: false,
-            unsupported: false
-        },
-        |ieee_float_arithmetic|::Float64CandidateRow {
-            value_id: 2u32,
-            origin_kind: |ieee_float_arithmetic|::ORIGIN_BLOCK_PARAM,
-            block_index: 1u32,
-            def_index: 0u32,
-            last_use_index: 0u32,
-            used_in_other_block: false,
-            has_fp_use: false,
-            unsupported: false
-        },
-        |ieee_float_arithmetic|::Float64CandidateRow {
-            value_id: 3u32,
-            origin_kind: |ieee_float_arithmetic|::ORIGIN_BLOCK_PARAM,
-            block_index: 2u32,
-            def_index: 0u32,
-            last_use_index: 0u32,
-            used_in_other_block: false,
-            has_fp_use: true,
-            unsupported: false
-        },
-        |ieee_float_arithmetic|::Float64CandidateRow {
-            value_id: 4u32,
-            origin_kind: |ieee_float_arithmetic|::ORIGIN_INTRA_BLOCK,
-            block_index: 2u32,
-            def_index: 1u32,
-            last_use_index: 2u32,
-            used_in_other_block: false,
-            has_fp_use: false,
-            unsupported: true
-        }
+    mutable candidates: [|ieee_float_arithmetic|::Float64CandidateRow; 4] = [
+        |test_support|::float64_candidate(1u32, |ieee_float_arithmetic|::ORIGIN_ENTRY_PARAM, 0u32, false, false),
+        |test_support|::float64_candidate(2u32, |ieee_float_arithmetic|::ORIGIN_BLOCK_PARAM, 1u32, false, false),
+        |test_support|::float64_candidate(3u32, |ieee_float_arithmetic|::ORIGIN_BLOCK_PARAM, 2u32, true, false),
+        |test_support|::float64_candidate(4u32, |ieee_float_arithmetic|::ORIGIN_INTRA_BLOCK, 2u32, false, true)
     ];
+    candidates[3u64].def_index = 1u32;
+    candidates[3u64].last_use_index = 2u32;
     let edges: [|ieee_float_arithmetic|::Float64BindingEdge; 3] = [
         |ieee_float_arithmetic|::Float64BindingEdge { arg_slot: 0u32, param_slot: 1u32 },
         |ieee_float_arithmetic|::Float64BindingEdge { arg_slot: 1u32, param_slot: 2u32 },
         |ieee_float_arithmetic|::Float64BindingEdge { arg_slot: 3u32, param_slot: 2u32 }
     ];
-    mutable fp_worklist: [u64; 4];
-    mutable fp_offsets: [u64; 5];
-    mutable fp_cursors: [u64; 4];
-    mutable fp_rev_args: [u64; 4];
-    let prop_rounds: u64 = |ieee_float_arithmetic|::propagate_float64_fp_uses_with_scratch(
-        @edges[..],
-        @mutable cands[..],
-        @mutable fp_worklist[..],
-        @mutable fp_offsets[..],
-        @mutable fp_cursors[..],
-        @mutable fp_rev_args[..]
-    );
-    require_true(prop_rounds >= 2u64);
-    require_true(cands[0u64].has_fp_use && cands[1u64].has_fp_use && cands[2u64].has_fp_use && !cands[3u64].has_fp_use);
+    mutable prop_scratch: |test_support|::Float64PropScratch260;
+    let prop_rounds: u64 = |test_support|::run_float64_propagation(@edges[..], @mutable candidates[..], @mutable prop_scratch);
+    |test_support|::require_true(prop_rounds >= 2u64);
+    |test_support|::require_true(candidates[0u64].has_fp_use && candidates[1u64].has_fp_use && candidates[2u64].has_fp_use && !candidates[3u64].has_fp_use);
 
     // FIFO GPR shadow eviction preserving vec_only entries when cap=2.
     mutable live: [|ieee_float_arithmetic|::LiveFloatEntry; 5];
-    let n1: u64 = |ieee_float_arithmetic|::insert_live_float_with_shadow_cap(
+    let count_one: u64 = |ieee_float_arithmetic|::insert_live_float_with_shadow_cap(
         @mutable live[..],
         0u64,
-        |ieee_float_arithmetic|::LiveFloatEntry { value_id: 1u32, register_id: 10u32, vec_only: true },
+        |test_support|::live_float(1u32, 10u32, true),
         2u64
     );
-    let n2: u64 = |ieee_float_arithmetic|::insert_live_float_with_shadow_cap(
+    let count_two: u64 = |ieee_float_arithmetic|::insert_live_float_with_shadow_cap(
         @mutable live[..],
-        n1,
-        |ieee_float_arithmetic|::LiveFloatEntry { value_id: 2u32, register_id: 11u32, vec_only: false },
+        count_one,
+        |test_support|::live_float(2u32, 11u32, false),
         2u64
     );
-    let n3: u64 = |ieee_float_arithmetic|::insert_live_float_with_shadow_cap(
+    let count_three: u64 = |ieee_float_arithmetic|::insert_live_float_with_shadow_cap(
         @mutable live[..],
-        n2,
-        |ieee_float_arithmetic|::LiveFloatEntry { value_id: 3u32, register_id: 12u32, vec_only: false },
+        count_two,
+        |test_support|::live_float(3u32, 12u32, false),
         2u64
     );
-    // Inserting 3rd shadow evicts shadow value_id=2 while keeping vec_only value_id=1.
-    let n4: u64 = |ieee_float_arithmetic|::insert_live_float_with_shadow_cap(
+    let count_four: u64 = |ieee_float_arithmetic|::insert_live_float_with_shadow_cap(
         @mutable live[..],
-        n3,
-        |ieee_float_arithmetic|::LiveFloatEntry { value_id: 4u32, register_id: 13u32, vec_only: false },
+        count_three,
+        |test_support|::live_float(4u32, 13u32, false),
         2u64
     );
-    require_true(n4 == 3u64);
-    require_true(live[0u64].value_id == 1u32 && live[1u64].value_id == 3u32 && live[2u64].value_id == 4u32);
+    |test_support|::require_true(count_four == 3u64);
+    |test_support|::require_true(live[0u64].value_id == 1u32 && live[1u64].value_id == 3u32 && live[2u64].value_id == 4u32);
 }
 
 public machine test_barrier_and_float64_zero_round_fast_exits()
     satisfies IeeeFloatArithmeticTests::run
     crashes? Trap
 {
-    // Barrier-free CFG skips fixpoint sweep completely (0 rounds) and leaves all entries clean.
     let blocks: [|ieee_float_arithmetic|::CfgBlockSuccessors; 3] = [
-        |ieee_float_arithmetic|::CfgBlockSuccessors { succ_start: 0u64, succ_count: 1u64 },
-        |ieee_float_arithmetic|::CfgBlockSuccessors { succ_start: 1u64, succ_count: 1u64 },
-        |ieee_float_arithmetic|::CfgBlockSuccessors { succ_start: 2u64, succ_count: 0u64 }
+        |test_support|::cfg_block(0u64, 1u64),
+        |test_support|::cfg_block(1u64, 1u64),
+        |test_support|::cfg_block(2u64, 0u64)
     ];
-    let succ_pool: [u64; 2] = [1u64, 2u64];
+    let successor_pool: [u64; 2] = [1u64, 2u64];
     let no_barriers: [bool8; 3] = [false, false, false];
     mutable after_barrier: [bool8; 3] = [true, true, true];
-    mutable queued3: [bool8; 3];
-    mutable worklist3: [u64; 3];
-    let barrier_rounds: u64 = |ieee_float_arithmetic|::propagate_barrier_to_block_entries_with_scratch(
+    mutable barrier_scratch: |test_support|::BarrierScratch260;
+    let barrier_rounds: u64 = |test_support|::run_barrier_propagation(
         @blocks[..],
-        @succ_pool[..],
+        @successor_pool[..],
         @no_barriers[..],
         @mutable after_barrier[..],
-        @mutable queued3[..],
-        @mutable worklist3[..]
+        @mutable barrier_scratch
     );
-    require_true(barrier_rounds == 0u64);
-    require_true(!after_barrier[0u64] && !after_barrier[1u64] && !after_barrier[2u64]);
+    |test_support|::require_true(barrier_rounds == 0u64);
+    |test_support|::require_true(!after_barrier[0u64] && !after_barrier[1u64] && !after_barrier[2u64]);
 
     // When no supported candidate has an FP use, backward propagation exits in 0 rounds.
     mutable unseeded: [|ieee_float_arithmetic|::Float64CandidateRow; 2] = [
-        |ieee_float_arithmetic|::Float64CandidateRow {
-            value_id: 10u32,
-            origin_kind: |ieee_float_arithmetic|::ORIGIN_ENTRY_PARAM,
-            block_index: 0u32,
-            def_index: 0u32,
-            last_use_index: 0u32,
-            used_in_other_block: false,
-            has_fp_use: false,
-            unsupported: false
-        },
-        |ieee_float_arithmetic|::Float64CandidateRow {
-            value_id: 11u32,
-            origin_kind: |ieee_float_arithmetic|::ORIGIN_BLOCK_PARAM,
-            block_index: 1u32,
-            def_index: 0u32,
-            last_use_index: 0u32,
-            used_in_other_block: false,
-            has_fp_use: true,
-            unsupported: true
-        }
+        |test_support|::float64_candidate(10u32, |ieee_float_arithmetic|::ORIGIN_ENTRY_PARAM, 0u32, false, false),
+        |test_support|::float64_candidate(11u32, |ieee_float_arithmetic|::ORIGIN_BLOCK_PARAM, 1u32, true, true)
     ];
     let edges: [|ieee_float_arithmetic|::Float64BindingEdge; 1] = [|ieee_float_arithmetic|::Float64BindingEdge { arg_slot: 0u32, param_slot: 1u32 }];
-    mutable fp_worklist: [u64; 2];
-    mutable fp_offsets: [u64; 3];
-    mutable fp_cursors: [u64; 2];
-    mutable fp_rev_args: [u64; 1];
-    let prop_rounds: u64 = |ieee_float_arithmetic|::propagate_float64_fp_uses_with_scratch(
-        @edges[..],
-        @mutable unseeded[..],
-        @mutable fp_worklist[..],
-        @mutable fp_offsets[..],
-        @mutable fp_cursors[..],
-        @mutable fp_rev_args[..]
-    );
-    require_true(prop_rounds == 0u64 && !unseeded[0u64].has_fp_use);
+    mutable prop_scratch: |test_support|::Float64PropScratch260;
+    let prop_rounds: u64 = |test_support|::run_float64_propagation(@edges[..], @mutable unseeded[..], @mutable prop_scratch);
+    |test_support|::require_true(prop_rounds == 0u64 && !unseeded[0u64].has_fp_use);
 
-    // Sorted entry_entries insert & lookup (mirrors LiveFloatRegisters::insert_entry / lookup_with_site).
+    // Sorted entry_entries insert & lookup.
     mutable entry_floats: [|ieee_float_arithmetic|::LiveFloatEntry; 4] = [
-        |ieee_float_arithmetic|::LiveFloatEntry { value_id: 0u32, register_id: 0u32, vec_only: true },
-        |ieee_float_arithmetic|::LiveFloatEntry { value_id: 0u32, register_id: 0u32, vec_only: true },
-        |ieee_float_arithmetic|::LiveFloatEntry { value_id: 0u32, register_id: 0u32, vec_only: true },
-        |ieee_float_arithmetic|::LiveFloatEntry { value_id: 0u32, register_id: 0u32, vec_only: true }
+        |test_support|::live_float(0u32, 0u32, true),
+        |test_support|::live_float(0u32, 0u32, true),
+        |test_support|::live_float(0u32, 0u32, true),
+        |test_support|::live_float(0u32, 0u32, true)
     ];
-    let e1: u64 = |ieee_float_arithmetic|::insert_entry_float_sorted(
+    let entry_count_one: u64 = |ieee_float_arithmetic|::insert_entry_float_sorted(
         @mutable entry_floats[..],
         0u64,
-        |ieee_float_arithmetic|::LiveFloatEntry { value_id: 12u32, register_id: 5u32, vec_only: true }
+        |test_support|::live_float(12u32, 5u32, true)
     );
-    let e2: u64 = |ieee_float_arithmetic|::insert_entry_float_sorted(
+    let entry_count_two: u64 = |ieee_float_arithmetic|::insert_entry_float_sorted(
         @mutable entry_floats[..],
-        e1,
-        |ieee_float_arithmetic|::LiveFloatEntry { value_id: 4u32, register_id: 2u32, vec_only: true }
+        entry_count_one,
+        |test_support|::live_float(4u32, 2u32, true)
     );
-    let e3: u64 = |ieee_float_arithmetic|::insert_entry_float_sorted(
+    let entry_count_three: u64 = |ieee_float_arithmetic|::insert_entry_float_sorted(
         @mutable entry_floats[..],
-        e2,
-        |ieee_float_arithmetic|::LiveFloatEntry { value_id: 8u32, register_id: 3u32, vec_only: true }
+        entry_count_two,
+        |test_support|::live_float(8u32, 3u32, true)
     );
-    require_true(e3 == 3u64);
-    let f4: u64 = |ieee_float_arithmetic|::lookup_entry_float_sorted(@entry_floats[..], e3, 4u32);
-    let f8: u64 = |ieee_float_arithmetic|::lookup_entry_float_sorted(@entry_floats[..], e3, 8u32);
-    let f12: u64 = |ieee_float_arithmetic|::lookup_entry_float_sorted(@entry_floats[..], e3, 12u32);
-    let f99: u64 = |ieee_float_arithmetic|::lookup_entry_float_sorted(@entry_floats[..], e3, 99u32);
-    require_true(f4 == 0u64 && entry_floats[f4].register_id == 2u32);
-    require_true(f8 == 1u64 && entry_floats[f8].register_id == 3u32);
-    require_true(f12 == 2u64 && entry_floats[f12].register_id == 5u32);
-    require_true(f99 == 3u64);
+    |test_support|::require_true(entry_count_three == 3u64);
+    let slot_four: u64 = |ieee_float_arithmetic|::lookup_entry_float_sorted(@entry_floats[..], entry_count_three, 4u32);
+    let slot_eight: u64 = |ieee_float_arithmetic|::lookup_entry_float_sorted(@entry_floats[..], entry_count_three, 8u32);
+    let slot_twelve: u64 = |ieee_float_arithmetic|::lookup_entry_float_sorted(@entry_floats[..], entry_count_three, 12u32);
+    let slot_missing: u64 = |ieee_float_arithmetic|::lookup_entry_float_sorted(@entry_floats[..], entry_count_three, 99u32);
+    |test_support|::require_true(slot_four == 0u64 && entry_floats[slot_four].register_id == 2u32);
+    |test_support|::require_true(slot_eight == 1u64 && entry_floats[slot_eight].register_id == 3u32);
+    |test_support|::require_true(slot_twelve == 2u64 && entry_floats[slot_twelve].register_id == 5u32);
+    |test_support|::require_true(slot_missing == 3u64);
 }
 
 public machine test_ieee_float_arithmetic_fail_closed_boundaries()
     satisfies IeeeFloatArithmeticTests::run
     crashes? Trap
 {
-    // 1. Unknown architecture or object format yields zero residency caps.
     let other_caps: |ieee_float_arithmetic|::FloatResidencyCaps = |ieee_float_arithmetic|::target_float_residency_caps(
         |ieee_float_arithmetic|::ARCH_OTHER,
         |ieee_float_arithmetic|::FMT_ELF
     );
-    require_true(other_caps.max_pure_vec_live == 0u64 && other_caps.max_live_gpr_shadows == 0u64 && other_caps.max_float64_block_params == 0u64);
-    let bad_fmt_caps: |ieee_float_arithmetic|::FloatResidencyCaps = |ieee_float_arithmetic|::target_float_residency_caps(
+    |test_support|::require_true(other_caps.max_pure_vec_live == 0u64 && other_caps.max_live_gpr_shadows == 0u64 && other_caps.max_float64_block_params == 0u64);
+    let invalid_format_caps: |ieee_float_arithmetic|::FloatResidencyCaps = |ieee_float_arithmetic|::target_float_residency_caps(
         |ieee_float_arithmetic|::ARCH_X86_64,
         99u8
     );
-    require_true(bad_fmt_caps.max_pure_vec_live == 0u64 && bad_fmt_caps.max_float64_entry_params == 0u64);
+    |test_support|::require_true(invalid_format_caps.max_pure_vec_live == 0u64 && invalid_format_caps.max_float64_entry_params == 0u64);
 
-    // 2. Malformed CFG (OOB successor target or span) fails closed with BARRIER_ERR_INVALID_CFG and all entries true.
-    let bad_blocks: [|ieee_float_arithmetic|::CfgBlockSuccessors; 2] = [
-        |ieee_float_arithmetic|::CfgBlockSuccessors { succ_start: 0u64, succ_count: 1u64 },
-        |ieee_float_arithmetic|::CfgBlockSuccessors { succ_start: 1u64, succ_count: 0u64 }
+    // Malformed CFG (OOB successor target) fails closed with BARRIER_ERR_INVALID_CFG and all entries true.
+    let invalid_blocks: [|ieee_float_arithmetic|::CfgBlockSuccessors; 2] = [
+        |test_support|::cfg_block(0u64, 1u64),
+        |test_support|::cfg_block(1u64, 0u64)
     ];
-    let bad_succ_pool: [u64; 1] = [5u64];
+    let invalid_successors: [u64; 1] = [5u64];
     let no_barriers: [bool8; 2] = [false, false];
-    mutable after_bad: [bool8; 2] = [false, false];
-    mutable bad_queued: [bool8; 2];
-    mutable bad_worklist: [u64; 2];
-    let invalid_result: u64 = |ieee_float_arithmetic|::propagate_barrier_to_block_entries_with_scratch(
-        @bad_blocks[..],
-        @bad_succ_pool[..],
+    mutable after_invalid: [bool8; 2] = [false, false];
+    mutable barrier_scratch: |test_support|::BarrierScratch260;
+    let invalid_result: u64 = |test_support|::run_barrier_propagation(
+        @invalid_blocks[..],
+        @invalid_successors[..],
         @no_barriers[..],
-        @mutable after_bad[..],
-        @mutable bad_queued[..],
-        @mutable bad_worklist[..]
+        @mutable after_invalid[..],
+        @mutable barrier_scratch
     );
-    require_true(invalid_result == |ieee_float_arithmetic|::BARRIER_ERR_INVALID_CFG && after_bad[0u64] && after_bad[1u64]);
+    |test_support|::require_true(invalid_result == |ieee_float_arithmetic|::BARRIER_ERR_INVALID_CFG && after_invalid[0u64] && after_invalid[1u64]);
 
-    // 3. OOB last_use_index (>= block_inst_count) is rejected instead of clamped.
-    let oob_intervals: [|ieee_float_arithmetic|::IntraBlockFloatInterval; 1] = [|ieee_float_arithmetic|::IntraBlockFloatInterval { value_id: 77u32, def_index: 0u32, last_use_index: 6u32, eligible: true }];
-    mutable oob_order: [u64; 1];
-    mutable pressure: [u64; 6];
-    mutable selected: [u32; 1];
-    require_true(|ieee_float_arithmetic|::pack_intra_block_float_candidates_with_order(
-        @oob_intervals[..],
-        6u64,
-        2u64,
-        @mutable oob_order[..],
-        @mutable pressure[..],
-        @mutable selected[..]
-    ) == 0u64);
+    // OOB last_use_index (>= block_inst_count) is rejected instead of clamped.
+    let out_of_bounds_intervals: [|ieee_float_arithmetic|::IntraBlockFloatInterval; 1] = [|test_support|::float_interval(77u32, 0u32, 6u32, true)];
+    mutable pack_scratch: |test_support|::PackScratch80;
+    |test_support|::require_true(|test_support|::run_pack_intervals(@out_of_bounds_intervals[..], 6u64, 2u64, @mutable pack_scratch) == 0u64);
 
-    // 4. max_shadows == 0 rejects shadow insertion; shadow_count > max_shadows evicts excess shadows.
+    // max_shadows == 0 rejects shadow insertion; tightening cap evicts excess shadows.
     mutable live: [|ieee_float_arithmetic|::LiveFloatEntry; 4];
-    let zero_capacity_n: u64 = |ieee_float_arithmetic|::insert_live_float_with_shadow_cap(
+    |test_support|::require_true(|ieee_float_arithmetic|::insert_live_float_with_shadow_cap(
         @mutable live[..],
         0u64,
-        |ieee_float_arithmetic|::LiveFloatEntry { value_id: 1u32, register_id: 1u32, vec_only: false },
+        |test_support|::live_float(1u32, 1u32, false),
         0u64
-    );
-    require_true(zero_capacity_n == 0u64);
-    let second_arg: u64 = |ieee_float_arithmetic|::insert_live_float_with_shadow_cap(
+    ) == 0u64);
+    let count_one: u64 = |ieee_float_arithmetic|::insert_live_float_with_shadow_cap(
         @mutable live[..],
         0u64,
-        |ieee_float_arithmetic|::LiveFloatEntry { value_id: 1u32, register_id: 1u32, vec_only: false },
+        |test_support|::live_float(1u32, 1u32, false),
         3u64
     );
-    let a2: u64 = |ieee_float_arithmetic|::insert_live_float_with_shadow_cap(
+    let count_two: u64 = |ieee_float_arithmetic|::insert_live_float_with_shadow_cap(
         @mutable live[..],
-        second_arg,
-        |ieee_float_arithmetic|::LiveFloatEntry { value_id: 2u32, register_id: 2u32, vec_only: false },
+        count_one,
+        |test_support|::live_float(2u32, 2u32, false),
         3u64
     );
-    let a3: u64 = |ieee_float_arithmetic|::insert_live_float_with_shadow_cap(
+    let count_three: u64 = |ieee_float_arithmetic|::insert_live_float_with_shadow_cap(
         @mutable live[..],
-        a2,
-        |ieee_float_arithmetic|::LiveFloatEntry { value_id: 3u32, register_id: 3u32, vec_only: false },
+        count_two,
+        |test_support|::live_float(3u32, 3u32, false),
         3u64
     );
-    // Cap tightened to 1: evicts all 3 old shadows and inserts value_id=4 so only 1 shadow remains.
-    let a4: u64 = |ieee_float_arithmetic|::insert_live_float_with_shadow_cap(
+    let count_after_tighten: u64 = |ieee_float_arithmetic|::insert_live_float_with_shadow_cap(
         @mutable live[..],
-        a3,
-        |ieee_float_arithmetic|::LiveFloatEntry { value_id: 4u32, register_id: 4u32, vec_only: false },
+        count_three,
+        |test_support|::live_float(4u32, 4u32, false),
         1u64
     );
-    require_true(a4 == 1u64 && live[0u64].value_id == 4u32);
+    |test_support|::require_true(count_after_tighten == 1u64 && live[0u64].value_id == 4u32);
 
-    // 5. Unsorted entry floats fail closed in lookup and insert.
+    // Unsorted entry floats fail closed in lookup and insert.
     mutable unsorted_entries: [|ieee_float_arithmetic|::LiveFloatEntry; 3] = [
-        |ieee_float_arithmetic|::LiveFloatEntry { value_id: 20u32, register_id: 1u32, vec_only: true },
-        |ieee_float_arithmetic|::LiveFloatEntry { value_id: 10u32, register_id: 2u32, vec_only: true },
-        |ieee_float_arithmetic|::LiveFloatEntry { value_id: 0u32, register_id: 0u32, vec_only: true }
+        |test_support|::live_float(20u32, 1u32, true),
+        |test_support|::live_float(10u32, 2u32, true),
+        |test_support|::live_float(0u32, 0u32, true)
     ];
-    require_true(|ieee_float_arithmetic|::lookup_entry_float_sorted(@unsorted_entries[..], 2u64, 10u32) == 2u64);
-    require_true(|ieee_float_arithmetic|::insert_entry_float_sorted(
+    |test_support|::require_true(|ieee_float_arithmetic|::lookup_entry_float_sorted(@unsorted_entries[..], 2u64, 10u32) == 2u64);
+    |test_support|::require_true(|ieee_float_arithmetic|::insert_entry_float_sorted(
         @mutable unsorted_entries[..],
         2u64,
-        |ieee_float_arithmetic|::LiveFloatEntry { value_id: 15u32, register_id: 3u32, vec_only: true }
+        |test_support|::live_float(15u32, 3u32, true)
     ) == 2u64);
 }
 
@@ -488,270 +342,110 @@ public machine test_barrier_and_fp64_uses_above_256_with_dirty_scratch()
     satisfies IeeeFloatArithmeticTests::run
     crashes? Trap
 {
-    // 1. 260-block chain (> 256) with barrier at block 0 and dirty queued/worklist scratch.
+    // 260-block chain (> 256) with barrier at block 0 and dirty queued/worklist scratch.
     mutable blocks: [|ieee_float_arithmetic|::CfgBlockSuccessors; 260];
-    mutable succ_pool: [u64; 259];
-    fill_barrier_chain(@mutable blocks[..], @mutable succ_pool[..], 0u64);
+    mutable successor_pool: [u64; 259];
+    |test_support|::fill_barrier_chain(@mutable blocks[..], @mutable successor_pool[..], 0u64);
     mutable has_barrier: [bool8; 260];
     has_barrier[0u64] = true;
     mutable after_barrier: [bool8; 260];
     after_barrier[0u64] = true;
-    mutable queued: [bool8; 260];
-    queued[259u64] = true;
-    mutable worklist: [u64; 260];
-    worklist[0u64] = 999u64;
-    let visited: u64 = |ieee_float_arithmetic|::propagate_barrier_to_block_entries_with_scratch(
+    mutable barrier_scratch: |test_support|::BarrierScratch260;
+    barrier_scratch.queued[259u64] = true;
+    barrier_scratch.worklist[0u64] = 999u64;
+    let visited: u64 = |test_support|::run_barrier_propagation(
         @blocks[..],
-        @succ_pool[..],
+        @successor_pool[..],
         @has_barrier[..],
         @mutable after_barrier[..],
-        @mutable queued[..],
-        @mutable worklist[..]
+        @mutable barrier_scratch
     );
-    require_true(visited == 260u64 && !after_barrier[0u64] && after_barrier[1u64] && after_barrier[259u64]);
+    |test_support|::require_true(visited == 260u64 && !after_barrier[0u64] && after_barrier[1u64] && after_barrier[259u64]);
 
     // Negative twin: zero barriers clears dirty after_barrier and visits 0 blocks.
     has_barrier[0u64] = false;
-    let visited_none: u64 = |ieee_float_arithmetic|::propagate_barrier_to_block_entries_with_scratch(
+    let visited_none: u64 = |test_support|::run_barrier_propagation(
         @blocks[..],
-        @succ_pool[..],
+        @successor_pool[..],
         @has_barrier[..],
         @mutable after_barrier[..],
-        @mutable queued[..],
-        @mutable worklist[..]
+        @mutable barrier_scratch
     );
-    require_true(visited_none == 0u64 && !after_barrier[1u64] && !after_barrier[259u64]);
+    |test_support|::require_true(visited_none == 0u64 && !after_barrier[1u64] && !after_barrier[259u64]);
 
-    // 2. 260 float64 candidates with 259 reverse binding edges (> 256) and dirty CSR scratch.
-    mutable cands: [|ieee_float_arithmetic|::Float64CandidateRow; 260];
+    // 260 float64 candidates with 259 reverse binding edges (> 256) and dirty CSR scratch.
+    mutable candidates: [|ieee_float_arithmetic|::Float64CandidateRow; 260];
     mutable edges: [|ieee_float_arithmetic|::Float64BindingEdge; 259];
-    fill_fp64_chain(@mutable cands[..], @mutable edges[..], 0u64);
-    cands[259u64].has_fp_use = true;
-    mutable fp_wl: [u64; 260];
-    mutable rev_offsets: [u64; 261];
-    rev_offsets[0u64] = 77u64;
-    mutable rev_cursors: [u64; 260];
-    mutable rev_arguments: [u64; 259];
-    let fp_visited: u64 = |ieee_float_arithmetic|::propagate_float64_fp_uses_with_scratch(
-        @edges[..],
-        @mutable cands[..],
-        @mutable fp_wl[..],
-        @mutable rev_offsets[..],
-        @mutable rev_cursors[..],
-        @mutable rev_arguments[..]
-    );
-    require_true(fp_visited == 260u64 && cands[0u64].has_fp_use && cands[128u64].has_fp_use && cands[259u64].has_fp_use);
+    |test_support|::fill_float64_chain(@mutable candidates[..], @mutable edges[..], 0u64);
+    candidates[259u64].has_fp_use = true;
+    mutable prop_scratch: |test_support|::Float64PropScratch260;
+    prop_scratch.reverse_offsets[0u64] = 77u64;
+    let fp_visited: u64 = |test_support|::run_float64_propagation(@edges[..], @mutable candidates[..], @mutable prop_scratch);
+    |test_support|::require_true(fp_visited == 260u64 && candidates[0u64].has_fp_use && candidates[128u64].has_fp_use && candidates[259u64].has_fp_use);
 
     // Negative twin: empty binding edges returns 0 immediately.
-    let fp_empty: u64 = |ieee_float_arithmetic|::propagate_float64_fp_uses_with_scratch(
-        @edges[0u64..0u64],
-        @mutable cands[..],
-        @mutable fp_wl[..],
-        @mutable rev_offsets[..],
-        @mutable rev_cursors[..],
-        @mutable rev_arguments[..]
-    );
-    require_true(fp_empty == 0u64);
-
-    machine fill_barrier_chain(
-        bs: @mutable [|ieee_float_arithmetic|::CfgBlockSuccessors],
-        pool: @mutable [u64],
-        index: u64
-    )
-        requires bs.length == 260u64 && pool.length == 259u64 && index <= bs.length
-        terminates by bs.length - index
-    {
-        match index < bs.length {
-            false -> {},
-            true -> {
-                match index < pool.length {
-                    true -> {
-                        bs[index] = |ieee_float_arithmetic|::CfgBlockSuccessors { succ_start: index, succ_count: 1u64 };
-                        pool[index] = index + 1u64;
-                    },
-                    false -> {
-                        bs[index] = |ieee_float_arithmetic|::CfgBlockSuccessors { succ_start: 259u64, succ_count: 0u64 };
-                    }
-                };
-                fill_barrier_chain(bs, pool, index + 1u64)
-            }
-        };
-    }
-
-    machine fill_fp64_chain(
-        cs: @mutable [|ieee_float_arithmetic|::Float64CandidateRow],
-        es: @mutable [|ieee_float_arithmetic|::Float64BindingEdge],
-        index: u64
-    )
-        requires cs.length == 260u64 && es.length == 259u64 && index <= cs.length
-        terminates by cs.length - index
-    {
-        match index < cs.length {
-            false -> {},
-            true -> {
-                cs[index] = |ieee_float_arithmetic|::Float64CandidateRow {
-                    value_id: index as u32,
-                    origin_kind: |ieee_float_arithmetic|::ORIGIN_BLOCK_PARAM,
-                    block_index: 0u32,
-                    def_index: 0u32,
-                    last_use_index: 1u32,
-                    used_in_other_block: false,
-                    has_fp_use: false,
-                    unsupported: false
-                };
-                match index < es.length {
-                    true -> {
-                        es[index] = |ieee_float_arithmetic|::Float64BindingEdge { arg_slot: index as u32, param_slot: (index + 1u64) as u32 };
-                    },
-                    false -> {}
-                };
-                fill_fp64_chain(cs, es, index + 1u64)
-            }
-        };
-    }
-}
-
-machine float_inst_tag(
-    key: |ieee_float_lowering|::FloatInstKind
-) -> u64 {
-    transition key {
-        |ieee_float_lowering|::FloatInstKind::ScalarFloatBinaryReg -> 1u64,
-        |ieee_float_lowering|::FloatInstKind::ScalarFloatUnaryReg -> 2u64,
-        |ieee_float_lowering|::FloatInstKind::ScalarFloatCompareReg -> 3u64,
-        |ieee_float_lowering|::FloatInstKind::ScalarFloatCompareFlags -> 4u64,
-        |ieee_float_lowering|::FloatInstKind::MaterializeScalarFloatImmediate -> 5u64,
-        |ieee_float_lowering|::FloatInstKind::NearestIeeeFloatArithmetic -> 6u64,
-        |ieee_float_lowering|::FloatInstKind::FloatResultPolicy -> 7u64,
-        |ieee_float_lowering|::FloatInstKind::BitsToFloat32 -> 8u64,
-        |ieee_float_lowering|::FloatInstKind::Float32ToBits -> 9u64,
-        |ieee_float_lowering|::FloatInstKind::BitsToFloat64 -> 10u64,
-        |ieee_float_lowering|::FloatInstKind::Float64ToBits -> 11u64,
-        |ieee_float_lowering|::FloatInstKind::GprToVec32 -> 12u64,
-        |ieee_float_lowering|::FloatInstKind::Vec32ToGpr -> 13u64,
-        |ieee_float_lowering|::FloatInstKind::GprToVec64 -> 14u64,
-        |ieee_float_lowering|::FloatInstKind::Vec64ToGpr -> 15u64,
-        |ieee_float_lowering|::FloatInstKind::Float64ToVector128 -> 16u64,
-        |ieee_float_lowering|::FloatInstKind::Vector128ToFloat64 -> 17u64,
-        |ieee_float_lowering|::FloatInstKind::CopyFloat64 -> 18u64
-    }
-}
-
-machine make_float_state(
-    arch: u8,
-    uses_f64: bool8
-) -> |ieee_float_lowering|::FloatBuilderState {
-    |ieee_float_lowering|::FloatBuilderState {
-        arch: arch,
-        has_reg_keys: true,
-        reg_keys: |ieee_float_lowering|::NativeFloatRegKeys {
-            uses_float64: uses_f64,
-            binary_key: 10u32,
-            unary_key: 11u32,
-            compare_key: 12u32,
-            from_gpr32_key: 13u32,
-            to_gpr32_key: 14u32,
-            from_gpr64_key: 15u32,
-            to_gpr64_key: 16u32,
-            has_f64_to_vec128: !uses_f64,
-            f64_to_vec128_key: 17u32,
-            has_vec128_to_f64: !uses_f64,
-            vec128_to_f64_key: 18u32,
-            has_materialize_imm: true,
-            materialize_imm_key: 19u32,
-            has_compare_flags: true,
-            compare_flags_key: 20u32,
-            has_copy_float64: true,
-            copy_float64_key: 21u32,
-            max_live_gpr_shadows: 4u64
-        },
-        semantic_float_key: 30u32,
-        has_semantic_float_key: true,
-        policy_key: 31u32,
-        has_policy_key: true,
-        inst_len: 0u64,
-        vreg_len: 4u64,
-        live_len: 0u64,
-        entry_len: 0u64,
-        entry_clobbered_in_block: false,
-        f64_def_len: 0u64,
-        gpr_def_len: 0u64
-    }
+    let fp_empty: u64 = |test_support|::run_float64_propagation(@edges[0u64..0u64], @mutable candidates[..], @mutable prop_scratch);
+    |test_support|::require_true(fp_empty == 0u64);
 }
 
 public machine test_float_immediate_encoding_and_branch_compare_lowering()
     satisfies IeeeFloatArithmeticTests::run
     crashes? Trap
 {
-    // 1. Exact Rust test cases: 1.5_f64 (0x3ff8_0000_0000_0000), +0.0_f64, -0.0625_f64 (0xbfb0_0000_0000_0000).
     let bits_1_5: u64 = 4609434218613702656u64;
     let bits_neg_0_0625: u64 = 13812539856936206336u64;
-    let arm_1_5: |ieee_float_lowering|::FloatImmEnc = |ieee_float_lowering|::encodable_float_constant(
+    let arm_one_half: |ieee_float_lowering|::FloatImmEnc = |ieee_float_lowering|::encodable_float_constant(
         |ieee_float_arithmetic|::ARCH_AARCH64,
         |ieee_float_lowering|::FloatFormat::Binary64,
         bits_1_5
     );
-    require_true(arm_1_5.ok && !arm_1_5.is_zero && arm_1_5.imm8 == 120u8);
-    let arm_0: |ieee_float_lowering|::FloatImmEnc = |ieee_float_lowering|::encodable_float_constant(
+    |test_support|::require_true(arm_one_half.ok && !arm_one_half.is_zero && arm_one_half.imm8 == 120u8);
+    let arm_zero: |ieee_float_lowering|::FloatImmEnc = |ieee_float_lowering|::encodable_float_constant(
         |ieee_float_arithmetic|::ARCH_AARCH64,
         |ieee_float_lowering|::FloatFormat::Binary64,
         0u64
     );
-    require_true(arm_0.ok && arm_0.is_zero);
-    let arm_bad: |ieee_float_lowering|::FloatImmEnc = |ieee_float_lowering|::encodable_float_constant(
+    |test_support|::require_true(arm_zero.ok && arm_zero.is_zero);
+    |test_support|::require_true(!|ieee_float_lowering|::encodable_float_constant(
         |ieee_float_arithmetic|::ARCH_AARCH64,
         |ieee_float_lowering|::FloatFormat::Binary64,
         bits_neg_0_0625
-    );
-    require_true(!arm_bad.ok);
-
-    let x64_1_5: |ieee_float_lowering|::FloatImmEnc = |ieee_float_lowering|::encodable_float_constant(
+    ).ok);
+    |test_support|::require_true(!|ieee_float_lowering|::encodable_float_constant(
         |ieee_float_arithmetic|::ARCH_X86_64,
         |ieee_float_lowering|::FloatFormat::Binary64,
         bits_1_5
-    );
-    require_true(!x64_1_5.ok);
-    let x64_0: |ieee_float_lowering|::FloatImmEnc = |ieee_float_lowering|::encodable_float_constant(
+    ).ok);
+    let x64_zero: |ieee_float_lowering|::FloatImmEnc = |ieee_float_lowering|::encodable_float_constant(
         |ieee_float_arithmetic|::ARCH_X86_64,
         |ieee_float_lowering|::FloatFormat::Binary64,
         0u64
     );
-    require_true(x64_0.ok && x64_0.is_zero);
+    |test_support|::require_true(x64_zero.ok && x64_zero.is_zero);
 
     // Emit immediate constant into vec-only live register on AArch64.
-    mutable builder_state: |ieee_float_lowering|::FloatBuilderState = make_float_state(|ieee_float_arithmetic|::ARCH_AARCH64, false);
-    mutable instructions: [|ieee_float_lowering|::FloatInst; 16];
-    mutable virtual_registers: [|ieee_float_lowering|::FloatVreg; 16];
-    mutable live: [|ieee_float_arithmetic|::LiveFloatEntry; 8];
-    let emitted: bool8 = |ieee_float_lowering|::try_emit_immediate_constant(
-        10u32,
-        true,
-        |ieee_float_lowering|::FloatFormat::Binary64,
-        bits_1_5,
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..],
-        @mutable live[..]
-    );
-    require_true(emitted && builder_state.inst_len == 1u64 && builder_state.live_len == 1u64);
-    require_true(float_inst_tag(instructions[0u64].kind) == float_inst_tag(|ieee_float_lowering|::FloatInstKind::MaterializeScalarFloatImmediate));
-    require_true(instructions[0u64].bits == bits_1_5);
+    mutable arm_context: |test_support|::FloatLoweringContext = |test_support|::make_float_context(|ieee_float_arithmetic|::ARCH_AARCH64, false);
+    let emitted: bool8 = |test_support|::emit_immediate_constant(10u32, true, bits_1_5, @mutable arm_context);
+    |test_support|::require_true(emitted && arm_context.state.inst_len == 1u64 && arm_context.state.live_len == 1u64);
+    |test_support|::require_true(arm_context.instructions[0u64].kind in |ieee_float_lowering|::FloatInstKind::MaterializeScalarFloatImmediate);
+    |test_support|::require_true(arm_context.instructions[0u64].bits == bits_1_5);
 
-    // 2. Fusable branch compare operand swapping: x86-64 swaps Less, rejects Equal; AArch64 swaps Greater, admits Equal.
-    require_true(|ieee_float_lowering|::fusable_branch_compare(
+    // Fusable branch compare operand swapping: x86-64 swaps Less, rejects Equal; AArch64 admits Equal.
+    |test_support|::require_true(|ieee_float_lowering|::fusable_branch_compare(
         |ieee_float_arithmetic|::ARCH_X86_64,
         true,
         |ieee_float_arithmetic|::FLOAT_OP_COMPARE_ORDERED,
         2u64,
         |ieee_float_lowering|::FloatCmpRel::Less
     ));
-    require_true(!|ieee_float_lowering|::fusable_branch_compare(
+    |test_support|::require_true(!|ieee_float_lowering|::fusable_branch_compare(
         |ieee_float_arithmetic|::ARCH_X86_64,
         true,
         |ieee_float_arithmetic|::FLOAT_OP_COMPARE_ORDERED,
         2u64,
         |ieee_float_lowering|::FloatCmpRel::Equal
     ));
-    require_true(|ieee_float_lowering|::fusable_branch_compare(
+    |test_support|::require_true(|ieee_float_lowering|::fusable_branch_compare(
         |ieee_float_arithmetic|::ARCH_AARCH64,
         true,
         |ieee_float_arithmetic|::FLOAT_OP_COMPARE_ORDERED,
@@ -759,238 +453,115 @@ public machine test_float_immediate_encoding_and_branch_compare_lowering()
         |ieee_float_lowering|::FloatCmpRel::Equal
     ));
 
-    mutable xst: |ieee_float_lowering|::FloatBuilderState = make_float_state(|ieee_float_arithmetic|::ARCH_X86_64, true);
-    live[0u64] = |ieee_float_arithmetic|::LiveFloatEntry { value_id: 1u32, register_id: 2u32, vec_only: true };
-    live[1u64] = |ieee_float_arithmetic|::LiveFloatEntry { value_id: 2u32, register_id: 3u32, vec_only: true };
-    xst.live_len = 2u64;
-    let entry_empty: [|ieee_float_arithmetic|::LiveFloatEntry; 1] = [|ieee_float_arithmetic|::LiveFloatEntry { value_id: 0u32, register_id: 0u32, vec_only: false }];
-    mutable f64s: [|ieee_float_lowering|::FloatF64Def; 4];
-    mutable gprs: [|ieee_float_lowering|::FloatGprDef; 4];
-    let bc_status: |ieee_float_lowering|::FloatStatus = |ieee_float_lowering|::emit_branch_compare(
-        true,
-        |ieee_float_lowering|::FloatFormat::Binary64,
+    mutable x64_context: |test_support|::FloatLoweringContext = |test_support|::make_float_context(|ieee_float_arithmetic|::ARCH_X86_64, true);
+    x64_context.live[0u64] = |test_support|::live_float(1u32, 2u32, true);
+    x64_context.live[1u64] = |test_support|::live_float(2u32, 3u32, true);
+    x64_context.state.live_len = 2u64;
+    let compare_status: |ieee_float_lowering|::FloatStatus = |test_support|::emit_binary64_branch_compare(
         |ieee_float_lowering|::FloatCmpRel::Less,
         1u32,
         2u32,
-        true,
-        @mutable xst,
-        @mutable instructions[..],
-        @mutable virtual_registers[..],
-        @mutable live[..],
-        @entry_empty[..],
-        @mutable f64s[..],
-        @mutable gprs[..]
+        @mutable x64_context
     );
-    require_true(|ieee_float_lowering|::float_status_is_ok(bc_status) && xst.inst_len == 1u64);
-    require_true(float_inst_tag(instructions[0u64].kind) == float_inst_tag(|ieee_float_lowering|::FloatInstKind::ScalarFloatCompareFlags));
-    require_true(instructions[0u64].op0 == 3u64 && instructions[0u64].op1 == 2u64);
+    |test_support|::require_true(|ieee_float_lowering|::float_status_is_ok(compare_status) && x64_context.state.inst_len == 1u64);
+    |test_support|::require_true(x64_context.instructions[0u64].kind in |ieee_float_lowering|::FloatInstKind::ScalarFloatCompareFlags);
+    |test_support|::require_true(x64_context.instructions[0u64].op0 == 3u64 && x64_context.instructions[0u64].op1 == 2u64);
 }
 
 public machine test_ieee_float_arithmetic_and_result_policy_lowering()
     satisfies IeeeFloatArithmeticTests::run
     crashes? Trap
 {
-    mutable builder_state: |ieee_float_lowering|::FloatBuilderState = make_float_state(|ieee_float_arithmetic|::ARCH_AARCH64, false);
-    mutable instructions: [|ieee_float_lowering|::FloatInst; 24];
-    mutable virtual_registers: [|ieee_float_lowering|::FloatVreg; 24];
-    mutable live: [|ieee_float_arithmetic|::LiveFloatEntry; 8];
-    mutable f64s: [|ieee_float_lowering|::FloatF64Def; 4];
-    mutable gprs: [|ieee_float_lowering|::FloatGprDef; 4];
-
-    // Seed entry param (val 1 -> vreg 0), FLOAT64 def (val 2 -> vreg 1), GPR def (val 3 -> vreg 2), Bool GPR def (val 4 -> vreg 3).
-    let entries: [|ieee_float_arithmetic|::LiveFloatEntry; 1] = [|ieee_float_arithmetic|::LiveFloatEntry { value_id: 1u32, register_id: 0u32, vec_only: true }];
-    builder_state.entry_len = 1u64;
-    f64s[0u64] = |ieee_float_lowering|::FloatF64Def {
+    mutable context: |test_support|::FloatLoweringContext = |test_support|::make_float_context(|ieee_float_arithmetic|::ARCH_AARCH64, false);
+    context.entries[0u64] = |test_support|::live_float(1u32, 0u32, true);
+    context.state.entry_len = 1u64;
+    context.float64_defs[0u64] = |ieee_float_lowering|::FloatF64Def {
         value_id: 2u32,
         vreg: 1u64,
         format: |ieee_float_lowering|::FloatFormat::Binary64
     };
-    builder_state.f64_def_len = 1u64;
-    gprs[0u64] = |ieee_float_lowering|::FloatGprDef {
+    context.state.f64_def_len = 1u64;
+    context.gpr_defs[0u64] = |ieee_float_lowering|::FloatGprDef {
         value_id: 3u32,
         vreg: 2u64,
         format: |ieee_float_lowering|::FloatFormat::Binary64,
         is_bool: false
     };
-    gprs[1u64] = |ieee_float_lowering|::FloatGprDef {
+    context.gpr_defs[1u64] = |ieee_float_lowering|::FloatGprDef {
         value_id: 4u32,
         vreg: 3u64,
         format: |ieee_float_lowering|::FloatFormat::Binary64,
         is_bool: true
     };
-    builder_state.gpr_def_len = 2u64;
+    context.state.gpr_def_len = 2u64;
 
-    // 1. Vec-only Add(entry val 1, FLOAT64 val 2) -> Float64ToVector128(val 2) + ScalarFloatBinaryReg, returns None.
-    let add_result: |ieee_float_lowering|::FloatVregRes = |ieee_float_lowering|::emit_ieee_float_arithmetic(
-        |ieee_float_lowering|::FloatArithRequest {
-            supports_target: true,
-            op_kind: |ieee_float_arithmetic|::FLOAT_OP_ADD,
-            format: |ieee_float_lowering|::FloatFormat::Binary64,
-            operand_format: |ieee_float_lowering|::FloatFormat::Binary64,
-            result_format: |ieee_float_lowering|::FloatFormat::Binary64,
-            result_is_bool: false,
-            cmp_rel: |ieee_float_lowering|::FloatCmpRel::Equal,
-            arg_count: 2u64,
-            arg0_value_id: 1u32,
-            arg1_value_id: 2u32,
-            result_value_id: 20u32,
-            is_vec_only: true,
-            is_float64: false
-        },
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..],
-        @mutable live[..],
-        @entries[..],
-        @mutable f64s[..],
-        @mutable gprs[..]
+    // 1. Vec-only Add(entry val 1, FLOAT64 val 2).
+    let add_result: |ieee_float_lowering|::FloatVregRes = |test_support|::emit_float_arith(
+        |test_support|::binary64_arith_request(|ieee_float_arithmetic|::FLOAT_OP_ADD, 2u64, 1u32, 2u32, 20u32, true, false),
+        @mutable context
     );
-    require_true(|ieee_float_lowering|::float_status_is_ok(add_result.status) && !add_result.has_vreg);
-    require_true(builder_state.inst_len == 2u64);
-    require_true(float_inst_tag(instructions[0u64].kind) == float_inst_tag(|ieee_float_lowering|::FloatInstKind::Float64ToVector128));
-    require_true(float_inst_tag(instructions[1u64].kind) == float_inst_tag(|ieee_float_lowering|::FloatInstKind::ScalarFloatBinaryReg));
+    |test_support|::require_true(|ieee_float_lowering|::float_status_is_ok(add_result.status) && !add_result.has_vreg && context.state.inst_len == 2u64);
+    |test_support|::require_true(context.instructions[0u64].kind in |ieee_float_lowering|::FloatInstKind::Float64ToVector128);
+    |test_support|::require_true(context.instructions[1u64].kind in |ieee_float_lowering|::FloatInstKind::ScalarFloatBinaryReg);
 
-    // 2. FLOAT64 Multiply(live val 20, GPR val 3) -> GprToVec64 + ScalarFloatBinaryReg + Vector128ToFloat64, records f64_defs, returns None.
-    let mul_result: |ieee_float_lowering|::FloatVregRes = |ieee_float_lowering|::emit_ieee_float_arithmetic(
-        |ieee_float_lowering|::FloatArithRequest {
-            supports_target: true,
-            op_kind: |ieee_float_arithmetic|::FLOAT_OP_MULTIPLY,
-            format: |ieee_float_lowering|::FloatFormat::Binary64,
-            operand_format: |ieee_float_lowering|::FloatFormat::Binary64,
-            result_format: |ieee_float_lowering|::FloatFormat::Binary64,
-            result_is_bool: false,
-            cmp_rel: |ieee_float_lowering|::FloatCmpRel::Equal,
-            arg_count: 2u64,
-            arg0_value_id: 20u32,
-            arg1_value_id: 3u32,
-            result_value_id: 21u32,
-            is_vec_only: false,
-            is_float64: true
-        },
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..],
-        @mutable live[..],
-        @entries[..],
-        @mutable f64s[..],
-        @mutable gprs[..]
+    // 2. FLOAT64 Multiply(live val 20, GPR val 3).
+    let multiply_result: |ieee_float_lowering|::FloatVregRes = |test_support|::emit_float_arith(
+        |test_support|::binary64_arith_request(|ieee_float_arithmetic|::FLOAT_OP_MULTIPLY, 2u64, 20u32, 3u32, 21u32, false, true),
+        @mutable context
     );
-    require_true(|ieee_float_lowering|::float_status_is_ok(mul_result.status) && !mul_result.has_vreg);
-    require_true(builder_state.f64_def_len == 2u64 && f64s[1u64].value_id == 21u32);
-    require_true(builder_state.inst_len == 5u64);
-    require_true(float_inst_tag(instructions[2u64].kind) == float_inst_tag(|ieee_float_lowering|::FloatInstKind::GprToVec64));
-    require_true(float_inst_tag(instructions[3u64].kind) == float_inst_tag(|ieee_float_lowering|::FloatInstKind::ScalarFloatBinaryReg));
-    require_true(float_inst_tag(instructions[4u64].kind) == float_inst_tag(|ieee_float_lowering|::FloatInstKind::Vector128ToFloat64));
+    |test_support|::require_true(|ieee_float_lowering|::float_status_is_ok(multiply_result.status) && !multiply_result.has_vreg);
+    |test_support|::require_true(context.state.f64_def_len == 2u64 && context.float64_defs[1u64].value_id == 21u32 && context.state.inst_len == 5u64);
+    |test_support|::require_true(context.instructions[2u64].kind in |ieee_float_lowering|::FloatInstKind::GprToVec64);
+    |test_support|::require_true(context.instructions[3u64].kind in |ieee_float_lowering|::FloatInstKind::ScalarFloatBinaryReg);
+    |test_support|::require_true(context.instructions[4u64].kind in |ieee_float_lowering|::FloatInstKind::Vector128ToFloat64);
 
-    // 3. Escaping GPR SquareRoot(live val 21) -> ScalarFloatUnaryReg + Vec64ToGpr, returns Some(gpr).
-    let sqrt_result: |ieee_float_lowering|::FloatVregRes = |ieee_float_lowering|::emit_ieee_float_arithmetic(
-        |ieee_float_lowering|::FloatArithRequest {
-            supports_target: true,
-            op_kind: |ieee_float_arithmetic|::FLOAT_OP_SQUARE_ROOT,
-            format: |ieee_float_lowering|::FloatFormat::Binary64,
-            operand_format: |ieee_float_lowering|::FloatFormat::Binary64,
-            result_format: |ieee_float_lowering|::FloatFormat::Binary64,
-            result_is_bool: false,
-            cmp_rel: |ieee_float_lowering|::FloatCmpRel::Equal,
-            arg_count: 1u64,
-            arg0_value_id: 21u32,
-            arg1_value_id: 0u32,
-            result_value_id: 22u32,
-            is_vec_only: false,
-            is_float64: false
-        },
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..],
-        @mutable live[..],
-        @entries[..],
-        @mutable f64s[..],
-        @mutable gprs[..]
+    // 3. Escaping GPR SquareRoot(live val 21).
+    let sqrt_result: |ieee_float_lowering|::FloatVregRes = |test_support|::emit_float_arith(
+        |test_support|::binary64_arith_request(|ieee_float_arithmetic|::FLOAT_OP_SQUARE_ROOT, 1u64, 21u32, 0u32, 22u32, false, false),
+        @mutable context
     );
-    require_true(|ieee_float_lowering|::float_status_is_ok(sqrt_result.status) && sqrt_result.has_vreg);
-    require_true(builder_state.inst_len == 7u64);
-    require_true(float_inst_tag(instructions[5u64].kind) == float_inst_tag(|ieee_float_lowering|::FloatInstKind::ScalarFloatUnaryReg));
-    require_true(float_inst_tag(instructions[6u64].kind) == float_inst_tag(|ieee_float_lowering|::FloatInstKind::Vec64ToGpr));
+    |test_support|::require_true(|ieee_float_lowering|::float_status_is_ok(sqrt_result.status) && sqrt_result.has_vreg && context.state.inst_len == 7u64);
+    |test_support|::require_true(context.instructions[5u64].kind in |ieee_float_lowering|::FloatInstKind::ScalarFloatUnaryReg);
+    |test_support|::require_true(context.instructions[6u64].kind in |ieee_float_lowering|::FloatInstKind::Vec64ToGpr);
 
     // 4. Semantic GPR fallback when has_reg_keys == false.
-    builder_state.has_reg_keys = false;
-    let fb_result: |ieee_float_lowering|::FloatVregRes = |ieee_float_lowering|::emit_ieee_float_arithmetic(
-        |ieee_float_lowering|::FloatArithRequest {
-            supports_target: true,
-            op_kind: |ieee_float_arithmetic|::FLOAT_OP_ADD,
-            format: |ieee_float_lowering|::FloatFormat::Binary64,
-            operand_format: |ieee_float_lowering|::FloatFormat::Binary64,
-            result_format: |ieee_float_lowering|::FloatFormat::Binary64,
-            result_is_bool: false,
-            cmp_rel: |ieee_float_lowering|::FloatCmpRel::Equal,
-            arg_count: 2u64,
-            arg0_value_id: 3u32,
-            arg1_value_id: 3u32,
-            result_value_id: 23u32,
-            is_vec_only: false,
-            is_float64: false
-        },
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..],
-        @mutable live[..],
-        @entries[..],
-        @mutable f64s[..],
-        @mutable gprs[..]
+    context.state.has_reg_keys = false;
+    let fallback_result: |ieee_float_lowering|::FloatVregRes = |test_support|::emit_float_arith(
+        |test_support|::binary64_arith_request(|ieee_float_arithmetic|::FLOAT_OP_ADD, 2u64, 3u32, 3u32, 23u32, false, false),
+        @mutable context
     );
-    require_true(|ieee_float_lowering|::float_status_is_ok(fb_result.status) && fb_result.has_vreg);
-    require_true(float_inst_tag(instructions[7u64].kind) == float_inst_tag(|ieee_float_lowering|::FloatInstKind::NearestIeeeFloatArithmetic));
+    |test_support|::require_true(|ieee_float_lowering|::float_status_is_ok(fallback_result.status) && fallback_result.has_vreg);
+    |test_support|::require_true(context.instructions[7u64].kind in |ieee_float_lowering|::FloatInstKind::NearestIeeeFloatArithmetic);
 
     // 5. FloatResultPolicy: Trapping (2 ops), Saturating (3 ops), and mismatched operand rejected.
-    let pol_tr: |ieee_float_lowering|::FloatVregRes = |ieee_float_lowering|::emit_float_result_policy(
-        |ieee_float_lowering|::FloatResultPolicyRequest {
-            format: |ieee_float_lowering|::FloatFormat::Binary64,
-            policy_kind: |ieee_float_lowering|::FloatPolicyKind::Trapping,
-            result_value_id: 30u32,
-            result_matches_format: true,
-            raw_value_id: 3u32,
-            eligible_value_id: 0u32
-        },
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..],
-        @mutable gprs[..]
+    let trapping_result: |ieee_float_lowering|::FloatVregRes = |test_support|::emit_binary64_result_policy(
+        |ieee_float_lowering|::FloatPolicyKind::Trapping,
+        30u32,
+        3u32,
+        0u32,
+        @mutable context
     );
-    require_true(|ieee_float_lowering|::float_status_is_ok(pol_tr.status) && pol_tr.has_vreg);
-    require_true(float_inst_tag(instructions[8u64].kind) == float_inst_tag(|ieee_float_lowering|::FloatInstKind::FloatResultPolicy) && instructions[8u64].operand_count == 2u8);
+    |test_support|::require_true(|ieee_float_lowering|::float_status_is_ok(trapping_result.status) && trapping_result.has_vreg);
+    |test_support|::require_true((context.instructions[8u64].kind in |ieee_float_lowering|::FloatInstKind::FloatResultPolicy) && context.instructions[8u64].operand_count == 2u8);
 
-    let pol_sat: |ieee_float_lowering|::FloatVregRes = |ieee_float_lowering|::emit_float_result_policy(
-        |ieee_float_lowering|::FloatResultPolicyRequest {
-            format: |ieee_float_lowering|::FloatFormat::Binary64,
-            policy_kind: |ieee_float_lowering|::FloatPolicyKind::Saturating,
-            result_value_id: 31u32,
-            result_matches_format: true,
-            raw_value_id: 3u32,
-            eligible_value_id: 4u32
-        },
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..],
-        @mutable gprs[..]
+    let saturating_result: |ieee_float_lowering|::FloatVregRes = |test_support|::emit_binary64_result_policy(
+        |ieee_float_lowering|::FloatPolicyKind::Saturating,
+        31u32,
+        3u32,
+        4u32,
+        @mutable context
     );
-    require_true(|ieee_float_lowering|::float_status_is_ok(pol_sat.status) && pol_sat.has_vreg);
-    require_true(float_inst_tag(instructions[9u64].kind) == float_inst_tag(|ieee_float_lowering|::FloatInstKind::FloatResultPolicy) && instructions[9u64].operand_count == 3u8);
+    |test_support|::require_true(|ieee_float_lowering|::float_status_is_ok(saturating_result.status) && saturating_result.has_vreg);
+    |test_support|::require_true((context.instructions[9u64].kind in |ieee_float_lowering|::FloatInstKind::FloatResultPolicy) && context.instructions[9u64].operand_count == 3u8);
 
-    let pol_bad: |ieee_float_lowering|::FloatVregRes = |ieee_float_lowering|::emit_float_result_policy(
-        |ieee_float_lowering|::FloatResultPolicyRequest {
-            format: |ieee_float_lowering|::FloatFormat::Binary64,
-            policy_kind: |ieee_float_lowering|::FloatPolicyKind::Saturating,
-            result_value_id: 32u32,
-            result_matches_format: true,
-            raw_value_id: 3u32,
-            eligible_value_id: 3u32
-        },
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..],
-        @mutable gprs[..]
+    let invalid_policy_result: |ieee_float_lowering|::FloatVregRes = |test_support|::emit_binary64_result_policy(
+        |ieee_float_lowering|::FloatPolicyKind::Saturating,
+        32u32,
+        3u32,
+        3u32,
+        @mutable context
     );
-    require_true(!|ieee_float_lowering|::float_status_is_ok(pol_bad.status));
+    |test_support|::require_true(!|ieee_float_lowering|::float_status_is_ok(invalid_policy_result.status));
 }
 
 public machine test_wired_ieee_float_arithmetic_entrypoints()
@@ -1005,245 +576,66 @@ public machine test_wired_ieee_float_arithmetic_entrypoints()
         |ieee_float_arithmetic|::ARCH_OTHER,
         |ieee_float_arithmetic|::FMT_ELF
     );
-    require_true(x86_caps.max_pure_vec_live > 0u64);
-    require_true(other_caps.max_pure_vec_live == 0u64);
-    require_true(|ieee_float_lowering|::float_status_is_ok(|ieee_float_lowering|::FloatStatus::Ok));
-    require_true(!|ieee_float_lowering|::float_status_is_ok(|ieee_float_lowering|::FloatStatus::ErrCustody));
-}
-
-machine fill_80_float_intervals(
-    intervals: @mutable [|ieee_float_arithmetic|::IntraBlockFloatInterval],
-    index: u64
-)
-    requires intervals.length == 80u64 && index <= 78u64
-    terminates by 78u64 - index
-{
-    match index == 78u64 {
-        true -> {},
-        false -> {
-            let start_u32: u32 = (3u64 * index) as u32;
-            intervals[index] = |ieee_float_arithmetic|::IntraBlockFloatInterval {
-                value_id: (100u64 + index) as u32,
-                def_index: start_u32,
-                last_use_index: start_u32 + 2u32,
-                eligible: true
-            };
-            fill_80_float_intervals(intervals, index + 1u64)
-        }
-    };
+    |test_support|::require_true(x86_caps.max_pure_vec_live > 0u64);
+    |test_support|::require_true(other_caps.max_pure_vec_live == 0u64);
+    |test_support|::require_true(|ieee_float_lowering|::float_status_is_ok(|ieee_float_lowering|::FloatStatus::Ok));
+    |test_support|::require_true(!|ieee_float_lowering|::float_status_is_ok(|ieee_float_lowering|::FloatStatus::ErrCustody));
 }
 
 public machine test_pack_intra_block_float_candidates_with_scratch_above_64_and_256()
     satisfies IeeeFloatArithmeticTests::run
     crashes? Trap
 {
-    // 80 intervals (> old 64 cap) across 300 instructions (> old 256 cap).
-    // Intervals 0..78 are disjoint on [0..233]; intervals 78 and 79 overlap on [290..299].
     mutable intervals: [|ieee_float_arithmetic|::IntraBlockFloatInterval; 80];
-    fill_80_float_intervals(@mutable intervals[..], 0u64);
-    intervals[78u64] = |ieee_float_arithmetic|::IntraBlockFloatInterval {
-        value_id: 200u32,
-        def_index: 290u32,
-        last_use_index: 299u32,
-        eligible: true
-    };
-    intervals[79u64] = |ieee_float_arithmetic|::IntraBlockFloatInterval {
-        value_id: 201u32,
-        def_index: 292u32,
-        last_use_index: 299u32,
-        eligible: true
-    };
-    mutable order_scratch: [u64; 80];
-    mutable pressure: [u64; 300];
-    mutable selected: [u32; 80];
+    |test_support|::fill_80_float_intervals(@mutable intervals[..], 0u64);
+    intervals[78u64] = |test_support|::float_interval(200u32, 290u32, 299u32, true);
+    intervals[79u64] = |test_support|::float_interval(201u32, 292u32, 299u32, true);
+    mutable pack_scratch: |test_support|::PackScratch80;
 
-    // Positive twin (pressure_cap = 2): all 80 intervals fit, ending with 200 and 201.
-    let count_cap2: u64 = |ieee_float_arithmetic|::pack_intra_block_float_candidates_with_order(
-        @intervals[..],
-        300u64,
-        2u64,
-        @mutable order_scratch[..],
-        @mutable pressure[..],
-        @mutable selected[..]
-    );
-    require_true(count_cap2 == 80u64 && selected[78u64] == 200u32 && selected[79u64] == 201u32);
+    let count_cap_two: u64 = |test_support|::run_pack_intervals(@intervals[..], 300u64, 2u64, @mutable pack_scratch);
+    |test_support|::require_true(count_cap_two == 80u64 && pack_scratch.selected[78u64] == 200u32 && pack_scratch.selected[79u64] == 201u32);
 
-    // Pressure-cap negative twin (pressure_cap = 1): interval 79 (def 292) is rejected by overlap with 78 (def 290).
-    let count_cap1: u64 = |ieee_float_arithmetic|::pack_intra_block_float_candidates_with_order(
-        @intervals[..],
-        300u64,
-        1u64,
-        @mutable order_scratch[..],
-        @mutable pressure[..],
-        @mutable selected[..]
-    );
-    require_true(count_cap1 == 79u64 && selected[78u64] == 200u32);
+    let count_cap_one: u64 = |test_support|::run_pack_intervals(@intervals[..], 300u64, 1u64, @mutable pack_scratch);
+    |test_support|::require_true(count_cap_one == 79u64 && pack_scratch.selected[78u64] == 200u32);
 
-    // Zero-budget twin returns 0.
-    let count_zero: u64 = |ieee_float_arithmetic|::pack_intra_block_float_candidates_with_order(
-        @intervals[..],
-        300u64,
-        0u64,
-        @mutable order_scratch[..],
-        @mutable pressure[..],
-        @mutable selected[..]
-    );
-    require_true(count_zero == 0u64);
-}
-
-machine fill_80_unsorted_float_intervals(
-    intervals: @mutable [|ieee_float_arithmetic|::IntraBlockFloatInterval],
-    index: u64
-)
-    requires intervals.length == 80u64 && index <= 80u64
-    terminates by 80u64 - index
-{
-    match (index < 80u64) {
-        false -> {},
-        true -> {
-            // Scramble def_index with deterministic ties (4 intervals per bucket) and
-            // overlapping 20-inst spans, plus ineligible entries every 10th slot.
-            let bucket: u64 = ((79u64 - index) * 7u64) % 20u64;
-            let start_u32: u32 = (bucket * 12u64) as u32;
-            intervals[index] = |ieee_float_arithmetic|::IntraBlockFloatInterval {
-                value_id: (500u64 + index) as u32,
-                def_index: start_u32,
-                last_use_index: start_u32 + 20u32,
-                eligible: (index % 10u64) != 9u64
-            };
-            fill_80_unsorted_float_intervals(intervals, index + 1u64)
-        }
-    };
-}
-
-machine verify_selected_order_and_eligibility(
-    intervals: @[|ieee_float_arithmetic|::IntraBlockFloatInterval],
-    selected: @[u32],
-    count: u64,
-    index: u64,
-    has_previous: bool8,
-    previous_definition: u32,
-    previous_slot: u64
-) -> bool8
-    requires intervals.length == 80u64 && count <= selected.length && index <= count
-    terminates by count - index
-{
-    let outcome: bool8 = match (index < count) {
-        false -> true,
-        true -> {
-            let vid: u32 = selected[index];
-            match vid >= 500u32 && (vid - 500u32) < 80u32 {
-                false -> false,
-                true -> {
-                    let slot: u64 = (vid - 500u32) as u64;
-                    let row: |ieee_float_arithmetic|::IntraBlockFloatInterval = intervals[slot];
-                    let order_ok: bool8 = !has_previous || row.def_index > previous_definition || (row.def_index == previous_definition && slot > previous_slot);
-                    match row.eligible && order_ok {
-                        false -> false,
-                        true -> verify_selected_order_and_eligibility(intervals, selected, count, index + 1u64, true, row.def_index, slot)
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine max_pressure_within_cap(
-    pressure: @[u64],
-    capacity: u64,
-    index: u64
-) -> bool8
-    requires index <= pressure.length
-    terminates by pressure.length - index
-{
-    let outcome: bool8 = match (index < pressure.length) {
-        false -> true,
-        true ->
-            match pressure[index] <= capacity {
-                false -> false,
-                true -> max_pressure_within_cap(pressure, capacity, index + 1u64)
-            }
-    };
-    outcome
+    let count_zero: u64 = |test_support|::run_pack_intervals(@intervals[..], 300u64, 0u64, @mutable pack_scratch);
+    |test_support|::require_true(count_zero == 0u64);
 }
 
 public machine test_pack_intra_block_float_candidates_heapsort_and_fast_paths()
     satisfies IeeeFloatArithmeticTests::run
     crashes? Trap
 {
-    // 1. 80 unsorted intervals (> 64 cap) with def_index ties, ineligible rows, and overlaps:
-    //    verify strictly ascending (def_index, original_index) tie-breaking, eligibility, and pressure <= cap.
     mutable intervals: [|ieee_float_arithmetic|::IntraBlockFloatInterval; 80];
-    fill_80_unsorted_float_intervals(@mutable intervals[..], 0u64);
-    mutable order_scratch: [u64; 80];
-    mutable pressure_heap: [u64; 260];
-    mutable selected_heap: [u32; 80];
+    |test_support|::fill_80_unsorted_float_intervals(@mutable intervals[..], 0u64);
+    mutable pack_scratch: |test_support|::PackScratch80;
 
-    let n_heap: u64 = |ieee_float_arithmetic|::pack_intra_block_float_candidates_with_order(
+    let heap_selected_count: u64 = |test_support|::run_pack_intervals(@intervals[..], 260u64, 3u64, @mutable pack_scratch);
+    |test_support|::require_true(heap_selected_count > 0u64 && heap_selected_count < 72u64);
+    |test_support|::require_true(|test_support|::verify_selected_order_and_eligibility(
         @intervals[..],
-        260u64,
-        3u64,
-        @mutable order_scratch[..],
-        @mutable pressure_heap[..],
-        @mutable selected_heap[..]
-    );
-    require_true(n_heap > 0u64 && n_heap < 72u64);
-    require_true(verify_selected_order_and_eligibility(@intervals[..], @selected_heap[..], n_heap, 0u64, false, 0u32, 0u64));
-    require_true(max_pressure_within_cap(@pressure_heap[..], 3u64, 0u64));
-
-    // 2. Fast path (`eligible_count <= pressure_cap`) skips pressure_scratch completely
-    //    (leaving sentinel untouched) while still rejecting OOB intervals.
-    let small_intervals: [|ieee_float_arithmetic|::IntraBlockFloatInterval; 4] = [
-        |ieee_float_arithmetic|::IntraBlockFloatInterval {
-            value_id: 20u32,
-            def_index: 5u32,
-            last_use_index: 8u32,
-            eligible: true
-        },
-        |ieee_float_arithmetic|::IntraBlockFloatInterval {
-            value_id: 10u32,
-            def_index: 1u32,
-            last_use_index: 9u32,
-            eligible: true
-        },
-        |ieee_float_arithmetic|::IntraBlockFloatInterval {
-            value_id: 30u32,
-            def_index: 2u32,
-            last_use_index: 12u32,
-            eligible: true
-        },
-        |ieee_float_arithmetic|::IntraBlockFloatInterval {
-            value_id: 40u32,
-            def_index: 0u32,
-            last_use_index: 3u32,
-            eligible: false
-        }
-    ];
-    mutable small_order: [u64; 4];
-    mutable dirty_pressure: [u64; 10];
-    dirty_pressure[0u64] = 999u64;
-    dirty_pressure[5u64] = 999u64;
-    mutable small_selected: [u32; 4];
-    let n_fast: u64 = |ieee_float_arithmetic|::pack_intra_block_float_candidates_with_order(
-        @small_intervals[..],
-        10u64,
-        4u64,
-        @mutable small_order[..],
-        @mutable dirty_pressure[..],
-        @mutable small_selected[..]
-    );
-    require_true(n_fast == 2u64 && small_selected[0u64] == 10u32 && small_selected[1u64] == 20u32);
-    require_true(dirty_pressure[0u64] == 999u64 && dirty_pressure[5u64] == 999u64);
-
-    // 3. Zero pressure_cap negative twin returns 0 immediately.
-    let n_zero: u64 = |ieee_float_arithmetic|::pack_intra_block_float_candidates_with_order(
-        @intervals[..],
-        260u64,
+        @pack_scratch.selected[..],
+        heap_selected_count,
         0u64,
-        @mutable order_scratch[..],
-        @mutable pressure_heap[..],
-        @mutable selected_heap[..]
-    );
-    require_true(n_zero == 0u64);
+        false,
+        0u32,
+        0u64
+    ));
+    |test_support|::require_true(|test_support|::max_pressure_within_cap(@pack_scratch.pressure[0u64..260u64], 3u64, 0u64));
+
+    // Fast path (`eligible_count <= pressure_cap`) skips pressure_scratch completely.
+    let small_intervals: [|ieee_float_arithmetic|::IntraBlockFloatInterval; 4] = [
+        |test_support|::float_interval(20u32, 5u32, 8u32, true),
+        |test_support|::float_interval(10u32, 1u32, 9u32, true),
+        |test_support|::float_interval(30u32, 2u32, 12u32, true),
+        |test_support|::float_interval(40u32, 0u32, 3u32, false)
+    ];
+    pack_scratch.pressure[0u64] = 999u64;
+    pack_scratch.pressure[5u64] = 999u64;
+    let fast_selected_count: u64 = |test_support|::run_pack_intervals(@small_intervals[..], 10u64, 4u64, @mutable pack_scratch);
+    |test_support|::require_true(fast_selected_count == 2u64 && pack_scratch.selected[0u64] == 10u32 && pack_scratch.selected[1u64] == 20u32);
+    |test_support|::require_true(pack_scratch.pressure[0u64] == 999u64 && pack_scratch.pressure[5u64] == 999u64);
+
+    // Zero pressure_cap negative twin returns 0 immediately.
+    |test_support|::require_true(|test_support|::run_pack_intervals(@intervals[..], 260u64, 0u64, @mutable pack_scratch) == 0u64);
 }

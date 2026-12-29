@@ -1,0 +1,263 @@
+use abstract_inlining/abstract_inlining.omg;
+use abstract_inlining/compatibility.omg;
+use abstract_inlining/provenance_and_inline_site.omg as provenance;
+use {target_lowering_observations_and_references}/lowering/reference_establishment_and_transfers.omg;
+use {target_lowering_observations_and_references}/model/observations_model.omg;
+
+data WaveScratch7 [copy] {
+    discovery: [u64; 7];
+    lowlink: [u64; 7];
+    on_stack: [bool8; 7];
+    tarjan_stack: [u64; 7];
+    dfs_stack: [|abstract_inlining|::TarjanFrame; 7];
+    scc_of: [u64; 7];
+    scc_size: [u64; 7];
+    scc_height: [u64; 7];
+    is_cyclic: [bool8; 7];
+}
+
+data TrustedRefContext [copy] {
+    counts: |reference_establishment_and_transfers|::RefTransferCounts;
+    homes: [|reference_establishment_and_transfers|::LiveHomeSlot; 4];
+    views: [|reference_establishment_and_transfers|::LiveViewSlot; 1];
+    refs: [|reference_establishment_and_transfers|::LiveRefSlot; 4];
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine callee_inline_facts(
+    op_count: u64,
+    block_count: u64,
+    local_frame_bytes: u64,
+    local_bytes: u64,
+    is_simd_or_bitop: bool8,
+    has_cfg_loop: bool8
+) -> |abstract_inlining|::CalleeInlineFacts {
+    |abstract_inlining|::CalleeInlineFacts {
+        op_count: op_count,
+        block_count: block_count,
+        local_frame_bytes: local_frame_bytes,
+        local_bytes: local_bytes,
+        is_simd_or_bitop: is_simd_or_bitop,
+        has_cfg_loop: has_cfg_loop,
+        sound: true
+    }
+}
+
+machine run_bottom_up_waves(
+    node_count: u64,
+    offsets: @[u64],
+    targets: @[u64],
+    scratch: @mutable WaveScratch7
+) -> |abstract_inlining|::WaveOrderResult {
+    |abstract_inlining|::compute_bottom_up_inline_waves(
+        node_count,
+        offsets,
+        targets,
+        @mutable scratch.discovery[..],
+        @mutable scratch.lowlink[..],
+        @mutable scratch.on_stack[..],
+        @mutable scratch.tarjan_stack[..],
+        @mutable scratch.dfs_stack[..],
+        @mutable scratch.scc_of[..],
+        @mutable scratch.scc_size[..],
+        @mutable scratch.scc_height[..],
+        @mutable scratch.is_cyclic[..]
+    )
+}
+
+machine default_trusted_borrow_at_spec(
+) -> |reference_establishment_and_transfers|::EstablishTrustedSpec {
+    mutable spec: |reference_establishment_and_transfers|::EstablishTrustedSpec;
+    spec.kind = |reference_establishment_and_transfers|::TRUSTED_BORROW_AT_REF;
+    spec.op_id = 50u64;
+    spec.result_place = 20u64;
+    spec.result_type = 200u64;
+    spec.result_multiplicity = |observations_model|::MULTIPLICITY_AFFINE;
+    spec.result_claims_empty = true;
+    spec.result_qual_estabs_empty = true;
+    spec.result_home_ok = true;
+    spec.result_is_reference = true;
+    spec.result_ref_access = |observations_model|::ACCESS_MUTABLE_BORROW;
+    spec.result_ref_referent = 300u64;
+    spec.address_scalar_admitted = true;
+    spec.has_native_roots = false;
+    spec
+}
+
+machine run_establish_trusted_with_origins(
+    context: @mutable TrustedRefContext,
+    spec: @|reference_establishment_and_transfers|::EstablishTrustedSpec,
+    origins: @[|reference_establishment_and_transfers|::OperationOriginEntry],
+    native_roots: @[|reference_establishment_and_transfers|::NativeRootEntry]
+) -> |reference_establishment_and_transfers|::RefLoweringOut {
+    |reference_establishment_and_transfers|::lower_establish_trusted_with_origins(
+        @mutable context.counts,
+        @mutable context.homes[..],
+        @mutable context.views[..],
+        @mutable context.refs[..],
+        spec,
+        99u64,
+        origins,
+        native_roots
+    )
+}
+
+machine shared_param(
+    place_id: u64,
+    structural_type_id: u64
+) -> |compatibility|::CalleeParamDesc {
+    |compatibility|::CalleeParamDesc {
+        place_id: place_id,
+        structural_type_id: structural_type_id,
+        access: |compatibility|::ACCESS_SHARED_BORROW,
+        multiplicity: |compatibility|::MULT_UNRESTRICTED,
+        has_qualifications: false
+    }
+}
+
+machine shared_call_argument(
+    param_place_id: u64,
+    arg_place_id: u64,
+    path_start: u64,
+    path_len: u64
+) -> |compatibility|::CallSiteArgDesc {
+    |compatibility|::CallSiteArgDesc {
+        param_place_id: param_place_id,
+        arg_place_id: arg_place_id,
+        path_start: path_start,
+        path_len: path_len,
+        arg_access: |compatibility|::ACCESS_SHARED_BORROW
+    }
+}
+
+machine window_root(
+    place_id: u64,
+    structural_type_id: u64,
+    access: u8
+) -> |compatibility|::StructuralWindowRootDesc {
+    |compatibility|::StructuralWindowRootDesc {
+        place_id: place_id,
+        root_kind: |compatibility|::ROOT_PARAMETER,
+        structural_type_id: structural_type_id,
+        access: access,
+        has_claims: false
+    }
+}
+
+machine check_call_site_compatible(
+    params: @[|compatibility|::CalleeParamDesc],
+    args: @[|compatibility|::CallSiteArgDesc],
+    caller_roots: @[|compatibility|::StructuralWindowRootDesc],
+    types: @[|compatibility|::StructuralTypeDesc],
+    fields: @[|compatibility|::StructuralFieldDesc],
+    segments: @[|compatibility|::StructuralPathSegmentDesc],
+    operations: @[|compatibility|::AbstractOpDesc],
+    scratch: @mutable [u64]
+) -> bool8 {
+    let empty_facts: [|compatibility|::PlaceSizeFact; 0] = [];
+    let empty_refs: [|compatibility|::OpPlaceRef; 0] = [];
+    |compatibility|::call_site_arguments_compatible(params, args, caller_roots, types, fields, segments, @empty_facts[..], operations, @empty_refs[..], scratch)
+}
+
+machine feature_probe_block(
+    block_id: u64,
+    is_entry: bool8,
+    op_start: u64,
+    op_count: u64,
+    ends_with_conditional: bool8,
+    cond_value: u64,
+    when_true_target: u64,
+    when_false_target: u64
+) -> |compatibility|::FeatureProbeBlockRow {
+    |compatibility|::FeatureProbeBlockRow {
+        block_id: block_id,
+        is_entry: is_entry,
+        op_start: op_start,
+        op_count: op_count,
+        ends_with_conditional: ends_with_conditional,
+        cond_value: cond_value,
+        when_true_target: when_true_target,
+        when_false_target: when_false_target
+    }
+}
+
+machine default_boundary_slice_borrow(
+) -> |compatibility|::BoundaryCallBorrowDesc {
+    |compatibility|::BoundaryCallBorrowDesc {
+        boundary_execution: |compatibility|::BOUNDARY_EXEC_BORROW_SLICE,
+        has_suspension_crossing: false,
+        has_completion_claim_sources: false,
+        has_completion_receipts: false,
+        has_result_claims: false,
+        result_is_structural: true,
+        structural_arg_count: 1u64,
+        custody_access: |compatibility|::ACCESS_SHARED_BORROW,
+        result_structural_type_id: 20u64
+    }
+}
+
+machine default_counted_slice_borrow_at(
+) -> |compatibility|::CountedSliceBorrowAtDesc {
+    |compatibility|::CountedSliceBorrowAtDesc {
+        has_element_count: true,
+        result_structural_type_id: 20u64,
+        origin_resolved: false,
+        escapes: false,
+        has_opening: false,
+        has_claim_transfers: false
+    }
+}
+
+machine nrvo_block(
+    block_id: u64,
+    terminator_kind: u8,
+    return_source_place: u64,
+    cleanup_len: u64,
+    succ_len: u64
+) -> |provenance|::NrvoBlockDesc {
+    |provenance|::NrvoBlockDesc {
+        block_id: block_id,
+        terminator_kind: terminator_kind,
+        return_source_place: return_source_place,
+        returned_claims_empty: true,
+        cleanup_start: 0u64,
+        cleanup_len: cleanup_len,
+        succ_start: 0u64,
+        succ_len: succ_len
+    }
+}
+
+machine check_direct_return_place(
+    result_type_id: u64,
+    blocks: @[|provenance|::NrvoBlockDesc],
+    successors: @[u64],
+    cleanups: @[|provenance|::AffineCleanupActionDesc],
+    block_params: @[u64],
+    defs: @[|provenance|::NrvoStructuralDefDesc]
+) -> |provenance|::DirectReturnPlaceResult {
+    let empty_u64: [u64; 0] = [];
+    |provenance|::find_direct_return_place(
+        false,
+        10u64,
+        result_type_id,
+        |compatibility|::MULT_UNRESTRICTED,
+        blocks,
+        successors,
+        cleanups,
+        @empty_u64[..],
+        block_params,
+        defs
+    )
+}

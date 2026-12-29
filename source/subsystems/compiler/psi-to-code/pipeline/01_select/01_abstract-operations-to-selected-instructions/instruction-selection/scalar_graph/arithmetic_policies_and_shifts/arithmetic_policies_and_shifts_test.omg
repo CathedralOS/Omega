@@ -1,7 +1,8 @@
-use arithmetic_policies_and_shifts.omg;
-use immediate_folding.omg;
-use conversion_alias_plan.omg;
-use integer_arithmetic_lowering.omg;
+use arithmetic_policies_and_shifts.omg as policies;
+use arithmetic_policies_and_shifts_support_test.omg as test_support;
+use conversion_alias_plan.omg as alias_plan;
+use immediate_folding.omg as folding;
+use integer_arithmetic_lowering.omg as integer_lowering;
 use integer_carrier.omg;
 
 public trait ArithmeticPoliciesAndShiftsTests {
@@ -17,557 +18,329 @@ public machine run_arithmetic_policies_and_shifts_test<const Test: ArithmeticPol
     Test();
 }
 
-machine assert_true(
-    condition: bool8
-)
-    crashes? Trap
-{
-    transition condition {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    }
-}
-
 public machine test_conversion_and_float_result_policies()
     satisfies ArithmeticPoliciesAndShiftsTests::run
     crashes? Trap
 {
-    let t_bool: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        tag: |arithmetic_policies_and_shifts|::SCALAR_BOOL,
-        signed: false,
-        bits: 8u64
-    };
-    let t_u8: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
-        signed: false,
-        bits: 8u64
-    };
-    let t_i8: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
-        signed: true,
-        bits: 8u64
-    };
-    let t_i16: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
-        signed: true,
-        bits: 16u64
-    };
-    let t_i32: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
-        signed: true,
-        bits: 32u64
-    };
-    let t_u64: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
-        signed: false,
-        bits: 64u64
-    };
-    let t_f32: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        tag: |arithmetic_policies_and_shifts|::SCALAR_F32,
-        signed: false,
-        bits: 32u64
-    };
+    let boolean_type: |policies|::ScalarTypeDesc = |test_support|::scalar_type(|policies|::SCALAR_BOOL, 8u64);
+    let unsigned_byte: |policies|::ScalarTypeDesc = |test_support|::scalar_integer(false, 8u64);
+    let signed_byte: |policies|::ScalarTypeDesc = |test_support|::scalar_integer(true, 8u64);
+    let signed_i16: |policies|::ScalarTypeDesc = |test_support|::scalar_integer(true, 16u64);
+    let signed_i32: |policies|::ScalarTypeDesc = |test_support|::scalar_integer(true, 32u64);
+    let unsigned_word: |policies|::ScalarTypeDesc = |test_support|::scalar_integer(false, 64u64);
+    let binary32_type: |policies|::ScalarTypeDesc = |test_support|::scalar_type(|policies|::SCALAR_F32, 32u64);
 
-    // Widen & exact cast reuse normalized 64-bit carrier (CopyI64).
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_WIDEN, t_u8, t_u64) == |arithmetic_policies_and_shifts|::NORM_COPY_I64);
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_WIDEN, t_u8, t_i16) == |arithmetic_policies_and_shifts|::NORM_COPY_I64);
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_WIDEN, t_i8, t_u64) == |arithmetic_policies_and_shifts|::NORM_NONE);
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_EXACT_CAST, t_u64, t_u8) == |arithmetic_policies_and_shifts|::NORM_COPY_I64);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_WIDEN, unsigned_byte, unsigned_word) == |policies|::NORM_COPY_I64);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_WIDEN, unsigned_byte, signed_i16) == |policies|::NORM_COPY_I64);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_WIDEN, signed_byte, unsigned_word) == |policies|::NORM_NONE);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_EXACT_CAST, unsigned_word, unsigned_byte) == |policies|::NORM_COPY_I64);
 
-    // Representation views re-extend at same width.
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_REP_VIEW, t_bool, t_i8) == |arithmetic_policies_and_shifts|::NORM_SEXT_I8);
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_REP_VIEW, t_i8, t_bool) == |arithmetic_policies_and_shifts|::NORM_BYTE_NONZERO);
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_REP_VIEW, t_u8, t_bool) == |arithmetic_policies_and_shifts|::NORM_BYTE_NONZERO);
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_REP_VIEW, t_i16, t_bool) == |arithmetic_policies_and_shifts|::NORM_NONE);
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_REP_VIEW, t_f32, t_i32) == |arithmetic_policies_and_shifts|::NORM_SEXT_I32);
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_REP_VIEW, t_i32, t_f32) == |arithmetic_policies_and_shifts|::NORM_ZEXT_U32);
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_REP_VIEW, t_u8, t_i32) == |arithmetic_policies_and_shifts|::NORM_NONE);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_REP_VIEW, boolean_type, signed_byte) == |policies|::NORM_SEXT_I8);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_REP_VIEW, signed_byte, boolean_type) == |policies|::NORM_BYTE_NONZERO);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_REP_VIEW, unsigned_byte, boolean_type) == |policies|::NORM_BYTE_NONZERO);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_REP_VIEW, signed_i16, boolean_type) == |policies|::NORM_NONE);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_REP_VIEW, binary32_type, signed_i32) == |policies|::NORM_SEXT_I32);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_REP_VIEW, signed_i32, binary32_type) == |policies|::NORM_ZEXT_U32);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_REP_VIEW, unsigned_byte, signed_i32) == |policies|::NORM_NONE);
 
-    // Float result policy admission.
-    let saturation: [u64; 2] = [
-        |arithmetic_policies_and_shifts|::SCALAR_BOOL,
-        |arithmetic_policies_and_shifts|::SCALAR_F64
-    ];
-    let reversed: [u64; 2] = [
-        |arithmetic_policies_and_shifts|::SCALAR_F64,
-        |arithmetic_policies_and_shifts|::SCALAR_BOOL
-    ];
-    let trapping: [u64; 1] = [|arithmetic_policies_and_shifts|::SCALAR_F32];
-    let fp_ok: |arithmetic_policies_and_shifts|::FloatPolicySelection = |arithmetic_policies_and_shifts|::select_float_result_policy(
+    let saturation: [u64; 2] = [|policies|::SCALAR_BOOL, |policies|::SCALAR_F64];
+    let reversed: [u64; 2] = [|policies|::SCALAR_F64, |policies|::SCALAR_BOOL];
+    let trapping: [u64; 1] = [|policies|::SCALAR_F32];
+    let policy_ok: |policies|::FloatPolicySelection = |policies|::select_float_result_policy(
         true,
-        |arithmetic_policies_and_shifts|::FLOAT_POLICY_SATURATING,
-        |arithmetic_policies_and_shifts|::SCALAR_F64,
+        |policies|::FLOAT_POLICY_SATURATING,
+        |policies|::SCALAR_F64,
         @saturation[..]
     );
-    assert_true(fp_ok.ok && fp_ok.is_f64 && fp_ok.policy_kind == |arithmetic_policies_and_shifts|::FLOAT_POLICY_SATURATING);
-    assert_true(!|arithmetic_policies_and_shifts|::select_float_result_policy(
-        true,
-        |arithmetic_policies_and_shifts|::FLOAT_POLICY_SATURATING,
-        |arithmetic_policies_and_shifts|::SCALAR_F64,
-        @reversed[..]
-    ).ok);
-    assert_true(!|arithmetic_policies_and_shifts|::select_float_result_policy(
-        true,
-        |arithmetic_policies_and_shifts|::FLOAT_POLICY_SATURATING,
-        |arithmetic_policies_and_shifts|::SCALAR_F64,
-        @saturation[1u64..]
-    ).ok);
-    assert_true(!|arithmetic_policies_and_shifts|::select_float_result_policy(
-        false,
-        |arithmetic_policies_and_shifts|::FLOAT_POLICY_SATURATING,
-        |arithmetic_policies_and_shifts|::SCALAR_F32,
-        @saturation[..]
-    ).ok);
-    assert_true(|arithmetic_policies_and_shifts|::select_float_result_policy(
-        false,
-        |arithmetic_policies_and_shifts|::FLOAT_POLICY_TRAPPING,
-        |arithmetic_policies_and_shifts|::SCALAR_F32,
-        @trapping[..]
-    ).ok);
-    assert_true(!|arithmetic_policies_and_shifts|::select_float_result_policy(
-        false,
-        |arithmetic_policies_and_shifts|::FLOAT_POLICY_TRAPPING,
-        |arithmetic_policies_and_shifts|::SCALAR_F64,
-        @trapping[..]
-    ).ok);
-    assert_true(!|arithmetic_policies_and_shifts|::select_float_result_policy(
-        true,
-        |arithmetic_policies_and_shifts|::FLOAT_POLICY_TRAPPING,
-        |arithmetic_policies_and_shifts|::SCALAR_F64,
-        @trapping[..]
-    ).ok);
-    assert_true(!|arithmetic_policies_and_shifts|::select_float_result_policy(
-        true,
-        |arithmetic_policies_and_shifts|::FLOAT_POLICY_TRAPPING,
-        |arithmetic_policies_and_shifts|::SCALAR_F64,
-        @saturation[..]
-    ).ok);
-    assert_true(!|arithmetic_policies_and_shifts|::select_float_result_policy(false, 7u64, |arithmetic_policies_and_shifts|::SCALAR_F32, @trapping[..]).ok);
+    |test_support|::assert_true(policy_ok.ok && policy_ok.is_f64 && policy_ok.policy_kind == |policies|::FLOAT_POLICY_SATURATING);
+    |test_support|::assert_true(!|policies|::select_float_result_policy(true, |policies|::FLOAT_POLICY_SATURATING, |policies|::SCALAR_F64, @reversed[..]).ok);
+    |test_support|::assert_true(!|policies|::select_float_result_policy(true, |policies|::FLOAT_POLICY_SATURATING, |policies|::SCALAR_F64, @saturation[1u64..]).ok);
+    |test_support|::assert_true(!|policies|::select_float_result_policy(false, |policies|::FLOAT_POLICY_SATURATING, |policies|::SCALAR_F32, @saturation[..]).ok);
+    |test_support|::assert_true(|policies|::select_float_result_policy(false, |policies|::FLOAT_POLICY_TRAPPING, |policies|::SCALAR_F32, @trapping[..]).ok);
+    |test_support|::assert_true(!|policies|::select_float_result_policy(false, |policies|::FLOAT_POLICY_TRAPPING, |policies|::SCALAR_F64, @trapping[..]).ok);
+    |test_support|::assert_true(!|policies|::select_float_result_policy(true, |policies|::FLOAT_POLICY_TRAPPING, |policies|::SCALAR_F64, @trapping[..]).ok);
+    |test_support|::assert_true(!|policies|::select_float_result_policy(true, |policies|::FLOAT_POLICY_TRAPPING, |policies|::SCALAR_F64, @saturation[..]).ok);
+    |test_support|::assert_true(!|policies|::select_float_result_policy(false, 7u64, |policies|::SCALAR_F32, @trapping[..]).ok);
 }
 
 public machine test_conversion_carrier_boundaries()
     satisfies ArithmeticPoliciesAndShiftsTests::run
     crashes? Trap
 {
-    let unsigned_byte: |arithmetic_policies_and_shifts|::ScalarTypeDesc = integer(false, 8u64);
-    let signed_byte: |arithmetic_policies_and_shifts|::ScalarTypeDesc = integer(true, 8u64);
-    let unsigned_word: |arithmetic_policies_and_shifts|::ScalarTypeDesc = integer(false, 64u64);
-    let wide: |arithmetic_policies_and_shifts|::ScalarTypeDesc = integer(false, 65u64);
-    let boolean: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        tag: |arithmetic_policies_and_shifts|::SCALAR_BOOL,
-        signed: false,
-        bits: 8u64
-    };
-    let binary64: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        tag: |arithmetic_policies_and_shifts|::SCALAR_F64,
-        signed: false,
-        bits: 64u64
-    };
+    let unsigned_byte: |policies|::ScalarTypeDesc = |test_support|::scalar_integer(false, 8u64);
+    let signed_byte: |policies|::ScalarTypeDesc = |test_support|::scalar_integer(true, 8u64);
+    let unsigned_word: |policies|::ScalarTypeDesc = |test_support|::scalar_integer(false, 64u64);
+    let wide_integer: |policies|::ScalarTypeDesc = |test_support|::scalar_integer(false, 65u64);
+    let boolean_type: |policies|::ScalarTypeDesc = |test_support|::scalar_type(|policies|::SCALAR_BOOL, 8u64);
+    let binary64_type: |policies|::ScalarTypeDesc = |test_support|::scalar_type(|policies|::SCALAR_F64, 64u64);
 
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_WIDEN, unsigned_byte, unsigned_byte) == |arithmetic_policies_and_shifts|::NORM_NONE);
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_WIDEN, signed_byte, signed_byte) == |arithmetic_policies_and_shifts|::NORM_NONE);
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_WIDEN, unsigned_byte, signed_byte) == |arithmetic_policies_and_shifts|::NORM_NONE);
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_WIDEN, unsigned_byte, integer(true, 9u64)) == |arithmetic_policies_and_shifts|::NORM_COPY_I64);
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_EXACT_CAST, signed_byte, unsigned_byte) == |arithmetic_policies_and_shifts|::NORM_COPY_I64);
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_WIDEN, unsigned_word, wide) == |arithmetic_policies_and_shifts|::NORM_NONE);
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_EXACT_CAST, wide, unsigned_word) == |arithmetic_policies_and_shifts|::NORM_NONE);
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_EXACT_CAST, unsigned_word, wide) == |arithmetic_policies_and_shifts|::NORM_NONE);
-    assert_true(|arithmetic_policies_and_shifts|::integer_carrier_normalization(integer(true, 9u64)) == |arithmetic_policies_and_shifts|::NORM_EXTEND_INTEGER_WORD);
-    assert_true(|arithmetic_policies_and_shifts|::integer_carrier_normalization(integer(false, 24u64)) == |arithmetic_policies_and_shifts|::NORM_EXTEND_INTEGER_WORD);
-    assert_true(|arithmetic_policies_and_shifts|::integer_carrier_normalization(integer(false, 0u64)) == |arithmetic_policies_and_shifts|::NORM_NONE);
-    assert_true(|arithmetic_policies_and_shifts|::integer_carrier_normalization(wide) == |arithmetic_policies_and_shifts|::NORM_NONE);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_WIDEN, unsigned_byte, unsigned_byte) == |policies|::NORM_NONE);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_WIDEN, signed_byte, signed_byte) == |policies|::NORM_NONE);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_WIDEN, unsigned_byte, signed_byte) == |policies|::NORM_NONE);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_WIDEN, unsigned_byte, |test_support|::scalar_integer(true, 9u64)) == |policies|::NORM_COPY_I64);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_EXACT_CAST, signed_byte, unsigned_byte) == |policies|::NORM_COPY_I64);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_WIDEN, unsigned_word, wide_integer) == |policies|::NORM_NONE);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_EXACT_CAST, wide_integer, unsigned_word) == |policies|::NORM_NONE);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_EXACT_CAST, unsigned_word, wide_integer) == |policies|::NORM_NONE);
+    |test_support|::assert_true(|policies|::integer_carrier_normalization(|test_support|::scalar_integer(true, 9u64)) == |policies|::NORM_EXTEND_INTEGER_WORD);
+    |test_support|::assert_true(|policies|::integer_carrier_normalization(|test_support|::scalar_integer(false, 24u64)) == |policies|::NORM_EXTEND_INTEGER_WORD);
+    |test_support|::assert_true(|policies|::integer_carrier_normalization(|test_support|::scalar_integer(false, 0u64)) == |policies|::NORM_NONE);
+    |test_support|::assert_true(|policies|::integer_carrier_normalization(wide_integer) == |policies|::NORM_NONE);
 
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_REP_VIEW, unsigned_byte, signed_byte) == |arithmetic_policies_and_shifts|::NORM_NONE);
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_REP_VIEW, boolean, boolean) == |arithmetic_policies_and_shifts|::NORM_NONE);
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_REP_VIEW, binary64, binary64) == |arithmetic_policies_and_shifts|::NORM_NONE);
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_REP_VIEW, binary64, integer(true, 32u64)) == |arithmetic_policies_and_shifts|::NORM_NONE);
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_REP_VIEW, unsigned_word, binary64) == |arithmetic_policies_and_shifts|::NORM_COPY_I64);
-    assert_true(|arithmetic_policies_and_shifts|::conversion_normalization(|arithmetic_policies_and_shifts|::CONV_REP_VIEW, binary64, unsigned_word) == |arithmetic_policies_and_shifts|::NORM_COPY_I64);
-
-    machine integer(
-        signed: bool8,
-        bits: u64
-    ) -> |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-            tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
-            signed: signed,
-            bits: bits
-        }
-    }
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_REP_VIEW, unsigned_byte, signed_byte) == |policies|::NORM_NONE);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_REP_VIEW, boolean_type, boolean_type) == |policies|::NORM_NONE);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_REP_VIEW, binary64_type, binary64_type) == |policies|::NORM_NONE);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_REP_VIEW, binary64_type, |test_support|::scalar_integer(true, 32u64)) == |policies|::NORM_NONE);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_REP_VIEW, unsigned_word, binary64_type) == |policies|::NORM_COPY_I64);
+    |test_support|::assert_true(|policies|::conversion_normalization(|policies|::CONV_REP_VIEW, binary64_type, unsigned_word) == |policies|::NORM_COPY_I64);
 }
 
 public machine test_saturation_clamp()
     satisfies ArithmeticPoliciesAndShiftsTests::run
     crashes? Trap
 {
-    assert_true(|arithmetic_policies_and_shifts|::clamp_saturating_word(1, true, 1) == 0);
-    assert_true(|arithmetic_policies_and_shifts|::clamp_saturating_word(18446744073709551614u64, true, 1) == 18446744073709551615u64);
-    assert_true(|arithmetic_policies_and_shifts|::clamp_saturating_word(16777230, false, 24) == 16777215);
-    // Unsigned u8 clamp: [0, 255].
-    assert_true(|arithmetic_policies_and_shifts|::clamp_saturating_word(120u64, false, 8u64) == 120u64);
-    assert_true(|arithmetic_policies_and_shifts|::clamp_saturating_word(300u64, false, 8u64) == 255u64);
+    |test_support|::assert_true(|policies|::clamp_saturating_word(1, true, 1) == 0);
+    |test_support|::assert_true(|policies|::clamp_saturating_word(18446744073709551614u64, true, 1) == 18446744073709551615u64);
+    |test_support|::assert_true(|policies|::clamp_saturating_word(16777230, false, 24) == 16777215);
+    |test_support|::assert_true(|policies|::clamp_saturating_word(120u64, false, 8u64) == 120u64);
+    |test_support|::assert_true(|policies|::clamp_saturating_word(300u64, false, 8u64) == 255u64);
 
-    // Signed i8 clamp: [-128, 127]. (-128 in u64 = 0xffffffffffffff80 = 18446744073709551488).
-    let neg_128: u64 = 18446744073709551488u64;
-    let neg_200: u64 = 18446744073709551416u64;
-    let neg_5: u64 = 18446744073709551611u64;
-    assert_true(|arithmetic_policies_and_shifts|::clamp_saturating_word(500u64, true, 8u64) == 127u64);
-    assert_true(|arithmetic_policies_and_shifts|::clamp_saturating_word(neg_200, true, 8u64) == neg_128);
-    assert_true(|arithmetic_policies_and_shifts|::clamp_saturating_word(neg_5, true, 8u64) == neg_5);
+    let negative_128: u64 = 18446744073709551488u64;
+    let negative_200: u64 = 18446744073709551416u64;
+    let negative_5: u64 = 18446744073709551611u64;
+    |test_support|::assert_true(|policies|::clamp_saturating_word(500u64, true, 8u64) == 127u64);
+    |test_support|::assert_true(|policies|::clamp_saturating_word(negative_200, true, 8u64) == negative_128);
+    |test_support|::assert_true(|policies|::clamp_saturating_word(negative_5, true, 8u64) == negative_5);
 }
 
 public machine test_ieee_float_comparisons()
     satisfies ArithmeticPoliciesAndShiftsTests::run
     crashes? Trap
 {
-    // Binary32 bit patterns:
-    // +0.0 = 0x00000000, -0.0 = 0x80000000
-    // +1.0 = 0x3f800000 (1065353216), +2.0 = 0x40000000 (1073741824)
-    // -1.0 = 0xbf800000 (3212836864), -2.0 = 0xc0000000 (3221225472)
-    // qNaN = 0x7fc00000 (2143289344), -inf = 0xff800000 (4286578688)
-    let pzero32: u64 = 0u64;
-    let nzero32: u64 = 2147483648u64;
-    let p1_32: u64 = 1065353216u64;
-    let p2_32: u64 = 1073741824u64;
-    let n1_32: u64 = 3212836864u64;
-    let n2_32: u64 = 3221225472u64;
-    let nan32: u64 = 2143289344u64;
-    let ninf32: u64 = 4286578688u64;
+    let positive_zero_32: u64 = 0u64;
+    let negative_zero_32: u64 = 2147483648u64;
+    let positive_one_32: u64 = 1065353216u64;
+    let positive_two_32: u64 = 1073741824u64;
+    let negative_one_32: u64 = 3212836864u64;
+    let negative_two_32: u64 = 3221225472u64;
+    let nan_32: u64 = 2143289344u64;
+    let negative_inf_32: u64 = 4286578688u64;
 
-    // +0.0 == -0.0 and not <
-    assert_true(|arithmetic_policies_and_shifts|::ieee_float_compare(|arithmetic_policies_and_shifts|::FLOAT_REL_EQ, false, pzero32, nzero32));
-    assert_true(!|arithmetic_policies_and_shifts|::ieee_float_compare(|arithmetic_policies_and_shifts|::FLOAT_REL_NE, false, pzero32, nzero32));
-    assert_true(!|arithmetic_policies_and_shifts|::ieee_float_compare(|arithmetic_policies_and_shifts|::FLOAT_REL_LT, false, nzero32, pzero32));
-    assert_true(|arithmetic_policies_and_shifts|::ieee_float_compare(|arithmetic_policies_and_shifts|::FLOAT_REL_LE, false, pzero32, nzero32));
+    |test_support|::assert_true(|policies|::ieee_float_compare(|policies|::FLOAT_REL_EQ, false, positive_zero_32, negative_zero_32));
+    |test_support|::assert_true(!|policies|::ieee_float_compare(|policies|::FLOAT_REL_NE, false, positive_zero_32, negative_zero_32));
+    |test_support|::assert_true(!|policies|::ieee_float_compare(|policies|::FLOAT_REL_LT, false, negative_zero_32, positive_zero_32));
+    |test_support|::assert_true(|policies|::ieee_float_compare(|policies|::FLOAT_REL_LE, false, positive_zero_32, negative_zero_32));
 
-    // Ordering: -inf < -2.0 < -1.0 < -0.0 < +1.0 < +2.0
-    assert_true(|arithmetic_policies_and_shifts|::ieee_float_compare(|arithmetic_policies_and_shifts|::FLOAT_REL_LT, false, ninf32, n2_32));
-    assert_true(|arithmetic_policies_and_shifts|::ieee_float_compare(|arithmetic_policies_and_shifts|::FLOAT_REL_LT, false, n2_32, n1_32));
-    assert_true(!|arithmetic_policies_and_shifts|::ieee_float_compare(|arithmetic_policies_and_shifts|::FLOAT_REL_LT, false, n1_32, n2_32));
-    assert_true(|arithmetic_policies_and_shifts|::ieee_float_compare(|arithmetic_policies_and_shifts|::FLOAT_REL_GT, false, n1_32, n2_32));
-    assert_true(|arithmetic_policies_and_shifts|::ieee_float_compare(|arithmetic_policies_and_shifts|::FLOAT_REL_LT, false, n1_32, p1_32));
-    assert_true(|arithmetic_policies_and_shifts|::ieee_float_compare(|arithmetic_policies_and_shifts|::FLOAT_REL_LT, false, p1_32, p2_32));
-    assert_true(|arithmetic_policies_and_shifts|::ieee_float_compare(|arithmetic_policies_and_shifts|::FLOAT_REL_GE, false, p2_32, p1_32));
+    |test_support|::assert_true(|policies|::ieee_float_compare(|policies|::FLOAT_REL_LT, false, negative_inf_32, negative_two_32));
+    |test_support|::assert_true(|policies|::ieee_float_compare(|policies|::FLOAT_REL_LT, false, negative_two_32, negative_one_32));
+    |test_support|::assert_true(!|policies|::ieee_float_compare(|policies|::FLOAT_REL_LT, false, negative_one_32, negative_two_32));
+    |test_support|::assert_true(|policies|::ieee_float_compare(|policies|::FLOAT_REL_GT, false, negative_one_32, negative_two_32));
+    |test_support|::assert_true(|policies|::ieee_float_compare(|policies|::FLOAT_REL_LT, false, negative_one_32, positive_one_32));
+    |test_support|::assert_true(|policies|::ieee_float_compare(|policies|::FLOAT_REL_LT, false, positive_one_32, positive_two_32));
+    |test_support|::assert_true(|policies|::ieee_float_compare(|policies|::FLOAT_REL_GE, false, positive_two_32, positive_one_32));
 
-    // NaN is unordered: ==, <, <=, >, >= are all false; != is true.
-    assert_true(!|arithmetic_policies_and_shifts|::ieee_float_compare(|arithmetic_policies_and_shifts|::FLOAT_REL_EQ, false, nan32, nan32));
-    assert_true(|arithmetic_policies_and_shifts|::ieee_float_compare(|arithmetic_policies_and_shifts|::FLOAT_REL_NE, false, nan32, nan32));
-    assert_true(!|arithmetic_policies_and_shifts|::ieee_float_compare(|arithmetic_policies_and_shifts|::FLOAT_REL_LT, false, nan32, p1_32));
-    assert_true(!|arithmetic_policies_and_shifts|::ieee_float_compare(|arithmetic_policies_and_shifts|::FLOAT_REL_LE, false, p1_32, nan32));
-    assert_true(!|arithmetic_policies_and_shifts|::ieee_float_compare(|arithmetic_policies_and_shifts|::FLOAT_REL_GT, false, nan32, n1_32));
-    assert_true(!|arithmetic_policies_and_shifts|::ieee_float_compare(|arithmetic_policies_and_shifts|::FLOAT_REL_GE, false, n1_32, nan32));
+    |test_support|::assert_true(!|policies|::ieee_float_compare(|policies|::FLOAT_REL_EQ, false, nan_32, nan_32));
+    |test_support|::assert_true(|policies|::ieee_float_compare(|policies|::FLOAT_REL_NE, false, nan_32, nan_32));
+    |test_support|::assert_true(!|policies|::ieee_float_compare(|policies|::FLOAT_REL_LT, false, nan_32, positive_one_32));
+    |test_support|::assert_true(!|policies|::ieee_float_compare(|policies|::FLOAT_REL_LE, false, positive_one_32, nan_32));
+    |test_support|::assert_true(!|policies|::ieee_float_compare(|policies|::FLOAT_REL_GT, false, nan_32, negative_one_32));
+    |test_support|::assert_true(!|policies|::ieee_float_compare(|policies|::FLOAT_REL_GE, false, negative_one_32, nan_32));
 
-    // Binary64: -0.0 == +0.0, -1.0 < +1.0, NaN != NaN
-    let p1_64: u64 = 4607182418800017408u64;
-    let n1_64: u64 = 13830554455654793216u64;
-    let nan64: u64 = 9221120237041090560u64;
-    assert_true(|arithmetic_policies_and_shifts|::ieee_float_compare(
-        |arithmetic_policies_and_shifts|::FLOAT_REL_EQ,
-        true,
-        0u64,
-        |arithmetic_policies_and_shifts|::SIGN_BIT_U64
-    ));
-    assert_true(|arithmetic_policies_and_shifts|::ieee_float_compare(|arithmetic_policies_and_shifts|::FLOAT_REL_LT, true, n1_64, p1_64));
-    assert_true(!|arithmetic_policies_and_shifts|::ieee_float_compare(|arithmetic_policies_and_shifts|::FLOAT_REL_LE, true, nan64, p1_64));
-    assert_true(|arithmetic_policies_and_shifts|::ieee_float_compare(|arithmetic_policies_and_shifts|::FLOAT_REL_NE, true, nan64, nan64));
+    let positive_one_64: u64 = 4607182418800017408u64;
+    let negative_one_64: u64 = 13830554455654793216u64;
+    let nan_64: u64 = 9221120237041090560u64;
+    |test_support|::assert_true(|policies|::ieee_float_compare(|policies|::FLOAT_REL_EQ, true, 0u64, |policies|::SIGN_BIT_U64));
+    |test_support|::assert_true(|policies|::ieee_float_compare(|policies|::FLOAT_REL_LT, true, negative_one_64, positive_one_64));
+    |test_support|::assert_true(!|policies|::ieee_float_compare(|policies|::FLOAT_REL_LE, true, nan_64, positive_one_64));
+    |test_support|::assert_true(|policies|::ieee_float_compare(|policies|::FLOAT_REL_NE, true, nan_64, nan_64));
 }
 
 public machine test_immediate_folding_decoders_and_matchers()
     satisfies ArithmeticPoliciesAndShiftsTests::run
     crashes? Trap
 {
-    // Bitwise AND mask width: AArch64 supports 1..=63, x86-64 supports 1..=31, Wasm none.
-    let m8_arm: |immediate_folding|::DecodedImmediate = |immediate_folding|::bitwise_and_mask_width(255u64, |immediate_folding|::ARCH_AARCH64);
-    let m32_arm: |immediate_folding|::DecodedImmediate = |immediate_folding|::bitwise_and_mask_width(4294967295u64, |immediate_folding|::ARCH_AARCH64);
-    let m32_x64: |immediate_folding|::DecodedImmediate = |immediate_folding|::bitwise_and_mask_width(4294967295u64, |immediate_folding|::ARCH_X86_64);
-    let m31_x64: |immediate_folding|::DecodedImmediate = |immediate_folding|::bitwise_and_mask_width(2147483647u64, |immediate_folding|::ARCH_X86_64);
-    let m_bad: |immediate_folding|::DecodedImmediate = |immediate_folding|::bitwise_and_mask_width(10u64, |immediate_folding|::ARCH_AARCH64);
-    assert_true(m8_arm.ok && m8_arm.immediate == 8u64);
-    assert_true(m32_arm.ok && m32_arm.immediate == 32u64);
-    assert_true(!m32_x64.ok && m31_x64.ok && m31_x64.immediate == 31u64);
-    assert_true(!m_bad.ok && !|immediate_folding|::bitwise_and_mask_width(255u64, |immediate_folding|::ARCH_WASM32).ok);
+    let mask_8_arm: |folding|::DecodedImmediate = |folding|::bitwise_and_mask_width(255u64, |folding|::ARCH_AARCH64);
+    let mask_32_arm: |folding|::DecodedImmediate = |folding|::bitwise_and_mask_width(4294967295u64, |folding|::ARCH_AARCH64);
+    let mask_32_x64: |folding|::DecodedImmediate = |folding|::bitwise_and_mask_width(4294967295u64, |folding|::ARCH_X86_64);
+    let mask_31_x64: |folding|::DecodedImmediate = |folding|::bitwise_and_mask_width(2147483647u64, |folding|::ARCH_X86_64);
+    |test_support|::assert_true(mask_8_arm.ok && mask_8_arm.immediate == 8u64);
+    |test_support|::assert_true(mask_32_arm.ok && mask_32_arm.immediate == 32u64);
+    |test_support|::assert_true(!mask_32_x64.ok && mask_31_x64.ok && mask_31_x64.immediate == 31u64);
+    |test_support|::assert_true(!|folding|::bitwise_and_mask_width(10u64, |folding|::ARCH_AARCH64).ok && !|folding|::bitwise_and_mask_width(
+        255u64,
+        |folding|::ARCH_WASM32
+    ).ok);
 
-    // u12, u12+1 (including -1 -> 0 and 4095 rejected), signed u12 delta.
-    let c_neg1: |immediate_folding|::ConstantInteger = |immediate_folding|::ConstantInteger { is_negative: true, magnitude: 1u64 };
-    let c_neg5: |immediate_folding|::ConstantInteger = |immediate_folding|::ConstantInteger { is_negative: true, magnitude: 5u64 };
-    let c_4094: |immediate_folding|::ConstantInteger = |immediate_folding|::ConstantInteger { is_negative: false, magnitude: 4094u64 };
-    let c_4095: |immediate_folding|::ConstantInteger = |immediate_folding|::ConstantInteger { is_negative: false, magnitude: 4095u64 };
-    assert_true(|immediate_folding|::decode_u12(c_4095).ok && !|immediate_folding|::decode_u12(c_neg1).ok);
-    assert_true(|immediate_folding|::decode_u12_plus_one(c_neg1).ok && |immediate_folding|::decode_u12_plus_one(c_neg1).immediate == 0u64);
-    assert_true(|immediate_folding|::decode_u12_plus_one(c_4094).ok && |immediate_folding|::decode_u12_plus_one(c_4094).immediate == 4095u64);
-    assert_true(!|immediate_folding|::decode_u12_plus_one(c_4095).ok);
+    let constant_neg_one: |folding|::ConstantInteger = |test_support|::constant_integer(true, 1u64);
+    let constant_neg_five: |folding|::ConstantInteger = |test_support|::constant_integer(true, 5u64);
+    let constant_4094: |folding|::ConstantInteger = |test_support|::constant_integer(false, 4094u64);
+    let constant_4095: |folding|::ConstantInteger = |test_support|::constant_integer(false, 4095u64);
+    |test_support|::assert_true(|folding|::decode_u12(constant_4095).ok && !|folding|::decode_u12(constant_neg_one).ok);
+    |test_support|::assert_true(|folding|::decode_u12_plus_one(constant_neg_one).ok && |folding|::decode_u12_plus_one(constant_neg_one).immediate == 0u64);
+    |test_support|::assert_true(|folding|::decode_u12_plus_one(constant_4094).ok && |folding|::decode_u12_plus_one(constant_4094).immediate == 4095u64);
+    |test_support|::assert_true(!|folding|::decode_u12_plus_one(constant_4095).ok);
 
-    let d_neg5: |immediate_folding|::SignedU12Delta = |immediate_folding|::decode_signed_u12_delta(c_neg5);
-    assert_true(d_neg5.ok && d_neg5.is_negative && d_neg5.magnitude == 5u64);
+    let delta_neg_five: |folding|::SignedU12Delta = |folding|::decode_signed_u12_delta(constant_neg_five);
+    |test_support|::assert_true(delta_neg_five.ok && delta_neg_five.is_negative && delta_neg_five.magnitude == 5u64);
 
-    let count: |immediate_folding|::ConstantInteger = |immediate_folding|::ConstantInteger { is_negative: false, magnitude: 67u64 };
-    let wrapped: |immediate_folding|::DecodedImmediate = |immediate_folding|::decode_shift_constant(true, 64u64, count);
-    let negative: |immediate_folding|::DecodedImmediate = |immediate_folding|::decode_shift_constant(true, 24u64, c_neg5);
-    assert_true(!|immediate_folding|::decode_shift_constant(false, 64u64, count).ok);
-    assert_true(wrapped.ok && wrapped.immediate == 3u64);
-    assert_true(negative.ok && negative.immediate == 19u64);
+    let shift_count: |folding|::ConstantInteger = |test_support|::constant_integer(false, 67u64);
+    let wrapped: |folding|::DecodedImmediate = |folding|::decode_shift_constant(true, 64u64, shift_count);
+    let negative_shift: |folding|::DecodedImmediate = |folding|::decode_shift_constant(true, 24u64, constant_neg_five);
+    |test_support|::assert_true(!|folding|::decode_shift_constant(false, 64u64, shift_count).ok);
+    |test_support|::assert_true(wrapped.ok && wrapped.immediate == 3u64);
+    |test_support|::assert_true(negative_shift.ok && negative_shift.immediate == 19u64);
 
-    // Power-of-two shift decoding.
-    let c_16: |immediate_folding|::ConstantInteger = |immediate_folding|::ConstantInteger { is_negative: false, magnitude: 16u64 };
-    let c_256: |immediate_folding|::ConstantInteger = |immediate_folding|::ConstantInteger { is_negative: false, magnitude: 256u64 };
-    let p16: |immediate_folding|::DecodedImmediate = |immediate_folding|::decode_power_of_two_shift(c_16, 64u64);
-    let p256_u8: |immediate_folding|::DecodedImmediate = |immediate_folding|::decode_power_of_two_shift(c_256, 8u64);
-    assert_true(p16.ok && p16.immediate == 4u64 && !p256_u8.ok);
+    let power_16: |folding|::DecodedImmediate = |folding|::decode_power_of_two_shift(|test_support|::constant_integer(false, 16u64), 64u64);
+    let power_256_u8: |folding|::DecodedImmediate = |folding|::decode_power_of_two_shift(|test_support|::constant_integer(false, 256u64), 8u64);
+    |test_support|::assert_true(power_16.ok && power_16.immediate == 4u64 && !power_256_u8.ok);
 }
 
 public machine test_shift_constant_word_bounds()
     satisfies ArithmeticPoliciesAndShiftsTests::run
     crashes? Trap
 {
-    let minimum: |immediate_folding|::ConstantInteger = |immediate_folding|::ConstantInteger { is_negative: true, magnitude: 0x8000_0000_0000_0000u64 };
-    let below_minimum: |immediate_folding|::ConstantInteger = |immediate_folding|::ConstantInteger { is_negative: true, magnitude: 0x8000_0000_0000_0001u64 };
-    let negative_zero: |immediate_folding|::ConstantInteger = |immediate_folding|::ConstantInteger { is_negative: true, magnitude: 0u64 };
-    let maximum: |immediate_folding|::ConstantInteger = |immediate_folding|::ConstantInteger { is_negative: false, magnitude: |immediate_folding|::U64_MAX };
-    let signed_shift: |immediate_folding|::DecodedImmediate = |immediate_folding|::decode_shift_constant(true, 24u64, minimum);
-    let unsigned_shift: |immediate_folding|::DecodedImmediate = |immediate_folding|::decode_shift_constant(true, 24u64, maximum);
-    let multiple: |immediate_folding|::DecodedImmediate = |immediate_folding|::decode_shift_constant(true, 64u64, minimum);
-    assert_true(signed_shift.ok && signed_shift.immediate == 16u64);
-    assert_true(unsigned_shift.ok && unsigned_shift.immediate == 15u64);
-    assert_true(multiple.ok && multiple.immediate == 0u64);
-    assert_true(!|immediate_folding|::decode_shift_constant(true, 24u64, below_minimum).ok);
-    assert_true(!|immediate_folding|::decode_shift_constant(true, 24u64, negative_zero).ok);
-    assert_true(!|immediate_folding|::decode_shift_constant(false, 24u64, minimum).ok);
+    let minimum: |folding|::ConstantInteger = |test_support|::constant_integer(true, 0x8000_0000_0000_0000u64);
+    let below_minimum: |folding|::ConstantInteger = |test_support|::constant_integer(true, 0x8000_0000_0000_0001u64);
+    let negative_zero: |folding|::ConstantInteger = |test_support|::constant_integer(true, 0u64);
+    let maximum: |folding|::ConstantInteger = |test_support|::constant_integer(false, |folding|::U64_MAX);
+    let signed_shift: |folding|::DecodedImmediate = |folding|::decode_shift_constant(true, 24u64, minimum);
+    let unsigned_shift: |folding|::DecodedImmediate = |folding|::decode_shift_constant(true, 24u64, maximum);
+    let multiple: |folding|::DecodedImmediate = |folding|::decode_shift_constant(true, 64u64, minimum);
+    |test_support|::assert_true(signed_shift.ok && signed_shift.immediate == 16u64);
+    |test_support|::assert_true(unsigned_shift.ok && unsigned_shift.immediate == 15u64);
+    |test_support|::assert_true(multiple.ok && multiple.immediate == 0u64);
+    |test_support|::assert_true(!|folding|::decode_shift_constant(true, 24u64, below_minimum).ok);
+    |test_support|::assert_true(!|folding|::decode_shift_constant(true, 24u64, negative_zero).ok);
+    |test_support|::assert_true(!|folding|::decode_shift_constant(false, 24u64, minimum).ok);
 }
 
 public machine test_exact_add_subtract_immediate()
     satisfies ArithmeticPoliciesAndShiftsTests::run
     crashes? Trap
 {
-    let signed_word: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
-        signed: true,
-        bits: 32u64
-    };
-    mutable capabilities: |immediate_folding|::ImmediateCapabilities = |immediate_folding|::ImmediateCapabilities {
-        architecture: |immediate_folding|::ARCH_AARCH64,
+    let signed_word: |policies|::ScalarTypeDesc = |test_support|::scalar_integer(true, 32u64);
+    mutable capabilities: |folding|::ImmediateCapabilities = |folding|::ImmediateCapabilities {
+        architecture: |folding|::ARCH_AARCH64,
         add_i64_immediate: true,
         subtract_i64_immediate: true,
         compare_i64_immediate: false
     };
-    mutable operand: |immediate_folding|::ImmediateOperand = |immediate_folding|::ImmediateOperand {
-        value_id: 10u64,
-        scalar_type: signed_word,
-        has_matching_constant: false,
-        constant: |immediate_folding|::ConstantInteger { is_negative: false, magnitude: 0u64 }
-    };
-    mutable literal: |immediate_folding|::ImmediateOperand = |immediate_folding|::ImmediateOperand {
-        value_id: 20u64,
-        scalar_type: signed_word,
-        has_matching_constant: true,
-        constant: |immediate_folding|::ConstantInteger { is_negative: true, magnitude: 5u64 }
-    };
-    let addition: |immediate_folding|::FoldedExactAddSubImmediate = |immediate_folding|::match_exact_add_subtract_immediate(
-        true,
-        signed_word,
-        @literal,
-        @operand,
-        capabilities
-    );
-    assert_true(addition.constant_value_id == 20u64 && addition.other_value_id == 10u64 && !addition.emit_add && addition.immediate == 5u64);
-    let subtraction: |immediate_folding|::FoldedExactAddSubImmediate = |immediate_folding|::match_exact_add_subtract_immediate(
-        false,
-        signed_word,
-        @operand,
-        @literal,
-        capabilities
-    );
-    assert_true(subtraction.constant_value_id == 20u64 && subtraction.emit_add && subtraction.immediate == 5u64);
-    assert_true(|immediate_folding|::match_exact_add_subtract_immediate(false, signed_word, @literal, @operand, capabilities).constant_value_id == 0u64);
+    mutable operand: |folding|::ImmediateOperand = |test_support|::immediate_operand(10u64, signed_word, false, false, 0u64);
+    mutable literal: |folding|::ImmediateOperand = |test_support|::immediate_operand(20u64, signed_word, true, true, 5u64);
+    let addition: |folding|::FoldedExactAddSubImmediate = |folding|::match_exact_add_subtract_immediate(true, signed_word, @literal, @operand, capabilities);
+    |test_support|::assert_true(addition.constant_value_id == 20u64 && addition.other_value_id == 10u64 && !addition.emit_add && addition.immediate == 5u64);
+    let subtraction: |folding|::FoldedExactAddSubImmediate = |folding|::match_exact_add_subtract_immediate(false, signed_word, @operand, @literal, capabilities);
+    |test_support|::assert_true(subtraction.constant_value_id == 20u64 && subtraction.emit_add && subtraction.immediate == 5u64);
+    |test_support|::assert_true(|folding|::match_exact_add_subtract_immediate(false, signed_word, @literal, @operand, capabilities).constant_value_id == 0u64);
 
-    // Capability checks follow the emitted operation after the sign change.
     capabilities.add_i64_immediate = false;
-    assert_true(|immediate_folding|::match_exact_add_subtract_immediate(false, signed_word, @operand, @literal, capabilities).constant_value_id == 0u64);
+    |test_support|::assert_true(|folding|::match_exact_add_subtract_immediate(false, signed_word, @operand, @literal, capabilities).constant_value_id == 0u64);
     literal.constant.magnitude = 4095u64;
-    assert_true(|immediate_folding|::match_exact_add_subtract_immediate(true, signed_word, @operand, @literal, capabilities).immediate == 4095u64);
+    |test_support|::assert_true(|folding|::match_exact_add_subtract_immediate(true, signed_word, @operand, @literal, capabilities).immediate == 4095u64);
     literal.constant.magnitude = 4096u64;
-    assert_true(|immediate_folding|::match_exact_add_subtract_immediate(true, signed_word, @operand, @literal, capabilities).constant_value_id == 0u64);
+    |test_support|::assert_true(|folding|::match_exact_add_subtract_immediate(true, signed_word, @operand, @literal, capabilities).constant_value_id == 0u64);
 
-    literal.constant = |immediate_folding|::ConstantInteger { is_negative: false, magnitude: 0u64 };
-    let zero: |immediate_folding|::FoldedExactAddSubImmediate = |immediate_folding|::match_exact_add_subtract_immediate(
-        false,
-        signed_word,
-        @operand,
-        @literal,
-        capabilities
-    );
-    assert_true(zero.constant_value_id == 20u64 && zero.immediate == 0u64 && !zero.emit_add);
+    literal.constant = |test_support|::constant_integer(false, 0u64);
+    let zero: |folding|::FoldedExactAddSubImmediate = |folding|::match_exact_add_subtract_immediate(false, signed_word, @operand, @literal, capabilities);
+    |test_support|::assert_true(zero.constant_value_id == 20u64 && zero.immediate == 0u64 && !zero.emit_add);
     literal.scalar_type.signed = false;
-    assert_true(|immediate_folding|::match_exact_add_subtract_immediate(false, signed_word, @operand, @literal, capabilities).constant_value_id == 0u64);
+    |test_support|::assert_true(|folding|::match_exact_add_subtract_immediate(false, signed_word, @operand, @literal, capabilities).constant_value_id == 0u64);
     literal.scalar_type = signed_word;
     operand.scalar_type.bits = 16u64;
-    assert_true(|immediate_folding|::match_exact_add_subtract_immediate(false, signed_word, @operand, @literal, capabilities).constant_value_id == 0u64);
+    |test_support|::assert_true(|folding|::match_exact_add_subtract_immediate(false, signed_word, @operand, @literal, capabilities).constant_value_id == 0u64);
     operand.scalar_type = signed_word;
     operand.value_id = 0u64;
-    assert_true(|immediate_folding|::match_exact_add_subtract_immediate(false, signed_word, @operand, @literal, capabilities).constant_value_id == 0u64);
+    |test_support|::assert_true(|folding|::match_exact_add_subtract_immediate(false, signed_word, @operand, @literal, capabilities).constant_value_id == 0u64);
 }
 
 public machine test_compare_immediate()
     satisfies ArithmeticPoliciesAndShiftsTests::run
     crashes? Trap
 {
-    mutable capabilities: |immediate_folding|::ImmediateCapabilities = |immediate_folding|::ImmediateCapabilities {
-        architecture: |immediate_folding|::ARCH_AARCH64,
+    mutable capabilities: |folding|::ImmediateCapabilities = |folding|::ImmediateCapabilities {
+        architecture: |folding|::ARCH_AARCH64,
         add_i64_immediate: false,
         subtract_i64_immediate: false,
         compare_i64_immediate: true
     };
-    let signed_word: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
-        signed: true,
-        bits: 64u64
-    };
-    let boolean: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        tag: |arithmetic_policies_and_shifts|::SCALAR_BOOL,
-        signed: false,
-        bits: 8u64
-    };
-    mutable operand: |immediate_folding|::ImmediateOperand = |immediate_folding|::ImmediateOperand {
-        value_id: 10u64,
-        scalar_type: signed_word,
-        has_matching_constant: false,
-        constant: |immediate_folding|::ConstantInteger { is_negative: false, magnitude: 0u64 }
-    };
-    mutable literal: |immediate_folding|::ImmediateOperand = |immediate_folding|::ImmediateOperand {
-        value_id: 20u64,
-        scalar_type: signed_word,
-        has_matching_constant: true,
-        constant: |immediate_folding|::ConstantInteger { is_negative: false, magnitude: 16u64 }
-    };
-    let right_branch: |immediate_folding|::FoldedCompareImmediate = |immediate_folding|::match_compare_immediate(
-        |immediate_folding|::CMP_LESS_OR_EQUAL,
-        |arithmetic_policies_and_shifts|::SCALAR_BOOL,
+    let signed_word: |policies|::ScalarTypeDesc = |test_support|::scalar_integer(true, 64u64);
+    let boolean_type: |policies|::ScalarTypeDesc = |test_support|::scalar_type(|policies|::SCALAR_BOOL, 8u64);
+    mutable operand: |folding|::ImmediateOperand = |test_support|::immediate_operand(10u64, signed_word, false, false, 0u64);
+    mutable literal: |folding|::ImmediateOperand = |test_support|::immediate_operand(20u64, signed_word, true, false, 16u64);
+
+    let right_branch: |folding|::FoldedCompareImmediate = |folding|::match_compare_immediate(
+        |folding|::CMP_LESS_OR_EQUAL,
+        |policies|::SCALAR_BOOL,
         true,
         @operand,
         @literal,
         capabilities
     );
-    assert_true(right_branch.operand_value_id == 10u64 && right_branch.constant_value_id == 20u64 && right_branch.immediate == 17u64 && right_branch.invert_branch);
-    let left_branch: |immediate_folding|::FoldedCompareImmediate = |immediate_folding|::match_compare_immediate(
-        |immediate_folding|::CMP_LESS_THAN,
-        |arithmetic_policies_and_shifts|::SCALAR_BOOL,
+    |test_support|::assert_true(right_branch.operand_value_id == 10u64 && right_branch.constant_value_id == 20u64 && right_branch.immediate == 17u64
+        && right_branch.invert_branch);
+    let left_branch: |folding|::FoldedCompareImmediate = |folding|::match_compare_immediate(
+        |folding|::CMP_LESS_THAN,
+        |policies|::SCALAR_BOOL,
         true,
         @literal,
         @operand,
         capabilities
     );
-    assert_true(left_branch.operand_value_id == 10u64 && left_branch.immediate == 17u64 && left_branch.invert_branch);
-    assert_true(|immediate_folding|::match_compare_immediate(
-        |immediate_folding|::CMP_LESS_THAN,
-        |arithmetic_policies_and_shifts|::SCALAR_BOOL,
-        false,
-        @literal,
-        @operand,
-        capabilities
-    ).constant_value_id == 0u64);
-    let direct: |immediate_folding|::FoldedCompareImmediate = |immediate_folding|::match_compare_immediate(
-        |immediate_folding|::CMP_LESS_OR_EQUAL,
-        |arithmetic_policies_and_shifts|::SCALAR_BOOL,
+    |test_support|::assert_true(left_branch.operand_value_id == 10u64 && left_branch.immediate == 17u64 && left_branch.invert_branch);
+    |test_support|::assert_true(|folding|::match_compare_immediate(|folding|::CMP_LESS_THAN, |policies|::SCALAR_BOOL, false, @literal, @operand, capabilities).constant_value_id == 0u64);
+    let direct: |folding|::FoldedCompareImmediate = |folding|::match_compare_immediate(
+        |folding|::CMP_LESS_OR_EQUAL,
+        |policies|::SCALAR_BOOL,
         true,
         @literal,
         @operand,
         capabilities
     );
-    assert_true(direct.constant_value_id == 20u64 && direct.immediate == 16u64 && !direct.invert_branch);
+    |test_support|::assert_true(direct.constant_value_id == 20u64 && direct.immediate == 16u64 && !direct.invert_branch);
 
     literal.constant.magnitude = 4095u64;
-    assert_true(|immediate_folding|::match_compare_immediate(
-        |immediate_folding|::CMP_LESS_OR_EQUAL,
-        |arithmetic_policies_and_shifts|::SCALAR_BOOL,
+    |test_support|::assert_true(|folding|::match_compare_immediate(
+        |folding|::CMP_LESS_OR_EQUAL,
+        |policies|::SCALAR_BOOL,
         true,
         @operand,
         @literal,
         capabilities
     ).constant_value_id == 0u64);
     capabilities.compare_i64_immediate = false;
-    literal.constant = |immediate_folding|::ConstantInteger { is_negative: true, magnitude: 1u64 };
-    let zero: |immediate_folding|::FoldedCompareImmediate = |immediate_folding|::match_compare_immediate(
-        |immediate_folding|::CMP_LESS_THAN,
-        |arithmetic_policies_and_shifts|::SCALAR_BOOL,
+    literal.constant = |test_support|::constant_integer(true, 1u64);
+    let zero: |folding|::FoldedCompareImmediate = |folding|::match_compare_immediate(
+        |folding|::CMP_LESS_THAN,
+        |policies|::SCALAR_BOOL,
         true,
         @literal,
         @operand,
         capabilities
     );
-    assert_true(zero.constant_value_id == 20u64 && zero.immediate == 0u64 && zero.invert_branch);
+    |test_support|::assert_true(zero.constant_value_id == 20u64 && zero.immediate == 0u64 && zero.invert_branch);
     literal.constant.is_negative = false;
-    assert_true(|immediate_folding|::match_compare_immediate(
-        |immediate_folding|::CMP_EQUAL,
-        |arithmetic_policies_and_shifts|::SCALAR_BOOL,
-        false,
-        @operand,
-        @literal,
-        capabilities
-    ).constant_value_id == 0u64);
+    |test_support|::assert_true(|folding|::match_compare_immediate(|folding|::CMP_EQUAL, |policies|::SCALAR_BOOL, false, @operand, @literal, capabilities).constant_value_id == 0u64);
 
     capabilities.compare_i64_immediate = true;
-    assert_true(|immediate_folding|::match_compare_immediate(
-        |immediate_folding|::CMP_EQUAL,
-        |arithmetic_policies_and_shifts|::SCALAR_INT,
-        false,
-        @operand,
-        @literal,
-        capabilities
-    ).constant_value_id == 0u64);
+    |test_support|::assert_true(|folding|::match_compare_immediate(|folding|::CMP_EQUAL, |policies|::SCALAR_INT, false, @operand, @literal, capabilities).constant_value_id == 0u64);
     operand.scalar_type.signed = false;
-    assert_true(|immediate_folding|::match_compare_immediate(
-        |immediate_folding|::CMP_EQUAL,
-        |arithmetic_policies_and_shifts|::SCALAR_BOOL,
-        false,
-        @operand,
-        @literal,
-        capabilities
-    ).constant_value_id == 0u64);
+    |test_support|::assert_true(|folding|::match_compare_immediate(|folding|::CMP_EQUAL, |policies|::SCALAR_BOOL, false, @operand, @literal, capabilities).constant_value_id == 0u64);
     operand.scalar_type.signed = true;
     operand.scalar_type.bits = 32u64;
-    assert_true(|immediate_folding|::match_compare_immediate(
-        |immediate_folding|::CMP_EQUAL,
-        |arithmetic_policies_and_shifts|::SCALAR_BOOL,
-        false,
-        @operand,
-        @literal,
-        capabilities
-    ).constant_value_id == 0u64);
-    operand.scalar_type = boolean;
-    literal.scalar_type = boolean;
-    assert_true(|immediate_folding|::match_compare_immediate(
-        |immediate_folding|::CMP_LESS_THAN,
-        |arithmetic_policies_and_shifts|::SCALAR_BOOL,
-        true,
-        @operand,
-        @literal,
-        capabilities
-    ).constant_value_id == 0u64);
-    assert_true(|immediate_folding|::match_compare_immediate(
-        |immediate_folding|::CMP_EQUAL,
-        |arithmetic_policies_and_shifts|::SCALAR_BOOL,
-        false,
-        @literal,
-        @operand,
-        capabilities
-    ).constant_value_id == 20u64);
+    |test_support|::assert_true(|folding|::match_compare_immediate(|folding|::CMP_EQUAL, |policies|::SCALAR_BOOL, false, @operand, @literal, capabilities).constant_value_id == 0u64);
+    operand.scalar_type = boolean_type;
+    literal.scalar_type = boolean_type;
+    |test_support|::assert_true(|folding|::match_compare_immediate(|folding|::CMP_LESS_THAN, |policies|::SCALAR_BOOL, true, @operand, @literal, capabilities).constant_value_id == 0u64);
+    |test_support|::assert_true(|folding|::match_compare_immediate(|folding|::CMP_EQUAL, |policies|::SCALAR_BOOL, false, @literal, @operand, capabilities).constant_value_id == 20u64);
     operand.value_id = 0u64;
-    assert_true(|immediate_folding|::match_compare_immediate(
-        |immediate_folding|::CMP_EQUAL,
-        |arithmetic_policies_and_shifts|::SCALAR_BOOL,
-        false,
-        @literal,
-        @operand,
-        capabilities
-    ).constant_value_id == 0u64);
+    |test_support|::assert_true(|folding|::match_compare_immediate(|folding|::CMP_EQUAL, |policies|::SCALAR_BOOL, false, @literal, @operand, capabilities).constant_value_id == 0u64);
 }
 
 public machine test_single_use_folded_constants()
     satisfies ArithmeticPoliciesAndShiftsTests::run
     crashes? Trap
 {
-    mutable candidate: |immediate_folding|::SingleUseConstantCandidate = |immediate_folding|::SingleUseConstantCandidate {
+    mutable candidate: |folding|::SingleUseConstantCandidate = |folding|::SingleUseConstantCandidate {
         constant_value_id: 65535u64,
         constant_operation_id: 100u64,
         defined_block_id: 1u64,
@@ -579,101 +352,73 @@ public machine test_single_use_folded_constants()
         consumer_has_mask_source: false,
         consumer_selected_constant_value_id: 65535u64
     };
-    assert_true(|immediate_folding|::is_folded_constant(@candidate));
+    |test_support|::assert_true(|folding|::is_folded_constant(@candidate));
 
     candidate.use_count = 2u64;
-    assert_true(!|immediate_folding|::is_folded_constant(@candidate));
+    |test_support|::assert_true(!|folding|::is_folded_constant(@candidate));
     candidate.use_count = 0u64;
-    assert_true(!|immediate_folding|::is_folded_constant(@candidate));
+    |test_support|::assert_true(!|folding|::is_folded_constant(@candidate));
     candidate.use_count = 1u64;
     candidate.consumer_block_id = 2u64;
-    assert_true(!|immediate_folding|::is_folded_constant(@candidate));
+    |test_support|::assert_true(!|folding|::is_folded_constant(@candidate));
     candidate.consumer_block_id = 1u64;
     candidate.consumer_index = 1u64;
-    assert_true(!|immediate_folding|::is_folded_constant(@candidate));
+    |test_support|::assert_true(!|folding|::is_folded_constant(@candidate));
     candidate.consumer_index = 0u64;
-    assert_true(!|immediate_folding|::is_folded_constant(@candidate));
+    |test_support|::assert_true(!|folding|::is_folded_constant(@candidate));
     candidate.consumer_index = 2u64;
     candidate.has_ownership_events = true;
-    assert_true(!|immediate_folding|::is_folded_constant(@candidate));
+    |test_support|::assert_true(!|folding|::is_folded_constant(@candidate));
     candidate.has_ownership_events = false;
     candidate.consumer_has_mask_source = true;
-    assert_true(!|immediate_folding|::is_folded_constant(@candidate));
+    |test_support|::assert_true(!|folding|::is_folded_constant(@candidate));
     candidate.consumer_has_mask_source = false;
 
     candidate.consumer_selected_constant_value_id = 1u64;
-    assert_true(!|immediate_folding|::is_folded_constant(@candidate));
+    |test_support|::assert_true(!|folding|::is_folded_constant(@candidate));
     candidate.consumer_selected_constant_value_id = 0u64;
-    assert_true(!|immediate_folding|::is_folded_constant(@candidate));
+    |test_support|::assert_true(!|folding|::is_folded_constant(@candidate));
     candidate.constant_value_id = 0u64;
-    assert_true(!|immediate_folding|::is_folded_constant(@candidate));
-    candidate.constant_value_id = |immediate_folding|::U64_MAX;
-    candidate.consumer_selected_constant_value_id = |immediate_folding|::U64_MAX;
+    |test_support|::assert_true(!|folding|::is_folded_constant(@candidate));
+    candidate.constant_value_id = |folding|::U64_MAX;
+    candidate.consumer_selected_constant_value_id = |folding|::U64_MAX;
     candidate.constant_operation_id = 0u64;
-    assert_true(!|immediate_folding|::is_folded_constant(@candidate));
+    |test_support|::assert_true(!|folding|::is_folded_constant(@candidate));
     candidate.constant_operation_id = 90u64;
-    assert_true(|immediate_folding|::is_folded_constant(@candidate));
+    |test_support|::assert_true(|folding|::is_folded_constant(@candidate));
     candidate.defined_block_id = 0u64;
     candidate.consumer_block_id = 0u64;
-    assert_true(!|immediate_folding|::is_folded_constant(@candidate));
+    |test_support|::assert_true(!|folding|::is_folded_constant(@candidate));
 }
 
 public machine test_conversion_alias_plan_analysis()
     satisfies ArithmeticPoliciesAndShiftsTests::run
     crashes? Trap
 {
-    let t_u8: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
-        signed: false,
-        bits: 8u64
-    };
-    let t_u64: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
-        signed: false,
-        bits: 64u64
-    };
+    let unsigned_byte: |policies|::ScalarTypeDesc = |test_support|::scalar_integer(false, 8u64);
+    let unsigned_word: |policies|::ScalarTypeDesc = |test_support|::scalar_integer(false, 64u64);
 
-    let definitions: [|conversion_alias_plan|::AliasDefinitionRow; 9] = [
-        definition(1u64, |conversion_alias_plan|::DEF_KIND_INTEGER_WIDEN, t_u8, t_u64),
-        definition(2u64, |conversion_alias_plan|::DEF_KIND_DIRECT_LENGTH_OR_READ, t_u64, t_u64),
-        definition(3u64, |conversion_alias_plan|::DEF_KIND_INTEGER_WIDEN, t_u8, t_u64),
-        definition(4u64, |conversion_alias_plan|::DEF_KIND_INTEGER_EXACT_CAST, t_u64, t_u8),
-        definition(5u64, |conversion_alias_plan|::DEF_KIND_DIRECT_LENGTH_OR_READ, t_u64, t_u64),
-        definition(8u64, |conversion_alias_plan|::DEF_KIND_DIRECT_LENGTH_OR_READ, t_u64, t_u64),
-        definition(8u64, |conversion_alias_plan|::DEF_KIND_DIRECT_LENGTH_OR_READ, t_u64, t_u64),
-        definition(0u64, |conversion_alias_plan|::DEF_KIND_INTEGER_WIDEN, t_u8, t_u64),
-        definition(9u64, |conversion_alias_plan|::DEF_KIND_INTEGER_WIDEN, t_u8, t_u64)
+    let definitions: [|alias_plan|::AliasDefinitionRow; 9] = [
+        |test_support|::alias_definition(1u64, |alias_plan|::DEF_KIND_INTEGER_WIDEN, unsigned_byte, unsigned_word),
+        |test_support|::alias_definition(2u64, |alias_plan|::DEF_KIND_DIRECT_LENGTH_OR_READ, unsigned_word, unsigned_word),
+        |test_support|::alias_definition(3u64, |alias_plan|::DEF_KIND_INTEGER_WIDEN, unsigned_byte, unsigned_word),
+        |test_support|::alias_definition(4u64, |alias_plan|::DEF_KIND_INTEGER_EXACT_CAST, unsigned_word, unsigned_byte),
+        |test_support|::alias_definition(5u64, |alias_plan|::DEF_KIND_DIRECT_LENGTH_OR_READ, unsigned_word, unsigned_word),
+        |test_support|::alias_definition(8u64, |alias_plan|::DEF_KIND_DIRECT_LENGTH_OR_READ, unsigned_word, unsigned_word),
+        |test_support|::alias_definition(8u64, |alias_plan|::DEF_KIND_DIRECT_LENGTH_OR_READ, unsigned_word, unsigned_word),
+        |test_support|::alias_definition(0u64, |alias_plan|::DEF_KIND_INTEGER_WIDEN, unsigned_byte, unsigned_word),
+        |test_support|::alias_definition(9u64, |alias_plan|::DEF_KIND_INTEGER_WIDEN, unsigned_byte, unsigned_word)
     ];
     let pinned: [u64; 2] = [4u64, 4u64];
     let operand_pool: [u64; 5] = [1u64, 5u64, 4u64, 3u64, 2u64];
-    let consumers: [|conversion_alias_plan|::AliasConsumerRow; 3] = [
-        |conversion_alias_plan|::AliasConsumerRow {
-            is_dead_elidable_scalar: false,
-            consumer_policy: |conversion_alias_plan|::CONSUMER_ALLOW_BOTH,
-            stored_value_id: 0u64,
-            operand_start: 0u64,
-            operand_count: 1u64
-        },
-        // A dead boundary must not restrict value 5.
-        |conversion_alias_plan|::AliasConsumerRow {
-            is_dead_elidable_scalar: true,
-            consumer_policy: |conversion_alias_plan|::CONSUMER_REJECT_BOTH_ALL_OPERANDS,
-            stored_value_id: 0u64,
-            operand_start: 1u64,
-            operand_count: 1u64
-        },
-        // The third argument (value 2) must lose cross-type permission.
-        |conversion_alias_plan|::AliasConsumerRow {
-            is_dead_elidable_scalar: false,
-            consumer_policy: |conversion_alias_plan|::CONSUMER_REJECT_CROSS_TYPE_ALL_OPERANDS,
-            stored_value_id: 0u64,
-            operand_start: 2u64,
-            operand_count: 3u64
-        }
+    let consumers: [|alias_plan|::AliasConsumerRow; 3] = [
+        |test_support|::alias_consumer(false, |alias_plan|::CONSUMER_ALLOW_BOTH, 0u64, 1u64),
+        |test_support|::alias_consumer(true, |alias_plan|::CONSUMER_REJECT_BOTH_ALL_OPERANDS, 1u64, 1u64),
+        |test_support|::alias_consumer(false, |alias_plan|::CONSUMER_REJECT_CROSS_TYPE_ALL_OPERANDS, 2u64, 3u64)
     ];
     let terminators: [u64; 1] = [3u64];
     mutable states: [u8; 2] = [255u8, 255u8];
-    let remaining: u64 = |conversion_alias_plan|::analyze_conversion_alias_plan(
+    let remaining: u64 = |alias_plan|::analyze_conversion_alias_plan(
         @definitions[..],
         @pinned[..],
         @consumers[..],
@@ -681,23 +426,19 @@ public machine test_conversion_alias_plan_analysis()
         @terminators[..],
         @mutable states[..]
     );
-    assert_true(remaining == 4u64 && states[0u64] == 7u8 && states[1u64] == 195u8);
-    assert_true(!|conversion_alias_plan|::is_alias_candidate(definitions[7u64]));
-    assert_true(!|conversion_alias_plan|::can_alias(@states[..], 0u64) && !|conversion_alias_plan|::can_alias_same_type(@states[..], 0u64));
-    assert_true(|conversion_alias_plan|::can_alias(@states[..], 1u64) && |conversion_alias_plan|::can_alias_same_type(@states[..], 1u64));
-    assert_true(!|conversion_alias_plan|::can_alias(@states[..], 2u64) && |conversion_alias_plan|::can_alias_same_type(@states[..], 2u64));
-    assert_true(!|conversion_alias_plan|::can_alias(@states[..], 3u64) && !|conversion_alias_plan|::can_alias_same_type(@states[..], 3u64));
-    assert_true(!|conversion_alias_plan|::can_alias(@states[..], 4u64) && !|conversion_alias_plan|::can_alias_same_type(@states[..], 4u64));
-    assert_true(|conversion_alias_plan|::can_alias(@states[..], 5u64) && |conversion_alias_plan|::can_alias_same_type(@states[..], 5u64));
-    assert_true(|conversion_alias_plan|::can_alias(@states[..], 8u64) && |conversion_alias_plan|::can_alias_same_type(@states[..], 8u64));
-    assert_true(!|conversion_alias_plan|::can_alias(@states[..], 9u64) && !|conversion_alias_plan|::can_alias_same_type(
-        @states[..],
-        |immediate_folding|::U64_MAX
-    ));
+    |test_support|::assert_true(remaining == 4u64 && states[0u64] == 7u8 && states[1u64] == 195u8);
+    |test_support|::assert_true(!|alias_plan|::is_alias_candidate(definitions[7u64]));
+    |test_support|::assert_true(!|alias_plan|::can_alias(@states[..], 0u64) && !|alias_plan|::can_alias_same_type(@states[..], 0u64));
+    |test_support|::assert_true(|alias_plan|::can_alias(@states[..], 1u64) && |alias_plan|::can_alias_same_type(@states[..], 1u64));
+    |test_support|::assert_true(!|alias_plan|::can_alias(@states[..], 2u64) && |alias_plan|::can_alias_same_type(@states[..], 2u64));
+    |test_support|::assert_true(!|alias_plan|::can_alias(@states[..], 3u64) && !|alias_plan|::can_alias_same_type(@states[..], 3u64));
+    |test_support|::assert_true(!|alias_plan|::can_alias(@states[..], 4u64) && !|alias_plan|::can_alias_same_type(@states[..], 4u64));
+    |test_support|::assert_true(|alias_plan|::can_alias(@states[..], 5u64) && |alias_plan|::can_alias_same_type(@states[..], 5u64));
+    |test_support|::assert_true(|alias_plan|::can_alias(@states[..], 8u64) && |alias_plan|::can_alias_same_type(@states[..], 8u64));
+    |test_support|::assert_true(!|alias_plan|::can_alias(@states[..], 9u64) && !|alias_plan|::can_alias_same_type(@states[..], |folding|::U64_MAX));
 
-    // A rejecting consumer with an out-of-bounds operand span must fail closed for all candidates.
-    let truncated_cross_consumers: [|conversion_alias_plan|::AliasConsumerRow; 1] = [|conversion_alias_plan|::AliasConsumerRow { is_dead_elidable_scalar: false, consumer_policy: |conversion_alias_plan|::CONSUMER_REJECT_CROSS_TYPE_ALL_OPERANDS, stored_value_id: 0u64, operand_start: 4u64, operand_count: 2u64 }];
-    let truncated_cross_remaining: u64 = |conversion_alias_plan|::analyze_conversion_alias_plan(
+    let truncated_cross_consumers: [|alias_plan|::AliasConsumerRow; 1] = [|test_support|::alias_consumer(false, |alias_plan|::CONSUMER_REJECT_CROSS_TYPE_ALL_OPERANDS, 4u64, 2u64)];
+    let truncated_cross_remaining: u64 = |alias_plan|::analyze_conversion_alias_plan(
         @definitions[..],
         @pinned[..],
         @truncated_cross_consumers[..],
@@ -705,10 +446,10 @@ public machine test_conversion_alias_plan_analysis()
         @terminators[..],
         @mutable states[..]
     );
-    assert_true(truncated_cross_remaining == 0u64 && states[0u64] == 0u8 && states[1u64] == 0u8);
+    |test_support|::assert_true(truncated_cross_remaining == 0u64 && states[0u64] == 0u8 && states[1u64] == 0u8);
 
-    let truncated_both_consumers: [|conversion_alias_plan|::AliasConsumerRow; 1] = [|conversion_alias_plan|::AliasConsumerRow { is_dead_elidable_scalar: false, consumer_policy: |conversion_alias_plan|::CONSUMER_REJECT_BOTH_ALL_OPERANDS, stored_value_id: 0u64, operand_start: 6u64, operand_count: 1u64 }];
-    let truncated_both_remaining: u64 = |conversion_alias_plan|::analyze_conversion_alias_plan(
+    let truncated_both_consumers: [|alias_plan|::AliasConsumerRow; 1] = [|test_support|::alias_consumer(false, |alias_plan|::CONSUMER_REJECT_BOTH_ALL_OPERANDS, 6u64, 1u64)];
+    let truncated_both_remaining: u64 = |alias_plan|::analyze_conversion_alias_plan(
         @definitions[..],
         @pinned[..],
         @truncated_both_consumers[..],
@@ -716,471 +457,182 @@ public machine test_conversion_alias_plan_analysis()
         @terminators[..],
         @mutable states[..]
     );
-    assert_true(truncated_both_remaining == 0u64 && states[0u64] == 0u8 && states[1u64] == 0u8);
+    |test_support|::assert_true(truncated_both_remaining == 0u64 && states[0u64] == 0u8 && states[1u64] == 0u8);
 
-    // Unknown float comparison relation tag must fail closed.
-    assert_true(!|arithmetic_policies_and_shifts|::ieee_float_compare(6u64, false, 0u64, 1065353216u64));
-
-    machine definition(
-        value_id: u64,
-        kind: u8,
-        source_type: |arithmetic_policies_and_shifts|::ScalarTypeDesc,
-        result_type: |arithmetic_policies_and_shifts|::ScalarTypeDesc
-    ) -> |conversion_alias_plan|::AliasDefinitionRow {
-        |conversion_alias_plan|::AliasDefinitionRow {
-            is_dead_elidable_scalar: false,
-            has_ownership_events: false,
-            result_value_id: value_id,
-            definition_kind: kind,
-            has_empty_path_or_indices: true,
-            has_case_filter: false,
-            source_type: source_type,
-            result_type: result_type
-        }
-    }
-}
-
-machine default_int_keys(
-) -> |integer_arithmetic_lowering|::IntKeys {
-    |integer_arithmetic_lowering|::IntKeys {
-        materialize_i64: 1u32,
-        copy_i64: 2u32,
-        extend_integer_word: 3u32,
-        add_i64: 4u32,
-        subtract_i64: 5u32,
-        multiply_i64: 6u32,
-        divide_i64: 7u32,
-        divide_u64: 8u32,
-        remainder_i64: 9u32,
-        remainder_u64: 10u32,
-        shift_i64: 11u32,
-        add_i64_immediate: 12u32,
-        subtract_i64_immediate: 13u32,
-        compare_i64: 14u32,
-        sat_add_u64: 15u32,
-        sat_add_clamped: 16u32,
-        sat_sub_clamped: 17u32,
-        sat_sub_unsigned: 18u32,
-        sat_mul_u64: 19u32,
-        sat_mul_clamped: 20u32,
-        sat_div_signed: 21u32,
-        trapping_key: 22u32,
-        has_trapping_key: true
-    }
-}
-
-machine default_int_state(
-    arch: u8
-) -> |integer_arithmetic_lowering|::IntBuilderState {
-    |integer_arithmetic_lowering|::IntBuilderState {
-        arch: arch,
-        keys: default_int_keys(),
-        inst_len: 0u64,
-        vreg_len: 2u64
-    }
-}
-
-machine default_int_req(
-    operation: |integer_arithmetic_lowering|::IntOpKind,
-    ty: |arithmetic_policies_and_shifts|::ScalarTypeDesc
-) -> |integer_arithmetic_lowering|::IntArithRequest {
-    |integer_arithmetic_lowering|::IntArithRequest {
-        op: operation,
-        result_value_id: 100u64,
-        result_type: ty,
-        left_vreg: 0u64,
-        left_type: ty,
-        right_vreg: 1u64,
-        right_type: ty,
-        const_val: |immediate_folding|::ConstantInteger { is_negative: false, magnitude: 0u64 },
-        has_right_const: false,
-        right_const: |immediate_folding|::ConstantInteger { is_negative: false, magnitude: 0u64 },
-        has_bitwise_source: false,
-        bitwise_source_vreg: 0u64,
-        has_bitwise_imm_mask: false,
-        bitwise_imm_mask: 0u64,
-        bit_op: |integer_arithmetic_lowering|::BitOpKind::TrailingZeros,
-        sat_op: |integer_arithmetic_lowering|::SatOpKind::Add,
-        trap_op: |integer_arithmetic_lowering|::TrapOpKind::Add,
-        trap_carrier: |integer_arithmetic_lowering|::SatCarrier::U64,
-        trap_source_carrier: |integer_arithmetic_lowering|::SatCarrier::U64,
-        exact_op: |integer_arithmetic_lowering|::ExactBinOp::Add,
-        obligation_id: 7u64,
-        nonnegative_dividend: false,
-        has_remainder_mask: false,
-        remainder_mask: 0u64,
-        caps: |immediate_folding|::ImmediateCapabilities {
-            architecture: |immediate_folding|::ARCH_X86_64,
-            add_i64_immediate: true,
-            subtract_i64_immediate: true,
-            compare_i64_immediate: true
-        }
-    }
-}
-
-machine int_kind_tag(
-    key: |integer_arithmetic_lowering|::IntInstKind
-) -> u64 {
-    transition key {
-        |integer_arithmetic_lowering|::IntInstKind::MaterializeI64 -> 1u64,
-        |integer_arithmetic_lowering|::IntInstKind::CopyI64 -> 2u64,
-        |integer_arithmetic_lowering|::IntInstKind::ZextU8 -> 3u64,
-        |integer_arithmetic_lowering|::IntInstKind::ZextU16 -> 4u64,
-        |integer_arithmetic_lowering|::IntInstKind::ZextU32 -> 5u64,
-        |integer_arithmetic_lowering|::IntInstKind::SextI8 -> 6u64,
-        |integer_arithmetic_lowering|::IntInstKind::SextI16 -> 7u64,
-        |integer_arithmetic_lowering|::IntInstKind::SextI32 -> 8u64,
-        |integer_arithmetic_lowering|::IntInstKind::ExtendIntegerWord -> 9u64,
-        |integer_arithmetic_lowering|::IntInstKind::BitwiseAndI64 -> 10u64,
-        |integer_arithmetic_lowering|::IntInstKind::BitwiseOrI64 -> 11u64,
-        |integer_arithmetic_lowering|::IntInstKind::BitwiseXorI64 -> 12u64,
-        |integer_arithmetic_lowering|::IntInstKind::BitwiseNotI64 -> 13u64,
-        |integer_arithmetic_lowering|::IntInstKind::BitwiseAndI64Mask -> 14u64,
-        |integer_arithmetic_lowering|::IntInstKind::BitwiseAndI64Immediate -> 15u64,
-        |integer_arithmetic_lowering|::IntInstKind::BitwiseOrI64Immediate -> 16u64,
-        |integer_arithmetic_lowering|::IntInstKind::BitwiseXorI64Immediate -> 17u64,
-        |integer_arithmetic_lowering|::IntInstKind::TrailingZerosU64 -> 18u64,
-        |integer_arithmetic_lowering|::IntInstKind::TrailingZerosU32 -> 19u64,
-        |integer_arithmetic_lowering|::IntInstKind::LeadingZerosU64 -> 20u64,
-        |integer_arithmetic_lowering|::IntInstKind::LeadingZerosU32 -> 21u64,
-        |integer_arithmetic_lowering|::IntInstKind::SwapBytesU64 -> 22u64,
-        |integer_arithmetic_lowering|::IntInstKind::SwapBytesU32 -> 23u64,
-        |integer_arithmetic_lowering|::IntInstKind::SaturatingAdd -> 24u64,
-        |integer_arithmetic_lowering|::IntInstKind::SaturatingSubtract -> 25u64,
-        |integer_arithmetic_lowering|::IntInstKind::SaturatingMultiply -> 26u64,
-        |integer_arithmetic_lowering|::IntInstKind::SaturatingDivide -> 27u64,
-        |integer_arithmetic_lowering|::IntInstKind::SaturatingRemainder -> 28u64,
-        |integer_arithmetic_lowering|::IntInstKind::TrappingInteger -> 29u64,
-        |integer_arithmetic_lowering|::IntInstKind::WrappingAddI64 -> 30u64,
-        |integer_arithmetic_lowering|::IntInstKind::WrappingSubtractI64 -> 31u64,
-        |integer_arithmetic_lowering|::IntInstKind::WrappingMultiplyI64 -> 32u64,
-        |integer_arithmetic_lowering|::IntInstKind::WrappingDivideI64 -> 33u64,
-        |integer_arithmetic_lowering|::IntInstKind::WrappingRemainderI64 -> 34u64,
-        |integer_arithmetic_lowering|::IntInstKind::WrappingShiftLeftI64 -> 35u64,
-        |integer_arithmetic_lowering|::IntInstKind::WrappingShiftRightI64 -> 36u64,
-        |integer_arithmetic_lowering|::IntInstKind::WrappingShiftRightU64 -> 37u64,
-        |integer_arithmetic_lowering|::IntInstKind::ShiftLeftI64Immediate -> 38u64,
-        |integer_arithmetic_lowering|::IntInstKind::ShiftRightI64Immediate -> 39u64,
-        |integer_arithmetic_lowering|::IntInstKind::ShiftRightU64Immediate -> 40u64,
-        |integer_arithmetic_lowering|::IntInstKind::ExactAddI64 -> 41u64,
-        |integer_arithmetic_lowering|::IntInstKind::ExactSubtractI64 -> 42u64,
-        |integer_arithmetic_lowering|::IntInstKind::ExactMultiplyI64 -> 43u64,
-        |integer_arithmetic_lowering|::IntInstKind::ExactDivideI64 -> 44u64,
-        |integer_arithmetic_lowering|::IntInstKind::ExactDivideU64 -> 45u64,
-        |integer_arithmetic_lowering|::IntInstKind::ExactRemainderI64 -> 46u64,
-        |integer_arithmetic_lowering|::IntInstKind::ExactRemainderU64 -> 47u64,
-        |integer_arithmetic_lowering|::IntInstKind::ExactAddI64Immediate -> 48u64,
-        |integer_arithmetic_lowering|::IntInstKind::ExactSubtractI64Immediate -> 49u64,
-        |integer_arithmetic_lowering|::IntInstKind::ExactShiftLeftI64 -> 50u64,
-        |integer_arithmetic_lowering|::IntInstKind::ExactShiftRightI64 -> 51u64,
-        |integer_arithmetic_lowering|::IntInstKind::ExactShiftRightU64 -> 52u64,
-        |integer_arithmetic_lowering|::IntInstKind::MaterializeBoolI64Lt -> 53u64,
-        |integer_arithmetic_lowering|::IntInstKind::MaterializeBoolU64Lt -> 54u64
-    }
+    |test_support|::assert_true(!|policies|::ieee_float_compare(6u64, false, 0u64, 1065353216u64));
 }
 
 public machine test_value_slots_saturation_and_shift_count_lowering()
     satisfies ArithmeticPoliciesAndShiftsTests::run
     crashes? Trap
 {
-    // 1. Exact Rust `value_slots::tests::sparse_values_do_not_expand_the_dense_prefix`.
-    mutable vals: [u64; 6] = [
+    mutable values: [u64; 6] = [
         1u64,
         3u64,
         65535u64,
         65536u64,
         4294967297u64,
-        |immediate_folding|::U64_MAX
+        |folding|::U64_MAX
     ];
     mutable handles: [u16; 16];
-    let index: |integer_arithmetic_lowering|::ValueSlotIndex = |integer_arithmetic_lowering|::build_value_slots(@mutable vals[..], 6u64, @mutable handles[..]);
-    assert_true(index.handle_len == 3u64 && index.dense_count == 2u64);
-    assert_true(handles[0u64] == 1u16 && handles[1u64] == 0u16 && handles[2u64] == 2u16);
-    assert_true(|integer_arithmetic_lowering|::lookup_value_slot(index, @mutable handles[..], @mutable vals[..], 6u64, 1u64).slot == 0u64);
-    assert_true(|integer_arithmetic_lowering|::lookup_value_slot(index, @mutable handles[..], @mutable vals[..], 6u64, 3u64).slot == 1u64);
-    assert_true(|integer_arithmetic_lowering|::lookup_value_slot(index, @mutable handles[..], @mutable vals[..], 6u64, 65535u64).slot == 2u64);
-    assert_true(|integer_arithmetic_lowering|::lookup_value_slot(index, @mutable handles[..], @mutable vals[..], 6u64, 65536u64).slot == 3u64);
-    assert_true(|integer_arithmetic_lowering|::lookup_value_slot(index, @mutable handles[..], @mutable vals[..], 6u64, 4294967297u64).slot == 4u64);
-    assert_true(|integer_arithmetic_lowering|::lookup_value_slot(index, @mutable handles[..], @mutable vals[..], 6u64, |immediate_folding|::U64_MAX).slot == 5u64);
-    assert_true(!|integer_arithmetic_lowering|::lookup_value_slot(index, @mutable handles[..], @mutable vals[..], 6u64, 2u64).found);
-    assert_true(!|integer_arithmetic_lowering|::lookup_value_slot(index, @mutable handles[..], @mutable vals[..], 6u64, 65534u64).found);
+    let index: |integer_lowering|::ValueSlotIndex = |integer_lowering|::build_value_slots(@mutable values[..], 6u64, @mutable handles[..]);
+    |test_support|::assert_true(index.handle_len == 3u64 && index.dense_count == 2u64);
+    |test_support|::assert_true(handles[0u64] == 1u16 && handles[1u64] == 0u16 && handles[2u64] == 2u16);
+    |test_support|::assert_true(|integer_lowering|::lookup_value_slot(index, @mutable handles[..], @mutable values[..], 6u64, 1u64).slot == 0u64);
+    |test_support|::assert_true(|integer_lowering|::lookup_value_slot(index, @mutable handles[..], @mutable values[..], 6u64, 3u64).slot == 1u64);
+    |test_support|::assert_true(|integer_lowering|::lookup_value_slot(index, @mutable handles[..], @mutable values[..], 6u64, 65535u64).slot == 2u64);
+    |test_support|::assert_true(|integer_lowering|::lookup_value_slot(index, @mutable handles[..], @mutable values[..], 6u64, 65536u64).slot == 3u64);
+    |test_support|::assert_true(|integer_lowering|::lookup_value_slot(index, @mutable handles[..], @mutable values[..], 6u64, 4294967297u64).slot == 4u64);
+    |test_support|::assert_true(|integer_lowering|::lookup_value_slot(index, @mutable handles[..], @mutable values[..], 6u64, |folding|::U64_MAX).slot == 5u64);
+    |test_support|::assert_true(!|integer_lowering|::lookup_value_slot(index, @mutable handles[..], @mutable values[..], 6u64, 2u64).found);
+    |test_support|::assert_true(!|integer_lowering|::lookup_value_slot(index, @mutable handles[..], @mutable values[..], 6u64, 65534u64).found);
 
-    // Sparse-only input produces empty dense prefix and still finds via binary search.
-    mutable sparse_values: [u64; 4] = [
-        65535u64,
-        65536u64,
-        4294967297u64,
-        |immediate_folding|::U64_MAX
-    ];
-    let s_idx: |integer_arithmetic_lowering|::ValueSlotIndex = |integer_arithmetic_lowering|::build_value_slots(
-        @mutable sparse_values[..],
-        4u64,
-        @mutable handles[..]
-    );
-    assert_true(s_idx.handle_len == 0u64 && s_idx.dense_count == 0u64);
-    let s_hit: |integer_arithmetic_lowering|::ValueSlotLookup = |integer_arithmetic_lowering|::lookup_value_slot(
-        s_idx,
+    mutable sparse_values: [u64; 4] = [65535u64, 65536u64, 4294967297u64, |folding|::U64_MAX];
+    let sparse_index: |integer_lowering|::ValueSlotIndex = |integer_lowering|::build_value_slots(@mutable sparse_values[..], 4u64, @mutable handles[..]);
+    |test_support|::assert_true(sparse_index.handle_len == 0u64 && sparse_index.dense_count == 0u64);
+    let sparse_hit: |integer_lowering|::ValueSlotLookup = |integer_lowering|::lookup_value_slot(
+        sparse_index,
         @mutable handles[..],
         @mutable sparse_values[..],
         4u64,
         65535u64
     );
-    assert_true(s_hit.found && s_hit.slot == 0u64);
+    |test_support|::assert_true(sparse_hit.found && sparse_hit.slot == 0u64);
 
-    // 2. Saturation word clamp IR emission (signed i12 = 13 insts; unsigned u12 = 7 insts).
-    mutable builder_state: |integer_arithmetic_lowering|::IntBuilderState = default_int_state(|immediate_folding|::ARCH_AARCH64);
-    mutable instructions: [|integer_arithmetic_lowering|::IntInst; 48];
-    mutable virtual_registers: [|integer_arithmetic_lowering|::IntVreg; 64];
-    let clamp_i12: |integer_arithmetic_lowering|::IntVregRes = |integer_arithmetic_lowering|::emit_clamp_saturating_word(
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..],
-        0u64,
-        true,
-        12u64,
-        10u64
-    );
-    assert_true(|integer_arithmetic_lowering|::int_status_is_ok(clamp_i12.status) && builder_state.inst_len == 13u64);
-    assert_true(int_kind_tag(instructions[2u64].kind) == int_kind_tag(|integer_arithmetic_lowering|::IntInstKind::MaterializeBoolI64Lt));
+    // Saturation word clamp IR emission (signed i12 = 13 insts; unsigned u12 = 7 insts).
+    mutable context: |test_support|::IntegerEmitContext = |test_support|::make_integer_context(|folding|::ARCH_AARCH64);
+    let clamp_i12: |integer_lowering|::IntVregRes = |test_support|::run_clamp_saturating_word(true, 12u64, 10u64, @mutable context);
+    |test_support|::assert_true(|integer_lowering|::int_status_is_ok(clamp_i12.status) && context.state.inst_len == 13u64);
+    |test_support|::assert_true(context.instructions[2u64].kind in |integer_lowering|::IntInstKind::MaterializeBoolI64Lt);
 
-    builder_state.inst_len = 0u64;
-    let clamp_u12: |integer_arithmetic_lowering|::IntVregRes = |integer_arithmetic_lowering|::emit_clamp_saturating_word(
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..],
-        0u64,
-        false,
-        12u64,
-        11u64
-    );
-    assert_true(|integer_arithmetic_lowering|::int_status_is_ok(clamp_u12.status) && builder_state.inst_len == 7u64);
-    assert_true(int_kind_tag(instructions[2u64].kind) == int_kind_tag(|integer_arithmetic_lowering|::IntInstKind::MaterializeBoolU64Lt));
+    context.state.inst_len = 0u64;
+    let clamp_u12: |integer_lowering|::IntVregRes = |test_support|::run_clamp_saturating_word(false, 12u64, 11u64, @mutable context);
+    |test_support|::assert_true(|integer_lowering|::int_status_is_ok(clamp_u12.status) && context.state.inst_len == 7u64);
+    |test_support|::assert_true(context.instructions[2u64].kind in |integer_lowering|::IntInstKind::MaterializeBoolU64Lt);
 
-    // 3. Wrapping shift count reduction: power-of-two u16 -> single BitwiseAndI64Mask(4);
-    //    non-power-of-two signed i24 -> sign-bias XOR + fold(32) + fold(16) + corr + recip mul + shr36 + mul + sub.
-    builder_state.inst_len = 0u64;
-    let sh_u16: |integer_arithmetic_lowering|::IntVregRes = |integer_arithmetic_lowering|::emit_wrapping_shift_count(
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..],
-        1u64,
-        false,
-        16u64,
-        12u64
-    );
-    assert_true(|integer_arithmetic_lowering|::int_status_is_ok(sh_u16.status) && builder_state.inst_len == 1u64);
-    assert_true(int_kind_tag(instructions[0u64].kind) == int_kind_tag(|integer_arithmetic_lowering|::IntInstKind::BitwiseAndI64Mask) && instructions[0u64].imm_u64 == 4u64);
+    // Wrapping shift count reduction: u16 -> mask(4); signed i24 -> 20-inst reciprocal sequence.
+    context.state.inst_len = 0u64;
+    let shift_u16: |integer_lowering|::IntVregRes = |test_support|::run_wrapping_shift_count(false, 16u64, 12u64, @mutable context);
+    |test_support|::assert_true(|integer_lowering|::int_status_is_ok(shift_u16.status) && context.state.inst_len == 1u64);
+    |test_support|::assert_true((context.instructions[0u64].kind in |integer_lowering|::IntInstKind::BitwiseAndI64Mask) && context.instructions[0u64].imm_u64 == 4u64);
 
-    builder_state.inst_len = 0u64;
-    builder_state.vreg_len = 2u64;
-    let sh_i24: |integer_arithmetic_lowering|::IntVregRes = |integer_arithmetic_lowering|::emit_wrapping_shift_count(
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..],
-        1u64,
-        true,
-        24u64,
-        13u64
-    );
-    assert_true(|integer_arithmetic_lowering|::int_status_is_ok(sh_i24.status) && builder_state.inst_len == 20u64);
-    assert_true(int_kind_tag(instructions[1u64].kind) == int_kind_tag(|integer_arithmetic_lowering|::IntInstKind::BitwiseXorI64));
-    assert_true(int_kind_tag(instructions[19u64].kind) == int_kind_tag(|integer_arithmetic_lowering|::IntInstKind::WrappingSubtractI64));
+    context.state.inst_len = 0u64;
+    context.state.vreg_len = 2u64;
+    let shift_i24: |integer_lowering|::IntVregRes = |test_support|::run_wrapping_shift_count(true, 24u64, 13u64, @mutable context);
+    |test_support|::assert_true(|integer_lowering|::int_status_is_ok(shift_i24.status) && context.state.inst_len == 20u64);
+    |test_support|::assert_true(context.instructions[1u64].kind in |integer_lowering|::IntInstKind::BitwiseXorI64);
+    |test_support|::assert_true(context.instructions[19u64].kind in |integer_lowering|::IntInstKind::WrappingSubtractI64);
 }
 
 public machine test_integer_arithmetic_emission_lowering()
     satisfies ArithmeticPoliciesAndShiftsTests::run
     crashes? Trap
 {
-    mutable builder_state: |integer_arithmetic_lowering|::IntBuilderState = default_int_state(|immediate_folding|::ARCH_X86_64);
-    mutable instructions: [|integer_arithmetic_lowering|::IntInst; 48];
-    mutable virtual_registers: [|integer_arithmetic_lowering|::IntVreg; 64];
-    let type_bool: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        tag: |arithmetic_policies_and_shifts|::SCALAR_BOOL,
-        signed: false,
-        bits: 1u64
-    };
-    let type_u8: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
-        signed: false,
-        bits: 8u64
-    };
-    let type_i12: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
-        signed: true,
-        bits: 12u64
-    };
-    let type_u64: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
-        signed: false,
-        bits: 64u64
-    };
-    let type_i64: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
-        signed: true,
-        bits: 64u64
-    };
+    mutable context: |test_support|::IntegerEmitContext = |test_support|::make_integer_context(|folding|::ARCH_X86_64);
+    let type_bool: |policies|::ScalarTypeDesc = |test_support|::scalar_type(|policies|::SCALAR_BOOL, 1u64);
+    let type_u8: |policies|::ScalarTypeDesc = |test_support|::scalar_integer(false, 8u64);
+    let type_i12: |policies|::ScalarTypeDesc = |test_support|::scalar_integer(true, 12u64);
+    let type_u64: |policies|::ScalarTypeDesc = |test_support|::scalar_integer(false, 64u64);
+    let type_i64: |policies|::ScalarTypeDesc = |test_support|::scalar_integer(true, 64u64);
 
     // 1. Constant validation: Bool=2 rejected, Bool=1 accepted.
-    mutable c_bad: |integer_arithmetic_lowering|::IntArithRequest = default_int_req(|integer_arithmetic_lowering|::IntOpKind::Constant, type_bool);
-    c_bad.const_val = |immediate_folding|::ConstantInteger { is_negative: false, magnitude: 2u64 };
-    assert_true(!|integer_arithmetic_lowering|::int_status_is_ok(|integer_arithmetic_lowering|::emit_integer_arithmetic(
-        c_bad,
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..]
-    ).status));
+    mutable constant_request: |integer_lowering|::IntArithRequest = |test_support|::default_integer_request(|integer_lowering|::IntOpKind::Constant, type_bool);
+    constant_request.const_val = |test_support|::constant_integer(false, 2u64);
+    |test_support|::assert_true(!|integer_lowering|::int_status_is_ok(|test_support|::run_integer_arithmetic(constant_request, @mutable context).status));
 
-    c_bad.const_val = |immediate_folding|::ConstantInteger { is_negative: false, magnitude: 1u64 };
-    assert_true(|integer_arithmetic_lowering|::int_status_is_ok(|integer_arithmetic_lowering|::emit_integer_arithmetic(
-        c_bad,
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..]
-    ).status));
-    assert_true(builder_state.inst_len == 1u64 && int_kind_tag(instructions[0u64].kind) == int_kind_tag(|integer_arithmetic_lowering|::IntInstKind::MaterializeI64));
+    constant_request.const_val = |test_support|::constant_integer(false, 1u64);
+    |test_support|::assert_true(|integer_lowering|::int_status_is_ok(|test_support|::run_integer_arithmetic(constant_request, @mutable context).status));
+    |test_support|::assert_true(context.state.inst_len == 1u64 && (context.instructions[0u64].kind in |integer_lowering|::IntInstKind::MaterializeI64));
 
     // 2. BitwiseAnd mask fold, BitwiseNot unsigned u8 normalization, BitOp TrailingZerosU64.
-    builder_state.inst_len = 0u64;
-    mutable bw: |integer_arithmetic_lowering|::IntArithRequest = default_int_req(|integer_arithmetic_lowering|::IntOpKind::BitwiseAnd, type_u64);
-    bw.has_bitwise_imm_mask = true;
-    bw.bitwise_imm_mask = 255u64;
-    assert_true(|integer_arithmetic_lowering|::int_status_is_ok(|integer_arithmetic_lowering|::emit_integer_arithmetic(
-        bw,
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..]
-    ).status));
-    assert_true(builder_state.inst_len == 1u64 && int_kind_tag(instructions[0u64].kind) == int_kind_tag(|integer_arithmetic_lowering|::IntInstKind::BitwiseAndI64Mask)
-        && instructions[0u64].imm_u64 == 8u64);
+    context.state.inst_len = 0u64;
+    mutable bitwise_and_request: |integer_lowering|::IntArithRequest = |test_support|::default_integer_request(
+        |integer_lowering|::IntOpKind::BitwiseAnd,
+        type_u64
+    );
+    bitwise_and_request.has_bitwise_imm_mask = true;
+    bitwise_and_request.bitwise_imm_mask = 255u64;
+    |test_support|::assert_true(|integer_lowering|::int_status_is_ok(|test_support|::run_integer_arithmetic(bitwise_and_request, @mutable context).status));
+    |test_support|::assert_true(context.state.inst_len == 1u64 && (context.instructions[0u64].kind in |integer_lowering|::IntInstKind::BitwiseAndI64Mask)
+        && context.instructions[0u64].imm_u64 == 8u64);
 
-    builder_state.inst_len = 0u64;
-    let bnot: |integer_arithmetic_lowering|::IntArithRequest = default_int_req(|integer_arithmetic_lowering|::IntOpKind::BitwiseNot, type_u8);
-    assert_true(|integer_arithmetic_lowering|::int_status_is_ok(|integer_arithmetic_lowering|::emit_integer_arithmetic(
-        bnot,
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..]
-    ).status));
-    assert_true(builder_state.inst_len == 2u64);
-    assert_true(int_kind_tag(instructions[0u64].kind) == int_kind_tag(|integer_arithmetic_lowering|::IntInstKind::BitwiseNotI64));
-    assert_true(int_kind_tag(instructions[1u64].kind) == int_kind_tag(|integer_arithmetic_lowering|::IntInstKind::ZextU8));
+    context.state.inst_len = 0u64;
+    let bitwise_not_request: |integer_lowering|::IntArithRequest = |test_support|::default_integer_request(|integer_lowering|::IntOpKind::BitwiseNot, type_u8);
+    |test_support|::assert_true(|integer_lowering|::int_status_is_ok(|test_support|::run_integer_arithmetic(bitwise_not_request, @mutable context).status));
+    |test_support|::assert_true(context.state.inst_len == 2u64);
+    |test_support|::assert_true(context.instructions[0u64].kind in |integer_lowering|::IntInstKind::BitwiseNotI64);
+    |test_support|::assert_true(context.instructions[1u64].kind in |integer_lowering|::IntInstKind::ZextU8);
 
-    builder_state.inst_len = 0u64;
-    mutable bop: |integer_arithmetic_lowering|::IntArithRequest = default_int_req(|integer_arithmetic_lowering|::IntOpKind::BitOp, type_u64);
-    bop.bit_op = |integer_arithmetic_lowering|::BitOpKind::TrailingZeros;
-    assert_true(|integer_arithmetic_lowering|::int_status_is_ok(|integer_arithmetic_lowering|::emit_integer_arithmetic(
-        bop,
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..]
-    ).status));
-    assert_true(builder_state.inst_len == 1u64 && int_kind_tag(instructions[0u64].kind) == int_kind_tag(|integer_arithmetic_lowering|::IntInstKind::TrailingZerosU64));
+    context.state.inst_len = 0u64;
+    mutable bit_op_request: |integer_lowering|::IntArithRequest = |test_support|::default_integer_request(|integer_lowering|::IntOpKind::BitOp, type_u64);
+    bit_op_request.bit_op = |integer_lowering|::BitOpKind::TrailingZeros;
+    |test_support|::assert_true(|integer_lowering|::int_status_is_ok(|test_support|::run_integer_arithmetic(bit_op_request, @mutable context).status));
+    |test_support|::assert_true(context.state.inst_len == 1u64 && (context.instructions[0u64].kind in |integer_lowering|::IntInstKind::TrailingZerosU64));
 
-    // 3. Partial-width signed TrappingBinary Remainder on i12:
-    //    emits TrappingInteger(Divide, I64) + CopyI64 + signed range check (Mat + Add + Sub) + TrappingInteger(Remainder) + CopyI64 + CopyI64 = 8 insts.
-    builder_state.inst_len = 0u64;
-    builder_state.vreg_len = 2u64;
-    mutable tr_rem: |integer_arithmetic_lowering|::IntArithRequest = default_int_req(|integer_arithmetic_lowering|::IntOpKind::TrappingBinary, type_i12);
-    tr_rem.trap_op = |integer_arithmetic_lowering|::TrapOpKind::Remainder;
-    tr_rem.trap_carrier = |integer_arithmetic_lowering|::SatCarrier::I64;
-    assert_true(|integer_arithmetic_lowering|::int_status_is_ok(|integer_arithmetic_lowering|::emit_integer_arithmetic(
-        tr_rem,
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..]
-    ).status));
-    assert_true(builder_state.inst_len == 8u64);
-    assert_true(int_kind_tag(instructions[0u64].kind) == int_kind_tag(|integer_arithmetic_lowering|::IntInstKind::TrappingInteger));
-    assert_true(int_kind_tag(instructions[5u64].kind) == int_kind_tag(|integer_arithmetic_lowering|::IntInstKind::TrappingInteger));
+    // 3. Partial-width signed TrappingBinary Remainder on i12.
+    context.state.inst_len = 0u64;
+    context.state.vreg_len = 2u64;
+    mutable trapping_remainder: |integer_lowering|::IntArithRequest = |test_support|::default_integer_request(
+        |integer_lowering|::IntOpKind::TrappingBinary,
+        type_i12
+    );
+    trapping_remainder.trap_op = |integer_lowering|::TrapOpKind::Remainder;
+    trapping_remainder.trap_carrier = |integer_lowering|::SatCarrier::I64;
+    |test_support|::assert_true(|integer_lowering|::int_status_is_ok(|test_support|::run_integer_arithmetic(trapping_remainder, @mutable context).status));
+    |test_support|::assert_true(context.state.inst_len == 8u64);
+    |test_support|::assert_true(context.instructions[0u64].kind in |integer_lowering|::IntInstKind::TrappingInteger);
+    |test_support|::assert_true(context.instructions[5u64].kind in |integer_lowering|::IntInstKind::TrappingInteger);
 
-    // 4. ExactBinary: add(-5) -> ExactSubtractI64Immediate(5); signed nonneg rem 16 -> BitwiseAndI64Mask(4); x86 ExactDivideU64 -> ZeroHighHalf + Div + Copy.
-    builder_state.inst_len = 0u64;
-    builder_state.vreg_len = 2u64;
-    mutable ex_add: |integer_arithmetic_lowering|::IntArithRequest = default_int_req(|integer_arithmetic_lowering|::IntOpKind::ExactBinary, type_i64);
-    ex_add.exact_op = |integer_arithmetic_lowering|::ExactBinOp::Add;
-    ex_add.has_right_const = true;
-    ex_add.right_const = |immediate_folding|::ConstantInteger { is_negative: true, magnitude: 5u64 };
-    assert_true(|integer_arithmetic_lowering|::int_status_is_ok(|integer_arithmetic_lowering|::emit_integer_arithmetic(
-        ex_add,
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..]
-    ).status));
-    assert_true(builder_state.inst_len == 1u64 && int_kind_tag(instructions[0u64].kind) == int_kind_tag(|integer_arithmetic_lowering|::IntInstKind::ExactSubtractI64Immediate)
-        && instructions[0u64].imm_u64 == 5u64);
+    // 4. ExactBinary: add(-5), signed nonneg rem 16, x86 ExactDivideU64.
+    context.state.inst_len = 0u64;
+    context.state.vreg_len = 2u64;
+    mutable exact_add: |integer_lowering|::IntArithRequest = |test_support|::default_integer_request(|integer_lowering|::IntOpKind::ExactBinary, type_i64);
+    exact_add.exact_op = |integer_lowering|::ExactBinOp::Add;
+    exact_add.has_right_const = true;
+    exact_add.right_const = |test_support|::constant_integer(true, 5u64);
+    |test_support|::assert_true(|integer_lowering|::int_status_is_ok(|test_support|::run_integer_arithmetic(exact_add, @mutable context).status));
+    |test_support|::assert_true(context.state.inst_len == 1u64 && (context.instructions[0u64].kind in |integer_lowering|::IntInstKind::ExactSubtractI64Immediate)
+        && context.instructions[0u64].imm_u64 == 5u64);
 
-    builder_state.inst_len = 0u64;
-    mutable ex_rem: |integer_arithmetic_lowering|::IntArithRequest = default_int_req(|integer_arithmetic_lowering|::IntOpKind::ExactBinary, type_i64);
-    ex_rem.exact_op = |integer_arithmetic_lowering|::ExactBinOp::Remainder;
-    ex_rem.nonnegative_dividend = true;
-    ex_rem.has_right_const = true;
-    ex_rem.right_const = |immediate_folding|::ConstantInteger { is_negative: false, magnitude: 16u64 };
-    assert_true(|integer_arithmetic_lowering|::int_status_is_ok(|integer_arithmetic_lowering|::emit_integer_arithmetic(
-        ex_rem,
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..]
-    ).status));
-    assert_true(builder_state.inst_len == 1u64 && int_kind_tag(instructions[0u64].kind) == int_kind_tag(|integer_arithmetic_lowering|::IntInstKind::BitwiseAndI64Mask)
-        && instructions[0u64].imm_u64 == 4u64);
+    context.state.inst_len = 0u64;
+    mutable exact_remainder: |integer_lowering|::IntArithRequest = |test_support|::default_integer_request(|integer_lowering|::IntOpKind::ExactBinary, type_i64);
+    exact_remainder.exact_op = |integer_lowering|::ExactBinOp::Remainder;
+    exact_remainder.nonnegative_dividend = true;
+    exact_remainder.has_right_const = true;
+    exact_remainder.right_const = |test_support|::constant_integer(false, 16u64);
+    |test_support|::assert_true(|integer_lowering|::int_status_is_ok(|test_support|::run_integer_arithmetic(exact_remainder, @mutable context).status));
+    |test_support|::assert_true(context.state.inst_len == 1u64 && (context.instructions[0u64].kind in |integer_lowering|::IntInstKind::BitwiseAndI64Mask)
+        && context.instructions[0u64].imm_u64 == 4u64);
 
-    builder_state.inst_len = 0u64;
-    mutable ex_div: |integer_arithmetic_lowering|::IntArithRequest = default_int_req(|integer_arithmetic_lowering|::IntOpKind::ExactBinary, type_u64);
-    ex_div.exact_op = |integer_arithmetic_lowering|::ExactBinOp::Divide;
-    assert_true(|integer_arithmetic_lowering|::int_status_is_ok(|integer_arithmetic_lowering|::emit_integer_arithmetic(
-        ex_div,
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..]
-    ).status));
-    assert_true(builder_state.inst_len == 3u64);
-    assert_true(int_kind_tag(instructions[0u64].kind) == int_kind_tag(|integer_arithmetic_lowering|::IntInstKind::MaterializeI64) && instructions[0u64].imm_u64 == 0u64);
-    assert_true(int_kind_tag(instructions[1u64].kind) == int_kind_tag(|integer_arithmetic_lowering|::IntInstKind::ExactDivideU64) && instructions[1u64].operand_count == 4u8);
-    assert_true(int_kind_tag(instructions[2u64].kind) == int_kind_tag(|integer_arithmetic_lowering|::IntInstKind::CopyI64));
+    context.state.inst_len = 0u64;
+    mutable exact_divide: |integer_lowering|::IntArithRequest = |test_support|::default_integer_request(|integer_lowering|::IntOpKind::ExactBinary, type_u64);
+    exact_divide.exact_op = |integer_lowering|::ExactBinOp::Divide;
+    |test_support|::assert_true(|integer_lowering|::int_status_is_ok(|test_support|::run_integer_arithmetic(exact_divide, @mutable context).status));
+    |test_support|::assert_true(context.state.inst_len == 3u64);
+    |test_support|::assert_true((context.instructions[0u64].kind in |integer_lowering|::IntInstKind::MaterializeI64) && context.instructions[0u64].imm_u64 == 0u64);
+    |test_support|::assert_true((context.instructions[1u64].kind in |integer_lowering|::IntInstKind::ExactDivideU64) && context.instructions[1u64].operand_count == 4u8);
+    |test_support|::assert_true(context.instructions[2u64].kind in |integer_lowering|::IntInstKind::CopyI64);
 }
 
 public machine test_wired_all_arithmetic_policies_and_shifts_entrypoints()
     satisfies ArithmeticPoliciesAndShiftsTests::run
     crashes? Trap
 {
-    // 1. arithmetic_policies_and_shifts.omg (64-bit word integer vs >64-bit wide integer)
-    let t_u64: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
-        signed: false,
-        bits: 64u64
-    };
-    let t_u128: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
-        tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
-        signed: false,
-        bits: 128u64
-    };
-    assert_true(|arithmetic_policies_and_shifts|::is_word_integer(t_u64));
-    assert_true(!|arithmetic_policies_and_shifts|::is_word_integer(t_u128));
+    |test_support|::assert_true(|policies|::is_word_integer(|test_support|::scalar_integer(false, 64u64)));
+    |test_support|::assert_true(!|policies|::is_word_integer(|test_support|::scalar_integer(false, 128u64)));
 
-    // 2. conversion_alias_plan.omg (fail-closed empty states)
     let empty_states: [u8; 0] = [];
-    assert_true(!|conversion_alias_plan|::can_alias(@empty_states[..], 0u64));
+    |test_support|::assert_true(!|alias_plan|::can_alias(@empty_states[..], 0u64));
 
-    // 3. immediate_folding.omg (positive 4095 vs fail-closed 4096 and negative)
-    let ok12: |immediate_folding|::DecodedImmediate = |immediate_folding|::decode_u12(|immediate_folding|::ConstantInteger {
-        is_negative: false,
-        magnitude: 4095u64
-    });
-    let big12: |immediate_folding|::DecodedImmediate = |immediate_folding|::decode_u12(|immediate_folding|::ConstantInteger {
-        is_negative: false,
-        magnitude: 4096u64
-    });
-    let neg12: |immediate_folding|::DecodedImmediate = |immediate_folding|::decode_u12(|immediate_folding|::ConstantInteger {
-        is_negative: true,
-        magnitude: 1u64
-    });
-    assert_true(ok12.ok && ok12.immediate == 4095u64);
-    assert_true(!big12.ok && !neg12.ok);
+    let valid_u12: |folding|::DecodedImmediate = |folding|::decode_u12(|test_support|::constant_integer(false, 4095u64));
+    |test_support|::assert_true(valid_u12.ok && valid_u12.immediate == 4095u64);
+    |test_support|::assert_true(!|folding|::decode_u12(|test_support|::constant_integer(false, 4096u64)).ok && !|folding|::decode_u12(|test_support|::constant_integer(
+        true,
+        1u64
+    )).ok);
 
-    // 4. integer_arithmetic_lowering.omg
-    assert_true(|integer_arithmetic_lowering|::int_status_is_ok(|integer_arithmetic_lowering|::IntStatus::Ok));
-    assert_true(!|integer_arithmetic_lowering|::int_status_is_ok(|integer_arithmetic_lowering|::IntStatus::ErrUnsupportedShape));
+    |test_support|::assert_true(|integer_lowering|::int_status_is_ok(|integer_lowering|::IntStatus::Ok));
+    |test_support|::assert_true(!|integer_lowering|::int_status_is_ok(|integer_lowering|::IntStatus::ErrUnsupportedShape));
 
-    // 5. integer_carrier.omg (unknown scalar tag fails closed to NORM_NONE)
-    assert_true(|integer_carrier|::normalization(255u8) == |arithmetic_policies_and_shifts|::NORM_NONE);
+    |test_support|::assert_true(|integer_carrier|::normalization(255u8) == |policies|::NORM_NONE);
 }

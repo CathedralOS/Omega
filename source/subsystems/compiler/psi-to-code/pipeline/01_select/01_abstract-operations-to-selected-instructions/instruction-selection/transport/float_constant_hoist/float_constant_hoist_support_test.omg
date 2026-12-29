@@ -1,0 +1,480 @@
+use float_constant_hoist.omg;
+
+data SmallLivenessScratch [copy] {
+    slots: [u32; 70];
+    touched: [u64; 70];
+    parameter_bits: [u64; 4];
+    use_bits: [u64; 4];
+    definition_bits: [u64; 4];
+    edge_bits: [u64; 4];
+    live_in: [u64; 4];
+    live_out: [u64; 4];
+    live_words: [u64; 4];
+}
+
+data LargeLivenessScratch [copy] {
+    slots: [u32; 4200];
+    touched: [u64; 4200];
+    parameter_bits: [u64; 300];
+    use_bits: [u64; 300];
+    definition_bits: [u64; 300];
+    edge_bits: [u64; 300];
+    live_in: [u64; 300];
+    live_out: [u64; 300];
+    live_words: [u64; 65];
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine default_register_metadata(
+    register_class: u32,
+    scalar_type_tag: u32,
+    is_float_or_wide_vector: bool8,
+    use_count: u32
+) -> |float_constant_hoist|::RegisterMetadata {
+    |float_constant_hoist|::RegisterMetadata {
+        register_class: register_class,
+        scalar_type_tag: scalar_type_tag,
+        is_float_or_wide_vector: is_float_or_wide_vector,
+        is_ssa_value: true,
+        use_count: use_count,
+        is_entry_fixed: false,
+        is_edge_transported: false,
+        has_tied_use: false,
+        has_fixed_operand: false,
+        is_block_parameter: false,
+        block_parameter_block: 0u32
+    }
+}
+
+machine default_instruction_metadata(
+    instruction_id: u32,
+    kind: u8
+) -> |float_constant_hoist|::InstructionMetadata {
+    |float_constant_hoist|::InstructionMetadata {
+        instruction_id: instruction_id,
+        kind: kind,
+        float_format_tag: |float_constant_hoist|::FLOAT_FORMAT_BINARY64,
+        constant_bits: 0u64,
+        has_valid_constant_bits: false,
+        operand_count: 0u32,
+        source_register: 0u32,
+        source_is_use: false,
+        destination_register: 0u32,
+        has_single_unpinned_def: false,
+        destination_is_def: false,
+        has_clobbers: false,
+        clobber_count: 0u32,
+        has_implicit_defs: false,
+        has_implicit_uses: false,
+        has_memory_accesses: false,
+        is_foreign_call_operation: false,
+        has_provenance_edges: false,
+        has_provenance_obligations: false,
+        has_provenance_work: false,
+        has_provenance_operations_or_values: false,
+        has_pinned_or_tied_operand: false
+    }
+}
+
+machine materialize_i64_instruction(
+    instruction_id: u32,
+    destination_register: u32,
+    has_provenance_work: bool8,
+    has_valid_constant_bits: bool8,
+    constant_bits: u64
+) -> |float_constant_hoist|::InstructionMetadata {
+    mutable instruction: |float_constant_hoist|::InstructionMetadata = default_instruction_metadata(
+        instruction_id,
+        |float_constant_hoist|::INST_MATERIALIZE_I64
+    );
+    instruction.destination_register = destination_register;
+    instruction.has_single_unpinned_def = true;
+    instruction.has_provenance_work = has_provenance_work;
+    instruction.has_valid_constant_bits = has_valid_constant_bits;
+    instruction.constant_bits = constant_bits;
+    match has_valid_constant_bits {
+        true -> {
+            instruction.operand_count = 1u32;
+        },
+        false -> {}
+    };
+    instruction
+}
+
+machine bits_to_float64_instruction(
+    instruction_id: u32,
+    source_register: u32,
+    destination_register: u32
+) -> |float_constant_hoist|::InstructionMetadata {
+    mutable instruction: |float_constant_hoist|::InstructionMetadata = default_instruction_metadata(
+        instruction_id,
+        |float_constant_hoist|::INST_BITS_TO_FLOAT64
+    );
+    instruction.operand_count = 2u32;
+    instruction.source_register = source_register;
+    instruction.source_is_use = true;
+    instruction.destination_register = destination_register;
+    instruction.destination_is_def = true;
+    instruction
+}
+
+machine cfg_block_span(
+    predecessor_start: u32,
+    predecessor_count: u32,
+    successor_start: u32,
+    successor_count: u32,
+    is_jump_terminator: bool8,
+    terminator_accepts_merged_provenance: bool8
+) -> |float_constant_hoist|::CfgBlockSpan {
+    |float_constant_hoist|::CfgBlockSpan {
+        predecessor_start: predecessor_start,
+        predecessor_count: predecessor_count,
+        successor_start: successor_start,
+        successor_count: successor_count,
+        is_jump_terminator: is_jump_terminator,
+        terminator_accepts_merged_provenance: terminator_accepts_merged_provenance
+    }
+}
+
+machine dominator_interval(
+    immediate_dominator: u64,
+    tour_enter: u32,
+    tour_exit: u32,
+    in_loop: bool8
+) -> |float_constant_hoist|::DominatorInterval {
+    |float_constant_hoist|::DominatorInterval {
+        immediate_dominator: immediate_dominator,
+        tour_enter: tour_enter,
+        tour_exit: tour_exit,
+        in_loop: in_loop
+    }
+}
+
+machine liveness_block_span(
+    block_index: u32,
+    instruction_start: u32,
+    instruction_count: u32,
+    terminator_use_count: u32
+) -> |float_constant_hoist|::LivenessBlockSpan {
+    |float_constant_hoist|::LivenessBlockSpan {
+        block_index: block_index,
+        instruction_start: instruction_start,
+        instruction_count: instruction_count,
+        terminator_use_start: 0u32,
+        terminator_use_count: terminator_use_count,
+        edge_argument_start: 0u32,
+        edge_argument_count: 0u32
+    }
+}
+
+machine liveness_instruction_span(
+    operand_start: u32,
+    operand_count: u32,
+    is_machine_call: bool8
+) -> |float_constant_hoist|::LivenessInstructionSpan {
+    |float_constant_hoist|::LivenessInstructionSpan {
+        operand_start: operand_start,
+        operand_count: operand_count,
+        is_machine_call: is_machine_call
+    }
+}
+
+machine operand_ref(
+    virtual_register: u32,
+    is_use: bool8,
+    is_def: bool8
+) -> |float_constant_hoist|::OperandRef {
+    |float_constant_hoist|::OperandRef {
+        virtual_register: virtual_register,
+        is_use: is_use,
+        is_def: is_def,
+        is_pure_def: is_def
+    }
+}
+
+machine float_constant_candidate(
+    has_materialize_pair: bool8,
+    materialize_position: u32,
+    conversion_position: u32,
+    format_tag: u8,
+    constant_bits: u64,
+    destination_register: u32,
+    scalar_type_tag: u32,
+    use_count: u32
+) -> |float_constant_hoist|::FloatConstantCandidate {
+    |float_constant_hoist|::FloatConstantCandidate {
+        block_index: 1u32,
+        has_materialize_pair: has_materialize_pair,
+        materialize_position: materialize_position,
+        conversion_position: conversion_position,
+        format_tag: format_tag,
+        constant_bits: constant_bits,
+        destination_register: destination_register,
+        register_class: 1u32,
+        scalar_type_tag: scalar_type_tag,
+        use_count: use_count
+    }
+}
+
+machine run_small_liveness(
+    loop_blocks: @[u64],
+    blocks: @[|float_constant_hoist|::CfgBlockSpan],
+    successor_pool: @[u64],
+    block_to_loop: @[u32],
+    has_block_params: bool8,
+    parameter_offsets: @[u64],
+    parameter_registers: @[u32],
+    liveness_blocks: @[|float_constant_hoist|::LivenessBlockSpan],
+    liveness_instructions: @[|float_constant_hoist|::LivenessInstructionSpan],
+    operands: @[|float_constant_hoist|::OperandRef],
+    registers: @[|float_constant_hoist|::RegisterMetadata],
+    scratch: @mutable SmallLivenessScratch
+) -> |float_constant_hoist|::MultiWordLivenessPeaks
+    requires loop_blocks.length <= 70u64 &&
+    blocks.length <= 70u64 &&
+    registers.length <= 70u64
+    requires
+    blocks.length == block_to_loop.length &&
+    blocks.length == liveness_blocks.length
+{
+    let empty_u32: [u32; 1] = [0u32];
+    let register_count: u64 = registers.length;
+    |float_constant_hoist|::compute_loop_fp_liveness_with_scratch(
+        loop_blocks,
+        blocks,
+        successor_pool,
+        block_to_loop,
+        has_block_params,
+        parameter_offsets,
+        parameter_registers,
+        liveness_blocks,
+        liveness_instructions,
+        operands,
+        @empty_u32[..],
+        @empty_u32[..],
+        registers,
+        1u32,
+        @mutable scratch.slots[..register_count],
+        @mutable scratch.touched[..register_count],
+        @mutable scratch.parameter_bits[..],
+        @mutable scratch.use_bits[..],
+        @mutable scratch.definition_bits[..],
+        @mutable scratch.edge_bits[..],
+        @mutable scratch.live_in[..],
+        @mutable scratch.live_out[..],
+        @mutable scratch.live_words[..]
+    )
+}
+
+machine run_large_liveness(
+    loop_blocks: @[u64],
+    blocks: @[|float_constant_hoist|::CfgBlockSpan],
+    successor_pool: @[u64],
+    block_to_loop: @[u32],
+    parameter_offsets: @[u64],
+    parameter_registers: @[u32],
+    liveness_blocks: @[|float_constant_hoist|::LivenessBlockSpan],
+    liveness_instructions: @[|float_constant_hoist|::LivenessInstructionSpan],
+    operands: @[|float_constant_hoist|::OperandRef],
+    terminator_uses: @[u32],
+    registers: @[|float_constant_hoist|::RegisterMetadata],
+    live_word_limit: u64,
+    scratch: @mutable LargeLivenessScratch
+) -> |float_constant_hoist|::MultiWordLivenessPeaks
+    requires loop_blocks.length <= 300u64 &&
+    blocks.length <= 1100u64 &&
+    registers.length == 4200u64
+    requires
+    blocks.length == block_to_loop.length &&
+    blocks.length == liveness_blocks.length && live_word_limit <= 65u64
+{
+    let empty_u32: [u32; 1] = [0u32];
+    |float_constant_hoist|::compute_loop_fp_liveness_with_scratch(
+        loop_blocks,
+        blocks,
+        successor_pool,
+        block_to_loop,
+        false,
+        parameter_offsets,
+        parameter_registers,
+        liveness_blocks,
+        liveness_instructions,
+        operands,
+        terminator_uses,
+        @empty_u32[..],
+        registers,
+        1u32,
+        @mutable scratch.slots[..],
+        @mutable scratch.touched[..],
+        @mutable scratch.parameter_bits[..],
+        @mutable scratch.use_bits[..],
+        @mutable scratch.definition_bits[..],
+        @mutable scratch.edge_bits[..],
+        @mutable scratch.live_in[..],
+        @mutable scratch.live_out[..],
+        @mutable scratch.live_words[..live_word_limit]
+    )
+}
+
+machine init_70_fp_liveness_data(
+    registers: @mutable [|float_constant_hoist|::RegisterMetadata],
+    liveness_instructions: @mutable [|float_constant_hoist|::LivenessInstructionSpan],
+    operands: @mutable [|float_constant_hoist|::OperandRef],
+    pair_index: u64
+)
+    requires
+    registers.length == 70u64 && liveness_instructions.length == 140u64 && operands.length == 140u64
+    requires pair_index <= 70u64
+    terminates by 70u64 - pair_index
+{
+    match pair_index < 70u64 {
+        false -> {},
+        true -> {
+            registers[pair_index] = default_register_metadata(1u32, 1u32, true, 1u32);
+            let mat_inst_index: u64 = pair_index * 2u64;
+            let use_inst_index: u64 = mat_inst_index + 1u64;
+            liveness_instructions[mat_inst_index] = liveness_instruction_span(mat_inst_index as u32, 1u32, false);
+            liveness_instructions[use_inst_index] = liveness_instruction_span(use_inst_index as u32, 1u32, false);
+            operands[mat_inst_index] = operand_ref(pair_index as u32, false, true);
+            operands[use_inst_index] = operand_ref(pair_index as u32, true, false);
+            init_70_fp_liveness_data(registers, liveness_instructions, operands, pair_index + 1u64)
+        }
+    };
+}
+
+machine verify_slots_all_reset(
+    slots: @[u32],
+    slot_index: u64
+) -> bool8
+    requires slot_index <= slots.length
+    terminates by slots.length - slot_index
+{
+    let outcome: bool8 = match slot_index < slots.length {
+        false -> true,
+        true ->
+            match slots[slot_index] == |float_constant_hoist|::NO_SLOT {
+                false -> false,
+                true -> verify_slots_all_reset(slots, slot_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine init_large_cfg_and_doms_loop(
+    blocks: @mutable [|float_constant_hoist|::CfgBlockSpan],
+    dominators: @mutable [|float_constant_hoist|::DominatorInterval],
+    has_float_const: @mutable [bool8],
+    index: u64
+)
+    requires
+    blocks.length == dominators.length &&
+    blocks.length == has_float_const.length && index <=
+    blocks.length
+    terminates by
+    blocks.length - index
+{
+    match index < blocks.length {
+        false -> {},
+        true -> {
+            blocks[index] = cfg_block_span(0u32, 0u32, 0u32, 0u32, true, true);
+            dominators[index] = dominator_interval(0u64, 0u32, 0u32, false);
+            has_float_const[index] = false;
+            init_large_cfg_and_doms_loop(blocks, dominators, has_float_const, index + 1u64)
+        }
+    };
+}
+
+machine init_large_registers_loop(
+    registers: @mutable [|float_constant_hoist|::RegisterMetadata],
+    index: u64
+)
+    requires index <=
+    registers.length
+    terminates by
+    registers.length - index
+{
+    match index < registers.length {
+        false -> {},
+        true -> {
+            registers[index] = default_register_metadata(1u32, 1u32, true, 1u32);
+            init_large_registers_loop(registers, index + 1u64)
+        }
+    };
+}
+
+machine init_large_chain_loop(
+    loop_blocks: @mutable [u64],
+    blocks: @mutable [|float_constant_hoist|::CfgBlockSpan],
+    successor_pool: @mutable [u64],
+    block_to_loop: @mutable [u32],
+    live_blocks: @mutable [|float_constant_hoist|::LivenessBlockSpan],
+    index: u64
+)
+    requires loop_blocks.length == 300u64 &&
+    blocks.length == 1100u64 && successor_pool.length == 300u64
+    requires block_to_loop.length == 1100u64 && live_blocks.length == 1100u64 && index <= 300u64
+    terminates by 300u64 - index
+{
+    match index < 300u64 {
+        false -> {},
+        true -> {
+            let block_id: u64 = 700u64 + index;
+            loop_blocks[index] = block_id;
+            block_to_loop[block_id] = index as u32;
+            let next_block: u64 = match index + 1u64 < 300u64 {
+                true -> block_id + 1u64,
+                false -> 700u64
+            };
+            successor_pool[index] = next_block;
+            blocks[block_id] = cfg_block_span(0u32, 0u32, index as u32, 1u32, true, true);
+            live_blocks[block_id] = liveness_block_span(block_id as u32, 0u32, 0u32, 0u32);
+            init_large_chain_loop(loop_blocks, blocks, successor_pool, block_to_loop, live_blocks, index + 1u64)
+        }
+    };
+}
+
+machine init_block_to_loop_none(
+    block_to_loop: @mutable [u32],
+    live_blocks: @mutable [|float_constant_hoist|::LivenessBlockSpan],
+    index: u64
+)
+    requires block_to_loop.length == live_blocks.length && index <= block_to_loop.length
+    terminates by block_to_loop.length - index
+{
+    match index < block_to_loop.length {
+        false -> {},
+        true -> {
+            block_to_loop[index] = |float_constant_hoist|::NO_SLOT;
+            live_blocks[index] = liveness_block_span(0u32, 0u32, 0u32, 0u32);
+            init_block_to_loop_none(block_to_loop, live_blocks, index + 1u64)
+        }
+    };
+}
+
+machine init_sequence_u32_loop(
+    values: @mutable [u32],
+    index: u64
+)
+    requires index <= values.length && values.length <= 4200u64
+    terminates by values.length - index
+{
+    match index < values.length {
+        false -> {},
+        true -> {
+            values[index] = index as u32;
+            init_sequence_u32_loop(values, index + 1u64)
+        }
+    };
+}
