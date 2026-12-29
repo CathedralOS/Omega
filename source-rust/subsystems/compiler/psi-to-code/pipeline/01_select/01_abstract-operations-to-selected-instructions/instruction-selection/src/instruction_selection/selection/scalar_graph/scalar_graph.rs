@@ -280,7 +280,6 @@ pub(crate) fn build(
     )
 }
 
-#[derive(Default)]
 struct BodyFacts {
     float: bool,
     call: bool,
@@ -295,31 +294,13 @@ pub(crate) fn build_from_slab(
     cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
     instructions: &mut Vec<SelectedInstruction>,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
-    let mut facts = BodyFacts {
+    let facts = BodyFacts {
         call: !slab.cold_calls.is_empty()
             || !slab.cold_foreign_calls.is_empty()
-            || slab.cold_structural.iter().any(|kind| {
-                matches!(
-                    kind,
-                    LegalizedScalarInstructionKind::InstallStaticInterrupt { .. }
-                )
-            }),
-        ..BodyFacts::default()
+            || slab.has_interrupt_install,
+        float: context.target_facts.float_reg_keys.is_some() && slab.has_float_result,
+        power_of_two: context.input.remainder_mask && slab.has_unsigned_power_of_two,
     };
-    if context.target_facts.float_reg_keys.is_some() {
-        facts.float = slab.op_meta.iter().any(|meta| {
-            meta.definition_site.is_some_and(|definition| {
-                matches!(
-                    definition.scalar_type,
-                    semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
-                )
-            })
-        });
-    }
-    if context.input.remainder_mask {
-        facts.power_of_two = slab.ops.iter().any(|row| matches!(slab.constant(row), Some(IntegerValue::Unsigned(divisor)) if u64::try_from(divisor).is_ok_and(u64::is_power_of_two))
-            && slab.op_meta[row.cold_meta_idx as usize].definition_site.is_some());
-    }
     // The native geometry and scoped range indexes borrow instruction rows.
     // Keep their owner local to this worker and move deferred contracts once.
     let mut source = slab.into_function();

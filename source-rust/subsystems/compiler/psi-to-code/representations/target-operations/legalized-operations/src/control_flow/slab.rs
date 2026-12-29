@@ -46,6 +46,9 @@ pub struct LegalizedSlab {
         semantic_vocabulary::ObligationId,
         optimization_core::AcceptedObligationFactIdentity,
     )>,
+    pub has_float_result: bool,
+    pub has_unsigned_power_of_two: bool,
+    pub has_interrupt_install: bool,
     pub ops: Vec<LegalizedOp32>,
     pub block_ranges: Vec<Range<u32>>,
     pub args: Vec<ValueId>,
@@ -255,6 +258,37 @@ impl LegalizedSlab {
             .expect("missing legalized function header")
     }
 
+    pub fn with_capacity(blocks: usize, operations: usize) -> Self {
+        Self {
+            ops: Vec::with_capacity(operations),
+            op_meta: Vec::with_capacity(operations),
+            block_ranges: Vec::with_capacity(blocks),
+            ..Self::default()
+        }
+    }
+
+    pub fn finish_block(&mut self) {
+        let start = self.block_ranges.last().map_or(0, |range| range.end);
+        self.block_ranges.push(start..offset(self.ops.len()));
+    }
+
+    pub fn finish(mut self, header: LegalizedScalarFunction) -> Self {
+        assert!(self.header.is_none());
+        assert_eq!(header.blocks.len(), self.block_ranges.len());
+        assert_eq!(
+            self.block_ranges.last().map_or(0, |range| range.end),
+            offset(self.ops.len())
+        );
+        assert!(
+            header
+                .blocks
+                .iter()
+                .all(|block| block.instructions.is_empty())
+        );
+        self.header = Some(header);
+        self
+    }
+
     pub fn from_function(function: &LegalizedScalarFunction) -> Self {
         Self::take_function(function.clone())
     }
@@ -266,21 +300,14 @@ impl LegalizedSlab {
             .iter()
             .map(|block| block.instructions.len())
             .sum();
-        let mut slab = Self {
-            ops: Vec::with_capacity(count),
-            op_meta: Vec::with_capacity(count),
-            block_ranges: Vec::with_capacity(function.blocks.len()),
-            ..Self::default()
-        };
+        let mut slab = Self::with_capacity(function.blocks.len(), count);
         for block in &mut function.blocks {
-            let start = offset(slab.ops.len());
             for instruction in std::mem::take(&mut block.instructions) {
                 slab.push_owned(instruction);
             }
-            slab.block_ranges.push(start..offset(slab.ops.len()));
+            slab.finish_block();
         }
-        slab.header = Some(function);
-        slab
+        slab.finish(function)
     }
 
     /// Restore the existing stage interface once, in canonical block order.
@@ -319,6 +346,15 @@ impl LegalizedSlab {
         instruction.visit_scalar_operands(|value| self.args.push(value));
         let args_end = offset(self.args.len());
         let (tag, payload_or_imm, flags) = self.encode(instruction.kind);
+        self.has_interrupt_install |= matches!(tag, Tag::InstallStaticInterrupt);
+        if let Some(result) = instruction.result {
+            self.has_float_result |= matches!(
+                result.scalar_type,
+                semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
+            );
+            self.has_unsigned_power_of_two |=
+                matches!(tag, Tag::Constant) && flags == 2 && payload_or_imm.is_power_of_two();
+        }
         let cold_meta_idx = offset(self.op_meta.len());
         self.op_meta.push(LegalizedOpMeta {
             operation: instruction.operation,
