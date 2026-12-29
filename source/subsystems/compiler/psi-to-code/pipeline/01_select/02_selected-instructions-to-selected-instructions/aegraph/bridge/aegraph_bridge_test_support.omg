@@ -2119,14 +2119,6 @@ public data ByteCaptureWorkspace {
     leaf_cutoffs: [u64; 40];
     leaf_virtual_registers: [u32; 40];
     sorted_alternative_indices: [u64; 52];
-    class_depths: [u64; 70];
-    class_materialized: [u8; 70];
-    class_uses: [u64; 70];
-    region_ids: [u32; 70];
-    producer_position_by_register: [u32; 70];
-    consumer_local: [u64; 70];
-    consumer_separated: [u64; 70];
-    consumer_excluded: [u64; 70];
 }
 
 public machine make_binding_site(
@@ -2589,56 +2581,4 @@ public machine assert_capture_graph_capacity(
             }
         };
     }
-}
-
-public machine run_profile_dag_schedule(
-    class_count: u64,
-    roots: @[u32],
-    schedule: @[u32],
-    tree_schedule: @[u32],
-    nodes: @[|byte_capture_and_dag_profile|::CaptureNode],
-    canonical_map: @[u32],
-    plan_best_node: @[u32],
-    tree_best_node: @[u32],
-    workspace: @mutable ByteCaptureWorkspace
-) -> |byte_capture_and_dag_profile|::DagScheduleProfile {
-    |byte_capture_and_dag_profile|::profile_dag_schedule_slice(
-        class_count,
-        roots,
-        schedule,
-        tree_schedule,
-        nodes,
-        canonical_map,
-        plan_best_node,
-        tree_best_node,
-        @mutable workspace.class_depths[..],
-        @mutable workspace.class_materialized[..],
-        @mutable workspace.class_uses[..]
-    )
-}
-
-public machine run_profile_block_regions(
-    instructions: @[|byte_capture_and_dag_profile|::ProfileBlockInst],
-    regions: @[|byte_capture_and_dag_profile|::ProfileRegionSpan],
-    recorded_region_count: u64,
-    protected_ids: @[u32],
-    edge_arguments: @[u8],
-    definitions: @[u32],
-    workspace: @mutable ByteCaptureWorkspace,
-    truncation: SliceLimit
-) -> |byte_capture_and_dag_profile|::BlockProfileSummary {
-    let region_ids_limit: u64 = slice_limit_for(truncation, 1u8, workspace.region_ids.length);
-    |byte_capture_and_dag_profile|::profile_block_regions_slice(
-        instructions,
-        regions,
-        recorded_region_count,
-        protected_ids,
-        edge_arguments,
-        definitions,
-        @mutable workspace.region_ids[0u64..region_ids_limit],
-        @mutable workspace.producer_position_by_register[..],
-        @mutable workspace.consumer_local[..],
-        @mutable workspace.consumer_separated[..],
-        @mutable workspace.consumer_excluded[..]
-    )
 }

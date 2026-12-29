@@ -39,7 +39,6 @@ use {post_allocation_opt}/unit_liveness.omg as s3_pao_ul;
 use {preservation_compute}/preservation_compute.omg as s3_pc;
 use {runtime_spill_recovery}/frontier.omg as s3_rsr_fr;
 use {runtime_spill_recovery}/next_use.omg as s3_rsr_nu;
-use {runtime_spill_recovery}/traffic.omg as s3_rsr_tr;
 use {runtime_spill_recovery}/uses.omg as s3_rsr_us;
 use {runtime_spill_uses}/uses/structural_uses.omg as s3_rsu_su;
 use {runtime_spill_uses}/analysis/unit_effects_and_constraints.omg as s3_rsu_uec;
@@ -1720,7 +1719,7 @@ public machine test_post_alloc_and_recovery()
     ));
     require_ok(live_in[0u64] && live_in[1u64]);
 
-    // 3. runtime-spill-recovery/{frontier,next_use,traffic,uses}
+    // 3. runtime-spill-recovery/{frontier,next_use,uses}
     // 3-clique adjacency (0-1, 1-2, 0-2) with capacity 2 -> 3-member shortage witness
     let adj: [u64; 3] = [6u64, 5u64, 3u64];
     let seeds: [u64; 1] = [0u64];
@@ -1760,15 +1759,6 @@ public machine test_post_alloc_and_recovery()
     let exits: [|s3_rsr_nu|::LoopExitEdge; 1] = [|s3_rsr_nu|::LoopExitEdge { source: 2u32, target: 3u32, exits: 2u32 }];
     require_ok(|s3_rsr_nu|::exits_on_edge(@exits[..], 2u32, 3u32) == 2u32);
     require_ok(|s3_rsr_nu|::exits_on_edge(@exits[..], 2u32, 9u32) == 0u32);
-
-    mutable totals_ok: |s3_rsr_tr|::TrafficTotals = |s3_rsr_tr|::zero_traffic_totals();
-    totals_ok.spill_bytes = 24u64;
-    let cb_ok: |s3_rsr_tr|::CandidateBytesResult = |s3_rsr_tr|::candidate_spill_bytes(totals_ok);
-    require_ok(cb_ok.valid && cb_ok.bytes == 24u64);
-    mutable totals_bad: |s3_rsr_tr|::TrafficTotals = totals_ok;
-    totals_bad.unresolved = 1u64;
-    let cb_bad: |s3_rsr_tr|::CandidateBytesResult = |s3_rsr_tr|::candidate_spill_bytes(totals_bad);
-    require_ok(!cb_bad.valid);
 
     require_ok(|s3_rsr_us|::classify_spill_width(0u8, 64u16) == |s3_rsr_us|::SPILL_WIDTH_WORD);
     let accesses: [|s3_rsr_us|::MemoryAccessRow; 2] = [

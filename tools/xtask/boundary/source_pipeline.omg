@@ -958,7 +958,7 @@ machine aligned_bucket_allowlist_text(
         "abstract_lowering, admit_pipeline, calling_policy_plans, execution-scope, native_bindings, native_execution, program_entry, providers, published_application, scalar-applications, target_supply",
         "bytes, call_abi, construction, edge_transfers, inputs, passes, scalar_graph, structural, transport",
         "aegraph, pressure_order, rewrite_pipeline, selected_rewrites",
-        "allocate_pipeline, allocation, entry-planning, frame_planning, post_allocation, traffic",
+        "allocate_pipeline, allocation, entry-planning, frame_planning, post_allocation",
         "emit_pipeline, encoding-and-layout, hosted_emit_pipeline, image, image-elf, image-emission, image-macho, image-pe, native-artifact",
         "entries, function_fragments, image, object, object_artifact, published_entry_bytes",
         "authority, bindings, cohorts, entries, installation, same-stack"

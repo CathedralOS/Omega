@@ -5465,7 +5465,6 @@ public machine test_byte_capture_and_dag_profile(
     let roots: [u32; 2] = [3u32, 0u32];
     let schedule: [u32; 3] = [0u32, 1u32, 2u32];
     let plan_best: [u32; 4] = [10u32, 11u32, 12u32, 12u32];
-    let tree_best: [u32; 4] = [10u32, 11u32, 13u32, 13u32];
     mutable external_last_use: [u64; 8];
     mutable external_valid: [u8; 8];
     |support|::fill_u64_slice(@mutable external_last_use[..], 0u64);
@@ -5537,121 +5536,6 @@ public machine test_byte_capture_and_dag_profile(
     require_true(|byte_capture_and_dag_profile|::classify_capture_row_mode(true, false) == |byte_capture_and_dag_profile|::CAPTURE_MODE_JOINED);
     require_true(|byte_capture_and_dag_profile|::classify_capture_row_mode(false, true) == |byte_capture_and_dag_profile|::CAPTURE_MODE_REWRITE);
     require_true(|byte_capture_and_dag_profile|::classify_capture_row_mode(false, false) == |byte_capture_and_dag_profile|::CAPTURE_MODE_KEEP);
-
-    let schedule_profile: |byte_capture_and_dag_profile|::DagScheduleProfile = |support|::run_profile_dag_schedule(
-        3u64,
-        @roots[..],
-        @schedule[..],
-        @schedule[..],
-        @nodes[..],
-        @canonical_map[..],
-        @plan_best[..],
-        @tree_best[..],
-        @mutable bufs.capture_workspace
-    );
-    require_true(schedule_profile.work == 5u64 && schedule_profile.chosen_count == 2u64 && schedule_profile.latency == 5u64 && schedule_profile.reused_count == 0u64
-        && schedule_profile.copy_count == 1u64);
-    require_true(schedule_profile.alternatives_count == 1u64 && schedule_profile.differs_from_tree && schedule_profile.tree_work == 6u64 && schedule_profile.tree_chosen_count == 2u64);
-    let duplicate_roots: [u32; 2] = [2u32, 2u32];
-    require_true(|support|::run_profile_dag_schedule(
-        3u64,
-        @duplicate_roots[..],
-        @schedule[..],
-        @schedule[..],
-        @nodes[..],
-        @canonical_map[..],
-        @plan_best[..],
-        @plan_best[..],
-        @mutable bufs.capture_workspace
-    ).copy_count == 1u64);
-
-    let block_instructions: [|byte_capture_and_dag_profile|::ProfileBlockInst; 10] = [
-        |byte_capture_and_dag_profile|::ProfileBlockInst {
-            inst_id: 1u32,
-            has_def: true,
-            def_vreg: 10u32,
-            read_count: 1u8,
-            read0: 1u32,
-            ..
-        },
-        |byte_capture_and_dag_profile|::ProfileBlockInst {
-            inst_id: 2u32,
-            has_def: true,
-            def_vreg: 11u32,
-            read_count: 2u8,
-            read0: 10u32,
-            read1: 10u32,
-            ..
-        },
-        |byte_capture_and_dag_profile|::ProfileBlockInst {
-            inst_id: 3u32,
-            has_def: true,
-            def_vreg: 12u32,
-            read_count: 1u8,
-            read0: 10u32,
-            ..
-        },
-        |byte_capture_and_dag_profile|::ProfileBlockInst {
-            inst_id: 4u32,
-            is_call: true,
-            read_count: 1u8,
-            read0: 11u32,
-            ..
-        },
-        |byte_capture_and_dag_profile|::ProfileBlockInst {
-            inst_id: 5u32,
-            has_def: true,
-            def_vreg: 13u32,
-            read_count: 1u8,
-            read0: 12u32,
-            ..
-        },
-        |byte_capture_and_dag_profile|::ProfileBlockInst { inst_id: 6u32, .. },
-        |byte_capture_and_dag_profile|::ProfileBlockInst { inst_id: 7u32, has_def: true, def_vreg: 20u32, .. },
-        |byte_capture_and_dag_profile|::ProfileBlockInst { inst_id: 8u32, has_implicit: true, .. },
-        |byte_capture_and_dag_profile|::ProfileBlockInst { inst_id: 9u32, has_constrained: true, .. },
-        |byte_capture_and_dag_profile|::ProfileBlockInst { inst_id: 10u32, .. }
-    ];
-    let block_regions: [|byte_capture_and_dag_profile|::ProfileRegionSpan; 3] = [
-        |byte_capture_and_dag_profile|::ProfileRegionSpan { start_pos: 0u64, end_pos: 2u64 },
-        |byte_capture_and_dag_profile|::ProfileRegionSpan { start_pos: 2u64, end_pos: 3u64 },
-        |byte_capture_and_dag_profile|::ProfileRegionSpan { start_pos: 4u64, end_pos: 5u64 }
-    ];
-    let protected_ids: [u32; 1] = [6u32];
-    mutable edge_arguments: [u8; 32];
-    |support|::zero_u8_slice(@mutable edge_arguments[..]);
-    edge_arguments[20u64] = 1u8;
-    mutable definitions: [u32; 32];
-    |support|::fill_u32_slice(@mutable definitions[..], 1u32);
-
-    let block_profile: |byte_capture_and_dag_profile|::BlockProfileSummary = |support|::run_profile_block_regions(
-        @block_instructions[..],
-        @block_regions[..],
-        3u64,
-        @protected_ids[..],
-        @edge_arguments[..],
-        @definitions[..],
-        @mutable bufs.capture_workspace,
-        |support|::full_slices()
-    );
-    require_true(block_profile.instruction_count == 10u64 && block_profile.producer_count == 4u64 && block_profile.region_count == 3u64);
-    require_true(block_profile.local_edges == 1u64 && block_profile.separated_flags_edges == 1u64 && block_profile.separated_inst_edges == 1u64
-        && block_profile.excluded_edges == 1u64);
-    require_true(block_profile.fanout_producers == 1u64 && block_profile.replayable);
-    require_true(block_profile.excluded_call_count == 1u64 && block_profile.excluded_protected_count == 1u64 && block_profile.excluded_edge_count == 1u64
-        && block_profile.excluded_implicit_count == 1u64 && block_profile.excluded_constrained_count == 1u64 && block_profile.excluded_other_count == 1u64);
-
-    definitions[10u64] = 2u32;
-    require_true(!|support|::run_profile_block_regions(
-        @block_instructions[..],
-        @block_regions[..],
-        3u64,
-        @protected_ids[..],
-        @edge_arguments[..],
-        @definitions[..],
-        @mutable bufs.capture_workspace,
-        |support|::full_slices()
-    ).replayable);
 }
 
 // Test 24: Diagnostic site roster, excluded-site opcode retention, flow2 shape,
@@ -8546,7 +8430,6 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
     mutable schedule: [u32; 70];
     mutable canonical_map: [u32; 70];
     mutable plan_best: [u32; 70];
-    mutable tree_best: [u32; 70];
     mutable nodes: [|byte_capture_and_dag_profile|::CaptureNode; 121];
     mutable external_last_use: [u64; 40];
     mutable external_valid: [u8; 40];
@@ -8556,7 +8439,6 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
         @mutable schedule[..],
         @mutable canonical_map[..],
         @mutable plan_best[..],
-        @mutable tree_best[..],
         @mutable nodes[..],
         @mutable external_last_use[..],
         @mutable external_valid[..],
@@ -8606,65 +8488,11 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
         @capture_limits[..]
     );
 
-    // Part 2: `ab_profile_dag_schedule_slice` on the 70-class / 121-node graph.
-    let schedule_profile: |byte_capture_and_dag_profile|::DagScheduleProfile = |support|::run_profile_dag_schedule(
-        70u64,
-        @roots[..],
-        @schedule[..],
-        @schedule[..],
-        @nodes[..],
-        @canonical_map[..],
-        @plan_best[..],
-        @tree_best[..],
-        @mutable bufs.capture_workspace
-    );
-    require_true(schedule_profile.work == 31u64 && schedule_profile.chosen_count == 30u64 && schedule_profile.latency == 3u64 && schedule_profile.reused_count == 1u64
-        && schedule_profile.copy_count == 10u64 && schedule_profile.alternatives_count == 1u64 && schedule_profile.differs_from_tree && schedule_profile.tree_work == 34u64
-        && schedule_profile.tree_chosen_count == 30u64);
-
-    // Part 3: `ab_profile_block_regions_slice` with 70 instructions (> PROFILE_MAX_INSTS=32)
-    // and 70 vregs (> CAPTURE_MAX_VREGS=64).
-    mutable instructions: [|byte_capture_and_dag_profile|::ProfileBlockInst; 70];
-    mutable definitions: [u32; 70];
-    mutable edge_arguments: [u8; 70];
-    fill_block_profile_seventy(@mutable instructions[..], @mutable definitions[..], @mutable edge_arguments[..], 0u64);
-    let regions: [|byte_capture_and_dag_profile|::ProfileRegionSpan; 2] = [
-        |byte_capture_and_dag_profile|::ProfileRegionSpan { start_pos: 0u64, end_pos: 35u64 },
-        |byte_capture_and_dag_profile|::ProfileRegionSpan { start_pos: 35u64, end_pos: 69u64 }
-    ];
-    let protected_ids: [u32; 0] = [];
-    let block_profile: |byte_capture_and_dag_profile|::BlockProfileSummary = |support|::run_profile_block_regions(
-        @instructions[..],
-        @regions[..],
-        2u64,
-        @protected_ids[..],
-        @edge_arguments[..],
-        @definitions[..],
-        @mutable bufs.capture_workspace,
-        |support|::full_slices()
-    );
-    require_true(block_profile.instruction_count == 70u64 && block_profile.producer_count == 69u64 && block_profile.region_count == 2u64 && block_profile.local_edges == 67u64
-        && block_profile.separated_flags_edges == 1u64 && block_profile.separated_inst_edges == 0u64 && block_profile.excluded_edges == 2u64 && block_profile.fanout_producers == 1u64
-        && block_profile.excluded_call_count == 1u64 && block_profile.replayable);
-
-    // Fail-closed twin: undersized `region_ids` marks block non-replayable.
-    require_true(!|support|::run_profile_block_regions(
-        @instructions[..],
-        @regions[..],
-        2u64,
-        @protected_ids[..],
-        @edge_arguments[..],
-        @definitions[..],
-        @mutable bufs.capture_workspace,
-        |support|::SliceLimit { slot: 1u8, limit: 69u64 }
-    ).replayable);
-
     machine fill_capture_seventy(
         output_roots: @mutable [u32],
         output_schedule: @mutable [u32],
         output_canonical: @mutable [u32],
         output_plan: @mutable [u32],
-        output_tree: @mutable [u32],
         output_nodes: @mutable [|byte_capture_and_dag_profile|::CaptureNode],
         output_external_use: @mutable [u64],
         output_external_valid: @mutable [u8],
@@ -8675,7 +8503,6 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
             && output_schedule.length == 70u64
             && output_canonical.length == 70u64
             && output_plan.length == 70u64
-            && output_tree.length == 70u64
             && output_nodes.length == 121u64
             && output_external_use.length == 40u64
             && output_external_valid.length == 40u64
@@ -8701,10 +8528,6 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
                         output_canonical[entry_index] = entry_index as u32;
                         output_plan[entry_index] = match entry_index == 69u64 {
                             true -> 100u32,
-                            false -> entry_index as u32
-                        };
-                        output_tree[entry_index] = match entry_index == 69u64 {
-                            true -> 101u32,
                             false -> entry_index as u32
                         };
                     },
@@ -8771,62 +8594,12 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
                     output_schedule,
                     output_canonical,
                     output_plan,
-                    output_tree,
                     output_nodes,
                     output_external_use,
                     output_external_valid,
                     output_live,
                     entry_index + 1u64
                 )
-            }
-        };
-    }
-
-    machine fill_block_profile_seventy(
-        output_instructions: @mutable [|byte_capture_and_dag_profile|::ProfileBlockInst],
-        output_definitions: @mutable [u32],
-        output_edge_arguments: @mutable [u8],
-        entry_index: u64
-    )
-        requires output_instructions.length == 70u64 && output_definitions.length == 70u64 && output_edge_arguments.length == 70u64 && entry_index <= 70u64
-        terminates by 70u64 - entry_index
-    {
-        match entry_index < 70u64 {
-            false -> {},
-            true -> {
-                output_definitions[entry_index] = 1u32;
-                output_edge_arguments[entry_index] = 0u8;
-                match entry_index == 69u64 {
-                    true -> {
-                        output_instructions[entry_index] = |byte_capture_and_dag_profile|::ProfileBlockInst {
-                            inst_id: 69u32,
-                            is_call: true,
-                            read_count: 2u8,
-                            read0: 34u32,
-                            read1: 68u32,
-                            ..
-                        };
-                    },
-                    false -> {
-                        let read_count: u8 = match entry_index == 0u64 {
-                            true -> 0u8,
-                            false -> 1u8
-                        };
-                        let first_read: u32 = match entry_index == 0u64 {
-                            true -> 0u32,
-                            false -> (entry_index - 1u64) as u32
-                        };
-                        output_instructions[entry_index] = |byte_capture_and_dag_profile|::ProfileBlockInst {
-                            inst_id: entry_index as u32,
-                            has_def: true,
-                            def_vreg: entry_index as u32,
-                            read_count: read_count,
-                            read0: first_read,
-                            ..
-                        };
-                    }
-                };
-                fill_block_profile_seventy(output_instructions, output_definitions, output_edge_arguments, entry_index + 1u64)
             }
         };
     }

@@ -57,7 +57,7 @@ Omega and are not restricted to that subset.
 | Directory | Responsibility |
 | --- | --- |
 | [application](application) | Hosted `omega` CLI, project loading, command dispatch and output. |
-| [foundation/arena](foundation/arena) | Generational handles, contiguous handle spans, inline-to-spilled `HandleSet`, `SlotArena`, `HierarchyArena`, `OrderedRootArena`, `NormalizedIdentitySet`, dense `IdTable`/`IdSet`, and `IndexHasher` (`omega_arena`). |
+| [foundation/arena](foundation/arena) | Generational handles, contiguous handle spans, inline-to-spilled `HandleSet`, `SlotArena`, `HierarchyArena`, `NormalizedIdentitySet`, dense `IdTable`/`IdSet`, and `IndexHasher` (`omega_arena`). |
 | [foundation/bignum](foundation/bignum) | Exact arbitrary-precision `BigInt`, gcd-reduced `BigRational`, `ExactFloat`, IEEE-754 bit codecs, and decimal/radix text conversion (`omega_bignum`). |
 | [foundation/diagnostics](foundation/diagnostics) | Structured compiler diagnostics, 360 refusal kinds, resource provisions, and text/location formatting (`omega_diagnostics`). |
 | [foundation/page-slab](foundation/page-slab/page_slab.omg) | Typed scratch buffers sharing a single page mapping. Each caller chooses its layout and retains the mapping ticket until all buffers retire. |
