@@ -22,20 +22,10 @@ machine require_true(
     reaches none
 {
     transition condition {
-        true -> pass(),
-        _ -> fail()
-    }
-
-    machine pass()
-        reaches none
-    {
-    }
-
-    machine fail()
-        crashes? Trap
-        reaches none
-    {
-        crash Trap;
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
 }
 
@@ -81,11 +71,11 @@ machine test_policy_with_rows(
 
 machine test_classify_mechanism(
     policy: @TestPolicy,
-    mask: |terminal_authority_policy|::MechanismIdentity
+    mechanism: |terminal_authority_policy|::MechanismIdentity
 ) -> |terminal_authority_policy|::ClassificationResult
     reaches none
 {
-    |terminal_authority_policy|::classify_mechanism_slice(policy.status, @policy.rows[..], policy.row_count, mask)
+    |terminal_authority_policy|::classify_mechanism_slice(policy.status, @policy.rows[..], policy.row_count, mechanism)
 }
 
 machine test_with_reviewed_operations(
@@ -112,6 +102,213 @@ machine test_with_reviewed_operations(
     output
 }
 
+machine intrinsic_mechanism(
+    family: u64,
+    opcode: u64
+) -> |terminal_authority_policy|::MechanismIdentity
+    reaches none
+{
+    mutable mechanism: |terminal_authority_policy|::MechanismIdentity;
+    mechanism.kind = |terminal_authority_policy|::MECH_COMPILER_INTRINSIC;
+    mechanism.intrinsic_family = family;
+    mechanism.intrinsic_opcode = opcode;
+    mechanism
+}
+
+machine assert_intrinsic_ok(
+    policy: @TestPolicy,
+    family: u64,
+    opcode: u64,
+    expected_mask: u64
+)
+    crashes? Trap
+    reaches none
+{
+    let result: |terminal_authority_policy|::ClassificationResult = test_classify_mechanism(policy, intrinsic_mechanism(family, opcode));
+    require_true(result.status == |terminal_authority_policy|::POLICY_OK && result.disposition_mask == expected_mask);
+}
+
+machine assert_intrinsic_unclassified(
+    policy: @TestPolicy,
+    family: u64,
+    opcode: u64
+)
+    crashes? Trap
+    reaches none
+{
+    require_true(test_classify_mechanism(policy, intrinsic_mechanism(family, opcode)).status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
+}
+
+machine syscall_policy_row(
+    canonical_key: u64,
+    target: u64,
+    disposition_mask: u64
+) -> |terminal_authority_policy|::PolicyRow
+    reaches none
+{
+    mutable row: |terminal_authority_policy|::PolicyRow;
+    row.mechanism.kind = |terminal_authority_policy|::MECH_SYSCALL;
+    row.mechanism.canonical_key = canonical_key;
+    row.mechanism.target = target;
+    row.mechanism.arg_contract_nonzero = 1u64;
+    row.disposition_mask = disposition_mask;
+    row
+}
+
+machine foreign_policy_row(
+    canonical_key: u64,
+    disposition_mask: u64
+) -> |terminal_authority_policy|::PolicyRow
+    reaches none
+{
+    mutable row: |terminal_authority_policy|::PolicyRow;
+    row.mechanism.kind = |terminal_authority_policy|::MECH_NORMALIZED_FOREIGN;
+    row.mechanism.canonical_key = canonical_key;
+    row.mechanism.impl_contract_nonzero = 1u64;
+    row.mechanism.arg_contract_kind = |terminal_authority_policy|::FOREIGN_ARG_ADMITTED_PLAN;
+    row.disposition_mask = disposition_mask;
+    row
+}
+
+machine merge_reviewed_dedup(
+    base_header: |terminal_authority_policy|::TerminalAuthorityPolicyHeader,
+    base_rows: @[|terminal_authority_policy|::PolicyRow],
+    reviewed: @[|terminal_authority_policy|::PolicyRow],
+    reviewed_count: u64,
+    order_scratch: @mutable [|terminal_authority_policy|::ReviewedOrderEntry],
+    output_rows: @mutable [|terminal_authority_policy|::PolicyRow]
+) -> |terminal_authority_policy|::TerminalAuthorityPolicyHeader
+    reaches none
+{
+    |terminal_authority_policy|::with_reviewed_operations_dedup_into(
+        base_header.status,
+        base_rows,
+        base_header.row_count,
+        base_header.commitment_hash,
+        reviewed,
+        reviewed_count,
+        order_scratch,
+        output_rows
+    )
+}
+
+machine fill_unbounded_policy_rows(
+    rows: @mutable [|terminal_authority_policy|::PolicyRow],
+    index: u64
+)
+    requires index <= 24 && rows.length >= 24
+    reaches none
+    terminates by 24 - index
+{
+    match index < 24 {
+        true -> {
+            // Insert in reverse canonical_key order (240..10 step 10) to exercise heapsort past 16.
+            let key: u64 = (24u64 - index) * 10u64;
+            rows[index] = syscall_policy_row(key, |terminal_authority_policy|::TARGET_LINUX_X64, |terminal_authority_policy|::AUTH_PROCESS_OUTPUT);
+            fill_unbounded_policy_rows(rows, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine fill_unbounded_reviewed_rows(
+    rows: @mutable [|terminal_authority_policy|::PolicyRow],
+    index: u64
+)
+    requires index <= 10 && rows.length >= 10
+    reaches none
+    terminates by 10 - index
+{
+    match index < 10 {
+        true -> {
+            let key: u64 = match index < 2u64 {
+                true ->
+                    match index == 0u64 {
+                        true -> 10u64,
+                        false -> 240u64
+                    },
+                false -> 230u64 + index * 10u64
+            };
+            let mask: u64 = match index < 2u64 {
+                true -> |terminal_authority_policy|::AUTH_NONE,
+                false -> |terminal_authority_policy|::AUTH_PROCESS_INPUT
+            };
+            rows[index] = foreign_policy_row(key, mask);
+            fill_unbounded_reviewed_rows(rows, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine fill_dedup_reviewed_28(
+    rows: @mutable [|terminal_authority_policy|::PolicyRow],
+    index: u64
+)
+    requires index <= 28 && rows.length >= 28
+    reaches none
+    terminates by 28 - index
+{
+    match index < 28 {
+        true -> {
+            let key: u64 = match index < 4u64 {
+                true ->
+                    match index < 2u64 {
+                        true -> (index + 1u64) * 10u64,
+                        false -> (21u64 + index) * 10u64
+                    },
+                false ->
+                    match index < 24u64 {
+                        true -> 500u64 - (index - 4u64) * 10u64,
+                        false ->
+                            match index == 24u64 {
+                                true -> 500u64,
+                                false ->
+                                    match index == 25u64 {
+                                        true -> 490u64,
+                                        false ->
+                                            match index == 26u64 {
+                                                true -> 320u64,
+                                                false -> 310u64
+                                            }
+                                    }
+                            }
+                    }
+            };
+            let mask: u64 = match index < 4u64 {
+                true -> |terminal_authority_policy|::AUTH_NONE,
+                false ->
+                    match index < 24u64 {
+                        true -> |terminal_authority_policy|::AUTH_PROCESS_INPUT,
+                        false -> |terminal_authority_policy|::AUTH_PROCESS_TERMINATION
+                    }
+            };
+            rows[index] = foreign_policy_row(key, mask);
+            fill_dedup_reviewed_28(rows, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine verify_opcode_range_auth_none(
+    policy: @TestPolicy,
+    family: u64,
+    opcode: u64,
+    limit: u64
+)
+    requires opcode <= limit
+    crashes? Trap
+    reaches none
+    terminates by limit - opcode
+{
+    match opcode < limit {
+        true -> {
+            assert_intrinsic_ok(policy, family, opcode, |terminal_authority_policy|::AUTH_NONE);
+            verify_opcode_range_auth_none(policy, family, opcode + 1u64, limit)
+        },
+        false -> {}
+    };
+}
+
 public machine test_intrinsic_classification_and_host_cohorts()
     satisfies TerminalAuthorityPolicyTests::run
     crashes? Trap
@@ -124,56 +321,36 @@ public machine test_intrinsic_classification_and_host_cohorts()
     require_true(base.row_count == 0);
 
     // Worker / storage intrinsics have empty authority.
-    mutable worker_mech: |terminal_authority_policy|::MechanismIdentity;
-    worker_mech.kind = |terminal_authority_policy|::MECH_COMPILER_INTRINSIC;
-    worker_mech.intrinsic_family = |terminal_authority_policy|::INTRINSIC_PURE_STORAGE_OR_ACTIVATION;
-    let r_worker: |terminal_authority_policy|::ClassificationResult = test_classify_mechanism(@base, worker_mech);
-    require_true(r_worker.status == |terminal_authority_policy|::POLICY_OK);
-    require_true(r_worker.disposition_mask == |terminal_authority_policy|::AUTH_NONE);
-
+    assert_intrinsic_ok(@base, |terminal_authority_policy|::INTRINSIC_PURE_STORAGE_OR_ACTIVATION, 0u64, |terminal_authority_policy|::AUTH_NONE);
     // Hosted exit requires ProcessTermination.
-    mutable exit_mech: |terminal_authority_policy|::MechanismIdentity;
-    exit_mech.kind = |terminal_authority_policy|::MECH_COMPILER_INTRINSIC;
-    exit_mech.intrinsic_family = |terminal_authority_policy|::INTRINSIC_HOSTED_EXIT;
-    let r_exit: |terminal_authority_policy|::ClassificationResult = test_classify_mechanism(@base, exit_mech);
-    require_true(r_exit.status == |terminal_authority_policy|::POLICY_OK);
-    require_true(r_exit.disposition_mask == |terminal_authority_policy|::AUTH_PROCESS_TERMINATION);
-
+    assert_intrinsic_ok(@base, |terminal_authority_policy|::INTRINSIC_HOSTED_EXIT, 0u64, |terminal_authority_policy|::AUTH_PROCESS_TERMINATION);
     // Software interrupt requires MachineControl | InterruptControl.
-    mutable swi_mech: |terminal_authority_policy|::MechanismIdentity;
-    swi_mech.kind = |terminal_authority_policy|::MECH_COMPILER_INTRINSIC;
-    swi_mech.intrinsic_family = |terminal_authority_policy|::INTRINSIC_BUILTIN_MACHINE_AND_INTERRUPT;
-    let r_swi: |terminal_authority_policy|::ClassificationResult = test_classify_mechanism(@base, swi_mech);
-    require_true(r_swi.status == |terminal_authority_policy|::POLICY_OK);
-    require_true(r_swi.disposition_mask == (|terminal_authority_policy|::AUTH_MACHINE_CONTROL | |terminal_authority_policy|::AUTH_INTERRUPT_CONTROL));
-
+    assert_intrinsic_ok(
+        @base,
+        |terminal_authority_policy|::INTRINSIC_BUILTIN_MACHINE_AND_INTERRUPT,
+        0u64,
+        |terminal_authority_policy|::AUTH_MACHINE_CONTROL | |terminal_authority_policy|::AUTH_INTERRUPT_CONTROL
+    );
     // Source special form is excluded from committed inventory.
-    mutable special_mech: |terminal_authority_policy|::MechanismIdentity;
-    special_mech.kind = |terminal_authority_policy|::MECH_COMPILER_INTRINSIC;
-    special_mech.intrinsic_family = |terminal_authority_policy|::INTRINSIC_BUILTIN_SOURCE_SPECIAL_FORM;
-    let r_special: |terminal_authority_policy|::ClassificationResult = test_classify_mechanism(@base, special_mech);
-    require_true(r_special.status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
+    assert_intrinsic_unclassified(@base, |terminal_authority_policy|::INTRINSIC_BUILTIN_SOURCE_SPECIAL_FORM, 0u64);
 
     // Parameterized caller-RAM scalar access requires nonzero contract & placement.
-    mutable ram_ok: |terminal_authority_policy|::MechanismIdentity;
-    ram_ok.kind = |terminal_authority_policy|::MECH_COMPILER_INTRINSIC;
-    ram_ok.intrinsic_family = |terminal_authority_policy|::INTRINSIC_PARAM_ACCESSOR_SCALAR;
-    ram_ok.impl_contract_nonzero = 1;
-    ram_ok.authority_commitment_nonzero = 1;
-    let r_ram_ok: |terminal_authority_policy|::ClassificationResult = test_classify_mechanism(@base, ram_ok);
-    require_true(r_ram_ok.status == |terminal_authority_policy|::POLICY_OK);
-    require_true(r_ram_ok.disposition_mask == |terminal_authority_policy|::AUTH_NONE);
+    mutable ram_mechanism: |terminal_authority_policy|::MechanismIdentity = intrinsic_mechanism(
+        |terminal_authority_policy|::INTRINSIC_PARAM_ACCESSOR_SCALAR,
+        0u64
+    );
+    ram_mechanism.impl_contract_nonzero = 1;
+    ram_mechanism.authority_commitment_nonzero = 1;
+    let ram_ok: |terminal_authority_policy|::ClassificationResult = test_classify_mechanism(@base, ram_mechanism);
+    require_true(ram_ok.status == |terminal_authority_policy|::POLICY_OK && ram_ok.disposition_mask == |terminal_authority_policy|::AUTH_NONE);
 
-    ram_ok.authority_commitment_nonzero = 0;
-    let r_ram_bad: |terminal_authority_policy|::ClassificationResult = test_classify_mechanism(@base, ram_ok);
-    require_true(r_ram_bad.status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
+    ram_mechanism.authority_commitment_nonzero = 0;
+    require_true(test_classify_mechanism(@base, ram_mechanism).status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
 
     // Filesystem & time host cohorts + Darwin clock review.
     let fs_create: |terminal_authority_policy|::HostCohortResult = |terminal_authority_policy|::permitted_filesystem_facets(|terminal_authority_policy|::FS_OP_CREATE);
-    require_true(fs_create.status == |terminal_authority_policy|::POLICY_OK);
-    require_true(fs_create.facet_mask == |terminal_authority_policy|::FACET_CREATE);
-    let fs_unknown: |terminal_authority_policy|::HostCohortResult = |terminal_authority_policy|::permitted_filesystem_facets(999);
-    require_true(fs_unknown.status == |terminal_authority_policy|::ERR_UNKNOWN_HOST_REQUIREMENT);
+    require_true(fs_create.status == |terminal_authority_policy|::POLICY_OK && fs_create.facet_mask == |terminal_authority_policy|::FACET_CREATE);
+    require_true(|terminal_authority_policy|::permitted_filesystem_facets(999).status == |terminal_authority_policy|::ERR_UNKNOWN_HOST_REQUIREMENT);
     require_true(|terminal_authority_policy|::settled_time_host_cohort(|terminal_authority_policy|::TIME_OP_SLEEP));
     require_true(!|terminal_authority_policy|::settled_time_host_cohort(99));
 
@@ -204,44 +381,30 @@ public machine test_explicit_rows_validation_sorting_and_merge()
 {
     mutable rows: [|terminal_authority_policy|::PolicyRow; 16];
     // Out-of-order canonical keys 500 then 200 to exercise insertion sort + binary search.
-    rows[0].mechanism.kind = |terminal_authority_policy|::MECH_SYSCALL;
-    rows[0].mechanism.canonical_key = 500;
-    rows[0].mechanism.target = |terminal_authority_policy|::TARGET_LINUX_X64;
-    rows[0].mechanism.arg_contract_nonzero = 1;
-    rows[0].disposition_mask = |terminal_authority_policy|::AUTH_PROCESS_OUTPUT;
-
+    rows[0] = syscall_policy_row(500, |terminal_authority_policy|::TARGET_LINUX_X64, |terminal_authority_policy|::AUTH_PROCESS_OUTPUT);
     rows[1].mechanism.kind = |terminal_authority_policy|::MECH_CHECKED_PHYSICAL;
     rows[1].mechanism.canonical_key = 200;
     rows[1].mechanism.physical_op = |terminal_authority_policy|::PHYSICAL_PORT_WRITE;
     rows[1].disposition_mask = |terminal_authority_policy|::AUTH_PORT_IO;
 
-    let pol: TestPolicy = test_policy_with_rows(@rows[..], 2);
-    require_true(pol.status == |terminal_authority_policy|::POLICY_OK);
-    require_true(pol.row_count == 2);
-    require_true(pol.rows[0].mechanism.canonical_key == 200);
-    require_true(pol.rows[1].mechanism.canonical_key == 500);
+    let policy: TestPolicy = test_policy_with_rows(@rows[..], 2);
+    require_true(policy.status == |terminal_authority_policy|::POLICY_OK && policy.row_count == 2);
+    require_true(policy.rows[0].mechanism.canonical_key == 200 && policy.rows[1].mechanism.canonical_key == 500);
 
-    let classification_result_0: |terminal_authority_policy|::ClassificationResult = test_classify_mechanism(@pol, rows[0].mechanism);
-    require_true(classification_result_0.status == |terminal_authority_policy|::POLICY_OK);
-    require_true(classification_result_0.disposition_mask == |terminal_authority_policy|::AUTH_PROCESS_OUTPUT);
+    let classification_0: |terminal_authority_policy|::ClassificationResult = test_classify_mechanism(@policy, rows[0].mechanism);
+    require_true(classification_0.status == |terminal_authority_policy|::POLICY_OK && classification_0.disposition_mask == |terminal_authority_policy|::AUTH_PROCESS_OUTPUT);
 
-    let classification_result_1: |terminal_authority_policy|::ClassificationResult = test_classify_mechanism(@pol, rows[1].mechanism);
-    require_true(classification_result_1.status == |terminal_authority_policy|::POLICY_OK);
-    require_true(classification_result_1.disposition_mask == |terminal_authority_policy|::AUTH_PORT_IO);
+    let classification_1: |terminal_authority_policy|::ClassificationResult = test_classify_mechanism(@policy, rows[1].mechanism);
+    require_true(classification_1.status == |terminal_authority_policy|::POLICY_OK && classification_1.disposition_mask == |terminal_authority_policy|::AUTH_PORT_IO);
 
     // Receiver precedence on with_reviewed_operations_into: duplicate key 500 ignored, new key 350 added.
     mutable reviewed: [|terminal_authority_policy|::PolicyRow; 16];
     reviewed[0] = rows[0];
     reviewed[0].disposition_mask = |terminal_authority_policy|::AUTH_NONE;
-    reviewed[1].mechanism.kind = |terminal_authority_policy|::MECH_NORMALIZED_FOREIGN;
-    reviewed[1].mechanism.canonical_key = 350;
-    reviewed[1].mechanism.impl_contract_nonzero = 1;
-    reviewed[1].mechanism.arg_contract_kind = |terminal_authority_policy|::FOREIGN_ARG_ADMITTED_PLAN;
-    reviewed[1].disposition_mask = |terminal_authority_policy|::AUTH_PROCESS_INPUT;
+    reviewed[1] = foreign_policy_row(350, |terminal_authority_policy|::AUTH_PROCESS_INPUT);
 
-    let merged: TestPolicy = test_with_reviewed_operations(@pol, @reviewed[..], 2);
-    require_true(merged.status == |terminal_authority_policy|::POLICY_OK);
-    require_true(merged.row_count == 3);
+    let merged: TestPolicy = test_with_reviewed_operations(@policy, @reviewed[..], 2);
+    require_true(merged.status == |terminal_authority_policy|::POLICY_OK && merged.row_count == 3);
     require_true(test_classify_mechanism(@merged, rows[0].mechanism).disposition_mask == |terminal_authority_policy|::AUTH_PROCESS_OUTPUT);
     require_true(test_classify_mechanism(@merged, reviewed[1].mechanism).disposition_mask == |terminal_authority_policy|::AUTH_PROCESS_INPUT);
 
@@ -255,9 +418,7 @@ public machine test_explicit_rows_validation_sorting_and_merge()
     bad_rows[0].disposition_mask = |terminal_authority_policy|::AUTH_NONE;
     require_true(test_policy_with_rows(@bad_rows[..], 1).status == |terminal_authority_policy|::ERR_PORT_WRITE_REQUIRES_PORT_IO);
 
-    bad_rows[0].mechanism.kind = |terminal_authority_policy|::MECH_SYSCALL;
-    bad_rows[0].mechanism.target = |terminal_authority_policy|::TARGET_MACOS_ARM64;
-    bad_rows[0].mechanism.arg_contract_nonzero = 1;
+    bad_rows[0] = syscall_policy_row(0, |terminal_authority_policy|::TARGET_MACOS_ARM64, |terminal_authority_policy|::AUTH_NONE);
     require_true(test_policy_with_rows(@bad_rows[..], 1).status == |terminal_authority_policy|::ERR_UNSUPPORTED_SYSCALL_TARGET);
 
     bad_rows[0] = rows[0];
@@ -275,19 +436,16 @@ public machine test_explicit_rows_validation_sorting_and_merge()
 
     // Oversized row counts refused with ERR_ROW_CAPACITY_EXCEEDED instead of clamped.
     require_true(test_policy_with_rows(@rows[..], 17).status == |terminal_authority_policy|::ERR_ROW_CAPACITY_EXCEEDED);
-    require_true(test_with_reviewed_operations(@pol, @reviewed[..], 17).status == |terminal_authority_policy|::ERR_ROW_CAPACITY_EXCEEDED);
+    require_true(test_with_reviewed_operations(@policy, @reviewed[..], 17).status == |terminal_authority_policy|::ERR_ROW_CAPACITY_EXCEEDED);
 
     // Unassigned intrinsic family hole 5 is excluded and unclassified.
-    mutable hole_mech: |terminal_authority_policy|::MechanismIdentity;
-    hole_mech.kind = |terminal_authority_policy|::MECH_COMPILER_INTRINSIC;
-    hole_mech.intrinsic_family = 5;
-    require_true(test_classify_mechanism(@pol, hole_mech).status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
+    assert_intrinsic_unclassified(@policy, 5u64, 0u64);
     // A valid parameterized signature cannot admit a stray operation code.
-    hole_mech.intrinsic_family = |terminal_authority_policy|::INTRINSIC_PARAM_INT_CMP;
-    hole_mech.signature_valid = 1u64;
-    require_true(test_classify_mechanism(@pol, hole_mech).status == |terminal_authority_policy|::POLICY_OK);
-    hole_mech.intrinsic_opcode = 1u64;
-    require_true(test_classify_mechanism(@pol, hole_mech).status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
+    mutable param_mechanism: |terminal_authority_policy|::MechanismIdentity = intrinsic_mechanism(|terminal_authority_policy|::INTRINSIC_PARAM_INT_CMP, 0u64);
+    param_mechanism.signature_valid = 1u64;
+    require_true(test_classify_mechanism(@policy, param_mechanism).status == |terminal_authority_policy|::POLICY_OK);
+    param_mechanism.intrinsic_opcode = 1u64;
+    require_true(test_classify_mechanism(@policy, param_mechanism).status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
 
     // Non-0/1 flag values refused in explicit rows.
     bad_rows[0] = reviewed[1];
@@ -301,92 +459,33 @@ public machine test_explicit_rows_validation_sorting_and_merge()
     // Mechanism kind mismatch or unknown kind on matching canonical_key refused.
     mutable wrong_kind: |terminal_authority_policy|::MechanismIdentity = rows[0].mechanism;
     wrong_kind.kind = |terminal_authority_policy|::MECH_TABLE;
-    require_true(test_classify_mechanism(@pol, wrong_kind).status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
+    require_true(test_classify_mechanism(@policy, wrong_kind).status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
     wrong_kind.kind = 99;
-    require_true(test_classify_mechanism(@pol, wrong_kind).status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
+    require_true(test_classify_mechanism(@policy, wrong_kind).status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
 
     // Failed or unsorted policy tables fail closed in classify_mechanism_slice and with_reviewed_operations_into.
-    mutable failed_pol: TestPolicy = pol;
-    failed_pol.status = |terminal_authority_policy|::ERR_DUPLICATE_MECHANISM;
-    require_true(test_classify_mechanism(@failed_pol, rows[0].mechanism).status == |terminal_authority_policy|::ERR_DUPLICATE_MECHANISM);
-    require_true(test_with_reviewed_operations(@failed_pol, @reviewed[..], 1).status == |terminal_authority_policy|::ERR_DUPLICATE_MECHANISM);
+    mutable failed_policy: TestPolicy = policy;
+    failed_policy.status = |terminal_authority_policy|::ERR_DUPLICATE_MECHANISM;
+    require_true(test_classify_mechanism(@failed_policy, rows[0].mechanism).status == |terminal_authority_policy|::ERR_DUPLICATE_MECHANISM);
+    require_true(test_with_reviewed_operations(@failed_policy, @reviewed[..], 1).status == |terminal_authority_policy|::ERR_DUPLICATE_MECHANISM);
 
-    mutable unsorted_pol: TestPolicy = pol;
-    unsorted_pol.rows[0] = pol.rows[1];
-    unsorted_pol.rows[1] = pol.rows[0];
-    require_true(test_classify_mechanism(@unsorted_pol, rows[0].mechanism).status == |terminal_authority_policy|::ERR_INVALID_POLICY);
-    require_true(test_with_reviewed_operations(@unsorted_pol, @reviewed[..], 1).status == |terminal_authority_policy|::ERR_INVALID_POLICY);
+    mutable unsorted_policy: TestPolicy = policy;
+    unsorted_policy.rows[0] = policy.rows[1];
+    unsorted_policy.rows[1] = policy.rows[0];
+    require_true(test_classify_mechanism(@unsorted_policy, rows[0].mechanism).status == |terminal_authority_policy|::ERR_INVALID_POLICY);
+    require_true(test_with_reviewed_operations(@unsorted_policy, @reviewed[..], 1).status == |terminal_authority_policy|::ERR_INVALID_POLICY);
 
     // Invalid reviewed row sharing an existing canonical_key is still validated and refused.
     mutable bad_shadow: [|terminal_authority_policy|::PolicyRow; 16];
     bad_shadow[0] = rows[0];
     bad_shadow[0].mechanism.kind = |terminal_authority_policy|::MECH_COMPILER_INTRINSIC;
-    require_true(test_with_reviewed_operations(@pol, @bad_shadow[..], 1).status == |terminal_authority_policy|::ERR_COMPILER_INTRINSIC_RESERVED);
+    require_true(test_with_reviewed_operations(@policy, @bad_shadow[..], 1).status == |terminal_authority_policy|::ERR_COMPILER_INTRINSIC_RESERVED);
 
     // Duplicate new reviewed keys are rejected instead of silently dropped.
     mutable dup_reviewed: [|terminal_authority_policy|::PolicyRow; 16];
     dup_reviewed[0] = reviewed[1];
     dup_reviewed[1] = reviewed[1];
-    require_true(test_with_reviewed_operations(@pol, @dup_reviewed[..], 2).status == |terminal_authority_policy|::ERR_DUPLICATE_MECHANISM);
-}
-
-machine fill_unbounded_policy_rows(
-    rows: @mutable [|terminal_authority_policy|::PolicyRow],
-    index: u64
-)
-    requires index <= 24 && rows.length >= 24
-    terminates by 24 - index
-{
-    match index < 24 {
-        true -> {
-            // Insert in reverse canonical_key order (240..10 step 10) to exercise heapsort past 16.
-            let key: u64 = (24u64 - index) * 10u64;
-            mutable row: |terminal_authority_policy|::PolicyRow;
-            row.mechanism.kind = |terminal_authority_policy|::MECH_SYSCALL;
-            row.mechanism.canonical_key = key;
-            row.mechanism.target = |terminal_authority_policy|::TARGET_LINUX_X64;
-            row.mechanism.arg_contract_nonzero = 1u64;
-            row.disposition_mask = |terminal_authority_policy|::AUTH_PROCESS_OUTPUT;
-            rows[index] = row;
-            fill_unbounded_policy_rows(rows, index + 1u64)
-        },
-        _ -> {}
-    };
-}
-
-machine fill_unbounded_reviewed_rows(
-    rows: @mutable [|terminal_authority_policy|::PolicyRow],
-    index: u64
-)
-    requires index <= 10 && rows.length >= 10
-    terminates by 10 - index
-{
-    match index < 10 {
-        true -> {
-            mutable row: |terminal_authority_policy|::PolicyRow;
-            row.mechanism.kind = |terminal_authority_policy|::MECH_NORMALIZED_FOREIGN;
-            row.mechanism.impl_contract_nonzero = 1u64;
-            row.mechanism.arg_contract_kind = |terminal_authority_policy|::FOREIGN_ARG_ADMITTED_PLAN;
-            match index < 2u64 {
-                true -> {
-                    // Shadows existing keys 10 and 240 with AUTH_NONE; receiver's AUTH_PROCESS_OUTPUT must win.
-                    row.mechanism.canonical_key = match index == 0u64 {
-                        true -> 10u64,
-                        _ -> 240u64
-                    };
-                    row.disposition_mask = |terminal_authority_policy|::AUTH_NONE;
-                },
-                _ -> {
-                    // 8 brand-new keys 250..320.
-                    row.mechanism.canonical_key = 230u64 + index * 10u64;
-                    row.disposition_mask = |terminal_authority_policy|::AUTH_PROCESS_INPUT;
-                }
-            };
-            rows[index] = row;
-            fill_unbounded_reviewed_rows(rows, index + 1u64)
-        },
-        _ -> {}
-    };
+    require_true(test_with_reviewed_operations(@policy, @dup_reviewed[..], 2).status == |terminal_authority_policy|::ERR_DUPLICATE_MECHANISM);
 }
 
 public machine test_unbounded_terminal_authority_policy_slices()
@@ -403,7 +502,7 @@ public machine test_unbounded_terminal_authority_policy_slices()
     fill_unbounded_policy_rows(@mutable raw_rows[..], 0u64);
     fill_unbounded_reviewed_rows(@mutable reviewed_rows[..], 0u64);
 
-    // 1. Build 24-row policy (> MAX_POLICY_ROWS = 16) into caller-owned slice and classify endpoints.
+    // 1. Build 24-row policy (> 16) into caller-owned slice and classify endpoints.
     let header: |terminal_authority_policy|::TerminalAuthorityPolicyHeader = |terminal_authority_policy|::terminal_authority_policy_with_rows_into(
         @raw_rows[..],
         24u64,
@@ -470,60 +569,6 @@ public machine test_unbounded_terminal_authority_policy_slices()
     ).status == |terminal_authority_policy|::ERR_INVALID_POLICY);
 }
 
-machine fill_dedup_reviewed_28(
-    rows: @mutable [|terminal_authority_policy|::PolicyRow],
-    index: u64
-)
-    requires index <= 28 && rows.length >= 28
-    terminates by 28 - index
-{
-    match index < 28 {
-        true -> {
-            mutable row: |terminal_authority_policy|::PolicyRow;
-            row.mechanism.kind = |terminal_authority_policy|::MECH_NORMALIZED_FOREIGN;
-            row.mechanism.impl_contract_nonzero = 1u64;
-            row.mechanism.arg_contract_kind = |terminal_authority_policy|::FOREIGN_ARG_ADMITTED_PLAN;
-            match index < 4u64 {
-                true -> {
-                    // Shadow base keys 10, 20, 230, 240 with AUTH_NONE (base AUTH_PROCESS_OUTPUT wins).
-                    row.mechanism.canonical_key = match index < 2u64 {
-                        true -> (index + 1u64) * 10u64,
-                        _ -> (21u64 + index) * 10u64
-                    };
-                    row.disposition_mask = |terminal_authority_policy|::AUTH_NONE;
-                },
-                _ ->
-                    match index < 24u64 {
-                        true -> {
-                            // 20 new distinct keys in reverse order: 500..310 step 10 with AUTH_PROCESS_INPUT.
-                            row.mechanism.canonical_key = 500u64 - (index - 4u64) * 10u64;
-                            row.disposition_mask = |terminal_authority_policy|::AUTH_PROCESS_INPUT;
-                        },
-                        _ -> {
-                            // 4 duplicate entries for keys 500, 490, 320, 310 with AUTH_PROCESS_TERMINATION (first-seen AUTH_PROCESS_INPUT must win).
-                            row.mechanism.canonical_key = match index == 24u64 {
-                                true -> 500u64,
-                                _ ->
-                                    match index == 25u64 {
-                                        true -> 490u64,
-                                        _ ->
-                                            match index == 26u64 {
-                                                true -> 320u64,
-                                                _ -> 310u64
-                                            }
-                                    }
-                            };
-                            row.disposition_mask = |terminal_authority_policy|::AUTH_PROCESS_TERMINATION;
-                        }
-                    }
-            };
-            rows[index] = row;
-            fill_dedup_reviewed_28(rows, index + 1u64)
-        },
-        _ -> {}
-    };
-}
-
 public machine test_dedup_merge_and_verified_classify_48()
     satisfies TerminalAuthorityPolicyTests::run
     crashes? Trap
@@ -549,11 +594,9 @@ public machine test_dedup_merge_and_verified_classify_48()
     require_true(base_header.status == |terminal_authority_policy|::POLICY_OK && base_header.row_count == 24u64);
 
     // 1. O((B + R) log R) deduplicating linear merge: 24 base + 20 unique new = 44 rows.
-    let dedup_header: |terminal_authority_policy|::TerminalAuthorityPolicyHeader = |terminal_authority_policy|::with_reviewed_operations_dedup_into(
-        base_header.status,
+    let dedup_header: |terminal_authority_policy|::TerminalAuthorityPolicyHeader = merge_reviewed_dedup(
+        base_header,
         @base_rows[..],
-        base_header.row_count,
-        base_header.commitment_hash,
         @reviewed[..],
         28u64,
         @mutable order_scratch[..],
@@ -563,29 +606,29 @@ public machine test_dedup_merge_and_verified_classify_48()
     require_true(merged_rows[0].mechanism.canonical_key == 10u64 && merged_rows[43].mechanism.canonical_key == 500u64);
 
     // 2. O(log N) classify_mechanism_verified_slice verifies receiver precedence + first-seen reviewed precedence.
-    let c_base: |terminal_authority_policy|::ClassificationResult = |terminal_authority_policy|::classify_mechanism_verified_slice(
+    let base_classified: |terminal_authority_policy|::ClassificationResult = |terminal_authority_policy|::classify_mechanism_verified_slice(
         dedup_header.status,
         @merged_rows[..],
         dedup_header.row_count,
         base_rows[0].mechanism
     );
-    require_true(c_base.status == |terminal_authority_policy|::POLICY_OK && c_base.disposition_mask == |terminal_authority_policy|::AUTH_PROCESS_OUTPUT);
+    require_true(base_classified.status == |terminal_authority_policy|::POLICY_OK && base_classified.disposition_mask == |terminal_authority_policy|::AUTH_PROCESS_OUTPUT);
 
-    let c_first_hi: |terminal_authority_policy|::ClassificationResult = |terminal_authority_policy|::classify_mechanism_verified_slice(
+    let first_high: |terminal_authority_policy|::ClassificationResult = |terminal_authority_policy|::classify_mechanism_verified_slice(
         dedup_header.status,
         @merged_rows[..],
         dedup_header.row_count,
         reviewed[4].mechanism
     );
-    require_true(c_first_hi.status == |terminal_authority_policy|::POLICY_OK && c_first_hi.disposition_mask == |terminal_authority_policy|::AUTH_PROCESS_INPUT);
+    require_true(first_high.status == |terminal_authority_policy|::POLICY_OK && first_high.disposition_mask == |terminal_authority_policy|::AUTH_PROCESS_INPUT);
 
-    let c_first_lo: |terminal_authority_policy|::ClassificationResult = |terminal_authority_policy|::classify_mechanism_verified_slice(
+    let first_low: |terminal_authority_policy|::ClassificationResult = |terminal_authority_policy|::classify_mechanism_verified_slice(
         dedup_header.status,
         @merged_rows[..],
         dedup_header.row_count,
         reviewed[23].mechanism
     );
-    require_true(c_first_lo.status == |terminal_authority_policy|::POLICY_OK && c_first_lo.disposition_mask == |terminal_authority_policy|::AUTH_PROCESS_INPUT);
+    require_true(first_low.status == |terminal_authority_policy|::POLICY_OK && first_low.disposition_mask == |terminal_authority_policy|::AUTH_PROCESS_INPUT);
 
     mutable missing_mech: |terminal_authority_policy|::MechanismIdentity = reviewed[4].mechanism;
     missing_mech.canonical_key = 9999u64;
@@ -596,11 +639,9 @@ public machine test_dedup_merge_and_verified_classify_48()
     require_true(|terminal_authority_policy|::classify_mechanism_verified_slice(dedup_header.status, @merged_rows[..], dedup_header.row_count, missing_mech).status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
 
     // 3. Shadowed-only reviewed batch preserves base_commitment and base_count cleanly.
-    let shadow_header: |terminal_authority_policy|::TerminalAuthorityPolicyHeader = |terminal_authority_policy|::with_reviewed_operations_dedup_into(
-        base_header.status,
+    let shadow_header: |terminal_authority_policy|::TerminalAuthorityPolicyHeader = merge_reviewed_dedup(
+        base_header,
         @base_rows[..],
-        base_header.row_count,
-        base_header.commitment_hash,
         @reviewed[..],
         4u64,
         @mutable order_scratch[..],
@@ -609,59 +650,14 @@ public machine test_dedup_merge_and_verified_classify_48()
     require_true(shadow_header.status == |terminal_authority_policy|::POLICY_OK && shadow_header.row_count == 24u64 && shadow_header.commitment_hash == base_header.commitment_hash);
 
     // 4. Fail-closed twins: undersized order_scratch, undersized out_rows (43 < 44), and invalid reviewed row.
-    require_true(|terminal_authority_policy|::with_reviewed_operations_dedup_into(
-        base_header.status,
-        @base_rows[..],
-        base_header.row_count,
-        base_header.commitment_hash,
-        @reviewed[..],
-        28u64,
-        @mutable small_order[..],
-        @mutable merged_rows[..]
-    ).status == |terminal_authority_policy|::ERR_ROW_CAPACITY_EXCEEDED);
-
-    require_true(|terminal_authority_policy|::with_reviewed_operations_dedup_into(
-        base_header.status,
-        @base_rows[..],
-        base_header.row_count,
-        base_header.commitment_hash,
-        @reviewed[..],
-        28u64,
-        @mutable order_scratch[..],
-        @mutable small_output[..]
-    ).status == |terminal_authority_policy|::ERR_ROW_CAPACITY_EXCEEDED);
+    require_true(merge_reviewed_dedup(base_header, @base_rows[..], @reviewed[..], 28u64, @mutable small_order[..], @mutable merged_rows[..]).status == |terminal_authority_policy|::ERR_ROW_CAPACITY_EXCEEDED);
+    require_true(merge_reviewed_dedup(base_header, @base_rows[..], @reviewed[..], 28u64, @mutable order_scratch[..], @mutable small_output[..]).status == |terminal_authority_policy|::ERR_ROW_CAPACITY_EXCEEDED);
 
     reviewed[10].mechanism.kind = |terminal_authority_policy|::MECH_COMPILER_INTRINSIC;
-    require_true(|terminal_authority_policy|::with_reviewed_operations_dedup_into(
-        base_header.status,
-        @base_rows[..],
-        base_header.row_count,
-        base_header.commitment_hash,
-        @reviewed[..],
-        28u64,
-        @mutable order_scratch[..],
-        @mutable merged_rows[..]
-    ).status == |terminal_authority_policy|::ERR_COMPILER_INTRINSIC_RESERVED);
+    require_true(merge_reviewed_dedup(base_header, @base_rows[..], @reviewed[..], 28u64, @mutable order_scratch[..], @mutable merged_rows[..]).status == |terminal_authority_policy|::ERR_COMPILER_INTRINSIC_RESERVED);
 
     // 5. Linux RISC-V 64 explicit syscall row is accepted alongside Linux x64 and Linux arm64.
-    mutable rv_rows: [|terminal_authority_policy|::PolicyRow; 1];
-    rv_rows[0] = |terminal_authority_policy|::PolicyRow {
-        mechanism: |terminal_authority_policy|::MechanismIdentity {
-            kind: |terminal_authority_policy|::MECH_SYSCALL,
-            canonical_key: 93u64,
-            target: |terminal_authority_policy|::TARGET_LINUX_RISCV64,
-            intrinsic_family: 0u64,
-            intrinsic_opcode: 0u64,
-            signature_valid: 0u64,
-            impl_contract_nonzero: 0u64,
-            arg_contract_kind: 0u64,
-            arg_contract_nonzero: 1u64,
-            authority_commitment_nonzero: 0u64,
-            physical_op: 0u64,
-            locator_digest: 0u64
-        },
-        disposition_mask: |terminal_authority_policy|::AUTH_PROCESS_TERMINATION
-    };
+    mutable rv_rows: [|terminal_authority_policy|::PolicyRow; 1] = [syscall_policy_row(93u64, |terminal_authority_policy|::TARGET_LINUX_RISCV64, |terminal_authority_policy|::AUTH_PROCESS_TERMINATION)];
     mutable rv_output: [|terminal_authority_policy|::PolicyRow; 1];
     let rv_header: |terminal_authority_policy|::TerminalAuthorityPolicyHeader = |terminal_authority_policy|::terminal_authority_policy_with_rows_into(
         @rv_rows[..],
@@ -684,41 +680,7 @@ public machine test_dedup_merge_and_verified_classify_48()
         0u64,
         @mutable rv_output[..]
     ).status == |terminal_authority_policy|::ERR_COMPILER_INTRINSIC_RESERVED);
-    require_true(|terminal_authority_policy|::with_reviewed_operations_dedup_into(
-        |terminal_authority_policy|::POLICY_OK,
-        @forged_base[..],
-        1u64,
-        rv_header.commitment_hash,
-        @rv_rows[..],
-        0u64,
-        @mutable order_scratch[..],
-        @mutable rv_output[..]
-    ).status == |terminal_authority_policy|::ERR_COMPILER_INTRINSIC_RESERVED);
-}
-
-machine verify_opcode_range_auth_none(
-    policy: @TestPolicy,
-    family: u64,
-    opcode: u64,
-    limit: u64
-)
-    requires opcode <= limit
-    crashes? Trap
-    reaches none
-    terminates by limit - opcode
-{
-    match opcode < limit {
-        true -> {
-            mutable mechanism: |terminal_authority_policy|::MechanismIdentity;
-            mechanism.kind = |terminal_authority_policy|::MECH_COMPILER_INTRINSIC;
-            mechanism.intrinsic_family = family;
-            mechanism.intrinsic_opcode = opcode;
-            let classified: |terminal_authority_policy|::ClassificationResult = test_classify_mechanism(policy, mechanism);
-            require_true(classified.status == |terminal_authority_policy|::POLICY_OK && classified.disposition_mask == |terminal_authority_policy|::AUTH_NONE);
-            verify_opcode_range_auth_none(policy, family, opcode + 1u64, limit)
-        },
-        false -> {}
-    };
+    require_true(merge_reviewed_dedup(rv_header, @forged_base[..], @rv_rows[..], 0u64, @mutable order_scratch[..], @mutable rv_output[..]).status == |terminal_authority_policy|::ERR_COMPILER_INTRINSIC_RESERVED);
 }
 
 public machine test_core_memory_each_and_alpha_console_intrinsic_policy()
@@ -731,60 +693,28 @@ public machine test_core_memory_each_and_alpha_console_intrinsic_policy()
     require_true(|terminal_authority_policy|::CLOSED_POLICY_ROW_COUNT == 102u64);
 
     // AlphaConsoleReadByte -> AUTH_PROCESS_INPUT; non-zero opcode fails closed.
-    mutable alpha_read: |terminal_authority_policy|::MechanismIdentity;
-    alpha_read.kind = |terminal_authority_policy|::MECH_COMPILER_INTRINSIC;
-    alpha_read.intrinsic_family = |terminal_authority_policy|::INTRINSIC_ALPHA_CONSOLE_READ_BYTE;
-    alpha_read.intrinsic_opcode = 0u64;
-    let alpha_read_ok: |terminal_authority_policy|::ClassificationResult = test_classify_mechanism(@base, alpha_read);
-    require_true(alpha_read_ok.status == |terminal_authority_policy|::POLICY_OK && alpha_read_ok.disposition_mask == |terminal_authority_policy|::AUTH_PROCESS_INPUT);
-    alpha_read.intrinsic_opcode = 1u64;
-    require_true(test_classify_mechanism(@base, alpha_read).status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
+    assert_intrinsic_ok(@base, |terminal_authority_policy|::INTRINSIC_ALPHA_CONSOLE_READ_BYTE, 0u64, |terminal_authority_policy|::AUTH_PROCESS_INPUT);
+    assert_intrinsic_unclassified(@base, |terminal_authority_policy|::INTRINSIC_ALPHA_CONSOLE_READ_BYTE, 1u64);
 
     // AlphaConsoleWriteByte -> AUTH_PROCESS_OUTPUT; non-zero opcode fails closed.
-    mutable alpha_write: |terminal_authority_policy|::MechanismIdentity;
-    alpha_write.kind = |terminal_authority_policy|::MECH_COMPILER_INTRINSIC;
-    alpha_write.intrinsic_family = |terminal_authority_policy|::INTRINSIC_ALPHA_CONSOLE_WRITE_BYTE;
-    alpha_write.intrinsic_opcode = 0u64;
-    let alpha_write_ok: |terminal_authority_policy|::ClassificationResult = test_classify_mechanism(@base, alpha_write);
-    require_true(alpha_write_ok.status == |terminal_authority_policy|::POLICY_OK && alpha_write_ok.disposition_mask == |terminal_authority_policy|::AUTH_PROCESS_OUTPUT);
-    alpha_write.intrinsic_opcode = 1u64;
-    require_true(test_classify_mechanism(@base, alpha_write).status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
+    assert_intrinsic_ok(@base, |terminal_authority_policy|::INTRINSIC_ALPHA_CONSOLE_WRITE_BYTE, 0u64, |terminal_authority_policy|::AUTH_PROCESS_OUTPUT);
+    assert_intrinsic_unclassified(@base, |terminal_authority_policy|::INTRINSIC_ALPHA_CONSOLE_WRITE_BYTE, 1u64);
 
     // All 16 CoreResident opcodes (0..=15) -> AUTH_NONE; 16 and 99 fail closed.
     verify_opcode_range_auth_none(@base, |terminal_authority_policy|::INTRINSIC_CORE_RESIDENT, 0u64, |terminal_authority_policy|::CORE_RESIDENT_OP_COUNT);
-    mutable bad_resident: |terminal_authority_policy|::MechanismIdentity;
-    bad_resident.kind = |terminal_authority_policy|::MECH_COMPILER_INTRINSIC;
-    bad_resident.intrinsic_family = |terminal_authority_policy|::INTRINSIC_CORE_RESIDENT;
-    bad_resident.intrinsic_opcode = |terminal_authority_policy|::CORE_RESIDENT_OP_COUNT;
-    require_true(test_classify_mechanism(@base, bad_resident).status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
-    bad_resident.intrinsic_opcode = 99u64;
-    require_true(test_classify_mechanism(@base, bad_resident).status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
+    assert_intrinsic_unclassified(@base, |terminal_authority_policy|::INTRINSIC_CORE_RESIDENT, |terminal_authority_policy|::CORE_RESIDENT_OP_COUNT);
+    assert_intrinsic_unclassified(@base, |terminal_authority_policy|::INTRINSIC_CORE_RESIDENT, 99u64);
 
     // CoreResidentPinnedFieldMut -> AUTH_NONE; non-zero opcode fails closed.
-    mutable pinned_field: |terminal_authority_policy|::MechanismIdentity;
-    pinned_field.kind = |terminal_authority_policy|::MECH_COMPILER_INTRINSIC;
-    pinned_field.intrinsic_family = |terminal_authority_policy|::INTRINSIC_CORE_RESIDENT_PINNED_FIELD_MUT;
-    pinned_field.intrinsic_opcode = 0u64;
-    let pinned_ok: |terminal_authority_policy|::ClassificationResult = test_classify_mechanism(@base, pinned_field);
-    require_true(pinned_ok.status == |terminal_authority_policy|::POLICY_OK && pinned_ok.disposition_mask == |terminal_authority_policy|::AUTH_NONE);
-    pinned_field.intrinsic_opcode = 1u64;
-    require_true(test_classify_mechanism(@base, pinned_field).status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
+    assert_intrinsic_ok(@base, |terminal_authority_policy|::INTRINSIC_CORE_RESIDENT_PINNED_FIELD_MUT, 0u64, |terminal_authority_policy|::AUTH_NONE);
+    assert_intrinsic_unclassified(@base, |terminal_authority_policy|::INTRINSIC_CORE_RESIDENT_PINNED_FIELD_MUT, 1u64);
 
     // All 25 CoreEach opcodes (0..=24) -> AUTH_NONE; 25 and 99 fail closed.
     verify_opcode_range_auth_none(@base, |terminal_authority_policy|::INTRINSIC_CORE_EACH, 0u64, |terminal_authority_policy|::CORE_EACH_OP_COUNT);
-    mutable bad_each: |terminal_authority_policy|::MechanismIdentity;
-    bad_each.kind = |terminal_authority_policy|::MECH_COMPILER_INTRINSIC;
-    bad_each.intrinsic_family = |terminal_authority_policy|::INTRINSIC_CORE_EACH;
-    bad_each.intrinsic_opcode = |terminal_authority_policy|::CORE_EACH_OP_COUNT;
-    require_true(test_classify_mechanism(@base, bad_each).status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
-    bad_each.intrinsic_opcode = 99u64;
-    require_true(test_classify_mechanism(@base, bad_each).status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
+    assert_intrinsic_unclassified(@base, |terminal_authority_policy|::INTRINSIC_CORE_EACH, |terminal_authority_policy|::CORE_EACH_OP_COUNT);
+    assert_intrinsic_unclassified(@base, |terminal_authority_policy|::INTRINSIC_CORE_EACH, 99u64);
 
     // Unknown intrinsic family tags fail closed.
-    mutable unknown_family: |terminal_authority_policy|::MechanismIdentity;
-    unknown_family.kind = |terminal_authority_policy|::MECH_COMPILER_INTRINSIC;
-    unknown_family.intrinsic_family = 23u64;
-    require_true(test_classify_mechanism(@base, unknown_family).status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
-    unknown_family.intrinsic_family = 0u64;
-    require_true(test_classify_mechanism(@base, unknown_family).status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
+    assert_intrinsic_unclassified(@base, 23u64, 0u64);
+    assert_intrinsic_unclassified(@base, 0u64, 0u64);
 }

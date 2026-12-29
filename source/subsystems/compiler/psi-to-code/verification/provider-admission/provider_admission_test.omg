@@ -1,28 +1,28 @@
-use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
+use {compiler_foundation}/language-core/machine/native_arch.omg;
 use {provider_admission_static_interrupts}/static_interrupts.omg;
 use {wire}/hashes/digest_encoder.omg;
-use {compiler_foundation}/semantic-records/source/authority.omg as auth;
+use {compiler_foundation}/semantic-records/source/authority.omg;
 use {backend_target}/target_profile.omg;
 use {provider_stack_contribution}/admit_same_stack_contribution.omg;
 use {provider_cohorts}/model/cohort_model.omg;
 use {provider_cohorts}/checks/placements.omg;
-use {terminal_authority_receipts}/receipts/mechanisms.omg as mech;
+use {terminal_authority_receipts}/receipts/mechanisms.omg;
 use {terminal_authority_receipts}/receipts/receipt.omg;
-use {terminal_authority_receipts}/receipts/permission_policy_and_handle_release.omg as auth_perm;
-use {provider_admission_external_mechanisms}/external_mechanisms.omg as auth_ext;
-use {provider_admission_host_import_policies}/host_import_policies.omg as auth_host;
-use {provider_admission_isolated_execution}/isolated_execution.omg as auth_iso;
-use {provider_admission_authority_review}/authority_review.omg as auth_review;
-use {provider_admission_review_context}/review_context.omg as auth_ctx;
-use {provider_admission_terminal_authority_policy}/terminal_authority_policy.omg as auth_policy;
+use {terminal_authority_receipts}/receipts/permission_policy_and_handle_release.omg as permission_policy;
+use {provider_admission_external_mechanisms}/external_mechanisms.omg;
+use {provider_admission_host_import_policies}/host_import_policies.omg;
+use {provider_admission_isolated_execution}/isolated_execution.omg;
+use {provider_admission_authority_review}/authority_review.omg;
+use {provider_admission_review_context}/review_context.omg;
+use {provider_admission_terminal_authority_policy}/terminal_authority_policy.omg;
 use {provider_admission_policy_catalog}/policy_catalog.omg;
-use {provider_admission_source_evaluated_bindings}/source_evaluated_bindings.omg as b_eval;
+use {provider_admission_source_evaluated_bindings}/source_evaluated_bindings.omg;
 use {provider_admission_source_imports}/source_imports.omg;
-use {provider_admission_call_validation}/call_validation.omg as i_call;
-use {provider_admission_installation_and_bindings}/provider_installation_and_bindings.omg as i_cand;
+use {provider_admission_call_validation}/call_validation.omg;
+use {provider_admission_installation_and_bindings}/provider_installation_and_bindings.omg as installation_and_bindings;
 use admission_and_handles.omg;
 use task_stack_and_entries.omg;
-use provider_admission.omg as entry;
+use provider_admission.omg;
 
 public data PaTestBufs {
     handles_out: [|admission_and_handles|::HandleEntry; 8];
@@ -59,10 +59,278 @@ machine require_ok(
 {
     transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
+}
+
+data StackBuffers80 [copy] {
+    visit_state: [u8; 80];
+    memo_bytes: [u64; 80];
+    memo_align: [u64; 80];
+    ret_bytes: [u64; 80];
+    ret_align: [u64; 80];
+}
+
+machine fill_bytes_32(
+    buffer: @mutable [u8],
+    byte: u8,
+    index: u64
+)
+    requires buffer.length == 32u64 && index <= 32u64
+    terminates by 32u64 - index
+{
+    match index < 32u64 {
+        true -> {
+            buffer[index] = byte;
+            fill_bytes_32(buffer, byte, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine pa_fill32(
+    byte: u8
+) -> [u8; 32] {
+    mutable output: [u8; 32];
+    fill_bytes_32(@mutable output[..], byte, 0u64);
+    output
+}
+
+machine frame_summary(
+    frame_id: u64,
+    local_bytes: u64,
+    alignment: u64,
+    may_suspend: bool8,
+    call_start: u64,
+    call_count: u64
+) -> |task_stack_and_entries|::FrameSummary {
+    |task_stack_and_entries|::FrameSummary {
+        frame_id: frame_id,
+        local_bytes: local_bytes,
+        alignment: alignment,
+        may_suspend: may_suspend,
+        call_start: call_start,
+        call_count: call_count
+    }
+}
+
+machine compose_task_stack_with_bufs(
+    buffers: @mutable PaTestBufs,
+    split_stack: bool8,
+    frames: @[|task_stack_and_entries|::FrameSummary],
+    targets: @[u64]
+) -> |task_stack_and_entries|::StackResult
+    requires frames.length <= 8u64
+{
+    |task_stack_and_entries|::validate_and_compose_task_stack(
+        1u64,
+        split_stack,
+        16u64,
+        8u64,
+        frames,
+        targets,
+        @mutable buffers.visit_state[..],
+        @mutable buffers.memo_bytes[..],
+        @mutable buffers.memo_align[..],
+        @mutable buffers.ret_bytes[..],
+        @mutable buffers.ret_align[..]
+    )
+}
+
+machine compose_task_stack_80(
+    frames: @[|task_stack_and_entries|::FrameSummary],
+    targets: @[u64],
+    scratch: @mutable StackBuffers80
+) -> |task_stack_and_entries|::StackResult
+    requires frames.length <= 80u64
+{
+    |provider_admission|::provider_admission_validate_and_compose_task_stack(
+        1u64,
+        false,
+        0u64,
+        16u64,
+        frames,
+        targets,
+        @mutable scratch.visit_state[..],
+        @mutable scratch.memo_bytes[..],
+        @mutable scratch.memo_align[..],
+        @mutable scratch.ret_bytes[..],
+        @mutable scratch.ret_align[..]
+    )
+}
+
+machine sync_admission_request(
+    builtin_kind: u8,
+    boundary_id: u32,
+    declared_has_operation: bool8,
+    operation: u8,
+    caller_owned_transfers: bool8,
+    wait_is_immediate: bool8
+) -> |admission_and_handles|::BuiltinSyncAdmissionRequest {
+    |admission_and_handles|::BuiltinSyncAdmissionRequest {
+        engine: |admission_and_handles|::ENGINE_NATIVE,
+        builtin_kind: builtin_kind,
+        settlement_boundary_id: boundary_id,
+        builtin_boundary_id: boundary_id,
+        declared_has_operation: declared_has_operation,
+        declared_operation: operation,
+        builtin_operation: operation,
+        caller_owned_transfers: caller_owned_transfers,
+        wait_is_immediate: wait_is_immediate
+    }
+}
+
+machine admit_same_stack_case(
+    buffers: @mutable PaTestBufs,
+    candidate: @|admit_same_stack_contribution|::SameStackContributionAdmissionCandidate,
+    plan_commitment: @[u8; 32]
+) -> u8 {
+    |admit_same_stack_contribution|::admit_same_stack_contribution(@mutable buffers.enc, candidate, 101u64, plan_commitment, 7u32, @mutable buffers.ssc_out)
+}
+
+machine review_authority_closure_case(
+    buffers: @mutable PaTestBufs,
+    policy: |receipt|::TerminalAuthorityPolicyIdentity,
+    no_perm: |receipt|::OptPermissionPolicy,
+    leaves: @mutable [|receipt|::TerminalAuthorityClosureLeaf],
+    spans: @[|receipt|::IdentitySpan],
+    text_pool: @[u8]
+) -> |receipt|::ReviewReceiptResult {
+    let empty_intrinsic_pool: [u8; 0] = [];
+    |admission_and_handles|::review_terminal_authority_closure(
+        @mutable buffers.enc,
+        pa_fill32(7u8),
+        |target_profile|::target_linux_x64(),
+        pa_fill32(8u8),
+        policy,
+        no_perm,
+        leaves,
+        spans,
+        text_pool,
+        @empty_intrinsic_pool[..]
+    )
+}
+
+machine build_tiny_review_context(
+    bounds_in: @[|review_context|::BoundaryRow],
+    mechs_in: @[|review_context|::MechanismInputRow],
+    mech_count: u64,
+    output_bounds: @mutable [|review_context|::BoundaryRow],
+    output_mechs: @mutable [|review_context|::MechanismIndexRow]
+) -> |review_context|::ReviewContextHeader {
+    mutable settlements: [|review_context|::SettlementInputRow; 1];
+    mutable comps_in: [|review_context|::ComponentSettlementRow; 1];
+    mutable candidates_in: [|review_context|::InstalledCandidateRow; 1];
+    mutable id_scratch: [u64; 1];
+    mutable output_comps: [|review_context|::ComponentSettlementRow; 1];
+    mutable output_candidates: [|review_context|::InstalledCandidateRow; 1];
+    |review_context|::build_review_context_into(
+        1u64,
+        bounds_in,
+        1u64,
+        mechs_in,
+        mech_count,
+        @settlements[..],
+        0u64,
+        @comps_in[..],
+        0u64,
+        @candidates_in[..],
+        0u64,
+        @mutable id_scratch[..],
+        output_bounds,
+        output_mechs,
+        @mutable output_comps[..],
+        @mutable output_candidates[..]
+    )
+}
+
+machine select_sorted_candidates(
+    psi: [u8; 32],
+    candidates: @[|installation_and_bindings|::CandidateRow],
+    selected: @[|installation_and_bindings|::SelectedAdapterRow],
+    output: @mutable [|installation_and_bindings|::CandidateRow]
+) -> |installation_and_bindings|::InstallSummary {
+    mutable candidate_scratch: [|installation_and_bindings|::CandidateRow; 0];
+    mutable adapter_scratch: [|installation_and_bindings|::SelectedAdapterRow; 0];
+    |installation_and_bindings|::select_provider_candidates(
+        psi,
+        psi,
+        candidates,
+        selected,
+        @mutable candidate_scratch[..],
+        @mutable adapter_scratch[..],
+        output
+    )
+}
+
+machine init_1100_candidates_and_550_selected(
+    candidates: @mutable [|installation_and_bindings|::CandidateRow],
+    selected: @mutable [|installation_and_bindings|::SelectedAdapterRow],
+    group_index: u64
+)
+    requires candidates.length == 1100u64 && selected.length == 550u64 && group_index <= 550u64
+    terminates by 550u64 - group_index
+{
+    match group_index < 550u64 {
+        false -> {},
+        true -> {
+            let base: u64 = group_index * 2u64;
+            let boundary: u64 = group_index + 1u64;
+            let req_id: u64 = group_index + 100u64;
+            let win_machine: u64 = group_index + 5000u64;
+            candidates[base] = |installation_and_bindings|::CandidateRow {
+                boundary_id: boundary,
+                requirement_id: req_id,
+                provider_declaration: 1u64,
+                provider_identity: 10u64,
+                candidate_identity: win_machine,
+                candidate_machine: win_machine
+            };
+            candidates[base + 1u64] = |installation_and_bindings|::CandidateRow {
+                boundary_id: boundary,
+                requirement_id: req_id,
+                provider_declaration: 2u64,
+                provider_identity: 20u64,
+                candidate_identity: win_machine + 10000u64,
+                candidate_machine: win_machine + 10000u64
+            };
+            selected[group_index] = |installation_and_bindings|::SelectedAdapterRow {
+                requirement_id: req_id,
+                provider_declaration: 1u64,
+                provider_identity: 10u64,
+                machine_identity: win_machine
+            };
+            init_1100_candidates_and_550_selected(candidates, selected, group_index + 1u64)
+        }
+    };
+}
+
+machine init_80_frame_chain(
+    frames: @mutable [|task_stack_and_entries|::FrameSummary],
+    targets: @mutable [u64],
+    index: u64
+)
+    requires frames.length == 80u64 && targets.length == 80u64 && index <= 80u64
+    terminates by 80u64 - index
+{
+    match index < 80u64 {
+        false -> {},
+        true -> {
+            let has_call: bool8 = index + 1u64 < 80u64;
+            let call_count: u64 = match has_call {
+                true -> 1u64,
+                false -> 0u64
+            };
+            frames[index] = frame_summary(index + 1u64, 16u64, 16u64, false, index, call_count);
+            targets[index] = match has_call {
+                true -> index + 2u64,
+                false -> 1u64
+            };
+            init_80_frame_chain(frames, targets, index + 1u64)
+        }
+    };
 }
 
 public machine test_file_handle_and_bits_clear_two_pointer_join(
@@ -73,12 +341,8 @@ public machine test_file_handle_and_bits_clear_two_pointer_join(
 {
     // Left:  site 1 -> Open, site 3 -> Closed, site 5 -> Open
     // Right: site 1 -> Open, site 2 -> Closed, site 3 -> Open
-    // Joined:
-    //   site 1 -> Open (Open == Open)
-    //   site 2 -> Unknown (Unacquired != Closed)
-    //   site 3 -> Unknown (Closed != Open)
-    //   site 5 -> Unknown (Open != Unacquired)
-    let left_h: [|admission_and_handles|::HandleEntry; 3] = [
+    // Joined: 1->Open, 2->Unknown, 3->Unknown, 5->Unknown
+    let left_handles: [|admission_and_handles|::HandleEntry; 3] = [
         |admission_and_handles|::HandleEntry { acq_site: 1u64, state: |admission_and_handles|::HANDLE_OPEN },
         |admission_and_handles|::HandleEntry {
             acq_site: 3u64,
@@ -86,7 +350,7 @@ public machine test_file_handle_and_bits_clear_two_pointer_join(
         },
         |admission_and_handles|::HandleEntry { acq_site: 5u64, state: |admission_and_handles|::HANDLE_OPEN }
     ];
-    let right_h: [|admission_and_handles|::HandleEntry; 3] = [
+    let right_handles: [|admission_and_handles|::HandleEntry; 3] = [
         |admission_and_handles|::HandleEntry { acq_site: 1u64, state: |admission_and_handles|::HANDLE_OPEN },
         |admission_and_handles|::HandleEntry {
             acq_site: 2u64,
@@ -94,30 +358,24 @@ public machine test_file_handle_and_bits_clear_two_pointer_join(
         },
         |admission_and_handles|::HandleEntry { acq_site: 3u64, state: |admission_and_handles|::HANDLE_OPEN }
     ];
-    let hn: u64 = |admission_and_handles|::join_handle_maps(@left_h[..], @right_h[..], @mutable bufs.handles_out[..]);
-    require_ok(hn == 4u64);
-    require_ok(bufs.handles_out[0u64].acq_site == 1u64);
-    require_ok(bufs.handles_out[0u64].state == |admission_and_handles|::HANDLE_OPEN);
-    require_ok(bufs.handles_out[1u64].acq_site == 2u64);
-    require_ok(bufs.handles_out[1u64].state == |admission_and_handles|::HANDLE_UNKNOWN);
-    require_ok(bufs.handles_out[2u64].acq_site == 3u64);
-    require_ok(bufs.handles_out[2u64].state == |admission_and_handles|::HANDLE_UNKNOWN);
-    require_ok(bufs.handles_out[3u64].acq_site == 5u64);
-    require_ok(bufs.handles_out[3u64].state == |admission_and_handles|::HANDLE_UNKNOWN);
+    let handle_count: u64 = |admission_and_handles|::join_handle_maps(@left_handles[..], @right_handles[..], @mutable bufs.handles_out[..]);
+    require_ok(handle_count == 4u64);
+    require_ok(bufs.handles_out[0u64].acq_site == 1u64 && bufs.handles_out[0u64].state == |admission_and_handles|::HANDLE_OPEN);
+    require_ok(bufs.handles_out[1u64].acq_site == 2u64 && bufs.handles_out[1u64].state == |admission_and_handles|::HANDLE_UNKNOWN);
+    require_ok(bufs.handles_out[2u64].acq_site == 3u64 && bufs.handles_out[2u64].state == |admission_and_handles|::HANDLE_UNKNOWN);
+    require_ok(bufs.handles_out[3u64].acq_site == 5u64 && bufs.handles_out[3u64].state == |admission_and_handles|::HANDLE_UNKNOWN);
 
     // Bits-clear intersection keeps only non-zero overlapping masks.
-    let left_b: [|admission_and_handles|::BitClearEntry; 2] = [
+    let left_bits: [|admission_and_handles|::BitClearEntry; 2] = [
         |admission_and_handles|::BitClearEntry { value_id: 1u32, mask: 15u64 },
         |admission_and_handles|::BitClearEntry { value_id: 2u32, mask: 4u64 }
     ];
-    let right_b: [|admission_and_handles|::BitClearEntry; 2] = [
+    let right_bits: [|admission_and_handles|::BitClearEntry; 2] = [
         |admission_and_handles|::BitClearEntry { value_id: 1u32, mask: 6u64 },
         |admission_and_handles|::BitClearEntry { value_id: 2u32, mask: 8u64 }
     ];
-    let bn: u64 = |admission_and_handles|::join_bits_clear_maps(@left_b[..], @right_b[..], @mutable bufs.bits_out[..]);
-    require_ok(bn == 1u64);
-    require_ok(bufs.bits_out[0u64].value_id == 1u32);
-    require_ok(bufs.bits_out[0u64].mask == 6u64);
+    let bits_count: u64 = |admission_and_handles|::join_bits_clear_maps(@left_bits[..], @right_bits[..], @mutable bufs.bits_out[..]);
+    require_ok(bits_count == 1u64 && bufs.bits_out[0u64].value_id == 1u32 && bufs.bits_out[0u64].mask == 6u64);
 
     // Unknown handle state tags fail closed to HANDLE_UNKNOWN even when equal.
     require_ok(|admission_and_handles|::join_handle_state(99u8, 99u8) == |admission_and_handles|::HANDLE_UNKNOWN);
@@ -173,154 +431,42 @@ public machine test_task_wcsu_stack_composition(
     // Fixed total: align_up(24, 16) + max(32, 48) = 32 + 48 = 80, align = 16.
     // Split: retained = align_up(24, 16) + 32 = 64 (align 16), exec = 48 (align 16).
     let frames: [|task_stack_and_entries|::FrameSummary; 3] = [
-        |task_stack_and_entries|::FrameSummary {
-            frame_id: 1u64,
-            local_bytes: 24u64,
-            alignment: 8u64,
-            may_suspend: true,
-            call_start: 0u64,
-            call_count: 2u64
-        },
-        |task_stack_and_entries|::FrameSummary {
-            frame_id: 2u64,
-            local_bytes: 32u64,
-            alignment: 16u64,
-            may_suspend: true,
-            call_start: 0u64,
-            call_count: 0u64
-        },
-        |task_stack_and_entries|::FrameSummary {
-            frame_id: 3u64,
-            local_bytes: 48u64,
-            alignment: 16u64,
-            may_suspend: false,
-            call_start: 0u64,
-            call_count: 0u64
-        }
+        frame_summary(1u64, 24u64, 8u64, true, 0u64, 2u64),
+        frame_summary(2u64, 32u64, 16u64, true, 0u64, 0u64),
+        frame_summary(3u64, 48u64, 16u64, false, 0u64, 0u64)
     ];
     let targets: [u64; 2] = [2u64, 3u64];
 
-    let fixed: |task_stack_and_entries|::StackResult = |task_stack_and_entries|::validate_and_compose_task_stack(
-        1u64,
-        false,
-        16u64,
-        8u64,
-        @frames[..],
-        @targets[..],
-        @mutable bufs.visit_state[..],
-        @mutable bufs.memo_bytes[..],
-        @mutable bufs.memo_align[..],
-        @mutable bufs.ret_bytes[..],
-        @mutable bufs.ret_align[..]
-    );
+    let fixed: |task_stack_and_entries|::StackResult = compose_task_stack_with_bufs(bufs, false, @frames[..], @targets[..]);
     require_ok(fixed.code == |task_stack_and_entries|::STACK_OK);
     require_ok(fixed.total_bytes == 80u64 && fixed.total_align == 16u64);
     require_ok(fixed.retained_bytes == 80u64 && fixed.exec_bytes == 0u64);
 
-    let split: |task_stack_and_entries|::StackResult = |task_stack_and_entries|::validate_and_compose_task_stack(
-        1u64,
-        true,
-        16u64,
-        8u64,
-        @frames[..],
-        @targets[..],
-        @mutable bufs.visit_state[..],
-        @mutable bufs.memo_bytes[..],
-        @mutable bufs.memo_align[..],
-        @mutable bufs.ret_bytes[..],
-        @mutable bufs.ret_align[..]
-    );
+    let split: |task_stack_and_entries|::StackResult = compose_task_stack_with_bufs(bufs, true, @frames[..], @targets[..]);
     require_ok(split.code == |task_stack_and_entries|::STACK_OK);
     require_ok(split.retained_bytes == 64u64 && split.retained_align == 16u64);
     require_ok(split.exec_bytes == 48u64 && split.exec_align == 16u64);
 
     // Reject cycle (1 -> 2 -> 1).
-    let cyc_frames: [|task_stack_and_entries|::FrameSummary; 2] = [
-        |task_stack_and_entries|::FrameSummary {
-            frame_id: 1u64,
-            local_bytes: 16u64,
-            alignment: 8u64,
-            may_suspend: true,
-            call_start: 0u64,
-            call_count: 1u64
-        },
-        |task_stack_and_entries|::FrameSummary {
-            frame_id: 2u64,
-            local_bytes: 16u64,
-            alignment: 8u64,
-            may_suspend: true,
-            call_start: 1u64,
-            call_count: 1u64
-        }
+    let cycle_frames: [|task_stack_and_entries|::FrameSummary; 2] = [
+        frame_summary(1u64, 16u64, 8u64, true, 0u64, 1u64),
+        frame_summary(2u64, 16u64, 8u64, true, 1u64, 1u64)
     ];
-    let cyc_targets: [u64; 2] = [2u64, 1u64];
-    let cyc: |task_stack_and_entries|::StackResult = |task_stack_and_entries|::validate_and_compose_task_stack(
-        1u64,
-        false,
-        16u64,
-        8u64,
-        @cyc_frames[..],
-        @cyc_targets[..],
-        @mutable bufs.visit_state[..],
-        @mutable bufs.memo_bytes[..],
-        @mutable bufs.memo_align[..],
-        @mutable bufs.ret_bytes[..],
-        @mutable bufs.ret_align[..]
-    );
-    require_ok(cyc.code == |task_stack_and_entries|::STACK_CYCLE);
+    let cycle_targets: [u64; 2] = [2u64, 1u64];
+    require_ok(compose_task_stack_with_bufs(bufs, false, @cycle_frames[..], @cycle_targets[..]).code == |task_stack_and_entries|::STACK_CYCLE);
 
     // Reject non-suspending calling suspending.
-    let bad_susp: [|task_stack_and_entries|::FrameSummary; 2] = [
-        |task_stack_and_entries|::FrameSummary {
-            frame_id: 1u64,
-            local_bytes: 16u64,
-            alignment: 8u64,
-            may_suspend: false,
-            call_start: 0u64,
-            call_count: 1u64
-        },
-        |task_stack_and_entries|::FrameSummary {
-            frame_id: 2u64,
-            local_bytes: 16u64,
-            alignment: 8u64,
-            may_suspend: true,
-            call_start: 0u64,
-            call_count: 0u64
-        }
+    let bad_susp_frames: [|task_stack_and_entries|::FrameSummary; 2] = [
+        frame_summary(1u64, 16u64, 8u64, false, 0u64, 1u64),
+        frame_summary(2u64, 16u64, 8u64, true, 0u64, 0u64)
     ];
     let bad_targets: [u64; 1] = [2u64];
-    let invalid_result: |task_stack_and_entries|::StackResult = |task_stack_and_entries|::validate_and_compose_task_stack(
-        1u64,
-        false,
-        16u64,
-        8u64,
-        @bad_susp[..],
-        @bad_targets[..],
-        @mutable bufs.visit_state[..],
-        @mutable bufs.memo_bytes[..],
-        @mutable bufs.memo_align[..],
-        @mutable bufs.ret_bytes[..],
-        @mutable bufs.ret_align[..]
-    );
-    require_ok(invalid_result.code == |task_stack_and_entries|::STACK_NON_SUSP_CALLS_SUSP);
+    require_ok(compose_task_stack_with_bufs(bufs, false, @bad_susp_frames[..], @bad_targets[..]).code == |task_stack_and_entries|::STACK_NON_SUSP_CALLS_SUSP);
 
     // Reject zero local_bytes frame (mirrors stack.rs::validate_task_stack_frame_summary).
-    let zero_local_frames: [|task_stack_and_entries|::FrameSummary; 1] = [|task_stack_and_entries|::FrameSummary { frame_id: 1u64, local_bytes: 0u64, alignment: 8u64, may_suspend: false, call_start: 0u64, call_count: 0u64 }];
+    let zero_local_frames: [|task_stack_and_entries|::FrameSummary; 1] = [frame_summary(1u64, 0u64, 8u64, false, 0u64, 0u64)];
     let empty_targets: [u64; 0] = [];
-    let zero_result: |task_stack_and_entries|::StackResult = |task_stack_and_entries|::validate_and_compose_task_stack(
-        1u64,
-        false,
-        16u64,
-        8u64,
-        @zero_local_frames[..],
-        @empty_targets[..],
-        @mutable bufs.visit_state[..],
-        @mutable bufs.memo_bytes[..],
-        @mutable bufs.memo_align[..],
-        @mutable bufs.ret_bytes[..],
-        @mutable bufs.ret_align[..]
-    );
-    require_ok(zero_result.code == |task_stack_and_entries|::STACK_ZERO_LOCAL_BYTES);
+    require_ok(compose_task_stack_with_bufs(bufs, false, @zero_local_frames[..], @empty_targets[..]).code == |task_stack_and_entries|::STACK_ZERO_LOCAL_BYTES);
 }
 
 public machine test_assumed_installation_and_callback_placements(
@@ -334,37 +480,40 @@ public machine test_assumed_installation_and_callback_placements(
         |task_stack_and_entries|::RegSite { machine_id: 2u64, op_id: 1u64, installer_boundary: 20u64 }
     ];
     // Unique owner with unrelated/wrong-boundary calls ignored.
-    let uniq_calls: [|task_stack_and_entries|::ClosureCall; 3] = [
+    let unique_calls: [|task_stack_and_entries|::ClosureCall; 3] = [
         |task_stack_and_entries|::ClosureCall { machine_id: 1u64, op_id: 1u64, boundary: 10u64 },
         |task_stack_and_entries|::ClosureCall { machine_id: 3u64, op_id: 1u64, boundary: 10u64 },
         |task_stack_and_entries|::ClosureCall { machine_id: 2u64, op_id: 1u64, boundary: 99u64 }
     ];
-    let ru: |task_stack_and_entries|::AssumedSiteResult = |task_stack_and_entries|::resolve_assumed_installation_site(@registers[..], @uniq_calls[..], 1u64);
-    require_ok(ru.status == |task_stack_and_entries|::ASSUME_UNIQUE && ru.owner_machine == 1u64);
+    let unique_result: |task_stack_and_entries|::AssumedSiteResult = |task_stack_and_entries|::resolve_assumed_installation_site(
+        @registers[..],
+        @unique_calls[..],
+        1u64
+    );
+    require_ok(unique_result.status == |task_stack_and_entries|::ASSUME_UNIQUE && unique_result.owner_machine == 1u64);
 
     // Ambiguous: machine 1, then machine 2, then machine 1 again must STAY ambiguous.
-    let ambig_calls: [|task_stack_and_entries|::ClosureCall; 3] = [
+    let ambiguous_calls: [|task_stack_and_entries|::ClosureCall; 3] = [
         |task_stack_and_entries|::ClosureCall { machine_id: 1u64, op_id: 1u64, boundary: 10u64 },
         |task_stack_and_entries|::ClosureCall { machine_id: 2u64, op_id: 1u64, boundary: 20u64 },
         |task_stack_and_entries|::ClosureCall { machine_id: 1u64, op_id: 1u64, boundary: 10u64 }
     ];
-    let ra: |task_stack_and_entries|::AssumedSiteResult = |task_stack_and_entries|::resolve_assumed_installation_site(@registers[..], @ambig_calls[..], 1u64);
-    require_ok(ra.status == |task_stack_and_entries|::ASSUME_AMBIGUOUS);
+    require_ok(|task_stack_and_entries|::resolve_assumed_installation_site(@registers[..], @ambiguous_calls[..], 1u64).status == |task_stack_and_entries|::ASSUME_AMBIGUOUS);
 
     // Duplicate (machine_id, op_id) registrations follow last-wins semantics (mirrors scopes.rs).
-    let dup_regs: [|task_stack_and_entries|::RegSite; 2] = [
+    let dup_registers: [|task_stack_and_entries|::RegSite; 2] = [
         |task_stack_and_entries|::RegSite { machine_id: 1u64, op_id: 1u64, installer_boundary: 10u64 },
         |task_stack_and_entries|::RegSite { machine_id: 1u64, op_id: 1u64, installer_boundary: 20u64 }
     ];
     let old_boundary_call: [|task_stack_and_entries|::ClosureCall; 1] = [|task_stack_and_entries|::ClosureCall { machine_id: 1u64, op_id: 1u64, boundary: 10u64 }];
     let new_boundary_call: [|task_stack_and_entries|::ClosureCall; 1] = [|task_stack_and_entries|::ClosureCall { machine_id: 1u64, op_id: 1u64, boundary: 20u64 }];
-    require_ok(|task_stack_and_entries|::resolve_assumed_installation_site(@dup_regs[..], @old_boundary_call[..], 1u64).status == |task_stack_and_entries|::ASSUME_ABSENT);
-    let r_latest: |task_stack_and_entries|::AssumedSiteResult = |task_stack_and_entries|::resolve_assumed_installation_site(
-        @dup_regs[..],
+    require_ok(|task_stack_and_entries|::resolve_assumed_installation_site(@dup_registers[..], @old_boundary_call[..], 1u64).status == |task_stack_and_entries|::ASSUME_ABSENT);
+    let latest_result: |task_stack_and_entries|::AssumedSiteResult = |task_stack_and_entries|::resolve_assumed_installation_site(
+        @dup_registers[..],
         @new_boundary_call[..],
         1u64
     );
-    require_ok(r_latest.status == |task_stack_and_entries|::ASSUME_UNIQUE && r_latest.owner_machine == 1u64);
+    require_ok(latest_result.status == |task_stack_and_entries|::ASSUME_UNIQUE && latest_result.owner_machine == 1u64);
 
     // Callback placements: unique in-bounds, duplicate, and out-of-bounds.
     let cb_ok: [u64; 3] = [2u64, 0u64, 1u64];
@@ -381,19 +530,19 @@ public machine test_source_evaluated_import_admission(
     satisfies ProviderAdmissionTests::run
     crashes? Trap
 {
-    let names: [|b_eval|::Name; 2] = [
-        |b_eval|::Name { start: 0, end: 0 },
-        |b_eval|::Name { start: 0, end: 7 }
+    let names: [|source_evaluated_bindings|::Name; 2] = [
+        |source_evaluated_bindings|::Name { start: 0, end: 0 },
+        |source_evaluated_bindings|::Name { start: 0, end: 7 }
     ];
     let demanded: [u32; 1] = [1u32];
     mutable digest: [u8; 32];
     digest[0] = 17u8;
     mutable locator: [u8; 32];
     locator[0] = 31u8;
-    let selected: [|b_eval|::PlanRow; 1] = [|b_eval|::PlanRow { requirement: 1u32, commitment: digest, binding: |b_eval|::Binding::Import { locator_digest: locator, stack_bytes: 4096 } }];
-    mutable slots: [|b_eval|::Demand; 2];
-    mutable supplied: [|b_eval|::Settlement; 1];
-    let result: |b_eval|::Result = |b_eval|::prepare_source_evaluated_bindings(
+    let selected: [|source_evaluated_bindings|::PlanRow; 1] = [|source_evaluated_bindings|::PlanRow { requirement: 1u32, commitment: digest, binding: |source_evaluated_bindings|::Binding::Import { locator_digest: locator, stack_bytes: 4096 } }];
+    mutable slots: [|source_evaluated_bindings|::Demand; 2];
+    mutable supplied: [|source_evaluated_bindings|::Settlement; 1];
+    let result: |source_evaluated_bindings|::Result = |source_evaluated_bindings|::prepare_source_evaluated_bindings(
         "io::log",
         @names[..],
         @selected[..],
@@ -402,15 +551,20 @@ public machine test_source_evaluated_import_admission(
         @mutable supplied[..]
     );
     match result {
-        |b_eval|::Result::Prepared { count } -> require_ok(count == 1),
-        _ -> require_ok(false)
+        |source_evaluated_bindings|::Result::Prepared { count } -> require_ok(count == 1),
+        |source_evaluated_bindings|::Result::InsufficientStorage -> require_ok(false),
+        |source_evaluated_bindings|::Result::InvalidIdentity -> require_ok(false),
+        |source_evaluated_bindings|::Result::InvalidPlan -> require_ok(false),
+        |source_evaluated_bindings|::Result::DuplicateImport -> require_ok(false),
+        |source_evaluated_bindings|::Result::AmbiguousSystemCall -> require_ok(false),
+        |source_evaluated_bindings|::Result::RefusedStack { reason } -> require_ok(false)
     };
     match supplied[0].realization {
-        |b_eval|::Realization::Foreign { contribution } -> {
+        |source_evaluated_bindings|::Realization::Foreign { contribution } -> {
             let leaf: [u8; 32] = |admit_same_stack_contribution|::admitted_contribution_commitment(@mutable bufs.enc, @contribution.candidate);
             require_ok(contribution.candidate.bytes == 4096 && |admit_same_stack_contribution|::digest_eq(@contribution.commitment, @leaf));
         },
-        _ -> require_ok(false)
+        |source_evaluated_bindings|::Realization::SystemCall -> require_ok(false)
     };
 }
 
@@ -426,11 +580,11 @@ public machine test_static_interrupt_mechanisms_and_builtin_synchronization(
     let verified: [|static_interrupts|::ExecutionPair; 2] = [
         |static_interrupts|::ExecutionPair {
             boundary_id: 1u64,
-            operation_kind: |arch|::STATIC_INT_INSTALL
+            operation_kind: |native_arch|::STATIC_INT_INSTALL
         },
         |static_interrupts|::ExecutionPair {
             boundary_id: 4u64,
-            operation_kind: |arch|::STATIC_INT_CONTEXT
+            operation_kind: |native_arch|::STATIC_INT_CONTEXT
         }
     ];
     let empty: [|static_interrupts|::ExecutionPair; 0] = [];
@@ -451,12 +605,12 @@ public machine test_static_interrupt_mechanisms_and_builtin_synchronization(
     require_ok(!|admission_and_handles|::is_serial_compiler_builtin(23u8));
     require_ok(!|admission_and_handles|::is_serial_compiler_builtin(255u8));
 
-    require_ok(|admission_and_handles|::is_admitted_interrupt_mechanism(@verified[..], 1u64, |arch|::STATIC_INT_INSTALL));
-    require_ok(|admission_and_handles|::is_admitted_interrupt_mechanism(@verified[..], 4u64, |arch|::STATIC_INT_CONTEXT));
-    require_ok(!|admission_and_handles|::is_admitted_interrupt_mechanism(@verified[..], 2u64, |arch|::STATIC_INT_INSTALL));
-    require_ok(!|admission_and_handles|::is_admitted_interrupt_mechanism(@verified[..], 1u64, |arch|::STATIC_INT_CONTEXT));
-    require_ok(!|admission_and_handles|::is_admitted_interrupt_mechanism(@empty[..], 1u64, |arch|::STATIC_INT_INSTALL));
-    require_ok(!|admission_and_handles|::is_admitted_interrupt_mechanism(@verified[..], 0u64, |arch|::STATIC_INT_INSTALL));
+    require_ok(|admission_and_handles|::is_admitted_interrupt_mechanism(@verified[..], 1u64, |native_arch|::STATIC_INT_INSTALL));
+    require_ok(|admission_and_handles|::is_admitted_interrupt_mechanism(@verified[..], 4u64, |native_arch|::STATIC_INT_CONTEXT));
+    require_ok(!|admission_and_handles|::is_admitted_interrupt_mechanism(@verified[..], 2u64, |native_arch|::STATIC_INT_INSTALL));
+    require_ok(!|admission_and_handles|::is_admitted_interrupt_mechanism(@verified[..], 1u64, |native_arch|::STATIC_INT_CONTEXT));
+    require_ok(!|admission_and_handles|::is_admitted_interrupt_mechanism(@empty[..], 1u64, |native_arch|::STATIC_INT_INSTALL));
+    require_ok(!|admission_and_handles|::is_admitted_interrupt_mechanism(@verified[..], 0u64, |native_arch|::STATIC_INT_INSTALL));
     require_ok(!|admission_and_handles|::is_admitted_interrupt_mechanism(@verified[..], 1u64, 9u8));
 
     // Unsorted, duplicate-boundary, or corrupted interrupt mechanism tables fail closed.
@@ -466,42 +620,39 @@ public machine test_static_interrupt_mechanisms_and_builtin_synchronization(
         verified[0u64],
         |static_interrupts|::ExecutionPair { boundary_id: 4u64, operation_kind: 9u8 }
     ];
-    require_ok(!|admission_and_handles|::is_admitted_interrupt_mechanism(@unsorted_verified[..], 1u64, |arch|::STATIC_INT_INSTALL));
-    require_ok(!|admission_and_handles|::is_admitted_interrupt_mechanism(@dup_verified[..], 1u64, |arch|::STATIC_INT_INSTALL));
-    require_ok(!|admission_and_handles|::is_admitted_interrupt_mechanism(@bad_operation_verified[..], 1u64, |arch|::STATIC_INT_INSTALL));
+    require_ok(!|admission_and_handles|::is_admitted_interrupt_mechanism(@unsorted_verified[..], 1u64, |native_arch|::STATIC_INT_INSTALL));
+    require_ok(!|admission_and_handles|::is_admitted_interrupt_mechanism(@dup_verified[..], 1u64, |native_arch|::STATIC_INT_INSTALL));
+    require_ok(!|admission_and_handles|::is_admitted_interrupt_mechanism(@bad_operation_verified[..], 1u64, |native_arch|::STATIC_INT_INSTALL));
 
     let completion: [|static_interrupts|::ExecutionPair; 3] = [
         |static_interrupts|::ExecutionPair {
             boundary_id: 5,
-            operation_kind: |arch|::STATIC_INT_BEGIN_COMPLETION
+            operation_kind: |native_arch|::STATIC_INT_BEGIN_COMPLETION
         },
         |static_interrupts|::ExecutionPair {
             boundary_id: 6,
-            operation_kind: |arch|::STATIC_INT_FINISH_COMPLETION
+            operation_kind: |native_arch|::STATIC_INT_FINISH_COMPLETION
         },
         |static_interrupts|::ExecutionPair {
             boundary_id: 7,
-            operation_kind: |arch|::STATIC_INT_ARRIVAL_FRAME
+            operation_kind: |native_arch|::STATIC_INT_ARRIVAL_FRAME
         }
     ];
     require_ok(|admission_and_handles|::is_admitted_interrupt_mechanism(@completion[..], 5, 2u8));
     require_ok(|admission_and_handles|::is_admitted_interrupt_mechanism(@completion[..], 6, 3u8));
     require_ok(|admission_and_handles|::is_admitted_interrupt_mechanism(@completion[..], 7, 4u8));
-    require_ok(!|admission_and_handles|::is_admitted_interrupt_mechanism(@completion[..], 5, |arch|::STATIC_INT_ARRIVAL_FRAME));
+    require_ok(!|admission_and_handles|::is_admitted_interrupt_mechanism(@completion[..], 5, |native_arch|::STATIC_INT_ARRIVAL_FRAME));
 
     // Native StaticInterrupt builtin passes only when engine, boundary,
     // canonical declaration operation, and admitted mechanism all agree.
-    let valid_interrupt: |admission_and_handles|::BuiltinSyncAdmissionRequest = |admission_and_handles|::BuiltinSyncAdmissionRequest {
-        engine: |admission_and_handles|::ENGINE_NATIVE,
-        builtin_kind: |admission_and_handles|::BUILTIN_STATIC_INTERRUPT,
-        settlement_boundary_id: 1u32,
-        builtin_boundary_id: 1u32,
-        declared_has_operation: true,
-        declared_operation: |arch|::STATIC_INT_INSTALL,
-        builtin_operation: |arch|::STATIC_INT_INSTALL,
-        caller_owned_transfers: false,
-        wait_is_immediate: false
-    };
+    let valid_interrupt: |admission_and_handles|::BuiltinSyncAdmissionRequest = sync_admission_request(
+        |admission_and_handles|::BUILTIN_STATIC_INTERRUPT,
+        1u32,
+        true,
+        |native_arch|::STATIC_INT_INSTALL,
+        false,
+        false
+    );
     require_ok(|admission_and_handles|::admit_compiler_builtin_synchronization(valid_interrupt, @verified[..]));
 
     // Psi engine cannot execute StaticInterrupt builtins.
@@ -515,7 +666,7 @@ public machine test_static_interrupt_mechanisms_and_builtin_synchronization(
     require_ok(!|admission_and_handles|::admit_compiler_builtin_synchronization(wrong_boundary, @verified[..]));
 
     mutable wrong_declaration_operation: |admission_and_handles|::BuiltinSyncAdmissionRequest = valid_interrupt;
-    wrong_declaration_operation.declared_operation = |arch|::STATIC_INT_CONTEXT;
+    wrong_declaration_operation.declared_operation = |native_arch|::STATIC_INT_CONTEXT;
     require_ok(!|admission_and_handles|::admit_compiler_builtin_synchronization(wrong_declaration_operation, @verified[..]));
 
     mutable missing_declaration: |admission_and_handles|::BuiltinSyncAdmissionRequest = valid_interrupt;
@@ -525,118 +676,79 @@ public machine test_static_interrupt_mechanisms_and_builtin_synchronization(
     require_ok(!|admission_and_handles|::admit_compiler_builtin_synchronization(valid_interrupt, @empty[..]));
 
     // FixedActivation requires matching boundary/operation and caller-owned transfers.
-    let valid_activation: |admission_and_handles|::BuiltinSyncAdmissionRequest = |admission_and_handles|::BuiltinSyncAdmissionRequest {
-        engine: |admission_and_handles|::ENGINE_NATIVE,
-        builtin_kind: |admission_and_handles|::BUILTIN_FIXED_ACTIVATION,
-        settlement_boundary_id: 2u32,
-        builtin_boundary_id: 2u32,
-        declared_has_operation: true,
-        declared_operation: 1u8,
-        builtin_operation: 1u8,
-        caller_owned_transfers: true,
-        wait_is_immediate: false
-    };
+    let valid_activation: |admission_and_handles|::BuiltinSyncAdmissionRequest = sync_admission_request(
+        |admission_and_handles|::BUILTIN_FIXED_ACTIVATION,
+        2u32,
+        true,
+        1u8,
+        true,
+        false
+    );
     require_ok(|admission_and_handles|::admit_compiler_builtin_synchronization(valid_activation, @empty[..]));
     mutable non_owned_activation: |admission_and_handles|::BuiltinSyncAdmissionRequest = valid_activation;
     non_owned_activation.caller_owned_transfers = false;
     require_ok(!|admission_and_handles|::admit_compiler_builtin_synchronization(non_owned_activation, @empty[..]));
-    mutable zero_bnd_activation: |admission_and_handles|::BuiltinSyncAdmissionRequest = valid_activation;
-    zero_bnd_activation.settlement_boundary_id = 0u32;
-    zero_bnd_activation.builtin_boundary_id = 0u32;
-    require_ok(!|admission_and_handles|::admit_compiler_builtin_synchronization(zero_bnd_activation, @empty[..]));
+    mutable zero_boundary_activation: |admission_and_handles|::BuiltinSyncAdmissionRequest = valid_activation;
+    zero_boundary_activation.settlement_boundary_id = 0u32;
+    zero_boundary_activation.builtin_boundary_id = 0u32;
+    require_ok(!|admission_and_handles|::admit_compiler_builtin_synchronization(zero_boundary_activation, @empty[..]));
     mutable bad_engine_activation: |admission_and_handles|::BuiltinSyncAdmissionRequest = valid_activation;
     bad_engine_activation.engine = 99u8;
     require_ok(!|admission_and_handles|::admit_compiler_builtin_synchronization(bad_engine_activation, @empty[..]));
 
     // Wasm atomic wait requires immediate wait; notify always passes.
-    let wait32_immediate: |admission_and_handles|::BuiltinSyncAdmissionRequest = |admission_and_handles|::BuiltinSyncAdmissionRequest {
-        engine: |admission_and_handles|::ENGINE_NATIVE,
-        builtin_kind: |admission_and_handles|::BUILTIN_WASM_ATOMIC_WAIT32,
-        settlement_boundary_id: 3u32,
-        builtin_boundary_id: 3u32,
-        declared_has_operation: false,
-        declared_operation: 0u8,
-        builtin_operation: 0u8,
-        caller_owned_transfers: false,
-        wait_is_immediate: true
-    };
+    let wait32_immediate: |admission_and_handles|::BuiltinSyncAdmissionRequest = sync_admission_request(
+        |admission_and_handles|::BUILTIN_WASM_ATOMIC_WAIT32,
+        3u32,
+        false,
+        0u8,
+        false,
+        true
+    );
     require_ok(|admission_and_handles|::admit_compiler_builtin_synchronization(wait32_immediate, @empty[..]));
     mutable wait64_blocking: |admission_and_handles|::BuiltinSyncAdmissionRequest = wait32_immediate;
     wait64_blocking.builtin_kind = |admission_and_handles|::BUILTIN_WASM_ATOMIC_WAIT64;
     wait64_blocking.wait_is_immediate = false;
     require_ok(!|admission_and_handles|::admit_compiler_builtin_synchronization(wait64_blocking, @empty[..]));
-    mutable notify_req: |admission_and_handles|::BuiltinSyncAdmissionRequest = wait64_blocking;
-    notify_req.builtin_kind = |admission_and_handles|::BUILTIN_WASM_ATOMIC_NOTIFY;
-    require_ok(|admission_and_handles|::admit_compiler_builtin_synchronization(notify_req, @empty[..]));
+    mutable notify_request: |admission_and_handles|::BuiltinSyncAdmissionRequest = wait64_blocking;
+    notify_request.builtin_kind = |admission_and_handles|::BUILTIN_WASM_ATOMIC_NOTIFY;
+    require_ok(|admission_and_handles|::admit_compiler_builtin_synchronization(notify_request, @empty[..]));
 
     // Serial CoreResident, CoreResidentPinnedFieldMut, and CoreEach pass sync admission; retired/unknown fail closed.
-    mutable core_sync_req: |admission_and_handles|::BuiltinSyncAdmissionRequest = wait64_blocking;
-    core_sync_req.builtin_kind = |admission_and_handles|::BUILTIN_CORE_RESIDENT;
-    require_ok(|admission_and_handles|::admit_compiler_builtin_synchronization(core_sync_req, @empty[..]));
-    core_sync_req.builtin_kind = |admission_and_handles|::BUILTIN_CORE_RESIDENT_PINNED_FIELD_MUT;
-    require_ok(|admission_and_handles|::admit_compiler_builtin_synchronization(core_sync_req, @empty[..]));
-    core_sync_req.builtin_kind = |admission_and_handles|::BUILTIN_CORE_EACH;
-    require_ok(|admission_and_handles|::admit_compiler_builtin_synchronization(core_sync_req, @empty[..]));
-    core_sync_req.builtin_kind = 14u8;
-    require_ok(!|admission_and_handles|::admit_compiler_builtin_synchronization(core_sync_req, @empty[..]));
-    core_sync_req.builtin_kind = 23u8;
-    require_ok(!|admission_and_handles|::admit_compiler_builtin_synchronization(core_sync_req, @empty[..]));
+    mutable core_sync_request: |admission_and_handles|::BuiltinSyncAdmissionRequest = wait64_blocking;
+    core_sync_request.builtin_kind = |admission_and_handles|::BUILTIN_CORE_RESIDENT;
+    require_ok(|admission_and_handles|::admit_compiler_builtin_synchronization(core_sync_request, @empty[..]));
+    core_sync_request.builtin_kind = |admission_and_handles|::BUILTIN_CORE_RESIDENT_PINNED_FIELD_MUT;
+    require_ok(|admission_and_handles|::admit_compiler_builtin_synchronization(core_sync_request, @empty[..]));
+    core_sync_request.builtin_kind = |admission_and_handles|::BUILTIN_CORE_EACH;
+    require_ok(|admission_and_handles|::admit_compiler_builtin_synchronization(core_sync_request, @empty[..]));
+    core_sync_request.builtin_kind = 14u8;
+    require_ok(!|admission_and_handles|::admit_compiler_builtin_synchronization(core_sync_request, @empty[..]));
+    core_sync_request.builtin_kind = 23u8;
+    require_ok(!|admission_and_handles|::admit_compiler_builtin_synchronization(core_sync_request, @empty[..]));
 
     // Mirrors `qualified_result_tests`.
     require_ok(|admission_and_handles|::settlement_allows_qualified_result(|admission_and_handles|::REALIZATION_CHECKED_COMPONENT, 0u8));
     require_ok(|admission_and_handles|::settlement_allows_qualified_result(
         |admission_and_handles|::REALIZATION_STATIC_INTERRUPT_BUILTIN,
-        |arch|::STATIC_INT_CONTEXT
+        |native_arch|::STATIC_INT_CONTEXT
     ));
     require_ok(!|admission_and_handles|::settlement_allows_qualified_result(
         |admission_and_handles|::REALIZATION_STATIC_INTERRUPT_BUILTIN,
-        |arch|::STATIC_INT_INSTALL
+        |native_arch|::STATIC_INT_INSTALL
     ));
     require_ok(!|admission_and_handles|::settlement_allows_qualified_result(
         |admission_and_handles|::REALIZATION_STATIC_INTERRUPT_BUILTIN,
-        |arch|::STATIC_INT_ARRIVAL_FRAME
+        |native_arch|::STATIC_INT_ARRIVAL_FRAME
     ));
-    require_ok(!|admission_and_handles|::settlement_allows_qualified_result(|admission_and_handles|::REALIZATION_OPAQUE_FOREIGN, |arch|::STATIC_INT_CONTEXT));
-    require_ok(!|admission_and_handles|::settlement_allows_qualified_result(|admission_and_handles|::REALIZATION_OTHER_BUILTIN, |arch|::STATIC_INT_CONTEXT));
-}
-
-machine pa_fill32(
-    byte: u8
-) -> [u8; 32] {
-    [
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte
-    ]
+    require_ok(!|admission_and_handles|::settlement_allows_qualified_result(
+        |admission_and_handles|::REALIZATION_OPAQUE_FOREIGN,
+        |native_arch|::STATIC_INT_CONTEXT
+    ));
+    require_ok(!|admission_and_handles|::settlement_allows_qualified_result(
+        |admission_and_handles|::REALIZATION_OTHER_BUILTIN,
+        |native_arch|::STATIC_INT_CONTEXT
+    ));
 }
 
 public machine test_wired_same_stack_cohorts_and_authority_subpackages(
@@ -657,7 +769,7 @@ public machine test_wired_same_stack_cohorts_and_authority_subpackages(
         bytes: 64u64,
         alignment: 16u64
     };
-    require_ok(|admit_same_stack_contribution|::admit_same_stack_contribution(@mutable bufs.enc, @candidate_ok, 101u64, @plan_comm, 7u32, @mutable bufs.ssc_out) == |admit_same_stack_contribution|::ERR_OK);
+    require_ok(admit_same_stack_case(bufs, @candidate_ok, @plan_comm) == |admit_same_stack_contribution|::ERR_OK);
     require_ok(bufs.ssc_out.candidate.bytes == 64u64 && bufs.ssc_out.candidate.alignment == 16u64);
     let foreign_frames: [[u8; 32]; 2] = [pa_fill32(4u8), pa_fill32(2u8)];
     mutable frames: [[u8; 32]; 2];
@@ -671,24 +783,10 @@ public machine test_wired_same_stack_cohorts_and_authority_subpackages(
     ) == |admit_same_stack_contribution|::ERR_OK);
     require_ok(bufs.ssc_out.hosted_foreign_frame_count == 2u64);
 
-    require_ok(|admit_same_stack_contribution|::admit_same_stack_contribution(
-        @mutable bufs.enc,
-        @candidate_ok,
-        101u64,
-        @wrong_comm,
-        7u32,
-        @mutable bufs.ssc_out
-    ) == |admit_same_stack_contribution|::ERR_COMMITMENT_MISMATCH);
+    require_ok(admit_same_stack_case(bufs, @candidate_ok, @wrong_comm) == |admit_same_stack_contribution|::ERR_COMMITMENT_MISMATCH);
     mutable candidate_bad_align: |admit_same_stack_contribution|::SameStackContributionAdmissionCandidate = candidate_ok;
     candidate_bad_align.alignment = 12u64;
-    require_ok(|admit_same_stack_contribution|::admit_same_stack_contribution(
-        @mutable bufs.enc,
-        @candidate_bad_align,
-        101u64,
-        @plan_comm,
-        7u32,
-        @mutable bufs.ssc_out
-    ) == |admit_same_stack_contribution|::ERR_INVALID_ALIGNMENT);
+    require_ok(admit_same_stack_case(bufs, @candidate_bad_align, @plan_comm) == |admit_same_stack_contribution|::ERR_INVALID_ALIGNMENT);
 
     // 2. Wired `provider_cohorts` (`cohorts`): callback placement destination kind + entry execution check.
     require_ok(|task_stack_and_entries|::callback_destination_application_valid(|placements|::dest_app_direct(55u64)));
@@ -741,51 +839,42 @@ public machine test_wired_same_stack_cohorts_and_authority_subpackages(
     // 3. Wired `terminal_authority_receipts` (`authority`): closure leaf review & duplicate refusal.
     let text_pool: [u8; 18] = "PortSequence::emit";
     let spans: [|receipt|::IdentitySpan; 1] = [|receipt|::IdentitySpan { start: 0u64, end: 18u64 }];
-    let port_io_tags: [u8; 1] = [|auth|::AUTH_PORT_IO];
-    let port_io: |auth|::TerminalAuthorityDisposition = |auth|::disposition_from_tags(@port_io_tags[..]);
-    let some_port_io: |auth|::OptDisposition = |auth|::OptDisposition { some: true, disposition: port_io };
-    let no_displacement: |auth|::OptDisposition = |auth|::OptDisposition { some: false, disposition: |auth|::disposition_empty() };
-    let empty_intr_pool: [u8; 0] = [];
+    let port_io_tags: [u8; 1] = [|authority|::AUTH_PORT_IO];
+    let port_io: |authority|::TerminalAuthorityDisposition = |authority|::disposition_from_tags(@port_io_tags[..]);
+    let some_port_io: |authority|::OptDisposition = |authority|::OptDisposition { some: true, disposition: port_io };
+    let no_displacement: |authority|::OptDisposition = |authority|::OptDisposition { some: false, disposition: |authority|::disposition_empty() };
     let leaf: |receipt|::TerminalAuthorityClosureLeaf = |receipt|::TerminalAuthorityClosureLeaf {
         custody: |receipt|::custody_selected_requirement(pa_fill32(1u8), 1u32, 1u32, pa_fill32(2u8)),
-        mechanism: |mech|::mechanism_checked_physical_port_write(|target_profile|::PROFILE_LINUX_X64, 1016u16),
+        mechanism: |mechanisms|::mechanism_checked_physical_port_write(|target_profile|::PROFILE_LINUX_X64, 1016u16),
         intrinsic_span: |receipt|::empty_intrinsic_span(),
         origin: |receipt|::origin_checked_physical(1u64, 2u64),
         exercised: some_port_io,
         permitted: no_displacement
     };
-    let phys_pol: |receipt|::TerminalAuthorityPolicyIdentity = |receipt|::TerminalAuthorityPolicyIdentity { version: 1u32, commitment: pa_fill32(5u8) };
+    let phys_policy: |receipt|::TerminalAuthorityPolicyIdentity = |receipt|::TerminalAuthorityPolicyIdentity { version: 1u32, commitment: pa_fill32(5u8) };
     let no_perm: |receipt|::OptPermissionPolicy = |receipt|::OptPermissionPolicy {
         some: false,
-        policy: |receipt|::TerminalAuthorityPermissionPolicyIdentity { version: 0u32, commitment: |mech|::zero_digest32() }
+        policy: |receipt|::TerminalAuthorityPermissionPolicyIdentity { version: 0u32, commitment: |mechanisms|::zero_digest32() }
     };
     mutable one_leaf: [|receipt|::TerminalAuthorityClosureLeaf; 1] = [leaf];
-    let ok_receipt: |receipt|::ReviewReceiptResult = |admission_and_handles|::review_terminal_authority_closure(
-        @mutable bufs.enc,
-        pa_fill32(7u8),
-        |target_profile|::target_linux_x64(),
-        pa_fill32(8u8),
-        phys_pol,
+    let ok_receipt: |receipt|::ReviewReceiptResult = review_authority_closure_case(
+        bufs,
+        phys_policy,
         no_perm,
         @mutable one_leaf[..],
         @spans[..],
-        @text_pool[..],
-        @empty_intr_pool[..]
+        @text_pool[..]
     );
     require_ok(ok_receipt.error == |receipt|::REVIEW_ERR_OK && !|admit_same_stack_contribution|::digest_is_zero(@ok_receipt.identity));
 
     mutable dup_leaves: [|receipt|::TerminalAuthorityClosureLeaf; 2] = [leaf, leaf];
-    let dup_receipt: |receipt|::ReviewReceiptResult = |admission_and_handles|::review_terminal_authority_closure(
-        @mutable bufs.enc,
-        pa_fill32(7u8),
-        |target_profile|::target_linux_x64(),
-        pa_fill32(8u8),
-        phys_pol,
+    let dup_receipt: |receipt|::ReviewReceiptResult = review_authority_closure_case(
+        bufs,
+        phys_policy,
         no_perm,
         @mutable dup_leaves[..],
         @spans[..],
-        @text_pool[..],
-        @empty_intr_pool[..]
+        @text_pool[..]
     );
     require_ok(dup_receipt.error == |receipt|::REVIEW_ERR_DUPLICATE_REQUIREMENT_LEAF);
 }
@@ -799,114 +888,105 @@ public machine test_authority_review_inputs_and_refusals(
     let _touch_handles: u64 = bufs.handles_out.length;
 
     // Build a valid `ReviewContextHeader` with boundary 10 -> syscall mechanism 900.
-    mutable rc_bounds_in: [|auth_ctx|::BoundaryRow; 1] = [|auth_ctx|::BoundaryRow { boundary_id: 10u64, identity: 777u64, param_arity: 1u64 }];
-    mutable rc_mechs_in: [|auth_ctx|::MechanismInputRow; 2];
-    rc_mechs_in[0u64] = |auth_ctx|::MechanismInputRow {
+    let rc_bounds_in: [|review_context|::BoundaryRow; 1] = [|review_context|::BoundaryRow { boundary_id: 10u64, identity: 777u64, param_arity: 1u64 }];
+    mutable rc_mechs_in: [|review_context|::MechanismInputRow; 2];
+    rc_mechs_in[0u64] = |review_context|::MechanismInputRow {
         boundary_id: 10u64,
-        mech_kind: |auth_ctx|::MECH_SYSCALL,
+        mech_kind: |review_context|::MECH_SYSCALL,
         syscall_number: 60u64,
         syscall_target: 1u64,
         mechanism_id: 900u64
     };
-    mutable rc_settlements: [|auth_ctx|::SettlementInputRow; 1];
-    mutable rc_comps_in: [|auth_ctx|::ComponentSettlementRow; 1];
-    mutable rc_candidates_in: [|auth_ctx|::InstalledCandidateRow; 1];
-    mutable rc_id_scratch: [u64; 1];
-    mutable rc_output_bounds: [|auth_ctx|::BoundaryRow; 1];
-    mutable rc_output_mechs: [|auth_ctx|::MechanismIndexRow; 2];
-    mutable rc_output_comps: [|auth_ctx|::ComponentSettlementRow; 1];
-    mutable rc_output_candidates: [|auth_ctx|::InstalledCandidateRow; 1];
-    let review_ctx: |auth_ctx|::ReviewContextHeader = |auth_ctx|::build_review_context_into(
-        1u64,
+    mutable rc_output_bounds: [|review_context|::BoundaryRow; 1];
+    mutable rc_output_mechs: [|review_context|::MechanismIndexRow; 2];
+    let review_ctx: |review_context|::ReviewContextHeader = build_tiny_review_context(
         @rc_bounds_in[..],
-        1u64,
         @rc_mechs_in[..],
         1u64,
-        @rc_settlements[..],
-        0u64,
-        @rc_comps_in[..],
-        0u64,
-        @rc_candidates_in[..],
-        0u64,
-        @mutable rc_id_scratch[..],
         @mutable rc_output_bounds[..],
-        @mutable rc_output_mechs[..],
-        @mutable rc_output_comps[..],
-        @mutable rc_output_candidates[..]
+        @mutable rc_output_mechs[..]
     );
-    require_ok(review_ctx.status == |auth_ctx|::RC_OK);
+    require_ok(review_ctx.status == |review_context|::RC_OK);
 
-    let perms_ok: [|auth_perm|::PermissionRow; 1] = [|auth_perm|::PermissionRow { schema_id: 1u64, req_id: 10u64, disp_mask: 3u32 }];
-    let perms_dup: [|auth_perm|::PermissionRow; 2] = [
-        |auth_perm|::PermissionRow { schema_id: 1u64, req_id: 10u64, disp_mask: 3u32 },
-        |auth_perm|::PermissionRow { schema_id: 1u64, req_id: 10u64, disp_mask: 3u32 }
-    ];
-    let posix_pairs: [|auth_ext|::PosixCallPair; 1] = [|auth_ext|::PosixCallPair { machine_id: 5u64, block_id: 0u64, selected_site: 1u64, original_site: 1u64, selected_structural_count: 0u64, original_structural_count: 0u64, args_admitted: 1u64 }];
+    let perms_ok: [|permission_policy|::PermissionRow; 1] = [|permission_policy|::PermissionRow { schema_id: 1u64, req_id: 10u64, disp_mask: 3u32 }];
+    let perms_dup: [|permission_policy|::PermissionRow; 2] = [perms_ok[0u64], perms_ok[0u64]];
+    let posix_pairs: [|external_mechanisms|::PosixCallPair; 1] = [|external_mechanisms|::PosixCallPair { machine_id: 5u64, block_id: 0u64, selected_site: 1u64, original_site: 1u64, selected_structural_count: 0u64, original_structural_count: 0u64, args_admitted: 1u64 }];
 
-    mutable perms_scratch: [|auth_perm|::PermissionRow; 2];
+    mutable perms_scratch: [|permission_policy|::PermissionRow; 2];
     require_ok(|receipt|::origin_is_checked_root(|receipt|::origin_checked_intrinsic(5u64, 1u64)));
-    require_ok(|auth_perm|::validate_package_permission_custody_indexed_into(@perms_ok[..], @mutable perms_scratch[..]) == |auth_perm|::PERM_OK);
-    require_ok(|auth_perm|::validate_package_permission_custody_indexed_into(@perms_dup[..], @mutable perms_scratch[..]) != |auth_perm|::PERM_OK);
-    let boundary: |auth_ctx|::LookupResult = |auth_ctx|::lookup_boundary_slice(review_ctx.status, @rc_output_bounds[..], review_ctx.boundary_count, 10u64);
-    let mechanism: |auth_ctx|::LookupResult = |auth_ctx|::lookup_mechanism_slice(review_ctx.status, @rc_output_mechs[..], review_ctx.mechanism_count, 10u64);
+    require_ok(|permission_policy|::validate_package_permission_custody_indexed_into(@perms_ok[..], @mutable perms_scratch[..]) == |permission_policy|::PERM_OK);
+    require_ok(|permission_policy|::validate_package_permission_custody_indexed_into(@perms_dup[..], @mutable perms_scratch[..]) != |permission_policy|::PERM_OK);
+    let boundary: |review_context|::LookupResult = |review_context|::lookup_boundary_slice(
+        review_ctx.status,
+        @rc_output_bounds[..],
+        review_ctx.boundary_count,
+        10u64
+    );
+    let mechanism: |review_context|::LookupResult = |review_context|::lookup_mechanism_slice(
+        review_ctx.status,
+        @rc_output_mechs[..],
+        review_ctx.mechanism_count,
+        10u64
+    );
     require_ok(boundary.found && boundary.value == 777u64 && boundary.extra == 1u64);
-    require_ok(mechanism.found && mechanism.value == 900u64 && mechanism.extra == |auth_ctx|::MECH_SYSCALL);
-    require_ok(!|auth_ctx|::lookup_boundary_slice(review_ctx.status, @rc_output_bounds[..], review_ctx.boundary_count, 99u64).found);
-    require_ok(!|auth_ctx|::lookup_mechanism_slice(review_ctx.status, @rc_output_mechs[..], review_ctx.mechanism_count, 99u64).found);
+    require_ok(mechanism.found && mechanism.value == 900u64 && mechanism.extra == |review_context|::MECH_SYSCALL);
+    require_ok(!|review_context|::lookup_boundary_slice(review_ctx.status, @rc_output_bounds[..], review_ctx.boundary_count, 99u64).found);
+    require_ok(!|review_context|::lookup_mechanism_slice(review_ctx.status, @rc_output_mechs[..], review_ctx.mechanism_count, 99u64).found);
     rc_mechs_in[1u64] = rc_mechs_in[0u64];
-    let failed: |auth_ctx|::ReviewContextHeader = |auth_ctx|::build_review_context_into(
-        1u64,
+    let failed: |review_context|::ReviewContextHeader = build_tiny_review_context(
         @rc_bounds_in[..],
-        1u64,
         @rc_mechs_in[..],
         2u64,
-        @rc_settlements[..],
-        0u64,
-        @rc_comps_in[..],
-        0u64,
-        @rc_candidates_in[..],
-        0u64,
-        @mutable rc_id_scratch[..],
         @mutable rc_output_bounds[..],
-        @mutable rc_output_mechs[..],
-        @mutable rc_output_comps[..],
-        @mutable rc_output_candidates[..]
+        @mutable rc_output_mechs[..]
     );
-    require_ok(failed.status == |auth_ctx|::RC_ERR_DUPLICATE_MECHANISM);
-    require_ok(!|auth_ctx|::lookup_mechanism_slice(failed.status, @rc_output_mechs[..], failed.mechanism_count, 10u64).found);
+    require_ok(failed.status == |review_context|::RC_ERR_DUPLICATE_MECHANISM);
+    require_ok(!|review_context|::lookup_mechanism_slice(failed.status, @rc_output_mechs[..], failed.mechanism_count, 10u64).found);
 
-    let policy_header: |auth_policy|::TerminalAuthorityPolicyHeader = |auth_policy|::current_terminal_authority_policy_header();
-    mutable empty_policy_rows: [|auth_policy|::PolicyRow; 1];
-    mutable exit: |auth_policy|::MechanismIdentity = |auth_policy|::MechanismIdentity {
-        kind: |auth_policy|::MECH_COMPILER_INTRINSIC,
-        intrinsic_family: |auth_policy|::INTRINSIC_HOSTED_EXIT,
+    let policy_header: |terminal_authority_policy|::TerminalAuthorityPolicyHeader = |terminal_authority_policy|::current_terminal_authority_policy_header();
+    let empty_policy_rows: [|terminal_authority_policy|::PolicyRow; 0] = [];
+    mutable exit: |terminal_authority_policy|::MechanismIdentity = |terminal_authority_policy|::MechanismIdentity {
+        kind: |terminal_authority_policy|::MECH_COMPILER_INTRINSIC,
+        intrinsic_family: |terminal_authority_policy|::INTRINSIC_HOSTED_EXIT,
         ..
     };
-    let classified: |auth_policy|::ClassificationResult = |auth_policy|::classify_mechanism_slice(
+    let classified: |terminal_authority_policy|::ClassificationResult = |terminal_authority_policy|::classify_mechanism_slice(
         policy_header.status,
-        @empty_policy_rows[0u64..0u64],
+        @empty_policy_rows[..],
         policy_header.row_count,
         exit
     );
-    require_ok(classified.status == |auth_policy|::POLICY_OK && classified.disposition_mask == |auth_policy|::AUTH_PROCESS_TERMINATION);
+    require_ok(classified.status == |terminal_authority_policy|::POLICY_OK && classified.disposition_mask == |terminal_authority_policy|::AUTH_PROCESS_TERMINATION);
     exit.intrinsic_family = 5u64;
-    require_ok(|auth_policy|::classify_mechanism_slice(policy_header.status, @empty_policy_rows[0u64..0u64], policy_header.row_count, exit).status == |auth_policy|::ERR_UNCLASSIFIED);
+    require_ok(|terminal_authority_policy|::classify_mechanism_slice(policy_header.status, @empty_policy_rows[..], policy_header.row_count, exit).status == |terminal_authority_policy|::ERR_UNCLASSIFIED);
 
-    let syscall: |auth_host|::AuthorityLookup = |auth_host|::classify_linux_direct_syscall(false, 60u32);
-    require_ok(syscall.known && syscall.classes == |auth_host|::CLASS_PROCESS_TERMINATION);
-    require_ok(!|auth_host|::classify_linux_direct_syscall(false, 999u32).known);
-    let posix: |auth_ext|::PosixCheckResult = |auth_ext|::verify_posix_checked_mechanism(42, 42, 1, 1, 1, 0, 100, 200, 10, @posix_pairs[..], 1);
-    require_ok(posix.status == |auth_ext|::EM_OK);
-    require_ok(|auth_ext|::verify_posix_checked_mechanism(42, 43, 1, 1, 1, 0, 100, 200, 10, @posix_pairs[..], 1).status != |auth_ext|::EM_OK);
-    let grant: |auth_iso|::IsolatedExecutionGrant = |auth_iso|::captured_process_grant(1, 1, 0);
-    require_ok(grant.classes_mask == |auth_iso|::CLASS_CAPTURED_INPUT && grant.private_filesystem == 0);
-    require_ok(|auth_iso|::captured_process_grant(1, 1, 2).private_filesystem > 1);
-    require_ok(|auth_iso|::captured_process_grant(0, 1, 0).private_filesystem > 1);
-    require_ok(|auth_iso|::captured_process_grant(1, 2, 0).private_filesystem > 1);
-    require_ok(|auth_review|::check_isolated_interrupt_scopes(0));
-    require_ok(!|auth_review|::check_isolated_interrupt_scopes(1));
-    require_ok(|auth_review|::validate_port_write_target(|auth_review|::ARCH_X86_64));
-    require_ok(!|auth_review|::validate_port_write_target(|auth_review|::ARCH_AARCH64));
+    let syscall: |host_import_policies|::AuthorityLookup = |host_import_policies|::classify_linux_direct_syscall(false, 60u32);
+    require_ok(syscall.known && syscall.classes == |host_import_policies|::CLASS_PROCESS_TERMINATION);
+    require_ok(!|host_import_policies|::classify_linux_direct_syscall(false, 999u32).known);
+    let posix: |external_mechanisms|::PosixCheckResult = |external_mechanisms|::verify_posix_checked_mechanism(
+        42,
+        42,
+        1,
+        1,
+        1,
+        0,
+        100,
+        200,
+        10,
+        @posix_pairs[..],
+        1
+    );
+    require_ok(posix.status == |external_mechanisms|::EM_OK);
+    require_ok(|external_mechanisms|::verify_posix_checked_mechanism(42, 43, 1, 1, 1, 0, 100, 200, 10, @posix_pairs[..], 1).status != |external_mechanisms|::EM_OK);
+    let grant: |isolated_execution|::IsolatedExecutionGrant = |isolated_execution|::captured_process_grant(1, 1, 0);
+    require_ok(grant.classes_mask == |isolated_execution|::CLASS_CAPTURED_INPUT && grant.private_filesystem == 0);
+    require_ok(|isolated_execution|::captured_process_grant(1, 1, 2).private_filesystem > 1);
+    require_ok(|isolated_execution|::captured_process_grant(0, 1, 0).private_filesystem > 1);
+    require_ok(|isolated_execution|::captured_process_grant(1, 2, 0).private_filesystem > 1);
+    require_ok(|authority_review|::check_isolated_interrupt_scopes(0));
+    require_ok(!|authority_review|::check_isolated_interrupt_scopes(1));
+    require_ok(|authority_review|::validate_port_write_target(|authority_review|::ARCH_X86_64));
+    require_ok(!|authority_review|::validate_port_write_target(|authority_review|::ARCH_AARCH64));
 }
 
 public machine test_binding_contracts(
@@ -948,43 +1028,19 @@ public machine test_installation_contracts(
     crashes? Trap
 {
     let psi: [u8; 32] = "pppppppppppppppppppppppppppppppp";
-    mutable candidates: [|i_cand|::CandidateRow; 1];
-    mutable selected: [|i_cand|::SelectedAdapterRow; 1];
-    mutable installed: [|i_cand|::CandidateRow; 1];
-    mutable candidate_scratch: [|i_cand|::CandidateRow; 0];
-    mutable adapter_scratch: [|i_cand|::SelectedAdapterRow; 0];
-    candidates[0] = |i_cand|::CandidateRow {
-        boundary_id: 10u64,
-        requirement_id: 100u64,
-        provider_declaration: 700u64,
-        provider_identity: 800u64,
-        candidate_identity: 900u64,
-        candidate_machine: 33u64
-    };
-    selected[0] = |i_cand|::SelectedAdapterRow {
-        requirement_id: 100u64,
-        provider_declaration: 700u64,
-        provider_identity: 800u64,
-        machine_identity: 900u64
-    };
+    let candidates: [|installation_and_bindings|::CandidateRow; 1] = [|installation_and_bindings|::CandidateRow { boundary_id: 10u64, requirement_id: 100u64, provider_declaration: 700u64, provider_identity: 800u64, candidate_identity: 900u64, candidate_machine: 33u64 }];
+    let selected: [|installation_and_bindings|::SelectedAdapterRow; 1] = [|installation_and_bindings|::SelectedAdapterRow { requirement_id: 100u64, provider_declaration: 700u64, provider_identity: 800u64, machine_identity: 900u64 }];
+    mutable installed: [|installation_and_bindings|::CandidateRow; 1];
 
-    let summary: |i_cand|::InstallSummary = |i_cand|::select_provider_candidates(
-        psi,
-        psi,
-        @candidates[..],
-        @selected[..],
-        @mutable candidate_scratch[..],
-        @mutable adapter_scratch[..],
-        @mutable installed[..]
-    );
-    require_ok(summary.status == |i_cand|::PI_OK && summary.selection_count == 1 && installed[0].candidate_machine == 33 && installed[0].candidate_identity == 900);
+    let summary: |installation_and_bindings|::InstallSummary = select_sorted_candidates(psi, @candidates[..], @selected[..], @mutable installed[..]);
+    require_ok(summary.status == |installation_and_bindings|::PI_OK && summary.selection_count == 1 && installed[0].candidate_machine == 33 && installed[0].candidate_identity == 900);
 
-    mutable decl: |i_call|::CsrBoundaryDecl;
+    mutable decl: |call_validation|::CsrBoundaryDecl;
     decl.boundary_id = 10u64;
-    decl.flags = |i_call|::BDECL_FLAG_EXTERNAL_ERASED + |i_call|::BDECL_FLAG_ACCEPTS_RESULT;
-    require_ok(|i_call|::external_completion_provider_result(@decl) == |i_call|::VALIDATION_OK);
-    decl.flags = |i_call|::BDECL_FLAG_EXTERNAL_ERASED;
-    require_ok(|i_call|::external_completion_provider_result(@decl) != |i_call|::VALIDATION_OK);
+    decl.flags = |call_validation|::BDECL_FLAG_EXTERNAL_ERASED + |call_validation|::BDECL_FLAG_ACCEPTS_RESULT;
+    require_ok(|call_validation|::external_completion_provider_result(@decl) == |call_validation|::VALIDATION_OK);
+    decl.flags = |call_validation|::BDECL_FLAG_EXTERNAL_ERASED;
+    require_ok(|call_validation|::external_completion_provider_result(@decl) != |call_validation|::VALIDATION_OK);
 }
 
 public machine test_wired_all_provider_admission_entrypoints(
@@ -993,84 +1049,10 @@ public machine test_wired_all_provider_admission_entrypoints(
     satisfies ProviderAdmissionTests::run
     crashes? Trap
 {
-    require_ok(|entry|::provider_admission_join_handle_state(|admission_and_handles|::HANDLE_UNKNOWN, |admission_and_handles|::HANDLE_UNKNOWN) == |admission_and_handles|::HANDLE_UNKNOWN);
+    require_ok(|provider_admission|::provider_admission_join_handle_state(|admission_and_handles|::HANDLE_UNKNOWN, |admission_and_handles|::HANDLE_UNKNOWN) == |admission_and_handles|::HANDLE_UNKNOWN);
 
-    let al: |task_stack_and_entries|::AlignResult = |entry|::provider_admission_align_up_checked(17u64, 16u64);
-    require_ok(al.ok && al.value == 32u64);
-}
-
-machine init_1100_candidates_and_550_selected(
-    cands: @mutable [|i_cand|::CandidateRow],
-    sel: @mutable [|i_cand|::SelectedAdapterRow],
-    group_index: u64
-)
-    requires cands.length == 1100u64 && sel.length == 550u64 && group_index <= 550u64
-    terminates by 550u64 - group_index
-{
-    match group_index < 550u64 {
-        false -> {},
-        true -> {
-            let base: u64 = group_index * 2u64;
-            let boundary: u64 = group_index + 1u64;
-            let req_id: u64 = group_index + 100u64;
-            let win_machine: u64 = group_index + 5000u64;
-            cands[base] = |i_cand|::CandidateRow {
-                boundary_id: boundary,
-                requirement_id: req_id,
-                provider_declaration: 1u64,
-                provider_identity: 10u64,
-                candidate_identity: win_machine,
-                candidate_machine: win_machine
-            };
-            cands[base + 1u64] = |i_cand|::CandidateRow {
-                boundary_id: boundary,
-                requirement_id: req_id,
-                provider_declaration: 2u64,
-                provider_identity: 20u64,
-                candidate_identity: win_machine + 10000u64,
-                candidate_machine: win_machine + 10000u64
-            };
-            sel[group_index] = |i_cand|::SelectedAdapterRow {
-                requirement_id: req_id,
-                provider_declaration: 1u64,
-                provider_identity: 10u64,
-                machine_identity: win_machine
-            };
-            init_1100_candidates_and_550_selected(cands, sel, group_index + 1u64)
-        }
-    };
-}
-
-machine init_80_frame_chain(
-    frames: @mutable [|task_stack_and_entries|::FrameSummary],
-    targets: @mutable [u64],
-    index: u64
-)
-    requires frames.length == 80u64 && targets.length == 80u64 && index <= 80u64
-    terminates by 80u64 - index
-{
-    match index < 80u64 {
-        false -> {},
-        true -> {
-            let has_call: bool8 = index + 1u64 < 80u64;
-            frames[index] = |task_stack_and_entries|::FrameSummary {
-                frame_id: index + 1u64,
-                local_bytes: 16u64,
-                alignment: 16u64,
-                may_suspend: false,
-                call_start: index,
-                call_count: match has_call {
-                    true -> 1u64,
-                    false -> 0u64
-                }
-            };
-            targets[index] = match has_call {
-                true -> index + 2u64,
-                false -> 1u64
-            };
-            init_80_frame_chain(frames, targets, index + 1u64)
-        }
-    };
+    let aligned: |task_stack_and_entries|::AlignResult = |provider_admission|::provider_admission_align_up_checked(17u64, 16u64);
+    require_ok(aligned.ok && aligned.value == 32u64);
 }
 
 public machine test_lifted_provider_candidates_and_task_stack_caps(
@@ -1081,133 +1063,54 @@ public machine test_lifted_provider_candidates_and_task_stack_caps(
 {
     // 1. 1,100 candidates across 550 boundary groups (> old 1,024 cap) via sorted binary-search fast path.
     let psi: [u8; 32] = "pppppppppppppppppppppppppppppppp";
-    mutable cands: [|i_cand|::CandidateRow; 1100];
-    mutable sel: [|i_cand|::SelectedAdapterRow; 550];
-    mutable output_machines: [|i_cand|::CandidateRow; 550];
-    mutable candidate_scratch: [|i_cand|::CandidateRow; 0];
-    mutable adapter_scratch: [|i_cand|::SelectedAdapterRow; 0];
-    init_1100_candidates_and_550_selected(@mutable cands[..], @mutable sel[..], 0u64);
+    mutable candidates: [|installation_and_bindings|::CandidateRow; 1100];
+    mutable selected: [|installation_and_bindings|::SelectedAdapterRow; 550];
+    mutable output_machines: [|installation_and_bindings|::CandidateRow; 550];
+    init_1100_candidates_and_550_selected(@mutable candidates[..], @mutable selected[..], 0u64);
 
-    let success_result: |i_cand|::InstallSummary = |i_cand|::select_provider_candidates(
+    let success_result: |installation_and_bindings|::InstallSummary = select_sorted_candidates(
         psi,
-        psi,
-        @cands[..],
-        @sel[..],
-        @mutable candidate_scratch[..],
-        @mutable adapter_scratch[..],
+        @candidates[..],
+        @selected[..],
         @mutable output_machines[..]
     );
-    require_ok(success_result.status == |i_cand|::PI_OK && success_result.selection_count == 550u64);
+    require_ok(success_result.status == |installation_and_bindings|::PI_OK && success_result.selection_count == 550u64);
     require_ok(output_machines[0u64].candidate_machine == 5000u64 && output_machines[549u64].candidate_machine == 5549u64);
 
     // Negative twin 1: missing selected entry for req of last group.
-    require_ok(|i_cand|::select_provider_candidates(
-        psi,
-        psi,
-        @cands[..],
-        @sel[..549u64],
-        @mutable candidate_scratch[..],
-        @mutable adapter_scratch[..],
-        @mutable output_machines[..]
-    ).status == |i_cand|::PI_ERR_MISSING_SELECTED);
+    require_ok(select_sorted_candidates(psi, @candidates[..], @selected[..549u64], @mutable output_machines[..]).status == |installation_and_bindings|::PI_ERR_MISSING_SELECTED);
 
     // Negative twin 2: mismatch on machine_id for last group.
-    let saved_sel: |i_cand|::SelectedAdapterRow = sel[549u64];
-    sel[549u64].machine_identity = 999999u64;
-    require_ok(|i_cand|::select_provider_candidates(
-        psi,
-        psi,
-        @cands[..],
-        @sel[..],
-        @mutable candidate_scratch[..],
-        @mutable adapter_scratch[..],
-        @mutable output_machines[..]
-    ).status == |i_cand|::PI_ERR_SELECTED_MISMATCH);
-    sel[549u64] = saved_sel;
+    let saved_selected: |installation_and_bindings|::SelectedAdapterRow = selected[549u64];
+    selected[549u64].machine_identity = 999999u64;
+    require_ok(select_sorted_candidates(psi, @candidates[..], @selected[..], @mutable output_machines[..]).status == |installation_and_bindings|::PI_ERR_SELECTED_MISMATCH);
+    selected[549u64] = saved_selected;
 
     // Negative twin 3: ambiguous group (second candidate duplicates selected adapter).
-    let saved_candidate: |i_cand|::CandidateRow = cands[1099u64];
-    cands[1099u64] = cands[1098u64];
-    require_ok(|i_cand|::select_provider_candidates(
-        psi,
-        psi,
-        @cands[..],
-        @sel[..],
-        @mutable candidate_scratch[..],
-        @mutable adapter_scratch[..],
-        @mutable output_machines[..]
-    ).status == |i_cand|::PI_ERR_AMBIGUOUS_SELECTED);
-    cands[1099u64] = saved_candidate;
+    let saved_candidate: |installation_and_bindings|::CandidateRow = candidates[1099u64];
+    candidates[1099u64] = candidates[1098u64];
+    require_ok(select_sorted_candidates(psi, @candidates[..], @selected[..], @mutable output_machines[..]).status == |installation_and_bindings|::PI_ERR_AMBIGUOUS_SELECTED);
+    candidates[1099u64] = saved_candidate;
 
     // Negative twin 4: one boundary cannot name two requirements.
-    cands[1099u64].requirement_id = 1u64;
-    require_ok(|i_cand|::select_provider_candidates(
-        psi,
-        psi,
-        @cands[..],
-        @sel[..],
-        @mutable candidate_scratch[..],
-        @mutable adapter_scratch[..],
-        @mutable output_machines[..]
-    ).status == |i_cand|::PI_ERR_INVALID_CATALOG);
+    candidates[1099u64].requirement_id = 1u64;
+    require_ok(select_sorted_candidates(psi, @candidates[..], @selected[..], @mutable output_machines[..]).status == |installation_and_bindings|::PI_ERR_INVALID_CATALOG);
 
     // 2. 80-frame task stack chain (> old 64-frame cap): 80 * 16 = 1,280 bytes, alignment 16.
     mutable frames: [|task_stack_and_entries|::FrameSummary; 80];
     mutable targets: [u64; 80];
-    mutable visit_state: [u8; 80];
-    mutable memo_bytes: [u64; 80];
-    mutable memo_align: [u64; 80];
-    mutable ret_bytes: [u64; 80];
-    mutable ret_align: [u64; 80];
+    mutable stack_scratch: StackBuffers80;
     init_80_frame_chain(@mutable frames[..], @mutable targets[..], 0u64);
 
-    let stack_ok: |task_stack_and_entries|::StackResult = |entry|::provider_admission_validate_and_compose_task_stack(
-        1u64,
-        false,
-        0u64,
-        16u64,
-        @frames[..],
-        @targets[..],
-        @mutable visit_state[..],
-        @mutable memo_bytes[..],
-        @mutable memo_align[..],
-        @mutable ret_bytes[..],
-        @mutable ret_align[..]
-    );
+    let stack_ok: |task_stack_and_entries|::StackResult = compose_task_stack_80(@frames[..], @targets[..], @mutable stack_scratch);
     require_ok(stack_ok.code == |task_stack_and_entries|::STACK_OK && stack_ok.total_bytes == 1280u64 && stack_ok.total_align == 16u64);
 
     // Negative twin 5: cycle 80 -> 1 fails closed with STACK_CYCLE.
     frames[79u64].call_count = 1u64;
-    let stack_cyc: |task_stack_and_entries|::StackResult = |entry|::provider_admission_validate_and_compose_task_stack(
-        1u64,
-        false,
-        0u64,
-        16u64,
-        @frames[..],
-        @targets[..],
-        @mutable visit_state[..],
-        @mutable memo_bytes[..],
-        @mutable memo_align[..],
-        @mutable ret_bytes[..],
-        @mutable ret_align[..]
-    );
-    require_ok(stack_cyc.code == |task_stack_and_entries|::STACK_CYCLE);
+    require_ok(compose_task_stack_80(@frames[..], @targets[..], @mutable stack_scratch).code == |task_stack_and_entries|::STACK_CYCLE);
 
     // Negative twin 6: unreachable frame 80 fails closed with STACK_UNREACHABLE.
     frames[79u64].call_count = 0u64;
     frames[78u64].call_count = 0u64;
-    let stack_unreach: |task_stack_and_entries|::StackResult = |entry|::provider_admission_validate_and_compose_task_stack(
-        1u64,
-        false,
-        0u64,
-        16u64,
-        @frames[..],
-        @targets[..],
-        @mutable visit_state[..],
-        @mutable memo_bytes[..],
-        @mutable memo_align[..],
-        @mutable ret_bytes[..],
-        @mutable ret_align[..]
-    );
-    require_ok(stack_unreach.code == |task_stack_and_entries|::STACK_UNREACHABLE);
+    require_ok(compose_task_stack_80(@frames[..], @targets[..], @mutable stack_scratch).code == |task_stack_and_entries|::STACK_UNREACHABLE);
 }
