@@ -15,7 +15,7 @@ use {psi_declaration_encoding}/wire.omg;
 use memory/storage.omg;
 use instructions/values.omg as scalar_values;
 
-machine exec_subslice_op(
+public machine exec_subslice_op(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     structural_types: @[|structural|::StructuralRow],
@@ -617,7 +617,432 @@ machine exec_struct_byte_view_field_store(
     outcome
 }
 
-machine exec_elem_view_read(
+data ReinterpBits [copy] {
+    ok: bool8;
+    lo: u64;
+    hi: u64;
+}
+
+data CompositeLeafProjection [copy] {
+    layout: |storage|::ScalarViewLayout;
+    offset: u64;
+    size: u64;
+}
+
+machine no_composite_projection(
+) -> CompositeLeafProjection {
+    CompositeLeafProjection { layout: |storage|::plain_layout(), offset: 0u64, size: 0u64 }
+}
+
+machine reinterp_set_u128_byte(
+    lo: u64,
+    hi: u64,
+    byte_index: u64,
+    byte_value: u8
+) -> ReinterpBits {
+    let outcome: ReinterpBits = match byte_index < 8u64 {
+        true -> {
+            let shift: u8 = (byte_index *| 8u64) as u8;
+            let mask: u64 = ~|scalar_values|::wshl64(255u64, shift);
+            ReinterpBits {
+                ok: true,
+                lo: (lo & mask) | |scalar_values|::wshl64(byte_value as u64, shift),
+                hi: hi
+            }
+        },
+        false ->
+            match byte_index < 16u64 {
+                true -> {
+                    let shift: u8 = ((byte_index - 8u64) *| 8u64) as u8;
+                    let mask: u64 = ~|scalar_values|::wshl64(255u64, shift);
+                    ReinterpBits {
+                        ok: true,
+                        lo: lo,
+                        hi: (hi & mask) | |scalar_values|::wshl64(byte_value as u64, shift)
+                    }
+                },
+                false -> ReinterpBits { ok: false, lo: 0u64, hi: 0u64 }
+            }
+    };
+    outcome
+}
+
+machine reinterp_get_u128_byte(
+    lo: u64,
+    hi: u64,
+    byte_index: u64
+) -> u8 {
+    let outcome: u8 = match byte_index < 8u64 {
+        true -> (|scalar_values|::wshr64(lo, (byte_index *| 8u64) as u8) & 255u64) as u8,
+        false ->
+            match byte_index < 16u64 {
+                true -> (|scalar_values|::wshr64(hi, ((byte_index - 8u64) *| 8u64) as u8) & 255u64) as u8,
+                false -> 0u8
+            }
+    };
+    outcome
+}
+
+machine reinterp_scalar_from_bits(
+    expected_type: |places|::ScalarTypeWire,
+    lo: u64,
+    hi: u64
+) -> |storage|::ScalarLookupResult {
+    let missing: |storage|::ScalarLookupResult = |storage|::ScalarLookupResult { found: false, val: |scalar_values|::zero_val() };
+    let outcome: |storage|::ScalarLookupResult = match {
+        expected_type.tag == |places|::SCALAR_BOOLEAN || expected_type.tag == |places|::SCALAR_BOOLEAN_BITS ->
+            match |places|::boolean_width(expected_type) != 0u16 && hi == 0u64 && lo <= 1u64 {
+                true -> |storage|::ScalarLookupResult {
+                        found: true,
+                        val: |scalar_values|::bool_val_from_type(expected_type, lo != 0u64)
+                    },
+                false -> missing
+            },
+        expected_type.tag == |places|::SCALAR_IEEE_FLOAT && expected_type.sub_tag == |places|::FLOAT_BINARY32 ->
+            match hi == 0u64 && lo <= 4294967295u64 {
+                true -> |storage|::ScalarLookupResult { found: true, val: |scalar_values|::float32_val(lo as u32) },
+                false -> missing
+            },
+        expected_type.tag == |places|::SCALAR_IEEE_FLOAT && expected_type.sub_tag == |places|::FLOAT_BINARY64 ->
+            match hi == 0u64 {
+                true -> |storage|::ScalarLookupResult { found: true, val: |scalar_values|::float64_val(lo) },
+                false -> missing
+            },
+        expected_type.tag == |places|::SCALAR_INTEGER ->
+            match |scalar_values|::is_supported_int_carrier(expected_type.sub_tag, expected_type.width_bits) {
+                true -> |storage|::ScalarLookupResult {
+                        found: true,
+                        val: |scalar_values|::int_val_from_type(expected_type, lo, hi)
+                    },
+                false -> missing
+            },
+        _ -> missing
+    };
+    outcome
+}
+
+machine reinterp_bits_from_scalar(
+    value: |scalar_values|::ScalarVal,
+    expected_layout: |storage|::ScalarViewLayout
+) -> ReinterpBits {
+    let expected_bits: u16 = (expected_layout.element_bytes as u16) *| 8u16;
+    let outcome: ReinterpBits = match {
+        expected_layout.element_bytes == 0u8 || expected_layout.element_bytes > 16u8 -> ReinterpBits { ok: false, lo: 0u64, hi: 0u64 },
+        expected_layout.tag == |places|::SCALAR_BOOLEAN || expected_layout.tag == |places|::SCALAR_BOOLEAN_BITS ->
+            match value.tag == |scalar_values|::VAL_BOOL && expected_layout.element_bytes == 1u8 && value.hi == 0u64 && value.lo <= 1u64 {
+                true -> ReinterpBits { ok: true, lo: value.lo, hi: 0u64 },
+                false -> ReinterpBits { ok: false, lo: 0u64, hi: 0u64 }
+            },
+        expected_layout.tag == |places|::SCALAR_INTEGER ->
+            match value.tag == |scalar_values|::VAL_INT && value.sign == expected_layout.sub_tag && value.width_bits == expected_bits {
+                true -> ReinterpBits { ok: true, lo: value.lo, hi: value.hi },
+                false -> ReinterpBits { ok: false, lo: 0u64, hi: 0u64 }
+            },
+        expected_layout.tag == |places|::SCALAR_IEEE_FLOAT && expected_layout.sub_tag == |places|::FLOAT_BINARY32 ->
+            match value.tag == |scalar_values|::VAL_FLOAT32 && expected_layout.element_bytes == 4u8 && value.hi == 0u64 && value.lo <= 4294967295u64 {
+                true -> ReinterpBits { ok: true, lo: value.lo, hi: 0u64 },
+                false -> ReinterpBits { ok: false, lo: 0u64, hi: 0u64 }
+            },
+        expected_layout.tag == |places|::SCALAR_IEEE_FLOAT && expected_layout.sub_tag == |places|::FLOAT_BINARY64 ->
+            match value.tag == |scalar_values|::VAL_FLOAT64 && expected_layout.element_bytes == 8u8 && value.hi == 0u64 {
+                true -> ReinterpBits { ok: true, lo: value.lo, hi: 0u64 },
+                false -> ReinterpBits { ok: false, lo: 0u64, hi: 0u64 }
+            },
+        _ -> ReinterpBits { ok: false, lo: 0u64, hi: 0u64 }
+    };
+    outcome
+}
+
+machine project_composite_field_loop(
+    interpreter: @|storage|::InterpreterState,
+    identity: u64,
+    index: u64,
+    offset: u64,
+    remaining: u64
+) -> CompositeLeafProjection
+    terminates by remaining
+{
+    let meta: @[|storage|::FieldMeta] = |storage|::opt_as_slice::<|storage|::FieldMeta>(@interpreter.field_meta);
+    let outcome: CompositeLeafProjection = match {
+        index >= meta.length || index >= interpreter.field_map_count || remaining == 0u64 -> no_composite_projection(),
+        _ -> {
+            let width: u64 = meta[index].width;
+            match {
+                width == 0u64 || width > remaining || offset > |storage|::MAX_U64 - width -> no_composite_projection(),
+                meta[index].identity as u64 == identity -> CompositeLeafProjection { layout: meta[index].layout, offset: offset, size: width },
+                _ -> project_composite_field_loop(interpreter, identity, index + 1u64, offset + width, remaining - width)
+            }
+        }
+    };
+    outcome
+}
+
+machine project_composite_leaf_loop(
+    interpreter: @|storage|::InterpreterState,
+    path: |storage|::PathKey,
+    step: u64,
+    current: CompositeLeafProjection
+) -> CompositeLeafProjection
+    requires step <= |storage|::CANONICAL_PATH_SEGMENTS
+    terminates by |storage|::CANONICAL_PATH_SEGMENTS - step
+{
+    let layout: |storage|::ScalarViewLayout = current.layout;
+    let outcome: CompositeLeafProjection = match {
+        current.size == 0u64 -> no_composite_projection(),
+        step == path.len as u64 ->
+            match layout.array_type == 0u64 && layout.record_bytes == 0u64 {
+                true -> current,
+                false -> no_composite_projection()
+            },
+        step >= |storage|::CANONICAL_PATH_SEGMENTS -> no_composite_projection(),
+        _ -> {
+            let tag: u8 = |storage|::path_tag(path.tags, step);
+            let id: u64 = |storage|::path_id_at(path, step);
+            match {
+                layout.array_type != 0u64 -> {
+                    let shape: |storage|::ArrayShape = |storage|::lookup_array_shape(interpreter, layout.array_type);
+                    match tag != |storage|::SEG_KIND_INDEX || shape.extent == 0u64 || id >= shape.extent || current.size % shape.extent != 0u64 {
+                        true -> no_composite_projection(),
+                        false -> {
+                            let stride: u64 = current.size / shape.extent;
+                            let delta: u64 = |scalar_values|::wmul64(id, stride);
+                            mutable child: |storage|::ScalarViewLayout = layout;
+                            child.array_type = match |storage|::lookup_array_shape(interpreter, shape.element).element == 0u64 {
+                                true -> 0u64,
+                                false -> shape.element
+                            };
+                            match current.offset > |storage|::MAX_U64 - delta {
+                                true -> no_composite_projection(),
+                                false ->
+                                    project_composite_leaf_loop(
+                                        interpreter,
+                                        path,
+                                        step + 1u64,
+                                        CompositeLeafProjection { layout: child, offset: current.offset + delta, size: stride }
+                                    )
+                            }
+                        }
+                    }
+                },
+                layout.record_bytes != 0u64 -> {
+                    let field: CompositeLeafProjection = match tag == |storage|::SEG_KIND_FIELD && current.size == layout.record_bytes {
+                        true -> project_composite_field_loop(interpreter, id, layout.record_start, 0u64, layout.record_bytes),
+                        false -> no_composite_projection()
+                    };
+                    match field.size == 0u64 || current.offset > |storage|::MAX_U64 - field.offset {
+                        true -> no_composite_projection(),
+                        false ->
+                            project_composite_leaf_loop(
+                                interpreter,
+                                path,
+                                step + 1u64,
+                                CompositeLeafProjection {
+                                    layout: field.layout,
+                                    offset: current.offset + field.offset,
+                                    size: field.size
+                                }
+                            )
+                    }
+                },
+                _ -> no_composite_projection()
+            }
+        }
+    };
+    outcome
+}
+
+machine make_reinterp_byte_window(
+    binding: |storage|::PlaceBinding,
+    element_byte_offset: u64,
+    width_bytes: u64,
+    for_write: bool8
+) -> |storage|::PlaceLookupResult {
+    let missing: |storage|::PlaceLookupResult = |storage|::PlaceLookupResult { found: false, binding: |storage|::empty_place() };
+    let origin: u64 = binding.layout.byte_origin;
+    let outcome: |storage|::PlaceLookupResult = match {
+        width_bytes == 0u64 || width_bytes > 16u64 -> missing,
+        for_write && (!binding.layout.writable || binding.access == |tags|::ACCESS_SHARED_BORROW) -> missing,
+        binding.kind == |storage|::PLACE_BYTES_SEMANTIC ->
+            match for_write || origin > |storage|::MAX_U64 - element_byte_offset {
+                true -> missing,
+                false -> {
+                    mutable bytes: |storage|::PlaceBinding = binding;
+                    bytes.layout = |storage|::plain_layout();
+                    bytes.offset = origin + element_byte_offset;
+                    bytes.len = width_bytes;
+                    bytes.cap = width_bytes;
+                    |storage|::PlaceLookupResult { found: true, binding: bytes }
+                }
+            },
+        binding.kind == |storage|::PLACE_BYTES_ARENA ->
+            match origin > |storage|::MAX_U64 - element_byte_offset {
+                true -> missing,
+                false -> {
+                    mutable bytes: |storage|::PlaceBinding = binding;
+                    bytes.layout = |storage|::plain_layout();
+                    bytes.offset = origin + element_byte_offset;
+                    bytes.len = width_bytes;
+                    bytes.cap = width_bytes;
+                    |storage|::PlaceLookupResult { found: true, binding: bytes }
+                }
+            },
+        binding.kind == |storage|::PLACE_ELEM_VIEW || binding.kind == |storage|::PLACE_HOME ->
+            match {
+                binding.layout.record_bytes != 0u64 ->
+                    match for_write || origin > |storage|::MAX_U64 - element_byte_offset {
+                        true -> missing,
+                        false -> {
+                            mutable bytes: |storage|::PlaceBinding = binding;
+                            bytes.kind = |storage|::PLACE_ELEM_VIEW;
+                            bytes.layout.projected_size = 0u64;
+                            bytes.layout.element_bytes = 1u8;
+                            bytes.layout.byte_origin = 0u64;
+                            bytes.layout.tag = |places|::SCALAR_INTEGER;
+                            bytes.layout.sub_tag = |places|::INT_WIRE_UNSIGNED;
+                            bytes.offset = origin + element_byte_offset;
+                            bytes.len = width_bytes;
+                            bytes.cap = width_bytes;
+                            |storage|::PlaceLookupResult { found: true, binding: bytes }
+                        }
+                    },
+                binding.layout.backing_bytes > 1u8 || binding.layout.array_type != 0u64 ->
+                    match for_write {
+                        true -> missing,
+                        false -> {
+                            mutable bytes: |storage|::PlaceBinding = binding;
+                            bytes.kind = |storage|::PLACE_ELEM_VIEW;
+                            bytes.layout.projected_size = 0u64;
+                            bytes.layout.element_bytes = 1u8;
+                            bytes.layout.tag = |places|::SCALAR_INTEGER;
+                            bytes.layout.sub_tag = |places|::INT_WIRE_UNSIGNED;
+                            bytes.offset = element_byte_offset;
+                            bytes.len = width_bytes;
+                            bytes.cap = width_bytes;
+                            |storage|::PlaceLookupResult { found: true, binding: bytes }
+                        }
+                    },
+                origin > |storage|::MAX_U64 - element_byte_offset -> missing,
+                _ -> {
+                    mutable bytes: |storage|::PlaceBinding = binding;
+                    bytes.kind = |storage|::PLACE_ELEM_VIEW;
+                    bytes.layout = |storage|::plain_layout();
+                    bytes.offset = origin + element_byte_offset;
+                    bytes.len = width_bytes;
+                    bytes.cap = width_bytes;
+                    |storage|::PlaceLookupResult { found: true, binding: bytes }
+                }
+            },
+        _ -> missing
+    };
+    outcome
+}
+
+machine read_reinterp_bytes_loop(
+    semantic: @[u8],
+    interpreter: @|storage|::InterpreterState,
+    byte_window: |storage|::PlaceBinding,
+    lane: u64,
+    width_bytes: u64,
+    acc_lo: u64,
+    acc_hi: u64
+) -> ReinterpBits
+    requires lane <= width_bytes
+    terminates by width_bytes - lane
+{
+    let outcome: ReinterpBits = match lane >= width_bytes {
+        true -> ReinterpBits { ok: true, lo: acc_lo, hi: acc_hi },
+        false -> {
+            let read_byte: |storage|::ScalarLookupResult = |storage|::read_place_byte_at(semantic, interpreter, byte_window, lane);
+            let value: |scalar_values|::ScalarVal = read_byte.val;
+            match read_byte.found && value.tag == |scalar_values|::VAL_INT && value.sign == |places|::INT_WIRE_UNSIGNED && value.width_bits == 8u16
+                    && value.hi == 0u64 && value.lo <= 255u64 {
+                false -> ReinterpBits { ok: false, lo: 0u64, hi: 0u64 },
+                true -> {
+                    let next: ReinterpBits = reinterp_set_u128_byte(acc_lo, acc_hi, lane, value.lo as u8);
+                    match next.ok {
+                        false -> ReinterpBits { ok: false, lo: 0u64, hi: 0u64 },
+                        true -> read_reinterp_bytes_loop(semantic, interpreter, byte_window, lane + 1u64, width_bytes, next.lo, next.hi)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine write_reinterp_bytes_loop(
+    interpreter: @mutable |storage|::InterpreterState,
+    byte_window: |storage|::PlaceBinding,
+    lo: u64,
+    hi: u64,
+    lane: u64,
+    width_bytes: u64
+) -> bool8
+    requires lane <= width_bytes
+    terminates by width_bytes - lane
+{
+    let outcome: bool8 = match lane >= width_bytes {
+        true -> true,
+        false -> {
+            let byte_value: u8 = reinterp_get_u128_byte(lo, hi, lane);
+            match |storage|::write_place_byte_at(interpreter, byte_window, lane, byte_value) {
+                false -> false,
+                true -> write_reinterp_bytes_loop(interpreter, byte_window, lo, hi, lane + 1u64, width_bytes)
+            }
+        }
+    };
+    outcome
+}
+
+machine read_reinterpreted_view_scalar(
+    semantic: @[u8],
+    interpreter: @|storage|::InterpreterState,
+    binding: |storage|::PlaceBinding,
+    element_byte_offset: u64,
+    width_bytes: u64,
+    expected_type: |places|::ScalarTypeWire
+) -> |storage|::ScalarLookupResult {
+    let missing: |storage|::ScalarLookupResult = |storage|::ScalarLookupResult { found: false, val: |scalar_values|::zero_val() };
+    let window: |storage|::PlaceLookupResult = make_reinterp_byte_window(binding, element_byte_offset, width_bytes, false);
+    let outcome: |storage|::ScalarLookupResult = match !window.found {
+        true -> missing,
+        false -> {
+            let bits: ReinterpBits = read_reinterp_bytes_loop(semantic, interpreter, window.binding, 0u64, width_bytes, 0u64, 0u64);
+            match bits.ok {
+                true -> reinterp_scalar_from_bits(expected_type, bits.lo, bits.hi),
+                false -> missing
+            }
+        }
+    };
+    outcome
+}
+
+machine write_reinterpreted_view_scalar(
+    semantic: @[u8],
+    interpreter: @mutable |storage|::InterpreterState,
+    binding: |storage|::PlaceBinding,
+    element_byte_offset: u64,
+    width_bytes: u64,
+    expected_layout: |storage|::ScalarViewLayout,
+    value: |scalar_values|::ScalarVal
+) -> bool8 {
+    let window: |storage|::PlaceLookupResult = make_reinterp_byte_window(binding, element_byte_offset, width_bytes, true);
+    let bits: ReinterpBits = reinterp_bits_from_scalar(value, expected_layout);
+    let range_ok: bool8 = match !window.found || width_bytes == 0u64 {
+        true -> false,
+        false ->
+            match window.binding.kind == |storage|::PLACE_BYTES_ARENA {
+                true -> |storage|::read_place_byte_at(semantic, interpreter, window.binding, width_bytes - 1u64).found,
+                false -> window.binding.offset <= |storage|::MAX_U64 - width_bytes
+            }
+    };
+    transition window.found && bits.ok && range_ok {
+        true -> write_reinterp_bytes_loop(interpreter, window.binding, bits.lo, bits.hi, 0u64, width_bytes),
+        false -> false
+    }
+}
+
+public machine exec_elem_view_read(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     structural_types: @[|structural|::StructuralRow],
@@ -694,6 +1119,7 @@ machine exec_elem_view_read(
                 !indexed.ok -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 196u8 }),
                 source_read.binding.layout.projected_size != 0u64 -> {
                     let element: u64 = source_read.binding.type_id;
+                    let stride: u64 = source_read.binding.layout.projected_size;
                     let target: |storage|::ScalarViewLayout = |paths|::representation_backing_layout(
                         semantic,
                         structural_types,
@@ -703,15 +1129,28 @@ machine exec_elem_view_read(
                         1u64,
                         |storage|::CANONICAL_PATH_SEGMENTS
                     );
-                    let scalar: |storage|::ScalarLookupResult = |storage|::read_projected_scalar(
-                        semantic,
+                    let leaf: CompositeLeafProjection = project_composite_leaf_loop(
                         interpreter,
-                        source_read.binding,
-                        indexed.position,
-                        target,
                         inner_path.path,
-                        scalar_result_type
+                        0u64,
+                        CompositeLeafProjection { layout: target, offset: 0u64, size: stride }
                     );
+                    let pos_bytes: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, indexed.position, stride, 1u64);
+                    let type_ok: bool8 = leaf.size != 0u64 && leaf.size <= 16u64 && leaf.size == leaf.layout.element_bytes as u64 && leaf.offset <= stride
+                        && leaf.size <= stride - leaf.offset && leaf.layout.tag == scalar_result_type.tag && leaf.layout.sub_tag == scalar_result_type.sub_tag
+                        && (scalar_result_type.tag != |places|::SCALAR_INTEGER || scalar_result_type.width_bits as u64 == leaf.size *| 8u64);
+                    let scalar: |storage|::ScalarLookupResult = match type_ok && pos_bytes.ok && pos_bytes.value <= |storage|::MAX_U64 - leaf.offset {
+                        true ->
+                            read_reinterpreted_view_scalar(
+                                semantic,
+                                interpreter,
+                                source_read.binding,
+                                pos_bytes.value + leaf.offset,
+                                leaf.size,
+                                scalar_result_type
+                            ),
+                        false -> |storage|::ScalarLookupResult { found: false, val: |scalar_values|::zero_val() }
+                    };
                     match {
                         !scalar.found -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 197u8 }),
                         |storage|::frame_set_scalar(interpreter, scalar_result_id, scalar.val) -> |engine|::cont_op(),
@@ -720,10 +1159,16 @@ machine exec_elem_view_read(
                 },
                 source_read.binding.layout.backing_bytes != 0u8 -> {
                     let layout: |storage|::ScalarViewLayout = source_read.binding.layout;
-                    let scalar: |storage|::ScalarLookupResult = |storage|::read_view_scalar(semantic, interpreter, source_read.binding, indexed.position);
+                    let width_bytes: u64 = layout.element_bytes as u64;
+                    let pos_bytes: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, indexed.position, width_bytes, 1u64);
+                    let type_ok: bool8 = inner_path.path.len == 0u8 && width_bytes != 0u64 && width_bytes <= 16u64 && scalar_result_type.tag == layout.tag
+                        && scalar_result_type.sub_tag == layout.sub_tag && (scalar_result_type.tag != |places|::SCALAR_INTEGER || scalar_result_type.width_bits as u64 == width_bytes *| 8u64);
+                    let scalar: |storage|::ScalarLookupResult = match type_ok && pos_bytes.ok {
+                        true -> read_reinterpreted_view_scalar(semantic, interpreter, source_read.binding, pos_bytes.value, width_bytes, scalar_result_type),
+                        false -> |storage|::ScalarLookupResult { found: false, val: |scalar_values|::zero_val() }
+                    };
                     match {
-                        inner_path.path.len != 0u8 || !scalar.found || scalar_result_type.tag != layout.tag || scalar_result_type.sub_tag != layout.sub_tag || (scalar_result_type.tag == |places|::SCALAR_INTEGER && scalar_result_type.width_bits != scalar.val.width_bits) ->
-                            |engine|::yield_op(|engine|::RunEvent::Malformed { code: 197u8 }),
+                        !scalar.found -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 197u8 }),
                         |storage|::frame_set_scalar(interpreter, scalar_result_id, scalar.val) -> |engine|::cont_op(),
                         _ -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 198u8 })
                     }
@@ -769,7 +1214,7 @@ machine exec_elem_view_read(
     outcome
 }
 
-machine exec_elem_view_write(
+public machine exec_elem_view_write(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     structural_types: @[|structural|::StructuralRow],
@@ -817,16 +1262,58 @@ machine exec_elem_view_write(
             let indexed: |element_views|::IndexedResult = |element_views|::element_view_indexed_position(view_metadata, true, index_value.val.lo);
             match {
                 !indexed.ok -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 200u8 }),
-                destination_argument.binding.layout.backing_bytes != 0u8 ->
-                    match element_path.path.len == 0u8 && |storage|::write_view_scalar(
-                            interpreter,
-                            destination_argument.binding,
-                            indexed.position,
-                            write_value.val
-                        ) {
+                destination_argument.binding.layout.projected_size != 0u64 -> {
+                    let element: u64 = destination_argument.binding.type_id;
+                    let stride: u64 = destination_argument.binding.layout.projected_size;
+                    let target: |storage|::ScalarViewLayout = |paths|::representation_backing_layout(
+                        semantic,
+                        structural_types,
+                        interpreter,
+                        element,
+                        element,
+                        1u64,
+                        |storage|::CANONICAL_PATH_SEGMENTS
+                    );
+                    let leaf: CompositeLeafProjection = project_composite_leaf_loop(
+                        interpreter,
+                        element_path.path,
+                        0u64,
+                        CompositeLeafProjection { layout: target, offset: 0u64, size: stride }
+                    );
+                    let pos_bytes: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, indexed.position, stride, 1u64);
+                    let ok: bool8 = leaf.size != 0u64 && leaf.size <= 16u64 && leaf.size == leaf.layout.element_bytes as u64 && leaf.offset <= stride
+                        && leaf.size <= stride - leaf.offset && pos_bytes.ok && pos_bytes.value <= |storage|::MAX_U64 - leaf.offset && write_reinterpreted_view_scalar(
+                        semantic,
+                        interpreter,
+                        destination_argument.binding,
+                        pos_bytes.value + leaf.offset,
+                        leaf.size,
+                        leaf.layout,
+                        write_value.val
+                    );
+                    match ok {
                         true -> |engine|::cont_op(),
                         false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 202u8 })
-                    },
+                    }
+                },
+                destination_argument.binding.layout.backing_bytes != 0u8 -> {
+                    let layout: |storage|::ScalarViewLayout = destination_argument.binding.layout;
+                    let width_bytes: u64 = layout.element_bytes as u64;
+                    let pos_bytes: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, indexed.position, width_bytes, 1u64);
+                    let ok: bool8 = element_path.path.len == 0u8 && width_bytes != 0u64 && width_bytes <= 16u64 && pos_bytes.ok && write_reinterpreted_view_scalar(
+                        semantic,
+                        interpreter,
+                        destination_argument.binding,
+                        pos_bytes.value,
+                        width_bytes,
+                        layout,
+                        write_value.val
+                    );
+                    match ok {
+                        true -> |engine|::cont_op(),
+                        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 202u8 })
+                    }
+                },
                 _ ->
                     match element_path.path.len == 0u8 && destination_argument.binding.kind == |storage|::PLACE_BYTES_ARENA {
                         true ->
@@ -932,6 +1419,14 @@ machine exec_collection_length(
     outcome
 }
 
+machine plain_u8_view_layout(
+    origin: u64
+) -> |storage|::ScalarViewLayout {
+    mutable layout: |storage|::ScalarViewLayout = |storage|::scalar_layout(|places|::SCALAR_INTEGER, |places|::INT_WIRE_UNSIGNED, 1u8);
+    layout.byte_origin = origin;
+    layout
+}
+
 machine bind_whole_representation(
     semantic: @[u8],
     structural_types: @[|structural|::StructuralRow],
@@ -940,6 +1435,8 @@ machine bind_whole_representation(
     source: |storage|::PlaceBinding,
     whole: |storage|::PlaceBinding
 ) -> |engine|::OpOutcome {
+    let is_byte_source: bool8 = source.kind == |storage|::PLACE_BYTES_SEMANTIC || source.kind == |storage|::PLACE_BYTES_ARENA;
+    let is_supported_kind: bool8 = source.kind == |storage|::PLACE_HOME || source.kind == |storage|::PLACE_ELEM_VIEW || is_byte_source;
     let source_element: u64 = match source.kind == |storage|::PLACE_HOME {
         true -> |indexing|::lookup_elem_target_type(structural_types, source.type_id),
         false -> source.type_id
@@ -955,6 +1452,7 @@ machine bind_whole_representation(
     let converted: bool8 = source.layout.backing_bytes != 0u8;
     let original: |storage|::ScalarViewLayout = match {
         converted -> source.layout,
+        is_byte_source -> plain_u8_view_layout(whole.offset),
         depth >= |storage|::CANONICAL_PATH_SEGMENTS -> |storage|::plain_layout(),
         _ ->
             |paths|::resolved_view_layout(
@@ -969,14 +1467,14 @@ machine bind_whole_representation(
     let target_width: u64 = target.element_bytes as u64;
     let outcome: |engine|::OpOutcome = match {
         // An aggregate identity view can keep its native structural paths.
-        !converted && source_element == whole.type_id && (target.tag == 0u8 || target.array_type != 0u64) ->
+        !converted && !is_byte_source && source_element == whole.type_id && (target.tag == 0u8 || target.array_type != 0u64) ->
             match |storage|::frame_set_place(interpreter, destination, whole) {
                 true -> |engine|::cont_op(),
                 false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 145u8 })
             },
-        source.kind != |storage|::PLACE_HOME && source.kind != |storage|::PLACE_ELEM_VIEW -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
+        !is_supported_kind -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 144u8 }),
         (!converted && original.tag == 0u8 && original.record_bytes == 0u64) || (target.tag == 0u8 && target.record_bytes == 0u64) ->
-            |engine|::yield_op(|engine|::RunEvent::Unavailable),
+            |engine|::yield_op(|engine|::RunEvent::Malformed { code: 144u8 }),
         // Packed records use their maximum field alignment. A scalar uses its own width.
         target_width == 0u64 || source_width % target_width != 0u64 -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 144u8 }),
         _ -> {
@@ -1000,9 +1498,13 @@ machine bind_whole_representation(
                 stride.value,
                 target_stride.value
             );
+            let start_base: u64 = match is_byte_source && !converted {
+                true -> 0u64,
+                false -> whole.offset
+            };
             let start: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(
                 stride.ok && target_stride.ok,
-                whole.offset,
+                start_base,
                 stride.value,
                 target_stride.value
             );
@@ -1022,6 +1524,7 @@ machine bind_whole_representation(
                     view.layout.cells_per_element = original.cells_per_element;
                     view.layout.record_start = original.record_start;
                     view.layout.record_bytes = original.record_bytes;
+                    view.layout.writable = false;
                     view.offset = start.value;
                     view.len = count.value;
                     view.cap = count.value;
@@ -1045,43 +1548,132 @@ machine bind_byte_representation(
     window: |storage|::PlaceBinding,
     access: u8
 ) -> |engine|::OpOutcome {
-    let target: |storage|::ScalarViewLayout = |paths|::scalar_view_layout(semantic, structural_types, interpreter, window.type_id);
-    let width: u64 = target.element_bytes as u64;
-    let source_element: u64 = |indexing|::lookup_elem_target_type(structural_types, source.type_id);
+    let target: |storage|::ScalarViewLayout = |paths|::resolved_view_layout(
+        semantic,
+        structural_types,
+        interpreter,
+        window.type_id,
+        |storage|::CANONICAL_PATH_SEGMENTS
+    );
+    let target_is_composite: bool8 = target.record_bytes != 0u64 || target.array_type != 0u64;
+    let target_stride: |representation|::CheckedMulRep = |paths|::representation_stride(target);
+    let stride: u64 = match target_is_composite {
+        true ->
+            match target_stride.ok {
+                true -> target_stride.value,
+                false -> 0u64
+            },
+        false -> target.element_bytes as u64
+    };
+    let projected_size: u64 = match target_is_composite {
+        true -> stride,
+        false -> 0u64
+    };
+    let want_mutable: bool8 = access == |tags|::ACCESS_MUTABLE_BORROW;
+    let plain_u8_target: bool8 = !target_is_composite && stride == 1u64 && target.tag == |places|::SCALAR_INTEGER && target.sub_tag == |places|::INT_WIRE_UNSIGNED;
+    let source_element: u64 = match source.kind == |storage|::PLACE_HOME {
+        true -> |indexing|::lookup_elem_target_type(structural_types, source.type_id),
+        false -> source.type_id
+    };
     let original: |storage|::ScalarViewLayout = |paths|::scalar_view_layout(semantic, structural_types, interpreter, source_element);
     let outcome: |engine|::OpOutcome = match {
-        width == 0u64 || window.len % width != 0u64 -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 142u8 }),
+        stride == 0u64 || window.len % stride != 0u64 -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 142u8 }),
         source.kind == |storage|::PLACE_HOME && (original.tag != |places|::SCALAR_INTEGER || original.sub_tag != |places|::INT_WIRE_UNSIGNED || original.element_bytes != 1u8) ->
             |engine|::yield_op(|engine|::RunEvent::Malformed { code: 142u8 }),
+        source.kind == |storage|::PLACE_BYTES_SEMANTIC && want_mutable -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 142u8 }),
+        source.kind == |storage|::PLACE_BYTES_ARENA && want_mutable && source.access == |tags|::ACCESS_SHARED_BORROW ->
+            |engine|::yield_op(|engine|::RunEvent::Malformed { code: 142u8 }),
         // Ordinary byte descriptors keep byte coordinates for the byte operations.
-        width == 1u64 && target.sub_tag == |places|::INT_WIRE_UNSIGNED ->
+        plain_u8_target && (source.kind == |storage|::PLACE_HOME || source.kind == |storage|::PLACE_BYTES_SEMANTIC || source.kind == |storage|::PLACE_BYTES_ARENA || (source.kind == |storage|::PLACE_ELEM_VIEW && source.layout.backing_bytes == 0u8)) ->
             match |storage|::frame_set_place(interpreter, destination, window) {
                 true -> |engine|::cont_op(),
                 false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 143u8 })
             },
-        source.kind != |storage|::PLACE_HOME -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
-        source.path.len as u64 >= |storage|::CANONICAL_PATH_SEGMENTS -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 142u8 }),
-        _ -> {
-            // The byte origin need not align to a target element. Subsequent
-            // subslices change the element offset relative to this origin.
+        source.kind == |storage|::PLACE_HOME ->
+            match source.path.len as u64 >= |storage|::CANONICAL_PATH_SEGMENTS {
+                true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 142u8 }),
+                false -> {
+                    // The byte origin need not align to a target element. Subsequent
+                    // subslices change the element offset relative to this origin.
+                    mutable view: |storage|::PlaceBinding = window;
+                    view.layout = target;
+                    view.layout.projected_size = projected_size;
+                    view.layout.backing_bytes = 1u8;
+                    view.layout.byte_origin = window.offset;
+                    view.layout.writable = want_mutable;
+                    view.offset = 0u64;
+                    view.len = window.len / stride;
+                    view.cap = view.len;
+                    match |storage|::frame_set_place(interpreter, destination, view) {
+                        true -> |engine|::cont_op(),
+                        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 143u8 })
+                    }
+                }
+            },
+        source.kind == |storage|::PLACE_BYTES_SEMANTIC || source.kind == |storage|::PLACE_BYTES_ARENA -> {
             mutable view: |storage|::PlaceBinding = window;
             view.layout = target;
+            view.layout.projected_size = projected_size;
             view.layout.backing_bytes = 1u8;
             view.layout.byte_origin = window.offset;
-            view.layout.writable = access == |tags|::ACCESS_MUTABLE_BORROW;
+            view.layout.writable = want_mutable && source.kind == |storage|::PLACE_BYTES_ARENA;
             view.offset = 0u64;
-            view.len = window.len / width;
+            view.len = window.len / stride;
             view.cap = view.len;
             match |storage|::frame_set_place(interpreter, destination, view) {
                 true -> |engine|::cont_op(),
                 false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 143u8 })
             }
-        }
+        },
+        source.kind == |storage|::PLACE_ELEM_VIEW -> {
+            let source_converted: bool8 = source.layout.backing_bytes != 0u8;
+            let source_is_u8: bool8 = match source_converted {
+                true ->
+                    source.layout.projected_size == 0u64 && source.layout.tag == |places|::SCALAR_INTEGER && source.layout.sub_tag == |places|::INT_WIRE_UNSIGNED
+                        && source.layout.element_bytes == 1u8,
+                false -> original.tag == |places|::SCALAR_INTEGER && original.sub_tag == |places|::INT_WIRE_UNSIGNED && original.element_bytes == 1u8
+            };
+            let mut_ok: bool8 = !want_mutable || (source.access != |tags|::ACCESS_SHARED_BORROW && (!source_converted || (source.layout.writable
+                && source.layout.backing_bytes == 1u8 && source.layout.record_bytes == 0u64 && source.layout.array_type == 0u64)));
+            let origin_ok: bool8 = !source_converted || source.layout.byte_origin <= |storage|::MAX_U64 - window.offset;
+            match {
+                !source_is_u8 || !mut_ok || !origin_ok || source.path.len as u64 >= |storage|::CANONICAL_PATH_SEGMENTS ->
+                    |engine|::yield_op(|engine|::RunEvent::Malformed { code: 142u8 }),
+                _ -> {
+                    mutable view: |storage|::PlaceBinding = window;
+                    view.layout = target;
+                    view.layout.projected_size = projected_size;
+                    match source_converted {
+                        false -> {
+                            view.layout.backing_bytes = 1u8;
+                            view.layout.byte_origin = window.offset;
+                        },
+                        true -> {
+                            view.layout.backing_bytes = source.layout.backing_bytes;
+                            view.layout.byte_origin = source.layout.byte_origin + window.offset;
+                            view.layout.array_type = source.layout.array_type;
+                            view.layout.cells_per_element = source.layout.cells_per_element;
+                            view.layout.record_start = source.layout.record_start;
+                            view.layout.record_bytes = source.layout.record_bytes;
+                        }
+                    };
+                    view.layout.writable = want_mutable;
+                    view.offset = 0u64;
+                    view.len = window.len / stride;
+                    view.cap = view.len;
+                    match |storage|::frame_set_place(interpreter, destination, view) {
+                        true -> |engine|::cont_op(),
+                        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 143u8 })
+                    }
+                }
+            }
+        },
+        _ -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 142u8 })
     };
     outcome
 }
 
-machine exec_establish_elem_view(
+public machine exec_establish_elem_view(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     structural_types: @[|structural|::StructuralRow],
