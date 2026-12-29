@@ -1124,7 +1124,7 @@ machine verify_decoded_module_large(
     mutable structural_types: [|structural_cat|::StructuralRow; STACK_LARGE_STRUCTURAL_TYPES];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; STACK_LARGE_MACHINES];
     mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; STACK_LARGE_MACHINES];
-    mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::MAX_CALLING_POLICY_REQUESTS];
+    mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::DEFAULT_CALLING_POLICY_REQUEST_SLOTS];
     mutable unoptimized_behavior: [|providers|::UnoptimizedBehaviorRow; STACK_LARGE_MACHINES];
     mutable callable_contracts: [|callables|::CallableContractRow; STACK_LARGE_MACHINES];
     mutable callable_descriptors: [|callables|::MachineDescriptorRow; STACK_LARGE_MACHINES];

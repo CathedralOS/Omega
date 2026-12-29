@@ -36,13 +36,13 @@ use inspection/module_inspection.omg;
 use inspection/module_psi_report.omg as report;
 
 data ReportCatalogSlices {
-    structural_types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
-    boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
-    calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
-    callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
-    boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    machines: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
-    native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    structural_types: [|structural|::StructuralRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
+    boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    machines: [|catalog|::MachineEntryRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
 }
 
 public data ModuleReportTestBufs {

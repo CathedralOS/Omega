@@ -176,7 +176,7 @@ machine install_active_large_choices(
 {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = bodies.length;
-    mutable synchronous: [SynchronousChoice; |catalog|::MAX_MACHINES];
+    mutable synchronous: [SynchronousChoice; |catalog|::DEFAULT_MACHINE_SLOTS];
     install_active_with_choices(bytes, target, names, counts, tables, boundary_machines, machines, external_boundaries, bodies, @mutable synchronous[..])
 }
 
@@ -1487,7 +1487,7 @@ machine verify_synchronous_entries_large(
 {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = boundary_count;
-    mutable synchronous: [SynchronousChoice; |catalog|::MAX_MACHINES];
+    mutable synchronous: [SynchronousChoice; |catalog|::DEFAULT_MACHINE_SLOTS];
     boundary_count <= synchronous.length && synchronous_entries(bytes, tables, service_count, boundaries, surface, @mutable synchronous[..], 0)
 }
 

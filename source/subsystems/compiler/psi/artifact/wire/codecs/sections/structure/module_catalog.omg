@@ -178,14 +178,12 @@ public data SemanticModuleResult [copy] {
     counts: ModuleSectionCounts;
 }
 
-// Execution indexes one zero-initialization shape per decoded type.
-public const MAX_STRUCTURAL_TYPES: u64 = 32768;
-// Every scalar machine owns at least one row of the reader's shared block
-// table, so a larger directory needs a larger scalar MAX_BLOCKS as well.
-public const MAX_MACHINES: u64 = |prefix|::PROGRAM_ROWS;
-// Each SelectMachine consumes one operation and has exactly one operand.
-public const MAX_OPERATIONS: u64 = 49152;
-public const MAX_CALLING_POLICY_REQUESTS: u64 = 256;
+// Default workspace capacities for `reaches none` callers and tests. The
+// catalog decoders themselves accept caller-owned slices of arbitrary length.
+public const DEFAULT_STRUCTURAL_TYPE_SLOTS: u64 = 32768u64;
+public const DEFAULT_MACHINE_SLOTS: u64 = |prefix|::PROGRAM_ROWS;
+public const DEFAULT_OPERATION_SLOTS: u64 = 49152u64;
+public const DEFAULT_CALLING_POLICY_REQUEST_SLOTS: u64 = 256u64;
 
 public data ModuleCatalogTables {
     expanded: |expanded|::Storage;
@@ -1004,7 +1002,7 @@ machine decode_access_stage_large(
 ) -> |access_calling|::AccessAndCallingCatalogsResult {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = section_offset;
-    mutable calling_signatures: [|access_calling|::CallingSignatureRow; MAX_MACHINES];
+    mutable calling_signatures: [|access_calling|::CallingSignatureRow; DEFAULT_MACHINE_SLOTS];
     |access_calling|::decode_access_and_calling_catalogs(
         |expanded|::semantic(@tables.expanded),
         section_offset,
@@ -1104,7 +1102,7 @@ machine decode_callables_stage_large(
 ) -> |callable_contract|::CallableCatalogResult {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = callables_offset;
-    mutable declaration_envelopes: [|callable_contract|::DeclarationEnvelopeRow; MAX_MACHINES];
+    mutable declaration_envelopes: [|callable_contract|::DeclarationEnvelopeRow; DEFAULT_MACHINE_SLOTS];
     |callable_contract|::decode_callable_catalog(
         bytes,
         callables_offset,
@@ -1785,8 +1783,58 @@ public machine decode_module_catalog_in_tables(
         },
         false -> {}
     };
+    mutable empty_calling_signatures: [|access_calling|::CallingSignatureRow; 0];
+    mutable empty_declaration_envelopes: [|callable_contract|::DeclarationEnvelopeRow; 0];
+    decode_module_catalog_in_tables_core(
+        first_table_offset,
+        identity_scratch,
+        tables,
+        scalar_invariants,
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        calling_policy_requests,
+        unoptimized_behavior,
+        callable_contracts,
+        callable_descriptors,
+        machine_envelopes,
+        boundary_envelopes,
+        declaration_contracts,
+        machines,
+        descriptor_edges,
+        native_layouts,
+        keys,
+        @mutable empty_calling_signatures[..],
+        @mutable empty_declaration_envelopes[..],
+        false
+    )
+}
+
+machine decode_module_catalog_in_tables_core(
+    first_table_offset: u64,
+    identity_scratch: @mutable [|prefix|::IdentitySlot],
+    tables: @mutable ModuleCatalogTables,
+    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @mutable [|provider_schema|::UnoptimizedBehaviorRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    declaration_contracts: @mutable [|callable_contract|::MachineContractSummary],
+    machines: @mutable [MachineEntryRow],
+    descriptor_edges: @mutable [u64],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
+    keys: @[|prefix|::IdentitySlot],
+    calling_signatures_scratch: @mutable [|access_calling|::CallingSignatureRow],
+    declaration_envelopes_scratch: @mutable [|callable_contract|::DeclarationEnvelopeRow],
+    use_external_scratch: bool8
+) -> ModuleCatalogResult {
     mutable counts: ModuleSectionCounts = zero_module_section_counts();
-    let mid: MiddleStagesResult = decode_module_prefix_and_middle(
+    let mid: MiddleStagesResult = decode_module_prefix_and_middle_with_scratch(
         first_table_offset,
         identity_scratch,
         tables,
@@ -1801,6 +1849,9 @@ public machine decode_module_catalog_in_tables(
         machine_envelopes,
         boundary_envelopes,
         descriptor_edges,
+        calling_signatures_scratch,
+        declaration_envelopes_scratch,
+        use_external_scratch,
         @mutable counts
     );
     transition mid.ready {
@@ -2447,10 +2498,7 @@ public machine valid_portable_entry(
     |foundation|::validate_portable_entry(present, retained, empty_reach) == |foundation|::ERR_OK
 }
 
-// Decodes a complete `PSITERM\0` semantic payload from byte 0 through exact
-// EOF, chaining `decode_semantic_prefix` (stage 1) with `decode_module_catalog`
-// (stages 2-15). Rolls back to zero counts and offset 0 on any refusal.
-public machine decode_semantic_module(
+machine decode_semantic_module_core(
     bytes: @[u8],
     identity_slots: @mutable [|prefix|::IdentitySlot],
     tables: @mutable ModuleCatalogTables,
@@ -2467,7 +2515,10 @@ public machine decode_semantic_module(
     declaration_contracts: @mutable [|callable_contract|::MachineContractSummary],
     machines: @mutable [MachineEntryRow],
     descriptor_edges: @mutable [u64],
-    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
+    calling_signatures_scratch: @mutable [|access_calling|::CallingSignatureRow],
+    declaration_envelopes_scratch: @mutable [|callable_contract|::DeclarationEnvelopeRow],
+    use_external_scratch: bool8
 ) -> SemanticModuleResult {
     let account_open: |loading|::LoadAccountOpenResult = |loading|::load_account_open(|loading|::psi_load_limits_default(), bytes.length);
     let outcome: SemanticModuleResult = match account_open.status != |loading|::LOAD_OK {
@@ -2487,8 +2538,20 @@ public machine decode_semantic_module(
                     let catalog_result: ModuleCatalogResult = match identity_count > identity_slots.length || identity_count > identity_slots.length - identity_count
                             || tables.expanded.layout.length > tables.expanded.bytes.length {
                         true -> failed_module_catalog(|codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED, SECTION_SEMANTIC_PREFIX, 0, 0),
-                        false ->
-                            decode_module_catalog_in_tables(
+                        false -> {
+                            match tables.sites_dirty {
+                                true -> {
+                                    |evidence|::reset_site_operation_index(@mutable tables.sites_ops_scratch, tables.sites_scratch.sparse_used);
+                                    |evidence|::reset_site_matches(@mutable tables.sites_scratch, work);
+                                    tables.sites_dirty = false;
+                                },
+                                false -> {
+                                    tables.sites_scratch.work = work;
+                                    tables.sites_scratch.matched = 0u64;
+                                    tables.sites_scratch.exhausted = false;
+                                }
+                            };
+                            decode_module_catalog_in_tables_core(
                                 next,
                                 @mutable identity_slots[identity_count..identity_count + identity_count],
                                 tables,
@@ -2507,8 +2570,11 @@ public machine decode_semantic_module(
                                 descriptor_edges,
                                 native_layouts,
                                 @identity_slots[..0],
-                                work
+                                calling_signatures_scratch,
+                                declaration_envelopes_scratch,
+                                use_external_scratch
                             )
+                        }
                     };
                     match {
                         catalog_result.status != |codec|::CODEC_OK ->
@@ -2546,6 +2612,101 @@ public machine decode_semantic_module(
         }
     };
     outcome
+}
+
+// Decodes a complete `PSITERM\0` semantic payload from byte 0 through exact
+// EOF, chaining `decode_semantic_prefix` (stage 1) with `decode_module_catalog`
+// (stages 2-15). Rolls back to zero counts and offset 0 on any refusal.
+public machine decode_semantic_module(
+    bytes: @[u8],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
+    tables: @mutable ModuleCatalogTables,
+    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @mutable [|provider_schema|::UnoptimizedBehaviorRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    declaration_contracts: @mutable [|callable_contract|::MachineContractSummary],
+    machines: @mutable [MachineEntryRow],
+    descriptor_edges: @mutable [u64],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
+) -> SemanticModuleResult {
+    mutable empty_calling_signatures: [|access_calling|::CallingSignatureRow; 0];
+    mutable empty_declaration_envelopes: [|callable_contract|::DeclarationEnvelopeRow; 0];
+    decode_semantic_module_core(
+        bytes,
+        identity_slots,
+        tables,
+        scalar_invariants,
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        calling_policy_requests,
+        unoptimized_behavior,
+        callable_contracts,
+        callable_descriptors,
+        machine_envelopes,
+        boundary_envelopes,
+        declaration_contracts,
+        machines,
+        descriptor_edges,
+        native_layouts,
+        @mutable empty_calling_signatures[..],
+        @mutable empty_declaration_envelopes[..],
+        false
+    )
+}
+
+// Unbounded caller-supplied scratch variant of `decode_semantic_module`,
+// eliminating stack caps on `calling_signatures` and `declaration_envelopes`.
+public machine decode_semantic_module_with_scratch(
+    bytes: @[u8],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
+    tables: @mutable ModuleCatalogTables,
+    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @mutable [|provider_schema|::UnoptimizedBehaviorRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    declaration_contracts: @mutable [|callable_contract|::MachineContractSummary],
+    machines: @mutable [MachineEntryRow],
+    descriptor_edges: @mutable [u64],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
+    calling_signatures_scratch: @mutable [|access_calling|::CallingSignatureRow],
+    declaration_envelopes_scratch: @mutable [|callable_contract|::DeclarationEnvelopeRow]
+) -> SemanticModuleResult {
+    decode_semantic_module_core(
+        bytes,
+        identity_slots,
+        tables,
+        scalar_invariants,
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        calling_policy_requests,
+        unoptimized_behavior,
+        callable_contracts,
+        callable_descriptors,
+        machine_envelopes,
+        boundary_envelopes,
+        declaration_contracts,
+        machines,
+        descriptor_edges,
+        native_layouts,
+        calling_signatures_scratch,
+        declaration_envelopes_scratch,
+        true
+    )
 }
 
 public machine semantic<'catalog>(

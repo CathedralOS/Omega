@@ -29,20 +29,20 @@ use {psi_declaration_encoding}/error.omg as codec;
 
 use codecs/sections/section_catalog_test_support.omg as support;
 data TestCatalogSlices {
-    scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
-    structural_types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
-    boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
-    calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
-    calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::MAX_CALLING_POLICY_REQUESTS];
-    unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; |catalog|::MAX_MACHINES];
-    callable_contracts: [|callable_contract|::CallableContractRow; |catalog|::MAX_MACHINES];
-    callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
-    machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    declaration_contracts: [|callable_contract|::MachineContractSummary; |catalog|::MAX_MACHINES];
-    machines: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
-    descriptor_edges: [u64; |catalog|::MAX_OPERATIONS];
-    native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::DEFAULT_MACHINE_SLOTS];
+    structural_types: [|structural|::StructuralRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
+    boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::DEFAULT_CALLING_POLICY_REQUEST_SLOTS];
+    unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    callable_contracts: [|callable_contract|::CallableContractRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    declaration_contracts: [|callable_contract|::MachineContractSummary; |catalog|::DEFAULT_MACHINE_SLOTS];
+    machines: [|catalog|::MachineEntryRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    descriptor_edges: [u64; |catalog|::DEFAULT_OPERATION_SLOTS];
+    native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
 }
 
 public data ModuleCatalogTestBuffers {
@@ -1124,7 +1124,7 @@ public machine test_expanded_open_into_slices_positive_and_capacity_limit()
     satisfies ModuleCatalogTests::run
     crashes? Trap
 {
-    |support|::require_true(|catalog|::MAX_STRUCTURAL_TYPES == 32768u64);
+    |support|::require_true(|catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS == 32768u64);
     mutable raw: [u8; 4096];
     mutable raw_layout: |expanded|::Layout;
     let raw_len: u64 = put_empty_full_module(@mutable raw_layout, @mutable raw[..]);
@@ -1183,4 +1183,157 @@ public machine test_expanded_open_into_slices_positive_and_capacity_limit()
         @mutable page
     );
     |support|::require_true(limit_res in |prefix|::PrefixResult::ResourceLimit && out_layout.length == 0u64);
+}
+
+public machine test_calling_policy_requests_exceed_default_slots_positive_and_undersized_refusal()
+    satisfies ModuleCatalogTests::run
+    crashes? Trap
+{
+    let request_count: u64 = 300u64;
+    |support|::require_true(request_count > |catalog|::DEFAULT_CALLING_POLICY_REQUEST_SLOTS);
+
+    mutable policy_bytes: [u8; 8192];
+    mutable policy_writer: |wire|::WireWriter = |wire|::writer_new();
+    |support|::put_u32(@mutable policy_writer, @mutable policy_bytes[..], request_count as u32);
+    append_policy_requests(@mutable policy_writer, @mutable policy_bytes[..], 0u64, request_count);
+    let policy_end: u64 = policy_writer.offset;
+    |support|::require_true(policy_end > 0u64 && policy_end <= policy_bytes.length);
+
+    // Positive twin: caller-owned 300-slot slice decodes past legacy 256-slot default.
+    mutable policy_rows: [|access_calling|::CallingPolicyRequestRow; 300];
+    let decoded: |access_calling|::SectionCatalogResult = |access_calling|::decode_calling_policy_requests_catalog(
+        @policy_bytes[..policy_end],
+        0u64,
+        @mutable policy_rows[..]
+    );
+    |support|::require_true(decoded.status == |codec|::CODEC_OK && decoded.row_count == request_count && decoded.next == policy_end && policy_rows[0u64].declaration_identity == 1u32
+        && policy_rows[299u64].declaration_identity == 300u32);
+
+    // Negative twin: undersized caller slice (`DEFAULT_CALLING_POLICY_REQUEST_SLOTS`) fails closed.
+    let undersized: |access_calling|::SectionCatalogResult = |access_calling|::decode_calling_policy_requests_catalog(
+        @policy_bytes[..policy_end],
+        0u64,
+        @mutable policy_rows[..|catalog|::DEFAULT_CALLING_POLICY_REQUEST_SLOTS]
+    );
+    |support|::require_true(undersized.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && undersized.row_count == 0u64);
+
+    // Positive + negative twin for unbounded `decode_semantic_module_with_scratch`.
+    mutable raw: [u8; 4096];
+    mutable raw_layout: |expanded|::Layout;
+    let raw_len: u64 = put_empty_full_module(@mutable raw_layout, @mutable raw[..]);
+    |support|::require_true(raw_len > 8u64 && raw_len <= raw.length);
+    |support|::require_true(8u64 < raw_layout.proofs && raw_layout.proofs < raw_layout.machines && raw_layout.machines < raw_layout.length && raw_layout.length == raw_len);
+    mutable machines_col: [u8; 4096];
+    mutable blocks_col: [u8; 4096];
+    mutable operations_col: [u8; 4096];
+    mutable packed: [u8; 8192];
+    mutable page: |prefix|::PageScratch;
+    let parts: |rows|::Rows = |rows|::split(
+        @raw[raw_layout.machines..raw_layout.length],
+        @mutable machines_col[..],
+        @mutable blocks_col[..],
+        @mutable operations_col[..]
+    );
+    |support|::require_true(parts.valid && parts.machines <= machines_col.length && parts.blocks <= blocks_col.length && parts.operations <= operations_col.length);
+    let packed_len: u64 = |columns|::write(
+        @raw[..8u64],
+        @raw[8u64..raw_layout.proofs],
+        @raw[raw_layout.proofs..raw_layout.machines],
+        @machines_col[..parts.machines],
+        @blocks_col[..parts.blocks],
+        @operations_col[..parts.operations],
+        @mutable packed[..],
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..]
+    );
+    |support|::require_true(packed_len > 0u64 && packed_len <= packed.length);
+
+    mutable tables: |catalog|::ModuleCatalogTables;
+    mutable identity_slots: [|prefix|::IdentitySlot; 32];
+    mutable scalar_invariants: [|proof_crash|::InvariantSpan; 4];
+    mutable structural_types: [|structural|::StructuralRow; 4];
+    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 4];
+    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; 4];
+    mutable calling_policy_slice: [|access_calling|::CallingPolicyRequestRow; 4];
+    mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; 4];
+    mutable callable_contracts: [|callable_contract|::CallableContractRow; 4];
+    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; 4];
+    mutable machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; 4];
+    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; 4];
+    mutable declaration_contracts: [|callable_contract|::MachineContractSummary; 4];
+    mutable machine_rows: [|catalog|::MachineEntryRow; 4];
+    mutable descriptor_edges: [u64; 16];
+    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; 4];
+    mutable calling_signatures_scratch: [|access_calling|::CallingSignatureRow; 4];
+    mutable declaration_envelopes_scratch: [|callable_contract|::DeclarationEnvelopeRow; 4];
+
+    let semantic_ok: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module_with_scratch(
+        @packed[..packed_len],
+        @mutable identity_slots[..],
+        @mutable tables,
+        @mutable scalar_invariants[..],
+        @mutable structural_types[..],
+        @mutable boundary_machines[..],
+        @mutable calling_abi_signatures[..],
+        @mutable calling_policy_slice[..],
+        @mutable unoptimized_behavior[..],
+        @mutable callable_contracts[..],
+        @mutable callable_descriptors[..],
+        @mutable machine_envelopes[..],
+        @mutable boundary_envelopes[..],
+        @mutable declaration_contracts[..],
+        @mutable machine_rows[..],
+        @mutable descriptor_edges[..],
+        @mutable native_layouts[..],
+        @mutable calling_signatures_scratch[..],
+        @mutable declaration_envelopes_scratch[..]
+    );
+    |support|::require_true(semantic_ok.status == |codec|::CODEC_OK && semantic_ok.next == packed_len);
+
+    let semantic_truncated: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module_with_scratch(
+        @packed[..packed_len - 1u64],
+        @mutable identity_slots[..],
+        @mutable tables,
+        @mutable scalar_invariants[..],
+        @mutable structural_types[..],
+        @mutable boundary_machines[..],
+        @mutable calling_abi_signatures[..],
+        @mutable calling_policy_slice[..],
+        @mutable unoptimized_behavior[..],
+        @mutable callable_contracts[..],
+        @mutable callable_descriptors[..],
+        @mutable machine_envelopes[..],
+        @mutable boundary_envelopes[..],
+        @mutable declaration_contracts[..],
+        @mutable machine_rows[..],
+        @mutable descriptor_edges[..],
+        @mutable native_layouts[..],
+        @mutable calling_signatures_scratch[..],
+        @mutable declaration_envelopes_scratch[..]
+    );
+    |support|::require_true(semantic_truncated.status != |codec|::CODEC_OK && semantic_truncated.next == 0u64);
+
+    machine append_policy_requests(
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
+        row_index: u64,
+        row_count: u64
+    )
+        requires row_index <= row_count && row_count <= 4294967295u64
+        terminates by row_count - row_index
+        crashes? Trap
+    {
+        match row_index == row_count {
+            true -> {},
+            false -> {
+                |support|::put_bool(writer, buffer, true);
+                |support|::put_u32(writer, buffer, (row_index + 1u64) as u32);
+                |support|::put_string(writer, buffer, "p");
+                |support|::put_bool(writer, buffer, true);
+                |support|::put_u32(writer, buffer, 0u32);
+                append_policy_requests(writer, buffer, row_index + 1u64, row_count)
+            }
+        };
+    }
 }

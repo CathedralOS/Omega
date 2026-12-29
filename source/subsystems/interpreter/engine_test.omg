@@ -2373,7 +2373,7 @@ public machine test_launch_indexes_every_published_structural_type(
     terminates?
     crashes? Trap
 {
-    let cap: u64 = |catalog|::MAX_STRUCTURAL_TYPES;
+    let cap: u64 = |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS;
     mutable st_types: |dynamic_buffer|::DynamicBuffer<|publish|::PublishedStructuralTypeSpec> = alloc_dyn::<|publish|::PublishedStructuralTypeSpec>(cap);
     mutable st_reqs: |dynamic_buffer|::DynamicBuffer<|publish|::StructuralRequirementList> = alloc_dyn::<|publish|::StructuralRequirementList>(cap);
     mutable st_fields: |dynamic_buffer|::DynamicBuffer<|publish|::PublishedStructuralField> = alloc_dyn::<|publish|::PublishedStructuralField>(cap);
@@ -2433,7 +2433,7 @@ public machine test_launch_indexes_every_published_structural_type(
 
     // Supply scratch for one more row than the catalog holds. It
     // must reject the count before attempting to decode its payload.
-    mutable ids: [u64; |catalog|::MAX_STRUCTURAL_TYPES + 1];
+    mutable ids: [u64; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS + 1];
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], ids.length as u32);
     let overflow: |structural|::CatalogResult = |structural|::decode_structural_catalog(
@@ -2454,13 +2454,13 @@ public machine test_launch_indexes_every_published_structural_type(
         field: u64,
         index: u64
     )
-        requires index <= |catalog|::MAX_STRUCTURAL_TYPES
-        requires input.structural_fields.length >= |catalog|::MAX_STRUCTURAL_TYPES
-        requires input.structural_types.length >= |catalog|::MAX_STRUCTURAL_TYPES
-        terminates by |catalog|::MAX_STRUCTURAL_TYPES - index
+        requires index <= |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS
+        requires input.structural_fields.length >= |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS
+        requires input.structural_types.length >= |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS
+        terminates by |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS - index
         crashes? Trap
     {
-        match index < |catalog|::MAX_STRUCTURAL_TYPES {
+        match index < |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS {
             false -> {},
             true -> {
                 // Give each published type its own decimal name through T32767.
@@ -2503,7 +2503,7 @@ public machine test_launch_indexes_every_published_structural_type(
         scratch: @mutable |publish|::CanonicalPublishScratch,
         count: u64
     )
-        requires count > 0 && count <= |catalog|::MAX_STRUCTURAL_TYPES
+        requires count > 0 && count <= |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS
         terminates?
         crashes? Trap
     {

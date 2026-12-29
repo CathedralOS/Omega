@@ -98,7 +98,7 @@ machine allocate_inspect_catalog_buffers_tail(
 ) -> InspectCatalogOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: InspectCatalogOutcome = match |dynamic_buffer|::allocate_zeroed::<|callable_cat|::OptionalEnvelopeRow>(|catalog|::MAX_MACHINES) {
+    let outcome: InspectCatalogOutcome = match |dynamic_buffer|::allocate_zeroed::<|callable_cat|::OptionalEnvelopeRow>(|catalog|::DEFAULT_MACHINE_SLOTS) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|structural|::StructuralRow>(move structural_rows_buffer);
             |dynamic_buffer|::release::<|acatalog|::BoundaryMachineRow>(move boundary_machines_buffer);
@@ -107,7 +107,7 @@ machine allocate_inspect_catalog_buffers_tail(
             InspectCatalogOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as benv_buf } ->
-            match |dynamic_buffer|::allocate_zeroed::<|catalog|::MachineEntryRow>(|catalog|::MAX_MACHINES) {
+            match |dynamic_buffer|::allocate_zeroed::<|catalog|::MachineEntryRow>(|catalog|::DEFAULT_MACHINE_SLOTS) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|structural|::StructuralRow>(move structural_rows_buffer);
                     |dynamic_buffer|::release::<|acatalog|::BoundaryMachineRow>(move boundary_machines_buffer);
@@ -117,7 +117,7 @@ machine allocate_inspect_catalog_buffers_tail(
                     InspectCatalogOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as mach_buf } ->
-                    match |dynamic_buffer|::allocate_zeroed::<|layouts|::NativeLayoutRecordRow>(|catalog|::MAX_STRUCTURAL_TYPES) {
+                    match |dynamic_buffer|::allocate_zeroed::<|layouts|::NativeLayoutRecordRow>(|catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<|structural|::StructuralRow>(move structural_rows_buffer);
                             |dynamic_buffer|::release::<|acatalog|::BoundaryMachineRow>(move boundary_machines_buffer);
@@ -149,23 +149,23 @@ machine allocate_inspect_catalog_buffers(
 ) -> InspectCatalogOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: InspectCatalogOutcome = match |dynamic_buffer|::allocate_zeroed::<|structural|::StructuralRow>(|catalog|::MAX_STRUCTURAL_TYPES) {
+    let outcome: InspectCatalogOutcome = match |dynamic_buffer|::allocate_zeroed::<|structural|::StructuralRow>(|catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS) {
         |dynamic_buffer|::CreateOutcome::Failed -> InspectCatalogOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as st_buf } ->
-            match |dynamic_buffer|::allocate_zeroed::<|acatalog|::BoundaryMachineRow>(|catalog|::MAX_MACHINES) {
+            match |dynamic_buffer|::allocate_zeroed::<|acatalog|::BoundaryMachineRow>(|catalog|::DEFAULT_MACHINE_SLOTS) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|structural|::StructuralRow>(move st_buf);
                     InspectCatalogOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as bm_buf } ->
-                    match |dynamic_buffer|::allocate_zeroed::<|acatalog|::CallingAbiSignatureRow>(|catalog|::MAX_MACHINES) {
+                    match |dynamic_buffer|::allocate_zeroed::<|acatalog|::CallingAbiSignatureRow>(|catalog|::DEFAULT_MACHINE_SLOTS) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<|structural|::StructuralRow>(move st_buf);
                             |dynamic_buffer|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);
                             InspectCatalogOutcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as abi_buf } ->
-                            match |dynamic_buffer|::allocate_zeroed::<|callable_cat|::MachineDescriptorRow>(|catalog|::MAX_MACHINES) {
+                            match |dynamic_buffer|::allocate_zeroed::<|callable_cat|::MachineDescriptorRow>(|catalog|::DEFAULT_MACHINE_SLOTS) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                     |dynamic_buffer|::release::<|structural|::StructuralRow>(move st_buf);
                                     |dynamic_buffer|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);

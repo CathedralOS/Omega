@@ -10804,7 +10804,11 @@ public machine create_catalog_buffers(
 ) -> CatalogBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    create_catalog_buffers_with_capacity(|catalog|::MAX_STRUCTURAL_TYPES, |catalog|::MAX_MACHINES, |catalog|::MAX_CALLING_POLICY_REQUESTS)
+    create_catalog_buffers_with_capacity(
+        |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS,
+        |catalog|::DEFAULT_MACHINE_SLOTS,
+        |catalog|::DEFAULT_CALLING_POLICY_REQUEST_SLOTS
+    )
 }
 
 public machine create_empty_catalog_buffers(
@@ -10819,28 +10823,29 @@ public machine ensure_catalog_buffers(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match buffers.machines.length >= |catalog|::MAX_MACHINES {
+    let outcome: bool8 = match buffers.structural_types.length >= |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS && buffers.machines.length >= |catalog|::DEFAULT_MACHINE_SLOTS
+            && buffers.calling_policy_requests.length >= |catalog|::DEFAULT_CALLING_POLICY_REQUEST_SLOTS {
         true -> true,
         false ->
             |dynamic_buffer|::ensure_len_zeroed_in_place::<|structural_catalog|::StructuralRow>(
                 @mutable buffers.structural_types,
-                |catalog|::MAX_STRUCTURAL_TYPES
+                |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS
             ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|access_catalog|::BoundaryMachineRow>(
                 @mutable buffers.boundary_machines,
-                |catalog|::MAX_MACHINES
+                |catalog|::DEFAULT_MACHINE_SLOTS
             ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|access_catalog|::CallingAbiSignatureRow>(
                 @mutable buffers.calling_abi_signatures,
-                |catalog|::MAX_MACHINES
+                |catalog|::DEFAULT_MACHINE_SLOTS
             ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|access_catalog|::CallingPolicyRequestRow>(
                 @mutable buffers.calling_policy_requests,
-                |catalog|::MAX_CALLING_POLICY_REQUESTS
+                |catalog|::DEFAULT_CALLING_POLICY_REQUEST_SLOTS
             ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|callable_catalog|::CallableContractRow>(
                 @mutable buffers.callable_contracts,
-                |catalog|::MAX_MACHINES
+                |catalog|::DEFAULT_MACHINE_SLOTS
             ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|callable_catalog|::MachineDescriptorRow>(
                 @mutable buffers.callable_descriptors,
-                |catalog|::MAX_MACHINES
-            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|catalog|::MachineEntryRow>(@mutable buffers.machines, |catalog|::MAX_MACHINES)
+                |catalog|::DEFAULT_MACHINE_SLOTS
+            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|catalog|::MachineEntryRow>(@mutable buffers.machines, |catalog|::DEFAULT_MACHINE_SLOTS)
     };
     outcome
 }

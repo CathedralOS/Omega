@@ -39,20 +39,20 @@ use inspection/scalar_inspection.omg;
 use codec.omg as codec_entrypoint;
 
 public data TestCatalogSlices {
-    scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
-    structural_types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
-    boundary_machines: [|calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
-    calling_abi_signatures: [|calling|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
-    calling_policy_requests: [|calling|::CallingPolicyRequestRow; |catalog|::MAX_CALLING_POLICY_REQUESTS];
-    unoptimized_behavior: [|providers|::UnoptimizedBehaviorRow; |catalog|::MAX_MACHINES];
-    callable_contracts: [|callable_contract|::CallableContractRow; |catalog|::MAX_MACHINES];
-    callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
-    machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    declaration_contracts: [|callable_contract|::MachineContractSummary; |catalog|::MAX_MACHINES];
-    machines: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
-    descriptor_edges: [u64; |catalog|::MAX_OPERATIONS];
-    native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::DEFAULT_MACHINE_SLOTS];
+    structural_types: [|structural|::StructuralRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
+    boundary_machines: [|calling|::BoundaryMachineRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    calling_abi_signatures: [|calling|::CallingAbiSignatureRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    calling_policy_requests: [|calling|::CallingPolicyRequestRow; |catalog|::DEFAULT_CALLING_POLICY_REQUEST_SLOTS];
+    unoptimized_behavior: [|providers|::UnoptimizedBehaviorRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    callable_contracts: [|callable_contract|::CallableContractRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    declaration_contracts: [|callable_contract|::MachineContractSummary; |catalog|::DEFAULT_MACHINE_SLOTS];
+    machines: [|catalog|::MachineEntryRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    descriptor_edges: [u64; |catalog|::DEFAULT_OPERATION_SLOTS];
+    native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
 }
 
 public data ModuleInspectionTestBufs {

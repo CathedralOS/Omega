@@ -160,7 +160,7 @@ machine allocate_analyze_catalog_tail(
 ) -> AnalyzeCatalogBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AnalyzeCatalogBuffersOutcome = match allocate_zeroed_buffer::<|contracts|::OptionalEnvelopeRow>(|catalog|::MAX_MACHINES) {
+    let outcome: AnalyzeCatalogBuffersOutcome = match allocate_zeroed_buffer::<|contracts|::OptionalEnvelopeRow>(|catalog|::DEFAULT_MACHINE_SLOTS) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|structural|::StructuralRow>(move structural_rows_buffer);
             |dynamic_buffer|::release::<|acatalog|::BoundaryMachineRow>(move boundary_machines_buffer);
@@ -169,7 +169,7 @@ machine allocate_analyze_catalog_tail(
             AnalyzeCatalogBuffersOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as benv_buf } ->
-            match allocate_zeroed_buffer::<|catalog|::MachineEntryRow>(|catalog|::MAX_MACHINES) {
+            match allocate_zeroed_buffer::<|catalog|::MachineEntryRow>(|catalog|::DEFAULT_MACHINE_SLOTS) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|structural|::StructuralRow>(move structural_rows_buffer);
                     |dynamic_buffer|::release::<|acatalog|::BoundaryMachineRow>(move boundary_machines_buffer);
@@ -179,7 +179,7 @@ machine allocate_analyze_catalog_tail(
                     AnalyzeCatalogBuffersOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as mach_buf } ->
-                    match allocate_zeroed_buffer::<|layouts|::NativeLayoutRecordRow>(|catalog|::MAX_STRUCTURAL_TYPES) {
+                    match allocate_zeroed_buffer::<|layouts|::NativeLayoutRecordRow>(|catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<|structural|::StructuralRow>(move structural_rows_buffer);
                             |dynamic_buffer|::release::<|acatalog|::BoundaryMachineRow>(move boundary_machines_buffer);
@@ -211,23 +211,23 @@ machine allocate_analyze_catalog(
 ) -> AnalyzeCatalogBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AnalyzeCatalogBuffersOutcome = match allocate_zeroed_buffer::<|structural|::StructuralRow>(|catalog|::MAX_STRUCTURAL_TYPES) {
+    let outcome: AnalyzeCatalogBuffersOutcome = match allocate_zeroed_buffer::<|structural|::StructuralRow>(|catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS) {
         |dynamic_buffer|::CreateOutcome::Failed -> AnalyzeCatalogBuffersOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as st_buf } ->
-            match allocate_zeroed_buffer::<|acatalog|::BoundaryMachineRow>(|catalog|::MAX_MACHINES) {
+            match allocate_zeroed_buffer::<|acatalog|::BoundaryMachineRow>(|catalog|::DEFAULT_MACHINE_SLOTS) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|structural|::StructuralRow>(move st_buf);
                     AnalyzeCatalogBuffersOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as bm_buf } ->
-                    match allocate_zeroed_buffer::<|acatalog|::CallingAbiSignatureRow>(|catalog|::MAX_MACHINES) {
+                    match allocate_zeroed_buffer::<|acatalog|::CallingAbiSignatureRow>(|catalog|::DEFAULT_MACHINE_SLOTS) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<|structural|::StructuralRow>(move st_buf);
                             |dynamic_buffer|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);
                             AnalyzeCatalogBuffersOutcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as abi_buf } ->
-                            match allocate_zeroed_buffer::<|contracts|::MachineDescriptorRow>(|catalog|::MAX_MACHINES) {
+                            match allocate_zeroed_buffer::<|contracts|::MachineDescriptorRow>(|catalog|::DEFAULT_MACHINE_SLOTS) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                     |dynamic_buffer|::release::<|structural|::StructuralRow>(move st_buf);
                                     |dynamic_buffer|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);
@@ -1815,9 +1815,9 @@ machine run_with_views_g3(
                 false -> 1i32,
                 true -> {
                     match views.acc_units.length >= 512u64 && views.acc_transfers.length >= 2048u64 && views.acc_pending.length >= 2048u64 && views.regions.offsets.length >= (caps.blocks + 1u64)
-                            && views.regions.members.length >= caps.blocks && views.regions.slots.length >= caps.blocks && views.structural_types.length >= |catalog|::MAX_STRUCTURAL_TYPES
-                            && views.boundary_machines.length >= |catalog|::MAX_MACHINES && views.calling_abi_signatures.length >= |catalog|::MAX_MACHINES
-                            && views.machines.length >= |catalog|::MAX_MACHINES && views.native_layouts.length >= |catalog|::MAX_STRUCTURAL_TYPES {
+                            && views.regions.members.length >= caps.blocks && views.regions.slots.length >= caps.blocks && views.structural_types.length >= summary.counts.structural_type_count
+                            && views.boundary_machines.length >= summary.counts.boundary_machine_count && views.calling_abi_signatures.length >= summary.counts.calling_abi_signature_count
+                            && views.machines.length >= summary.counts.machine_count && views.native_layouts.length >= summary.counts.native_layout_record_count {
                         false -> 1i32,
                         true ->
                             blocks? run_analysis_on_module(

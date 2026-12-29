@@ -199,13 +199,13 @@ data Workspace {
     metadata: |publication|::PublishedEntryMetadata;
     tables: |catalog|::ModuleCatalogTables;
     names: [|prefix|::IdentitySlot; |prefix|::DEFAULT_IDENTITY_SLOTS];
-    types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
-    boundaries: [|calls|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
-    signatures: [|calls|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
-    descriptors: [|contracts|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
-    envelopes: [|contracts|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    machines: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
-    layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    types: [|structural|::StructuralRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
+    boundaries: [|calls|::BoundaryMachineRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    signatures: [|calls|::CallingAbiSignatureRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    descriptors: [|contracts|::MachineDescriptorRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    envelopes: [|contracts|::OptionalEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    machines: [|catalog|::MachineEntryRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
     encoder: |digest|::DomainDigestEncoder;
 }
 
