@@ -48,7 +48,7 @@ public data SyncBorrowsAndSharedMutScalarConfig [copy] {
     native_return_path_start: u64;
     native_return_path_len: u64;
     require_non_escaping_native_return: bool8;
-    address_call: |returned_addresses|::AddressCall;
+    address_call: |returned_addresses|::FlatAddressCall;
     require_exact_returned_addresses: bool8;
     shared_root_type_id: u32;
     allow_inline_shared_mutation: bool8;
@@ -117,20 +117,19 @@ machine all_materialized_loans_backed(
 }
 
 machine find_escaping_returned_storage(
-    returned: @|returned_addresses|::ReturnedActuals,
+    returned_storage: @[|returned_addresses|::FlatStorage],
     storage_index: u64
 ) -> u8
-    requires returned.storage_count <= 8u64
-    requires storage_index <= returned.storage_count
-    terminates by returned.storage_count - storage_index
+    requires storage_index <= returned_storage.length
+    terminates by returned_storage.length - storage_index
 {
-    let outcome: u8 = match storage_index == returned.storage_count {
+    let outcome: u8 = match storage_index == returned_storage.length {
         true -> |returned_addresses|::STORAGE_BORROWED,
         false -> {
-            let entry_kind: u8 = returned.storage[storage_index].kind;
+            let entry_kind: u8 = returned_storage[storage_index].kind;
             match entry_kind != |returned_addresses|::STORAGE_BORROWED {
                 true -> entry_kind,
-                false -> find_escaping_returned_storage(returned, storage_index + 1u64)
+                false -> find_escaping_returned_storage(returned_storage, storage_index + 1u64)
             }
         }
     };
@@ -267,15 +266,35 @@ public machine verify_native_borrows_escape_and_shared_mutation_slices(
     native_homes: @[|native_borrows|::HomeRow],
     native_segments: @[|native_borrows|::SegmentRow],
     returned_summary_header: @mutable |returned_addresses|::SummaryTableHeader,
-    returned_summaries: @mutable [|returned_addresses|::SummaryEntry],
+    returned_summaries: @mutable [|returned_addresses|::FlatSummaryEntry],
     returned_slots: @mutable [u64],
-    returned_bodies: @[|returned_addresses|::AddressReturnBody],
+    returned_summary_storage: @mutable [|returned_addresses|::FlatStorageInput],
+    returned_summary_parameters: @mutable [u64],
+    returned_summary_paths: @mutable [u64],
+    returned_summary_cursor: @mutable |returned_addresses|::FlatArenaCursor,
+    returned_bodies: @[|returned_addresses|::FlatAddressReturnBody],
+    returned_body_formals: @[u64],
+    returned_body_results: @[u64],
+    returned_body_defs: @[|returned_addresses|::FlatAddressDefinition],
+    returned_incoming_has_value: @[bool8],
+    returned_incoming_values: @[u64],
+    returned_call_scalars: @[u64],
+    returned_call_storage: @[|returned_addresses|::FlatStorage],
+    returned_input_paths: @[u64],
+    returned_trace_stack: @mutable [u64],
+    returned_trace_visited: @mutable [bool8],
+    returned_trace_params: @mutable [u64],
+    returned_trace_sources: @mutable [|returned_addresses|::FlatStorage],
+    returned_trace_paths: @mutable [u64],
     returned_active_scratch: @mutable [bool8],
     returned_active_slots_scratch: @mutable [u64],
     returned_edges_scratch: @mutable [|returned_addresses|::AddressCallEdge],
     returned_discover_scratch: @mutable [u64],
     returned_in_work_scratch: @mutable [bool8],
     returned_queue_scratch: @mutable [u64],
+    returned_out_values: @mutable [u64],
+    returned_out_storage: @mutable [|returned_addresses|::FlatStorage],
+    returned_out_paths: @mutable [u64],
     shared_types: @[|shared_mutation|::SharedMutTypeRow],
     shared_fields: @[|shared_mutation|::SharedMutFieldRow],
     shared_mut_frames_scratch: @mutable [|shared_mutation|::MutFrame],
@@ -306,21 +325,43 @@ public machine verify_native_borrows_escape_and_shared_mutation_slices(
                         reason: |refusals|::SemanticVerifyRefusal::ReturnedAddressEscapesLocal { storage_kind: |returned_addresses|::STORAGE_LOCAL }
                     },
                 false -> {
-                    let resolved_actuals: |returned_addresses|::ReturnedActuals = |returned_addresses|::resolve_returned_actuals_slice(
+                    let resolved_actuals: |returned_addresses|::FlatReturnedActuals = |returned_addresses|::resolve_returned_actuals_flat_slice(
                         returned_summary_header,
                         returned_summaries,
                         returned_slots,
+                        returned_summary_storage,
+                        returned_summary_parameters,
+                        returned_summary_paths,
+                        returned_summary_cursor,
                         returned_bodies,
+                        returned_body_formals,
+                        returned_body_results,
+                        returned_body_defs,
+                        returned_incoming_has_value,
+                        returned_incoming_values,
+                        returned_call_scalars,
+                        returned_call_storage,
+                        returned_input_paths,
                         @config.address_call,
+                        returned_trace_stack,
+                        returned_trace_visited,
+                        returned_trace_params,
+                        returned_trace_sources,
+                        returned_trace_paths,
                         returned_active_scratch,
                         returned_active_slots_scratch,
                         returned_edges_scratch,
                         returned_discover_scratch,
                         returned_in_work_scratch,
-                        returned_queue_scratch
+                        returned_queue_scratch,
+                        returned_out_values,
+                        returned_out_storage,
+                        returned_out_paths
                     );
-                    let escaped_kind: u8 = match resolved_actuals.storage_count <= 8u64 {
-                        true -> find_escaping_returned_storage(@resolved_actuals, 0u64),
+                    let out_start: u64 = resolved_actuals.storage_start;
+                    let out_count: u64 = resolved_actuals.storage_count;
+                    let escaped_kind: u8 = match out_start <= returned_out_storage.length && out_count <= returned_out_storage.length - out_start {
+                        true -> find_escaping_returned_storage(@returned_out_storage[out_start..out_start + out_count], 0u64),
                         false -> |returned_addresses|::STORAGE_OPAQUE
                     };
                     let address_escapes: bool8 = resolved_actuals.expired || resolved_actuals.opaque || escaped_kind != |returned_addresses|::STORAGE_BORROWED

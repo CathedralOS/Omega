@@ -606,7 +606,8 @@ public machine analyze_complexity_paths(
     requires initial_length_count <= initial_lengths.length
     requires initial_length_count <= 8u64
 {
-    let outcome: |complexity_paths|::WalkOutcome = match config.depth_limit == 0u64 || config.depth_limit > |complexity_work|::MAX_DEPTH || config.max_steps == 0u64 {
+    let outcome: |complexity_paths|::WalkOutcome = match config.depth_limit == 0u64 || config.depth_limit > |complexity_work|::WALK_DEPTH_LIMIT
+            || config.max_steps == 0u64 {
         true ->
             |complexity_paths|::WalkOutcome {
                 status: |complexity_work|::STATUS_LIMIT,
@@ -682,7 +683,8 @@ public machine analyze_complexity_paths_pooled(
     requires initial_argument_count <= initial_arguments.length
     requires initial_length_count <= initial_lengths.length
 {
-    let outcome: |complexity_paths|::WalkOutcome = match config.depth_limit == 0u64 || config.depth_limit > |complexity_work|::MAX_DEPTH || config.max_steps == 0u64 {
+    let outcome: |complexity_paths|::WalkOutcome = match config.depth_limit == 0u64 || config.depth_limit > |complexity_work|::WALK_DEPTH_LIMIT
+            || config.max_steps == 0u64 {
         true ->
             |complexity_paths|::WalkOutcome {
                 status: |complexity_work|::STATUS_LIMIT,

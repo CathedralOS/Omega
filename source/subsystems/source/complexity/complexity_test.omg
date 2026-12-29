@@ -372,7 +372,7 @@ public machine test_work_algebra_channels_and_report_review()
     require_true(total.status == |work_algebra|::STATUS_OK && total.bound.has_maximum && total.bound.maximum == 12u64);
 
     // 2. Mirrors `work.rs::tests::scalar_transfers_cannot_grow_expressions_indefinitely`.
-    let full_input: |work_algebra|::WorkBound = |work_algebra|::bound_input(|work_algebra|::MAX_EXPRESSION_BYTES, 7u64, false, 0u64);
+    let full_input: |work_algebra|::WorkBound = |work_algebra|::bound_input(|work_algebra|::EXPRESSION_BYTE_LIMIT, 7u64, false, 0u64);
     let steps_ok: |work_algebra|::StepsOutcome = |work_algebra|::bound_storage_steps(full_input);
     require_true(steps_ok.status == |work_algebra|::STATUS_OK && steps_ok.steps == 128u64);
     let steps_limit: |work_algebra|::StepsOutcome = |work_algebra|::bound_storage_steps(|work_algebra|::bound_reduced(full_input));

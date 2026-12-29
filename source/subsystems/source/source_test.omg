@@ -480,7 +480,7 @@ public machine test_canonical_complexity_pipeline_twins(
     crashes? Trap
 {
     require_true(|source_facade|::resolve_complexity_analysis_limit(false, 0u64) == |complexity_algebra|::DEFAULT_ANALYSIS_LIMIT);
-    require_true(|source_facade|::resolve_complexity_analysis_limit(true, 999999999u64) == |complexity_algebra|::MAX_ANALYSIS_LIMIT);
+    require_true(|source_facade|::resolve_complexity_analysis_limit(true, 999999999u64) == |complexity_algebra|::ANALYSIS_STEP_LIMIT_CEILING);
     require_true(|source_facade|::compare_complexity_budget(10u64, 20u64) == |complexity_algebra|::BUDGET_COVERED);
     require_true(|source_facade|::compare_complexity_budget(25u64, 20u64) == |complexity_algebra|::BUDGET_ABOVE_NOT_ESTABLISHED);
 
