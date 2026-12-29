@@ -26,6 +26,9 @@ use engine/assembly_checks.omg;
 use engine/verdict_checks.omg;
 use invocations/crash_contracts.omg;
 use invocations/unsafe_atoms.omg;
+use invocations/callback_contracts.omg;
+use {stage06_effects}/static_reach.omg as s6_static_reach;
+use {stage06_verdict_checks}/witnesses.omg as s6_witnesses;
 
 // The dense proof columns are clear before the machine workspace
 // becomes live. Their reset storage need not share this stack frame.
@@ -271,7 +274,11 @@ machine check_machines_with_prior(
         false -> {}
     };
     let has_mask: bool8 = mask_well_formed && prior_reused_mask.length == machine_count && (prior_abi_rev_hdr.row_count as u64) == machine_count;
-    let reused_count: u64 = match has_mask {
+    match has_mask && |cverdict|::is_ok(verdict) && machine_count <= program.machines.length {
+        true -> verify_reused_machine_carried_shapes(program, prior_reused_mask, 0u64, machine_count, verdict),
+        false -> {}
+    };
+    let reused_count: u64 = match has_mask && |cverdict|::is_ok(verdict) {
         true -> count_reused_slots(prior_reused_mask, machine_count, 0u64, 0u64),
         false -> 0u64
     };
@@ -394,6 +401,10 @@ machine finish_checks(
                 false -> {}
             };
         }
+    };
+    match |cverdict|::is_ok(verdict) && program.callback_delegation_count > 0u64 {
+        true -> check_all_callback_delegations(program, facts, machine_count, workspace, verdict),
+        false -> {}
     };
     |unsafe_atoms|::export_machine_unsafe_atoms(program, facts, machine_count, include_prior, verdict);
     match workspace.unproved_count <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
@@ -1978,4 +1989,371 @@ machine clamp_u64_to_u32(
         false -> 4294967295u32
     };
     result
+}
+
+// ============================================================================
+// WC-S06-HUB2: `#30182` Callback delegations (HO-02), static call reach
+// (`resolve_call_reach_into`), and carried-form compatibility
+// (`verify_carried_form_compatibility`) hub wiring.
+// ============================================================================
+
+machine mc_service_row_to_mask(
+    symbols: @[u64],
+    index: u64,
+    acc: u64
+) -> u64
+    requires index <= symbols.length
+    terminates by symbols.length - index
+{
+    transition {
+        index >= symbols.length -> acc,
+        symbols[index] < 63u64 -> mc_service_row_to_mask(symbols, index + 1u64, acc | (1u64 << symbols[index])),
+        _ -> mc_service_row_to_mask(symbols, index + 1u64, acc)
+    }
+}
+
+machine build_owner_ceiling_summary(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    machine_id: u32,
+    workspace: @|check_workspace|::MachineCheckWorkspace
+) -> |callback_contracts|::CallerCeilingSummary {
+    let slot: u64 = (machine_id as u64) -| 1u64;
+    let valid_machine: bool8 = machine_id > 0u32 && slot < (program.machine_count as u64) && slot < program.machines.length;
+    let owner_sym: u64 = match valid_machine {
+        true -> |lowered_program|::machines_at(program, slot).sym_id as u64,
+        false -> 0u64
+    };
+    let has_sym: bool8 = owner_sym > 0u64 && owner_sym <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT;
+    let sym_contract: |lowered_types|::CallableContract = match has_sym {
+        true -> |lowered_types|::callable_contract_at(facts, owner_sym - 1u64),
+        false -> |lowered_types|::CallableContract { .. }
+    };
+    let owner_wait: |lowered_types|::WaitingContract = match has_sym {
+        true -> |lowered_types|::waiting_at(facts, owner_sym - 1u64),
+        false -> |lowered_types|::WaitingContract { .. }
+    };
+    let owner_may_diverge: bool8 = sym_contract.may_diverge || (valid_machine && slot < program.machine_meta.length && |lowered_program|::progress_at(
+        program,
+        slot
+    ).may_diverge);
+    let crash_contract: |check_workspace|::CrashContract = |crash_contracts|::contract_for(workspace, machine_id);
+    let trap_bit: u8 = match crash_contract.trap.may_crash {
+        true -> |lowered_types|::BOUNDARY_CRASH_TRAP,
+        false -> 0u8
+    };
+    let abort_bit: u8 = match crash_contract.abort.may_crash {
+        true -> |lowered_types|::BOUNDARY_CRASH_ABORT,
+        false -> 0u8
+    };
+    let sym_crash_bits: u8 = match has_sym {
+        true -> |lowered_types|::boundary_crash_at(facts, owner_sym - 1u64),
+        false -> 0u8
+    };
+    let authored_reach: bool8 = valid_machine && |lowered_program|::service_row_authored(@program.reach, slot);
+    let owner_mask: u64 = match valid_machine {
+        true -> mc_service_row_to_mask(|lowered_program|::service_row_symbols(@program.reach, slot), 0u64, 0u64),
+        false -> 0u64
+    };
+    |callback_contracts|::CallerCeilingSummary {
+        may_diverge: owner_may_diverge,
+        suspend_modality: owner_wait.suspend_modality,
+        block_modality: owner_wait.block_modality,
+        allowed_crashes: trap_bit | abort_bit | sym_crash_bits,
+        has_explicit_service_ceiling: authored_reach || sym_contract.service_reach_is_explicit,
+        service_mask: owner_mask
+    }
+}
+
+machine delegation_machine_seen_before(
+    program: @|lowered_program|::LoweredProgram,
+    target_machine_id: u32,
+    cursor: u64,
+    limit: u64
+) -> bool8
+    requires cursor <= limit && limit <= program.callback_delegations.length
+    terminates by limit - cursor
+{
+    let in_range: bool8 = cursor < limit;
+    let matches_here: bool8 = match in_range {
+        true -> |lowered_program|::callback_delegations_at(program, cursor).machine_id == target_machine_id,
+        false -> false
+    };
+    transition {
+        cursor >= limit -> false,
+        matches_here -> true,
+        _ -> delegation_machine_seen_before(program, target_machine_id, cursor + 1u64, limit)
+    }
+}
+
+// Enforces all `program.callback_delegations` rows (HO-02), failing closed on
+// truncated storage, out-of-range owner `machine_id`, invalid axes, or uncovered effects.
+machine check_all_callback_delegations(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    machine_count: u64,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    transition program.callback_delegation_count > program.callback_delegations.length {
+        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, 0u32, 0u32, 0u32, 0u32),
+        false -> step_delegation_rows(program, facts, machine_count, 0u64, program.callback_delegation_count, workspace, verdict)
+    }
+
+    machine step_delegation_rows(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        machine_count: u64,
+        index: u64,
+        limit: u64,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        requires index <= limit && limit <= program.callback_delegations.length
+        terminates by limit - index
+    {
+        match index < limit && |cverdict|::is_ok(verdict) {
+            false -> {},
+            true -> {
+                let row: |lowered_program|::LoweredCallbackDelegation = |lowered_program|::callback_delegations_at(program, index);
+                match row.machine_id == 0u32 || (row.machine_id as u64) > machine_count {
+                    true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, row.machine_id, 0u32, 0u32, row.axis as u32),
+                    false ->
+                        match !delegation_machine_seen_before(program, row.machine_id, 0u64, index) {
+                            true -> {
+                                let owner_ceiling: |callback_contracts|::CallerCeilingSummary = build_owner_ceiling_summary(
+                                    program,
+                                    facts,
+                                    row.machine_id,
+                                    workspace
+                                );
+                                |callback_contracts|::check_callback_delegations(program, facts, row.machine_id, owner_ceiling, verdict);
+                            },
+                            false -> {}
+                        }
+                };
+            }
+        };
+        let still_ok: bool8 = |cverdict|::is_ok(verdict);
+        transition index < limit && still_ok {
+            true -> step_delegation_rows(program, facts, machine_count, index + 1u64, limit, workspace, verdict),
+            false -> {}
+        }
+    }
+}
+
+machine verify_reused_machine_carried_shapes(
+    program: @|lowered_program|::LoweredProgram,
+    mask: @[u8],
+    slot: u64,
+    limit: u64,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires slot <= limit && limit <= mask.length && limit <= program.machines.length
+    terminates by limit - slot
+{
+    match slot < limit && |cverdict|::is_ok(verdict) {
+        false -> {},
+        true ->
+            match mask[slot] == 1u8 {
+                true -> {
+                    let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, slot);
+                    let shape: |s6_witnesses|::CarriedFormShape = |s6_witnesses|::CarriedFormShape {
+                        template_id: slot + 1u64,
+                        block_count: row.block_count as u64,
+                        param_count: row.param_count as u64,
+                        examined_ok: true
+                    };
+                    _ = verify_carried_form_verdict(clamp_u64_to_u32(slot + 1u64), shape, shape, verdict);
+                },
+                false -> {}
+            }
+    };
+    let still_ok: bool8 = |cverdict|::is_ok(verdict);
+    transition slot < limit && still_ok {
+        true -> verify_reused_machine_carried_shapes(program, mask, slot + 1u64, limit, verdict),
+        false -> {}
+    }
+}
+
+machine allowed_services_contains(
+    allowed: @[u64],
+    index: u64,
+    target: u64
+) -> bool8
+    requires index <= allowed.length
+    terminates by allowed.length - index
+{
+    transition {
+        index >= allowed.length -> false,
+        allowed[index] == target -> true,
+        _ -> allowed_services_contains(allowed, index + 1u64, target)
+    }
+}
+
+machine find_uncovered_resolved_service(
+    resolved: @[u64],
+    allowed: @[u64],
+    index: u64,
+    limit: u64
+) -> u64
+    requires index <= limit && limit <= resolved.length
+    terminates by limit - index
+{
+    let in_range: bool8 = index < limit;
+    let service: u64 = match in_range {
+        true -> resolved[index],
+        false -> 0u64
+    };
+    let uncovered: bool8 = match in_range {
+        true -> !allowed_services_contains(allowed, 0u64, service),
+        false -> false
+    };
+    transition {
+        index >= limit -> 0u64,
+        uncovered -> service,
+        _ -> find_uncovered_resolved_service(resolved, allowed, index + 1u64, limit)
+    }
+}
+
+// Wires `#30182` `static_reach::resolve_call_reach_into` directly into Stage 06
+// verdict refusal recording (`CHECK_REFUSAL_INVALID_POLICY`).
+public machine verify_call_reach_verdict(
+    caller_machine_id: u32,
+    site_block: u32,
+    site_inst: u32,
+    callee: u64,
+    has_required_contract: bool8,
+    caller_has_ceiling: bool8,
+    caller_allowed_services: @[u64],
+    summaries: @[|s6_static_reach|::StaticReachSummaryRow],
+    summary_concrete_pool: @[u64],
+    summary_param_pool: @[u64],
+    applications: @[|s6_static_reach|::StaticReachCallAppRow],
+    arguments: @[|s6_static_reach|::StaticReachCallArgRow],
+    arg_service_pool: @[u64],
+    arg_forwarded_pool: @[u64],
+    ceilings: @[|s6_static_reach|::RequirementReachCeilingRow],
+    ceiling_service_pool: @[u64],
+    out_services: @mutable [u64],
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) -> |s6_static_reach|::CallReachOutcome
+    ensures result.service_count <= out_services.length
+{
+    let outcome: |s6_static_reach|::CallReachOutcome = |s6_static_reach|::resolve_call_reach_into(
+        caller_machine_id as u64,
+        site_block as u64,
+        site_inst as u64,
+        callee,
+        has_required_contract,
+        summaries,
+        summary_concrete_pool,
+        summary_param_pool,
+        applications,
+        arguments,
+        arg_service_pool,
+        arg_forwarded_pool,
+        ceilings,
+        ceiling_service_pool,
+        out_services
+    );
+    match outcome.status == |s6_static_reach|::CALL_REACH_OK {
+        true ->
+            match caller_has_ceiling {
+                true ->
+                    match outcome.open {
+                        true ->
+                            |cverdict|::record_refusal(
+                                verdict,
+                                |cverdict|::CHECK_REFUSAL_INVALID_POLICY,
+                                caller_machine_id,
+                                site_block,
+                                site_inst,
+                                clamp_u64_to_u32(callee)
+                            ),
+                        false -> {
+                            let uncovered: u64 = find_uncovered_resolved_service(out_services, caller_allowed_services, 0u64, outcome.service_count);
+                            match uncovered != 0u64 {
+                                true ->
+                                    |cverdict|::record_refusal(
+                                        verdict,
+                                        |cverdict|::CHECK_REFUSAL_INVALID_POLICY,
+                                        caller_machine_id,
+                                        site_block,
+                                        site_inst,
+                                        clamp_u64_to_u32(uncovered)
+                                    ),
+                                false -> {}
+                            };
+                        }
+                    },
+                false -> {}
+            },
+        false ->
+            match outcome.status == |s6_static_reach|::CALL_REACH_NONE {
+                true -> {},
+                false ->
+                    |cverdict|::record_refusal(
+                        verdict,
+                        |cverdict|::CHECK_REFUSAL_INVALID_POLICY,
+                        caller_machine_id,
+                        site_block,
+                        site_inst,
+                        clamp_u64_to_u32(callee)
+                    )
+            }
+    };
+    outcome
+}
+
+// Wires `#30182` `witnesses::verify_carried_form_compatibility` directly into
+// Stage 06 verdict refusal recording (`CHECK_REFUSAL_INVALID_POLICY`).
+public machine verify_carried_form_verdict(
+    machine_id: u32,
+    specialized: |s6_witnesses|::CarriedFormShape,
+    generic_form: |s6_witnesses|::CarriedFormShape,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) -> bool8 {
+    let ok: bool8 = |s6_witnesses|::verify_carried_form_compatibility(specialized, generic_form);
+    match ok {
+        true -> {},
+        false ->
+            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, machine_id, 0u32, 0u32, clamp_u64_to_u32(specialized.template_id))
+    };
+    ok
+}
+
+// Batch fail-closed carried-form compatibility gate matching `Carry::new`.
+public machine check_carried_forms_batch(
+    specialized: @[|s6_witnesses|::CarriedFormShape],
+    generic_forms: @[|s6_witnesses|::CarriedFormShape],
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    transition specialized.length != generic_forms.length {
+        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, 0u32, 0u32, 0u32, 0u32),
+        false -> step_carried_batch(specialized, generic_forms, 0u64, specialized.length, verdict)
+    }
+
+    machine step_carried_batch(
+        specialized: @[|s6_witnesses|::CarriedFormShape],
+        generic_forms: @[|s6_witnesses|::CarriedFormShape],
+        index: u64,
+        limit: u64,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        requires index <= limit && limit <= specialized.length && limit <= generic_forms.length
+        terminates by limit - index
+    {
+        match index < limit && |cverdict|::is_ok(verdict) {
+            false -> {},
+            true -> {
+                _ = verify_carried_form_verdict(clamp_u64_to_u32(index + 1u64), specialized[index], generic_forms[index], verdict);
+            }
+        };
+        let still_ok: bool8 = |cverdict|::is_ok(verdict);
+        transition index < limit && still_ok {
+            true -> step_carried_batch(specialized, generic_forms, index + 1u64, limit, verdict),
+            false -> {}
+        }
+    }
 }
