@@ -559,6 +559,84 @@ machine valid_scalar_view(
     outcome
 }
 
+machine has_zero_u64_offset(
+    input: @|canon|::CanonicalPublishInput,
+    first_operation_index: u64,
+    remaining_operations: u64,
+    offset_value_id: u64
+) -> bool8
+    terminates by remaining_operations
+{
+    let outcome: bool8 = match {
+        remaining_operations == 0u64 || first_operation_index >= input.op_count || first_operation_index >= input.ops.length -> false,
+        _ -> {
+            let candidate: |scalar|::ScalarOperation = input.ops[first_operation_index];
+            let is_zero: bool8 = candidate.kind == |scalar|::INTEGER_CONSTANT && candidate.constant == 0u64 && candidate.constant_high == 0u64
+                && candidate.result.id == offset_value_id && |scalar|::same_type(candidate.result.scalar_type, |scalar|::unsigned_type(64));
+            match is_zero {
+                true -> true,
+                false -> has_zero_u64_offset(input, first_operation_index + 1u64, remaining_operations - 1u64, offset_value_id)
+            }
+        }
+    };
+    outcome
+}
+
+// Plain storage views (`STORAGE_VIEW_PLAIN`, `view.id_b == 0`) reinterpret an
+// aggregate or fixed-range slice with a captured zero `u64` offset value and no
+// separate `stored_scalar` wire tag.
+machine valid_plain_storage_view(
+    input: @|canon|::CanonicalPublishInput,
+    owner: |canon|::PublishedMachineSpec,
+    first: u64,
+    preceding: u64,
+    producer: u64,
+    view: |canon|::PublishedStructOp
+) -> bool8 {
+    let argument: u64 = view.first_a as u64;
+    let destination: u64 = view.result_idx as u64;
+    let outcome: bool8 = match {
+        preceding == 0u64 || first > input.ops.length || preceding > input.ops.length - first -> false,
+        view.id_a == 0u64 || view.count_a != 1u32 || argument >= input.struct_arg_count || argument >= input.struct_args.length -> false,
+        view.result_kind != |bwire|::TAG_OP_RESULT_STRUCTURAL || destination >= input.struct_op_result_count || destination >= input.struct_op_results.length ->
+            false,
+        _ -> {
+            let source: |canon|::PublishedStructArg = input.struct_args[argument];
+            let result: |canon|::PublishedStructOpResult = input.struct_op_results[destination];
+            let start: u64 = owner.first_structural_place as u64;
+            let count: u64 = owner.structural_place_count as u64;
+            let access_ok: bool8 = source.access == |decl_tags|::ACCESS_SHARED_BORROW || source.access == |decl_tags|::ACCESS_MUTABLE_BORROW || source.access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW;
+            match {
+                !access_ok || source.place_id == 0u64 || source.place_id == result.place_id -> false,
+                result.multiplicity != |decl_tags|::MULTIPLICITY_AFFINE -> false,
+                result.structural_type == 0u64 || result.structural_type > input.structural_type_count || result.structural_type > input.structural_types.length ->
+                    false,
+                !operation_result_home(input, result, producer, start, count) -> false,
+                !has_zero_u64_offset(input, first, preceding, view.id_a) -> false,
+                _ -> {
+                    let row: |canon|::PublishedStructuralTypeSpec = input.structural_types[result.structural_type - 1u64];
+                    row.id == result.structural_type && row.shape_tag == |stype|::TAG_REFERENCE && row.has_target_access && row.target_access == source.access
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine valid_storage_view(
+    input: @|canon|::CanonicalPublishInput,
+    owner: |canon|::PublishedMachineSpec,
+    first: u64,
+    preceding: u64,
+    producer: u64,
+    view: |canon|::PublishedStructOp
+) -> bool8 {
+    transition view.id_b == 0u64 {
+        true -> valid_plain_storage_view(input, owner, first, preceding, producer, view),
+        false -> valid_scalar_view(input, owner, first, preceding, producer, view)
+    }
+}
+
 // The checked publisher emits a fresh length immediately before each
 // access. Both operations share one argument row, including its path.
 machine measured_source(
@@ -796,7 +874,7 @@ machine validate_one_struct_op(
                                         @mutable sarg
                                     ),
                                 sop.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE ->
-                                    valid_scalar_view(input, input.machines[m_idx], first_operation_index, preceding, operation.id, sop) && |operand_paths|::materialize_struct_arg(
+                                    valid_storage_view(input, input.machines[m_idx], first_operation_index, preceding, operation.id, sop) && |operand_paths|::materialize_struct_arg(
                                         input,
                                         fa,
                                         @mutable sarg

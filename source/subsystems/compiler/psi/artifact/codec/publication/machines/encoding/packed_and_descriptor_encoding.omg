@@ -42,7 +42,8 @@ public const FX_STATE_RESTORE: u8 = 1u8;
 
 public const MIN_RELOAD_GDT_ENTRIES: u64 = 1u64;
 public const MIN_TASK_GDT_ENTRIES: u64 = 2u64;
-public const MAX_GDT_ENTRIES: u64 = 8192u64;
+// x86-64 GDTR architectural limit: 65,536 bytes / 8 bytes per descriptor.
+public const X86_GDT_DESCRIPTOR_LIMIT: u64 = 8192u64;
 
 public const OP_PACKED_INTEGER_BINARY: u8 = 142u8;
 public const OP_PACKED_INTEGER_UNARY: u8 = 143u8;
@@ -513,7 +514,7 @@ public machine encode_activate_task_register(
     );
     let outcome: u8 = match {
         service_id == 0u64 || selector_id == 0u64 -> |decl_err|::CODEC_ERR_ZERO_IDENTITY,
-        entries < MIN_TASK_GDT_ENTRIES || entries > MAX_GDT_ENTRIES -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        entries < MIN_TASK_GDT_ENTRIES || entries > X86_GDT_DESCRIPTOR_LIMIT -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
         gdt_size == 0u64 || ts_size == 0u64 || scratch_size == 0u64 || !access_ok -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
         total_size == 0u64 || !has_capacity(writer.offset, output_bytes.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
@@ -599,7 +600,7 @@ public machine encode_reload_segment_descriptors(
     let outcome: u8 = match {
         service_id == 0u64 || selector_id == 0u64 -> |decl_err|::CODEC_ERR_ZERO_IDENTITY,
         reload_kind != SEGMENT_RELOAD_CODE && reload_kind != SEGMENT_RELOAD_DATA -> |decl_err|::CODEC_ERR_INVALID_TAG,
-        entries < MIN_RELOAD_GDT_ENTRIES || entries > MAX_GDT_ENTRIES -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        entries < MIN_RELOAD_GDT_ENTRIES || entries > X86_GDT_DESCRIPTOR_LIMIT -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
         gdt_size == 0u64 || scratch_size == 0u64 || !access_ok -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
         total_size == 0u64 || !has_capacity(writer.offset, output_bytes.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
@@ -969,7 +970,7 @@ machine dispatch_descriptor_or_fxstate_struct_op(
                 !no_b || sop.sub_tag != 0u8 || sop.result_kind != |bwire|::TAG_OP_RESULT_SCALAR || sop.id_d != 0u64 || sop.count_a != 3u32 ->
                     |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 sop.id_a == 0u64 || sop.id_c == 0u64 -> |decl_err|::CODEC_ERR_ZERO_IDENTITY,
-                sop.id_b < MIN_TASK_GDT_ENTRIES || sop.id_b > MAX_GDT_ENTRIES -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                sop.id_b < MIN_TASK_GDT_ENTRIES || sop.id_b > X86_GDT_DESCRIPTOR_LIMIT -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 !|operand_paths|::materialize_struct_args(input, fa, 3u64, @mutable args[..]) -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 !do_write ->
                     match sum_arg_sizes(@args[..], 0u64, 0u64) > 0u64 && args[0].access == |decl_tags|::ACCESS_MUTABLE_BORROW && args[2].access == |decl_tags|::ACCESS_MUTABLE_BORROW
@@ -996,7 +997,7 @@ machine dispatch_descriptor_or_fxstate_struct_op(
                     |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 sop.id_a == 0u64 || sop.id_c == 0u64 -> |decl_err|::CODEC_ERR_ZERO_IDENTITY,
                 sop.sub_tag != SEGMENT_RELOAD_CODE && sop.sub_tag != SEGMENT_RELOAD_DATA -> |decl_err|::CODEC_ERR_INVALID_TAG,
-                sop.id_b < MIN_RELOAD_GDT_ENTRIES || sop.id_b > MAX_GDT_ENTRIES -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                sop.id_b < MIN_RELOAD_GDT_ENTRIES || sop.id_b > X86_GDT_DESCRIPTOR_LIMIT -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 !|operand_paths|::materialize_struct_args(input, fa, 2u64, @mutable args[..]) -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 !do_write ->
                     match sum_arg_sizes(@args[..], 0u64, 0u64) > 0u64 && args[0].access == |decl_tags|::ACCESS_MUTABLE_BORROW && args[1].access == |decl_tags|::ACCESS_MUTABLE_BORROW {

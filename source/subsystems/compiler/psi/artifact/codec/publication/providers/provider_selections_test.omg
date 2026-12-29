@@ -196,10 +196,10 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
     // Construct the same schema from method spellings. The existing selection
     // accepts the duplicate only if both paths produced identical bytes.
     mutable declaration: |services|::Declaration;
-    mutable decl_text: [u8; |services|::MAX_TEXT_BYTES];
-    mutable decl_methods: [|services|::Method; |services|::MAX_METHODS];
-    mutable decl_params: [|commitment|::TextSpan; |services|::MAX_TEXT_BYTES];
-    mutable decl_indices: [u32; |services|::MAX_TEXT_BYTES];
+    mutable decl_text: [u8; 256];
+    mutable decl_methods: [|services|::Method; 8];
+    mutable decl_params: [|commitment|::TextSpan; 16];
+    mutable decl_indices: [u32; 8];
     mutable encoded: [u8; 2048];
     |services|::reset(@mutable declaration);
     check(!|services|::append_parameter(@mutable declaration, @mutable decl_text[..], @mutable decl_methods[..], @mutable decl_params[..], "bool"));
@@ -259,7 +259,9 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
     check(buffers.input.name_len == used && buffers.input.interfaces.provider_count == 1 && buffers.input.interfaces.schema_count == 1);
     buffers.input.name_len = buffers.input.name_pool.length - 1;
     check(!|canon|::append_fused_provider(@mutable buffers.input, "macos_arm64", "Other", surface, "Actual", owner));
-    check(buffers.input.name_len == buffers.input.name_pool.length - 1 && buffers.input.interfaces.provider_count == 1 && buffers.input.interfaces.schema_count == 1);
+    check(buffers.input.exhausted && buffers.input.name_len == buffers.input.name_pool.length - 1 && buffers.input.interfaces.provider_count == 1
+        && buffers.input.interfaces.schema_count == 1);
+    buffers.input.exhausted = false;
     buffers.input.name_len = used;
     check(|canon|::append_fused_provider(@mutable buffers.input, "macos_arm64", "Entry", surface, "Actual", owner));
     check(buffers.input.interfaces.provider_count == 2 && buffers.input.interfaces.schema_count == 1);

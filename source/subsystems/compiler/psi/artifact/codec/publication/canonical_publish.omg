@@ -73,102 +73,54 @@ use streaming_columns.omg;
 // A published machine needs one slot in the wire module's calling and
 // identity tables. Keep publication and inspection on the same budget.
 public const CANONICAL_MAX_MACHINES: u64 = |catalog|::MAX_MACHINES;
-public const CANONICAL_MAX_BLOCKS: u64 = |scalar|::MAX_BLOCKS;
-public const CANONICAL_MAX_BLOCK_PARAMS: u64 = |scalar|::MAX_BLOCK_PARAMS;
-public const CANONICAL_MAX_BEHAVIOR_EDGES: u64 = 524288u64;
 public const CANONICAL_MAX_PARAMS: u64 = 262144u64;
-public const CANONICAL_MAX_SUMMARY_SITES: u64 = 524288u64;
 // The system Build lowers over 9,000 instructions across 54+ machines with
 // 1,033+ Build selections passing two scalar arguments each (> 2,048).
 // Reserve headroom for the full multi-platform system Build module.
 public const CANONICAL_MAX_OPS: u64 = |catalog|::MAX_OPERATIONS;
 // Build manifests carry far fewer host call sites than Product instruction streams.
 public const BUILD_MAX_CALL_SITES: u64 = 16384u64;
-public const CANONICAL_MAX_ARGS: u64 = 1048576u64;
 // The system Build declares closed locator types across all hosted import
 // width triples. Their coordinates, fields and cases share this pool with
 // the hosted schemas, boundary names and policy names.
 public const CANONICAL_MAX_NAMES: u64 = 16777216u64;
-public const CANONICAL_MAX_IDENTITIES: u64 = |prefix|::MAX_DECODE_IDENTITIES;
 // A machine contributes its qualified machine and state names, declaration
 // and full signature. Even short names cost over 512 bytes together.
-public const CANONICAL_MAX_ID_TEXT: u64 = CANONICAL_MAX_MACHINES * 1024u64;
 // The compiler artifact needs up to 128 MiB for semantic records alone.
 public const CANONICAL_MAX_SEMANTIC_BYTES: u64 = 134217728u64;
 // A full module records every machine's name and its first caller.
 public const CANONICAL_MAX_META_BYTES: u64 = CANONICAL_MAX_MACHINES * 128u64;
-public const CANONICAL_MAX_PUB_BYTES: u64 = CANONICAL_MAX_META_BYTES + CANONICAL_MAX_EVIDENCE_BYTES;
-// Publication includes metadata and evidence. Reserve a page for the
-// envelope and optimization record beyond both variable sections.
-public const CANONICAL_MAX_ARTIFACT_BYTES: u64 = CANONICAL_MAX_SEMANTIC_BYTES + CANONICAL_MAX_PUB_BYTES + 4096u64;
-public const CANONICAL_MAX_EVIDENCE_SEALS: u64 = 65536u64;
-public const CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES: u64 = 8388608u64;
-public const CANONICAL_MAX_EVIDENCE_BYTES: u64 = 16777216u64;
-public const CANONICAL_MAX_CONTRACT_REQUIRES: u64 = 131072u64;
-public const CANONICAL_MAX_CONTRACT_ENSURES: u64 = 131072u64;
+// Publication includes metadata and evidence (16 MiB evidence reserve + 4 KiB
+// envelope and optimization page beyond both variable sections).
+public const CANONICAL_MAX_ARTIFACT_BYTES: u64 = CANONICAL_MAX_SEMANTIC_BYTES + CANONICAL_MAX_META_BYTES + 16777216u64 + 4096u64;
 // The system Build uses 125 distinct import width triples. Each needs
 // two sum declarations, seven cases and thirteen fields, plus shared
 // byte arrays and the remaining program types.
 public const CANONICAL_MAX_STRUCTURAL_TYPES: u64 = 32768u64;
-public const CANONICAL_MAX_STRUCTURAL_REQUIREMENT_BYTES: u64 = 4194304;
 public const CANONICAL_MAX_STRUCTURAL_FIELDS: u64 = 131072u64;
-public const CANONICAL_MAX_RECORD_FIELDS: u64 = 256u64;
-public const CANONICAL_MAX_STRUCTURAL_CASES: u64 = 32768u64;
-public const CANONICAL_MAX_STRUCTURAL_REFERENTS: u64 = 8192u64;
-public const CANONICAL_MAX_STRUCTURAL_DOMAINS: u64 = 2048u64;
-public const CANONICAL_MAX_DOMAIN_PREREQS: u64 = 4096u64;
-public const CANONICAL_MAX_DOMAIN_ROUTES: u64 = 4096u64;
-public const CANONICAL_MAX_SERVICES: u64 = 2048u64;
-public const CANONICAL_MAX_SERVICE_PARENTS: u64 = 4096u64;
-public const CANONICAL_MAX_ROOT_REACH: u64 = 2048u64;
 // The system Build has 125 distinct import width triples. A closed
 // native commit declares an activation, a target and an owned locator.
 // Reserve the formal spans for every declaration independently of calls.
 public const CANONICAL_MAX_BOUNDARY_MACHINES: u64 = |catalog|::MAX_MACHINES;
-public const CANONICAL_MAX_BOUNDARY_PARAM_ORDER: u64 = 32768u64;
-public const CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS: u64 = 16384u64;
-public const CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS: u64 = 16384u64;
-public const CANONICAL_MAX_BOUNDARY_REQUIRES: u64 = 4096u64;
-public const CANONICAL_MAX_BOUNDARY_SERVICE_IDS: u64 = 16384u64;
-public const CANONICAL_MAX_ROOT_REACH_DEPS: u64 = 32u64;
-public const CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS: u64 = 64u64;
-public const CANONICAL_MAX_MACHINE_SERVICE_IDS: u64 = 131072u64;
-public const CANONICAL_MAX_RANKED_COMPONENTS: u64 = 8192u64;
-public const CANONICAL_MAX_RANKED_BLOCKS: u64 = 32768u64;
-public const CANONICAL_MAX_RANKED_EDGES: u64 = 32768u64;
-public const CANONICAL_MAX_RANK_VALUES: u64 = 32768u64;
 public const CANONICAL_MAX_RANK_TUPLE_WIDTH: u64 = 8u64;
-public const CANONICAL_MAX_EXTERNAL_EXITS: u64 = 8192u64;
 
-public const CANONICAL_MAX_MACHINE_PARAM_ORDER: u64 = 524288u64;
 // These tables span the module. A native import constructs both the
 // locator and its wrapper. The string literals also occupy places.
 // A borrowed field copy needs a place and result too. It can
 // coexist with the literal, locator and import being constructed.
 public const CANONICAL_MAX_STRUCTURAL_PLACES: u64 = 65536u64;
-public const CANONICAL_MAX_STRUCTURAL_PARAMS: u64 = 262144u64;
 // The system Build alone supplies over 20,000 locator bytes. Every
 // occurrence needs an operand, including repeated references to one value.
-public const CANONICAL_MAX_STRUCT_IDS: u64 = 131072u64;
 // One module can select hundreds of native imports, each with
 // projected locator fields. Individual paths still have depth 16.
-public const CANONICAL_MAX_PATH_SEGS: u64 = 65536u64;
-public const CANONICAL_MAX_PATH_QUALS: u64 = 16384u64;
 // Native locators borrow the plan during preparation and commit.
 // Their fields share the argument table with those calls. Each call
 // uses the same parameter budget as its mixed declaration.
-public const CANONICAL_MAX_STRUCT_ARGS: u64 = 65536u64;
-public const CANONICAL_MAX_RECORD_FIELD_INITS: u64 = 65536u64;
-public const CANONICAL_MAX_CLEANUP_ACTIONS: u64 = 16384u64;
 // Each fixed array and each enclosing constructor produces its own place.
-public const CANONICAL_MAX_STRUCT_OP_RESULTS: u64 = CANONICAL_MAX_STRUCTURAL_PLACES;
 // Existing host and Build companion tables use this request budget.
 public const CANONICAL_MAX_STRUCT_OPS: u64 = 65536u64;
 // A single selection can emit both a preparation and a commit. Each
 // dispatch uses one operation slot and one structural payload row.
-public const CANONICAL_MAX_STRUCT_OP_ROWS: u64 = CANONICAL_MAX_OPS;
-public const CANONICAL_MAX_BLOCK_EXTS: u64 = 65536u64;
-public const CANONICAL_MAX_CASE_SUCCS: u64 = 16384u64;
 public const CANONICAL_MAX_DECL_MIXED_PARAMS: u64 = 64u64;
 public const NAME_PUSH_FAILED: u64 = 18446744073709551615u64;
 
@@ -4298,6 +4250,58 @@ public machine establish_scalar_view(
                 false -> {}
             };
             place
+        }
+    };
+    outcome
+}
+
+// Emits `OP_ESTABLISH_REFERENCE_WITH_STORAGE` with `STORAGE_VIEW_PLAIN` (`id_b == 0`)
+// for aggregate/fixed-range storage views (e.g. `@bytes[1..3] as @Pair`).
+public machine establish_plain_storage_view(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    storage: u64,
+    source: PublishedStructArg,
+    offset: u64
+) -> u64 {
+    let first: u64 = input.struct_arg_count;
+    let slot: u64 = input.struct_op_count;
+    let seg_start: u64 = source.first_seg as u64;
+    let seg_count: u64 = source.seg_count as u64;
+    let outcome: u64 = match {
+        producer == 0 || offset == 0 || storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> 0,
+        source.place_id == 0 || seg_count > 16 || seg_start > input.path_seg_count || seg_count > input.path_seg_count - seg_start -> 0,
+        source.access != |decl_tags|::ACCESS_MUTABLE_BORROW && source.access != |decl_tags|::ACCESS_SHARED_BORROW && source.access != |decl_tags|::ACCESS_WRITE_ONLY_BORROW ->
+            0,
+        first >= input.struct_args.length || first > 4294967295u64 || slot >= input.struct_ops.length -> {
+            input.exhausted = true;
+            0
+        },
+        _ -> {
+            let row: PublishedStructuralTypeSpec = input.structural_types[storage - 1];
+            match row.id == storage && row.shape_tag == |stype|::TAG_REFERENCE && row.has_target_access && row.target_access == source.access {
+                false -> 0,
+                true -> {
+                    let place: u64 = push_structural_home(
+                        input,
+                        producer,
+                        storage,
+                        |decl_tags|::MULTIPLICITY_AFFINE,
+                        |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE,
+                        offset,
+                        first as u32,
+                        1
+                    );
+                    match place != 0 {
+                        true -> {
+                            input.struct_args[first] = source;
+                            input.struct_arg_count = first + 1;
+                        },
+                        false -> {}
+                    };
+                    place
+                }
+            }
         }
     };
     outcome
