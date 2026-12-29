@@ -566,6 +566,7 @@ machine scan_inst_metrics(
             let opc: u8 = inst.opcode;
             let reads_l: bool8 = |operands|::opcode_reads_left_operand(opc);
             let reads_r: bool8 = |operands|::opcode_reads_right_operand(opc);
+            let reads_t: bool8 = |operands|::opcode_reads_third_operand(opc);
             let writes_d: bool8 = |operands|::writes_destination(opc);
             let is_cand: bool8 = (allow_addr && (opc == |selected_ir|::SEL_OP_ADD_RI || opc == |selected_ir|::SEL_OP_LITERAL_ADDRESS)) || (allow_mat_i64
                 && opc == |selected_ir|::SEL_OP_MOV_IMM64);
@@ -579,6 +580,12 @@ machine scan_inst_metrics(
             match reads_r {
                 true -> {
                     next_max = max_u64(next_max, inst.source_right_vreg as u64);
+                },
+                false -> {}
+            };
+            match reads_t {
+                true -> {
+                    next_max = max_u64(next_max, inst.source_third_vreg as u64);
                 },
                 false -> {}
             };
@@ -846,7 +853,8 @@ machine encode_fallback_inst(
     let src_r: u64 = inst.source_right_vreg as u64;
     let dst: u64 = inst.destination_vreg as u64;
     let mem_barrier: bool8 = is_call || opc == |selected_ir|::SEL_OP_COPY_BYTES || opc == |selected_ir|::SEL_OP_ZERO_BYTES || opc == |selected_ir|::SEL_OP_RESULT_POINTER
-        || opc == |selected_ir|::SEL_OP_FRAME_ADDRESS || opc == |selected_ir|::SEL_OP_CPU_PAUSE || opc == |selected_ir|::SEL_OP_CPU_NOP;
+        || opc == |selected_ir|::SEL_OP_FRAME_ADDRESS || opc == |selected_ir|::SEL_OP_CPU_PAUSE || opc == |selected_ir|::SEL_OP_CPU_NOP || opc == |selected_ir|::SEL_OP_CPU_SUPPORTS
+        || (opc >= |selected_ir|::SEL_OP_ATOMIC_LOAD && opc <= |selected_ir|::SEL_OP_ATOMIC_FENCE);
     let kind: u8 = match is_call {
         true -> |regs|::INST_CALL_LIKE,
         false -> |regs|::INST_OTHER
@@ -1342,6 +1350,12 @@ machine apply_block_cse_changes(
                     match |operands|::opcode_reads_right_operand(opc) {
                         true -> {
                             entry.source_right_vreg = resolve_repl_u16(repl_map, entry.source_right_vreg);
+                        },
+                        false -> {}
+                    };
+                    match |operands|::opcode_reads_third_operand(opc) {
+                        true -> {
+                            entry.source_third_vreg = resolve_repl_u16(repl_map, entry.source_third_vreg);
                         },
                         false -> {}
                     };

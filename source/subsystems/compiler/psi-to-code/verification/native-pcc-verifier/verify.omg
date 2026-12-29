@@ -1433,7 +1433,10 @@ machine verify_functions_loop(
                                     },
                                 false -> {
                                     let code_bytes: @[u8] = @text_bytes[start..start + byte_len];
-                                    let full_context_exit: u8 = lookup_full_context_exit(context_exits, func.machine_id);
+                                    let full_context_exit: u8 = match context_exits.length == 0u64 {
+                                        true -> |psi|::psi_index_machine_full_context_exit(psi_index, machine_slot),
+                                        false -> lookup_full_context_exit(context_exits, func.machine_id)
+                                    };
                                     let err: NativePccError = match {
                                         view.header.architecture == |witness|::ARCH_X86_64 ->
                                             verify_x86_64_function(

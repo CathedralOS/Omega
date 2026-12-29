@@ -19,6 +19,7 @@ use {home_assignment}/solver/exact_home_solver.omg as exact;
 use {home_assignment}/production.omg;
 use {home_assignment}/solver/recolor.omg;
 use ipra_pass.omg;
+use vec128_alloc.omg;
 use {preservation_compute}/preservation_compute.omg as preservation;
 use hosted_storage.omg as storage;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -145,8 +146,12 @@ machine place_inputs(
     inputs.stack_bytes = 0;
     let outcome: bool8 = match {
         count > rows.length || layout.register_count > layout.registers.length -> false,
-        count > layout.register_count && (abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64 || abi == |frame_proto|::ABI_ALPHA) ->
-            direct && |storage|::project_inputs(plan, abi, widths, rows, inputs),
+        count > layout.register_count && (abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64) ->
+            match direct {
+                true -> |storage|::project_inputs(plan, abi, widths, rows, inputs),
+                false -> place_external_aapcs64_inputs(@layout.registers[..layout.register_count], rows, count, inputs)
+            },
+        count > layout.register_count && abi == |frame_proto|::ABI_ALPHA -> direct && |storage|::project_inputs(plan, abi, widths, rows, inputs),
         _ -> bank(@layout.registers[..layout.register_count], rows, count, 0)
     };
     outcome
@@ -189,11 +194,69 @@ machine bank(
     outcome
 }
 
+machine place_external_aapcs64_inputs(
+    registers: @[u8],
+    rows: @mutable [|bound_ir|::ScalarInput],
+    count: u64,
+    inputs: @mutable |frame_proto|::ScalarInputs
+) -> bool8
+    requires count <= rows.length && count >
+    registers.length
+{
+    let stack_count: u64 = count - registers.length;
+    let raw_bytes: u64 = stack_count *| 8u64;
+    let aligned_bytes: u64 = (raw_bytes +| 15u64) & (~15u64);
+    let outcome: bool8 = match aligned_bytes > 65535u64 || raw_bytes > 65535u64 {
+        true -> false,
+        false -> {
+            inputs.stack_bytes = aligned_bytes as u16;
+            fill_external(registers, rows, count, 0u64)
+        }
+    };
+    outcome
+
+    machine fill_external(
+        regs: @[u8],
+        out_rows: @mutable [|bound_ir|::ScalarInput],
+        total: u64,
+        index: u64
+    ) -> bool8
+        requires index <= total && total <= out_rows.length && total > regs.length && (total - regs.length) *| 8u64 <= 65535u64
+        terminates by total - index
+    {
+        let outcome: bool8 = match index < total {
+            false -> true,
+            true -> {
+                match index < regs.length {
+                    true -> {
+                        out_rows[index] = |bound_ir|::ScalarInput { register: regs[index], offset: 0u16, bytes: 8u8 };
+                    },
+                    false -> {
+                        let stack_byte_offset: u64 = (index - regs.length) *| 8u64;
+                        let clamped_offset: u16 = match stack_byte_offset <= 65535u64 {
+                            true -> stack_byte_offset as u16,
+                            false -> 65535u16
+                        };
+                        out_rows[index] = |bound_ir|::ScalarInput {
+                            register: |bound_ir|::PHYS_REG_NONE,
+                            offset: clamped_offset,
+                            bytes: 8u8
+                        };
+                    }
+                };
+                fill_external(regs, out_rows, total, index + 1u64)
+            }
+        };
+        outcome
+    }
+}
+
 machine call_outgoing_storage_bytes(
     calls: @mutable |storage|::CallTables,
     arch: u8,
     abi: u8,
     layout: |bound_ir|::ScalarCallLayout,
+    direct: bool8,
     indirect: bool8,
     widths: @[u16]
 ) -> u64 {
@@ -208,7 +271,7 @@ machine call_outgoing_storage_bytes(
                     @mutable calls.plan,
                     abi,
                     bank,
-                    true,
+                    direct,
                     widths,
                     |dynamic_buffer|::as_mut_slice::<|bound_ir|::ScalarInput>(@mutable calls.outgoing),
                     @mutable out_info
@@ -2442,9 +2505,14 @@ machine scan_reverse(
                     let opcode: u8 = selected_instructions[index].opcode;
                     let destination: u64 = (selected_instructions[index].destination_vreg as u64);
                     let high: u64 = (selected_instructions[index].high_result_vreg as u64);
-                    let low_bit: u64 = match destination == 0u64 {
+                    let inst_ref: @|selected_ir|::SelectedInstructionEntry = @selected_instructions[index];
+                    let gpr_dest: u64 = match |vec128_alloc|::inst_dst_is_vec128(inst_ref) {
                         true -> 0u64,
-                        false -> domain_bit(dimensions, @b_domain_of[..], destination, word)
+                        false -> destination
+                    };
+                    let low_bit: u64 = match gpr_dest == 0u64 {
+                        true -> 0u64,
+                        false -> domain_bit(dimensions, @b_domain_of[..], gpr_dest, word)
                     };
                     let high_bit: u64 = match high == 0u64 {
                         true -> 0u64,
@@ -2466,8 +2534,18 @@ machine scan_reverse(
                             }
                         }
                     };
-                    let left_v: u64 = (selected_instructions[index].source_left_vreg as u64);
-                    let right_v: u64 = (selected_instructions[index].source_right_vreg as u64);
+                    let left_v: u64 = match |vec128_alloc|::inst_left_is_vec128(inst_ref) {
+                        true -> 0u64,
+                        false -> selected_instructions[index].source_left_vreg as u64
+                    };
+                    let right_v: u64 = match |vec128_alloc|::inst_right_is_vec128(inst_ref) {
+                        true -> 0u64,
+                        false -> selected_instructions[index].source_right_vreg as u64
+                    };
+                    let third_v: u64 = match |vec128_alloc|::inst_third_is_vec128(inst_ref) {
+                        true -> 0u64,
+                        false -> selected_instructions[index].source_third_vreg as u64
+                    };
                     let left_bit: u64 = match left_v == 0u64 {
                         true -> 0u64,
                         false -> domain_bit(dimensions, @b_domain_of[..], left_v, word)
@@ -2476,7 +2554,31 @@ machine scan_reverse(
                         true -> 0u64,
                         false -> domain_bit(dimensions, @b_domain_of[..], right_v, word)
                     };
-                    let reads: u64 = arguments | left_bit | right_bit;
+                    let third_bit: u64 = match third_v == 0u64 {
+                        true -> 0u64,
+                        false -> domain_bit(dimensions, @b_domain_of[..], third_v, word)
+                    };
+                    let reads: u64 = arguments | left_bit | right_bit | third_bit;
+                    match emit && program.target_arch == |selected_ir|::SEL_ARCH_X86_64 && opcode == |selected_ir|::SEL_OP_CPU_SUPPORTS {
+                        true -> {
+                            let cpuid_mask: u64 = pinned_mask(state, 0u8, 0u64) | pinned_mask(state, 1u8, 0u64) | pinned_mask(state, 2u8, 0u64) | pinned_mask(
+                                state,
+                                3u8,
+                                0u64
+                            );
+                            state.has_fixed_registers = true;
+                            exclude_views(dimensions, b_domain_masks, word * 64, through, cpuid_mask);
+                        },
+                        false -> {}
+                    };
+                    match emit && program.target_arch == |selected_ir|::SEL_ARCH_X86_64 && opcode == |selected_ir|::SEL_OP_ATOMIC_CAS {
+                        true -> {
+                            let rax_mask: u64 = pinned_mask(state, 0u8, 0u64);
+                            state.has_fixed_registers = true;
+                            exclude_views(dimensions, b_domain_masks, word * 64, through, rax_mask);
+                        },
+                        false -> {}
+                    };
                     match emit && (opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER || opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER || (program.target_arch == |selected_ir|::SEL_ARCH_X86_64
                             && |machine_forms|::word_division(opcode))) {
                         true -> {
@@ -3122,8 +3224,13 @@ machine solve_single_block_all_words(
                         let opcode: u8 = instructions[index].opcode;
                         let destination: u64 = instructions[index].destination_vreg as u64;
                         let high: u64 = instructions[index].high_result_vreg as u64;
-                        let low_dom: u64 = match destination > 0u64 && destination < dimensions.registers {
-                            true -> domain_of[destination],
+                        let inst_ref: @|selected_ir|::SelectedInstructionEntry = @instructions[index];
+                        let gpr_dest: u64 = match |vec128_alloc|::inst_dst_is_vec128(inst_ref) {
+                            true -> 0u64,
+                            false -> destination
+                        };
+                        let low_dom: u64 = match gpr_dest > 0u64 && gpr_dest < dimensions.registers {
+                            true -> domain_of[gpr_dest],
                             false -> dimensions.domains
                         };
                         let high_dom: u64 = match high > 0u64 && high < dimensions.registers {
@@ -3134,8 +3241,38 @@ machine solve_single_block_all_words(
                         write_domain_bit(dimensions, valid, live_words, high_dom, false);
                         let is_call: bool8 = opcode == |selected_ir|::SEL_OP_CALL_DIRECT || opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
                         let has_extra_arguments: bool8 = is_call || opcode == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL;
-                        let left_v: u64 = instructions[index].source_left_vreg as u64;
-                        let right_v: u64 = instructions[index].source_right_vreg as u64;
+                        let left_v: u64 = match |vec128_alloc|::inst_left_is_vec128(inst_ref) {
+                            true -> 0u64,
+                            false -> instructions[index].source_left_vreg as u64
+                        };
+                        let right_v: u64 = match |vec128_alloc|::inst_right_is_vec128(inst_ref) {
+                            true -> 0u64,
+                            false -> instructions[index].source_right_vreg as u64
+                        };
+                        let third_v: u64 = match |vec128_alloc|::inst_third_is_vec128(inst_ref) {
+                            true -> 0u64,
+                            false -> instructions[index].source_third_vreg as u64
+                        };
+                        match prog.target_arch == |selected_ir|::SEL_ARCH_X86_64 && opcode == |selected_ir|::SEL_OP_CPU_SUPPORTS {
+                            true -> {
+                                let cpuid_mask: u64 = pinned_mask(alloc_state, 0u8, 0u64) | pinned_mask(alloc_state, 1u8, 0u64) | pinned_mask(
+                                    alloc_state,
+                                    2u8,
+                                    0u64
+                                ) | pinned_mask(alloc_state, 3u8, 0u64);
+                                alloc_state.has_fixed_registers = true;
+                                exclude_all_live_words(dimensions, domain_masks, @live_words[..], cpuid_mask, 0u64, active_limit);
+                            },
+                            false -> {}
+                        };
+                        match prog.target_arch == |selected_ir|::SEL_ARCH_X86_64 && opcode == |selected_ir|::SEL_OP_ATOMIC_CAS {
+                            true -> {
+                                let rax_mask: u64 = pinned_mask(alloc_state, 0u8, 0u64);
+                                alloc_state.has_fixed_registers = true;
+                                exclude_all_live_words(dimensions, domain_masks, @live_words[..], rax_mask, 0u64, active_limit);
+                            },
+                            false -> {}
+                        };
                         match opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER || opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER || (prog.target_arch == |selected_ir|::SEL_ARCH_X86_64
                                 && |machine_forms|::word_division(opcode)) {
                             true -> {
@@ -3262,6 +3399,7 @@ machine solve_single_block_all_words(
                         };
                         mark_vreg_live(dimensions, valid, domain_of, live_words, left_v);
                         mark_vreg_live(dimensions, valid, domain_of, live_words, right_v);
+                        mark_vreg_live(dimensions, valid, domain_of, live_words, third_v);
                         match prog.target_arch != |selected_ir|::SEL_ARCH_ALPHA && |machine_forms|::packed_memory(
                                 opcode,
                                 instructions[index].memory_width_bytes
@@ -5594,6 +5732,8 @@ machine linear_emit_insts(
                         source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
                         source_right_preg: right_preg,
                         source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+                        source_third_preg: |bound_ir|::PHYS_REG_NONE,
+                        source_third_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
                         immediate_value: instruction.immediate_value,
                         auxiliary_kind: instruction.auxiliary_kind,
                         shift_amount: instruction.shift_amount,
@@ -5710,6 +5850,9 @@ machine linear_publish_single_block(
                 outgoing_storage_bytes: 0u16,
                 callee_saved_mask: callee_saved_mask,
                 callee_saved_count: callee_saved_count,
+                callee_saved_vec_mask: 0u32,
+                callee_saved_vec_count: 0u64,
+                vec_spill_slot_count: 0u64,
                 has_calls: false,
                 frame_protocol_codec: codec,
                 return_custody_kind: linear_return_custody(selected.target_arch)
@@ -5718,6 +5861,7 @@ machine linear_publish_single_block(
             output_program.spilled_vreg_count = 0u64;
             output_program.total_frame_bytes = aligned_result.value;
             output_program.callee_saved_count = callee_saved_count;
+            output_program.callee_saved_vec_count = 0u64;
             output_program.function_count = 1u64;
             output_program.block_count = 1u64;
             output_program.instruction_count = selected.instruction_count;
@@ -6129,6 +6273,9 @@ machine linear_publish_multiblock(
                 outgoing_storage_bytes: 0u16,
                 callee_saved_mask: callee_saved_mask,
                 callee_saved_count: callee_saved_count,
+                callee_saved_vec_mask: 0u32,
+                callee_saved_vec_count: 0u64,
+                vec_spill_slot_count: 0u64,
                 has_calls: false,
                 frame_protocol_codec: codec,
                 return_custody_kind: linear_return_custody(selected.target_arch)
@@ -6137,6 +6284,7 @@ machine linear_publish_multiblock(
             output_program.spilled_vreg_count = 0u64;
             output_program.total_frame_bytes = aligned_result.value;
             output_program.callee_saved_count = callee_saved_count;
+            output_program.callee_saved_vec_count = 0u64;
             output_program.function_count = 1u64;
             output_program.block_count = block_count;
             output_program.instruction_count = selected.instruction_count;
@@ -6711,6 +6859,7 @@ machine allocate_with_state_mode(
             out_program.external_calls = 0u64;
             out_program.total_frame_bytes = 0u64;
             out_program.callee_saved_count = 0u64;
+            out_program.callee_saved_vec_count = 0u64;
             out_program.scalar_calls = |frame_proto|::scalar_call_layout(abi);
             match try_allocate_linear_fast_path(
                     carriers,
@@ -7060,6 +7209,7 @@ public machine allocate_with_scratch_mode(
             out_program.external_calls = 0u64;
             out_program.total_frame_bytes = 0u64;
             out_program.callee_saved_count = 0u64;
+            out_program.callee_saved_vec_count = 0u64;
             out_program.scalar_calls = |frame_proto|::scalar_call_layout(abi);
             match try_allocate_linear_fast_path(
                     carriers,
@@ -7530,6 +7680,7 @@ machine allocate_with_session(
     output_program.external_calls = 0u64;
     output_program.total_frame_bytes = 0u64;
     output_program.callee_saved_count = 0u64;
+    output_program.callee_saved_vec_count = 0u64;
 
     let selected_outcome: u32 = match !selected.admitted {
         true ->
@@ -8086,11 +8237,15 @@ machine allocate_with_session(
                 true -> {
                     let islot: u64 = istart + ioffset;
                     let instruction: @|selected_ir|::SelectedInstructionEntry = @selected_instructions[islot];
-                    let destination_v: u64 = (instruction.destination_vreg as u64);
+                    let destination_v: u64 = match |vec128_alloc|::inst_dst_is_vec128(instruction) {
+                        true -> 0u64,
+                        false -> instruction.destination_vreg as u64
+                    };
                     let high_v: u64 = (instruction.high_result_vreg as u64);
                     let opcode: u8 = instruction.opcode;
                     let is_call: bool8 = opcode == |selected_ir|::SEL_OP_CALL_DIRECT || opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
-                    let has_extra_arguments: bool8 = is_call || opcode == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL;
+                    let has_extra_arguments: bool8 = is_call || opcode == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL || instruction.source_third_vreg != 0u16
+                        || instruction.register_class == |selected_ir|::SEL_REG_CLASS_VEC128;
                     mutable next_uses: u64 = uses_acc;
                     mutable next_kills: u64 = kills_acc;
                     match vstate.graph.fused_uses_valid && !has_extra_arguments {
@@ -8265,6 +8420,7 @@ machine allocate_with_session(
                                         source_prog.target_arch,
                                         vstate.pool_abi,
                                         $call_layout,
+                                        opcode == |selected_ir|::SEL_OP_CALL_DIRECT,
                                         res_bytes != 0u16,
                                         @si_argument_parameter_bits[arg_start..arg_start + arg_count]
                                     );
@@ -8433,6 +8589,7 @@ machine allocate_with_session(
     {
         let left: u64 = (instruction.source_left_vreg as u64);
         let right: u64 = (instruction.source_right_vreg as u64);
+        let third: u64 = (instruction.source_third_vreg as u64);
         let destination: u64 = (instruction.destination_vreg as u64);
         let high: u64 = (instruction.high_result_vreg as u64);
         row.literal.start = instruction.literal.start;
@@ -8632,6 +8789,68 @@ machine allocate_with_session(
                 );
             }
         };
+        match third == 0u64 {
+            true -> {
+                row.source_third_preg = |bound_ir|::PHYS_REG_NONE;
+                row.source_third_spill_slot = |bound_ir|::SPILL_SLOT_NONE;
+            },
+            false -> {
+                row.source_third_preg = home_register(
+                    dimensions,
+                    state,
+                    @b_domain_of[..],
+                    @b_vregs[..],
+                    @b_homes[..],
+                    @b_defined[..],
+                    @b_assigned_preg[..],
+                    @b_assigned_spill[..],
+                    @b_domain_masks[..],
+                    @b_copy_peer[..],
+                    @b_copies[..],
+                    @b_edges[..],
+                    @b_occupants[..],
+                    @b_blocked[..],
+                    @b_offsets[..],
+                    @b_targets[..],
+                    @b_sub_offsets[..],
+                    @b_uses[..],
+                    @b_kills[..],
+                    @b_entries[..],
+                    @b_exits[..],
+                    @b_conflicts[..],
+                    @b_crossing[..],
+                    @b_parameters[..],
+                    third
+                );
+                row.source_third_spill_slot = home_slot(
+                    dimensions,
+                    state,
+                    @b_domain_of[..],
+                    @b_vregs[..],
+                    @b_homes[..],
+                    @b_defined[..],
+                    @b_assigned_preg[..],
+                    @b_assigned_spill[..],
+                    @b_domain_masks[..],
+                    @b_copy_peer[..],
+                    @b_copies[..],
+                    @b_edges[..],
+                    @b_occupants[..],
+                    @b_blocked[..],
+                    @b_offsets[..],
+                    @b_targets[..],
+                    @b_sub_offsets[..],
+                    @b_uses[..],
+                    @b_kills[..],
+                    @b_entries[..],
+                    @b_exits[..],
+                    @b_conflicts[..],
+                    @b_crossing[..],
+                    @b_parameters[..],
+                    third
+                );
+            }
+        };
         match capture {
             true -> {
                 row.opcode = |selected_ir|::SEL_OP_COPY_I64;
@@ -8802,7 +9021,35 @@ machine allocate_with_session(
                 let hidden: u8 = state.hidden_result_register;
                 let left: u64 = (instruction.source_left_vreg as u64);
                 let right: u64 = (instruction.source_right_vreg as u64);
-                let left_ok: bool8 = match capture {
+                let third: u64 = (instruction.source_third_vreg as u64);
+                let third_ok: bool8 = third == 0u64 || has_home(
+                    dimensions,
+                    state,
+                    @b_domain_of[..],
+                    @b_vregs[..],
+                    @b_homes[..],
+                    @b_defined[..],
+                    @b_assigned_preg[..],
+                    @b_assigned_spill[..],
+                    @b_domain_masks[..],
+                    @b_copy_peer[..],
+                    @b_copies[..],
+                    @b_edges[..],
+                    @b_occupants[..],
+                    @b_blocked[..],
+                    @b_offsets[..],
+                    @b_targets[..],
+                    @b_sub_offsets[..],
+                    @b_uses[..],
+                    @b_kills[..],
+                    @b_entries[..],
+                    @b_exits[..],
+                    @b_conflicts[..],
+                    @b_crossing[..],
+                    @b_parameters[..],
+                    third
+                );
+                let left_ok: bool8 = third_ok && match capture {
                     true -> state.indirect_result && hidden != |bound_ir|::PHYS_REG_NONE && (instruction.destination_vreg as u64) != 0,
                     false ->
                         has_home(
@@ -8887,7 +9134,7 @@ machine allocate_with_session(
                                             @mutable calls.plan,
                                             output_prog.abi,
                                             |bound_ir|::argument_bank(output_prog.scalar_calls, source.target_arch, instruction.result_storage_bytes != 0),
-                                            is_call_instruction,
+                                            instruction.opcode == |selected_ir|::SEL_OP_CALL_DIRECT,
                                             @selected_argument_parameter_bits[offset..offset + count],
                                             |dynamic_buffer|::as_mut_slice::<|bound_ir|::ScalarInput>(@mutable calls.outgoing),
                                             @mutable state.outgoing
@@ -9981,7 +10228,21 @@ machine allocate_with_session(
                                                     },
                                                     false -> {}
                                                 };
+                                                let vec_res: |vec128_alloc|::Vec128AllocationResult = |vec128_alloc|::allocate_vec128_for_function(
+                                                    source,
+                                                    selected_abi,
+                                                    function,
+                                                    selected_blocks,
+                                                    selected_instructions,
+                                                    selected_terminators,
+                                                    selected_argument_virtual_registers,
+                                                    dimensions.registers,
+                                                    b_defined,
+                                                    b_assigned_preg,
+                                                    b_assigned_spill
+                                                );
                                                 let block_result: AllocStepResult = match {
+                                                    vec_res.status != |bound_ir|::ALLOC_OK -> AllocStepResult { status: vec_res.status, site: vec_res.site },
                                                     !valid -> AllocStepResult {
                                                             status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG,
                                                             site: function_index
@@ -10053,7 +10314,9 @@ machine allocate_with_session(
                                                             true -> 16u64,
                                                             false -> 0u64
                                                         };
-                                                        let raw_frame: u64 = spill_bytes +| callee_save_bytes +| link_save_bytes;
+                                                        let vec_save_bytes: u64 = vec_res.callee_saved_vec_count *| 16u64;
+                                                        let vec_spill_bytes: u64 = vec_res.vec_spill_slot_count *| 16u64;
+                                                        let raw_frame: u64 = spill_bytes +| callee_save_bytes +| link_save_bytes +| vec_save_bytes +| vec_spill_bytes;
                                                         let aligned_result: |frame_layout|::AlignResult = |frame_layout|::align_up_storage(
                                                             raw_frame,
                                                             FRAME_ALIGN_BYTES
@@ -10093,10 +10356,16 @@ machine allocate_with_session(
                                                                     outgoing_storage_bytes: state.outgoing_storage_bytes,
                                                                     callee_saved_mask: state.callee_saved_mask,
                                                                     callee_saved_count: state.callee_saved_count,
+                                                                    callee_saved_vec_mask: vec_res.callee_saved_vec_mask,
+                                                                    callee_saved_vec_count: vec_res.callee_saved_vec_count,
+                                                                    vec_spill_slot_count: vec_res.vec_spill_slot_count,
                                                                     has_calls: state.has_calls,
                                                                     frame_protocol_codec: codec,
                                                                     return_custody_kind: custody
                                                                 };
+                                                                output_prog.allocated_vreg_count = output_prog.allocated_vreg_count +| vec_res.allocated_vec_vregs;
+                                                                output_prog.spilled_vreg_count = output_prog.spilled_vreg_count +| vec_res.spilled_vec_vregs;
+                                                                output_prog.callee_saved_vec_count = output_prog.callee_saved_vec_count +| vec_res.callee_saved_vec_count;
                                                                 match output_prog.allocated_vreg_count <= 18446744073709551615u64 - state.allocated_vregs {
                                                                     true -> {
                                                                         output_prog.allocated_vreg_count = output_prog.allocated_vreg_count + state.allocated_vregs;

@@ -171,6 +171,9 @@ public data BoundFunctionEntry [copy] {
     outgoing_storage_bytes: u16;
     callee_saved_mask: u32;
     callee_saved_count: u64;
+    callee_saved_vec_mask: u32;
+    callee_saved_vec_count: u64;
+    vec_spill_slot_count: u64;
     has_calls: bool8;
     frame_protocol_codec: u8;
     return_custody_kind: u8;
@@ -221,6 +224,7 @@ public data BoundInstructionEntry [copy] {
     destination_spill_slot: u16;
     source_left_spill_slot: u16;
     source_right_spill_slot: u16;
+    source_third_spill_slot: u16;
     outgoing_bytes: u16;
     trapping_index: u16;
     call_arg_start: u16;
@@ -232,6 +236,7 @@ public data BoundInstructionEntry [copy] {
     destination_preg: u8;
     source_left_preg: u8;
     source_right_preg: u8;
+    source_third_preg: u8;
     auxiliary_kind: u8;
     shift_amount: u8;
     memory_width_bytes: u8;
@@ -329,6 +334,7 @@ public data BoundFramedMachineProgram {
     spilled_vreg_count: u64;
     total_frame_bytes: u64;
     callee_saved_count: u64;
+    callee_saved_vec_count: u64;
 }
 
 // Each function owns a span within the live prefix of the move table.

@@ -4,6 +4,7 @@
 
 use {native_machine_forms}/entry.omg as publication;
 use {native_machine_forms}/literals.omg;
+use {native_machine_forms}/opcodes.omg as machine_forms;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use operations/calls.omg as call_defs;
 use operations/control_flow.omg as control_defs;
@@ -139,6 +140,194 @@ public const ADMIT_OP_SCALAR_FLOAT: u8 = 37;
 public const ADMIT_OP_CPU_PAUSE: u8 = 38;
 // Operand-free architectural no-op (elided in ordinary machines; emitted 1:1 in `verbatim` assembly).
 public const ADMIT_OP_CPU_NOP: u8 = 39;
+public const ADMIT_OP_CPU_SUPPORTS: u8 = 40;
+public const ADMIT_OP_PACKED_INTEGER_UNARY: u8 = 41;
+public const ADMIT_OP_PACKED_INTEGER_BINARY: u8 = 42;
+public const ADMIT_OP_PACKED_INTEGER_TERNARY: u8 = 43;
+public const ADMIT_OP_PACKED_FLOAT_UNARY: u8 = 44;
+public const ADMIT_OP_PACKED_FLOAT_BINARY: u8 = 45;
+public const ADMIT_OP_PACKED_FLOAT_TERNARY: u8 = 46;
+public const ADMIT_OP_ATOMIC_LOAD: u8 = 47;
+public const ADMIT_OP_ATOMIC_STORE: u8 = 48;
+public const ADMIT_OP_ATOMIC_RMW: u8 = 49;
+public const ADMIT_OP_ATOMIC_SWAP: u8 = 50;
+public const ADMIT_OP_ATOMIC_CAS: u8 = 51;
+public const ADMIT_OP_ATOMIC_FENCE: u8 = 52;
+
+public machine is_packed_simd_op(
+    kind: u8
+) -> bool8 {
+    kind >= ADMIT_OP_PACKED_INTEGER_UNARY && kind <= ADMIT_OP_PACKED_FLOAT_TERNARY
+}
+
+public machine is_atomic_op(
+    kind: u8
+) -> bool8 {
+    kind >= ADMIT_OP_ATOMIC_LOAD && kind <= ADMIT_OP_ATOMIC_FENCE
+}
+
+public machine packed_op_to_machine_opcode(
+    kind: u8
+) -> u8 {
+    let outcome: u8 = match kind == ADMIT_OP_PACKED_INTEGER_UNARY {
+        true -> |machine_forms|::OP_PACKED_INTEGER_UNARY,
+        false ->
+            match kind == ADMIT_OP_PACKED_INTEGER_BINARY {
+                true -> |machine_forms|::OP_PACKED_INTEGER_BINARY,
+                false ->
+                    match kind == ADMIT_OP_PACKED_INTEGER_TERNARY {
+                        true -> |machine_forms|::OP_PACKED_INTEGER_TERNARY,
+                        false ->
+                            match kind == ADMIT_OP_PACKED_FLOAT_UNARY {
+                                true -> |machine_forms|::OP_PACKED_FLOAT_UNARY,
+                                false ->
+                                    match kind == ADMIT_OP_PACKED_FLOAT_BINARY {
+                                        true -> |machine_forms|::OP_PACKED_FLOAT_BINARY,
+                                        false ->
+                                            match kind == ADMIT_OP_PACKED_FLOAT_TERNARY {
+                                                true -> |machine_forms|::OP_PACKED_FLOAT_TERNARY,
+                                                false -> 0u8
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine atomic_op_to_machine_opcode(
+    kind: u8
+) -> u8 {
+    let outcome: u8 = match kind == ADMIT_OP_ATOMIC_LOAD {
+        true -> |machine_forms|::OP_ATOMIC_LOAD,
+        false ->
+            match kind == ADMIT_OP_ATOMIC_STORE {
+                true -> |machine_forms|::OP_ATOMIC_STORE,
+                false ->
+                    match kind == ADMIT_OP_ATOMIC_RMW {
+                        true -> |machine_forms|::OP_ATOMIC_RMW,
+                        false ->
+                            match kind == ADMIT_OP_ATOMIC_SWAP {
+                                true -> |machine_forms|::OP_ATOMIC_SWAP,
+                                false ->
+                                    match kind == ADMIT_OP_ATOMIC_CAS {
+                                        true -> |machine_forms|::OP_ATOMIC_CAS,
+                                        false ->
+                                            match kind == ADMIT_OP_ATOMIC_FENCE {
+                                                true -> |machine_forms|::OP_ATOMIC_FENCE,
+                                                false -> 0u8
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine valid_packed_simd_op(
+    kind: u8,
+    register_class: u8,
+    result_value_id: u64,
+    left_value_id: u64,
+    right_value_id: u64,
+    third_value_id: u64,
+    selector: u8,
+    immediate: u64
+) -> bool8 {
+    let opcode: u8 = packed_op_to_machine_opcode(kind);
+    let arity: u8 = |machine_forms|::packed_simd_arity(opcode);
+    let operands_ok: bool8 = match {
+        arity == 1u8 -> left_value_id != 0u64 && right_value_id == 0u64 && third_value_id == 0u64,
+        arity == 2u8 -> left_value_id != 0u64 && right_value_id != 0u64 && third_value_id == 0u64,
+        arity == 3u8 -> left_value_id != 0u64 && right_value_id != 0u64 && third_value_id != 0u64,
+        _ -> false
+    };
+    opcode != 0u8 && register_class == REG_CLASS_VEC128 && result_value_id != 0u64 && operands_ok && |machine_forms|::valid_packed_selector(
+        opcode,
+        selector,
+        immediate
+    )
+}
+
+public machine valid_cpu_supports_op(
+    register_class: u8,
+    result_scalar_type: u8,
+    result_value_id: u64,
+    left_value_id: u64,
+    right_value_id: u64,
+    third_value_id: u64,
+    encoded_feature: u64
+) -> bool8 {
+    register_class == REG_CLASS_GPR64 && result_scalar_type == SCALAR_TYPE_BOOL && result_value_id != 0u64 && left_value_id == 0u64 && right_value_id == 0u64
+        && third_value_id == 0u64 && |machine_forms|::valid_cpu_supports_encoded(encoded_feature)
+}
+
+public machine atomic_scalar_bytes(
+    scalar_type: u8
+) -> u8 {
+    let bits: u16 = integer_bits(scalar_type);
+    let outcome: u8 = match scalar_type == SCALAR_TYPE_BOOL || bits == 8u16 {
+        true -> 1u8,
+        false ->
+            match bits == 16u16 {
+                true -> 2u8,
+                false ->
+                    match bits == 32u16 {
+                        true -> 4u8,
+                        false ->
+                            match bits == 64u16 {
+                                true -> 8u8,
+                                false -> 0u8
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine valid_atomic_op(
+    kind: u8,
+    register_class: u8,
+    result_scalar_type: u8,
+    result_value_id: u64,
+    left_value_id: u64,
+    right_value_id: u64,
+    third_value_id: u64,
+    immediate_ordering: u64,
+    auxiliary_kind: u8,
+    width_bytes: u8,
+    obligation: u64
+) -> bool8 {
+    let ord_a: u8 = (immediate_ordering & 0xffu64) as u8;
+    let ord_b: u8 = ((immediate_ordering >> 8u64) & 0xffu64) as u8;
+    let high_clear: bool8 = (immediate_ordering >> 16u64) == 0u64;
+    let outcome: bool8 = match {
+        register_class != REG_CLASS_GPR64 || !high_clear -> false,
+        kind == ADMIT_OP_ATOMIC_FENCE ->
+            result_scalar_type == SCALAR_TYPE_UNIT && result_value_id == 0u64 && left_value_id == 0u64 && right_value_id == 0u64 && third_value_id == 0u64
+                && width_bytes == 0u8 && ord_b == 0u8 && obligation == 0u64 && auxiliary_kind == ord_a && |machine_forms|::valid_atomic_fence_ordering(ord_a),
+        kind == ADMIT_OP_ATOMIC_LOAD ->
+            result_value_id != 0u64 && left_value_id != 0u64 && right_value_id == 0u64 && third_value_id == 0u64 && auxiliary_kind == 0u8 && ord_b == 0u8
+                && obligation == 0u64 && width_bytes != 0u8 && width_bytes == atomic_scalar_bytes(result_scalar_type) && |machine_forms|::valid_atomic_load_ordering(ord_a),
+        kind == ADMIT_OP_ATOMIC_STORE ->
+            result_scalar_type == SCALAR_TYPE_UNIT && result_value_id == 0u64 && left_value_id != 0u64 && right_value_id != 0u64 && third_value_id == 0u64
+                && auxiliary_kind == 0u8 && ord_b == 0u8 && |machine_forms|::valid_atomic_width(width_bytes) && |machine_forms|::valid_atomic_store_ordering(ord_a),
+        kind == ADMIT_OP_ATOMIC_RMW ->
+            result_value_id != 0u64 && left_value_id != 0u64 && right_value_id != 0u64 && third_value_id == 0u64 && ord_b == 0u8 && is_integer(result_scalar_type)
+                && width_bytes != 0u8 && width_bytes == atomic_scalar_bytes(result_scalar_type) && |machine_forms|::valid_atomic_rmw_op(auxiliary_kind)
+                && |machine_forms|::valid_atomic_memory_ordering(ord_a),
+        kind == ADMIT_OP_ATOMIC_SWAP ->
+            result_value_id != 0u64 && left_value_id != 0u64 && right_value_id != 0u64 && third_value_id == 0u64 && auxiliary_kind == 0u8 && ord_b == 0u8
+                && width_bytes != 0u8 && width_bytes == atomic_scalar_bytes(result_scalar_type) && |machine_forms|::valid_atomic_memory_ordering(ord_a),
+        kind == ADMIT_OP_ATOMIC_CAS ->
+            result_value_id != 0u64 && left_value_id != 0u64 && right_value_id != 0u64 && third_value_id != 0u64 && auxiliary_kind == 0u8 && width_bytes != 0u8
+                && width_bytes == atomic_scalar_bytes(result_scalar_type) && |machine_forms|::valid_atomic_cas_orderings(ord_a, ord_b),
+        _ -> false
+    };
+    outcome
+}
 
 // Scalar IEEE-754 floating-point sub-opcodes carried in `immediate_magnitude`
 // (Stage 00) and `auxiliary_kind` (Stages 01..04). Even codes 0..26 operate on
@@ -615,6 +804,7 @@ public data AdmittedOpInput [copy] {
     result_value_id: u64;
     left_value_id: u64;
     right_value_id: u64;
+    third_value_id: u64;
     immediate_magnitude: u64;
     obligation: u64;
     call_target_id: u64;
@@ -631,6 +821,7 @@ public data AdmittedOpInput [copy] {
     shift_site: IntegerShiftSite;
     trapping: TrappingInteger;
     operation_kind: u8;
+    auxiliary_kind: u8;
     result_scalar_type: u8;
     register_class: u8;
     has_immediate: bool8;
@@ -811,6 +1002,7 @@ public data AbstractOperationEntry [copy] {
     result_value_id: u64;
     left_value_id: u64;
     right_value_id: u64;
+    third_value_id: u64;
     immediate_magnitude: u64;
     arithmetic: |integer|::IntegerArithmetic;
     conversion: IntegerConversion;
@@ -825,6 +1017,7 @@ public data AbstractOperationEntry [copy] {
     shift_site: IntegerShiftSite;
     trapping: TrappingInteger;
     operation_kind: u8;
+    auxiliary_kind: u8;
     result_scalar_type: u8;
     register_class: u8;
     has_immediate: bool8;

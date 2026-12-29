@@ -7,6 +7,7 @@ use {backend_target}/target_profile.omg;
 use {function_identity}/function_identity.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_machine_forms}/entry.omg as publication;
+use {native_machine_forms}/opcodes.omg as machine_forms;
 use {native_optimization_unit}/graph/proof_and_graph.omg as proof_graph;
 use {operation_operands}/integer_arithmetic.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -1708,4 +1709,220 @@ public machine test_external_import_table_exceeds_legacy_32_cap(
         };
         outcome
     }
+}
+
+public machine test_admits_packed_simd_cpu_supports_and_atomics_with_negative_twins(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let x86_avx2: u64 = ((|machine_forms|::CPU_FEATURE_ARCH_X86_64 as u64) << 8u64) | 6u64;
+    let cas_ord: u64 = (|machine_forms|::ATOMIC_ORD_RECEIVE_PUBLISH as u64) | ((|machine_forms|::ATOMIC_ORD_RECEIVE as u64) << 8u64);
+
+    // 1. Positive twin (x86-64): admit CpuSupports, packed unary/binary/ternary, and all 6 atomic ops.
+    seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.operation_count = 13u64;
+    bufs.ad_blks[0u64] = |test_support|::return_scalar_block(1u64, 1u64, 0u32, 13u32, 12u32);
+    bufs.ad_ops[0u64] = |test_support|::const_int_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 10u64);
+    bufs.ad_ops[1u64] = |test_support|::const_int_op(2u64, |abstract_ir|::SCALAR_TYPE_U64, 20u64);
+    bufs.ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CPU_SUPPORTS,
+        auxiliary_kind: |machine_forms|::CPU_FEATURE_ARCH_X86_64,
+        psi_operation: 100u64,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        immediate_magnitude: x86_avx2,
+        ..
+    };
+    bufs.ad_ops[3u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_PACKED_INTEGER_UNARY,
+        auxiliary_kind: 0u8,
+        psi_operation: 101u64,
+        result_value_id: 4u64,
+        left_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_VEC128,
+        ..
+    };
+    bufs.ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_PACKED_INTEGER_BINARY,
+        auxiliary_kind: 0u8,
+        psi_operation: 102u64,
+        result_value_id: 5u64,
+        left_value_id: 4u64,
+        right_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_VEC128,
+        ..
+    };
+    bufs.ad_ops[5u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_PACKED_INTEGER_TERNARY,
+        auxiliary_kind: 0u8,
+        psi_operation: 103u64,
+        result_value_id: 6u64,
+        left_value_id: 4u64,
+        right_value_id: 5u64,
+        third_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_VEC128,
+        ..
+    };
+    bufs.ad_ops[6u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_PACKED_FLOAT_TERNARY,
+        auxiliary_kind: 5u8,
+        psi_operation: 104u64,
+        result_value_id: 7u64,
+        left_value_id: 4u64,
+        right_value_id: 5u64,
+        third_value_id: 6u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_VEC128,
+        ..
+    };
+    bufs.ad_ops[7u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ATOMIC_LOAD,
+        psi_operation: 105u64,
+        result_value_id: 8u64,
+        left_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        immediate_magnitude: |machine_forms|::ATOMIC_ORD_RECEIVE as u64,
+        storage_access_bytes: 8u8,
+        ..
+    };
+    bufs.ad_ops[8u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ATOMIC_STORE,
+        psi_operation: 106u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        immediate_magnitude: |machine_forms|::ATOMIC_ORD_PUBLISH as u64,
+        storage_access_bytes: 8u8,
+        ..
+    };
+    bufs.ad_ops[9u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ATOMIC_RMW,
+        auxiliary_kind: |machine_forms|::ATOMIC_RMW_FETCH_ADD,
+        psi_operation: 107u64,
+        result_value_id: 9u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        immediate_magnitude: |machine_forms|::ATOMIC_ORD_RECEIVE_PUBLISH as u64,
+        storage_access_bytes: 8u8,
+        ..
+    };
+    bufs.ad_ops[10u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ATOMIC_SWAP,
+        psi_operation: 108u64,
+        result_value_id: 10u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        immediate_magnitude: |machine_forms|::ATOMIC_ORD_GLOBAL_ORDER as u64,
+        storage_access_bytes: 8u8,
+        ..
+    };
+    bufs.ad_ops[11u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ATOMIC_FENCE,
+        auxiliary_kind: |machine_forms|::ATOMIC_FENCE_RECEIVE_PUBLISH,
+        psi_operation: 109u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        immediate_magnitude: |machine_forms|::ATOMIC_FENCE_RECEIVE_PUBLISH as u64,
+        ..
+    };
+    bufs.ad_ops[12u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ATOMIC_CAS,
+        psi_operation: 110u64,
+        obligation: 0u64,
+        result_value_id: 12u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        third_value_id: 8u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        immediate_magnitude: cas_ord,
+        storage_access_bytes: 8u8,
+        ..
+    };
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+    |test_support|::require_ok(bufs.ab_operations[2u64].operation_kind == |abstract_ir|::ADMIT_OP_CPU_SUPPORTS && bufs.ab_operations[2u64].immediate_magnitude == x86_avx2);
+    |test_support|::require_ok(bufs.ab_operations[6u64].operation_kind == |abstract_ir|::ADMIT_OP_PACKED_FLOAT_TERNARY && bufs.ab_operations[6u64].auxiliary_kind == 5u8
+        && bufs.ab_operations[6u64].third_value_id == 6u64 && bufs.ab_operations[6u64].register_class == |abstract_ir|::REG_CLASS_VEC128);
+    |test_support|::require_ok(bufs.ab_operations[12u64].operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_CAS && bufs.ab_operations[12u64].third_value_id == 8u64
+        && bufs.ab_operations[12u64].obligation == 0u64);
+
+    // 1b. Restricted Atomic CAS requires Published entry + matching checked obligation evidence (fails closed on Declared).
+    bufs.ad_ops[12u64].obligation = 44u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
+    let published: |publication|::PublishedEntry = |test_support|::checked_entry();
+    bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
+    mutable atomic_bundle: [u8; 32];
+    atomic_bundle[0u64] = 91u8;
+    let atomic_fact: |proof_graph|::AcceptedObligationFactRecord = |proof_graph|::checked_integer_fact(published.terminal, atomic_bundle, 1u64, 110u64, 44u64);
+    bufs.input_program.evidence_count = 0u64;
+    bufs.ad_ev_idx[12u64] = 0u32;
+    set_operation_evidence(bufs, 12u64, |abstract_ir|::IntegerEvidence { proof_bundle_fp: atomic_bundle, identity: atomic_fact.identity });
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+    |test_support|::require_ok(bufs.ab_operations[12u64].obligation == 44u64 && bufs.abstract_program.facts.count == 1u64);
+    bufs.ad_ops[12u64].psi_operation = 111u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
+    bufs.ad_ops[12u64].psi_operation = 110u64;
+    bufs.ad_ops[12u64].obligation = 0u64;
+    bufs.input_program.evidence_count = 0u64;
+    bufs.ad_ev_idx[12u64] = 0u32;
+
+    // 2. Positive twin (AArch64): same batch admits cleanly on AArch64.
+    bufs.input_program.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
+    bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
+        custody: |test_support|::default_entry_custody(),
+        policy: |test_support|::default_calling_policy(|abstract_ir|::TARGET_ARCH_AARCH64)
+    };
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+
+    // 3. Negative twin: Alpha must reject packed/atomic/CpuSupports.
+    bufs.input_program.target_arch = |abstract_ir|::TARGET_ARCH_ALPHA;
+    bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
+        custody: |test_support|::default_entry_custody(),
+        policy: |test_support|::default_calling_policy(|abstract_ir|::TARGET_ARCH_ALPHA)
+    };
+    |test_support|::require_ok(admit_program(bufs) != |abstract_ir|::ADMIT_OK && !bufs.abstract_program.admitted);
+
+    // Restore x86-64 for per-op fail-closed negative twins.
+    bufs.input_program.target_arch = |abstract_ir|::TARGET_ARCH_X86_64;
+    bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
+        custody: |test_support|::default_entry_custody(),
+        policy: |test_support|::default_calling_policy(|abstract_ir|::TARGET_ARCH_X86_64)
+    };
+
+    // 4. Negative twin: wrong register class (GPR64) on packed SIMD op fails closed.
+    bufs.ad_ops[3u64].register_class = |abstract_ir|::REG_CLASS_GPR64;
+    |test_support|::require_ok(admit_program(bufs) != |abstract_ir|::ADMIT_OK);
+    bufs.ad_ops[3u64].register_class = |abstract_ir|::REG_CLASS_VEC128;
+
+    // 5. Negative twin: invalid packed selector (88) fails closed.
+    bufs.ad_ops[3u64].auxiliary_kind = 88u8;
+    |test_support|::require_ok(admit_program(bufs) != |abstract_ir|::ADMIT_OK);
+    bufs.ad_ops[3u64].auxiliary_kind = 0u8;
+
+    // 6. Negative twin: invalid CpuSupports feature tag (0) fails closed.
+    bufs.ad_ops[2u64].immediate_magnitude = 0u64;
+    |test_support|::require_ok(admit_program(bufs) != |abstract_ir|::ADMIT_OK);
+    bufs.ad_ops[2u64].immediate_magnitude = x86_avx2;
+
+    // 7. Negative twin: non-zero obligation on AtomicLoad fails closed.
+    bufs.ad_ops[7u64].obligation = 9u64;
+    |test_support|::require_ok(admit_program(bufs) != |abstract_ir|::ADMIT_OK);
+    bufs.ad_ops[7u64].obligation = 0u64;
+
+    // 8. Negative twin: AtomicCAS missing third_value_id fails closed.
+    bufs.ad_ops[12u64].third_value_id = 0u64;
+    |test_support|::require_ok(admit_program(bufs) != |abstract_ir|::ADMIT_OK);
 }

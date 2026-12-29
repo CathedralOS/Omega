@@ -1994,7 +1994,9 @@ machine count_callee_blocks(
             true -> {
                 let inst: @|selected_ir|::SelectedInstructionEntry = @insts[cursor];
                 let opc: u8 = inst.opcode;
-                match opc == |selected_ir|::SEL_OP_CALL_EXTERNAL || opc == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL || ni >= 1048576u64 || no > 1048573u64 {
+                match opc == |selected_ir|::SEL_OP_CALL_EXTERNAL || opc == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL || opc == |selected_ir|::SEL_OP_CPU_SUPPORTS
+                        || |machine_forms|::is_packed_simd_opcode(opc) || |machine_forms|::is_atomic_opcode(opc) || inst.register_class == |selected_ir|::SEL_REG_CLASS_VEC128
+                        || ni >= 1048576u64 || no > 1048573u64 {
                     true -> bad_i,
                     false -> {
                         let dst: u64 = inst.destination_vreg as u64;

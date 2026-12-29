@@ -582,7 +582,8 @@ machine block_insts_read_vreg(
             };
             let reads_left: bool8 = |operands|::opcode_reads_left_operand(instruction.opcode) && (instruction.source_left_vreg as u64) == target_virtual_register;
             let reads_right: bool8 = |operands|::opcode_reads_right_operand(instruction.opcode) && (instruction.source_right_vreg as u64) == target_virtual_register;
-            match reads_call || reads_left || reads_right {
+            let reads_third: bool8 = |operands|::opcode_reads_third_operand(instruction.opcode) && (instruction.source_third_vreg as u64) == target_virtual_register;
+            match reads_call || reads_left || reads_right || reads_third {
                 true -> true,
                 false ->
                     block_insts_read_vreg(
@@ -1027,6 +1028,10 @@ machine build_use_counts_for_range(
                 };
                 match |operands|::opcode_reads_right_operand(operation) {
                     true -> note_use_vreg(counts, uc_instruction, uc_term, uc_dirty, uc_mark, (instruction.source_right_vreg as u64), false),
+                    false -> {}
+                };
+                match |operands|::opcode_reads_third_operand(operation) {
+                    true -> note_use_vreg(counts, uc_instruction, uc_term, uc_dirty, uc_mark, (instruction.source_third_vreg as u64), false),
                     false -> {}
                 };
                 match operation == |selected_ir|::SEL_OP_CALL_DIRECT || operation == |selected_ir|::SEL_OP_CALL_EXTERNAL || operation == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL {

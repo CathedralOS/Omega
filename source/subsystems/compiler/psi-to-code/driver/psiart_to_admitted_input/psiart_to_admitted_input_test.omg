@@ -18,6 +18,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_machine_forms}/entry.omg as publication;
+use {native_machine_forms}/opcodes.omg as machine_forms;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use lowering/tail_transfers.omg;
@@ -3724,88 +3725,7 @@ public machine test_stage10_integer_bit_op_cpu_nop_and_deferred_refusal_twins(
     );
     require_ok(!bad_unknown.ok && bad_unknown.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_OP);
 
-    // Deferred Stage 10 refusal twins (each must fail closed cleanly with BRIDGE_ERR_UNSUPPORTED_SHAPE).
-    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
-        id: 9u64,
-        kind: |scalar_body|::INTEGER_CONSTANT,
-        constant: 7u64,
-        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty },
-        ..
-    };
-    bufs.operations[1u64] = |scalar_body|::ScalarOperation {
-        id: 22u64,
-        kind: |scalar_body|::OP_CPU_SUPPORTS,
-        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: bool_ty },
-        ..
-    };
-    let ref_cpu: |bridge|::BlockTranslationStatus = lower_test_input(
-        |target_profile_mod|::PROFILE_LINUX_X64,
-        @mutable bufs.program,
-        @bufs.machines[..],
-        imports,
-        @mutable bufs.parameters[..],
-        @mutable bufs.operations[..],
-        @mutable bufs.arguments[..],
-        @mutable bufs.block_rows[..],
-        @mutable bufs.block_params[..],
-        @bufs.block_literals[..],
-        @bufs.record_rows[..],
-        @bufs.proof_rows[..],
-        @mutable bufs.rt_rows[..],
-        @bufs.rr_rows[..],
-        @mutable bufs.input_program,
-        @mutable bufs.ad_types[..],
-        @mutable bufs.ad_bindings[..],
-        @mutable bufs.ad_args[..],
-        @mutable bufs.ad_ev_idx[..],
-        @mutable bufs.ad_ev_rows[..],
-        @mutable bufs.ad_fns[..],
-        @mutable bufs.ad_blks[..],
-        @mutable bufs.ad_ops[..]
-    );
-    require_ok(!ref_cpu.ok && ref_cpu.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
-
-    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
-        id: 9u64,
-        kind: |scalar_body|::INTEGER_CONSTANT,
-        constant: 7u64,
-        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty },
-        ..
-    };
-    bufs.operations[1u64] = |scalar_body|::ScalarOperation {
-        id: 23u64,
-        kind: |scalar_body|::OP_ATOMIC_FENCE,
-        constant: 1u64,
-        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
-        ..
-    };
-    let ref_fence: |bridge|::BlockTranslationStatus = lower_test_input(
-        |target_profile_mod|::PROFILE_LINUX_X64,
-        @mutable bufs.program,
-        @bufs.machines[..],
-        imports,
-        @mutable bufs.parameters[..],
-        @mutable bufs.operations[..],
-        @mutable bufs.arguments[..],
-        @mutable bufs.block_rows[..],
-        @mutable bufs.block_params[..],
-        @bufs.block_literals[..],
-        @bufs.record_rows[..],
-        @bufs.proof_rows[..],
-        @mutable bufs.rt_rows[..],
-        @bufs.rr_rows[..],
-        @mutable bufs.input_program,
-        @mutable bufs.ad_types[..],
-        @mutable bufs.ad_bindings[..],
-        @mutable bufs.ad_args[..],
-        @mutable bufs.ad_ev_idx[..],
-        @mutable bufs.ad_ev_rows[..],
-        @mutable bufs.ad_fns[..],
-        @mutable bufs.ad_blks[..],
-        @mutable bufs.ad_ops[..]
-    );
-    require_ok(!ref_fence.ok && ref_fence.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
-
+    // Deferred Stage 10 refusal twins (structural CompareExchangeOnce and deferred ops must fail closed with BRIDGE_ERR_UNSUPPORTED_SHAPE).
     bufs.operations[0u64] = |scalar_body|::ScalarOperation {
         id: 9u64,
         kind: |scalar_body|::INTEGER_CONSTANT,
@@ -3816,6 +3736,7 @@ public machine test_stage10_integer_bit_op_cpu_nop_and_deferred_refusal_twins(
     bufs.operations[1u64] = |scalar_body|::ScalarOperation {
         id: 24u64,
         kind: |scalar_body|::OP_ATOMIC_ACCESS,
+        constant: 6u64,
         left: 1u64,
         result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty },
         ..
@@ -4013,4 +3934,463 @@ public machine test_stage10_integer_bit_op_cpu_nop_and_deferred_refusal_twins(
         @mutable bufs.ad_ops[..]
     );
     require_ok(!ref_reg.ok && ref_reg.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
+}
+
+public machine test_simd_cpu_supports_and_atomic_bridge_lowering_twins(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+    let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
+    let x86_sse2: u64 = ((|machine_forms|::CPU_FEATURE_ARCH_X86_64 as u64) << 8u64) | 1u64;
+    let arm_asimd: u64 = ((|machine_forms|::CPU_FEATURE_ARCH_AARCH64 as u64) << 8u64) | 1u64;
+
+    bufs.program = |scalar_inspection|::ScalarProgram { .. };
+    bufs.program.identity.vocabulary_marker = 335u16;
+    bufs.program.identity.program_fingerprint[0u64] = 9u8;
+    bufs.program.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    bufs.program.count = 1u64;
+    bufs.program.blocks.count = 1u64;
+    bufs.machines[0u64] = |scalar_inspection|::MachineSummary { .. };
+    bufs.machines[0u64].id = 1u64;
+    bufs.machines[0u64].body.ok = true;
+    bufs.machines[0u64].body.entry_block = 1u64;
+    bufs.machines[0u64].body.block_count = 1u64;
+    bufs.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty };
+
+    // 1. Positive twin: CpuSupports + AtomicFence + Atomic Load/Store/RMW/Swap/CAS + Restricted RMW on x86-64.
+    bufs.machines[0u64].body.operation_count = 11u64;
+    bufs.block_rows[0u64] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 11u64,
+        exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
+    };
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 10u64,
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 4096u64,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.operations[1u64] = |scalar_body|::ScalarOperation {
+        id: 11u64,
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 5u64,
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.operations[2u64] = |scalar_body|::ScalarOperation {
+        id: 12u64,
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 9u64,
+        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.operations[3u64] = |scalar_body|::ScalarOperation {
+        id: 13u64,
+        kind: |scalar_body|::OP_CPU_SUPPORTS,
+        constant: x86_sse2,
+        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: bool_ty },
+        ..
+    };
+    bufs.operations[4u64] = |scalar_body|::ScalarOperation {
+        id: 14u64,
+        kind: |scalar_body|::OP_ATOMIC_FENCE,
+        constant: |machine_forms|::ATOMIC_FENCE_RECEIVE_PUBLISH as u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    // Atomic Load: ev_tag=1, rmw=0, ord_a=Receive(2), ord_b=0
+    bufs.operations[5u64] = |scalar_body|::ScalarOperation {
+        id: 15u64,
+        kind: |scalar_body|::OP_ATOMIC_ACCESS,
+        constant: 1u64 | ((|machine_forms|::ATOMIC_ORD_RECEIVE as u64) << 16u64),
+        left: 1u64,
+        result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: u64_ty },
+        ..
+    };
+    // Atomic Store: ev_tag=2, ord_a=Publish(3)
+    bufs.operations[6u64] = |scalar_body|::ScalarOperation {
+        id: 16u64,
+        kind: |scalar_body|::OP_ATOMIC_ACCESS,
+        constant: 2u64 | ((|machine_forms|::ATOMIC_ORD_PUBLISH as u64) << 16u64),
+        left: 1u64,
+        right: 2u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    // Atomic RMW FetchAdd: ev_tag=3, rmw=1, ord_a=ReceivePublish(4)
+    bufs.operations[7u64] = |scalar_body|::ScalarOperation {
+        id: 17u64,
+        kind: |scalar_body|::OP_ATOMIC_ACCESS,
+        constant: 3u64 | ((|machine_forms|::ATOMIC_RMW_FETCH_ADD as u64) << 8u64) | ((|machine_forms|::ATOMIC_ORD_RECEIVE_PUBLISH as u64) << 16u64),
+        left: 1u64,
+        right: 2u64,
+        result: |scalar_body|::ScalarValue { id: 6u64, scalar_type: u64_ty },
+        ..
+    };
+    // Atomic Swap: ev_tag=4, ord_a=GlobalOrder(5)
+    bufs.operations[8u64] = |scalar_body|::ScalarOperation {
+        id: 18u64,
+        kind: |scalar_body|::OP_ATOMIC_ACCESS,
+        constant: 4u64 | ((|machine_forms|::ATOMIC_ORD_GLOBAL_ORDER as u64) << 16u64),
+        left: 1u64,
+        right: 2u64,
+        result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: u64_ty },
+        ..
+    };
+    // Atomic CAS: ev_tag=5, ord_a=ReceivePublish(4), ord_b=Receive(2), third=3
+    bufs.operations[9u64] = |scalar_body|::ScalarOperation {
+        id: 19u64,
+        kind: |scalar_body|::OP_ATOMIC_ACCESS,
+        constant: 5u64 | ((|machine_forms|::ATOMIC_ORD_RECEIVE_PUBLISH as u64) << 16u64) | ((|machine_forms|::ATOMIC_ORD_RECEIVE as u64) << 24u64),
+        left: 1u64,
+        right: 2u64,
+        constant_high: 3u64,
+        result: |scalar_body|::ScalarValue { id: 8u64, scalar_type: u64_ty },
+        ..
+    };
+    // Restricted Atomic RMW: obligation=77 with checked proof bundle in slot 1.
+    bufs.program.blocks.proofs.count = 1u64;
+    bufs.proof_rows[0u64] = [1u64, 2u64, 3u64, 4u64];
+    bufs.operations[10u64] = |scalar_body|::ScalarOperation {
+        id: 20u64,
+        kind: |scalar_body|::OP_ATOMIC_ACCESS_RESTRICTED,
+        constant: 3u64 | ((|machine_forms|::ATOMIC_RMW_FETCH_OR as u64) << 8u64) | ((|machine_forms|::ATOMIC_ORD_GLOBAL_ORDER as u64) << 16u64),
+        left: 1u64,
+        right: 2u64,
+        obligation: 77u64,
+        proof_slot: 1u16,
+        result: |scalar_body|::ScalarValue { id: 9u64, scalar_type: u64_ty },
+        ..
+    };
+    let ok_x64: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(ok_x64.ok && ok_x64.total_ops == 11u64);
+    require_ok(bufs.ad_ops[3u64].operation_kind == |abstract_ir|::ADMIT_OP_CPU_SUPPORTS && bufs.ad_ops[3u64].immediate_magnitude == x86_sse2 && bufs.ad_ops[3u64].auxiliary_kind == |machine_forms|::CPU_FEATURE_ARCH_X86_64);
+    require_ok(bufs.ad_ops[4u64].operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_FENCE && bufs.ad_ops[4u64].auxiliary_kind == |machine_forms|::ATOMIC_FENCE_RECEIVE_PUBLISH);
+    require_ok(bufs.ad_ops[5u64].operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_LOAD && bufs.ad_ops[5u64].storage_access_bytes == 8u8);
+    require_ok(bufs.ad_ops[6u64].operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_STORE && bufs.ad_ops[6u64].storage_access_bytes == 8u8);
+    require_ok(bufs.ad_ops[7u64].operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_RMW && bufs.ad_ops[7u64].auxiliary_kind == |machine_forms|::ATOMIC_RMW_FETCH_ADD);
+    require_ok(bufs.ad_ops[8u64].operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_SWAP);
+    require_ok(bufs.ad_ops[9u64].operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_CAS && bufs.ad_ops[9u64].third_value_id == 3u64);
+    require_ok(bufs.ad_ops[10u64].operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_RMW && bufs.ad_ops[10u64].obligation == 77u64 && bufs.input_program.evidence_count == 1u64);
+
+    // Negative twin: restricted atomic without proof_slot must fail closed in bind_checked_integer.
+    bufs.operations[10u64].proof_slot = 0u16;
+    let bad_missing_proof: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!bad_missing_proof.ok);
+
+    // 2. Positive twin: all 6 packed SIMD ops + AArch64 CpuSupports on Darwin AArch64.
+    bufs.arguments[0u64] = 2u64;
+    bufs.arguments[1u64] = 3u64;
+    bufs.machines[0u64].body.operation_count = 7u64;
+    bufs.block_rows[0u64].op_count = 7u64;
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 30u64,
+        kind: |scalar_body|::OP_CPU_SUPPORTS,
+        constant: arm_asimd,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: bool_ty },
+        ..
+    };
+    bufs.operations[1u64] = |scalar_body|::ScalarOperation {
+        id: 31u64,
+        kind: |packed|::OP_PACKED_INTEGER_UNARY,
+        constant: 0u64,
+        left: 10u64,
+        right: 1u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    bufs.operations[2u64] = |scalar_body|::ScalarOperation {
+        id: 32u64,
+        kind: |packed|::OP_PACKED_INTEGER_BINARY,
+        constant: 0u64,
+        left: 11u64,
+        right: 1u64,
+        argument_start: 0u64,
+        argument_count: 1u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    bufs.operations[3u64] = |scalar_body|::ScalarOperation {
+        id: 33u64,
+        kind: |packed|::OP_PACKED_INTEGER_TERNARY,
+        constant: 0u64,
+        left: 12u64,
+        right: 1u64,
+        argument_start: 0u64,
+        argument_count: 2u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    bufs.operations[4u64] = |scalar_body|::ScalarOperation {
+        id: 34u64,
+        kind: |packed|::OP_PACKED_FLOAT_UNARY,
+        constant: 0u64,
+        left: 13u64,
+        right: 1u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    bufs.operations[5u64] = |scalar_body|::ScalarOperation {
+        id: 35u64,
+        kind: |packed|::OP_PACKED_FLOAT_BINARY,
+        constant: 0u64,
+        left: 14u64,
+        right: 1u64,
+        argument_start: 0u64,
+        argument_count: 1u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    bufs.operations[6u64] = |scalar_body|::ScalarOperation {
+        id: 36u64,
+        kind: |packed|::OP_PACKED_FLOAT_TERNARY,
+        constant: 0u64,
+        left: 15u64,
+        right: 1u64,
+        argument_start: 0u64,
+        argument_count: 2u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    let ok_arm: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(ok_arm.ok && ok_arm.total_ops == 7u64);
+    require_ok(bufs.ad_ops[0u64].operation_kind == |abstract_ir|::ADMIT_OP_CPU_SUPPORTS && bufs.ad_ops[0u64].auxiliary_kind == |machine_forms|::CPU_FEATURE_ARCH_AARCH64);
+    require_ok(bufs.ad_ops[1u64].operation_kind == |abstract_ir|::ADMIT_OP_PACKED_INTEGER_UNARY && bufs.ad_ops[1u64].register_class == |abstract_ir|::REG_CLASS_VEC128);
+    require_ok(bufs.ad_ops[2u64].operation_kind == |abstract_ir|::ADMIT_OP_PACKED_INTEGER_BINARY && bufs.ad_ops[2u64].right_value_id == 2u64);
+    require_ok(bufs.ad_ops[3u64].operation_kind == |abstract_ir|::ADMIT_OP_PACKED_INTEGER_TERNARY && bufs.ad_ops[3u64].third_value_id == 3u64);
+    require_ok(bufs.ad_ops[4u64].operation_kind == |abstract_ir|::ADMIT_OP_PACKED_FLOAT_UNARY);
+    require_ok(bufs.ad_ops[5u64].operation_kind == |abstract_ir|::ADMIT_OP_PACKED_FLOAT_BINARY);
+    require_ok(bufs.ad_ops[6u64].operation_kind == |abstract_ir|::ADMIT_OP_PACKED_FLOAT_TERNARY && bufs.ad_ops[6u64].third_value_id == 3u64);
+
+    // 3. Fail-closed negative twins: invalid feature tag, Alpha target, restricted load, illegal CAS ordering, bad packed selector.
+    bufs.machines[0u64].body.operation_count = 1u64;
+    bufs.block_rows[0u64].op_count = 1u64;
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 40u64,
+        kind: |scalar_body|::OP_CPU_SUPPORTS,
+        constant: 0u64,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: bool_ty },
+        ..
+    };
+    let bad_feature: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!bad_feature.ok);
+
+    // Restricted Load must fail closed.
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 41u64,
+        kind: |scalar_body|::OP_ATOMIC_ACCESS_RESTRICTED,
+        constant: 1u64 | ((|machine_forms|::ATOMIC_ORD_RECEIVE as u64) << 16u64),
+        left: 1u64,
+        obligation: 55u64,
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        ..
+    };
+    let bad_restricted_load: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!bad_restricted_load.ok);
+
+    // Illegal CAS failure_ordering > success_ordering must fail closed.
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 42u64,
+        kind: |scalar_body|::OP_ATOMIC_ACCESS,
+        constant: 5u64 | ((|machine_forms|::ATOMIC_ORD_RECEIVE as u64) << 16u64) | ((|machine_forms|::ATOMIC_ORD_GLOBAL_ORDER as u64) << 24u64),
+        left: 1u64,
+        right: 2u64,
+        constant_high: 3u64,
+        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: u64_ty },
+        ..
+    };
+    let bad_cas_ord: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!bad_cas_ord.ok);
+
+    // Invalid packed float binary hole selector (3) must fail closed.
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 43u64,
+        kind: |packed|::OP_PACKED_FLOAT_BINARY,
+        constant: 3u64,
+        left: 10u64,
+        right: 1u64,
+        argument_start: 0u64,
+        argument_count: 1u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    let bad_packed_sel: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!bad_packed_sel.ok);
 }

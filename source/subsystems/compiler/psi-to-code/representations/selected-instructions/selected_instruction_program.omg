@@ -16,6 +16,19 @@ public const SEL_REG_CLASS_VEC128: u8 = |machine_forms|::REG_CLASS_VEC128;
 public const SEL_OP_NOP: u8 = |machine_forms|::OP_NOP;
 public const SEL_OP_CPU_PAUSE: u8 = |machine_forms|::OP_CPU_PAUSE;
 public const SEL_OP_CPU_NOP: u8 = |machine_forms|::OP_CPU_NOP;
+public const SEL_OP_CPU_SUPPORTS: u8 = |machine_forms|::OP_CPU_SUPPORTS;
+public const SEL_OP_PACKED_INTEGER_UNARY: u8 = |machine_forms|::OP_PACKED_INTEGER_UNARY;
+public const SEL_OP_PACKED_INTEGER_BINARY: u8 = |machine_forms|::OP_PACKED_INTEGER_BINARY;
+public const SEL_OP_PACKED_INTEGER_TERNARY: u8 = |machine_forms|::OP_PACKED_INTEGER_TERNARY;
+public const SEL_OP_PACKED_FLOAT_UNARY: u8 = |machine_forms|::OP_PACKED_FLOAT_UNARY;
+public const SEL_OP_PACKED_FLOAT_BINARY: u8 = |machine_forms|::OP_PACKED_FLOAT_BINARY;
+public const SEL_OP_PACKED_FLOAT_TERNARY: u8 = |machine_forms|::OP_PACKED_FLOAT_TERNARY;
+public const SEL_OP_ATOMIC_LOAD: u8 = |machine_forms|::OP_ATOMIC_LOAD;
+public const SEL_OP_ATOMIC_STORE: u8 = |machine_forms|::OP_ATOMIC_STORE;
+public const SEL_OP_ATOMIC_RMW: u8 = |machine_forms|::OP_ATOMIC_RMW;
+public const SEL_OP_ATOMIC_SWAP: u8 = |machine_forms|::OP_ATOMIC_SWAP;
+public const SEL_OP_ATOMIC_CAS: u8 = |machine_forms|::OP_ATOMIC_CAS;
+public const SEL_OP_ATOMIC_FENCE: u8 = |machine_forms|::OP_ATOMIC_FENCE;
 public const SEL_OP_MOV_IMM64: u8 = |machine_forms|::OP_MOV_IMM64;
 public const SEL_OP_COPY_I64: u8 = |machine_forms|::OP_COPY_I64;
 public const SEL_OP_ADD_RR: u8 = |machine_forms|::OP_ADD_RR;
@@ -216,6 +229,7 @@ public data SelectedInstructionEntry [copy] {
     high_result_vreg: u16;
     source_left_vreg: u16;
     source_right_vreg: u16;
+    source_third_vreg: u16;
     // A nonzero extent requests a caller-owned, frame-local result slot.
     result_storage_bytes: u16;
     // One-based index into `SelectedInstructionProgram::trapping_records` (0 = absent).
