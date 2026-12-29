@@ -146,7 +146,8 @@ machine is_memory_or_call_barrier(
         || operation == |selected_ir|::SEL_OP_COPY_BYTES || operation == |selected_ir|::SEL_OP_ZERO_BYTES || operation == |selected_ir|::SEL_OP_SCAN_BYTE_SEQUENCE
         || operation == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL || operation == |selected_ir|::SEL_OP_RESULT_POINTER || operation == |selected_ir|::SEL_OP_TRAPPING_INTEGER
         || operation == |selected_ir|::SEL_OP_SATURATING_INTEGER || operation == |selected_ir|::SEL_OP_DIV_RR || operation == |selected_ir|::SEL_OP_REM_RR
-        || operation == |selected_ir|::SEL_OP_CPU_PAUSE || operation == |selected_ir|::SEL_OP_CPU_NOP
+        || operation == |selected_ir|::SEL_OP_CPU_PAUSE || operation == |selected_ir|::SEL_OP_CPU_NOP || operation == |selected_ir|::SEL_OP_CPU_SUPPORTS
+        || (operation >= |selected_ir|::SEL_OP_ATOMIC_LOAD && operation <= |selected_ir|::SEL_OP_ATOMIC_FENCE)
 }
 
 machine is_full_def_barrier(
@@ -324,6 +325,7 @@ machine sweep_block_loop(
             let high_destination: u64 = instruction.high_result_vreg as u64;
             let left: u64 = instruction.source_left_vreg as u64;
             let right: u64 = instruction.source_right_vreg as u64;
+            let third: u64 = instruction.source_third_vreg as u64;
             let is_store: bool8 = operation == |selected_ir|::SEL_OP_STORE_MEM;
             let memory_offset: u32 = instruction.memory_offset;
             let memory_w: u8 = normalized_width(instruction.memory_width_bytes);
@@ -332,6 +334,7 @@ machine sweep_block_loop(
             let has_destination: bool8 = |operands|::writes_destination(operation);
             let reads_l: bool8 = |operands|::opcode_reads_left_operand(operation);
             let reads_r: bool8 = |operands|::opcode_reads_right_operand(operation);
+            let reads_t: bool8 = |operands|::opcode_reads_third_operand(operation);
             let memory_barrier: bool8 = is_memory_or_call_barrier(operation) || instruction.trapping_index != 0u16;
             let definition_barrier: bool8 = is_full_def_barrier(operation) || instruction.trapping_index != 0u16;
             match operation == |selected_ir|::SEL_OP_NOP {
@@ -363,6 +366,10 @@ machine sweep_block_loop(
                             };
                             match reads_r {
                                 true -> mark_read(dso_last, right),
+                                false -> {}
+                            };
+                            match reads_t {
+                                true -> mark_read(dso_last, third),
                                 false -> {}
                             };
                         }

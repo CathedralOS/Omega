@@ -636,6 +636,19 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> {}
                     };
+                    match constants.rules.copies && |operands|::opcode_reads_third_operand(raw_opcode) {
+                        true -> {
+                            let third_v: u64 = (selected_instructions[cursor].source_third_vreg as u64);
+                            let al_t: u64 = |ctrack|::resolve_copy_alias(tracks, bv_defined, third_v);
+                            match al_t < tracks.length {
+                                true -> {
+                                    selected_instructions[cursor].source_third_vreg = al_t as u16;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
                     let is_call_instruction: bool8 = raw_opcode == |selected_ir|::SEL_OP_CALL_DIRECT || raw_opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL
                         || raw_opcode == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL;
                     match constants.rules.call_operands && is_call_instruction {
@@ -2488,7 +2501,9 @@ machine rewrite_block_instructions_loop(
                                 false -> {}
                             };
                             match (final_instruction.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || final_instruction.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL
-                                    || final_instruction.opcode == |selected_ir|::SEL_OP_CPU_PAUSE || final_instruction.opcode == |selected_ir|::SEL_OP_CPU_NOP) {
+                                    || final_instruction.opcode == |selected_ir|::SEL_OP_CPU_PAUSE || final_instruction.opcode == |selected_ir|::SEL_OP_CPU_NOP
+                                    || final_instruction.opcode == |selected_ir|::SEL_OP_CPU_SUPPORTS || (final_instruction.opcode >= |selected_ir|::SEL_OP_ATOMIC_LOAD
+                                    && final_instruction.opcode <= |selected_ir|::SEL_OP_ATOMIC_FENCE)) {
                                 true -> {
                                     constants.block_values.barrier = cursor + 1;
                                 },

@@ -3,6 +3,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {native_optimization_unit}/graph/proof_and_graph.omg;
 use {native_machine_forms}/literals.omg;
+use {native_machine_forms}/opcodes.omg as machine_forms;
 use {native_machine_forms}/arithmetic.omg;
 use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as arithmetic_policy;
 use {operation_operands}/integer_arithmetic.omg;
@@ -2500,4 +2501,188 @@ public machine test_alpha_cpu_pause_selection_and_operand_rejection(
     bufs.ab_operations[0u64] = valid_pause;
     bufs.ab_operations[0u64].has_immediate = true;
     |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_REFUSAL_UNSUPPORTED_OP);
+}
+
+public machine test_selects_packed_simd_cpu_supports_and_atomics_with_negative_twins(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let optimizations: |selections|::OptimizationSelections = |test_support|::all_opt_selections();
+    let x86_sse42: u64 = ((|machine_forms|::CPU_FEATURE_ARCH_X86_64 as u64) << 8u64) | 5u64;
+    let cas_ord: u64 = (|machine_forms|::ATOMIC_ORD_RECEIVE_PUBLISH as u64) | ((|machine_forms|::ATOMIC_ORD_RECEIVE as u64) << 8u64);
+
+    // 1. Positive twin (x86-64): select CpuSupports + packed unary/binary/ternary + all 6 atomics.
+    seed_shifted_add(bufs, |abstract_program|::TARGET_ARCH_X86_64);
+    set_single_block_operation_count(bufs, 12u32);
+    bufs.ab_functions[0u64].signature.result_kind = 1u8;
+    bufs.ab_operations[0u64] = |test_support|::const_int_operation(200u64, 1u64, |abstract_program|::SCALAR_TYPE_U64, false, 100u64);
+    bufs.ab_operations[1u64] = |test_support|::const_int_operation(201u64, 2u64, |abstract_program|::SCALAR_TYPE_U64, false, 200u64);
+    bufs.ab_operations[2u64] = |test_support|::const_int_operation(202u64, 3u64, |abstract_program|::SCALAR_TYPE_U64, false, 300u64);
+    bufs.ab_operations[3u64] = |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_CPU_SUPPORTS,
+        auxiliary_kind: |machine_forms|::CPU_FEATURE_ARCH_X86_64,
+        psi_operation: 203u64,
+        result_value_id: 4u64,
+        result_scalar_type: |abstract_program|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        immediate_magnitude: x86_sse42,
+        ..
+    };
+    bufs.ab_operations[4u64] = |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_PACKED_INTEGER_UNARY,
+        auxiliary_kind: 0u8,
+        psi_operation: 204u64,
+        result_value_id: 5u64,
+        left_value_id: 1u64,
+        result_scalar_type: |abstract_program|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_program|::REG_CLASS_VEC128,
+        ..
+    };
+    bufs.ab_operations[5u64] = |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_PACKED_INTEGER_BINARY,
+        auxiliary_kind: 0u8,
+        psi_operation: 205u64,
+        result_value_id: 6u64,
+        left_value_id: 5u64,
+        right_value_id: 2u64,
+        result_scalar_type: |abstract_program|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_program|::REG_CLASS_VEC128,
+        ..
+    };
+    bufs.ab_operations[6u64] = |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_PACKED_FLOAT_TERNARY,
+        auxiliary_kind: 5u8,
+        psi_operation: 206u64,
+        result_value_id: 7u64,
+        left_value_id: 5u64,
+        right_value_id: 6u64,
+        third_value_id: 3u64,
+        result_scalar_type: |abstract_program|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_program|::REG_CLASS_VEC128,
+        ..
+    };
+    bufs.ab_operations[7u64] = |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_ATOMIC_LOAD,
+        psi_operation: 207u64,
+        result_value_id: 8u64,
+        left_value_id: 1u64,
+        result_scalar_type: |abstract_program|::SCALAR_TYPE_U64,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        immediate_magnitude: |machine_forms|::ATOMIC_ORD_RECEIVE as u64,
+        storage_access_bytes: 8u8,
+        ..
+    };
+    bufs.ab_operations[8u64] = |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_ATOMIC_STORE,
+        psi_operation: 208u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |abstract_program|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        immediate_magnitude: |machine_forms|::ATOMIC_ORD_PUBLISH as u64,
+        storage_access_bytes: 8u8,
+        ..
+    };
+    bufs.ab_operations[9u64] = |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_ATOMIC_RMW,
+        auxiliary_kind: |machine_forms|::ATOMIC_RMW_FETCH_XOR,
+        psi_operation: 209u64,
+        obligation: 88u64,
+        result_value_id: 9u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |abstract_program|::SCALAR_TYPE_U64,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        immediate_magnitude: |machine_forms|::ATOMIC_ORD_RECEIVE_PUBLISH as u64,
+        storage_access_bytes: 8u8,
+        ..
+    };
+    bufs.ab_operations[10u64] = |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_ATOMIC_CAS,
+        psi_operation: 210u64,
+        obligation: 99u64,
+        result_value_id: 10u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        third_value_id: 8u64,
+        result_scalar_type: |abstract_program|::SCALAR_TYPE_U64,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        immediate_magnitude: cas_ord,
+        storage_access_bytes: 8u8,
+        ..
+    };
+    bufs.ab_operations[11u64] = |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_ATOMIC_FENCE,
+        auxiliary_kind: |machine_forms|::ATOMIC_FENCE_RECEIVE_PUBLISH,
+        psi_operation: 211u64,
+        result_scalar_type: |abstract_program|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        immediate_magnitude: |machine_forms|::ATOMIC_FENCE_RECEIVE_PUBLISH as u64,
+        ..
+    };
+    bufs.ab_terminators[0u64] = |test_support|::return_scalar(10u32);
+    |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_OK && bufs.selected_program.admitted);
+    |test_support|::require_true(bufs.si_instructions[3u64].opcode == |selected_program|::SEL_OP_CPU_SUPPORTS && bufs.si_instructions[3u64].immediate_value == x86_sse42
+        && bufs.si_instructions[3u64].shift_amount == 5u8);
+    |test_support|::require_true(bufs.si_instructions[6u64].opcode == |selected_program|::SEL_OP_PACKED_FLOAT_TERNARY && bufs.si_instructions[6u64].register_class == |selected_program|::SEL_REG_CLASS_VEC128
+        && bufs.si_instructions[6u64].source_third_vreg == 3u16 && bufs.si_instructions[6u64].auxiliary_kind == 5u8);
+    |test_support|::require_true(bufs.si_instructions[10u64].opcode == |selected_program|::SEL_OP_ATOMIC_CAS && bufs.si_instructions[10u64].source_third_vreg == 8u16
+        && bufs.si_instructions[10u64].psi_obligation == 99u32 && bufs.si_instructions[10u64].memory_width_bytes == 8u8);
+    |test_support|::require_true(bufs.si_instructions[11u64].opcode == |selected_program|::SEL_OP_ATOMIC_FENCE && bufs.si_instructions[11u64].auxiliary_kind == |machine_forms|::ATOMIC_FENCE_RECEIVE_PUBLISH);
+
+    // 2. Positive twin (AArch64): same batch selects cleanly on AArch64.
+    bufs.abstract_program.target_arch = |abstract_program|::TARGET_ARCH_AARCH64;
+    |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_OK && bufs.selected_program.admitted);
+
+    // 3. Negative twin: Alpha rejects packed SIMD / CpuSupports / atomics.
+    bufs.abstract_program.target_arch = |abstract_program|::TARGET_ARCH_ALPHA;
+    |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_REFUSAL_UNSUPPORTED_OP);
+    bufs.abstract_program.target_arch = |abstract_program|::TARGET_ARCH_X86_64;
+
+    // 4. Negative twin: wrong register class on packed SIMD fails closed with SELECT_REFUSAL_INVALID_REG_CLASS.
+    bufs.ab_operations[4u64].register_class = |abstract_program|::REG_CLASS_GPR64;
+    |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_REFUSAL_INVALID_REG_CLASS);
+    bufs.ab_operations[4u64].register_class = |abstract_program|::REG_CLASS_VEC128;
+
+    // 5. Negative twin: undefined third_value_id on AtomicCAS fails closed with SELECT_REFUSAL_INVALID_OPERAND.
+    bufs.ab_operations[10u64].third_value_id = 99u64;
+    |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_REFUSAL_INVALID_OPERAND);
+    bufs.ab_operations[10u64].third_value_id = 8u64;
+
+    // 6. Negative twin: bad CpuSupports feature tag fails closed with SELECT_REFUSAL_UNSUPPORTED_OP.
+    bufs.ab_operations[3u64].immediate_magnitude = 0u64;
+    |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_REFUSAL_UNSUPPORTED_OP);
+
+    // 7. Positive twin (#777): 10-arg AArch64 ADMIT_OP_CALL_EXTERNAL fills 64-bit parameter widths cleanly.
+    seed_shifted_add(bufs, |abstract_program|::TARGET_ARCH_AARCH64);
+    set_single_block_operation_count(bufs, 2u32);
+    bufs.abstract_program.arguments.count = 10u64;
+    bufs.ab_arguments[0u64] = 1u32;
+    bufs.ab_arguments[1u64] = 1u32;
+    bufs.ab_arguments[2u64] = 1u32;
+    bufs.ab_arguments[3u64] = 1u32;
+    bufs.ab_arguments[4u64] = 1u32;
+    bufs.ab_arguments[5u64] = 1u32;
+    bufs.ab_arguments[6u64] = 1u32;
+    bufs.ab_arguments[7u64] = 1u32;
+    bufs.ab_arguments[8u64] = 1u32;
+    bufs.ab_arguments[9u64] = 1u32;
+    bufs.ab_operations[0u64] = |test_support|::const_int_operation(300u64, 1u64, |abstract_program|::SCALAR_TYPE_U64, false, 7u64);
+    bufs.ab_operations[1u64] = |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_CALL_EXTERNAL,
+        psi_operation: 301u64,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_program|::SCALAR_TYPE_U64,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        call_target_id: 9001u64,
+        arguments: |abstract_program|::CallArgumentSpan { start: 0u32, count: 10u32 },
+        ..
+    };
+    bufs.ab_terminators[0u64] = |test_support|::return_scalar(2u32);
+    |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_OK && bufs.selected_program.admitted);
+    |test_support|::require_true(bufs.si_instructions[1u64].opcode == |selected_program|::SEL_OP_CALL_EXTERNAL && bufs.si_arg_param_bits[0u64] == 64u16
+        && bufs.si_arg_param_bits[9u64] == 64u16);
 }

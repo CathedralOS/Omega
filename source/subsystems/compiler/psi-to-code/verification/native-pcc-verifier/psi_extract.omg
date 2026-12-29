@@ -17,7 +17,11 @@ use {psi_artifact_codec}/inspection/scalar_inspection.omg as scalar_insp;
 use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {wire}/cursor.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/machines/packed_selectors.omg as packed_sel;
+use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expanded;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as mod_cat;
 use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
@@ -27,6 +31,12 @@ use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle
 use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 
 public const NO_INDEX: u64 = 18446744073709551615u64;
+public const FULL_CONTEXT_EXIT_NONE: u8 = 0u8;
+public const FULL_CONTEXT_EXIT_INTERRUPT: u8 = 1u8;
+public const FULL_CONTEXT_EXIT_SYSTEM: u8 = 2u8;
+const TAG_PRIVILEGE_EXIT_WIRE: u8 = 21u8;
+const PRIV_EXIT_INTERRUPT_FULL_WIRE: u8 = 2u8;
+const PRIV_EXIT_SYSTEM_FULL_WIRE: u8 = 3u8;
 const MAX_U32_U64: u64 = 4294967295u64;
 const MAX_U32_SENTINEL: u32 = 4294967295u32;
 
@@ -41,6 +51,7 @@ public data PsiOpSummary [copy] {
 public data PsiMachineRow [copy] {
     machine_id: u64;
     direct_only: bool8;
+    full_context_exit: u8;
     valid_values_start: u32;
     valid_values_len: u32;
     valid_obligations_start: u32;
@@ -291,6 +302,7 @@ public machine psi_index_push_machine(
                                 PsiMachineRow {
                                     machine_id: machine_id,
                                     direct_only: direct_only,
+                                    full_context_exit: FULL_CONTEXT_EXIT_NONE,
                                     valid_values_start: vals_start as u32,
                                     valid_values_len: unique_vals as u32,
                                     valid_obligations_start: obls_start as u32,
@@ -412,6 +424,60 @@ public machine psi_index_machine_row(
     transition machine_slot < slice.length {
         true -> slice[machine_slot],
         false -> PsiMachineRow { .. }
+    }
+}
+
+public machine psi_index_machine_full_context_exit(
+    index: @PsiVerificationIndex,
+    machine_slot: u64
+) -> u8
+    reaches none
+{
+    let slice: @[PsiMachineRow] = |dynamic_buffer|::as_slice::<PsiMachineRow>(@index.machines);
+    transition machine_slot < slice.length {
+        true -> slice[machine_slot].full_context_exit,
+        false -> FULL_CONTEXT_EXIT_NONE
+    }
+}
+
+// Records a checked full-context privilege exit kind for `machine_id` on an
+// indexed machine row. Invalid exit tags fail closed to `FULL_CONTEXT_EXIT_NONE`.
+public machine psi_index_set_machine_full_context_exit(
+    index: @mutable PsiVerificationIndex,
+    machine_id: u64,
+    exit_kind: u8
+) -> bool8
+    reaches none
+{
+    let sanitized: u8 = match exit_kind == FULL_CONTEXT_EXIT_INTERRUPT || exit_kind == FULL_CONTEXT_EXIT_SYSTEM {
+        true -> exit_kind,
+        false -> FULL_CONTEXT_EXIT_NONE
+    };
+    let slice: @mutable [PsiMachineRow] = |dynamic_buffer|::as_mut_slice::<PsiMachineRow>(@mutable index.machines);
+    set_row(slice, machine_id, sanitized, 0u64)
+
+    machine set_row(
+        rows: @mutable [PsiMachineRow],
+        target_id: u64,
+        kind: u8,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= rows.length
+        terminates by rows.length - cursor
+        reaches none
+    {
+        let outcome: bool8 = match cursor >= rows.length {
+            true -> false,
+            false ->
+                match rows[cursor].machine_id == target_id {
+                    true -> {
+                        rows[cursor].full_context_exit = kind;
+                        true
+                    },
+                    false -> set_row(rows, target_id, kind, cursor + 1u64)
+                }
+        };
+        outcome
     }
 }
 
@@ -719,6 +785,524 @@ public machine op_is_cpu_nop(
     reaches none
 {
     |scalar|::cpu_nop(op)
+}
+
+public machine op_is_packed_simd(
+    op: @|scalar|::ScalarOperation
+) -> bool8
+    reaches none
+{
+    |packed_sel|::is_packed_operation(op.kind)
+}
+
+public machine op_is_cpu_supports(
+    op: @|scalar|::ScalarOperation
+) -> bool8
+    reaches none
+{
+    op.kind == |scalar|::OP_CPU_SUPPORTS
+}
+
+public machine op_is_atomic(
+    op: @|scalar|::ScalarOperation
+) -> bool8
+    reaches none
+{
+    op.kind == |scalar|::OP_ATOMIC_ACCESS || op.kind == |scalar|::OP_ATOMIC_ACCESS_RESTRICTED || op.kind == |scalar|::OP_ATOMIC_FENCE
+}
+
+// Scans a single checked machine's field-12 `blocks` byte range `[blocks_start..blocks_end)`
+// for `Terminator::PrivilegeExit` (`tag == 21`) with `restored_registers: Some(_)` and a
+// full-context exit kind (`2 = InterruptReturnFullContext`, `3 = SystemReturnFullContext`).
+// Mirrors Rust `psi_extract.rs::PsiMachineSummary::extract` 1:1: returns `INTERRUPT` or
+// `SYSTEM` iff exactly one block carries a full-context exit with restored registers;
+// 0 exits, >= 2 exits, missing restored registers, or any wire error fail closed to `NONE`.
+public machine scan_blocks_full_context_exit(
+    bytes: @[u8],
+    blocks_start: u64,
+    blocks_end: u64
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match blocks_start > bytes.length || blocks_end > bytes.length || blocks_start >= blocks_end {
+        true -> FULL_CONTEXT_EXIT_NONE,
+        false -> {
+            let slice: @[u8] = @bytes[blocks_start..blocks_end];
+            mutable cur: |cursor|::Cursor = |cursor|::Cursor { offset: 0u64 };
+            let block_count: |cursor|::ReadU32Result = |cursor|::cursor_u32(slice, @mutable cur);
+            match !block_count.ok {
+                true -> FULL_CONTEXT_EXIT_NONE,
+                false -> {
+                    mutable seen_count: u64 = 0u64;
+                    mutable found_kind: u8 = FULL_CONTEXT_EXIT_NONE;
+                    let ok: bool8 = scan_block_list(slice, @mutable cur, block_count.value as u64, @mutable seen_count, @mutable found_kind);
+                    match ok && cur.offset == slice.length && seen_count == 1u64 {
+                        true -> found_kind,
+                        false -> FULL_CONTEXT_EXIT_NONE
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine skip_n_bytes(
+        slice: @[u8],
+        cur: @mutable |cursor|::Cursor,
+        count: u64
+    ) -> bool8
+        reaches none
+    {
+        let outcome: bool8 = match cur.offset <= slice.length && count <= slice.length - cur.offset {
+            true -> {
+                cur.offset = cur.offset +| count;
+                true
+            },
+            false -> false
+        };
+        outcome
+    }
+
+    machine skip_counted_ids(
+        slice: @[u8],
+        cur: @mutable |cursor|::Cursor
+    ) -> bool8
+        reaches none
+    {
+        let cnt: |cursor|::ReadU32Result = |cursor|::cursor_u32(slice, cur);
+        let outcome: bool8 = match !cnt.ok {
+            true -> false,
+            false -> skip_id_loop(slice, cur, cnt.value as u64)
+        };
+        outcome
+
+        machine skip_id_loop(
+            s: @[u8],
+            c: @mutable |cursor|::Cursor,
+            rem: u64
+        ) -> bool8
+            terminates by rem
+            reaches none
+        {
+            let outcome: bool8 = match rem == 0u64 {
+                true -> true,
+                false -> {
+                    let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(s, c);
+                    match id.ok && id.value != 0u64 {
+                        true -> skip_id_loop(s, c, rem - 1u64),
+                        false -> false
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine skip_scalar_type(
+        slice: @[u8],
+        cur: @mutable |cursor|::Cursor
+    ) -> bool8
+        reaches none
+    {
+        let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(slice, cur);
+        let outcome: bool8 = match {
+            !tag.ok -> false,
+            tag.value == 0u8 || tag.value == 1u8 || tag.value == 2u8 -> true,
+            tag.value == 3u8 -> skip_n_bytes(slice, cur, 3u64),
+            tag.value == 4u8 -> skip_n_bytes(slice, cur, 1u64),
+            tag.value == 5u8 || tag.value == 6u8 || tag.value == 7u8 -> skip_n_bytes(slice, cur, 8u64),
+            _ -> false
+        };
+        outcome
+    }
+
+    machine skip_value_decls(
+        slice: @[u8],
+        cur: @mutable |cursor|::Cursor
+    ) -> bool8
+        reaches none
+    {
+        let cnt: |cursor|::ReadU32Result = |cursor|::cursor_u32(slice, cur);
+        let outcome: bool8 = match !cnt.ok {
+            true -> false,
+            false -> loop_decls(slice, cur, cnt.value as u64)
+        };
+        outcome
+
+        machine loop_decls(
+            s: @[u8],
+            c: @mutable |cursor|::Cursor,
+            rem: u64
+        ) -> bool8
+            terminates by rem
+            reaches none
+        {
+            let outcome: bool8 = match rem == 0u64 {
+                true -> true,
+                false -> {
+                    let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(s, c);
+                    match id.ok && id.value != 0u64 && skip_scalar_type(s, c) {
+                        true -> loop_decls(s, c, rem - 1u64),
+                        false -> false
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine skip_path_segments(
+        slice: @[u8],
+        cur: @mutable |cursor|::Cursor
+    ) -> bool8
+        reaches none
+    {
+        let cnt: |cursor|::ReadU32Result = |cursor|::cursor_u32(slice, cur);
+        let outcome: bool8 = match !cnt.ok {
+            true -> false,
+            false -> loop_segs(slice, cur, cnt.value as u64)
+        };
+        outcome
+
+        machine loop_segs(
+            s: @[u8],
+            c: @mutable |cursor|::Cursor,
+            rem: u64
+        ) -> bool8
+            terminates by rem
+            reaches none
+        {
+            let outcome: bool8 = match rem == 0u64 {
+                true -> true,
+                false -> {
+                    let seg_tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(s, c);
+                    let ok_seg: bool8 = match {
+                        !seg_tag.ok -> false,
+                        seg_tag.value == 0u8 || seg_tag.value == 1u8 || seg_tag.value == 5u8 -> skip_n_bytes(s, c, 8u64),
+                        seg_tag.value == 2u8 -> skip_n_bytes(s, c, 16u64),
+                        seg_tag.value == 3u8 || seg_tag.value == 4u8 -> true,
+                        seg_tag.value == 6u8 -> skip_n_bytes(s, c, 16u64),
+                        seg_tag.value == 7u8 -> skip_n_bytes(s, c, 24u64),
+                        _ -> false
+                    };
+                    match ok_seg {
+                        true -> loop_segs(s, c, rem - 1u64),
+                        false -> false
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine skip_structural_argument(
+        slice: @[u8],
+        cur: @mutable |cursor|::Cursor
+    ) -> bool8
+        reaches none
+    {
+        let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(slice, cur);
+        let access: |cursor|::ReadU8Result = |cursor|::cursor_byte(slice, cur);
+        let ok_head: bool8 = place.ok && place.value != 0u64 && access.ok && access.value <= 3u8;
+        let ok_path: bool8 = ok_head && skip_path_segments(slice, cur);
+        let outcome: bool8 = match !ok_path {
+            true -> false,
+            false -> {
+                let claim_cnt: |cursor|::ReadU32Result = |cursor|::cursor_u32(slice, cur);
+                match !claim_cnt.ok || claim_cnt.value != 0u32 {
+                    true -> false,
+                    false -> true
+                }
+            }
+        };
+        outcome
+    }
+
+    machine skip_structural_arguments(
+        slice: @[u8],
+        cur: @mutable |cursor|::Cursor
+    ) -> bool8
+        reaches none
+    {
+        let cnt: |cursor|::ReadU32Result = |cursor|::cursor_u32(slice, cur);
+        let outcome: bool8 = match !cnt.ok {
+            true -> false,
+            false -> loop_args(slice, cur, cnt.value as u64)
+        };
+        outcome
+
+        machine loop_args(
+            s: @[u8],
+            c: @mutable |cursor|::Cursor,
+            rem: u64
+        ) -> bool8
+            terminates by rem
+            reaches none
+        {
+            let outcome: bool8 = match rem == 0u64 {
+                true -> true,
+                false ->
+                    match skip_structural_argument(s, c) {
+                        true -> loop_args(s, c, rem - 1u64),
+                        false -> false
+                    }
+            };
+            outcome
+        }
+    }
+
+    machine skip_cleanup_actions(
+        slice: @[u8],
+        cur: @mutable |cursor|::Cursor
+    ) -> bool8
+        reaches none
+    {
+        let cnt: |cursor|::ReadU32Result = |cursor|::cursor_u32(slice, cur);
+        let outcome: bool8 = match !cnt.ok || cnt.value != 0u32 {
+            true -> false,
+            false -> true
+        };
+        outcome
+    }
+
+    machine skip_successor_edge(
+        slice: @[u8],
+        cur: @mutable |cursor|::Cursor
+    ) -> bool8
+        reaches none
+    {
+        let edge_id: |cursor|::ReadU64Result = |cursor|::cursor_u64(slice, cur);
+        let target_blk: |cursor|::ReadU64Result = |cursor|::cursor_u64(slice, cur);
+        let ok_hdr: bool8 = edge_id.ok && edge_id.value != 0u64 && target_blk.ok && target_blk.value != 0u64;
+        let ok_sc: bool8 = ok_hdr && skip_counted_ids(slice, cur);
+        let ok_er: bool8 = ok_sc && skip_counted_ids(slice, cur);
+        let ok_st: bool8 = ok_er && skip_structural_arguments(slice, cur);
+        ok_st && skip_cleanup_actions(slice, cur)
+    }
+
+    machine skip_optional_assembly_exit(
+        slice: @[u8],
+        cur: @mutable |cursor|::Cursor
+    ) -> bool8
+        reaches none
+    {
+        let has_exit: |cursor|::ReadU8Result = |cursor|::cursor_byte(slice, cur);
+        let outcome: bool8 = match {
+            !has_exit.ok -> false,
+            has_exit.value == 0u8 -> true,
+            has_exit.value == 1u8 -> {
+                let exit_tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(slice, cur);
+                match {
+                    !exit_tag.ok -> false,
+                    exit_tag.value == 0u8 -> true,
+                    exit_tag.value == 1u8 -> {
+                        let tgt: |cursor|::ReadU64Result = |cursor|::cursor_u64(slice, cur);
+                        let rcnt: |cursor|::ReadU32Result = |cursor|::cursor_u32(slice, cur);
+                        tgt.ok && tgt.value != 0u64 && rcnt.ok && rcnt.value == 0u32
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        };
+        outcome
+    }
+
+    machine scan_privilege_exit_terminator(
+        slice: @[u8],
+        cur: @mutable |cursor|::Cursor,
+        seen_count: @mutable u64,
+        found_kind: @mutable u8
+    ) -> bool8
+        reaches none
+    {
+        let e1: |cursor|::ReadU64Result = |cursor|::cursor_u64(slice, cur);
+        let e2: |cursor|::ReadU64Result = |cursor|::cursor_u64(slice, cur);
+        let e3: |cursor|::ReadU64Result = |cursor|::cursor_u64(slice, cur);
+        let exit_kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(slice, cur);
+        let ok_hdr: bool8 = e1.ok && e1.value != 0u64 && e2.ok && e2.value != 0u64 && e3.ok && e3.value != 0u64 && exit_kind.ok && exit_kind.value <= 3u8;
+        let ok_ops: bool8 = ok_hdr && skip_counted_ids(slice, cur);
+        let outcome: bool8 = match !ok_ops {
+            true -> false,
+            false -> {
+                let has_regs: |cursor|::ReadU8Result = |cursor|::cursor_byte(slice, cur);
+                match !has_regs.ok || has_regs.value > 1u8 {
+                    true -> false,
+                    false -> {
+                        let regs_present: bool8 = has_regs.value == 1u8;
+                        let regs_ok: bool8 = match regs_present {
+                            true -> skip_structural_argument(slice, cur),
+                            false -> true
+                        };
+                        match !regs_ok {
+                            true -> false,
+                            false -> {
+                                let is_full: bool8 = regs_present && (exit_kind.value == PRIV_EXIT_INTERRUPT_FULL_WIRE || exit_kind.value == PRIV_EXIT_SYSTEM_FULL_WIRE);
+                                match is_full {
+                                    false -> true,
+                                    true -> {
+                                        let mapped: u8 = match exit_kind.value == PRIV_EXIT_INTERRUPT_FULL_WIRE {
+                                            true -> FULL_CONTEXT_EXIT_INTERRUPT,
+                                            false -> FULL_CONTEXT_EXIT_SYSTEM
+                                        };
+                                        match $seen_count == 0u64 {
+                                            true -> {
+                                                $seen_count = 1u64;
+                                                $found_kind = mapped;
+                                            },
+                                            false -> {
+                                                $seen_count = 2u64;
+                                                $found_kind = FULL_CONTEXT_EXIT_NONE;
+                                            }
+                                        };
+                                        true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_terminator(
+        slice: @[u8],
+        cur: @mutable |cursor|::Cursor,
+        seen_count: @mutable u64,
+        found_kind: @mutable u8
+    ) -> bool8
+        reaches none
+    {
+        let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(slice, cur);
+        let outcome: bool8 = match {
+            !tag.ok -> false,
+            tag.value == TAG_PRIVILEGE_EXIT_WIRE -> scan_privilege_exit_terminator(slice, cur, seen_count, found_kind),
+            tag.value == 2u8 -> {
+                let e1: |cursor|::ReadU64Result = |cursor|::cursor_u64(slice, cur);
+                let v1: |cursor|::ReadU64Result = |cursor|::cursor_u64(slice, cur);
+                e1.ok && e1.value != 0u64 && v1.ok && v1.value != 0u64 && skip_cleanup_actions(slice, cur)
+            },
+            tag.value == 13u8 -> {
+                let e1: |cursor|::ReadU64Result = |cursor|::cursor_u64(slice, cur);
+                e1.ok && e1.value != 0u64 && skip_cleanup_actions(slice, cur)
+            },
+            tag.value == 14u8 -> skip_successor_edge(slice, cur),
+            tag.value == 15u8 -> {
+                let cond: |cursor|::ReadU64Result = |cursor|::cursor_u64(slice, cur);
+                cond.ok && cond.value != 0u64 && skip_successor_edge(slice, cur) && skip_successor_edge(slice, cur)
+            },
+            _ -> false
+        };
+        outcome
+    }
+
+    machine scan_block_list(
+        slice: @[u8],
+        cur: @mutable |cursor|::Cursor,
+        remaining: u64,
+        seen_count: @mutable u64,
+        found_kind: @mutable u8
+    ) -> bool8
+        terminates by remaining
+        reaches none
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let blk_id: |cursor|::ReadU64Result = |cursor|::cursor_u64(slice, cur);
+                let s1: bool8 = blk_id.ok && blk_id.value != 0u64 && skip_value_decls(slice, cur);
+                let s2: bool8 = s1 && skip_value_decls(slice, cur);
+                let pf_cnt: |cursor|::ReadU32Result = match s2 {
+                    true -> |cursor|::cursor_u32(slice, cur),
+                    false -> |cursor|::ReadU32Result { ok: false, value: 0u32 }
+                };
+                let sp_cnt: |cursor|::ReadU32Result = match pf_cnt.ok && pf_cnt.value == 0u32 {
+                    true -> |cursor|::cursor_u32(slice, cur),
+                    false -> |cursor|::ReadU32Result { ok: false, value: 0u32 }
+                };
+                let op_cnt: |cursor|::ReadU32Result = match sp_cnt.ok && sp_cnt.value == 0u32 {
+                    true -> |cursor|::cursor_u32(slice, cur),
+                    false -> |cursor|::ReadU32Result { ok: false, value: 0u32 }
+                };
+                let ok_term: bool8 = op_cnt.ok && op_cnt.value == 0u32 && scan_terminator(slice, cur, seen_count, found_kind) && skip_optional_assembly_exit(
+                    slice,
+                    cur
+                );
+                match !ok_term {
+                    true -> false,
+                    false -> scan_block_list(slice, cur, remaining - 1u64, seen_count, found_kind)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Walks the checked expanded semantic section's machines list starting at `machines_offset`
+// via `module_catalog::decode_machines_catalog` and annotates matching
+// `PsiMachineRow.full_context_exit` entries on `index`.
+public machine populate_full_context_exits_from_semantic(
+    semantic_bytes: @[u8],
+    machines_offset: u64,
+    index: @mutable PsiVerificationIndex
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cap: u64 = match index.machines.length == 0u64 {
+        true -> 1u64,
+        false -> index.machines.length
+    };
+    match machines_offset < semantic_bytes.length {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate_zeroed::<|mod_cat|::MachineEntryRow>(cap) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_rows } -> {
+                    mutable rows_buf: |dynamic_buffer|::DynamicBuffer<|mod_cat|::MachineEntryRow> = move raw_rows;
+                    let rows_slice: @mutable [|mod_cat|::MachineEntryRow] = |dynamic_buffer|::as_mut_slice::<|mod_cat|::MachineEntryRow>(@mutable rows_buf);
+                    let decoded: |mod_cat|::MachinesCatalogResult = |mod_cat|::decode_machines_catalog(semantic_bytes, machines_offset, rows_slice);
+                    match decoded.status == 0u8 {
+                        true -> apply_rows(semantic_bytes, @rows_slice[..], decoded.machine_count, 0u64, index),
+                        false -> {}
+                    };
+                    |dynamic_buffer|::release::<|mod_cat|::MachineEntryRow>(move rows_buf);
+                }
+            }
+    };
+
+    machine apply_rows(
+        bytes: @[u8],
+        rows: @[|mod_cat|::MachineEntryRow],
+        count: u64,
+        cursor: u64,
+        index: @mutable PsiVerificationIndex
+    )
+        requires cursor <= count
+        terminates by count - cursor
+        reaches none
+    {
+        match cursor >= count || cursor >= rows.length {
+            true -> {},
+            false -> {
+                let row: @|mod_cat|::MachineEntryRow = @rows[cursor];
+                match row.body.sync.obligations > 0u64 && row.body.blocks_start < row.body.blocks_end {
+                    true -> {
+                        let exit_kind: u8 = scan_blocks_full_context_exit(bytes, row.body.blocks_start, row.body.blocks_end);
+                        match exit_kind != FULL_CONTEXT_EXIT_NONE {
+                            true -> {
+                                _ = psi_index_set_machine_full_context_exit(index, row.body.machine_id, exit_kind);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                apply_rows(bytes, rows, count, cursor + 1u64, index)
+            }
+        };
+    }
 }
 
 machine derive_semantic_identity_from_bytes(
@@ -2548,17 +3132,28 @@ public machine extract_psi_index_from_psi_bytes(
         let outcome: PsiExtractOutcome = match ws_ro.length == 0u64 {
             true -> PsiExtractOutcome::Failed { missing_proof_ledger: false },
             false ->
-                extract_psi_index_from_inspected_psi_with_runtime_indices(
-                    bytes,
-                    @ws_ro[0u64].summary,
-                    machines,
-                    params,
-                    ops,
-                    block_rows,
-                    block_params,
-                    rt_rows,
-                    true
-                )
+                match extract_psi_index_from_inspected_psi_with_runtime_indices(
+                        bytes,
+                        @ws_ro[0u64].summary,
+                        machines,
+                        params,
+                        ops,
+                        block_rows,
+                        block_params,
+                        rt_rows,
+                        true
+                    ) {
+                    PsiExtractOutcome::Failed { missing_proof_ledger } -> PsiExtractOutcome::Failed { missing_proof_ledger: missing_proof_ledger },
+                    PsiExtractOutcome::Ok { index as raw_index } -> {
+                        mutable idx: PsiVerificationIndex = move raw_index;
+                        populate_full_context_exits_from_semantic(
+                            |expanded|::semantic(@ws_ro[0u64].tables.expanded),
+                            ws_ro[0u64].tables.expanded.layout.machines,
+                            @mutable idx
+                        );
+                        PsiExtractOutcome::Ok { index: move idx }
+                    }
+                }
         };
         outcome
     }

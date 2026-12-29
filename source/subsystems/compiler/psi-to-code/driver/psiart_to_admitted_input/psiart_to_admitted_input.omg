@@ -22,6 +22,8 @@ use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
 use {psi_artifact_codec}/slab_stream.omg;
 use {wire}/hashes/digest_encoder.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/machines/packed_selectors.omg as packed_sel;
+use {native_machine_forms}/opcodes.omg as machine_forms;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
@@ -644,6 +646,227 @@ machine lower_one_scalar_op(
                 },
                 false -> failed_scalar_op(destination_cursor)
             },
+        operation_kind == |scalar_body|::OP_CPU_SUPPORTS -> {
+            let target_ok: bool8 = output_input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || output_input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
+            let op_ok: bool8 = destination_cursor < admitted_operations.length && target_ok && operation.id != 0u64 && operation.obligation == 0u64
+                && operation.left == 0u64 && operation.right == 0u64 && operation.result.id != 0u64 && mapped_result_type == |abstract_ir|::SCALAR_TYPE_BOOL
+                && |machine_forms|::valid_cpu_supports_encoded(operation.constant);
+            match op_ok {
+                true -> {
+                    admitted_operations[destination_cursor] = |abstract_ir|::AdmittedOpInput {
+                        operation_kind: |abstract_ir|::ADMIT_OP_CPU_SUPPORTS,
+                        auxiliary_kind: ((operation.constant >> 8u64) & 0xffu64) as u8,
+                        psi_operation: operation.id,
+                        psi_result_value: psi_value_u32(operation.result.id),
+                        result_value_id: operation.result.id,
+                        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                        immediate_magnitude: operation.constant,
+                        ..
+                    };
+                    ScalarOpEmitOutcome {
+                        ok: true,
+                        error_code: 0u32,
+                        next_dest: destination_cursor + 1u64
+                    }
+                },
+                false -> failed_scalar_op(destination_cursor)
+            }
+        },
+        operation_kind == |scalar_body|::OP_ATOMIC_FENCE -> {
+            let target_ok: bool8 = output_input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || output_input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
+            let fence_ord: u8 = (operation.constant & 0xffu64) as u8;
+            let op_ok: bool8 = destination_cursor < admitted_operations.length && target_ok && operation.id != 0u64 && operation.obligation == 0u64
+                && operation.left == 0u64 && operation.right == 0u64 && operation.result.id == 0u64 && mapped_result_type == |abstract_ir|::SCALAR_TYPE_UNIT
+                && operation.constant <= 0xffu64 && |machine_forms|::valid_atomic_fence_ordering(fence_ord);
+            match op_ok {
+                true -> {
+                    admitted_operations[destination_cursor] = |abstract_ir|::AdmittedOpInput {
+                        operation_kind: |abstract_ir|::ADMIT_OP_ATOMIC_FENCE,
+                        auxiliary_kind: fence_ord,
+                        psi_operation: operation.id,
+                        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                        immediate_magnitude: operation.constant,
+                        ..
+                    };
+                    ScalarOpEmitOutcome {
+                        ok: true,
+                        error_code: 0u32,
+                        next_dest: destination_cursor + 1u64
+                    }
+                },
+                false -> failed_scalar_op(destination_cursor)
+            }
+        },
+        operation_kind == |scalar_body|::OP_ATOMIC_ACCESS || operation_kind == |scalar_body|::OP_ATOMIC_ACCESS_RESTRICTED -> {
+            let target_ok: bool8 = output_input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || output_input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
+            let restricted: bool8 = operation_kind == |scalar_body|::OP_ATOMIC_ACCESS_RESTRICTED;
+            let ev_tag: u8 = (operation.constant & 0xffu64) as u8;
+            let rmw_op: u8 = ((operation.constant >> 8u64) & 0xffu64) as u8;
+            let ord_a: u8 = ((operation.constant >> 16u64) & 0xffu64) as u8;
+            let ord_b: u8 = ((operation.constant >> 24u64) & 0xffu64) as u8;
+            let obligation_ok: bool8 = restricted == (operation.obligation != 0u64) && !(restricted && ev_tag == 1u8);
+            let admit_atomic_kind: u8 = match ev_tag == 1u8 {
+                true -> |abstract_ir|::ADMIT_OP_ATOMIC_LOAD,
+                false ->
+                    match ev_tag == 2u8 {
+                        true -> |abstract_ir|::ADMIT_OP_ATOMIC_STORE,
+                        false ->
+                            match ev_tag == 3u8 {
+                                true -> |abstract_ir|::ADMIT_OP_ATOMIC_RMW,
+                                false ->
+                                    match ev_tag == 4u8 {
+                                        true -> |abstract_ir|::ADMIT_OP_ATOMIC_SWAP,
+                                        false ->
+                                            match ev_tag == 5u8 {
+                                                true -> |abstract_ir|::ADMIT_OP_ATOMIC_CAS,
+                                                false -> 0u8
+                                            }
+                                    }
+                            }
+                    }
+            };
+            let store_type: u8 = match ev_tag == 2u8 {
+                true -> map_scalar_type(|value_types|::get(types, operation.right)),
+                false -> mapped_result_type
+            };
+            let width_bytes: u8 = |abstract_ir|::atomic_scalar_bytes(store_type);
+            let encoded_ordering: u64 = (ord_a as u64) | ((ord_b as u64) << 8u64);
+            let third_val: u64 = match ev_tag == 5u8 {
+                true -> operation.constant_high,
+                false -> 0u64
+            };
+            let extra_zero_ok: bool8 = ev_tag == 5u8 || operation.constant_high == 0u64;
+            let shape_deferred: bool8 = ev_tag == 6u8;
+            let op_ok: bool8 = destination_cursor < admitted_operations.length && target_ok && operation.id != 0u64 && obligation_ok && extra_zero_ok
+                && admit_atomic_kind != 0u8 && |abstract_ir|::valid_atomic_op(
+                admit_atomic_kind,
+                |abstract_ir|::REG_CLASS_GPR64,
+                mapped_result_type,
+                operation.result.id,
+                operation.left,
+                operation.right,
+                third_val,
+                encoded_ordering,
+                rmw_op,
+                width_bytes,
+                operation.obligation
+            );
+            match shape_deferred {
+                true -> unsupported_shape_scalar_op(destination_cursor),
+                false ->
+                    match op_ok {
+                        true -> {
+                            admitted_operations[destination_cursor] = |abstract_ir|::AdmittedOpInput {
+                                operation_kind: admit_atomic_kind,
+                                auxiliary_kind: rmw_op,
+                                psi_operation: operation.id,
+                                psi_result_value: psi_value_u32(operation.result.id),
+                                obligation: operation.obligation,
+                                result_value_id: operation.result.id,
+                                left_value_id: operation.left,
+                                right_value_id: operation.right,
+                                third_value_id: third_val,
+                                result_scalar_type: mapped_result_type,
+                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                immediate_magnitude: encoded_ordering,
+                                storage_access_bytes: width_bytes,
+                                ..
+                            };
+                            ScalarOpEmitOutcome {
+                                ok: true,
+                                error_code: 0u32,
+                                next_dest: destination_cursor + 1u64
+                            }
+                        },
+                        false -> failed_scalar_op(destination_cursor)
+                    }
+            }
+        },
+        |packed_sel|::is_packed_operation(operation_kind) -> {
+            let target_ok: bool8 = output_input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || output_input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
+            let admit_packed_kind: u8 = match operation_kind == |packed_sel|::OP_PACKED_INTEGER_UNARY {
+                true -> |abstract_ir|::ADMIT_OP_PACKED_INTEGER_UNARY,
+                false ->
+                    match operation_kind == |packed_sel|::OP_PACKED_INTEGER_BINARY {
+                        true -> |abstract_ir|::ADMIT_OP_PACKED_INTEGER_BINARY,
+                        false ->
+                            match operation_kind == |packed_sel|::OP_PACKED_INTEGER_TERNARY {
+                                true -> |abstract_ir|::ADMIT_OP_PACKED_INTEGER_TERNARY,
+                                false ->
+                                    match operation_kind == |packed_sel|::OP_PACKED_FLOAT_UNARY {
+                                        true -> |abstract_ir|::ADMIT_OP_PACKED_FLOAT_UNARY,
+                                        false ->
+                                            match operation_kind == |packed_sel|::OP_PACKED_FLOAT_BINARY {
+                                                true -> |abstract_ir|::ADMIT_OP_PACKED_FLOAT_BINARY,
+                                                false ->
+                                                    match operation_kind == |packed_sel|::OP_PACKED_FLOAT_TERNARY {
+                                                        true -> |abstract_ir|::ADMIT_OP_PACKED_FLOAT_TERNARY,
+                                                        false -> 0u8
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            };
+            let arity: u8 = |machine_forms|::packed_simd_arity(|abstract_ir|::packed_op_to_machine_opcode(admit_packed_kind));
+            let needed_extra: u64 = match arity > 1u8 {
+                true -> (arity as u64) - 1u64,
+                false -> 0u64
+            };
+            let selector_ok: bool8 = operation.constant <= 0xffu64;
+            let selector: u8 = (operation.constant & 0xffu64) as u8;
+            let arg_start: u64 = operation.argument_start;
+            let extra_in_bounds: bool8 = operation.argument_count == needed_extra && arg_start <= arguments.length && needed_extra <= arguments.length - arg_start;
+            let missing_extra_args: bool8 = needed_extra > 0u64 && operation.argument_count == 0u64;
+            let src_right: u64 = match needed_extra >= 1u64 && extra_in_bounds && arg_start < arguments.length {
+                true -> arguments[arg_start],
+                false -> 0u64
+            };
+            let src_third: u64 = match needed_extra == 2u64 && extra_in_bounds && arguments.length >= 2u64 && arg_start <= arguments.length - 2u64 {
+                true -> arguments[arg_start + 1u64],
+                false -> 0u64
+            };
+            let op_ok: bool8 = destination_cursor < admitted_operations.length && target_ok && operation.id != 0u64 && operation.obligation == 0u64
+                && selector_ok && extra_in_bounds && |abstract_ir|::valid_packed_simd_op(
+                admit_packed_kind,
+                |abstract_ir|::REG_CLASS_VEC128,
+                operation.left,
+                operation.right,
+                src_right,
+                src_third,
+                selector,
+                operation.constant_high
+            );
+            match missing_extra_args {
+                true -> unsupported_shape_scalar_op(destination_cursor),
+                false ->
+                    match op_ok {
+                        true -> {
+                            admitted_operations[destination_cursor] = |abstract_ir|::AdmittedOpInput {
+                                operation_kind: admit_packed_kind,
+                                auxiliary_kind: selector,
+                                psi_operation: operation.id,
+                                result_value_id: operation.left,
+                                left_value_id: operation.right,
+                                right_value_id: src_right,
+                                third_value_id: src_third,
+                                result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+                                register_class: |abstract_ir|::REG_CLASS_VEC128,
+                                immediate_magnitude: operation.constant_high,
+                                ..
+                            };
+                            ScalarOpEmitOutcome {
+                                ok: true,
+                                error_code: 0u32,
+                                next_dest: destination_cursor + 1u64
+                            }
+                        },
+                        false -> failed_scalar_op(destination_cursor)
+                    }
+            }
+        },
         operation_kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL -> {
             let step: |record_fields|::FieldStep = |record_fields|::lower_byte_literal(
                 literals,
@@ -1120,7 +1343,8 @@ machine bind_checked_integer(
 {
     mutable fingerprint: [u8; 32];
     let outcome: bool8 = match {
-        index >= admitted_operations.length || !|scalar_body|::native_checked_integer(operation.kind) -> false,
+        index >= admitted_operations.length || !(|scalar_body|::native_checked_integer(operation.kind) || operation.kind == |scalar_body|::OP_ATOMIC_ACCESS_RESTRICTED) ->
+            false,
         admitted_operations[index].psi_operation != operation.id || admitted_operations[index].obligation != operation.obligation -> false,
         !|scalar_body|::proof_bundle_bytes(@operation, proofs, proof_rows, @mutable fingerprint) -> false,
         _ ->

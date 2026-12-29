@@ -1,0 +1,1913 @@
+// Dedicated `REG_CLASS_VEC128` register allocator and class-integrity validator
+// for Stage 03 (`allocate_native_pipeline`).
+//
+// Allocates hardware 128-bit vector registers independently of the disjoint GPR bank:
+// - System V AMD64 (`ABI_SYSV_AMD64`): XMM0..XMM15 (16 volatile, 0 callee-saved;
+//   live ranges crossing calls spill to 16-byte stack slots; XMM13..XMM15 reserved
+//   as volatile reload scratch when spills occur).
+// - Microsoft x64 (`ABI_MICROSOFT_X64`): XMM0..XMM5 (6 volatile) then XMM6..XMM15
+//   (10 full-128-bit callee-saved, 16-byte save area per register); live ranges
+//   crossing calls allocate into XMM6..XMM15 before spilling; XMM3..XMM5 reserved
+//   as volatile reload scratch when spills occur.
+// - AAPCS64 / Darwin AAPCS64 (`ABI_AAPCS64` / `ABI_DARWIN_AAPCS64`): V0..V7 and
+//   V16..V31 (24 volatile) first, then V8..V15 (8 callee-saved low-64b, 16-byte
+//   frame save slot per register); because AAPCS64 does not preserve the upper
+//   64 bits of V8..V15 across calls, 128-bit live ranges crossing calls spill to
+//   16-byte stack slots; V29..V31 reserved as volatile reload scratch when spills occur.
+//
+// Fails closed on unknown register classes, GPR/VEC128 vreg class conflicts,
+// invalid packed/atomic/CpuSupports shapes, unsupported targets (e.g. Alpha),
+// or spill-slot capacity overflow. Uses `DynamicBuffer` throughout (zero fixed caps).
+
+use {native_machine_forms}/opcodes.omg as machine_forms;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+
+const VEC_POOL_CAPACITY: u64 = 32u64;
+const CLASS_UNSEEN: u8 = 0u8;
+const CLASS_GPR: u8 = 1u8;
+const CLASS_VEC128: u8 = 2u8;
+const NO_VEC_DOM: u32 = 4294967295u32;
+const NO_VEC_SLOT: u8 = 255u8;
+
+public data Vec128AllocationResult [copy] {
+    status: u32;
+    site: u64;
+    has_vec128: bool8;
+    callee_saved_vec_mask: u32;
+    callee_saved_vec_count: u64;
+    vec_spill_slot_count: u64;
+    allocated_vec_vregs: u64;
+    spilled_vec_vregs: u64;
+}
+
+public machine empty_vec128_result(
+) -> Vec128AllocationResult {
+    Vec128AllocationResult {
+        status: |bound_ir|::ALLOC_OK,
+        site: 0u64,
+        has_vec128: false,
+        callee_saved_vec_mask: 0u32,
+        callee_saved_vec_count: 0u64,
+        vec_spill_slot_count: 0u64,
+        allocated_vec_vregs: 0u64,
+        spilled_vec_vregs: 0u64
+    }
+}
+
+machine fail_vec128(
+    status: u32,
+    site: u64
+) -> Vec128AllocationResult {
+    Vec128AllocationResult { status: status, site: site, .. }
+}
+
+public machine inst_dst_is_vec128(
+    inst: @|selected_ir|::SelectedInstructionEntry
+) -> bool8 {
+    inst.register_class == |selected_ir|::SEL_REG_CLASS_VEC128 && (|machine_forms|::is_packed_simd_opcode(inst.opcode) || inst.opcode == |selected_ir|::SEL_OP_LOAD_MEM
+        || inst.opcode == |selected_ir|::SEL_OP_COPY_I64 || inst.opcode == |selected_ir|::SEL_OP_MOV_IMM64)
+}
+
+public machine inst_left_is_vec128(
+    inst: @|selected_ir|::SelectedInstructionEntry
+) -> bool8 {
+    inst.register_class == |selected_ir|::SEL_REG_CLASS_VEC128 && (|machine_forms|::is_packed_simd_opcode(inst.opcode) || inst.opcode == |selected_ir|::SEL_OP_COPY_I64)
+}
+
+public machine inst_right_is_vec128(
+    inst: @|selected_ir|::SelectedInstructionEntry
+) -> bool8 {
+    inst.register_class == |selected_ir|::SEL_REG_CLASS_VEC128 && ((|machine_forms|::is_packed_simd_opcode(inst.opcode) && |machine_forms|::packed_simd_arity(inst.opcode) >= 2u8)
+        || inst.opcode == |selected_ir|::SEL_OP_STORE_MEM)
+}
+
+public machine inst_third_is_vec128(
+    inst: @|selected_ir|::SelectedInstructionEntry
+) -> bool8 {
+    inst.register_class == |selected_ir|::SEL_REG_CLASS_VEC128 && |machine_forms|::is_packed_simd_opcode(inst.opcode) && |machine_forms|::packed_simd_arity(inst.opcode) == 3u8
+}
+
+public machine validate_selected_instruction_shape(
+    target_arch: u8,
+    inst: @|selected_ir|::SelectedInstructionEntry
+) -> u32 {
+    let opc: u8 = inst.opcode;
+    let reg_cls: u8 = inst.register_class;
+    let is_vec_target: bool8 = target_arch == |selected_ir|::SEL_ARCH_X86_64 || target_arch == |selected_ir|::SEL_ARCH_AARCH64;
+    let outcome: u32 = match {
+        reg_cls > |selected_ir|::SEL_REG_CLASS_VEC128 -> |bound_ir|::ALLOC_REFUSAL_INVALID_VREG,
+        |machine_forms|::is_packed_simd_opcode(opc) -> {
+            let arity: u8 = |machine_forms|::packed_simd_arity(opc);
+            let ops_ok: bool8 = inst.destination_vreg != 0u16 && inst.source_left_vreg != 0u16 && match {
+                arity == 1u8 -> inst.source_right_vreg == 0u16 && inst.source_third_vreg == 0u16,
+                arity == 2u8 -> inst.source_right_vreg != 0u16 && inst.source_third_vreg == 0u16,
+                arity == 3u8 -> inst.source_right_vreg != 0u16 && inst.source_third_vreg != 0u16,
+                _ -> false
+            };
+            match !is_vec_target {
+                true -> |bound_ir|::ALLOC_REFUSAL_UNSUPPORTED_TARGET,
+                false ->
+                    match reg_cls != |selected_ir|::SEL_REG_CLASS_VEC128 || !ops_ok || !|machine_forms|::valid_packed_selector(
+                            opc,
+                            inst.auxiliary_kind,
+                            inst.immediate_value
+                        ) {
+                        true -> |bound_ir|::ALLOC_REFUSAL_INVALID_VREG,
+                        false -> |bound_ir|::ALLOC_OK
+                    }
+            }
+        },
+        opc == |selected_ir|::SEL_OP_CPU_SUPPORTS ->
+            match !is_vec_target {
+                true -> |bound_ir|::ALLOC_REFUSAL_UNSUPPORTED_TARGET,
+                false ->
+                    match reg_cls != |selected_ir|::SEL_REG_CLASS_GPR64 || inst.destination_vreg == 0u16 || inst.source_left_vreg != 0u16 || inst.source_right_vreg != 0u16
+                            || inst.source_third_vreg != 0u16 || !|machine_forms|::valid_cpu_supports_encoded(inst.immediate_value) {
+                        true -> |bound_ir|::ALLOC_REFUSAL_INVALID_VREG,
+                        false -> |bound_ir|::ALLOC_OK
+                    }
+            },
+        |machine_forms|::is_atomic_opcode(opc) -> {
+            let ord_a: u8 = (inst.immediate_value & 0xffu64) as u8;
+            let ord_b: u8 = ((inst.immediate_value >> 8u64) & 0xffu64) as u8;
+            let hi_ok: bool8 = (inst.immediate_value >> 16u64) == 0u64;
+            let shape_ok: bool8 = reg_cls == |selected_ir|::SEL_REG_CLASS_GPR64 && hi_ok && match {
+                opc == |selected_ir|::SEL_OP_ATOMIC_FENCE ->
+                    inst.destination_vreg == 0u16 && inst.source_left_vreg == 0u16 && inst.source_right_vreg == 0u16 && inst.source_third_vreg == 0u16
+                        && inst.memory_width_bytes == 0u8 && ord_b == 0u8 && inst.auxiliary_kind == ord_a && |machine_forms|::valid_atomic_fence_ordering(ord_a),
+                opc == |selected_ir|::SEL_OP_ATOMIC_LOAD ->
+                    inst.destination_vreg != 0u16 && inst.source_left_vreg != 0u16 && inst.source_right_vreg == 0u16 && inst.source_third_vreg == 0u16
+                        && inst.auxiliary_kind == 0u8 && ord_b == 0u8 && |machine_forms|::valid_atomic_width(inst.memory_width_bytes) && |machine_forms|::valid_atomic_load_ordering(ord_a),
+                opc == |selected_ir|::SEL_OP_ATOMIC_STORE ->
+                    inst.destination_vreg == 0u16 && inst.source_left_vreg != 0u16 && inst.source_right_vreg != 0u16 && inst.source_third_vreg == 0u16
+                        && inst.auxiliary_kind == 0u8 && ord_b == 0u8 && |machine_forms|::valid_atomic_width(inst.memory_width_bytes) && |machine_forms|::valid_atomic_store_ordering(ord_a),
+                opc == |selected_ir|::SEL_OP_ATOMIC_RMW ->
+                    inst.destination_vreg != 0u16 && inst.source_left_vreg != 0u16 && inst.source_right_vreg != 0u16 && inst.source_third_vreg == 0u16
+                        && ord_b == 0u8 && |machine_forms|::valid_atomic_width(inst.memory_width_bytes) && |machine_forms|::valid_atomic_rmw_op(inst.auxiliary_kind)
+                        && |machine_forms|::valid_atomic_memory_ordering(ord_a),
+                opc == |selected_ir|::SEL_OP_ATOMIC_SWAP ->
+                    inst.destination_vreg != 0u16 && inst.source_left_vreg != 0u16 && inst.source_right_vreg != 0u16 && inst.source_third_vreg == 0u16
+                        && inst.auxiliary_kind == 0u8 && ord_b == 0u8 && |machine_forms|::valid_atomic_width(inst.memory_width_bytes) && |machine_forms|::valid_atomic_memory_ordering(ord_a),
+                opc == |selected_ir|::SEL_OP_ATOMIC_CAS ->
+                    inst.destination_vreg != 0u16 && inst.source_left_vreg != 0u16 && inst.source_right_vreg != 0u16 && inst.source_third_vreg != 0u16
+                        && inst.auxiliary_kind == 0u8 && |machine_forms|::valid_atomic_width(inst.memory_width_bytes) && |machine_forms|::valid_atomic_cas_orderings(
+                        ord_a,
+                        ord_b
+                    ),
+                _ -> false
+            };
+            match !is_vec_target {
+                true -> |bound_ir|::ALLOC_REFUSAL_UNSUPPORTED_TARGET,
+                false ->
+                    match !shape_ok {
+                        true -> |bound_ir|::ALLOC_REFUSAL_INVALID_VREG,
+                        false -> |bound_ir|::ALLOC_OK
+                    }
+            }
+        },
+        reg_cls == |selected_ir|::SEL_REG_CLASS_VEC128 ->
+            match {
+                !is_vec_target -> |bound_ir|::ALLOC_REFUSAL_UNSUPPORTED_TARGET,
+                opc == |selected_ir|::SEL_OP_LOAD_MEM ->
+                    match inst.destination_vreg != 0u16 && inst.source_left_vreg != 0u16 && inst.source_right_vreg == 0u16 && inst.source_third_vreg == 0u16 {
+                        true -> |bound_ir|::ALLOC_OK,
+                        false -> |bound_ir|::ALLOC_REFUSAL_INVALID_VREG
+                    },
+                opc == |selected_ir|::SEL_OP_STORE_MEM ->
+                    match inst.destination_vreg == 0u16 && inst.source_left_vreg != 0u16 && inst.source_right_vreg != 0u16 && inst.source_third_vreg == 0u16 {
+                        true -> |bound_ir|::ALLOC_OK,
+                        false -> |bound_ir|::ALLOC_REFUSAL_INVALID_VREG
+                    },
+                opc == |selected_ir|::SEL_OP_COPY_I64 ->
+                    match inst.destination_vreg != 0u16 && inst.source_left_vreg != 0u16 && inst.source_right_vreg == 0u16 && inst.source_third_vreg == 0u16 {
+                        true -> |bound_ir|::ALLOC_OK,
+                        false -> |bound_ir|::ALLOC_REFUSAL_INVALID_VREG
+                    },
+                opc == |selected_ir|::SEL_OP_MOV_IMM64 ->
+                    match inst.destination_vreg != 0u16 && inst.source_left_vreg == 0u16 && inst.source_right_vreg == 0u16 && inst.source_third_vreg == 0u16 {
+                        true -> |bound_ir|::ALLOC_OK,
+                        false -> |bound_ir|::ALLOC_REFUSAL_INVALID_VREG
+                    },
+                _ -> |bound_ir|::ALLOC_REFUSAL_INVALID_VREG
+            },
+        inst.source_third_vreg != 0u16 -> |bound_ir|::ALLOC_REFUSAL_INVALID_VREG,
+        inst.source_third_vreg == 0u16 -> |bound_ir|::ALLOC_OK
+    };
+    outcome
+}
+
+data Vec128Pool [copy] {
+    reg_codes: [u8; 32];
+    is_callee_saved: [bool8; 32];
+    len: u64;
+    call_preserves: bool8;
+    scratch_0: u8;
+    scratch_1: u8;
+    scratch_2: u8;
+    valid: bool8;
+}
+
+machine init_vec128_pool(
+    target_arch: u8,
+    abi: u8
+) -> Vec128Pool {
+    mutable pool: Vec128Pool;
+    match {
+        target_arch == |selected_ir|::SEL_ARCH_X86_64 && abi == |frame_proto|::ABI_SYSV_AMD64 -> {
+            fill_seq(@mutable pool.reg_codes[..], @mutable pool.is_callee_saved[..], 0u64, 0u8, 16u64, false);
+            pool.len = 16u64;
+            pool.call_preserves = false;
+            pool.scratch_0 = 13u8;
+            pool.scratch_1 = 14u8;
+            pool.scratch_2 = 15u8;
+            pool.valid = true;
+        },
+        target_arch == |selected_ir|::SEL_ARCH_X86_64 && abi == |frame_proto|::ABI_MICROSOFT_X64 -> {
+            // Volatiles XMM0..XMM5 first, then callee-saved XMM6..XMM15.
+            fill_seq(@mutable pool.reg_codes[..], @mutable pool.is_callee_saved[..], 0u64, 0u8, 6u64, false);
+            fill_seq(@mutable pool.reg_codes[..], @mutable pool.is_callee_saved[..], 6u64, 6u8, 10u64, true);
+            pool.len = 16u64;
+            pool.call_preserves = true;
+            pool.scratch_0 = 3u8;
+            pool.scratch_1 = 4u8;
+            pool.scratch_2 = 5u8;
+            pool.valid = true;
+        },
+        target_arch == |selected_ir|::SEL_ARCH_AARCH64 && (abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64) -> {
+            // Volatiles V0..V7 (8) and V16..V31 (16) first, then callee-saved V8..V15 (8).
+            fill_seq(@mutable pool.reg_codes[..], @mutable pool.is_callee_saved[..], 0u64, 0u8, 8u64, false);
+            fill_seq(@mutable pool.reg_codes[..], @mutable pool.is_callee_saved[..], 8u64, 16u8, 16u64, false);
+            fill_seq(@mutable pool.reg_codes[..], @mutable pool.is_callee_saved[..], 24u64, 8u8, 8u64, true);
+            pool.len = 32u64;
+            pool.call_preserves = false;
+            pool.scratch_0 = 29u8;
+            pool.scratch_1 = 30u8;
+            pool.scratch_2 = 31u8;
+            pool.valid = true;
+        },
+        _ -> {
+            pool.valid = false;
+        }
+    };
+    pool
+
+    machine fill_seq(
+        codes: @mutable [u8],
+        saved: @mutable [bool8],
+        dest_start: u64,
+        reg_start: u8,
+        count: u64,
+        callee_saved: bool8
+    )
+        terminates by count
+    {
+        match count == 0u64 || dest_start >= codes.length || dest_start >= saved.length {
+            true -> {},
+            false -> {
+                codes[dest_start] = reg_start;
+                saved[dest_start] = callee_saved;
+                fill_seq(codes, saved, dest_start +| 1u64, reg_start +% 1u8, count - 1u64, callee_saved)
+            }
+        };
+    }
+}
+
+data PreScanOutcome [copy] {
+    status: u32;
+    site: u64;
+    has_vec128: bool8;
+}
+
+machine prescan_function_blocks(
+    target_arch: u8,
+    selected_blocks: @[|selected_ir|::SelectedBlockEntry],
+    selected_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    blocks_start: u64,
+    block_offset: u64,
+    block_count: u64,
+    seen_vec: bool8
+) -> PreScanOutcome
+    requires blocks_start <= selected_blocks.length && block_count <= selected_blocks.length - blocks_start && block_offset <= block_count
+    terminates by block_count - block_offset
+{
+    let outcome: PreScanOutcome = match block_offset >= block_count {
+        true -> PreScanOutcome {
+                status: |bound_ir|::ALLOC_OK,
+                site: 0u64,
+                has_vec128: seen_vec
+            },
+        false -> {
+            let blk: @|selected_ir|::SelectedBlockEntry = @selected_blocks[blocks_start + block_offset];
+            let istart: u64 = blk.instructions_start;
+            let ilen: u64 = blk.instructions_len;
+            match istart <= selected_instructions.length && ilen <= selected_instructions.length - istart {
+                false -> PreScanOutcome {
+                        status: |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN,
+                        site: blocks_start + block_offset,
+                        has_vec128: seen_vec
+                    },
+                true -> {
+                    let step: PreScanOutcome = prescan_insts(target_arch, selected_instructions, istart, 0u64, ilen, seen_vec);
+                    match step.status != |bound_ir|::ALLOC_OK {
+                        true -> step,
+                        false ->
+                            prescan_function_blocks(
+                                target_arch,
+                                selected_blocks,
+                                selected_instructions,
+                                blocks_start,
+                                block_offset + 1u64,
+                                block_count,
+                                step.has_vec128
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine prescan_insts(
+        arch: u8,
+        insts: @[|selected_ir|::SelectedInstructionEntry],
+        istart: u64,
+        ioff: u64,
+        ilen: u64,
+        has_vec: bool8
+    ) -> PreScanOutcome
+        requires istart <= insts.length && ilen <= insts.length - istart && ioff <= ilen
+        terminates by ilen - ioff
+    {
+        let outcome: PreScanOutcome = match ioff >= ilen {
+            true -> PreScanOutcome {
+                    status: |bound_ir|::ALLOC_OK,
+                    site: 0u64,
+                    has_vec128: has_vec
+                },
+            false -> {
+                let islot: u64 = istart + ioff;
+                let inst: @|selected_ir|::SelectedInstructionEntry = @insts[islot];
+                let st: u32 = validate_selected_instruction_shape(arch, inst);
+                match st != |bound_ir|::ALLOC_OK {
+                    true -> PreScanOutcome { status: st, site: islot, has_vec128: has_vec },
+                    false -> {
+                        let next_vec: bool8 = has_vec || inst.register_class == |selected_ir|::SEL_REG_CLASS_VEC128;
+                        prescan_insts(arch, insts, istart, ioff + 1u64, ilen, next_vec)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+data Vec128Scratch [linear] {
+    vreg_class: |dynamic_buffer|::DynamicBuffer<u8>;
+    vreg_to_dom: |dynamic_buffer|::DynamicBuffer<u32>;
+    dom_to_vreg: |dynamic_buffer|::DynamicBuffer<u32>;
+    dom_crossing: |dynamic_buffer|::DynamicBuffer<bool8>;
+    dom_slot: |dynamic_buffer|::DynamicBuffer<u8>;
+    dom_spill: |dynamic_buffer|::DynamicBuffer<u16>;
+}
+
+data Vec128ScratchOutcome {
+    case Ok(scratch: Vec128Scratch);
+    case Failed;
+}
+
+machine release_vec_scratch(
+    scratch: Vec128Scratch
+)
+    reaches |vm|::OsPageMemory
+{
+    let Vec128Scratch {
+        vreg_class,
+        vreg_to_dom,
+        dom_to_vreg,
+        dom_crossing,
+        dom_slot,
+        dom_spill
+    } = move scratch;
+    |dynamic_buffer|::release::<u16>(move dom_spill);
+    |dynamic_buffer|::release::<u8>(move dom_slot);
+    |dynamic_buffer|::release::<bool8>(move dom_crossing);
+    |dynamic_buffer|::release::<u32>(move dom_to_vreg);
+    |dynamic_buffer|::release::<u32>(move vreg_to_dom);
+    |dynamic_buffer|::release::<u8>(move vreg_class);
+}
+
+machine alloc_vec_scratch(
+    vreg_limit: u64
+) -> Vec128ScratchOutcome
+    reaches |vm|::OsPageMemory
+{
+    let cap: u64 = match vreg_limit == 0u64 {
+        true -> 1u64,
+        false -> vreg_limit
+    };
+    let outcome: Vec128ScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(cap) {
+        |dynamic_buffer|::CreateOutcome::Failed -> Vec128ScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as vc } ->
+            match |dynamic_buffer|::allocate_zeroed::<u32>(cap) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move vc);
+                    Vec128ScratchOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as v2d } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(cap) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move v2d);
+                            |dynamic_buffer|::release::<u8>(move vc);
+                            Vec128ScratchOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as d2v } -> alloc_vec_scratch_tail(cap, move vc, move v2d, move d2v)
+                    }
+            }
+    };
+    outcome
+
+    machine alloc_vec_scratch_tail(
+        cap: u64,
+        vc: |dynamic_buffer|::DynamicBuffer<u8>,
+        v2d: |dynamic_buffer|::DynamicBuffer<u32>,
+        d2v: |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> Vec128ScratchOutcome
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: Vec128ScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<bool8>(cap) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u32>(move d2v);
+                |dynamic_buffer|::release::<u32>(move v2d);
+                |dynamic_buffer|::release::<u8>(move vc);
+                Vec128ScratchOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as cross } ->
+                match |dynamic_buffer|::allocate_zeroed::<u8>(cap) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<bool8>(move cross);
+                        |dynamic_buffer|::release::<u32>(move d2v);
+                        |dynamic_buffer|::release::<u32>(move v2d);
+                        |dynamic_buffer|::release::<u8>(move vc);
+                        Vec128ScratchOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as slot } ->
+                        match |dynamic_buffer|::allocate_zeroed::<u16>(cap) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u8>(move slot);
+                                |dynamic_buffer|::release::<bool8>(move cross);
+                                |dynamic_buffer|::release::<u32>(move d2v);
+                                |dynamic_buffer|::release::<u32>(move v2d);
+                                |dynamic_buffer|::release::<u8>(move vc);
+                                Vec128ScratchOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as spill } ->
+                                Vec128ScratchOutcome::Ok {
+                                    scratch: Vec128Scratch {
+                                        vreg_class: move vc,
+                                        vreg_to_dom: move v2d,
+                                        dom_to_vreg: move d2v,
+                                        dom_crossing: move cross,
+                                        dom_slot: move slot,
+                                        dom_spill: move spill
+                                    }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+data Vec128FlowBufs [linear] {
+    block_use: |dynamic_buffer|::DynamicBuffer<u64>;
+    block_def: |dynamic_buffer|::DynamicBuffer<u64>;
+    live_in: |dynamic_buffer|::DynamicBuffer<u64>;
+    live_out: |dynamic_buffer|::DynamicBuffer<u64>;
+    cur_live: |dynamic_buffer|::DynamicBuffer<u64>;
+    conflicts: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+data Vec128FlowOutcome {
+    case Ok(bufs: Vec128FlowBufs);
+    case Failed;
+}
+
+machine release_flow_bufs(
+    bufs: Vec128FlowBufs
+)
+    reaches |vm|::OsPageMemory
+{
+    let Vec128FlowBufs { block_use, block_def, live_in, live_out, cur_live, conflicts } = move bufs;
+    |dynamic_buffer|::release::<u64>(move conflicts);
+    |dynamic_buffer|::release::<u64>(move cur_live);
+    |dynamic_buffer|::release::<u64>(move live_out);
+    |dynamic_buffer|::release::<u64>(move live_in);
+    |dynamic_buffer|::release::<u64>(move block_def);
+    |dynamic_buffer|::release::<u64>(move block_use);
+}
+
+machine alloc_flow_bufs(
+    block_count: u64,
+    vec_count: u64,
+    words: u64
+) -> Vec128FlowOutcome
+    reaches |vm|::OsPageMemory
+{
+    let bw: u64 = block_count *| words;
+    let cw: u64 = vec_count *| words;
+    let outcome: Vec128FlowOutcome = match bw == 0u64 || cw == 0u64 || words == 0u64 {
+        true -> Vec128FlowOutcome::Failed,
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(bw) {
+                |dynamic_buffer|::CreateOutcome::Failed -> Vec128FlowOutcome::Failed,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as bu } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(bw) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move bu);
+                            Vec128FlowOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as bd } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(bw) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move bd);
+                                    |dynamic_buffer|::release::<u64>(move bu);
+                                    Vec128FlowOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as li } -> alloc_flow_tail(bw, words, cw, move bu, move bd, move li)
+                            }
+                    }
+            }
+    };
+    outcome
+
+    machine alloc_flow_tail(
+        bw: u64,
+        words: u64,
+        cw: u64,
+        bu: |dynamic_buffer|::DynamicBuffer<u64>,
+        bd: |dynamic_buffer|::DynamicBuffer<u64>,
+        li: |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> Vec128FlowOutcome
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: Vec128FlowOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(bw) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u64>(move li);
+                |dynamic_buffer|::release::<u64>(move bd);
+                |dynamic_buffer|::release::<u64>(move bu);
+                Vec128FlowOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as lo } ->
+                match |dynamic_buffer|::allocate_zeroed::<u64>(words) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<u64>(move lo);
+                        |dynamic_buffer|::release::<u64>(move li);
+                        |dynamic_buffer|::release::<u64>(move bd);
+                        |dynamic_buffer|::release::<u64>(move bu);
+                        Vec128FlowOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as cl } ->
+                        match |dynamic_buffer|::allocate_zeroed::<u64>(cw) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u64>(move cl);
+                                |dynamic_buffer|::release::<u64>(move lo);
+                                |dynamic_buffer|::release::<u64>(move li);
+                                |dynamic_buffer|::release::<u64>(move bd);
+                                |dynamic_buffer|::release::<u64>(move bu);
+                                Vec128FlowOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as cf } ->
+                                Vec128FlowOutcome::Ok {
+                                    bufs: Vec128FlowBufs {
+                                        block_use: move bu,
+                                        block_def: move bd,
+                                        live_in: move li,
+                                        live_out: move lo,
+                                        cur_live: move cl,
+                                        conflicts: move cf
+                                    }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+machine fill_u32_sentinel(
+    items: @mutable [u32],
+    val: u32,
+    idx: u64
+)
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    match idx < items.length {
+        true -> {
+            items[idx] = val;
+            fill_u32_sentinel(items, val, idx + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine check_and_mark_vreg_class(
+    vreg_class: @mutable [u8],
+    vreg: u64,
+    expected_class: u8
+) -> bool8 {
+    let outcome: bool8 = match vreg == 0u64 {
+        true -> true,
+        false ->
+            match vreg >= vreg_class.length {
+                true -> false,
+                false -> {
+                    let prev: u8 = vreg_class[vreg];
+                    match {
+                        prev == CLASS_UNSEEN -> {
+                            vreg_class[vreg] = expected_class;
+                            true
+                        },
+                        prev == expected_class -> true,
+                        _ -> false
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine register_vec_dom(
+    vreg_to_dom: @mutable [u32],
+    dom_to_vreg: @mutable [u32],
+    vec_count: @mutable u64,
+    vreg: u64
+) -> bool8 {
+    let outcome: bool8 = match vreg == 0u64 || vreg >= vreg_to_dom.length || vreg > 4294967294u64 {
+        true -> false,
+        false ->
+            match vreg_to_dom[vreg] != NO_VEC_DOM {
+                true -> true,
+                false -> {
+                    let idx: u64 = $vec_count;
+                    match idx < dom_to_vreg.length && idx < 4294967295u64 {
+                        false -> false,
+                        true -> {
+                            vreg_to_dom[vreg] = idx as u32;
+                            dom_to_vreg[idx] = vreg as u32;
+                            $vec_count = idx + 1u64;
+                            true
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine mark_param_gprs(
+    vreg_class: @mutable [u8],
+    param_index: u64,
+    param_count: u64
+) -> bool8
+    requires param_index <= param_count
+    terminates by param_count - param_index
+{
+    let outcome: bool8 = match param_index >= param_count {
+        true -> true,
+        false ->
+            match check_and_mark_vreg_class(vreg_class, param_index + 1u64, CLASS_GPR) {
+                false -> false,
+                true -> mark_param_gprs(vreg_class, param_index + 1u64, param_count)
+            }
+    };
+    outcome
+}
+
+machine classify_and_register_blocks(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    selected_blocks: @[|selected_ir|::SelectedBlockEntry],
+    selected_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    selected_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    selected_arg_vregs: @[u64],
+    blocks_start: u64,
+    block_offset: u64,
+    block_count: u64,
+    vreg_class: @mutable [u8],
+    vreg_to_dom: @mutable [u32],
+    dom_to_vreg: @mutable [u32],
+    vec_count: @mutable u64
+) -> bool8
+    requires blocks_start <= selected_blocks.length
+        && block_count <= selected_blocks.length - blocks_start
+        && selected_terminators.length == selected_blocks.length
+        && block_offset <= block_count
+    terminates by block_count - block_offset
+{
+    let outcome: bool8 = match block_offset >= block_count {
+        true -> true,
+        false -> {
+            let bslot: u64 = blocks_start + block_offset;
+            let blk: @|selected_ir|::SelectedBlockEntry = @selected_blocks[bslot];
+            let term: @|selected_ir|::SelectedTerminatorEntry = @selected_terminators[bslot];
+            let term_ok: bool8 = check_and_mark_vreg_class(vreg_class, term.condition_vreg, CLASS_GPR) && check_and_mark_vreg_class(
+                vreg_class,
+                term.high_result_vreg,
+                CLASS_GPR
+            );
+            let istart: u64 = blk.instructions_start;
+            let ilen: u64 = blk.instructions_len;
+            match term_ok && istart <= selected_instructions.length && ilen <= selected_instructions.length - istart {
+                false -> false,
+                true ->
+                    match classify_insts(
+                            program,
+                            selected_instructions,
+                            selected_arg_vregs,
+                            istart,
+                            0u64,
+                            ilen,
+                            vreg_class,
+                            vreg_to_dom,
+                            dom_to_vreg,
+                            vec_count
+                        ) {
+                        false -> false,
+                        true ->
+                            classify_and_register_blocks(
+                                program,
+                                selected_blocks,
+                                selected_instructions,
+                                selected_terminators,
+                                selected_arg_vregs,
+                                blocks_start,
+                                block_offset + 1u64,
+                                block_count,
+                                vreg_class,
+                                vreg_to_dom,
+                                dom_to_vreg,
+                                vec_count
+                            )
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine mark_arg_gprs(
+        args: @[u64],
+        vreg_class: @mutable [u8],
+        idx: u64
+    ) -> bool8
+        requires idx <= args.length
+        terminates by args.length - idx
+    {
+        let outcome: bool8 = match idx >= args.length {
+            true -> true,
+            false ->
+                match check_and_mark_vreg_class(vreg_class, args[idx], CLASS_GPR) {
+                    false -> false,
+                    true -> mark_arg_gprs(args, vreg_class, idx + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine classify_insts(
+        prog: @|selected_ir|::SelectedInstructionProgram,
+        insts: @[|selected_ir|::SelectedInstructionEntry],
+        arg_vregs: @[u64],
+        istart: u64,
+        ioff: u64,
+        ilen: u64,
+        vreg_class: @mutable [u8],
+        vreg_to_dom: @mutable [u32],
+        dom_to_vreg: @mutable [u32],
+        vec_count: @mutable u64
+    ) -> bool8
+        requires istart <= insts.length && ilen <= insts.length - istart && ioff <= ilen
+        terminates by ilen - ioff
+    {
+        let outcome: bool8 = match ioff >= ilen {
+            true -> true,
+            false -> {
+                let inst: @|selected_ir|::SelectedInstructionEntry = @insts[istart + ioff];
+                let dst: u64 = inst.destination_vreg as u64;
+                let hi: u64 = inst.high_result_vreg as u64;
+                let l: u64 = inst.source_left_vreg as u64;
+                let r: u64 = inst.source_right_vreg as u64;
+                let t: u64 = inst.source_third_vreg as u64;
+                let dst_vec: bool8 = inst_dst_is_vec128(inst);
+                let l_vec: bool8 = inst_left_is_vec128(inst);
+                let r_vec: bool8 = inst_right_is_vec128(inst);
+                let t_vec: bool8 = inst_third_is_vec128(inst);
+                let c_dst: bool8 = check_and_mark_vreg_class(
+                    vreg_class,
+                    dst,
+                    match dst_vec {
+                        true -> CLASS_VEC128,
+                        false -> CLASS_GPR
+                    }
+                );
+                let c_hi: bool8 = check_and_mark_vreg_class(vreg_class, hi, CLASS_GPR);
+                let c_l: bool8 = check_and_mark_vreg_class(
+                    vreg_class,
+                    l,
+                    match l_vec {
+                        true -> CLASS_VEC128,
+                        false -> CLASS_GPR
+                    }
+                );
+                let c_r: bool8 = check_and_mark_vreg_class(
+                    vreg_class,
+                    r,
+                    match r_vec {
+                        true -> CLASS_VEC128,
+                        false -> CLASS_GPR
+                    }
+                );
+                let c_t: bool8 = check_and_mark_vreg_class(
+                    vreg_class,
+                    t,
+                    match t_vec {
+                        true -> CLASS_VEC128,
+                        false -> CLASS_GPR
+                    }
+                );
+                let dom_ok: bool8 = match dst_vec && dst != 0u64 {
+                    true -> register_vec_dom(vreg_to_dom, dom_to_vreg, vec_count, dst),
+                    false -> true
+                };
+                let is_arg_op: bool8 = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL
+                    || inst.opcode == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL;
+                let args_ok: bool8 = match is_arg_op && inst.arguments.count != 0u16 {
+                    false -> true,
+                    true -> {
+                        let astart: u64 = inst.arguments.start as u64;
+                        let acount: u64 = inst.arguments.count as u64;
+                        match |selected_ir|::contains_arguments(@prog.arguments, arg_vregs, inst.arguments) && astart <= arg_vregs.length && acount <= arg_vregs.length - astart {
+                            false -> false,
+                            true -> mark_arg_gprs(@arg_vregs[astart..astart + acount], vreg_class, 0u64)
+                        }
+                    }
+                };
+                match c_dst && c_hi && c_l && c_r && c_t && dom_ok && args_ok {
+                    false -> false,
+                    true -> classify_insts(prog, insts, arg_vregs, istart, ioff + 1u64, ilen, vreg_class, vreg_to_dom, dom_to_vreg, vec_count)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine verify_vec_uses_defined(
+    selected_blocks: @[|selected_ir|::SelectedBlockEntry],
+    selected_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    blocks_start: u64,
+    block_offset: u64,
+    block_count: u64,
+    vreg_to_dom: @[u32]
+) -> bool8
+    requires blocks_start <= selected_blocks.length && block_count <= selected_blocks.length - blocks_start && block_offset <= block_count
+    terminates by block_count - block_offset
+{
+    let outcome: bool8 = match block_offset >= block_count {
+        true -> true,
+        false -> {
+            let blk: @|selected_ir|::SelectedBlockEntry = @selected_blocks[blocks_start + block_offset];
+            let istart: u64 = blk.instructions_start;
+            let ilen: u64 = blk.instructions_len;
+            match istart <= selected_instructions.length && ilen <= selected_instructions.length - istart {
+                false -> false,
+                true ->
+                    match check_insts(selected_instructions, istart, 0u64, ilen, vreg_to_dom) {
+                        false -> false,
+                        true -> verify_vec_uses_defined(selected_blocks, selected_instructions, blocks_start, block_offset + 1u64, block_count, vreg_to_dom)
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine has_dom(
+        vreg_to_dom: @[u32],
+        vreg: u64
+    ) -> bool8 {
+        vreg != 0u64 && vreg < vreg_to_dom.length && vreg_to_dom[vreg] != NO_VEC_DOM
+    }
+
+    machine check_insts(
+        insts: @[|selected_ir|::SelectedInstructionEntry],
+        istart: u64,
+        ioff: u64,
+        ilen: u64,
+        vreg_to_dom: @[u32]
+    ) -> bool8
+        requires istart <= insts.length && ilen <= insts.length - istart && ioff <= ilen
+        terminates by ilen - ioff
+    {
+        let outcome: bool8 = match ioff >= ilen {
+            true -> true,
+            false -> {
+                let inst: @|selected_ir|::SelectedInstructionEntry = @insts[istart + ioff];
+                let ok_l: bool8 = !inst_left_is_vec128(inst) || has_dom(vreg_to_dom, inst.source_left_vreg as u64);
+                let ok_r: bool8 = !inst_right_is_vec128(inst) || has_dom(vreg_to_dom, inst.source_right_vreg as u64);
+                let ok_t: bool8 = !inst_third_is_vec128(inst) || has_dom(vreg_to_dom, inst.source_third_vreg as u64);
+                match ok_l && ok_r && ok_t {
+                    false -> false,
+                    true -> check_insts(insts, istart, ioff + 1u64, ilen, vreg_to_dom)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine set_bit_in_row(
+    row: @mutable [u64],
+    dom: u64
+) {
+    let w: u64 = dom >> 6u64;
+    let b: u64 = 1u64 << (dom & 63u64);
+    match w < row.length {
+        true -> {
+            row[w] = row[w] | b;
+        },
+        false -> {}
+    };
+}
+
+machine clear_bit_in_row(
+    row: @mutable [u64],
+    dom: u64
+) {
+    let w: u64 = dom >> 6u64;
+    let b: u64 = 1u64 << (dom & 63u64);
+    match w < row.length {
+        true -> {
+            row[w] = row[w] & (~b);
+        },
+        false -> {}
+    };
+}
+
+machine test_bit_in_row(
+    row: @[u64],
+    dom: u64
+) -> bool8 {
+    let w: u64 = dom >> 6u64;
+    let b: u64 = 1u64 << (dom & 63u64);
+    transition w < row.length {
+        true -> (row[w] & b) != 0u64,
+        false -> false
+    }
+}
+
+machine build_block_use_def(
+    selected_blocks: @[|selected_ir|::SelectedBlockEntry],
+    selected_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    blocks_start: u64,
+    block_offset: u64,
+    block_count: u64,
+    words: u64,
+    vreg_to_dom: @[u32],
+    block_use: @mutable [u64],
+    block_def: @mutable [u64]
+)
+    requires blocks_start <= selected_blocks.length
+        && block_count <= selected_blocks.length - blocks_start
+        && block_offset <= block_count
+        && block_use.length >= block_count *| words
+        && block_def.length >= block_count *| words
+    terminates by block_count - block_offset
+{
+    match block_offset >= block_count {
+        true -> {},
+        false -> {
+            let blk: @|selected_ir|::SelectedBlockEntry = @selected_blocks[blocks_start + block_offset];
+            let istart: u64 = blk.instructions_start;
+            let ilen: u64 = blk.instructions_len;
+            let row_start: u64 = block_offset *| words;
+            let row_end: u64 = row_start +| words;
+            match istart <= selected_instructions.length && ilen <= selected_instructions.length - istart && row_start <= row_end && row_end <= block_use.length
+                    && row_end <= block_def.length {
+                true -> {
+                    scan_forward(
+                        selected_instructions,
+                        istart,
+                        0u64,
+                        ilen,
+                        vreg_to_dom,
+                        @mutable block_use[row_start..row_end],
+                        @mutable block_def[row_start..row_end]
+                    );
+                },
+                false -> {}
+            };
+            build_block_use_def(
+                selected_blocks,
+                selected_instructions,
+                blocks_start,
+                block_offset + 1u64,
+                block_count,
+                words,
+                vreg_to_dom,
+                block_use,
+                block_def
+            )
+        }
+    };
+
+    machine note_use(
+        vreg_to_dom: @[u32],
+        vreg: u64,
+        use_row: @mutable [u64],
+        def_row: @[u64]
+    ) {
+        match vreg != 0u64 && vreg < vreg_to_dom.length && vreg_to_dom[vreg] != NO_VEC_DOM {
+            true -> {
+                let d: u64 = vreg_to_dom[vreg] as u64;
+                match !test_bit_in_row(def_row, d) {
+                    true -> set_bit_in_row(use_row, d),
+                    false -> {}
+                };
+            },
+            false -> {}
+        };
+    }
+
+    machine scan_forward(
+        insts: @[|selected_ir|::SelectedInstructionEntry],
+        istart: u64,
+        ioff: u64,
+        ilen: u64,
+        vreg_to_dom: @[u32],
+        use_row: @mutable [u64],
+        def_row: @mutable [u64]
+    )
+        requires istart <= insts.length && ilen <= insts.length - istart && ioff <= ilen
+        terminates by ilen - ioff
+    {
+        match ioff >= ilen {
+            true -> {},
+            false -> {
+                let inst: @|selected_ir|::SelectedInstructionEntry = @insts[istart + ioff];
+                match inst_left_is_vec128(inst) {
+                    true -> note_use(vreg_to_dom, inst.source_left_vreg as u64, use_row, @def_row[..]),
+                    false -> {}
+                };
+                match inst_right_is_vec128(inst) {
+                    true -> note_use(vreg_to_dom, inst.source_right_vreg as u64, use_row, @def_row[..]),
+                    false -> {}
+                };
+                match inst_third_is_vec128(inst) {
+                    true -> note_use(vreg_to_dom, inst.source_third_vreg as u64, use_row, @def_row[..]),
+                    false -> {}
+                };
+                match inst_dst_is_vec128(inst) {
+                    true -> {
+                        let dst: u64 = inst.destination_vreg as u64;
+                        match dst != 0u64 && dst < vreg_to_dom.length && vreg_to_dom[dst] != NO_VEC_DOM {
+                            true -> set_bit_in_row(def_row, vreg_to_dom[dst] as u64),
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scan_forward(insts, istart, ioff + 1u64, ilen, vreg_to_dom, use_row, def_row)
+            }
+        };
+    }
+}
+
+machine find_block_by_id(
+    selected_blocks: @[|selected_ir|::SelectedBlockEntry],
+    blocks_start: u64,
+    block_count: u64,
+    target_id: u64,
+    cursor: u64
+) -> u64
+    requires blocks_start <= selected_blocks.length && block_count <= selected_blocks.length - blocks_start && cursor <= block_count
+    terminates by block_count - cursor
+{
+    let outcome: u64 = match cursor >= block_count {
+        true -> block_count,
+        false ->
+            match selected_blocks[blocks_start + cursor].block_id == target_id {
+                true -> cursor,
+                false -> find_block_by_id(selected_blocks, blocks_start, block_count, target_id, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine solve_vec_dataflow(
+    selected_blocks: @[|selected_ir|::SelectedBlockEntry],
+    selected_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    blocks_start: u64,
+    block_count: u64,
+    words: u64,
+    block_use: @[u64],
+    block_def: @[u64],
+    live_in: @mutable [u64],
+    live_out: @mutable [u64],
+    continue_flag: bool8,
+    remaining_iters: u64
+)
+    requires blocks_start <= selected_blocks.length
+        && block_count <= selected_blocks.length - blocks_start
+        && selected_terminators.length == selected_blocks.length
+    terminates by remaining_iters
+{
+    match !continue_flag || remaining_iters == 0u64 {
+        true -> {},
+        false -> {
+            let changed: bool8 = sweep_blocks(
+                selected_blocks,
+                selected_terminators,
+                blocks_start,
+                block_count,
+                block_count,
+                words,
+                block_use,
+                block_def,
+                live_in,
+                live_out,
+                false
+            );
+            solve_vec_dataflow(
+                selected_blocks,
+                selected_terminators,
+                blocks_start,
+                block_count,
+                words,
+                block_use,
+                block_def,
+                live_in,
+                live_out,
+                changed,
+                remaining_iters - 1u64
+            )
+        }
+    };
+
+    machine or_succ_into_out(
+        live_out: @mutable [u64],
+        out_start: u64,
+        live_in: @[u64],
+        in_start: u64,
+        words: u64,
+        w: u64
+    )
+        requires w <= words
+        terminates by words - w
+    {
+        match w < words && out_start +| w < live_out.length && in_start +| w < live_in.length {
+            true -> {
+                live_out[out_start +| w] = live_out[out_start +| w] | live_in[in_start +| w];
+                or_succ_into_out(live_out, out_start, live_in, in_start, words, w + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine update_in_from_out(
+        block_use: @[u64],
+        block_def: @[u64],
+        live_out: @[u64],
+        live_in: @mutable [u64],
+        row_start: u64,
+        words: u64,
+        w: u64,
+        changed: bool8
+    ) -> bool8
+        requires w <= words
+        terminates by words - w
+    {
+        let outcome: bool8 = match w >= words {
+            true -> changed,
+            false -> {
+                let idx: u64 = row_start +| w;
+                match idx < block_use.length && idx < block_def.length && idx < live_out.length && idx < live_in.length {
+                    false -> changed,
+                    true -> {
+                        let next_word: u64 = block_use[idx] | (live_out[idx] & (~block_def[idx]));
+                        let diff: bool8 = next_word != live_in[idx];
+                        live_in[idx] = next_word;
+                        update_in_from_out(block_use, block_def, live_out, live_in, row_start, words, w + 1u64, changed || diff)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine sweep_blocks(
+        sblocks: @[|selected_ir|::SelectedBlockEntry],
+        sterms: @[|selected_ir|::SelectedTerminatorEntry],
+        bstart: u64,
+        bcount: u64,
+        rem: u64,
+        words: u64,
+        buse: @[u64],
+        bdef: @[u64],
+        lin: @mutable [u64],
+        lout: @mutable [u64],
+        changed: bool8
+    ) -> bool8
+        requires bstart <= sblocks.length && bcount <= sblocks.length - bstart && sterms.length == sblocks.length && rem <= bcount
+        terminates by rem
+    {
+        let outcome: bool8 = match rem == 0u64 {
+            true -> changed,
+            false -> {
+                let b: u64 = rem - 1u64;
+                let term_idx: u64 = bstart +| b;
+                match term_idx >= sterms.length {
+                    true -> changed,
+                    false -> {
+                        let term: @|selected_ir|::SelectedTerminatorEntry = @sterms[term_idx];
+                        let row_start: u64 = b *| words;
+                        let kind: u8 = term.terminator_kind;
+                        let has_taken: bool8 = kind == |selected_ir|::SEL_TERM_JUMP || kind == |selected_ir|::SEL_TERM_COND_BRANCH || kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH
+                            || kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
+                        let has_fall: bool8 = kind == |selected_ir|::SEL_TERM_COND_BRANCH || kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH
+                            || kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
+                        match has_taken {
+                            true -> {
+                                let t_idx: u64 = find_block_by_id(sblocks, bstart, bcount, term.taken_target_block, 0u64);
+                                match t_idx < bcount {
+                                    true -> or_succ_into_out(lout, row_start, @lin[..], t_idx *| words, words, 0u64),
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                        match has_fall {
+                            true -> {
+                                let f_idx: u64 = find_block_by_id(sblocks, bstart, bcount, term.fallthrough_target_block, 0u64);
+                                match f_idx < bcount {
+                                    true -> or_succ_into_out(lout, row_start, @lin[..], f_idx *| words, words, 0u64),
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                        let next_changed: bool8 = update_in_from_out(buse, bdef, @lout[..], lin, row_start, words, 0u64, changed);
+                        sweep_blocks(sblocks, sterms, bstart, bcount, b, words, buse, bdef, lin, lout, next_changed)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine build_vec_interference(
+    selected_blocks: @[|selected_ir|::SelectedBlockEntry],
+    selected_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    blocks_start: u64,
+    block_offset: u64,
+    block_count: u64,
+    vec_count: u64,
+    words: u64,
+    vreg_to_dom: @[u32],
+    live_out: @[u64],
+    cur_live: @mutable [u64],
+    dom_crossing: @mutable [bool8],
+    conflicts: @mutable [u64]
+)
+    requires blocks_start <= selected_blocks.length && block_count <= selected_blocks.length - blocks_start && block_offset <= block_count
+    terminates by block_count - block_offset
+{
+    match block_offset >= block_count {
+        true -> {},
+        false -> {
+            let blk: @|selected_ir|::SelectedBlockEntry = @selected_blocks[blocks_start + block_offset];
+            let istart: u64 = blk.instructions_start;
+            let ilen: u64 = blk.instructions_len;
+            copy_row(live_out, block_offset *| words, cur_live, words, 0u64);
+            match istart <= selected_instructions.length && ilen <= selected_instructions.length - istart {
+                true -> sweep_insts_back(@selected_instructions[istart..istart + ilen], ilen, vec_count, words, vreg_to_dom, cur_live, dom_crossing, conflicts),
+                false -> {}
+            };
+            build_vec_interference(
+                selected_blocks,
+                selected_instructions,
+                blocks_start,
+                block_offset + 1u64,
+                block_count,
+                vec_count,
+                words,
+                vreg_to_dom,
+                live_out,
+                cur_live,
+                dom_crossing,
+                conflicts
+            )
+        }
+    };
+
+    machine copy_row(
+        src: @[u64],
+        src_start: u64,
+        dst: @mutable [u64],
+        words: u64,
+        w: u64
+    )
+        requires w <= words
+        terminates by words - w
+    {
+        match w < words && src_start +| w < src.length && w < dst.length {
+            true -> {
+                dst[w] = src[src_start +| w];
+                copy_row(src, src_start, dst, words, w + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine mark_live_crossing(
+        cur_live: @[u64],
+        dom_crossing: @mutable [bool8],
+        vec_count: u64,
+        d: u64
+    )
+        requires d <= vec_count
+        terminates by vec_count - d
+    {
+        match d < vec_count && d < dom_crossing.length {
+            true -> {
+                match test_bit_in_row(cur_live, d) {
+                    true -> {
+                        dom_crossing[d] = true;
+                    },
+                    false -> {}
+                };
+                mark_live_crossing(cur_live, dom_crossing, vec_count, d + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine add_symmetric_conflicts(
+        def_dom: u64,
+        skip_dom: u64,
+        cur_live: @[u64],
+        conflicts: @mutable [u64],
+        vec_count: u64,
+        words: u64,
+        other: u64
+    )
+        requires other <= vec_count
+        terminates by vec_count - other
+    {
+        match other < vec_count {
+            true -> {
+                match other != def_dom && other != skip_dom && test_bit_in_row(cur_live, other) {
+                    true -> {
+                        let r1: u64 = def_dom *| words;
+                        let r1_end: u64 = r1 +| words;
+                        let r2: u64 = other *| words;
+                        let r2_end: u64 = r2 +| words;
+                        match r1 <= r1_end && r1_end <= conflicts.length {
+                            true -> set_bit_in_row(@mutable conflicts[r1..r1_end], other),
+                            false -> {}
+                        };
+                        match r2 <= r2_end && r2_end <= conflicts.length {
+                            true -> set_bit_in_row(@mutable conflicts[r2..r2_end], def_dom),
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                add_symmetric_conflicts(def_dom, skip_dom, cur_live, conflicts, vec_count, words, other + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine sweep_insts_back(
+        insts: @[|selected_ir|::SelectedInstructionEntry],
+        rem: u64,
+        vec_count: u64,
+        words: u64,
+        vreg_to_dom: @[u32],
+        cur_live: @mutable [u64],
+        dom_crossing: @mutable [bool8],
+        conflicts: @mutable [u64]
+    )
+        requires rem <= insts.length
+        terminates by rem
+    {
+        match rem == 0u64 {
+            true -> {},
+            false -> {
+                let idx: u64 = rem - 1u64;
+                let inst: @|selected_ir|::SelectedInstructionEntry = @insts[idx];
+                let opc: u8 = inst.opcode;
+                let is_call: bool8 = opc == |selected_ir|::SEL_OP_CALL_DIRECT || opc == |selected_ir|::SEL_OP_CALL_EXTERNAL;
+                match inst_dst_is_vec128(inst) {
+                    true -> {
+                        let dst: u64 = inst.destination_vreg as u64;
+                        match dst != 0u64 && dst < vreg_to_dom.length && vreg_to_dom[dst] != NO_VEC_DOM {
+                            true -> {
+                                let d_dom: u64 = vreg_to_dom[dst] as u64;
+                                let copy_src_dom: u64 = match opc == |selected_ir|::SEL_OP_COPY_I64 && inst_left_is_vec128(inst) {
+                                    true -> {
+                                        let lv: u64 = inst.source_left_vreg as u64;
+                                        match lv != 0u64 && lv < vreg_to_dom.length && vreg_to_dom[lv] != NO_VEC_DOM {
+                                            true -> vreg_to_dom[lv] as u64,
+                                            false -> vec_count
+                                        }
+                                    },
+                                    false -> vec_count
+                                };
+                                add_symmetric_conflicts(d_dom, copy_src_dom, @cur_live[..], conflicts, vec_count, words, 0u64);
+                                clear_bit_in_row(cur_live, d_dom);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                match is_call {
+                    true -> mark_live_crossing(@cur_live[..], dom_crossing, vec_count, 0u64),
+                    false -> {}
+                };
+                match inst_left_is_vec128(inst) {
+                    true -> {
+                        let lv: u64 = inst.source_left_vreg as u64;
+                        match lv != 0u64 && lv < vreg_to_dom.length && vreg_to_dom[lv] != NO_VEC_DOM {
+                            true -> set_bit_in_row(cur_live, vreg_to_dom[lv] as u64),
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                match inst_right_is_vec128(inst) {
+                    true -> {
+                        let rv: u64 = inst.source_right_vreg as u64;
+                        match rv != 0u64 && rv < vreg_to_dom.length && vreg_to_dom[rv] != NO_VEC_DOM {
+                            true -> set_bit_in_row(cur_live, vreg_to_dom[rv] as u64),
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                match inst_third_is_vec128(inst) {
+                    true -> {
+                        let tv: u64 = inst.source_third_vreg as u64;
+                        match tv != 0u64 && tv < vreg_to_dom.length && vreg_to_dom[tv] != NO_VEC_DOM {
+                            true -> set_bit_in_row(cur_live, vreg_to_dom[tv] as u64),
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                sweep_insts_back(insts, idx, vec_count, words, vreg_to_dom, cur_live, dom_crossing, conflicts)
+            }
+        };
+    }
+}
+
+data ColorPassResult [copy] {
+    ok: bool8;
+    any_spilled: bool8;
+    spill_count: u64;
+    allocated_count: u64;
+    callee_saved_mask: u32;
+    callee_saved_count: u64;
+}
+
+machine run_vec_coloring(
+    pool: @Vec128Pool,
+    vec_count: u64,
+    words: u64,
+    reserve_scratch: bool8,
+    dom_crossing: @[bool8],
+    conflicts: @[u64],
+    dom_slot: @mutable [u8],
+    dom_spill: @mutable [u16]
+) -> ColorPassResult {
+    clear_assignments(dom_slot, dom_spill, vec_count, 0u64);
+    color_loop(pool, vec_count, words, reserve_scratch, dom_crossing, conflicts, dom_slot, dom_spill, 0u64, false, 0u64, 0u64, 0u32, 0u64)
+
+    machine clear_assignments(
+        slots: @mutable [u8],
+        spills: @mutable [u16],
+        count: u64,
+        idx: u64
+    )
+        requires idx <= count
+        terminates by count - idx
+    {
+        match idx < count && idx < slots.length && idx < spills.length {
+            true -> {
+                slots[idx] = NO_VEC_SLOT;
+                spills[idx] = |bound_ir|::SPILL_SLOT_NONE;
+                clear_assignments(slots, spills, count, idx + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine slot_is_scratch(
+        p: @Vec128Pool,
+        reg: u8
+    ) -> bool8 {
+        reg == p.scratch_0 || reg == p.scratch_1 || reg == p.scratch_2
+    }
+
+    machine slot_conflicts_neighbor(
+        dom: u64,
+        cand_slot: u8,
+        vec_count: u64,
+        words: u64,
+        conflicts: @[u64],
+        dom_slot: @[u8],
+        other: u64
+    ) -> bool8
+        requires other <= dom
+        terminates by dom - other
+    {
+        let outcome: bool8 = match other >= dom {
+            true -> false,
+            false -> {
+                let r_start: u64 = dom *| words;
+                let r_end: u64 = r_start +| words;
+                let interferes: bool8 = r_start <= r_end && r_end <= conflicts.length && test_bit_in_row(@conflicts[r_start..r_end], other);
+                match interferes && other < dom_slot.length && dom_slot[other] == cand_slot {
+                    true -> true,
+                    false -> slot_conflicts_neighbor(dom, cand_slot, vec_count, words, conflicts, dom_slot, other + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine pick_slot(
+        p: @Vec128Pool,
+        dom: u64,
+        need_saved: bool8,
+        reserve_sc: bool8,
+        vec_count: u64,
+        words: u64,
+        conflicts: @[u64],
+        dom_slot: @[u8],
+        slot_idx: u64
+    ) -> u8
+        requires slot_idx <= VEC_POOL_CAPACITY
+        terminates by VEC_POOL_CAPACITY - slot_idx
+    {
+        let outcome: u8 = match slot_idx >= p.len || slot_idx >= VEC_POOL_CAPACITY {
+            true -> NO_VEC_SLOT,
+            false -> {
+                let reg: u8 = p.reg_codes[slot_idx];
+                let saved_ok: bool8 = !need_saved || p.is_callee_saved[slot_idx];
+                let sc_ok: bool8 = !reserve_sc || !slot_is_scratch(p, reg);
+                match saved_ok && sc_ok && !slot_conflicts_neighbor(dom, slot_idx as u8, vec_count, words, conflicts, dom_slot, 0u64) {
+                    true -> slot_idx as u8,
+                    false -> pick_slot(p, dom, need_saved, reserve_sc, vec_count, words, conflicts, dom_slot, slot_idx + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine color_loop(
+        p: @Vec128Pool,
+        vec_count: u64,
+        words: u64,
+        reserve_sc: bool8,
+        dom_crossing: @[bool8],
+        conflicts: @[u64],
+        dom_slot: @mutable [u8],
+        dom_spill: @mutable [u16],
+        d: u64,
+        any_spilled: bool8,
+        spill_count: u64,
+        alloc_count: u64,
+        cs_mask: u32,
+        cs_count: u64
+    ) -> ColorPassResult
+        requires d <= vec_count
+        terminates by vec_count - d
+    {
+        let outcome: ColorPassResult = match d >= vec_count {
+            true ->
+                ColorPassResult {
+                    ok: true,
+                    any_spilled: any_spilled,
+                    spill_count: spill_count,
+                    allocated_count: alloc_count,
+                    callee_saved_mask: cs_mask,
+                    callee_saved_count: cs_count
+                },
+            false ->
+                match d >= dom_crossing.length || d >= dom_slot.length || d >= dom_spill.length {
+                    true -> ColorPassResult { ok: false, .. },
+                    false -> {
+                        let crosses: bool8 = dom_crossing[d];
+                        let chosen: u8 = match crosses && !p.call_preserves {
+                            true -> NO_VEC_SLOT,
+                            false -> pick_slot(p, d, crosses, reserve_sc, vec_count, words, conflicts, @dom_slot[..], 0u64)
+                        };
+                        match chosen != NO_VEC_SLOT && (chosen as u64) < p.len && (chosen as u64) < VEC_POOL_CAPACITY {
+                            true -> {
+                                dom_slot[d] = chosen;
+                                dom_spill[d] = |bound_ir|::SPILL_SLOT_NONE;
+                                let reg: u8 = p.reg_codes[chosen as u64];
+                                let is_cs: bool8 = p.is_callee_saved[chosen as u64] && reg < 32u8;
+                                let bit: u32 = match is_cs {
+                                    true -> 1u32 << (reg as u32),
+                                    false -> 0u32
+                                };
+                                let new_cs: bool8 = is_cs && (cs_mask & bit) == 0u32;
+                                let next_mask: u32 = cs_mask | bit;
+                                let next_cs_count: u64 = match new_cs {
+                                    true -> cs_count +| 1u64,
+                                    false -> cs_count
+                                };
+                                color_loop(
+                                    p,
+                                    vec_count,
+                                    words,
+                                    reserve_sc,
+                                    dom_crossing,
+                                    conflicts,
+                                    dom_slot,
+                                    dom_spill,
+                                    d + 1u64,
+                                    any_spilled,
+                                    spill_count,
+                                    alloc_count +| 1u64,
+                                    next_mask,
+                                    next_cs_count
+                                )
+                            },
+                            false ->
+                                match spill_count >= 65535u64 {
+                                    true -> ColorPassResult { ok: false, .. },
+                                    false -> {
+                                        let next_slot: u16 = (spill_count + 1u64) as u16;
+                                        dom_slot[d] = NO_VEC_SLOT;
+                                        dom_spill[d] = next_slot;
+                                        color_loop(
+                                            p,
+                                            vec_count,
+                                            words,
+                                            reserve_sc,
+                                            dom_crossing,
+                                            conflicts,
+                                            dom_slot,
+                                            dom_spill,
+                                            d + 1u64,
+                                            true,
+                                            spill_count + 1u64,
+                                            alloc_count,
+                                            cs_mask,
+                                            cs_count
+                                        )
+                                    }
+                                }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+machine commit_vec_homes(
+    pool: @Vec128Pool,
+    vec_count: u64,
+    dom_to_vreg: @[u32],
+    dom_slot: @[u8],
+    dom_spill: @[u16],
+    b_defined: @mutable [bool8],
+    b_assigned_preg: @mutable [u8],
+    b_assigned_spill: @mutable [u16],
+    d: u64
+) -> bool8
+    requires d <= vec_count
+    terminates by vec_count - d
+{
+    let outcome: bool8 = match d >= vec_count {
+        true -> true,
+        false ->
+            match d >= dom_to_vreg.length || d >= dom_slot.length || d >= dom_spill.length {
+                true -> false,
+                false -> {
+                    let vreg: u64 = dom_to_vreg[d] as u64;
+                    match vreg == 0u64 || vreg >= b_defined.length || vreg >= b_assigned_preg.length || vreg >= b_assigned_spill.length {
+                        true -> false,
+                        false -> {
+                            let sl: u8 = dom_slot[d];
+                            b_defined[vreg] = true;
+                            match sl != NO_VEC_SLOT && (sl as u64) < pool.len && (sl as u64) < VEC_POOL_CAPACITY {
+                                true -> {
+                                    b_assigned_preg[vreg] = pool.reg_codes[sl as u64];
+                                    b_assigned_spill[vreg] = |bound_ir|::SPILL_SLOT_NONE;
+                                },
+                                false -> {
+                                    b_assigned_preg[vreg] = |bound_ir|::PHYS_REG_NONE;
+                                    b_assigned_spill[vreg] = dom_spill[d];
+                                }
+                            };
+                            commit_vec_homes(pool, vec_count, dom_to_vreg, dom_slot, dom_spill, b_defined, b_assigned_preg, b_assigned_spill, d + 1u64)
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Entry point called by `allocate_pipeline.omg` for every function in the general allocator.
+// Validates instruction shapes/classes fail-closed; if the function has no `VEC128` ops,
+// returns immediately with zero heap allocations.
+public machine allocate_vec128_for_function(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    abi: u8,
+    function: @|selected_ir|::SelectedFunctionEntry,
+    selected_blocks: @[|selected_ir|::SelectedBlockEntry],
+    selected_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    selected_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    selected_arg_vregs: @[u64],
+    vreg_limit: u64,
+    b_defined: @mutable [bool8],
+    b_assigned_preg: @mutable [u8],
+    b_assigned_spill: @mutable [u16]
+) -> Vec128AllocationResult
+    reaches |vm|::OsPageMemory
+{
+    let bstart: u64 = function.blocks_start;
+    let bcount: u64 = function.blocks_len;
+    let outcome: Vec128AllocationResult = match bstart > selected_blocks.length || bcount > selected_blocks.length - bstart || selected_terminators.length != selected_blocks.length {
+        true -> fail_vec128(|bound_ir|::ALLOC_REFUSAL_INVALID_SPAN, bstart),
+        false -> {
+            let scan: PreScanOutcome = prescan_function_blocks(program.target_arch, selected_blocks, selected_instructions, bstart, 0u64, bcount, false);
+            match {
+                scan.status != |bound_ir|::ALLOC_OK -> fail_vec128(scan.status, scan.site),
+                !scan.has_vec128 -> empty_vec128_result(),
+                _ -> {
+                    let pool: Vec128Pool = init_vec128_pool(program.target_arch, abi);
+                    match !pool.valid {
+                        true -> fail_vec128(|bound_ir|::ALLOC_REFUSAL_UNSUPPORTED_ABI, bstart),
+                        false ->
+                            match alloc_vec_scratch(vreg_limit) {
+                                Vec128ScratchOutcome::Failed -> fail_vec128(|bound_ir|::ALLOC_REFUSAL_CAPACITY, bstart),
+                                Vec128ScratchOutcome::Ok { scratch as raw_sc } -> {
+                                    mutable sc: Vec128Scratch = move raw_sc;
+                                    let res: Vec128AllocationResult = run_with_scratch(
+                                        @pool,
+                                        program,
+                                        function,
+                                        selected_blocks,
+                                        selected_instructions,
+                                        selected_terminators,
+                                        selected_arg_vregs,
+                                        bstart,
+                                        bcount,
+                                        @mutable sc,
+                                        b_defined,
+                                        b_assigned_preg,
+                                        b_assigned_spill
+                                    );
+                                    release_vec_scratch(move sc);
+                                    res
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine run_with_scratch(
+        pool: @Vec128Pool,
+        program: @|selected_ir|::SelectedInstructionProgram,
+        function: @|selected_ir|::SelectedFunctionEntry,
+        selected_blocks: @[|selected_ir|::SelectedBlockEntry],
+        selected_instructions: @[|selected_ir|::SelectedInstructionEntry],
+        selected_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+        selected_arg_vregs: @[u64],
+        bstart: u64,
+        bcount: u64,
+        sc: @mutable Vec128Scratch,
+        b_defined: @mutable [bool8],
+        b_assigned_preg: @mutable [u8],
+        b_assigned_spill: @mutable [u16]
+    ) -> Vec128AllocationResult
+        requires bstart <= selected_blocks.length && bcount <= selected_blocks.length - bstart && selected_terminators.length == selected_blocks.length
+        reaches |vm|::OsPageMemory
+    {
+        let vc_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable sc.vreg_class);
+        let v2d_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable sc.vreg_to_dom);
+        let d2v_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable sc.dom_to_vreg);
+        fill_u32_sentinel(v2d_slice, NO_VEC_DOM, 0u64);
+        mutable vec_count: u64 = 0u64;
+        let params_ok: bool8 = mark_param_gprs(vc_slice, 0u64, function.parameter_count);
+        let classified_ok: bool8 = params_ok && classify_and_register_blocks(
+            program,
+            selected_blocks,
+            selected_instructions,
+            selected_terminators,
+            selected_arg_vregs,
+            bstart,
+            0u64,
+            bcount,
+            vc_slice,
+            v2d_slice,
+            d2v_slice,
+            @mutable vec_count
+        );
+        let uses_ok: bool8 = classified_ok && verify_vec_uses_defined(selected_blocks, selected_instructions, bstart, 0u64, bcount, @v2d_slice[..]);
+        let outcome: Vec128AllocationResult = match {
+            !uses_ok -> fail_vec128(|bound_ir|::ALLOC_REFUSAL_INVALID_VREG, bstart),
+            vec_count == 0u64 -> empty_vec128_result(),
+            _ -> {
+                let words: u64 = (vec_count +| 63u64) >> 6u64;
+                match alloc_flow_bufs(bcount, vec_count, words) {
+                    Vec128FlowOutcome::Failed -> fail_vec128(|bound_ir|::ALLOC_REFUSAL_CAPACITY, bstart),
+                    Vec128FlowOutcome::Ok { bufs as raw_flow } -> {
+                        mutable flow: Vec128FlowBufs = move raw_flow;
+                        let bu: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable flow.block_use);
+                        let bd: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable flow.block_def);
+                        let li: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable flow.live_in);
+                        let lo: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable flow.live_out);
+                        let cl: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable flow.cur_live);
+                        let cf: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable flow.conflicts);
+                        let cross: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable sc.dom_crossing);
+                        let dslot: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable sc.dom_slot);
+                        let dspill: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable sc.dom_spill);
+                        let res: Vec128AllocationResult = match bu.length < bcount *| words || bd.length < bcount *| words {
+                            true -> fail_vec128(|bound_ir|::ALLOC_REFUSAL_CAPACITY, bstart),
+                            false -> {
+                                build_block_use_def(selected_blocks, selected_instructions, bstart, 0u64, bcount, words, @v2d_slice[..], bu, bd);
+                                solve_vec_dataflow(selected_blocks, selected_terminators, bstart, bcount, words, @bu[..], @bd[..], li, lo, true, bcount +| 2u64);
+                                build_vec_interference(
+                                    selected_blocks,
+                                    selected_instructions,
+                                    bstart,
+                                    0u64,
+                                    bcount,
+                                    vec_count,
+                                    words,
+                                    @v2d_slice[..],
+                                    @lo[..],
+                                    cl,
+                                    cross,
+                                    cf
+                                );
+                                let first_pass: ColorPassResult = run_vec_coloring(pool, vec_count, words, false, @cross[..], @cf[..], dslot, dspill);
+                                let final_pass: ColorPassResult = match first_pass.ok && first_pass.any_spilled {
+                                    true -> run_vec_coloring(pool, vec_count, words, true, @cross[..], @cf[..], dslot, dspill),
+                                    false -> first_pass
+                                };
+                                match !final_pass.ok {
+                                    true -> fail_vec128(|bound_ir|::ALLOC_REFUSAL_REGISTER_EXHAUSTED, bstart),
+                                    false ->
+                                        match !commit_vec_homes(
+                                                pool,
+                                                vec_count,
+                                                @d2v_slice[..],
+                                                @dslot[..],
+                                                @dspill[..],
+                                                b_defined,
+                                                b_assigned_preg,
+                                                b_assigned_spill,
+                                                0u64
+                                            ) {
+                                            true -> fail_vec128(|bound_ir|::ALLOC_REFUSAL_INVALID_VREG, bstart),
+                                            false ->
+                                                Vec128AllocationResult {
+                                                    status: |bound_ir|::ALLOC_OK,
+                                                    site: 0u64,
+                                                    has_vec128: true,
+                                                    callee_saved_vec_mask: final_pass.callee_saved_mask,
+                                                    callee_saved_vec_count: final_pass.callee_saved_count,
+                                                    vec_spill_slot_count: final_pass.spill_count,
+                                                    allocated_vec_vregs: final_pass.allocated_count,
+                                                    spilled_vec_vregs: final_pass.spill_count
+                                                }
+                                        }
+                                }
+                            }
+                        };
+                        release_flow_bufs(move flow);
+                        res
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}

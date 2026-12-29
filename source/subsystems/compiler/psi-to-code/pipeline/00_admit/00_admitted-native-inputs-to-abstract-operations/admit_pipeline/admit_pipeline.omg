@@ -557,6 +557,7 @@ machine write_operation(
     row.comparison.left_type = source_operation.comparison.left_type;
     row.comparison.right_type = source_operation.comparison.right_type;
     row.operation_kind = operation_kind;
+    row.auxiliary_kind = source_operation.auxiliary_kind;
     row.psi_machine = source_operation.psi_machine;
     row.psi_operation = source_operation.psi_operation;
     row.psi_result_value = source_operation.psi_result_value;
@@ -566,6 +567,7 @@ machine write_operation(
     row.register_class = source_operation.register_class;
     row.left_value_id = source_operation.left_value_id;
     row.right_value_id = source_operation.right_value_id;
+    row.third_value_id = source_operation.third_value_id;
     row.has_immediate = source_operation.has_immediate;
     row.immediate_negative = source_operation.immediate_negative;
     row.immediate_magnitude = source_operation.immediate_magnitude;
@@ -620,6 +622,7 @@ machine write_plain_operation(
     row.comparison.left_type = source_operation.comparison.left_type;
     row.comparison.right_type = source_operation.comparison.right_type;
     row.operation_kind = operation_kind;
+    row.auxiliary_kind = source_operation.auxiliary_kind;
     row.psi_machine = source_operation.psi_machine;
     row.psi_operation = source_operation.psi_operation;
     row.psi_result_value = source_operation.psi_result_value;
@@ -629,6 +632,7 @@ machine write_plain_operation(
     row.register_class = source_operation.register_class;
     row.left_value_id = source_operation.left_value_id;
     row.right_value_id = source_operation.right_value_id;
+    row.third_value_id = source_operation.third_value_id;
     row.has_immediate = source_operation.has_immediate;
     row.immediate_negative = source_operation.immediate_negative;
     row.immediate_magnitude = source_operation.immediate_magnitude;
@@ -709,7 +713,70 @@ machine lower_operation_entry(
                 operation_kind == |abstract_ir|::ADMIT_OP_CPU_PAUSE || operation_kind == |abstract_ir|::ADMIT_OP_CPU_NOP ->
                     match source_operation.psi_operation != 0 && source_operation.obligation == 0 && source_operation.overflow_policy == 0 && source_operation.result_value_id == 0
                             && source_operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_UNIT && source_operation.left_value_id == 0 && source_operation.right_value_id == 0
-                            && !source_operation.has_immediate && source_operation.call_target_id == 0 && source_operation.literal.length == 0 {
+                            && source_operation.third_value_id == 0 && !source_operation.has_immediate && source_operation.call_target_id == 0
+                            && source_operation.literal.length == 0 {
+                        true -> {
+                            write_plain_operation(source_operation, operation_kind, false, @mutable output_operations[destination_operation_index]);
+                            |abstract_ir|::ADMIT_OK
+                        },
+                        false -> |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP
+                    },
+                operation_kind == |abstract_ir|::ADMIT_OP_CPU_SUPPORTS ->
+                    match (input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64)
+                            && source_operation.psi_operation != 0u64 && source_operation.obligation == 0u64 && source_operation.overflow_policy == 0u8
+                            && !source_operation.has_immediate && !source_operation.immediate_negative && source_operation.call_target_id == 0u64
+                            && source_operation.literal.length == 0u64 && |abstract_ir|::valid_cpu_supports_op(
+                            source_operation.register_class,
+                            source_operation.result_scalar_type,
+                            source_operation.result_value_id,
+                            source_operation.left_value_id,
+                            source_operation.right_value_id,
+                            source_operation.third_value_id,
+                            source_operation.immediate_magnitude
+                        ) {
+                        true -> {
+                            write_plain_operation(source_operation, operation_kind, false, @mutable output_operations[destination_operation_index]);
+                            |abstract_ir|::ADMIT_OK
+                        },
+                        false -> |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP
+                    },
+                |abstract_ir|::is_packed_simd_op(operation_kind) ->
+                    match (input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64)
+                            && source_operation.psi_operation != 0u64 && source_operation.obligation == 0u64 && source_operation.overflow_policy == 0u8
+                            && !source_operation.has_immediate && !source_operation.immediate_negative && source_operation.call_target_id == 0u64
+                            && source_operation.literal.length == 0u64 && |abstract_ir|::valid_packed_simd_op(
+                            operation_kind,
+                            source_operation.register_class,
+                            source_operation.result_value_id,
+                            source_operation.left_value_id,
+                            source_operation.right_value_id,
+                            source_operation.third_value_id,
+                            source_operation.auxiliary_kind,
+                            source_operation.immediate_magnitude
+                        ) {
+                        true -> {
+                            write_plain_operation(source_operation, operation_kind, false, @mutable output_operations[destination_operation_index]);
+                            |abstract_ir|::ADMIT_OK
+                        },
+                        false -> |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP
+                    },
+                |abstract_ir|::is_atomic_op(operation_kind) ->
+                    match (input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64)
+                            && source_operation.psi_operation != 0u64 && source_operation.overflow_policy == 0u8 && !source_operation.has_immediate
+                            && !source_operation.immediate_negative && source_operation.call_target_id == 0u64 && source_operation.literal.length == 0u64
+                            && |abstract_ir|::valid_atomic_op(
+                            operation_kind,
+                            source_operation.register_class,
+                            source_operation.result_scalar_type,
+                            source_operation.result_value_id,
+                            source_operation.left_value_id,
+                            source_operation.right_value_id,
+                            source_operation.third_value_id,
+                            source_operation.immediate_magnitude,
+                            source_operation.auxiliary_kind,
+                            source_operation.storage_access_bytes,
+                            source_operation.obligation
+                        ) {
                         true -> {
                             write_plain_operation(source_operation, operation_kind, false, @mutable output_operations[destination_operation_index]);
                             |abstract_ir|::ADMIT_OK

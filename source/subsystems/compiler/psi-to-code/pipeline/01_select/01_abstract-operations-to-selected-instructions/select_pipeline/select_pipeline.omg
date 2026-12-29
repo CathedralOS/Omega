@@ -1464,6 +1464,23 @@ machine lookup_callee(
     }
 }
 
+machine fill_external_parameter_widths(
+    widths: @mutable [u16],
+    index: u64
+) -> bool8
+    requires index <= widths.length
+    terminates by widths.length - index
+{
+    let outcome: bool8 = match index < widths.length {
+        false -> true,
+        true -> {
+            widths[index] = 64u16;
+            fill_external_parameter_widths(widths, index + 1u64)
+        }
+    };
+    outcome
+}
+
 machine call_parameters(
     functions: @[|abstract_ir|::AbstractFunctionEntry],
     function_count: u64,
@@ -3211,21 +3228,32 @@ machine select_call_op(
                 operation_index
             ),
         _ -> {
-            // Register-only calls have no stack geometry. A direct call
-            // that exceeds the 8-register AAPCS / Alpha bank needs the parameter widths.
-            let needs_layout: bool8 = operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && (target_arch == |abstract_ir|::TARGET_ARCH_AARCH64
+            // Register-only calls have no stack geometry. Direct calls exceeding
+            // the 8-register AAPCS / Alpha bank read formal widths; AArch64 external
+            // calls exceeding 8 registers use 64-bit C ABI outgoing slots.
+            let needs_direct_layout: bool8 = operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && (target_arch == |abstract_ir|::TARGET_ARCH_AARCH64
                 || target_arch == |abstract_ir|::TARGET_ARCH_ALPHA) && argument_count > 8;
-            let layout_ok: bool8 = !needs_layout || call_parameters(
-                functions,
-                function_count,
-                scalar_types,
-                scalar_type_bytes,
-                callee_functions,
-                callee_types,
-                callee_type_bytes,
-                operation.call_target_id,
-                @mutable selected_argument_parameter_bits[first..first + argument_count]
-            );
+            let needs_external_layout: bool8 = operation_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL && target_arch == |abstract_ir|::TARGET_ARCH_AARCH64
+                && argument_count > 8;
+            let layout_ok: bool8 = match needs_direct_layout {
+                true ->
+                    call_parameters(
+                        functions,
+                        function_count,
+                        scalar_types,
+                        scalar_type_bytes,
+                        callee_functions,
+                        callee_types,
+                        callee_type_bytes,
+                        operation.call_target_id,
+                        @mutable selected_argument_parameter_bits[first..first + argument_count]
+                    ),
+                false ->
+                    match needs_external_layout {
+                        true -> fill_external_parameter_widths(@mutable selected_argument_parameter_bits[first..first + argument_count], 0u64),
+                        false -> true
+                    }
+            };
             let arguments_ok: bool8 = layout_ok && check_call_args_defined(
                 state,
                 @argument_values[start..start + argument_count],
@@ -3726,6 +3754,269 @@ machine select_single_operation_no_inline(
                 b_count_block,
                 b_use_counts
             ),
+        operation_kind == |abstract_ir|::ADMIT_OP_CPU_SUPPORTS -> {
+            let valid: bool8 = (target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64) && operation.psi_operation != 0u64
+                && !operation.has_immediate && operation.obligation == 0u64 && operation.result_value_id < |selected_ir|::VREG_ID_END && |abstract_ir|::valid_cpu_supports_op(
+                operation.register_class,
+                operation.result_scalar_type,
+                operation.result_value_id,
+                operation.left_value_id,
+                operation.right_value_id,
+                operation.third_value_id,
+                operation.immediate_magnitude
+            );
+            match !valid {
+                true ->
+                    record_select_refusal(
+                        output_selected,
+                        selected_functions,
+                        selected_blocks,
+                        selected_instructions,
+                        selected_terminators,
+                        si_trapping,
+                        selected_argument_virtual_registers,
+                        selected_argument_parameter_bits,
+                        |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP,
+                        operation_index
+                    ),
+                false -> {
+                    let cpu_inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                        opcode: |selected_ir|::SEL_OP_CPU_SUPPORTS,
+                        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                        destination_vreg: operation.result_value_id as u16,
+                        immediate_value: operation.immediate_magnitude,
+                        auxiliary_kind: ((operation.immediate_magnitude >> 8u64) & 0xffu64) as u8,
+                        shift_amount: (operation.immediate_magnitude & 0xffu64) as u8,
+                        psi_operation: match operation.psi_operation <= 4294967295u64 {
+                            true -> operation.psi_operation as u32,
+                            false -> 0u32
+                        },
+                        psi_result_value: operation.psi_result_value,
+                        ..
+                    };
+                    let emitted: bool8 = |word|::append(
+                        output_selected,
+                        selected_functions,
+                        selected_blocks,
+                        selected_instructions,
+                        selected_terminators,
+                        si_trapping,
+                        selected_argument_virtual_registers,
+                        selected_argument_parameter_bits,
+                        @cpu_inst
+                    );
+                    match emitted && note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) {
+                        true -> |selected_ir|::SELECT_OK,
+                        false ->
+                            record_select_refusal(
+                                output_selected,
+                                selected_functions,
+                                selected_blocks,
+                                selected_instructions,
+                                selected_terminators,
+                                si_trapping,
+                                selected_argument_virtual_registers,
+                                selected_argument_parameter_bits,
+                                |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                                operation_index
+                            )
+                    }
+                }
+            }
+        },
+        |abstract_ir|::is_packed_simd_op(operation_kind) -> {
+            let target_ok: bool8 = target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
+            let base_valid: bool8 = target_ok && operation.psi_operation != 0u64 && !operation.has_immediate && operation.obligation == 0u64 && operation.result_value_id < |selected_ir|::VREG_ID_END
+                && operation.left_value_id < |selected_ir|::VREG_ID_END && operation.right_value_id < |selected_ir|::VREG_ID_END && operation.third_value_id < |selected_ir|::VREG_ID_END
+                && |abstract_ir|::valid_packed_simd_op(
+                operation_kind,
+                operation.register_class,
+                operation.result_value_id,
+                operation.left_value_id,
+                operation.right_value_id,
+                operation.third_value_id,
+                operation.auxiliary_kind,
+                operation.immediate_magnitude
+            );
+            let left_ok: bool8 = base_valid && note_vreg_use(state, operation.left_value_id, b_use_owner, b_defined, b_count_block, b_use_counts);
+            let right_ok: bool8 = match left_ok && operation.right_value_id != 0u64 {
+                true -> note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts),
+                false -> left_ok
+            };
+            let third_ok: bool8 = match right_ok && operation.third_value_id != 0u64 {
+                true -> note_vreg_use(state, operation.third_value_id, b_use_owner, b_defined, b_count_block, b_use_counts),
+                false -> right_ok
+            };
+            match !third_ok {
+                true ->
+                    record_select_refusal(
+                        output_selected,
+                        selected_functions,
+                        selected_blocks,
+                        selected_instructions,
+                        selected_terminators,
+                        si_trapping,
+                        selected_argument_virtual_registers,
+                        selected_argument_parameter_bits,
+                        match !target_ok {
+                            true -> |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_TARGET,
+                            false ->
+                                match operation.register_class != |abstract_ir|::REG_CLASS_VEC128 {
+                                    true -> |selected_ir|::SELECT_REFUSAL_INVALID_REG_CLASS,
+                                    false -> |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND
+                                }
+                        },
+                        operation_index
+                    ),
+                false -> {
+                    let packed_inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                        opcode: |abstract_ir|::packed_op_to_machine_opcode(operation_kind),
+                        register_class: |selected_ir|::SEL_REG_CLASS_VEC128,
+                        destination_vreg: operation.result_value_id as u16,
+                        source_left_vreg: operation.left_value_id as u16,
+                        source_right_vreg: operation.right_value_id as u16,
+                        source_third_vreg: operation.third_value_id as u16,
+                        immediate_value: operation.immediate_magnitude,
+                        auxiliary_kind: operation.auxiliary_kind,
+                        psi_operation: match operation.psi_operation <= 4294967295u64 {
+                            true -> operation.psi_operation as u32,
+                            false -> 0u32
+                        },
+                        psi_result_value: operation.psi_result_value,
+                        ..
+                    };
+                    let emitted: bool8 = |word|::append(
+                        output_selected,
+                        selected_functions,
+                        selected_blocks,
+                        selected_instructions,
+                        selected_terminators,
+                        si_trapping,
+                        selected_argument_virtual_registers,
+                        selected_argument_parameter_bits,
+                        @packed_inst
+                    );
+                    match emitted && note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) {
+                        true -> |selected_ir|::SELECT_OK,
+                        false ->
+                            record_select_refusal(
+                                output_selected,
+                                selected_functions,
+                                selected_blocks,
+                                selected_instructions,
+                                selected_terminators,
+                                si_trapping,
+                                selected_argument_virtual_registers,
+                                selected_argument_parameter_bits,
+                                |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                                operation_index
+                            )
+                    }
+                }
+            }
+        },
+        |abstract_ir|::is_atomic_op(operation_kind) -> {
+            let target_ok: bool8 = target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
+            let base_valid: bool8 = target_ok && operation.psi_operation != 0u64 && !operation.has_immediate && operation.result_value_id < |selected_ir|::VREG_ID_END
+                && operation.left_value_id < |selected_ir|::VREG_ID_END && operation.right_value_id < |selected_ir|::VREG_ID_END && operation.third_value_id < |selected_ir|::VREG_ID_END
+                && |abstract_ir|::valid_atomic_op(
+                operation_kind,
+                operation.register_class,
+                operation.result_scalar_type,
+                operation.result_value_id,
+                operation.left_value_id,
+                operation.right_value_id,
+                operation.third_value_id,
+                operation.immediate_magnitude,
+                operation.auxiliary_kind,
+                operation.storage_access_bytes,
+                operation.obligation
+            );
+            let left_ok: bool8 = match base_valid && operation.left_value_id != 0u64 {
+                true -> note_vreg_use(state, operation.left_value_id, b_use_owner, b_defined, b_count_block, b_use_counts),
+                false -> base_valid
+            };
+            let right_ok: bool8 = match left_ok && operation.right_value_id != 0u64 {
+                true -> note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts),
+                false -> left_ok
+            };
+            let third_ok: bool8 = match right_ok && operation.third_value_id != 0u64 {
+                true -> note_vreg_use(state, operation.third_value_id, b_use_owner, b_defined, b_count_block, b_use_counts),
+                false -> right_ok
+            };
+            match !third_ok {
+                true ->
+                    record_select_refusal(
+                        output_selected,
+                        selected_functions,
+                        selected_blocks,
+                        selected_instructions,
+                        selected_terminators,
+                        si_trapping,
+                        selected_argument_virtual_registers,
+                        selected_argument_parameter_bits,
+                        match !target_ok {
+                            true -> |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_TARGET,
+                            false -> |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND
+                        },
+                        operation_index
+                    ),
+                false -> {
+                    let atomic_inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                        opcode: |abstract_ir|::atomic_op_to_machine_opcode(operation_kind),
+                        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                        destination_vreg: operation.result_value_id as u16,
+                        source_left_vreg: operation.left_value_id as u16,
+                        source_right_vreg: operation.right_value_id as u16,
+                        source_third_vreg: operation.third_value_id as u16,
+                        immediate_value: operation.immediate_magnitude,
+                        auxiliary_kind: operation.auxiliary_kind,
+                        memory_width_bytes: operation.storage_access_bytes,
+                        psi_operation: match operation.psi_operation <= 4294967295u64 {
+                            true -> operation.psi_operation as u32,
+                            false -> 0u32
+                        },
+                        psi_obligation: match operation.obligation <= 4294967295u64 {
+                            true -> operation.obligation as u32,
+                            false -> 0u32
+                        },
+                        psi_result_value: operation.psi_result_value,
+                        ..
+                    };
+                    let emitted: bool8 = |word|::append(
+                        output_selected,
+                        selected_functions,
+                        selected_blocks,
+                        selected_instructions,
+                        selected_terminators,
+                        si_trapping,
+                        selected_argument_virtual_registers,
+                        selected_argument_parameter_bits,
+                        @atomic_inst
+                    );
+                    let defined_ok: bool8 = match operation.result_value_id != 0u64 {
+                        true -> note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts),
+                        false -> true
+                    };
+                    match emitted && defined_ok {
+                        true -> |selected_ir|::SELECT_OK,
+                        false ->
+                            record_select_refusal(
+                                output_selected,
+                                selected_functions,
+                                selected_blocks,
+                                selected_instructions,
+                                selected_terminators,
+                                si_trapping,
+                                selected_argument_virtual_registers,
+                                selected_argument_parameter_bits,
+                                |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                                operation_index
+                            )
+                    }
+                }
+            }
+        },
         operation_kind == |abstract_ir|::ADMIT_OP_BYTE_SEQUENCE_EQUAL ->
             select_byte_sequence_equal_op(
                 operation,
@@ -4704,13 +4995,18 @@ machine remap_frame_op(
 ) -> |abstract_ir|::AbstractOperationEntry {
     let operation_kind: u8 = raw_operation.operation_kind;
     let ignores_left: bool8 = |abstract_ir|::scalar_constant(operation_kind) || operation_kind == |abstract_ir|::ADMIT_OP_CPU_PAUSE || operation_kind == |abstract_ir|::ADMIT_OP_CPU_NOP
-        || operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS || operation_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS;
+        || operation_kind == |abstract_ir|::ADMIT_OP_CPU_SUPPORTS || operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_FENCE || operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS
+        || operation_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS;
     let ignores_right: bool8 = ignores_left || operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || operation_kind == |abstract_ir|::ADMIT_OP_ZEXT
         || operation_kind == |abstract_ir|::ADMIT_OP_SEXT || operation_kind == |abstract_ir|::ADMIT_OP_NOT || operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD
         || operation_kind == |abstract_ir|::ADMIT_OP_LEADING_ZEROS || operation_kind == |abstract_ir|::ADMIT_OP_TRAILING_ZEROS || operation_kind == |abstract_ir|::ADMIT_OP_SWAP_BYTES
-        || operation_kind == |abstract_ir|::ADMIT_OP_COUNT_ONES || |abstract_ir|::integer_conversion(operation_kind) || (raw_operation.has_immediate
+        || operation_kind == |abstract_ir|::ADMIT_OP_COUNT_ONES || operation_kind == |abstract_ir|::ADMIT_OP_PACKED_INTEGER_UNARY || operation_kind == |abstract_ir|::ADMIT_OP_PACKED_FLOAT_UNARY
+        || operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_LOAD || |abstract_ir|::integer_conversion(operation_kind) || (raw_operation.has_immediate
         && operation_kind != |abstract_ir|::ADMIT_OP_STORE_FIELD);
-    let mapped_res: u64 = match operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD || operation_kind == |abstract_ir|::ADMIT_OP_CPU_PAUSE || operation_kind == |abstract_ir|::ADMIT_OP_CPU_NOP {
+    let uses_third: bool8 = operation_kind == |abstract_ir|::ADMIT_OP_PACKED_INTEGER_TERNARY || operation_kind == |abstract_ir|::ADMIT_OP_PACKED_FLOAT_TERNARY
+        || operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_CAS;
+    let mapped_res: u64 = match operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD || operation_kind == |abstract_ir|::ADMIT_OP_CPU_PAUSE || operation_kind == |abstract_ir|::ADMIT_OP_CPU_NOP
+            || operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_STORE || operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_FENCE {
         true -> 0u64,
         false -> resolve_frame_vreg(raw_operation.result_value_id, virtual_register_base, arguments, ret)
     };
@@ -4721,6 +5017,10 @@ machine remap_frame_op(
     let mapped_right: u64 = match ignores_right {
         true -> 0u64,
         false -> resolve_frame_vreg(raw_operation.right_value_id, virtual_register_base, arguments, ret)
+    };
+    let mapped_third: u64 = match uses_third {
+        true -> resolve_frame_vreg(raw_operation.third_value_id, virtual_register_base, arguments, ret),
+        false -> 0u64
     };
     let mapped_psi_machine: u64 = match raw_operation.psi_machine == 0u64 {
         true -> callee_machine_id,
@@ -4735,6 +5035,7 @@ machine remap_frame_op(
         result_value_id: mapped_res,
         left_value_id: mapped_left,
         right_value_id: mapped_right,
+        third_value_id: mapped_third,
         immediate_magnitude: raw_operation.immediate_magnitude,
         arithmetic: raw_operation.arithmetic,
         conversion: raw_operation.conversion,
@@ -4747,6 +5048,7 @@ machine remap_frame_op(
         shift_site: raw_operation.shift_site,
         trapping: raw_operation.trapping,
         operation_kind: raw_operation.operation_kind,
+        auxiliary_kind: raw_operation.auxiliary_kind,
         result_scalar_type: raw_operation.result_scalar_type,
         register_class: raw_operation.register_class,
         has_immediate: raw_operation.has_immediate,

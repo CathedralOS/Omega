@@ -74,6 +74,176 @@ public const OP_BYTE_SEQUENCE_EQUAL: u8 = 62u8;
 public const OP_SCALAR_FLOAT: u8 = 63u8;
 public const OP_CPU_PAUSE: u8 = 64u8;
 public const OP_CPU_NOP: u8 = 65u8;
+public const OP_CPU_SUPPORTS: u8 = 66u8;
+public const OP_PACKED_INTEGER_UNARY: u8 = 67u8;
+public const OP_PACKED_INTEGER_BINARY: u8 = 68u8;
+public const OP_PACKED_INTEGER_TERNARY: u8 = 69u8;
+public const OP_PACKED_FLOAT_UNARY: u8 = 70u8;
+public const OP_PACKED_FLOAT_BINARY: u8 = 71u8;
+public const OP_PACKED_FLOAT_TERNARY: u8 = 72u8;
+public const OP_ATOMIC_LOAD: u8 = 73u8;
+public const OP_ATOMIC_STORE: u8 = 74u8;
+public const OP_ATOMIC_RMW: u8 = 75u8;
+public const OP_ATOMIC_SWAP: u8 = 76u8;
+public const OP_ATOMIC_CAS: u8 = 77u8;
+public const OP_ATOMIC_FENCE: u8 = 78u8;
+
+// Portable CPU feature architecture tags and ranges (matching `foundation/wire/cpu_feature_tags.omg`).
+public const CPU_FEATURE_ARCH_X86_64: u8 = 0u8;
+public const CPU_FEATURE_ARCH_AARCH64: u8 = 1u8;
+public const CPU_FEATURE_X86_MAX: u8 = 28u8;
+public const CPU_FEATURE_AARCH64_MAX: u8 = 13u8;
+
+// Atomic read-modify-write sub-opcodes (matching `atomic_operations.omg`).
+public const ATOMIC_RMW_FETCH_ADD: u8 = 1u8;
+public const ATOMIC_RMW_FETCH_SUB: u8 = 2u8;
+public const ATOMIC_RMW_FETCH_AND: u8 = 3u8;
+public const ATOMIC_RMW_FETCH_OR: u8 = 4u8;
+public const ATOMIC_RMW_FETCH_XOR: u8 = 5u8;
+
+// Atomic memory orderings (matching `atomic_operations.omg`).
+public const ATOMIC_ORD_NO_ORDERING: u8 = 1u8;
+public const ATOMIC_ORD_RECEIVE: u8 = 2u8;
+public const ATOMIC_ORD_PUBLISH: u8 = 3u8;
+public const ATOMIC_ORD_RECEIVE_PUBLISH: u8 = 4u8;
+public const ATOMIC_ORD_GLOBAL_ORDER: u8 = 5u8;
+
+// Atomic fence orderings (matching `atomic_operations.omg`).
+public const ATOMIC_FENCE_RECEIVE: u8 = 1u8;
+public const ATOMIC_FENCE_PUBLISH: u8 = 2u8;
+public const ATOMIC_FENCE_RECEIVE_PUBLISH: u8 = 3u8;
+
+public machine is_packed_simd_opcode(
+    opcode: u8
+) -> bool8 {
+    opcode >= OP_PACKED_INTEGER_UNARY && opcode <= OP_PACKED_FLOAT_TERNARY
+}
+
+public machine is_atomic_opcode(
+    opcode: u8
+) -> bool8 {
+    opcode >= OP_ATOMIC_LOAD && opcode <= OP_ATOMIC_FENCE
+}
+
+public machine packed_simd_arity(
+    opcode: u8
+) -> u8 {
+    let outcome: u8 = match opcode == OP_PACKED_INTEGER_UNARY || opcode == OP_PACKED_FLOAT_UNARY {
+        true -> 1u8,
+        false ->
+            match opcode == OP_PACKED_INTEGER_BINARY || opcode == OP_PACKED_FLOAT_BINARY {
+                true -> 2u8,
+                false ->
+                    match opcode == OP_PACKED_INTEGER_TERNARY || opcode == OP_PACKED_FLOAT_TERNARY {
+                        true -> 3u8,
+                        false -> 0u8
+                    }
+            }
+    };
+    outcome
+}
+
+public machine valid_cpu_supports_encoded(
+    encoded: u64
+) -> bool8 {
+    let outcome: bool8 = match encoded > 0xffffu64 {
+        true -> false,
+        false -> {
+            let arch: u8 = (encoded >> 8u64) as u8;
+            let feature: u8 = (encoded & 0xffu64) as u8;
+            match {
+                feature == 0u8 -> false,
+                arch == CPU_FEATURE_ARCH_X86_64 -> feature <= CPU_FEATURE_X86_MAX,
+                arch == CPU_FEATURE_ARCH_AARCH64 -> feature <= CPU_FEATURE_AARCH64_MAX,
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+public machine valid_packed_selector(
+    opcode: u8,
+    selector: u8,
+    immediate: u64
+) -> bool8 {
+    let outcome: bool8 = match {
+        opcode == OP_PACKED_INTEGER_UNARY ->
+            selector <= 87u8 && match {
+                selector == 14u8 || selector == 15u8 || selector == 16u8 || selector == 57u8 || selector == 58u8 || selector == 59u8 -> immediate <= 15u64,
+                selector == 17u8 || selector == 18u8 || selector == 19u8 -> immediate <= 7u64,
+                selector == 20u8 || selector == 21u8 || selector == 22u8 || selector == 27u8 || selector == 28u8 || selector == 29u8 || selector == 74u8 ->
+                    immediate <= 31u64,
+                selector == 23u8 || selector == 24u8 || selector == 25u8 -> immediate <= 63u64,
+                selector == 26u8 || selector == 32u8 || selector == 42u8 || selector == 51u8 || selector == 75u8 || selector == 77u8 || selector == 83u8 ->
+                    immediate <= 255u64,
+                selector == 53u8 -> immediate <= 1u64,
+                selector == 54u8 -> immediate <= 3u64,
+                _ -> immediate == 0u64
+            },
+        opcode == OP_PACKED_INTEGER_BINARY ->
+            selector <= 208u8 && match {
+                selector == 2u8 -> (immediate & 0xf0f0f0f0f0f0f0f0u64) == 0u64,
+                selector == 67u8 || selector == 148u8 -> immediate <= 15u64,
+                selector == 149u8 || selector == 150u8 || selector == 154u8 -> immediate <= 255u64,
+                _ -> immediate == 0u64
+            },
+        opcode == OP_PACKED_INTEGER_TERNARY -> selector <= 9u8 && immediate == 0u64,
+        opcode == OP_PACKED_FLOAT_UNARY ->
+            selector <= 29u8 && match selector == 7u8 {
+                true -> immediate <= 255u64,
+                false -> immediate == 0u64
+            },
+        opcode == OP_PACKED_FLOAT_BINARY -> selector <= 30u8 && selector != 3u8 && selector != 7u8 && immediate == 0u64,
+        opcode == OP_PACKED_FLOAT_TERNARY -> (selector == 0u8 || selector == 3u8 || (selector >= 5u8 && selector <= 8u8)) && immediate == 0u64,
+        _ -> false
+    };
+    outcome
+}
+
+public machine valid_atomic_width(
+    bytes: u8
+) -> bool8 {
+    bytes == 1u8 || bytes == 2u8 || bytes == 4u8 || bytes == 8u8
+}
+
+public machine valid_atomic_rmw_op(
+    rmw_op: u8
+) -> bool8 {
+    rmw_op >= ATOMIC_RMW_FETCH_ADD && rmw_op <= ATOMIC_RMW_FETCH_XOR
+}
+
+public machine valid_atomic_fence_ordering(
+    ordering: u8
+) -> bool8 {
+    ordering >= ATOMIC_FENCE_RECEIVE && ordering <= ATOMIC_FENCE_RECEIVE_PUBLISH
+}
+
+public machine valid_atomic_memory_ordering(
+    ordering: u8
+) -> bool8 {
+    ordering >= ATOMIC_ORD_NO_ORDERING && ordering <= ATOMIC_ORD_GLOBAL_ORDER
+}
+
+public machine valid_atomic_load_ordering(
+    ordering: u8
+) -> bool8 {
+    ordering == ATOMIC_ORD_NO_ORDERING || ordering == ATOMIC_ORD_RECEIVE || ordering == ATOMIC_ORD_GLOBAL_ORDER
+}
+
+public machine valid_atomic_store_ordering(
+    ordering: u8
+) -> bool8 {
+    ordering == ATOMIC_ORD_NO_ORDERING || ordering == ATOMIC_ORD_PUBLISH || ordering == ATOMIC_ORD_GLOBAL_ORDER
+}
+
+public machine valid_atomic_cas_orderings(
+    success_ordering: u8,
+    failure_ordering: u8
+) -> bool8 {
+    valid_atomic_memory_ordering(success_ordering) && valid_atomic_load_ordering(failure_ordering) && failure_ordering <= success_ordering
+}
+
 public const OP_BIT_OP: u8 = 55u8;
 public const OP_SATURATING_INTEGER: u8 = 53u8;
 public const OP_TRAPPING_INTEGER: u8 = 48u8;

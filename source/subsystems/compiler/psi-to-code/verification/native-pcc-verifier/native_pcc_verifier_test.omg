@@ -3,7 +3,10 @@
 // Mirrors unit tests in `x86_64_decode.rs` and `aarch64_decode.rs`, plus coverage
 // for AArch64 pre/post-indexed frame transfers emitted by `source/`.
 
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use {native_pcc_witness}/native_pcc_witness.omg;
+use red_team_native_pcc_support_test.omg as test_support;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg as scalar_insp;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/machines/packed_selectors.omg as packed;
@@ -579,4 +582,227 @@ public machine test_psi_extract_stage10_ops_obligations_and_fail_closed_twins()
             crash Trap;
         }
     };
+}
+
+public machine test_psi_extract_full_context_exit_and_stage10_ops_twins()
+    satisfies NativePccVerifierTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Part A: `scan_blocks_full_context_exit` wire scanner positive & fail-closed negative twins.
+    // Encode a single 77-byte full-context PrivilegeExit block (with restored_registers present).
+    mutable one_block: [u8; 81];
+    write_u32_le(@mutable one_block[..], 0u64, 1u32);
+    write_priv_exit_block(@mutable one_block[..], 4u64, 1u64, 2u8, true);
+    require_ok(|psi|::scan_blocks_full_context_exit(@one_block[..], 0u64, 81u64) == |psi|::FULL_CONTEXT_EXIT_INTERRUPT);
+
+    // System full-context exit (exit_kind = 3).
+    write_priv_exit_block(@mutable one_block[..], 4u64, 1u64, 3u8, true);
+    require_ok(|psi|::scan_blocks_full_context_exit(@one_block[..], 0u64, 81u64) == |psi|::FULL_CONTEXT_EXIT_SYSTEM);
+
+    // Negative twin: non-full exit_kind (0) -> NONE.
+    write_priv_exit_block(@mutable one_block[..], 4u64, 1u64, 0u8, true);
+    require_ok(|psi|::scan_blocks_full_context_exit(@one_block[..], 0u64, 81u64) == |psi|::FULL_CONTEXT_EXIT_NONE);
+
+    // Negative twin: invalid exit_kind (4) -> NONE.
+    write_priv_exit_block(@mutable one_block[..], 4u64, 1u64, 4u8, true);
+    require_ok(|psi|::scan_blocks_full_context_exit(@one_block[..], 0u64, 81u64) == |psi|::FULL_CONTEXT_EXIT_NONE);
+
+    // Negative twin: truncated span (80 bytes instead of 81) -> NONE.
+    write_priv_exit_block(@mutable one_block[..], 4u64, 1u64, 2u8, true);
+    require_ok(|psi|::scan_blocks_full_context_exit(@one_block[..], 0u64, 80u64) == |psi|::FULL_CONTEXT_EXIT_NONE);
+
+    // Negative twin: missing restored_registers (has_regs = 0, 64 bytes total) -> NONE.
+    mutable no_regs_block: [u8; 81];
+    write_u32_le(@mutable no_regs_block[..], 0u64, 1u32);
+    write_priv_exit_block(@mutable no_regs_block[..], 4u64, 1u64, 2u8, false);
+    require_ok(|psi|::scan_blocks_full_context_exit(@no_regs_block[..], 0u64, 64u64) == |psi|::FULL_CONTEXT_EXIT_NONE);
+
+    // Negative twin: duplicate full-context exit blocks (2 blocks) -> fail closed to NONE.
+    mutable two_blocks: [u8; 158];
+    write_u32_le(@mutable two_blocks[..], 0u64, 2u32);
+    write_priv_exit_block(@mutable two_blocks[..], 4u64, 1u64, 2u8, true);
+    write_priv_exit_block(@mutable two_blocks[..], 81u64, 2u64, 2u8, true);
+    require_ok(|psi|::scan_blocks_full_context_exit(@two_blocks[..], 0u64, 158u64) == |psi|::FULL_CONTEXT_EXIT_NONE);
+
+    // Part B: `PsiMachineRow.full_context_exit` -> automatic `verify_native_body_with_index` E2E twins.
+    let empty_values: [u32; 0] = [];
+    let empty_homes: [|native_pcc_witness|::HomeEntry; 0] = [];
+    let empty_obligations: [|native_pcc_witness|::ObligationEntry; 0] = [];
+    mutable psi_index: |psi|::PsiVerificationIndex = |test_support|::build_minimal_machine_index(false, @empty_values[..], false, false);
+    require_ok(|psi|::psi_index_machine_full_context_exit(@psi_index, 0u64) == |psi|::FULL_CONTEXT_EXIT_NONE);
+
+    let interrupt_code: [u8; 67] = [
+        0x90u8, 0x50u8, 0x51u8, 0x52u8, 0x53u8, 0x55u8, 0x48u8, 0x8bu8, 0x58u8, 8u8, 0x48u8, 0x8bu8, 0x48u8, 16u8, 0x48u8, 0x8bu8, 0x50u8, 24u8, 0x48u8, 0x8bu8,
+        0x70u8, 32u8, 0x48u8, 0x8bu8, 0x78u8, 40u8, 0x48u8, 0x8bu8, 0x68u8, 48u8, 0x4cu8, 0x8bu8, 0x40u8, 56u8, 0x4cu8, 0x8bu8, 0x48u8, 64u8, 0x4cu8, 0x8bu8,
+        0x50u8, 72u8, 0x4cu8, 0x8bu8, 0x58u8, 80u8, 0x4cu8, 0x8bu8, 0x60u8, 88u8, 0x4cu8, 0x8bu8, 0x68u8, 96u8, 0x4cu8, 0x8bu8, 0x70u8, 104u8, 0x4cu8, 0x8bu8,
+        0x78u8, 112u8, 0x48u8, 0x8bu8, 0x00u8, 0x48u8, 0xcfu8
+    ];
+    let interrupt_spans: [|native_pcc_witness|::OpSpan; 2] = [
+        |test_support|::make_op_span(0u32, 0u32, 1u32, |native_pcc_witness|::OP_SPAN_FLAG_BODY_OP),
+        |test_support|::make_op_span(0u32, 1u32, 66u32, |native_pcc_witness|::OP_SPAN_FLAG_CONTROL)
+    ];
+    let interrupt_desc: |native_pcc_witness|::FunctionWitnessDescriptor = |test_support|::make_function_descriptor(
+        1u64,
+        0u32,
+        67u32,
+        0u32,
+        0u16,
+        0u32,
+        0u16,
+        0u32,
+        0u32,
+        0u32,
+        0u16
+    );
+    mutable wit_interrupt: |dynamic_buffer|::DynamicBuffer<u8> = |test_support|::build_single_function_witness(
+        |native_pcc_witness|::ARCH_X86_64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
+        interrupt_desc,
+        @interrupt_spans[..],
+        @empty_homes[..],
+        @empty_obligations[..],
+        @interrupt_code[..]
+    );
+    let system_code: [u8; 67] = [
+        0x50u8, 0x51u8, 0x52u8, 0x53u8, 0x59u8, 0x41u8, 0x5bu8, 0x41u8, 0x5au8, 0x58u8, 0x48u8, 0x8bu8, 0x58u8, 8u8, 0x48u8, 0x8bu8, 0x50u8, 24u8, 0x48u8,
+        0x8bu8, 0x70u8, 32u8, 0x48u8, 0x8bu8, 0x78u8, 40u8, 0x48u8, 0x8bu8, 0x68u8, 48u8, 0x4cu8, 0x8bu8, 0x40u8, 56u8, 0x4cu8, 0x8bu8, 0x48u8, 64u8, 0x4cu8,
+        0x8bu8, 0x60u8, 88u8, 0x4cu8, 0x8bu8, 0x68u8, 96u8, 0x4cu8, 0x8bu8, 0x70u8, 104u8, 0x4cu8, 0x8bu8, 0x78u8, 112u8, 0x4cu8, 0x89u8, 0xd4u8, 0x4cu8,
+        0x8bu8, 0x50u8, 72u8, 0x48u8, 0x8bu8, 0x00u8, 0x48u8, 0x0fu8, 0x07u8
+    ];
+    let system_spans: [|native_pcc_witness|::OpSpan; 1] = [|test_support|::make_op_span(0u32, 0u32, 67u32, |native_pcc_witness|::OP_SPAN_FLAG_CONTROL)];
+    mutable wit_system: |dynamic_buffer|::DynamicBuffer<u8> = |test_support|::build_single_function_witness(
+        |native_pcc_witness|::ARCH_X86_64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
+        interrupt_desc,
+        @system_spans[..],
+        @empty_homes[..],
+        @empty_obligations[..],
+        @system_code[..]
+    );
+
+    // Without checked row authority, `verify_native_body_with_index` fails closed.
+    let no_auth: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
+        @psi_index,
+        @interrupt_code[..],
+        |dynamic_buffer|::as_slice::<u8>(@wit_interrupt)
+    );
+    // With checked `FULL_CONTEXT_EXIT_INTERRUPT` on the row, `verify_native_body_with_index` succeeds automatically.
+    require_ok(|psi|::psi_index_set_machine_full_context_exit(@mutable psi_index, 1u64, |psi|::FULL_CONTEXT_EXIT_INTERRUPT));
+    require_ok(|psi|::psi_index_machine_full_context_exit(@psi_index, 0u64) == |psi|::FULL_CONTEXT_EXIT_INTERRUPT);
+    let auto_interrupt_ok: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
+        @psi_index,
+        @interrupt_code[..],
+        |dynamic_buffer|::as_slice::<u8>(@wit_interrupt)
+    );
+    // Swapping row to `FULL_CONTEXT_EXIT_SYSTEM` rejects `iretq` with `EpilogueInvariantViolation` and accepts `sysretq`.
+    require_ok(|psi|::psi_index_set_machine_full_context_exit(@mutable psi_index, 1u64, |psi|::FULL_CONTEXT_EXIT_SYSTEM));
+    let swapped_interrupt_fail: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
+        @psi_index,
+        @interrupt_code[..],
+        |dynamic_buffer|::as_slice::<u8>(@wit_interrupt)
+    );
+    let auto_system_ok: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
+        @psi_index,
+        @system_code[..],
+        |dynamic_buffer|::as_slice::<u8>(@wit_system)
+    );
+    // Invalid tag (99u8) sanitizes to NONE and rejects again.
+    require_ok(|psi|::psi_index_set_machine_full_context_exit(@mutable psi_index, 1u64, 99u8));
+    require_ok(|psi|::psi_index_machine_full_context_exit(@psi_index, 0u64) == |psi|::FULL_CONTEXT_EXIT_NONE);
+    let sanitized_fail: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
+        @psi_index,
+        @interrupt_code[..],
+        |dynamic_buffer|::as_slice::<u8>(@wit_interrupt)
+    );
+
+    |dynamic_buffer|::release::<u8>(move wit_interrupt);
+    |dynamic_buffer|::release::<u8>(move wit_system);
+    |psi|::psi_index_release(move psi_index);
+
+    require_ok(|test_support|::require_failed_error(no_auth) in |verify|::NativePccError::CalleeSavedRegisterClobbered);
+    require_ok(auto_interrupt_ok in |verify|::VerificationOutcome::Ok);
+    require_ok(|test_support|::require_failed_error(swapped_interrupt_fail) in |verify|::NativePccError::EpilogueInvariantViolation);
+    require_ok(auto_system_ok in |verify|::VerificationOutcome::Ok);
+    require_ok(|test_support|::require_failed_error(sanitized_fail) in |verify|::NativePccError::CalleeSavedRegisterClobbered);
+
+    // Part C: Stage 10 classification helpers (`op_is_packed_simd`, `op_is_cpu_supports`, `op_is_atomic`).
+    let op_packed: |scalar|::ScalarOperation = |scalar|::ScalarOperation { kind: |packed|::OP_PACKED_FLOAT_TERNARY, .. };
+    let op_cpu: |scalar|::ScalarOperation = |scalar|::ScalarOperation { kind: |scalar|::OP_CPU_SUPPORTS, .. };
+    let op_atomic: |scalar|::ScalarOperation = |scalar|::ScalarOperation { kind: |scalar|::OP_ATOMIC_ACCESS_RESTRICTED, .. };
+    let op_fence: |scalar|::ScalarOperation = |scalar|::ScalarOperation { kind: |scalar|::OP_ATOMIC_FENCE, .. };
+    let op_const: |scalar|::ScalarOperation = |scalar|::ScalarOperation { kind: |scalar|::INTEGER_CONSTANT, .. };
+    require_ok(|psi|::op_is_packed_simd(@op_packed) && !|psi|::op_is_packed_simd(@op_cpu) && !|psi|::op_is_packed_simd(@op_const));
+    require_ok(|psi|::op_is_cpu_supports(@op_cpu) && !|psi|::op_is_cpu_supports(@op_packed) && !|psi|::op_is_cpu_supports(@op_const));
+    require_ok(|psi|::op_is_atomic(@op_atomic) && |psi|::op_is_atomic(@op_fence) && !|psi|::op_is_atomic(@op_cpu) && !|psi|::op_is_atomic(@op_const));
+
+    machine write_u32_le(
+        destination: @mutable [u8],
+        offset: u64,
+        value: u32
+    )
+        requires offset <= destination.length && 4u64 <= destination.length - offset
+    {
+        let chunk: @mutable [u8] = @mutable destination[offset..offset + 4u64];
+        chunk[0u64] = (value & 0xffu32) as u8;
+        chunk[1u64] = ((value >> 8u32) & 0xffu32) as u8;
+        chunk[2u64] = ((value >> 16u32) & 0xffu32) as u8;
+        chunk[3u64] = ((value >> 24u32) & 0xffu32) as u8;
+    }
+
+    machine write_u64_le(
+        destination: @mutable [u8],
+        offset: u64,
+        value: u64
+    )
+        requires offset <= destination.length && 8u64 <= destination.length - offset
+    {
+        let chunk: @mutable [u8] = @mutable destination[offset..offset + 8u64];
+        chunk[0u64] = (value & 0xffu64) as u8;
+        chunk[1u64] = ((value >> 8u64) & 0xffu64) as u8;
+        chunk[2u64] = ((value >> 16u64) & 0xffu64) as u8;
+        chunk[3u64] = ((value >> 24u64) & 0xffu64) as u8;
+        chunk[4u64] = ((value >> 32u64) & 0xffu64) as u8;
+        chunk[5u64] = ((value >> 40u64) & 0xffu64) as u8;
+        chunk[6u64] = ((value >> 48u64) & 0xffu64) as u8;
+        chunk[7u64] = ((value >> 56u64) & 0xffu64) as u8;
+    }
+
+    machine write_priv_exit_block(
+        destination: @mutable [u8],
+        offset: u64,
+        block_id: u64,
+        exit_kind: u8,
+        with_registers: bool8
+    )
+        requires offset <= destination.length && 77u64 <= destination.length - offset
+    {
+        let window: @mutable [u8] = @mutable destination[offset..offset + 77u64];
+        write_u64_le(window, 0u64, block_id);
+        write_u32_le(window, 8u64, 0u32);
+        write_u32_le(window, 12u64, 0u32);
+        write_u32_le(window, 16u64, 0u32);
+        write_u32_le(window, 20u64, 0u32);
+        write_u32_le(window, 24u64, 0u32);
+        window[28u64] = 21u8;
+        write_u64_le(window, 29u64, 1u64);
+        write_u64_le(window, 37u64, 2u64);
+        write_u64_le(window, 45u64, 3u64);
+        window[53u64] = exit_kind;
+        write_u32_le(window, 54u64, 0u32);
+        match with_registers {
+            true -> {
+                window[58u64] = 1u8;
+                write_u64_le(window, 59u64, 5u64);
+                window[67u64] = 1u8;
+                write_u32_le(window, 68u64, 0u32);
+                write_u32_le(window, 72u64, 0u32);
+                window[76u64] = 0u8;
+            },
+            false -> {
+                window[58u64] = 0u8;
+                window[59u64] = 0u8;
+            }
+        };
+    }
 }
