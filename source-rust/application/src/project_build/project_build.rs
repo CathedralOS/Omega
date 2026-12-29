@@ -395,6 +395,14 @@ pub trait BuildObserver {
     ) {
     }
 
+    fn on_proof_reuse_summary(
+        &mut self,
+        _scope: &str,
+        _reused_machines: usize,
+        _verified_certificates: usize,
+    ) {
+    }
+
     fn on_target_advisories(&mut self, _advisories: &[Diagnostic]) {}
 
     fn on_target_start(&mut self, _profile: TargetProfile, _batch: bool) {}
@@ -445,6 +453,39 @@ pub fn build_snapshot_with_invocation(
     )
 }
 
+/// Opens explicitly supplied `.psi` artifact paths via zero-copy `mmap` and
+/// returns verified [`MappedProofLedger`] handles matching the active compiler.
+/// Missing, damaged, unsupported, or foreign-compiler files fail closed and
+/// are omitted. Never consults implicit disk caches.
+pub fn open_verified_proof_ledgers_from_paths(
+    paths: &[impl AsRef<Path>],
+) -> Vec<std::sync::Arc<terminal_codec::proof_ledger::MappedProofLedger>> {
+    let compiler_id = compiler_identity::compiler_identity();
+    paths
+        .iter()
+        .filter_map(|path| {
+            let mapped = terminal_codec::MappedPsiFile::open(path.as_ref()).ok()?;
+            terminal_codec::CanonicalTerminalArtifact::open_verified_proof_ledger(
+                std::sync::Arc::new(mapped),
+                compiler_id,
+            )
+        })
+        .collect()
+}
+
+/// Extracts verified [`MappedProofLedger`] handles from explicitly supplied
+/// [`CanonicalTerminalArtifact`]s (such as authorized `ComponentSuppliers`
+/// publications) matching the active compiler.
+pub fn verified_proof_ledgers_from_artifacts<'artifact>(
+    artifacts: impl IntoIterator<Item = &'artifact terminal_codec::CanonicalTerminalArtifact>,
+) -> Vec<std::sync::Arc<terminal_codec::proof_ledger::MappedProofLedger>> {
+    let compiler_id = compiler_identity::compiler_identity();
+    artifacts
+        .into_iter()
+        .filter_map(|artifact| artifact.verified_proof_ledger(compiler_id))
+        .collect()
+}
+
 /// Run a project build for a release caller.
 ///
 /// Resolves and reviews packages, validates the Build, selects targets,
@@ -452,10 +493,26 @@ pub fn build_snapshot_with_invocation(
 /// Returns `Ok(BuiltProject)` only when every target succeeds; otherwise returns
 /// `Err(ProjectBuildFailure)` with the build's diagnostics.
 pub fn build_project(request: &ProjectBuildRequest) -> Result<BuiltProject, ProjectBuildFailure> {
+    build_project_with_proof_ledgers(request, &[])
+}
+
+/// Run a project build with explicitly supplied verified `.psi` proof ledgers
+/// (for workspace dependency proof-certificate reuse with full proof-kernel
+/// verification and zero implicit disk caches).
+pub fn build_project_with_proof_ledgers(
+    request: &ProjectBuildRequest,
+    dependency_ledgers: &[std::sync::Arc<terminal_codec::proof_ledger::MappedProofLedger>],
+) -> Result<BuiltProject, ProjectBuildFailure> {
     let owned = request.clone();
+    let owned_ledgers: Vec<_> = dependency_ledgers.to_vec();
     worker_budget::within_budget(move || {
         let mut collector = CollectingObserver::default();
-        let summary = execute_project_build(&owned, &ExecutionOptions::default(), &mut collector);
+        let summary = execute_project_build_with_proof_ledgers(
+            &owned,
+            &ExecutionOptions::default(),
+            &owned_ledgers,
+            &mut collector,
+        );
         if summary.outcome == CompilerRequestOutcome::Complete
             && collector.preparation_diagnostics.is_empty()
             && collector.target_failures.is_empty()
@@ -482,6 +539,17 @@ pub fn execute_project_build(
     options: &ExecutionOptions,
     observer: &mut impl BuildObserver,
 ) -> ProjectExecutionSummary {
+    execute_project_build_with_proof_ledgers(request, options, &[], observer)
+}
+
+/// Shared execution core with explicitly supplied verified `.psi` dependency
+/// proof ledgers for kernel-checked workspace-wide Tier 6A certificate reuse.
+pub fn execute_project_build_with_proof_ledgers(
+    request: &ProjectBuildRequest,
+    options: &ExecutionOptions,
+    dependency_ledgers: &[std::sync::Arc<terminal_codec::proof_ledger::MappedProofLedger>],
+    observer: &mut impl BuildObserver,
+) -> ProjectExecutionSummary {
     let mut file_imports = FileImportAdvisories::default();
     let mut declaration_usage = DeclarationUsageAdvisories::default();
     let disable_stdlib = matches!(
@@ -496,6 +564,7 @@ pub fn execute_project_build(
         execute_targets(
             request,
             options,
+            dependency_ledgers,
             observer,
             &mut file_imports,
             &mut declaration_usage,
@@ -604,6 +673,7 @@ struct CompilationTargets<'a> {
 fn execute_targets<Observer: BuildObserver>(
     request: &ProjectBuildRequest,
     options: &ExecutionOptions,
+    dependency_ledgers: &[std::sync::Arc<terminal_codec::proof_ledger::MappedProofLedger>],
     observer: &mut Observer,
     file_imports: &mut FileImportAdvisories,
     declaration_usage: &mut DeclarationUsageAdvisories,
@@ -711,6 +781,7 @@ fn execute_targets<Observer: BuildObserver>(
         failures.extend(compile_subject(
             &subject_request,
             options,
+            dependency_ledgers,
             plans,
             &targets_view,
             observer,
@@ -777,6 +848,7 @@ fn execute_targets<Observer: BuildObserver>(
 fn compile_subject(
     request: &ProjectBuildRequest,
     options: &ExecutionOptions,
+    dependency_ledgers: &[std::sync::Arc<terminal_codec::proof_ledger::MappedProofLedger>],
     mut plans: Option<OpenedProduct>,
     targets: &CompilationTargets<'_>,
     observer: &mut impl BuildObserver,
@@ -871,6 +943,7 @@ fn compile_subject(
             let mut compiled = compile_target(
                 request,
                 options,
+                dependency_ledgers,
                 target,
                 plans.as_ref(),
                 observer,
@@ -965,6 +1038,7 @@ struct CompiledTarget {
 fn compile_target(
     request: &ProjectBuildRequest,
     options: &ExecutionOptions,
+    dependency_ledgers: &[std::sync::Arc<terminal_codec::proof_ledger::MappedProofLedger>],
     target: PreparedTarget<'_>,
     plans: Option<&OpenedProduct>,
     observer: &mut impl BuildObserver,
@@ -1042,25 +1116,25 @@ fn compile_target(
                 ));
             };
             let stdlib_ledgers = stage.stdlib_proof_ledgers(profile.target_name());
+            let compiler_id = compiler_identity::compiler_identity();
             let session = if *omit_proof_certificates {
-                // Keep verified library inputs without indexing or recording this product.
-                (!stdlib_ledgers.is_empty()).then(|| {
-                    compiler::ProofSession::for_stdlib_reuse(
-                        compiler_identity::compiler_identity(),
-                        stdlib_ledgers,
-                    )
+                // Keep verified library/dependency inputs without indexing or recording this product.
+                (!stdlib_ledgers.is_empty() || !dependency_ledgers.is_empty()).then(|| {
+                    compiler::ProofSession::for_stdlib_reuse(compiler_id, stdlib_ledgers)
+                        .with_dependency_ledgers(dependency_ledgers.to_vec())
                 })
             } else {
                 let prior = terminal_codec::MappedPsiFile::open(path)
                     .ok()
                     .and_then(|mapped| {
-                        terminal_codec::CanonicalTerminalArtifact::decode_proof_ledger(
-                            mapped.as_bytes(),
+                        terminal_codec::CanonicalTerminalArtifact::decode_proof_ledger_mapped(
+                            std::sync::Arc::new(mapped),
                         )
                     });
                 Some(
-                    compiler::ProofSession::new(compiler_identity::compiler_identity(), prior)
-                        .with_stdlib_ledgers(stdlib_ledgers),
+                    compiler::ProofSession::new(compiler_id, prior)
+                        .with_stdlib_ledgers(stdlib_ledgers)
+                        .with_dependency_ledgers(dependency_ledgers.to_vec()),
                 )
             };
             let compiled = observer.record_timeline("compile_psi", || {
@@ -1076,6 +1150,15 @@ fn compile_target(
                     &mut timings,
                 )
             });
+            if let Some(active_session) = session.as_ref() {
+                let (reused_machines, verified_certificates) =
+                    active_session.pass_one_reuse_stats();
+                observer.on_proof_reuse_summary(
+                    &format!("Product ({})", profile.target_name()),
+                    reused_machines,
+                    verified_certificates,
+                );
+            }
             if timings.is_enabled() {
                 observer
                     .on_phase_timings(&format!("Product ({})", profile.target_name()), &timings);
@@ -1685,5 +1768,252 @@ mod tests {
             batch_outcome([Incomplete(PROVISION), Incomplete(PROVISION)]),
             Incomplete(PROVISION)
         );
+    }
+
+    #[test]
+    fn workspace_user_dependency_psi_reuses_proofs_bit_identically_and_fails_closed() {
+        use super::{
+            BuildObserver, ExecutionOptions, ProjectBuildRequest,
+            execute_project_build_with_proof_ledgers, open_verified_proof_ledgers_from_paths,
+            verified_proof_ledgers_from_artifacts,
+        };
+        use platform_custody::temporary_directory::TemporaryDirectory;
+        use std::fs;
+        use std::sync::Arc;
+        use terminal_codec::{CanonicalTerminalArtifact, MappedPsiFile};
+
+        #[derive(Default)]
+        struct ReuseProbeObserver {
+            reused_machines: usize,
+            verified_certificates: usize,
+        }
+
+        impl BuildObserver for ReuseProbeObserver {
+            fn on_proof_reuse_summary(
+                &mut self,
+                _scope: &str,
+                reused_machines: usize,
+                verified_certificates: usize,
+            ) {
+                self.reused_machines += reused_machines;
+                self.verified_certificates += verified_certificates;
+            }
+        }
+
+        let workspace = TemporaryDirectory::create("workspace-tier6a-reuse", false).unwrap();
+        let lib_dir = workspace.path().join("math_lib");
+        let app_dir = workspace.path().join("app");
+        fs::create_dir_all(&lib_dir).unwrap();
+        fs::create_dir_all(&app_dir).unwrap();
+
+        let lib_source = |bound_delta: u64| {
+            format!(
+                r#"public machine bounded_add(value: u64) -> u64
+    requires value <= 10u64
+    ensures result <= {limit}u64
+{{
+    value + {bound_delta}u64
+}}
+
+public machine bounded_double(value: u64) -> u64
+    requires value <= 20u64
+    ensures result <= 40u64
+{{
+    value + value
+}}
+
+machine main() {{
+    let first: u64 = bounded_add(4u64);
+    let _second: u64 = bounded_double(first);
+}}
+"#,
+                limit = 10u64 + bound_delta,
+            )
+        };
+
+        fs::write(
+            lib_dir.join("build.omg"),
+            r#"use main.omg as lib_main;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "math_lib" };
+}"#,
+        )
+        .unwrap();
+        fs::write(lib_dir.join("main.omg"), lib_source(2)).unwrap();
+
+        let app_build = r#"use {omega}/build/dependency.omg;
+use main.omg as app_main;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "app" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../math_lib" }));
+}"#;
+        let app_main = r#"use {math_lib}/main.omg as math_lib;
+
+public machine app_extra(value: u64) -> u64
+    requires value <= 5u64
+    ensures result <= 8u64
+{
+    value + 3u64
+}
+
+public machine main() {
+    let first: u64 = |math_lib|::bounded_add(4u64);
+    let _second: u64 = |math_lib|::bounded_double(first);
+    let _third: u64 = app_extra(2u64);
+}
+"#;
+        fs::write(app_dir.join("build.omg"), app_build).unwrap();
+        fs::write(app_dir.join("main.omg"), app_main).unwrap();
+
+        let lib_psi = workspace.path().join("math_lib.psi");
+        let app_cold_psi = workspace.path().join("app_cold.psi");
+        let app_warm_path_psi = workspace.path().join("app_warm_path.psi");
+        let app_warm_artifact_psi = workspace.path().join("app_warm_artifact.psi");
+        let app_tampered_psi = workspace.path().join("app_tampered.psi");
+
+        worker_budget::within_budget(move || {
+            package_compilation::stdlib_bundle::with_stdlib_psi_disabled(|| {
+                let target = target::TargetProfile::host();
+                let options = ExecutionOptions::default();
+
+                // 1. Emit user library `math_lib.psi` directly as an ordinary Mode A artifact.
+                let lib_request = ProjectBuildRequest::new(lib_dir.join("build.omg"))
+                    .target(target)
+                    .emit_psi(&lib_psi, None);
+                let mut lib_observer = ReuseProbeObserver::default();
+                let lib_summary = execute_project_build_with_proof_ledgers(
+                    &lib_request,
+                    &options,
+                    &[],
+                    &mut lib_observer,
+                );
+                assert_eq!(lib_summary.outcome, Complete);
+                assert_eq!(lib_observer.reused_machines, 0);
+
+                // Verify `math_lib.psi` opens cleanly via generalized `MappedProofLedger`
+                // and carries non-zero canonical `identity_hash` + `abi_hash` + `content_sha256`.
+                let mapped_lib = MappedPsiFile::open(&lib_psi).unwrap();
+                let compiler_id = compiler_identity::compiler_identity();
+                let verified_lib = CanonicalTerminalArtifact::open_verified_proof_ledger(
+                    Arc::new(mapped_lib),
+                    compiler_id,
+                )
+                .expect("user dependency .psi must open as verified MappedProofLedger");
+                assert_eq!(verified_lib.source_digest(), [0; 32]);
+                assert!(
+                    verified_lib
+                        .machines()
+                        .iter()
+                        .any(|span| span.identity_hash != [0; 32] && span.seal_count > 0),
+                    "user library ledger must retain nominal identity hashes and proof seals"
+                );
+
+                // 2. Cold build of `app` (separate user package, different machine roster & declarations).
+                let mut cold_observer = ReuseProbeObserver::default();
+                let cold_summary = execute_project_build_with_proof_ledgers(
+                    &ProjectBuildRequest::new(app_dir.join("build.omg"))
+                        .target(target)
+                        .emit_psi(&app_cold_psi, None),
+                    &options,
+                    &[],
+                    &mut cold_observer,
+                );
+                assert_eq!(cold_summary.outcome, Complete);
+                assert_eq!(cold_observer.reused_machines, 0);
+                let cold_bytes = fs::read(&app_cold_psi).unwrap();
+
+                // 3. Warm build of `app` reusing `math_lib.psi` via explicit path (`open_verified_proof_ledgers_from_paths`).
+                let path_ledgers = open_verified_proof_ledgers_from_paths(&[&lib_psi]);
+                assert_eq!(path_ledgers.len(), 1);
+                let mut warm_path_observer = ReuseProbeObserver::default();
+                let warm_path_summary = execute_project_build_with_proof_ledgers(
+                    &ProjectBuildRequest::new(app_dir.join("build.omg"))
+                        .target(target)
+                        .emit_psi(&app_warm_path_psi, None),
+                    &options,
+                    &path_ledgers,
+                    &mut warm_path_observer,
+                );
+                assert_eq!(warm_path_summary.outcome, Complete);
+                assert!(
+                    warm_path_observer.reused_machines > 0
+                        && warm_path_observer.verified_certificates > 0,
+                    "expected workspace dependency reuse from math_lib.psi, got reused={} certs={}",
+                    warm_path_observer.reused_machines,
+                    warm_path_observer.verified_certificates
+                );
+                assert_eq!(
+                    fs::read(&app_warm_path_psi).unwrap(),
+                    cold_bytes,
+                    "dependency-reused .psi must be bit-for-bit identical to cold .psi"
+                );
+
+                // 4. Warm build of `app` reusing an already-decoded `CanonicalTerminalArtifact`
+                // (mirroring authorized `ComponentSuppliers` publication).
+                let lib_bytes = fs::read(&lib_psi).unwrap();
+                let lib_artifact = CanonicalTerminalArtifact::from_bytes(&lib_bytes).unwrap();
+                let artifact_ledgers = verified_proof_ledgers_from_artifacts([&lib_artifact]);
+                assert_eq!(artifact_ledgers.len(), 1);
+                let mut warm_artifact_observer = ReuseProbeObserver::default();
+                let warm_artifact_summary = execute_project_build_with_proof_ledgers(
+                    &ProjectBuildRequest::new(app_dir.join("build.omg"))
+                        .target(target)
+                        .emit_psi(&app_warm_artifact_psi, None),
+                    &options,
+                    &artifact_ledgers,
+                    &mut warm_artifact_observer,
+                );
+                assert_eq!(warm_artifact_summary.outcome, Complete);
+                assert_eq!(
+                    warm_artifact_observer.reused_machines,
+                    warm_path_observer.reused_machines
+                );
+                assert_eq!(
+                    warm_artifact_observer.verified_certificates,
+                    warm_path_observer.verified_certificates
+                );
+                assert_eq!(fs::read(&app_warm_artifact_psi).unwrap(), cold_bytes);
+
+                // 5. Fail-closed negative twin: tampered `math_lib.psi` yields zero ledgers and zero reuse.
+                let tampered_lib_psi = workspace.path().join("math_lib_tampered.psi");
+                let mut tampered_bytes = lib_bytes;
+                *tampered_bytes.last_mut().unwrap() ^= 0x01;
+                fs::write(&tampered_lib_psi, &tampered_bytes).unwrap();
+                let tampered_ledgers = open_verified_proof_ledgers_from_paths(&[&tampered_lib_psi]);
+                assert!(tampered_ledgers.is_empty());
+                let mut tampered_observer = ReuseProbeObserver::default();
+                let tampered_summary = execute_project_build_with_proof_ledgers(
+                    &ProjectBuildRequest::new(app_dir.join("build.omg"))
+                        .target(target)
+                        .emit_psi(&app_tampered_psi, None),
+                    &options,
+                    &tampered_ledgers,
+                    &mut tampered_observer,
+                );
+                assert_eq!(tampered_summary.outcome, Complete);
+                assert_eq!(tampered_observer.reused_machines, 0);
+                assert_eq!(fs::read(&app_tampered_psi).unwrap(), cold_bytes);
+
+                // 6. Fail-closed negative twin: breaking an ensures obligation in `math_lib`
+                // must still be refused even when stale valid `math_lib.psi` ledgers are passed.
+                fs::write(
+                    lib_dir.join("main.omg"),
+                    lib_source(2).replace("ensures result <= 12u64", "ensures result <= 11u64"),
+                )
+                .unwrap();
+                let mut broken_observer = ReuseProbeObserver::default();
+                let broken_summary = execute_project_build_with_proof_ledgers(
+                    &ProjectBuildRequest::new(app_dir.join("build.omg"))
+                        .target(target)
+                        .emit_psi(workspace.path().join("app_broken.psi"), None),
+                    &options,
+                    &path_ledgers,
+                    &mut broken_observer,
+                );
+                assert_eq!(broken_summary.outcome, Reject);
+            });
+        });
     }
 }

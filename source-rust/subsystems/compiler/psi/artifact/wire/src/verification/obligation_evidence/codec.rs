@@ -180,6 +180,29 @@ pub(crate) struct DecodedPropositionPool {
     pub(crate) spans: Vec<(usize, usize)>,
 }
 
+/// Validates every unique compact `Proposition` in canonical wire order and
+/// returns only their `(start, end)` byte spans inside the unpacked buffer
+/// without retaining heap `Proposition` ASTs.
+pub(crate) fn decode_proposition_pool_spans(
+    reader: &mut Reader<'_>,
+    scratch: &mut SealDecodeScratch,
+) -> Result<Box<[(u32, u32)]>, CodecError> {
+    let pool_count = read_bounded_count(reader, 1)?;
+    let mut spans = Vec::with_capacity(pool_count);
+    for _ in 0..pool_count {
+        let start = u32::try_from(reader.offset()).map_err(|_| CodecError::NonCanonicalEncoding)?;
+        let _proposition = read_compact_proposition(
+            reader,
+            &mut scratch.prop_scratch,
+            &mut scratch.scalar_scratch,
+            &mut scratch.integer_scratch,
+        )?;
+        let end = u32::try_from(reader.offset()).map_err(|_| CodecError::NonCanonicalEncoding)?;
+        spans.push((start, end));
+    }
+    Ok(spans.into_boxed_slice())
+}
+
 /// Decodes the canonical deduplicated `Proposition` pool once, validating each
 /// unique proposition under `scratch`.
 pub(crate) fn decode_proposition_pool(
@@ -1594,7 +1617,7 @@ pub(crate) struct UnpackedMachineSeals<'input> {
     pub(crate) axiom_indices: Box<[u32]>,
 }
 
-fn read_hypothesis_pool_refs_into_csr(
+pub(crate) fn read_hypothesis_pool_refs_into_csr(
     reader: &mut Reader<'_>,
     pool_len: usize,
     next_expected_new_id: &mut usize,
@@ -1609,6 +1632,237 @@ fn read_hypothesis_pool_refs_into_csr(
         flat_indices,
         |pool_index| u32::try_from(pool_index).map_err(|_| CodecError::NonCanonicalEncoding),
     )
+}
+
+/// Validates every seal's oracle proof bitstream in a modular columnar ledger
+/// without allocating `ObligationEvidenceSeal` payloads, computing SHA-256
+/// fingerprints, or re-encoding per-machine `PSIOEVD\0` blobs.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn validate_modular_columnar_streams(
+    unpacked: &[u8],
+    propositions: &[Proposition],
+    goal_indices: &[u32],
+    assumption_offsets: &[u32],
+    assumption_indices: &[u32],
+    axiom_offsets: &[u32],
+    axiom_indices: &[u32],
+    bit_spans: &[(u32, u32)],
+    literal_spans: &[(u32, u32)],
+) -> Result<(), CodecError> {
+    let seal_count = goal_indices.len();
+    if seal_count == 0 {
+        return Ok(());
+    }
+    let validate_range = |range: std::ops::Range<usize>| -> Result<(), CodecError> {
+        with_seal_decode_scratch(|scratch| {
+            let mut assumptions_scratch = Vec::new();
+            let mut axioms_scratch = Vec::new();
+            for seal_index in range {
+                let goal = propositions
+                    .get(goal_indices[seal_index] as usize)
+                    .ok_or(CodecError::NonCanonicalEncoding)?;
+                let assumption_slice = &assumption_indices[assumption_offsets[seal_index] as usize
+                    ..assumption_offsets[seal_index + 1] as usize];
+                let axiom_slice = &axiom_indices
+                    [axiom_offsets[seal_index] as usize..axiom_offsets[seal_index + 1] as usize];
+                for (indices, destination) in [
+                    (assumption_slice, &mut assumptions_scratch),
+                    (axiom_slice, &mut axioms_scratch),
+                ] {
+                    destination.clear();
+                    for &pool_index in indices {
+                        destination.push(
+                            propositions
+                                .get(pool_index as usize)
+                                .ok_or(CodecError::NonCanonicalEncoding)?
+                                .clone(),
+                        );
+                    }
+                }
+                let (bit_start, bit_end) = bit_spans[seal_index];
+                let (literal_start, literal_end) = literal_spans[seal_index];
+                let bit_bytes = &unpacked[bit_start as usize..bit_end as usize];
+                let literal_bytes = &unpacked[literal_start as usize..literal_end as usize];
+                let _node_count = validate_oracle_proof_streams(
+                    goal,
+                    &assumptions_scratch,
+                    &axioms_scratch,
+                    bit_bytes,
+                    literal_bytes,
+                    &mut scratch.prop_scratch,
+                    &mut scratch.scalar_scratch,
+                    &mut scratch.integer_scratch,
+                )?;
+            }
+            Ok(())
+        })
+    };
+
+    const BATCH_SIZE: usize = 256;
+    if seal_count < BATCH_SIZE
+        || std::thread::available_parallelism().map_or(1, |count| count.get()) <= 1
+    {
+        return validate_range(0..seal_count);
+    }
+    let batches: Vec<std::ops::Range<usize>> = (0..seal_count)
+        .step_by(BATCH_SIZE)
+        .map(|start| start..(start + BATCH_SIZE).min(seal_count))
+        .collect();
+    for result in terminal_semantics::ordered_work::map_batches(batches, validate_range) {
+        result?;
+    }
+    Ok(())
+}
+
+/// Materializes one machine's [`ObligationEvidenceSeal`]s lazily from a
+/// compact modular columnar ledger buffer. When `streams_validated` is
+/// `false`, decodes only the unique propositions referenced by this machine
+/// and validates every oracle proof bitstream before assembling payloads.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn materialize_modular_machine_seals(
+    machine: MachineId,
+    seal_range: std::ops::Range<usize>,
+    unpacked: &[u8],
+    pool_spans: &[(u32, u32)],
+    obligations: &[ObligationId],
+    identities: &[EvidenceIdentity],
+    markers: &[ProofSystemMarker],
+    bit_spans: &[(u32, u32)],
+    literal_spans: &[(u32, u32)],
+    goal_indices: &[u32],
+    assumption_offsets: &[u32],
+    assumption_indices: &[u32],
+    axiom_offsets: &[u32],
+    axiom_indices: &[u32],
+    streams_validated: bool,
+) -> Result<Vec<ObligationEvidenceSeal>, CodecError> {
+    let seal_count = seal_range.len();
+    if seal_count == 0 {
+        return Ok(Vec::new());
+    }
+    let base_digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
+    let mut seals = Vec::with_capacity(seal_count);
+
+    if !streams_validated {
+        let mut referenced_ids = Vec::with_capacity(seal_count.saturating_mul(2));
+        for seal_index in seal_range.clone() {
+            referenced_ids.push(goal_indices[seal_index]);
+            let assumption_slice = &assumption_indices[assumption_offsets[seal_index] as usize
+                ..assumption_offsets[seal_index + 1] as usize];
+            let axiom_slice = &axiom_indices
+                [axiom_offsets[seal_index] as usize..axiom_offsets[seal_index + 1] as usize];
+            referenced_ids.extend_from_slice(assumption_slice);
+            referenced_ids.extend_from_slice(axiom_slice);
+        }
+        referenced_ids.sort_unstable();
+        referenced_ids.dedup();
+        with_seal_decode_scratch(|scratch| {
+            let mut local_propositions = Vec::with_capacity(referenced_ids.len());
+            for &pool_id in &referenced_ids {
+                let &(span_start, span_end) = pool_spans
+                    .get(pool_id as usize)
+                    .ok_or(CodecError::NonCanonicalEncoding)?;
+                let raw_prop = &unpacked[span_start as usize..span_end as usize];
+                let mut prop_reader = Reader::new_untracked(raw_prop);
+                let proposition = read_compact_proposition(
+                    &mut prop_reader,
+                    &mut scratch.prop_scratch,
+                    &mut scratch.scalar_scratch,
+                    &mut scratch.integer_scratch,
+                )?;
+                if prop_reader.remaining() != 0 {
+                    return Err(CodecError::TrailingBytes(prop_reader.remaining()));
+                }
+                local_propositions.push(proposition);
+            }
+            let mut assumptions_scratch = Vec::new();
+            let mut axioms_scratch = Vec::new();
+            for seal_index in seal_range.clone() {
+                let goal_position = referenced_ids
+                    .binary_search(&goal_indices[seal_index])
+                    .map_err(|_| CodecError::NonCanonicalEncoding)?;
+                let goal = &local_propositions[goal_position];
+                let assumption_slice = &assumption_indices[assumption_offsets[seal_index] as usize
+                    ..assumption_offsets[seal_index + 1] as usize];
+                let axiom_slice = &axiom_indices
+                    [axiom_offsets[seal_index] as usize..axiom_offsets[seal_index + 1] as usize];
+                for (indices, destination) in [
+                    (assumption_slice, &mut assumptions_scratch),
+                    (axiom_slice, &mut axioms_scratch),
+                ] {
+                    destination.clear();
+                    for &pool_id in indices {
+                        let local_position = referenced_ids
+                            .binary_search(&pool_id)
+                            .map_err(|_| CodecError::NonCanonicalEncoding)?;
+                        destination.push(local_propositions[local_position].clone());
+                    }
+                }
+                let (bit_start, bit_end) = bit_spans[seal_index];
+                let (literal_start, literal_end) = literal_spans[seal_index];
+                let _node_count = validate_oracle_proof_streams(
+                    goal,
+                    &assumptions_scratch,
+                    &axioms_scratch,
+                    &unpacked[bit_start as usize..bit_end as usize],
+                    &unpacked[literal_start as usize..literal_end as usize],
+                    &mut scratch.prop_scratch,
+                    &mut scratch.scalar_scratch,
+                    &mut scratch.integer_scratch,
+                )?;
+            }
+            Ok::<_, CodecError>(())
+        })?;
+    }
+
+    for seal_index in seal_range {
+        let goal_index = goal_indices[seal_index] as usize;
+        let assumption_slice = &assumption_indices
+            [assumption_offsets[seal_index] as usize..assumption_offsets[seal_index + 1] as usize];
+        let axiom_slice = &axiom_indices
+            [axiom_offsets[seal_index] as usize..axiom_offsets[seal_index + 1] as usize];
+        let (bit_start, bit_end) = bit_spans[seal_index];
+        let (literal_start, literal_end) = literal_spans[seal_index];
+        let bit_bytes = &unpacked[bit_start as usize..bit_end as usize];
+        let literal_bytes = &unpacked[literal_start as usize..literal_end as usize];
+        let (goal_start, goal_end_offset) = *pool_spans
+            .get(goal_index)
+            .ok_or(CodecError::NonCanonicalEncoding)?;
+        let estimated = ((goal_end_offset - goal_start) as usize)
+            .saturating_add(bit_bytes.len())
+            .saturating_add(literal_bytes.len())
+            .saturating_add(32);
+        let mut writer = Writer::with_capacity(estimated);
+        let goal_end = write_pooled_seal_payload(
+            &mut writer,
+            unpacked,
+            |pool_index| {
+                let &(start, end) = pool_spans
+                    .get(pool_index)
+                    .ok_or(CodecError::NonCanonicalEncoding)?;
+                Ok((start as usize, end as usize))
+            },
+            goal_index,
+            assumption_slice,
+            axiom_slice,
+            |&pool_index| pool_index as usize,
+            identities[seal_index],
+            markers[seal_index],
+            bit_bytes,
+            literal_bytes,
+        )?;
+        let payload = writer.finish().into_boxed_slice();
+        let obligation = obligations[seal_index];
+        let fingerprint = compute_seal_fingerprint(&base_digest, machine, obligation, &payload)?;
+        seals.push(ObligationEvidenceSeal {
+            machine,
+            obligation,
+            payload,
+            goal_end,
+            fingerprint,
+        });
+    }
+    Ok(seals)
 }
 
 /// Validates and unpacks one machine's canonical `PSIOEVD\0` format-3 blob into
