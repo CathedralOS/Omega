@@ -449,9 +449,9 @@ fn hosted_aarch64_cpu_queries_link_the_target_os_probe() {
             ],
         );
         let binary_name = if target_name == "windows_arm64" {
-            "feature_policy.exe"
+            "arm_probe.exe"
         } else {
-            "feature_policy"
+            "arm_probe"
         };
         let image_bytes =
             std::fs::read(scratch_directory.path().join("out").join(binary_name)).unwrap();

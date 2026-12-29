@@ -53,7 +53,7 @@ fn check_default_product(case_name: &str, bindings: &str) -> Result<(), String> 
     check_product(case_name, PRODUCT, bindings)
 }
 
-fn build_windows_fixture(fixture_name: &str) -> Vec<u8> {
+fn build_windows_fixture(fixture_name: &str, executable_name: &str) -> Vec<u8> {
     let fixture_directory = project::fixture_directory(&format!("providers/pass/{fixture_name}"));
     let output_directory = project::stage(fixture_name, &[]);
     project::assert_omega_succeeds(
@@ -67,7 +67,7 @@ fn build_windows_fixture(fixture_name: &str) -> Vec<u8> {
             "build.omg",
         ],
     );
-    std::fs::read(output_directory.path().join("bound.exe")).unwrap()
+    std::fs::read(output_directory.path().join(executable_name)).unwrap()
 }
 
 fn check_with_bound_library(case_name: &str, main_body: &str) -> String {
@@ -104,6 +104,8 @@ fn check_with_bound_library(case_name: &str, main_body: &str) -> String {
         .unwrap_or_default()
 }
 
+const WINDOWS_CONSOLE: &str = "default_console_provider_reached.exe";
+
 fn compile_windows_console(target_name: &str, expected_machine: u16) -> TemporaryDirectory {
     let fixture_directory =
         project::workspace_fixture_directory("providers/run/default_console_provider_reached");
@@ -123,7 +125,7 @@ fn compile_windows_console(target_name: &str, expected_machine: u16) -> Temporar
             "build.omg",
         ],
     );
-    let image_bytes = std::fs::read(output_directory.path().join("bound_user.exe")).unwrap();
+    let image_bytes = std::fs::read(output_directory.path().join(WINDOWS_CONSOLE)).unwrap();
     assert!(image_bytes.starts_with(b"MZ"), "{target_name}");
     let pe_offset = u32::from_le_bytes(image_bytes[0x3c..0x40].try_into().unwrap()) as usize;
     assert_eq!(
@@ -166,7 +168,7 @@ fn a_binding_of_each_requirement_is_admitted() {
 /// Both modules export the same trait and method with the same signature.
 #[test]
 fn native_services_in_separate_modules_may_share_a_name() {
-    let image_bytes = build_windows_fixture("same_named_native_services");
+    let image_bytes = build_windows_fixture("same_named_native_services", "identifiers.exe");
     for import_name in [b"GetCurrentProcessId\0".as_slice(), b"GetCurrentThreadId\0"] {
         assert!(
             image_bytes
@@ -179,7 +181,7 @@ fn native_services_in_separate_modules_may_share_a_name() {
 
 #[test]
 fn one_native_method_supports_distinct_buffer_sizes() {
-    let image_bytes = build_windows_fixture("generic_native_buffer");
+    let image_bytes = build_windows_fixture("generic_native_buffer", "current_directory.exe");
     let import_name = b"GetCurrentDirectoryW\0";
     assert!(
         image_bytes
@@ -282,7 +284,7 @@ fn windows_console_emits_with_its_authored_imports() {
     let output_directory = compile_windows_console("windows_x86_64", 0x8664);
     if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
         let compiled = project::assert_executable_exit(
-            &output_directory.path().join("bound_user.exe"),
+            &output_directory.path().join(WINDOWS_CONSOLE),
             0,
             "windows console",
         );
