@@ -830,3 +830,379 @@ public machine test_atomic_fence_and_atomic_ordering_checker_twins()
     |checks|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
 }
+
+// ============================================================================
+// OP_COLLECTION_WINDOW length decomposition in LinearRelation & entry guards
+// (positive + fail-closed negative twins for [0..end], [..end], [0..], [K..end],
+// [K..], OP_COLLECTION_LENGTH of window, and [0..] fixed array).
+// ============================================================================
+
+machine exercise_window_linear_relation(
+    mode: u8,
+    expect_admitted: bool8
+)
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
+    |lowered_program|::init_lowered_program(@mutable program);
+    |fixture_types|::seed(@mutable program.types);
+
+    let byte_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let shared_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, byte_slice, |types|::REF_ACCESS_SHARED, 0u32);
+
+    // Callee (machine 1): consume_chunk(chunk: @[u8], position: u64, remaining: u64)
+    // requires position + remaining <= chunk.length
+    let callee_chunk: u32 = |lowered_program|::append_local(@mutable program, 10u32, shared_slice, true, false);
+    let callee_position: u32 = |lowered_program|::append_local(@mutable program, 11u32, |types|::TYPE_U64, true, false);
+    let callee_remaining: u32 = |lowered_program|::append_local(@mutable program, 12u32, |types|::TYPE_U64, true, false);
+    let callee_block: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, callee_block);
+    let callee_zero: u32 = |lowered_program|::append_inst(@mutable program, callee_block, |lowered_program|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |lowered_program|::set_block_terminator(@mutable program, callee_block, |lowered_program|::TERM_RETURN, callee_zero, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::set_machines_at(
+        @mutable program,
+        0u64,
+        |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, callee_block, 1u32))
+    );
+
+    _ = |lowered_program|::set_guards_at(
+        @mutable program,
+        0u64,
+        |lowered_program|::EntryGuard {
+            machine_id: 1u32,
+            carrier: |types|::TYPE_U64,
+            predicate: |lowered_program|::ScalarGuard::LinearRelation {
+                left_a: |lowered_program|::GuardSubject { local: callee_position, field: 0u32, is_length: false },
+                left_b: |lowered_program|::GuardSubject { local: callee_remaining, field: 0u32, is_length: false },
+                right: |lowered_program|::GuardSubject { local: callee_chunk, field: 0u32, is_length: true },
+                right_const: 0u64,
+                equal: false
+            }
+        }
+    );
+    program.guard_count = 1u64;
+
+    // Caller (machine 2): chunk_loop(chunk: @[u8], step_length: u64, dyn_start: u64)
+    let caller_chunk: u32 = |lowered_program|::append_local(@mutable program, 20u32, shared_slice, true, false);
+    let caller_step: u32 = |lowered_program|::append_local(@mutable program, 21u32, |types|::TYPE_U64, true, false);
+    let caller_dyn: u32 = |lowered_program|::append_local(@mutable program, 22u32, |types|::TYPE_U64, true, false);
+
+    let entry_block: u32 = |lowered_program|::append_block(@mutable program);
+    let check_len_block: u32 = |lowered_program|::append_block(@mutable program);
+    let call_block: u32 = |lowered_program|::append_block(@mutable program);
+    let done_block: u32 = |lowered_program|::append_block(@mutable program);
+
+    |lowered_program|::begin_block_insts(@mutable program, entry_block);
+    let chunk_val: u32 = |lowered_program|::append_inst(@mutable program, entry_block, |lowered_program|::OP_PARAM, shared_slice, caller_chunk, 0u32, 0u64);
+    let step_val: u32 = |lowered_program|::append_inst(@mutable program, entry_block, |lowered_program|::OP_PARAM, |types|::TYPE_U64, caller_step, 0u32, 0u64);
+    let dyn_val: u32 = |lowered_program|::append_inst(@mutable program, entry_block, |lowered_program|::OP_PARAM, |types|::TYPE_U64, caller_dyn, 0u32, 0u64);
+    let chunk_len: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        entry_block,
+        |lowered_program|::OP_COLLECTION_LENGTH,
+        |types|::TYPE_U64,
+        chunk_val,
+        0u32,
+        0u64
+    );
+    let const_four: u32 = |lowered_program|::append_inst(@mutable program, entry_block, |lowered_program|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 4u64);
+    let step_ge_four: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        entry_block,
+        |lowered_program|::OP_GE,
+        |types|::TYPE_BOOL,
+        step_val,
+        const_four,
+        0u64
+    );
+    |lowered_program|::set_block_terminator(@mutable program, entry_block, |lowered_program|::TERM_BRANCH, step_ge_four, 0u32, check_len_block, done_block);
+
+    |lowered_program|::begin_block_insts(@mutable program, check_len_block);
+    let len_ge_four: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        check_len_block,
+        |lowered_program|::OP_GE,
+        |types|::TYPE_BOOL,
+        chunk_len,
+        const_four,
+        0u64
+    );
+    |lowered_program|::set_block_terminator(@mutable program, check_len_block, |lowered_program|::TERM_BRANCH, len_ge_four, 0u32, call_block, done_block);
+
+    |lowered_program|::begin_block_insts(@mutable program, call_block);
+    let const_zero: u32 = |lowered_program|::append_inst(@mutable program, call_block, |lowered_program|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let const_one: u32 = |lowered_program|::append_inst(@mutable program, call_block, |lowered_program|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64);
+
+    let win_start: u32 = match mode {
+        1u8 -> 0u32,
+        3u8 -> const_four,
+        4u8 -> const_four,
+        8u8 -> const_four,
+        9u8 -> const_four,
+        10u8 -> dyn_val,
+        11u8 -> dyn_val,
+        _ -> const_zero
+    };
+    let win_end: u64 = match mode {
+        2u8 -> 0u64,
+        4u8 -> 0u64,
+        6u8 -> 0u64,
+        9u8 -> 0u64,
+        11u8 -> 0u64,
+        _ -> step_val as u64
+    };
+    let target_slice: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        call_block,
+        |lowered_program|::OP_COLLECTION_WINDOW,
+        shared_slice,
+        chunk_val,
+        win_start,
+        win_end
+    );
+    let target_pos: u32 = match mode {
+        7u8 -> const_one,
+        12u8 -> const_one,
+        _ -> const_zero
+    };
+    let target_rem: u32 = match mode {
+        0u8 -> step_val,
+        1u8 -> step_val,
+        2u8 -> chunk_len,
+        3u8 -> |lowered_program|::append_inst(@mutable program, call_block, |lowered_program|::OP_SUB, |types|::TYPE_U64, step_val, const_four, 0u64),
+        4u8 -> |lowered_program|::append_inst(@mutable program, call_block, |lowered_program|::OP_SUB, |types|::TYPE_U64, chunk_len, const_four, 0u64),
+        5u8 ->
+            |lowered_program|::append_inst(@mutable program, call_block, |lowered_program|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, target_slice, 0u32, 0u64),
+        6u8 ->
+            |lowered_program|::append_inst(@mutable program, call_block, |lowered_program|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, target_slice, 0u32, 0u64),
+        7u8 -> step_val,
+        8u8 -> step_val,
+        9u8 -> chunk_len,
+        10u8 -> step_val,
+        11u8 -> chunk_len,
+        _ -> |lowered_program|::append_inst(@mutable program, call_block, |lowered_program|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, target_slice, 0u32, 0u64)
+    };
+
+    let call_args: u32 = program.arg_count;
+    expect(|lowered_program|::append_arg(@mutable program, target_slice));
+    expect(|lowered_program|::append_arg(@mutable program, target_pos));
+    expect(|lowered_program|::append_arg(@mutable program, target_rem));
+    let call_result: u32 = |lowered_program|::append_inst(@mutable program, call_block, |lowered_program|::OP_CALL, |types|::TYPE_U64, 1u32, call_args, 3u64);
+    |lowered_program|::set_block_terminator(@mutable program, call_block, |lowered_program|::TERM_RETURN, call_result, 0u32, 0u32, 0u32);
+
+    |lowered_program|::begin_block_insts(@mutable program, done_block);
+    let done_zero: u32 = |lowered_program|::append_inst(@mutable program, done_block, |lowered_program|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |lowered_program|::set_block_terminator(@mutable program, done_block, |lowered_program|::TERM_RETURN, done_zero, 0u32, 0u32, 0u32);
+
+    _ = |lowered_program|::set_machines_at(
+        @mutable program,
+        1u64,
+        |fixture|::row(2u32, |types|::TYPE_U64, |fixture|::parameters(3u32, 3u32), |fixture|::block_range(1u32, entry_block, 4u32))
+    );
+    program.machine_count = 2u32;
+
+    // Caller entry comparisons: step_length <= chunk.length, dyn_start <= step_length, dyn_start <= chunk.length.
+    _ = |lowered_program|::set_comparisons_at(
+        @mutable program,
+        0u64,
+        |lowered_program|::ParameterComparison {
+            relation: |lowered_program|::ParameterRelation::LessOrEqual,
+            owner: 1u64,
+            left: caller_step,
+            right: caller_chunk,
+            left_length: false,
+            right_length: true,
+            carrier: |types|::TYPE_U64
+        }
+    );
+    _ = |lowered_program|::set_comparisons_at(
+        @mutable program,
+        1u64,
+        |lowered_program|::ParameterComparison {
+            relation: |lowered_program|::ParameterRelation::LessOrEqual,
+            owner: 1u64,
+            left: caller_dyn,
+            right: caller_step,
+            left_length: false,
+            right_length: false,
+            carrier: |types|::TYPE_U64
+        }
+    );
+    _ = |lowered_program|::set_comparisons_at(
+        @mutable program,
+        2u64,
+        |lowered_program|::ParameterComparison {
+            relation: |lowered_program|::ParameterRelation::LessOrEqual,
+            owner: 1u64,
+            left: caller_dyn,
+            right: caller_chunk,
+            left_length: false,
+            right_length: true,
+            carrier: |types|::TYPE_U64
+        }
+    );
+    program.comparison_count = 3u64;
+    |lowered_program|::index_local_stores(@mutable program);
+    |lowered_program|::rebuild_comparison_index(@mutable program);
+
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    match expect_admitted {
+        true -> expect(|checker|::is_admitted(@verdict)),
+        false -> expect(verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION)
+    };
+
+    |checks|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+}
+
+public machine test_window_prefix_and_tail_linear_relation_entry_guards()
+    satisfies EntryObservationTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Positive twins:
+    // 0: @chunk[0..step_length] with (0, step_length) [exact Win64 arguments_native.omg:320 pattern]
+    // 1: @chunk[..step_length] with (0, step_length)
+    // 2: @chunk[0..] with (0, chunk.length)
+    // 3: @chunk[4..step_length] with (0, step_length - 4)
+    // 4: @chunk[4..] with (0, chunk.length - 4)
+    // 5: @chunk[0..step_length] with (0, (@chunk[0..step_length]).length)
+    // 6: @chunk[0..] with (0, (@chunk[0..]).length)
+    exercise_window_linear_relation(0u8, true);
+    exercise_window_linear_relation(1u8, true);
+    exercise_window_linear_relation(2u8, true);
+    exercise_window_linear_relation(3u8, true);
+    exercise_window_linear_relation(4u8, true);
+    exercise_window_linear_relation(5u8, true);
+    exercise_window_linear_relation(6u8, true);
+
+    // Fail-closed negative twins (must refuse CHECK_REFUSAL_PRECONDITION):
+    // 7: @chunk[0..step_length] with (1, step_length) [position + remaining > step_length]
+    // 8: @chunk[4..step_length] with (0, step_length) [omits -4 start offset]
+    // 9: @chunk[4..] with (0, chunk.length) [omits -4 start offset]
+    // 10: @chunk[dyn_start..step_length] with (0, step_length) [dynamic non-zero start]
+    // 11: @chunk[dyn_start..] with (0, chunk.length) [dynamic non-zero start]
+    // 12: @chunk[0..step_length] with (1, (@chunk[0..step_length]).length) [1 + window.length > window.length]
+    exercise_window_linear_relation(7u8, false);
+    exercise_window_linear_relation(8u8, false);
+    exercise_window_linear_relation(9u8, false);
+    exercise_window_linear_relation(10u8, false);
+    exercise_window_linear_relation(11u8, false);
+    exercise_window_linear_relation(12u8, false);
+}
+
+machine exercise_zero_start_fixed_array_window(
+    start_offset: u64,
+    index_value: u64,
+    expect_admitted: bool8
+)
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
+    |lowered_program|::init_lowered_program(@mutable program);
+    |fixture_types|::seed(@mutable program.types);
+
+    let fixed_bytes: u32 = |fixture_types|::intern_array(@mutable program.types.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 8u64 });
+    let shared_fixed: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, fixed_bytes, |types|::REF_ACCESS_SHARED, 0u32);
+    let byte_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let shared_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, byte_slice, |types|::REF_ACCESS_SHARED, 0u32);
+
+    // Callee (machine 1): read_at(buf: @[u8], idx: u64) requires idx < buf.length
+    let callee_buf: u32 = |lowered_program|::append_local(@mutable program, 30u32, shared_slice, true, false);
+    let callee_idx: u32 = |lowered_program|::append_local(@mutable program, 31u32, |types|::TYPE_U64, true, false);
+    let callee_block: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, callee_block);
+    let callee_zero: u32 = |lowered_program|::append_inst(@mutable program, callee_block, |lowered_program|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |lowered_program|::set_block_terminator(@mutable program, callee_block, |lowered_program|::TERM_RETURN, callee_zero, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::set_machines_at(
+        @mutable program,
+        0u64,
+        |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, callee_block, 1u32))
+    );
+
+    _ = |lowered_program|::set_guards_at(
+        @mutable program,
+        0u64,
+        |lowered_program|::EntryGuard {
+            machine_id: 1u32,
+            carrier: |types|::TYPE_U64,
+            predicate: |lowered_program|::ScalarGuard::LengthBound {
+                value: |lowered_program|::GuardSubject { local: callee_idx, field: 0u32, is_length: false },
+                collection: |lowered_program|::GuardSubject { local: callee_buf, field: 0u32, is_length: false },
+                strict: true
+            }
+        }
+    );
+    program.guard_count = 1u64;
+
+    // Caller (machine 2): takes fixed array @[u8; 8], slices @arr[start_offset..], passes index_value
+    let caller_arr: u32 = |lowered_program|::append_local(@mutable program, 32u32, shared_fixed, true, false);
+    let caller_block: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, caller_block);
+    let arr_val: u32 = |lowered_program|::append_inst(@mutable program, caller_block, |lowered_program|::OP_PARAM, shared_fixed, caller_arr, 0u32, 0u64);
+    let start_val: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        caller_block,
+        |lowered_program|::OP_CONST_UINT,
+        |types|::TYPE_U64,
+        0u32,
+        0u32,
+        start_offset
+    );
+    let idx_val: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        caller_block,
+        |lowered_program|::OP_CONST_UINT,
+        |types|::TYPE_U64,
+        0u32,
+        0u32,
+        index_value
+    );
+    let win_val: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        caller_block,
+        |lowered_program|::OP_COLLECTION_WINDOW,
+        shared_slice,
+        arr_val,
+        start_val,
+        0u64
+    );
+    let call_args: u32 = program.arg_count;
+    expect(|lowered_program|::append_arg(@mutable program, win_val));
+    expect(|lowered_program|::append_arg(@mutable program, idx_val));
+    let call_result: u32 = |lowered_program|::append_inst(@mutable program, caller_block, |lowered_program|::OP_CALL, |types|::TYPE_U64, 1u32, call_args, 2u64);
+    |lowered_program|::set_block_terminator(@mutable program, caller_block, |lowered_program|::TERM_RETURN, call_result, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::set_machines_at(
+        @mutable program,
+        1u64,
+        |fixture|::row(2u32, |types|::TYPE_U64, |fixture|::parameters(2u32, 1u32), |fixture|::block_range(1u32, caller_block, 1u32))
+    );
+    program.machine_count = 2u32;
+    |lowered_program|::index_local_stores(@mutable program);
+
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    match expect_admitted {
+        true -> expect(|checker|::is_admitted(@verdict)),
+        false -> expect(verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION)
+    };
+
+    |checks|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+}
+
+public machine test_zero_start_full_window_fixed_array_entry_guards()
+    satisfies EntryObservationTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Positive twin: explicit zero-start @arr[0..] preserves fixed-array length 8 -> idx 7 < 8 admits.
+    exercise_zero_start_fixed_array_window(0u64, 7u64, true);
+    // Negative twin 1: idx 8 < 8 fails closed.
+    exercise_zero_start_fixed_array_window(0u64, 8u64, false);
+    // Negative twin 2: non-zero start @arr[1..] has length 7, so idx 7 < 7 fails closed.
+    exercise_zero_start_fixed_array_window(1u64, 7u64, false);
+}
