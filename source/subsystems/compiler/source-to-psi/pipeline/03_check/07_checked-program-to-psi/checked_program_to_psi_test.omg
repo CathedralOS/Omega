@@ -3800,3 +3800,259 @@ public machine test_stage07_write_capacity_sets_exhausted_and_preserves_invalid_
         require_ok(|index_evidence|::measured_operand(@mutable ws.input, 0u64) == 1u64 && ws.input.exhausted);
     }
 }
+
+public machine test_stage07_wave_retry_rolls_back_translation_arenas_cleanly()
+    satisfies Stage07WriteCapacityTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Direct rollback_wave invariants: pre-wave entries stay intact while
+    //    stale mid-wave structural type IDs, pending requests, duplicate calls,
+    //    byte-value caches, changed_homes, and last_storage_use are cleared.
+    match |arenas_mod|::create(8u64, 4u64, 8u64, 4u64, 4u64, 4u64) {
+        |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |arenas_mod|::TranslationArenasCreateOutcome::Ok { arenas as created } -> {
+            mutable arenas: |arenas_mod|::Stage07TranslationArenas = move created;
+            |storage_types|::set_id(@mutable arenas.storage_types, 0u64, 1u64);
+            |storage_types|::set_id(@mutable arenas.storage_types, 1u64, 2u64);
+            |storage_types|::set_id(@mutable arenas.storage_types, 2u64, 3u64);
+            |storage_types|::set_id(@mutable arenas.storage_types, 3u64, 4u64);
+            require_ok(|roots|::remember(1u64, 0u64, @mutable arenas.pending.native));
+            require_ok(|roots|::pending_tables_has_any(@arenas.pending));
+            require_ok(|dynamic_buffer|::push_in_place::<|arenas_mod|::CallSite>(
+                @mutable arenas.block.calls,
+                |arenas_mod|::CallSite {
+                    instruction: 0u64,
+                    machine_id: 1u64,
+                    ordinal: 1u64,
+                    callee: 2u64
+                }
+            ));
+            require_ok(|dynamic_buffer|::push_in_place::<|arenas_mod|::CallSite>(
+                @mutable arenas.block.calls,
+                |arenas_mod|::CallSite {
+                    instruction: 1u64,
+                    machine_id: 1u64,
+                    ordinal: 2u64,
+                    callee: 2u64
+                }
+            ));
+            let byte_slots: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable arenas.block.block_byte_values);
+            require_ok(byte_slots.length > 65u64);
+            byte_slots[65] = 99u64;
+            arenas.block.block_byte_values_dirty = true;
+            let home_slots: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable arenas.block.changed_homes);
+            require_ok(home_slots.length > 0u64);
+            home_slots[0] = true;
+            let use_slots: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable arenas.last_storage_use);
+            require_ok(use_slots.length > 0u64);
+            use_slots[0] = 7u32;
+
+            require_ok(|arenas_mod|::rollback_wave(@mutable arenas, 2u64, 1u64, 16u64));
+            require_ok(|storage_types|::id_at(@arenas.storage_types, 0u64) == 1u64);
+            require_ok(|storage_types|::id_at(@arenas.storage_types, 1u64) == 2u64);
+            require_ok(|storage_types|::id_at(@arenas.storage_types, 2u64) == 0u64);
+            require_ok(|storage_types|::id_at(@arenas.storage_types, 3u64) == 0u64);
+            require_ok(!|roots|::pending_tables_has_any(@arenas.pending));
+            require_ok(arenas.block.calls.length == 1u64);
+            require_ok(!arenas.block.block_byte_values_dirty);
+            let cleared_bytes: @[u64] = |dynamic_buffer|::as_slice::<u64>(@arenas.block.block_byte_values);
+            require_ok(cleared_bytes.length > 65u64 && cleared_bytes[65] == 0u64);
+            let cleared_homes: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@arenas.block.changed_homes);
+            require_ok(cleared_homes.length == 16u64 && !cleared_homes[0]);
+            require_ok(|arenas_mod|::last_storage_use_at(@arenas, 0u64) == 0u32);
+            |arenas_mod|::release(move arenas);
+        }
+    };
+
+    // 2. End-to-end grow-retry twin: 3 repeated `[u8; 1000]` byte-array literals
+    //    sharing 1000 literal bytes (3000 struct_ids > 2048 initial scale_shift=0
+    //    capacity) plus a direct call. Attempt 0 declares `[u8; 1000]` in
+    //    `stream.arenas.storage_types`, records the direct call, and overflows
+    //    `struct_ids` on the 3rd array. `try_translate` must roll back `stream.arenas`
+    //    so attempt 1 re-declares `[u8; 1000]` cleanly without stale type IDs or
+    //    duplicate call records, then seals and verifies cleanly.
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+                    mutable program: |lowered|::LoweredProgram = move created_prog;
+                    |lowered|::init_lowered_program(@mutable program);
+                    require_ok(|declarations|::ensure_publication_symbol_capacity(@mutable program.types.publication, 8u64));
+                    require_ok(|facts|::ensure_sym_types_capacity(@mutable program.types, 8u64));
+                    require_ok(|facts|::ensure_type_pool_capacity(@mutable program.types.pool, 20u64));
+                    program.types.symbol_count = 8u64;
+                    program.types.publication.symbol_count = 8u32;
+                    program.types.pool.count = 18u32;
+                    s07_set_pool_kind(@mutable program.types.pool, 0u64, |facts|::TY_KIND_UNIT);
+                    s07_set_pool_kind(@mutable program.types.pool, 4u64, |facts|::TY_KIND_INT);
+                    s07_set_pool_a(@mutable program.types.pool, 4u64, 0u32);
+                    s07_set_pool_b(@mutable program.types.pool, 4u64, 8u32);
+                    s07_set_pool_kind(@mutable program.types.pool, 17u64, |facts|::TY_KIND_ARRAY);
+                    s07_set_pool_a(@mutable program.types.pool, 17u64, |facts|::TYPE_U8);
+                    s07_set_pool_b(@mutable program.types.pool, 17u64, 1u32);
+                    require_ok(|facts|::set_pool_length_at(@mutable program.types.pool, 0u64, |facts|::FixedArrayLength::Literal { value: 1000u64 }));
+                    program.types.pool.length_count = 1u32;
+
+                    define_provider_symbol(@mutable program.types.publication, 1u32, |declarations|::KIND_MODULE, "retry_mod", 0u32);
+                    define_provider_symbol(@mutable program.types.publication, 2u32, |declarations|::KIND_MACHINE, "entry_m", 1u32);
+                    define_provider_symbol(@mutable program.types.publication, 3u32, |declarations|::KIND_MACHINE, "callee_m", 1u32);
+
+                    require_ok(|lowered|::ensure_literal_bytes_len(@mutable program, 1000u64));
+                    fill_literal_bytes(@mutable program, 0u64, 1000u64);
+                    program.literal_count = 1000u64;
+
+                    let byte_arr_ty: u32 = 18u32;
+                    require_ok(|lowered|::append_machine(
+                        @mutable program,
+                        |lowered|::LoweredMachine {
+                            sym_id: 2u32,
+                            spec_id: 1u32,
+                            return_type: |facts|::TYPE_UNIT,
+                            block_start: 0u32,
+                            entry_block: 1u32,
+                            block_count: 1u32,
+                            ..
+                        }
+                    ) == 1u32);
+                    let blk_entry: u32 = |lowered|::append_block(@mutable program);
+                    _ = |lowered|::append_inst(@mutable program, blk_entry, |lowered|::OP_CONST_BYTES, byte_arr_ty, 0u32, 1000u32, 0u64);
+                    _ = |lowered|::append_inst(@mutable program, blk_entry, |lowered|::OP_CALL, |facts|::TYPE_UNIT, 2u32, 0u32, 0u64);
+                    _ = |lowered|::append_inst(@mutable program, blk_entry, |lowered|::OP_CONST_BYTES, byte_arr_ty, 0u32, 1000u32, 0u64);
+                    _ = |lowered|::append_inst(@mutable program, blk_entry, |lowered|::OP_CONST_BYTES, byte_arr_ty, 0u32, 1000u32, 0u64);
+                    |lowered|::set_block_terminator(@mutable program, blk_entry, |lowered|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+                    require_ok(|lowered|::append_machine(
+                        @mutable program,
+                        |lowered|::LoweredMachine {
+                            sym_id: 3u32,
+                            spec_id: 2u32,
+                            return_type: |facts|::TYPE_UNIT,
+                            block_start: 1u32,
+                            entry_block: 2u32,
+                            block_count: 1u32,
+                            ..
+                        }
+                    ) == 2u32);
+                    let blk_callee: u32 = |lowered|::append_block(@mutable program);
+                    |lowered|::set_block_terminator(@mutable program, blk_callee, |lowered|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+                    program.total_instructions = program.inst_count as u64;
+
+                    match |checked_wave|::verdict_create() {
+                        |checked_wave|::VerdictCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |checked_wave|::VerdictCreateOutcome::Ok { verdict as created_v } -> {
+                            mutable verdict: |checked_wave|::CheckedProgramVerdict = move created_v;
+                            |checked_wave|::init_checked_verdict_for_values(@mutable verdict, program.inst_count as u64);
+                            verdict.checked_machine_count = 2u32;
+                            verdict.admitted = true;
+                            let custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+                            match |publisher|::begin_waves(@program, @custody, 1u64, |facts|::TYPE_NONE, |publisher|::CallablePurpose::Module, @mutable arena) {
+                                |publisher|::WaveStart::Refused { status as _st } -> {
+                                    |checked_wave|::verdict_release(move verdict);
+                                    |lowered|::lowered_program_release(move program);
+                                    |publisher|::release_arena(move arena);
+                                    crash Trap;
+                                },
+                                |publisher|::WaveStart::Ready { stream as opened } -> {
+                                    mutable active: |publisher|::WaveStream = move opened;
+                                    match |requests|::companion_name_pools_create() {
+                                        |requests|::CompanionNamePoolsOutcome::Failed -> {
+                                            |publisher|::release_waves(move active);
+                                            |checked_wave|::verdict_release(move verdict);
+                                            |lowered|::lowered_program_release(move program);
+                                            |publisher|::release_arena(move arena);
+                                            crash Trap;
+                                        },
+                                        |requests|::CompanionNamePoolsOutcome::Ok { pools as created_names } -> {
+                                            mutable cnames: |requests|::CompanionNamePools = move created_names;
+                                            let append_code: u8 = |publisher|::append_wave(
+                                                @program,
+                                                @verdict,
+                                                @custody,
+                                                @mutable arena,
+                                                @mutable active,
+                                                @mutable cnames
+                                            );
+                                            |requests|::companion_name_pools_release(move cnames);
+                                            require_ok(append_code == |publisher|::CANONICAL_PUB_OK);
+                                            require_ok(arena.input.state.struct_id_count >= 3000u64);
+                                            require_ok(active.arenas.block.calls.length == 1u64);
+                                            let finished: |publisher|::CanonicalPsiPublishResult = |publisher|::finish_waves(
+                                                @program,
+                                                @verdict,
+                                                @custody,
+                                                @mutable arena,
+                                                move active
+                                            );
+                                            require_ok(finished.ok && finished.machine_count == 2u64);
+                                            match |dynamic_buffer|::allocate_zeroed::<u8>(262144u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |checked_wave|::verdict_release(move verdict);
+                                                    |lowered|::lowered_program_release(move program);
+                                                    |publisher|::release_arena(move arena);
+                                                    crash Trap;
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as out_owned } -> {
+                                                    mutable out_buf: |dynamic_buffer|::DynamicBuffer<u8> = move out_owned;
+                                                    let sealed: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::seal_publication(
+                                                        @custody,
+                                                        |publisher|::CallablePurpose::Module,
+                                                        finished.entry_machine_id,
+                                                        finished.machine_count,
+                                                        @mutable arena,
+                                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable out_buf)
+                                                    );
+                                                    require_ok(sealed.result.ok && sealed.result.written > 0u64 && sealed.result.written <= out_buf.length);
+                                                    let out_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@out_buf);
+                                                    require_ok(sealed.result.written <= out_slice.length);
+                                                    require_ok(|publisher|::verify_canonical_psiart_v4_bytes(@out_slice[..sealed.result.written]) == 2u64);
+                                                    |dynamic_buffer|::release::<u8>(move out_buf);
+                                                }
+                                            };
+                                        }
+                                    };
+                                }
+                            };
+                            |checked_wave|::verdict_release(move verdict);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+
+    machine fill_literal_bytes(
+        program: @mutable |lowered|::LoweredProgram,
+        index: u64,
+        total: u64
+    )
+        requires index <= total
+        terminates by total - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match index < total {
+            true -> {
+                require_ok(|lowered|::set_literal_bytes_at(program, index, (65u64 + (index % 26u64)) as u8));
+                fill_literal_bytes(program, index + 1u64, total)
+            },
+            false -> {}
+        };
+    }
+}

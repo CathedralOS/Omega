@@ -1173,6 +1173,37 @@ public machine reset_ids(
     }
 }
 
+public machine rollback_ids(
+    map: @mutable TypeMap,
+    preserved_count: u64
+) {
+    |dynamic_buffer|::clear::<Frame>(@mutable map.pending);
+    let identifiers: @mutable [u64] = ids_mut_slice(map);
+    clear_above(identifiers, preserved_count, 0u64);
+
+    machine clear_above(
+        slots: @mutable [u64],
+        limit: u64,
+        index: u64
+    )
+        requires index <= slots.length
+        terminates by slots.length - index
+    {
+        match index < slots.length {
+            true -> {
+                match slots[index] > limit {
+                    true -> {
+                        slots[index] = 0u64;
+                    },
+                    false -> {}
+                };
+                clear_above(slots, limit, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
 public data Frame [copy] {
     ty: u32;
     next: u64;

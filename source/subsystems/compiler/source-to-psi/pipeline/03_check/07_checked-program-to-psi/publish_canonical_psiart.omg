@@ -2023,7 +2023,8 @@ public machine append_wave(
     };
     let saved_snap: WorkspaceScalarSnapshot = snapshot_arena_scalars(arena);
     let saved_req: CompanionsCountSnapshot = snapshot_companions_counts(arena);
-    let tr_code: u8 = try_translate(program, verdict, custody, first, end, arena, stream, companion_names, @saved_snap, @saved_req, 0u64);
+    let saved_calls: u64 = stream.arenas.block.calls.length;
+    let tr_code: u8 = try_translate(program, verdict, custody, first, end, arena, stream, companion_names, @saved_snap, @saved_req, saved_calls, 0u64);
     let final_code: u8 = match tr_code != CANONICAL_PUB_OK {
         true -> tr_code,
         false ->
@@ -2067,6 +2068,7 @@ public machine append_wave(
         companion_names: @mutable |build_requests|::CompanionNamePools,
         saved_snap: @WorkspaceScalarSnapshot,
         saved_req: @CompanionsCountSnapshot,
+        saved_calls: u64,
         scale_shift: u64
     ) -> u8
         requires scale_shift <= 6u64
@@ -2088,7 +2090,30 @@ public machine append_wave(
                         apply_workspace_snapshot(arena, saved_snap);
                         arena.input.state.exhausted = false;
                         restore_companions_counts(arena, saved_req);
-                        try_translate(program, verdict, custody, first, end, arena, stream, companion_names, saved_snap, saved_req, scale_shift + 1u64)
+                        let rolled_back: bool8 = |translation_arenas|::rollback_wave(
+                            @mutable stream.arenas,
+                            saved_snap.input.structural_type_count,
+                            saved_calls,
+                            arena.input.rank.structural_places.length
+                        );
+                        match rolled_back {
+                            true ->
+                                try_translate(
+                                    program,
+                                    verdict,
+                                    custody,
+                                    first,
+                                    end,
+                                    arena,
+                                    stream,
+                                    companion_names,
+                                    saved_snap,
+                                    saved_req,
+                                    saved_calls,
+                                    scale_shift + 1u64
+                                ),
+                            false -> CANONICAL_PUB_CAPACITY
+                        }
                     },
                     false -> tr.code
                 }
