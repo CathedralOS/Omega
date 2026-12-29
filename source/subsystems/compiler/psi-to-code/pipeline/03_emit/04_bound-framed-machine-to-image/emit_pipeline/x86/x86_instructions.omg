@@ -483,7 +483,7 @@ machine encode_x86_64_instruction(
         },
         operation == |machine_forms|::OP_SCAN_BYTE_SEQUENCE -> {
             match {
-                destination >= 16u8 || left_operand >= 16u8 || right_operand >= 16u8 || destination == 4u8 || left_operand == 10u8 || left_operand == 11u8 || right_operand == 10u8 || right_operand == 11u8 || destination == 10u8 || destination == 11u8 ->
+                destination >= 16u8 || left_operand >= 16u8 || right_operand >= 16u8 || destination == 4u8 || left_operand == 4u8 || right_operand == 4u8 ->
                     |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -499,27 +499,30 @@ machine encode_x86_64_instruction(
                     },
                 _ -> {
                     let aliased: bool8 = destination == left_operand || destination == right_operand;
-                    let temporary: u8 = match {
-                        !aliased -> destination,
-                        left_operand != 12u8 && right_operand != 12u8 && destination != 12u8 -> 12u8,
-                        left_operand != 13u8 && right_operand != 13u8 && destination != 13u8 -> 13u8,
-                        left_operand != 14u8 && right_operand != 14u8 && destination != 14u8 -> 14u8,
-                        _ -> 15u8
+                    // Pick distinct scratch GPRs volatile on both SysV AMD64 and Win64
+                    // ({r10, r11, rax, rcx, rdx, r8, r9}) and preserve them across the scan
+                    // loop in volatile xmm0..xmm2 so SP stays constant across branches,
+                    // live r10/r11 values (allocatable on Win64) are preserved, and no
+                    // unsaved callee-saved register is ever touched.
+                    let cursor_register: u8 = pick_x86_volatile_scratch(left_operand, right_operand, destination, 4u8, 4u8);
+                    let byte_register: u8 = pick_x86_volatile_scratch(left_operand, right_operand, destination, cursor_register, 4u8);
+                    let temporary: u8 = match aliased {
+                        false -> destination,
+                        true -> pick_x86_volatile_scratch(left_operand, right_operand, destination, cursor_register, byte_register)
                     };
+                    let saved_cursor: u64 = append_x86_movq_xmm_from_gpr(text_store, 0u8, cursor_register, cursor.text_len);
+                    let saved_byte: u64 = append_x86_movq_xmm_from_gpr(text_store, 1u8, byte_register, saved_cursor);
                     let start: u64 = match aliased {
-                        true -> {
-                            let push_sequence: [u8; 2] = [65u8, 84u8 + (temporary - 12u8)];
-                            |text|::append_text_slice(@push_sequence[..], 2u64, cursor.text_len, text_store)
-                        },
-                        false -> cursor.text_len
+                        true -> append_x86_movq_xmm_from_gpr(text_store, 2u8, temporary, saved_byte),
+                        false -> saved_byte
                     };
                     mutable scan_buffer: [u8; 1024];
                     let encoded: |x86_selected|::AppendResult = |x86_blf|::encode_scan_byte_sequence(
                         instruction.auxiliary_kind,
                         left_operand,
                         right_operand,
-                        10u8,
-                        11u8,
+                        cursor_register,
+                        byte_register,
                         temporary,
                         @mutable scan_buffer[..]
                     );
@@ -527,19 +530,24 @@ machine encode_x86_64_instruction(
                         true -> |text|::append_text_slice(@scan_buffer[..], encoded.next_len, start, text_store),
                         false -> |text|::REL32_SPAN + 1u64
                     };
-                    let end: u64 = match {
+                    let after_alias: u64 = match {
                         after_scan > |text|::REL32_SPAN -> after_scan,
                         !aliased -> after_scan,
                         _ -> {
                             let after_copy: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, temporary, after_scan, workspace);
                             match after_copy > |text|::REL32_SPAN {
                                 true -> after_copy,
-                                false -> {
-                                    let pop_sequence: [u8; 2] = [65u8, 92u8 + (temporary - 12u8)];
-                                    |text|::append_text_slice(@pop_sequence[..], 2u64, after_copy, text_store)
-                                }
+                                false -> append_x86_movq_gpr_from_xmm(text_store, temporary, 2u8, after_copy)
                             }
                         }
+                    };
+                    let restored_byte: u64 = match after_alias > |text|::REL32_SPAN {
+                        true -> after_alias,
+                        false -> append_x86_movq_gpr_from_xmm(text_store, byte_register, 1u8, after_alias)
+                    };
+                    let end: u64 = match restored_byte > |text|::REL32_SPAN {
+                        true -> restored_byte,
+                        false -> append_x86_movq_gpr_from_xmm(text_store, cursor_register, 0u8, restored_byte)
                     };
                     match end > |text|::REL32_SPAN {
                         true ->
@@ -1871,80 +1879,107 @@ machine encode_x86_64_scalar_float(
     outcome
 }
 
-// Saved-register stack slot offset for `r8..r15` inside
-// `encode_x86_64_byte_sequence_equal` (`rsp` shifted by -96).
-machine x86_bse_saved_offset(
+// Encode `movq xmm{xmm_index}, source_gpr` (`66 [48|49] 0F 6E C0|...`).
+// Restricted to `xmm0..xmm5` so every save stays within the SysV AMD64 and
+// Win64 volatile vector intersection with zero stack-pointer delta.
+// Picks a volatile x86-64 GPR shared by SysV AMD64 and Win64
+// ({r10, r11, rax, rcx, rdx, r8, r9}) distinct from up to five excluded registers.
+machine pick_x86_volatile_scratch(
+    avoid_0: u8,
+    avoid_1: u8,
+    avoid_2: u8,
+    avoid_3: u8,
+    avoid_4: u8
+) -> u8
+    ensures result < 16u8 && result != 4u8
+{
+    transition {
+        10u8 != avoid_0 && 10u8 != avoid_1 && 10u8 != avoid_2 && 10u8 != avoid_3 && 10u8 != avoid_4 -> 10u8,
+        11u8 != avoid_0 && 11u8 != avoid_1 && 11u8 != avoid_2 && 11u8 != avoid_3 && 11u8 != avoid_4 -> 11u8,
+        0u8 != avoid_0 && 0u8 != avoid_1 && 0u8 != avoid_2 && 0u8 != avoid_3 && 0u8 != avoid_4 -> 0u8,
+        1u8 != avoid_0 && 1u8 != avoid_1 && 1u8 != avoid_2 && 1u8 != avoid_3 && 1u8 != avoid_4 -> 1u8,
+        2u8 != avoid_0 && 2u8 != avoid_1 && 2u8 != avoid_2 && 2u8 != avoid_3 && 2u8 != avoid_4 -> 2u8,
+        8u8 != avoid_0 && 8u8 != avoid_1 && 8u8 != avoid_2 && 8u8 != avoid_3 && 8u8 != avoid_4 -> 8u8,
+        _ -> 9u8
+    }
+}
+
+machine append_x86_movq_xmm_from_gpr(
+    text_store: @mutable [u8],
+    xmm_index: u8,
+    source_gpr: u8,
+    start: u64
+) -> u64 {
+    let outcome: u64 = match xmm_index >= 6u8 || source_gpr >= 16u8 || start > |text|::REL32_SPAN {
+        true -> |text|::INVALID_OFFSET,
+        false -> {
+            let rex: u8 = 0x48u8 | (
+                match source_gpr >= 8u8 {
+                    true -> 1u8,
+                    false -> 0u8
+                }
+            );
+            let modrm: u8 = 0xC0u8 | ((xmm_index & 7u8) << 3u8) | (source_gpr & 7u8);
+            let instruction_bytes: [u8; 5] = [0x66u8, rex, 0x0Fu8, 0x6Eu8, modrm];
+            |text|::append_text_slice(@instruction_bytes[..], 5u64, start, text_store)
+        }
+    };
+    outcome
+}
+
+// Encode `movq destination_gpr, xmm{xmm_index}` (`66 [48|49] 0F 7E C0|...`).
+machine append_x86_movq_gpr_from_xmm(
+    text_store: @mutable [u8],
+    destination_gpr: u8,
+    xmm_index: u8,
+    start: u64
+) -> u64 {
+    let outcome: u64 = match xmm_index >= 6u8 || destination_gpr >= 16u8 || start > |text|::REL32_SPAN {
+        true -> |text|::INVALID_OFFSET,
+        false -> {
+            let rex: u8 = 0x48u8 | (
+                match destination_gpr >= 8u8 {
+                    true -> 1u8,
+                    false -> 0u8
+                }
+            );
+            let modrm: u8 = 0xC0u8 | ((xmm_index & 7u8) << 3u8) | (destination_gpr & 7u8);
+            let instruction_bytes: [u8; 5] = [0x66u8, rex, 0x0Fu8, 0x7Eu8, modrm];
+            |text|::append_text_slice(@instruction_bytes[..], 5u64, start, text_store)
+        }
+    };
+    outcome
+}
+
+// Maps each saved volatile working GPR (`rax, rcx, rdx, r8, r9, r10`) to its
+// volatile holding slot in `xmm0..xmm5`.
+machine x86_bse_saved_xmm_slot(
     register: u8
 ) -> u8 {
     transition register {
-        11u8 -> 32u8,
-        10u8 -> 40u8,
-        9u8 -> 48u8,
-        8u8 -> 56u8,
-        15u8 -> 64u8,
-        14u8 -> 72u8,
-        13u8 -> 80u8,
-        12u8 -> 88u8,
+        0u8 -> 0u8,
+        1u8 -> 1u8,
+        2u8 -> 2u8,
+        8u8 -> 3u8,
+        9u8 -> 4u8,
+        10u8 -> 5u8,
         _ -> 255u8
     }
 }
 
-machine append_x86_load_rsp_disp8(
-    text_store: @mutable [u8],
-    destination_register: u8,
-    displacement: u8,
-    start: u64
-) -> u64 {
-    let outcome: u64 = match destination_register >= 16u8 || start > |text|::REL32_SPAN {
-        true -> |text|::INVALID_OFFSET,
-        false -> {
-            let rex: u8 = 72u8 | (
-                match destination_register >= 8u8 {
-                    true -> 4u8,
-                    false -> 0u8
-                }
-            );
-            let modrm: u8 = 68u8 | ((destination_register & 7u8) << 3u8);
-            let instruction_bytes: [u8; 5] = [rex, 139u8, modrm, 36u8, displacement];
-            |text|::append_text_slice(@instruction_bytes[..], 5u64, start, text_store)
-        }
-    };
-    outcome
-}
-
-machine append_x86_store_rsp_disp8(
-    text_store: @mutable [u8],
-    source_register: u8,
-    displacement: u8,
-    start: u64
-) -> u64 {
-    let outcome: u64 = match source_register >= 16u8 || start > |text|::REL32_SPAN {
-        true -> |text|::INVALID_OFFSET,
-        false -> {
-            let rex: u8 = 72u8 | (
-                match source_register >= 8u8 {
-                    true -> 4u8,
-                    false -> 0u8
-                }
-            );
-            let modrm: u8 = 68u8 | ((source_register & 7u8) << 3u8);
-            let instruction_bytes: [u8; 5] = [rex, 137u8, modrm, 36u8, displacement];
-            |text|::append_text_slice(@instruction_bytes[..], 5u64, start, text_store)
-        }
-    };
-    outcome
-}
-
-machine append_x86_bse_stage(
+// Stage one `OP_BYTE_SEQUENCE_EQUAL` input from its frozen home (stack spill
+// at unmodified `rsp`, saved `xmm0..xmm5`, or untouched GPR) into a volatile
+// working register without shifting `rsp` or clobbering callee-saved registers.
+machine append_x86_bse_stage_to_work(
     text_store: @mutable [u8],
     argument_spilled: bool8,
     argument_preg: u8,
     argument_slot: u16,
-    destination_displacement: u8,
+    target_work_gpr: u8,
     start: u64,
     scratch: @mutable |pipeline|::EmitScratch
 ) -> u64 {
-    let outcome: u64 = match start > |text|::REL32_SPAN {
+    let outcome: u64 = match start > |text|::REL32_SPAN || target_work_gpr >= 16u8 {
         true -> |text|::INVALID_OFFSET,
         false ->
             match argument_spilled {
@@ -1952,27 +1987,54 @@ machine append_x86_bse_stage(
                     match argument_slot == 0u16 || (argument_slot as u64) > |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT {
                         true -> |text|::INVALID_OFFSET,
                         false -> {
-                            let slot_displacement: u32 = ((argument_slot - 1u16) as u32) * 8u32 + 96u32;
-                            let pre: [u8; 2] = [76u8, 139u8];
-                            let after_pre: u64 = |text|::append_text_slice(@pre[..], 2u64, start, text_store);
-                            let after_ld: u64 = match after_pre > |text|::REL32_SPAN {
-                                true -> after_pre,
-                                false -> |x86_bytes|::append_x86_mem_modrm_disp32(text_store, 14u8, 4u8, slot_displacement, after_pre, scratch)
-                            };
-                            append_x86_store_rsp_disp8(text_store, 14u8, destination_displacement, after_ld)
+                            let slot_displacement: u32 = ((argument_slot - 1u16) as u32) * 8u32;
+                            let rex: u8 = 72u8 | (
+                                match target_work_gpr >= 8u8 {
+                                    true -> 4u8,
+                                    false -> 0u8
+                                }
+                            );
+                            let load_prefix: [u8; 2] = [rex, 139u8];
+                            let after_prefix: u64 = |text|::append_text_slice(@load_prefix[..], 2u64, start, text_store);
+                            match after_prefix > |text|::REL32_SPAN {
+                                true -> after_prefix,
+                                false -> |x86_bytes|::append_x86_mem_modrm_disp32(text_store, target_work_gpr, 4u8, slot_displacement, after_prefix, scratch)
+                            }
                         }
                     },
-                false -> append_x86_store_rsp_disp8(text_store, argument_preg, destination_displacement, start)
+                false -> {
+                    let saved_xmm: u8 = x86_bse_saved_xmm_slot(argument_preg);
+                    match {
+                        saved_xmm != 255u8 -> append_x86_movq_gpr_from_xmm(text_store, target_work_gpr, saved_xmm, start),
+                        argument_preg < 16u8 -> |x86_bytes|::append_x86_copy_i64(text_store, target_work_gpr, argument_preg, start, scratch),
+                        _ -> |text|::INVALID_OFFSET
+                    }
+                }
             }
     };
     outcome
 }
 
-// Alias-proof x86-64 `OP_BYTE_SEQUENCE_EQUAL` emitter reusing
-// `encode_compare_byte_sequences`. Saves `r12..r15, r8..r11` on stack
-// (`rsp` shifted by -96), stages `(left_base, left_count, right_base, right_count)`
-// at `[rsp+0..24]`, executes compare into `r15`, writes `dst` (or its saved slot),
-// and restores all saved registers.
+machine append_x86_bse_restore_register(
+    text_store: @mutable [u8],
+    destination: u8,
+    work_gpr: u8,
+    xmm_index: u8,
+    start: u64
+) -> u64 {
+    let outcome: u64 = match start > |text|::REL32_SPAN || destination == work_gpr {
+        true -> start,
+        false -> append_x86_movq_gpr_from_xmm(text_store, work_gpr, xmm_index, start)
+    };
+    outcome
+}
+
+// Alias-proof, zero-SP-delta x86-64 `OP_BYTE_SEQUENCE_EQUAL` emitter.
+// Saves volatile `{rax, rcx, rdx, r8, r9, r10}` into volatile `xmm0..xmm5`
+// (volatile on both SysV AMD64 and Win64), stages `(left_base, left_count,
+// right_base, right_count)` into `(r8, r9, r10, rdx)` from frozen homes,
+// runs an inline byte comparison loop with `$body_sp == 0` at every branch,
+// writes `destination`, and restores every saved register except `destination`.
 machine encode_x86_64_byte_sequence_equal(
     text_store: @mutable [u8],
     left_operand: u8,
@@ -1985,14 +2047,14 @@ machine encode_x86_64_byte_sequence_equal(
     cursor: |text|::EncodeCursor,
     scratch: @mutable |pipeline|::EmitScratch
 ) -> |text|::EncodeCursor {
-    let lc_spilled: bool8 = left_count_argument.preg == |bound_ir|::PHYS_REG_NONE && left_count_argument.spill_slot != |bound_ir|::SPILL_SLOT_NONE
+    let left_count_spilled: bool8 = left_count_argument.preg == |bound_ir|::PHYS_REG_NONE && left_count_argument.spill_slot != |bound_ir|::SPILL_SLOT_NONE
         && (left_count_argument.spill_slot as u64) <= spill_slot_count;
-    let rc_spilled: bool8 = right_count_argument.preg == |bound_ir|::PHYS_REG_NONE && right_count_argument.spill_slot != |bound_ir|::SPILL_SLOT_NONE
+    let right_count_spilled: bool8 = right_count_argument.preg == |bound_ir|::PHYS_REG_NONE && right_count_argument.spill_slot != |bound_ir|::SPILL_SLOT_NONE
         && (right_count_argument.spill_slot as u64) <= spill_slot_count;
-    let lc_ok: bool8 = lc_spilled || left_count_argument.preg < 16u8;
-    let rc_ok: bool8 = rc_spilled || right_count_argument.preg < 16u8;
+    let left_count_ok: bool8 = left_count_spilled || (left_count_argument.preg < 16u8 && left_count_argument.preg != 4u8);
+    let right_count_ok: bool8 = right_count_spilled || (right_count_argument.preg < 16u8 && right_count_argument.preg != 4u8);
     let outcome: |text|::EncodeCursor = match {
-        left_operand >= 16u8 || right_operand >= 16u8 || destination >= 16u8 || !lc_ok || !rc_ok ->
+        left_operand >= 16u8 || left_operand == 4u8 || right_operand >= 16u8 || right_operand == 4u8 || destination >= 16u8 || destination == 4u8 || !left_count_ok || !right_count_ok ->
             |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                 site: site,
@@ -2000,52 +2062,92 @@ machine encode_x86_64_byte_sequence_equal(
                 encoded_count: cursor.encoded_count
             },
         _ -> {
-            // push r12..r15, r8..r11; sub rsp, 32
-            let pro: [u8; 20] = [
-                65u8, 84u8, 65u8, 85u8, 65u8, 86u8, 65u8, 87u8, 65u8, 80u8, 65u8, 81u8, 65u8, 82u8, 65u8, 83u8, 72u8, 131u8, 236u8, 32u8
-            ];
-            let first_param: u64 = |text|::append_text_slice(@pro[..], 20u64, cursor.text_len, text_store);
-            let s0: u64 = append_x86_bse_stage(text_store, false, left_operand, 0u16, 0u8, first_param, scratch);
-            let s1: u64 = append_x86_bse_stage(text_store, lc_spilled, left_count_argument.preg, left_count_argument.spill_slot, 8u8, s0, scratch);
-            let s2: u64 = append_x86_bse_stage(text_store, false, right_operand, 0u16, 16u8, s1, scratch);
-            let s3: u64 = append_x86_bse_stage(text_store, rc_spilled, right_count_argument.preg, right_count_argument.spill_slot, 24u8, s2, scratch);
-            let l0: u64 = append_x86_load_rsp_disp8(text_store, 8u8, 0u8, s3);
-            let l1: u64 = append_x86_load_rsp_disp8(text_store, 9u8, 8u8, l0);
-            let l2: u64 = append_x86_load_rsp_disp8(text_store, 12u8, 16u8, l1);
-            let l3: u64 = append_x86_load_rsp_disp8(text_store, 13u8, 24u8, l2);
-            mutable comparison_buffer: [u8; 128];
-            let cmp_result: |x86_selected|::AppendResult = |x86_blf|::encode_compare_byte_sequences(
-                8u8,
+            let save_rax: u64 = append_x86_movq_xmm_from_gpr(text_store, 0u8, 0u8, cursor.text_len);
+            let save_rcx: u64 = append_x86_movq_xmm_from_gpr(text_store, 1u8, 1u8, save_rax);
+            let save_rdx: u64 = append_x86_movq_xmm_from_gpr(text_store, 2u8, 2u8, save_rcx);
+            let save_r8: u64 = append_x86_movq_xmm_from_gpr(text_store, 3u8, 8u8, save_rdx);
+            let save_r9: u64 = append_x86_movq_xmm_from_gpr(text_store, 4u8, 9u8, save_r8);
+            let save_r10: u64 = append_x86_movq_xmm_from_gpr(text_store, 5u8, 10u8, save_r9);
+            let staged_left_base: u64 = append_x86_bse_stage_to_work(text_store, false, left_operand, 0u16, 8u8, save_r10, scratch);
+            let staged_left_count: u64 = append_x86_bse_stage_to_work(
+                text_store,
+                left_count_spilled,
+                left_count_argument.preg,
+                left_count_argument.spill_slot,
                 9u8,
-                12u8,
-                13u8,
-                10u8,
-                11u8,
-                14u8,
-                15u8,
-                @mutable comparison_buffer[..]
+                staged_left_base,
+                scratch
             );
-            let after_cmp: u64 = match cmp_result.ok && l3 <= |text|::REL32_SPAN && cmp_result.next_len <= comparison_buffer.length {
-                true -> |text|::append_text_slice(@comparison_buffer[..], cmp_result.next_len, l3, text_store),
-                false -> |text|::INVALID_OFFSET
-            };
-            let saved_offset: u8 = x86_bse_saved_offset(destination);
-            let after_destination: u64 = match after_cmp > |text|::REL32_SPAN {
-                true -> after_cmp,
-                false ->
-                    match saved_offset != 255u8 {
-                        true -> append_x86_store_rsp_disp8(text_store, 15u8, saved_offset, after_cmp),
-                        false -> |x86_bytes|::append_x86_copy_i64(text_store, destination, 15u8, after_cmp, scratch)
-                    }
-            };
-            // add rsp, 32; pop r11..r8, r15..r12
-            let ep: [u8; 20] = [
-                72u8, 131u8, 196u8, 32u8, 65u8, 91u8, 65u8, 90u8, 65u8, 89u8, 65u8, 88u8, 65u8, 95u8, 65u8, 94u8, 65u8, 93u8, 65u8, 92u8
+            let staged_right_base: u64 = append_x86_bse_stage_to_work(text_store, false, right_operand, 0u16, 10u8, staged_left_count, scratch);
+            let staged_right_count: u64 = append_x86_bse_stage_to_work(
+                text_store,
+                right_count_spilled,
+                right_count_argument.preg,
+                right_count_argument.spill_slot,
+                2u8,
+                staged_right_base,
+                scratch
+            );
+            // Inline zero-SP-delta byte comparison loop over volatile registers:
+            //   r8 = left_base, r9 = left_count, r10 = right_base,
+            //   rdx = right_count -> result (0 or 1), rcx = cursor, rax = byte.
+            let compare_loop: [u8; 41] = [
+                0x49u8,
+                0x39u8,
+                0xD1u8, // cmp r9, rdx
+                0xBAu8,
+                0x00u8,
+                0x00u8,
+                0x00u8,
+                0x00u8, // mov edx, 0
+                0x75u8,
+                0x1Fu8, // jne .done (+31 -> 41)
+                0x4Du8,
+                0x85u8,
+                0xC9u8, // test r9, r9
+                0x74u8,
+                0x15u8, // jz .equal (+21 -> 36)
+                0x31u8,
+                0xC9u8, // xor ecx, ecx
+                0x41u8,
+                0x0Fu8,
+                0xB6u8,
+                0x04u8,
+                0x08u8, // .loop: movzx eax, byte ptr [r8 + rcx]
+                0x41u8,
+                0x3Au8,
+                0x04u8,
+                0x0Au8, // cmp al, byte ptr [r10 + rcx]
+                0x75u8,
+                0x0Du8, // jne .done (+13 -> 41)
+                0x48u8,
+                0xFFu8,
+                0xC1u8, // inc rcx
+                0x4Cu8,
+                0x39u8,
+                0xC9u8, // cmp rcx, r9
+                0x72u8,
+                0xEDu8, // jb .loop (-19 -> 17)
+                0xBAu8,
+                0x01u8,
+                0x00u8,
+                0x00u8,
+                0x00u8 // .equal: mov edx, 1
             ];
-            let end: u64 = match after_destination > |text|::REL32_SPAN {
-                true -> after_destination,
-                false -> |text|::append_text_slice(@ep[..], 20u64, after_destination, text_store)
+            let after_compare: u64 = match staged_right_count > |text|::REL32_SPAN {
+                true -> staged_right_count,
+                false -> |text|::append_text_slice(@compare_loop[..], 41u64, staged_right_count, text_store)
             };
+            let after_destination: u64 = match after_compare > |text|::REL32_SPAN {
+                true -> after_compare,
+                false -> |x86_bytes|::append_x86_copy_i64(text_store, destination, 2u8, after_compare, scratch)
+            };
+            let restore_rax: u64 = append_x86_bse_restore_register(text_store, destination, 0u8, 0u8, after_destination);
+            let restore_rcx: u64 = append_x86_bse_restore_register(text_store, destination, 1u8, 1u8, restore_rax);
+            let restore_rdx: u64 = append_x86_bse_restore_register(text_store, destination, 2u8, 2u8, restore_rcx);
+            let restore_r8: u64 = append_x86_bse_restore_register(text_store, destination, 8u8, 3u8, restore_rdx);
+            let restore_r9: u64 = append_x86_bse_restore_register(text_store, destination, 9u8, 4u8, restore_r8);
+            let end: u64 = append_x86_bse_restore_register(text_store, destination, 10u8, 5u8, restore_r9);
             match end > |text|::REL32_SPAN {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,

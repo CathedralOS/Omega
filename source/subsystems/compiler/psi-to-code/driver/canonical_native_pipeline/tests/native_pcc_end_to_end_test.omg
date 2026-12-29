@@ -24,6 +24,16 @@ use {backend_target}/target_profile.omg as profile;
 use {native_pcc_witness}/native_pcc_witness.omg as witness;
 use {native_pcc_verifier}/psi_extract.omg as pcc_psi;
 use {native_pcc_verifier}/verify.omg as pcc_verify;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_machine_forms}/entry.omg as publication;
+use {native_machine_forms}/opcodes.omg as machine_forms;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {native_stack_demand}/model/physical_stack.omg as physical;
+use {native_stack_demand}/stack_demand.omg as demand;
+use {native_image}/imports_and_thunks.omg;
+use {emit_native_pipeline}/emit_pipeline.omg as emit_driver;
+use {emit_native_pipeline}/emit_pipeline_test_support.omg as emit_support;
+use native_pcc_gate.omg as pcc_gate;
 use canonical_native_pipeline.omg as driver;
 use psiart_to_canonical_native.omg as bridge;
 use tests/canonical_native_pipeline_test.omg as fixtures;
@@ -1511,5 +1521,1043 @@ public machine test_native_pcc_tail_folded_and_inlined_obligations()
         verify_inspected_compile_program_green(bufs, psi_len, |profile|::PROFILE_LINUX_X64);
         verify_folded_and_inlined_tamper_on_profile(bufs, psi_len, |profile|::PROFILE_MACOS_ARM64);
         verify_folded_and_inlined_tamper_on_profile(bufs, psi_len, |profile|::PROFILE_LINUX_X64);
+    }
+}
+
+// ============================================================================
+// Wave C Brief 1 (WC-E1): Zero-SP-delta `OP_BYTE_SEQUENCE_EQUAL` & aliased
+// `OP_SCAN_BYTE_SEQUENCE` Native PCC verification + AArch64 `OP_CALL_EXTERNAL`
+// >8-argument stack marshaling (positive + fail-closed negative twins).
+// ============================================================================
+
+data WcE1AdmittedTestBufs {
+    input_program: |abstract_ir|::AdmittedNativeInputProgram;
+    import_entries: [|publication|::ExternalImportEntry; 4];
+    import_names: [u8; 256];
+    import_params: [u8; 32];
+    admitted_types: [u8; 64];
+    admitted_bindings: [|abstract_ir|::ScalarBinding; 32];
+    admitted_arguments: [u32; 32];
+    admitted_evidence_index: [u32; 32];
+    admitted_evidence_rows: [|abstract_ir|::IntegerEvidence; 8];
+    admitted_functions: [|abstract_ir|::AdmittedFunctionInput; 4];
+    admitted_blocks: [|abstract_ir|::AdmittedBlockInput; 4];
+    admitted_operations: [|abstract_ir|::AdmittedOpInput; 32];
+    canonical_workspace: |driver|::CanonicalNativeWorkspace;
+    image_output: [u8; 131072];
+    captured_text: [u8; 8192];
+    captured_witness: [u8; 16384];
+}
+
+data WcE1DirectEmitBufs {
+    bound: |bound_ir|::BoundFramedMachineProgram;
+    import_entries: [|publication|::ExternalImportEntry; 4];
+    import_names: [u8; 256];
+    import_params: [u8; 32];
+    bf_functions: [|bound_ir|::BoundFunctionEntry; 2];
+    bf_parameter_moves: [|bound_ir|::ParameterMove; 16];
+    bf_blocks: [|bound_ir|::BoundBlockEntry; 2];
+    bf_instructions: [|bound_ir|::BoundInstructionEntry; 16];
+    bf_terminators: [|bound_ir|::BoundTerminatorEntry; 2];
+    bf_trapping: [|bound_ir|::TrappingInteger; 4];
+    bf_arg_rows: [|bound_ir|::CallArgument; 32];
+    emit_scratch: |emit_driver|::EmitScratch;
+    text_bytes: [u8; 4096];
+    functions: [|physical|::PhysicalStackFunction; 4];
+    function_offsets: [u32; 4];
+    slot_calls: [|imports_and_thunks|::SlotCallSite; 8];
+    call_patch_offsets: [u32; 4];
+    calls: [|physical|::PhysicalStackCall; 4];
+    nodes: [|demand|::VisitNode; 4];
+    stack: [|demand|::DfsFrame; 4];
+    path: [u64; 4];
+    contributors: [u64; 4];
+    block_ids: [u64; 4];
+    block_offsets: [u64; 4];
+    patch_text_offsets: [u64; 8];
+    patch_target_blocks: [u64; 8];
+    patch_kinds: [u8; 8];
+    patch_cond_codes: [u8; 8];
+    flags_dead_after_cache: [u8; 16];
+    signature_scratch: [u8; 1024];
+    container_scratch: [u8; 8192];
+    image_output: [u8; 131072];
+}
+
+machine wc_e1_target_arch_for_profile(
+    selected_profile: u8
+) -> u8 {
+    transition selected_profile {
+        |profile|::PROFILE_LINUX_X64 -> |abstract_ir|::TARGET_ARCH_X86_64,
+        |profile|::PROFILE_MACOS_X64 -> |abstract_ir|::TARGET_ARCH_X86_64,
+        |profile|::PROFILE_WINDOWS_X64 -> |abstract_ir|::TARGET_ARCH_X86_64,
+        _ -> |abstract_ir|::TARGET_ARCH_AARCH64
+    }
+}
+
+machine wc_e1_const_u64_op(
+    result_value_id: u64,
+    immediate_value: u64
+) -> |abstract_ir|::AdmittedOpInput {
+    |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_operation: result_value_id,
+        result_value_id: result_value_id,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: immediate_value,
+        ..
+    }
+}
+
+machine wc_e1_seed_base_admitted_program(
+    buffers: @mutable WcE1AdmittedTestBufs,
+    target_arch: u8,
+    operation_count: u32,
+    return_value_id: u32,
+    return_scalar_type: u8
+) {
+    buffers.input_program = |abstract_ir|::AdmittedNativeInputProgram {
+        target_arch: target_arch,
+        entry_machine_id: 1u64,
+        entry: |abstract_ir|::EntryInput::Declared {
+            custody: |abstract_ir|::AdmittedEntryCustodyInput {
+                custody_kind: 1u32,
+                custody_package_id: 0u32,
+                trait_has_package: false,
+                trait_package_id: 0u32,
+                slot_has_boundary_schema: true,
+                slot_boundary_schema_id: 10u32,
+                trait_name_id: 10u32,
+                boundary_kind: 2u64,
+                execution_kind: 1u64,
+                semantic_declaration_hash: 1001u64,
+                machine_identity_hash: 2002u64,
+                callable_identity_hash: 3003u64
+            },
+            policy: |abstract_ir|::AdmittedCallingPolicyInput {
+                has_declaration: true,
+                declaration_identifier: 42u64,
+                instance_count: 1u64,
+                declared_default_eligible: true,
+                abi_identifier: 7u64,
+                declaring_application_identifier: 100u64,
+                owner_application_identifier: 100u64,
+                has_owner_filter: false,
+                binding_kind: 0u8,
+                entry_control: 0u8,
+                syscall_immediate: 0u32,
+                settled_count: 1u64,
+                settled_abi_0: 7u64,
+                settled_target_0: (target_arch as u64) + 1u64,
+                settled_owner_0: 100u64,
+                settled_app_0: 700u64,
+                settled_abi_1: 0u64,
+                settled_target_1: 0u64,
+                settled_owner_1: 0u64,
+                settled_app_1: 0u64,
+                policy_instance_count: 0u64,
+                policy_declaring_app_0: 0u64
+            }
+        },
+        function_count: 1u64,
+        block_count: 1u64,
+        operation_count: operation_count as u64,
+        ..
+    };
+    buffers.admitted_functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 0u32),
+        result_kind: 1u8,
+        result_scalar_type: return_scalar_type,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    buffers.admitted_blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        scalar_param_count: 0u64,
+        structural_param_count: 0u64,
+        operations_start: 0u32,
+        operations_len: operation_count,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: return_value_id,
+        terminator_return_kind: 1u8,
+        ..
+    };
+}
+
+machine wc_e1_find_pattern_offset(
+    haystack: @[u8],
+    needle: @[u8],
+    offset: u64
+) -> u64
+    requires needle.length > 0u64 && offset <= haystack.length
+    terminates by haystack.length - offset
+    reaches none
+{
+    let remaining: u64 = haystack.length - offset;
+    let out_of_room: bool8 = needle.length > remaining || offset >= haystack.length;
+    let matched_here: bool8 = match out_of_room {
+        true -> false,
+        false -> matches_at(haystack, needle, offset, 0u64)
+    };
+    transition {
+        out_of_room -> haystack.length,
+        matched_here -> offset,
+        _ -> wc_e1_find_pattern_offset(haystack, needle, offset + 1u64)
+    }
+
+    machine matches_at(
+        source: @[u8],
+        pattern: @[u8],
+        base_offset: u64,
+        byte_index: u64
+    ) -> bool8
+        requires byte_index <= pattern.length && base_offset <= source.length && pattern.length <= source.length - base_offset
+        terminates by pattern.length - byte_index
+        reaches none
+    {
+        transition {
+            byte_index == pattern.length -> true,
+            source[base_offset + byte_index] != pattern[byte_index] -> false,
+            _ -> matches_at(source, pattern, base_offset, byte_index + 1u64)
+        }
+    }
+}
+
+machine wc_e1_run_admitted_with_pcc(
+    buffers: @mutable WcE1AdmittedTestBufs,
+    selected_profile: u8,
+    import_count: u64,
+    expect_admitted: bool8
+) -> |driver|::CanonicalNativeResult
+    requires import_count <= 4u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let index_outcome: |pcc_psi|::PsiExtractOutcome = |pcc_gate|::build_psi_index_from_admitted_input(
+        @buffers.input_program,
+        @buffers.admitted_bindings[..],
+        @buffers.admitted_functions[..],
+        @buffers.admitted_blocks[..],
+        @buffers.admitted_operations[..]
+    );
+    let result: |driver|::CanonicalNativeResult = match index_outcome {
+        |pcc_psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } -> {
+            |fixtures|::require_ok(false);
+            |driver|::CanonicalNativeResult { .. }
+        },
+        |pcc_psi|::PsiExtractOutcome::Ok { index as owned_index } -> {
+            let compiled: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline_with_checked_psi(
+                @buffers.input_program,
+                @buffers.import_entries[..import_count],
+                @buffers.import_names[..],
+                @buffers.import_params[..],
+                @buffers.admitted_types[..],
+                @buffers.admitted_bindings[..],
+                @buffers.admitted_arguments[..],
+                @buffers.admitted_evidence_index[..],
+                @buffers.admitted_evidence_rows[..],
+                @buffers.admitted_functions[..],
+                @buffers.admitted_blocks[..],
+                @buffers.admitted_operations[..],
+                selected_profile,
+                |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
+                @mutable buffers.canonical_workspace,
+                @mutable buffers.image_output[..],
+                @owned_index,
+                @mutable buffers.captured_text[..],
+                @mutable buffers.captured_witness[..]
+            );
+            |pcc_psi|::psi_index_release(move owned_index);
+            compiled
+        }
+    };
+    match expect_admitted {
+        true -> {
+            |fixtures|::require_ok(result.admitted);
+            |fixtures|::require_ok(result.failed_stage == |driver|::STAGE_NONE);
+            |fixtures|::require_ok(result.status_code == |driver|::EMIT_OK);
+            |fixtures|::require_ok(result.pcc_verified_functions >= 1u64);
+            |fixtures|::require_ok(result.pcc_verified_instructions > 0u64);
+        },
+        false -> {
+            |fixtures|::require_ok(!result.admitted);
+        }
+    };
+    result
+}
+
+machine wc_e1_seed_byte_sequence_equal_program(
+    buffers: @mutable WcE1AdmittedTestBufs,
+    selected_profile: u8
+) {
+    // Single 11-op function exercising `ADMIT_OP_BYTE_SEQUENCE_EQUAL` + live-value
+    // preservation + `ADMIT_OP_SCAN_BYTE_SEQUENCE` (`SCAN_PRED_NO_NUL` and
+    // `SCAN_PRED_VALID_UTF8`) together in one compile per target profile.
+    let target_arch: u8 = wc_e1_target_arch_for_profile(selected_profile);
+    wc_e1_seed_base_admitted_program(buffers, target_arch, 11u32, 11u32, |abstract_ir|::SCALAR_TYPE_U64);
+    buffers.input_program.arguments.count = 2u64;
+    buffers.admitted_arguments[0u64] = 3u32;
+    buffers.admitted_arguments[1u64] = 4u32;
+    buffers.admitted_operations[0u64] = wc_e1_const_u64_op(1u64, 4096u64);
+    buffers.admitted_operations[1u64] = wc_e1_const_u64_op(2u64, 8192u64);
+    buffers.admitted_operations[2u64] = wc_e1_const_u64_op(3u64, 6u64);
+    buffers.admitted_operations[3u64] = wc_e1_const_u64_op(4u64, 6u64);
+    buffers.admitted_operations[4u64] = wc_e1_const_u64_op(5u64, 41u64);
+    buffers.admitted_operations[5u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_BYTE_SEQUENCE_EQUAL,
+        psi_operation: 6u64,
+        result_value_id: 6u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 2u32 },
+        ..
+    };
+    buffers.admitted_operations[6u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCAN_BYTE_SEQUENCE,
+        psi_operation: 7u64,
+        result_value_id: 7u64,
+        left_value_id: 1u64,
+        right_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        immediate_magnitude: |abstract_ir|::SCAN_PRED_NO_NUL as u64,
+        ..
+    };
+    buffers.admitted_operations[7u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCAN_BYTE_SEQUENCE,
+        psi_operation: 8u64,
+        result_value_id: 8u64,
+        left_value_id: 2u64,
+        right_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        immediate_magnitude: |abstract_ir|::SCAN_PRED_VALID_UTF8 as u64,
+        ..
+    };
+    buffers.admitted_operations[8u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_operation: 9u64,
+        result_value_id: 9u64,
+        left_value_id: 5u64,
+        right_value_id: 6u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 0u8,
+        ..
+    };
+    buffers.admitted_operations[9u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_operation: 10u64,
+        result_value_id: 10u64,
+        left_value_id: 7u64,
+        right_value_id: 8u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 0u8,
+        ..
+    };
+    buffers.admitted_operations[10u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_operation: 11u64,
+        result_value_id: 11u64,
+        left_value_id: 9u64,
+        right_value_id: 10u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 0u8,
+        ..
+    };
+}
+
+machine wc_e1_verify_byte_eq_tamper_x86(
+    buffers: @mutable WcE1AdmittedTestBufs,
+    selected_profile: u8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    wc_e1_seed_byte_sequence_equal_program(buffers, selected_profile);
+    let compiled: |driver|::CanonicalNativeResult = wc_e1_run_admitted_with_pcc(buffers, selected_profile, 0u64, true);
+    let text_length: u64 = compiled.pcc_text_byte_length;
+    let witness_length: u64 = compiled.pcc_witness_byte_length;
+    |fixtures|::require_ok(text_length >= 41u64 && text_length <= 8192u64);
+    |fixtures|::require_ok(witness_length >= |witness|::HEADER_BYTES + |witness|::COMMITMENT_BYTES && witness_length <= 16384u64);
+
+    // Confirm zero `push r15` bytes exist in the emitted x86-64 function (r15 is unsaved).
+    let push_r15: [u8; 2] = [0x41u8, 0x57u8];
+    |fixtures|::require_ok(wc_e1_find_pattern_offset(@buffers.captured_text[..text_length], @push_r15[..], 0u64) == text_length);
+
+    // Locate the 5-byte `mov edx, 0` (`BA 00 00 00 00`) immediately before `jne .done` (`75 1F`).
+    let mov_edx_zero_jne: [u8; 7] = [0xBAu8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x75u8, 0x1Fu8];
+    let patch_offset: u64 = wc_e1_find_pattern_offset(@buffers.captured_text[..text_length], @mov_edx_zero_jne[..], 0u64);
+    |fixtures|::require_ok(patch_offset <= text_length - 7u64);
+
+    let index_outcome: |pcc_psi|::PsiExtractOutcome = |pcc_gate|::build_psi_index_from_admitted_input(
+        @buffers.input_program,
+        @buffers.admitted_bindings[..],
+        @buffers.admitted_functions[..],
+        @buffers.admitted_blocks[..],
+        @buffers.admitted_operations[..]
+    );
+    match index_outcome {
+        |pcc_psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } -> |fixtures|::require_ok(false),
+        |pcc_psi|::PsiExtractOutcome::Ok { index as owned_index } -> {
+            let baseline_verdict: |pcc_verify|::VerificationOutcome = |pcc_verify|::verify_native_body_with_index(
+                @owned_index,
+                @buffers.captured_text[..text_length],
+                @buffers.captured_witness[..witness_length]
+            );
+            |fixtures|::require_ok(
+                match baseline_verdict {
+                    |pcc_verify|::VerificationOutcome::Ok { report as _ } -> true,
+                    _ -> false
+                }
+            );
+
+            // Fail-closed negative twin A: inject `sub rsp, 16; nop` (`48 83 EC 10 90`)
+            // right before the loop `jne` and rehash outer witness seals.
+            buffers.captured_text[patch_offset] = 0x48u8;
+            buffers.captured_text[patch_offset + 1u64] = 0x83u8;
+            buffers.captured_text[patch_offset + 2u64] = 0xECu8;
+            buffers.captured_text[patch_offset + 3u64] = 0x10u8;
+            buffers.captured_text[patch_offset + 4u64] = 0x90u8;
+            rehash_witness_outer_seals(@mutable buffers.captured_witness[..], witness_length, @buffers.captured_text[..text_length]);
+            let sp_tamper_verdict: |pcc_verify|::VerificationOutcome = |pcc_verify|::verify_native_body_with_index(
+                @owned_index,
+                @buffers.captured_text[..text_length],
+                @buffers.captured_witness[..witness_length]
+            );
+            |fixtures|::require_ok(
+                match sp_tamper_verdict {
+                    |pcc_verify|::VerificationOutcome::Failed { error } -> error in |pcc_verify|::NativePccError::StackPointerUnbalanced,
+                    _ -> false
+                }
+            );
+
+            // Fail-closed negative twin B: inject unsaved callee-saved write `mov r15, rax; nop; nop`
+            // (`49 89 C7 90 90`) with zero SP delta and rehash outer witness seals.
+            buffers.captured_text[patch_offset] = 0x49u8;
+            buffers.captured_text[patch_offset + 1u64] = 0x89u8;
+            buffers.captured_text[patch_offset + 2u64] = 0xC7u8;
+            buffers.captured_text[patch_offset + 3u64] = 0x90u8;
+            buffers.captured_text[patch_offset + 4u64] = 0x90u8;
+            rehash_witness_outer_seals(@mutable buffers.captured_witness[..], witness_length, @buffers.captured_text[..text_length]);
+            let callee_tamper_verdict: |pcc_verify|::VerificationOutcome = |pcc_verify|::verify_native_body_with_index(
+                @owned_index,
+                @buffers.captured_text[..text_length],
+                @buffers.captured_witness[..witness_length]
+            );
+            |fixtures|::require_ok(
+                match callee_tamper_verdict {
+                    |pcc_verify|::VerificationOutcome::Failed { error } -> error in |pcc_verify|::NativePccError::CalleeSavedRegisterClobbered,
+                    _ -> false
+                }
+            );
+
+            |pcc_psi|::psi_index_release(move owned_index);
+        }
+    };
+}
+
+machine wc_e1_verify_byte_eq_tamper_a64(
+    buffers: @mutable WcE1AdmittedTestBufs,
+    selected_profile: u8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    wc_e1_seed_byte_sequence_equal_program(buffers, selected_profile);
+    let compiled: |driver|::CanonicalNativeResult = wc_e1_run_admitted_with_pcc(buffers, selected_profile, 0u64, true);
+    let text_length: u64 = compiled.pcc_text_byte_length;
+    let witness_length: u64 = compiled.pcc_witness_byte_length;
+    |fixtures|::require_ok(text_length >= 16u64 && text_length <= 8192u64);
+    |fixtures|::require_ok(witness_length >= |witness|::HEADER_BYTES + |witness|::COMMITMENT_BYTES && witness_length <= 16384u64);
+
+    // Locate `fmov d0, x10` (`0x9E670140` LE = `[0x40, 0x01, 0x67, 0x9E]`).
+    let fmov_d0_x10: [u8; 4] = [0x40u8, 0x01u8, 0x67u8, 0x9Eu8];
+    let patch_offset: u64 = wc_e1_find_pattern_offset(@buffers.captured_text[..text_length], @fmov_d0_x10[..], 0u64);
+    |fixtures|::require_ok(patch_offset <= text_length - 4u64);
+
+    let index_outcome: |pcc_psi|::PsiExtractOutcome = |pcc_gate|::build_psi_index_from_admitted_input(
+        @buffers.input_program,
+        @buffers.admitted_bindings[..],
+        @buffers.admitted_functions[..],
+        @buffers.admitted_blocks[..],
+        @buffers.admitted_operations[..]
+    );
+    match index_outcome {
+        |pcc_psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } -> |fixtures|::require_ok(false),
+        |pcc_psi|::PsiExtractOutcome::Ok { index as owned_index } -> {
+            let baseline_verdict: |pcc_verify|::VerificationOutcome = |pcc_verify|::verify_native_body_with_index(
+                @owned_index,
+                @buffers.captured_text[..text_length],
+                @buffers.captured_witness[..witness_length]
+            );
+            |fixtures|::require_ok(
+                match baseline_verdict {
+                    |pcc_verify|::VerificationOutcome::Ok { report as _ } -> true,
+                    _ -> false
+                }
+            );
+
+            // Fail-closed negative twin: replace `fmov d0, x10` with `sub sp, sp, #64`
+            // (`0xD10103FF` LE = `[0xFF, 0x03, 0x01, 0xD1]`) and rehash witness seals.
+            buffers.captured_text[patch_offset] = 0xFFu8;
+            buffers.captured_text[patch_offset + 1u64] = 0x03u8;
+            buffers.captured_text[patch_offset + 2u64] = 0x01u8;
+            buffers.captured_text[patch_offset + 3u64] = 0xD1u8;
+            rehash_witness_outer_seals(@mutable buffers.captured_witness[..], witness_length, @buffers.captured_text[..text_length]);
+            let sp_tamper_verdict: |pcc_verify|::VerificationOutcome = |pcc_verify|::verify_native_body_with_index(
+                @owned_index,
+                @buffers.captured_text[..text_length],
+                @buffers.captured_witness[..witness_length]
+            );
+            |fixtures|::require_ok(
+                match sp_tamper_verdict {
+                    |pcc_verify|::VerificationOutcome::Failed { error } -> error in |pcc_verify|::NativePccError::StackPointerUnbalanced,
+                    _ -> false
+                }
+            );
+            |pcc_psi|::psi_index_release(move owned_index);
+        }
+    };
+}
+
+machine wc_e1_run_direct_emit(
+    buffers: @mutable WcE1DirectEmitBufs,
+    selected_profile: u8,
+    import_count: u64
+) -> |emit_driver|::EmittedNativeImage
+    requires import_count <= 4u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    buffers.emit_scratch = |emit_driver|::EmitScratch { .. };
+    |emit_driver|::emit_batch(
+        @mutable buffers.text_bytes[..],
+        @buffers.bound,
+        @buffers.import_entries[..import_count],
+        @buffers.import_names[..],
+        @buffers.import_params[..],
+        @buffers.bf_functions[..],
+        @buffers.bf_parameter_moves[..],
+        @buffers.bf_blocks[..],
+        @buffers.bf_instructions[..],
+        @buffers.bf_terminators[..],
+        @buffers.bf_trapping[..],
+        @buffers.bf_arg_rows[..],
+        selected_profile,
+        |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
+        @mutable buffers.emit_scratch,
+        @mutable buffers.functions[..],
+        @mutable buffers.function_offsets[..],
+        @mutable buffers.slot_calls[..],
+        @mutable buffers.call_patch_offsets[..],
+        @mutable buffers.calls[..],
+        @mutable buffers.nodes[..],
+        @mutable buffers.stack[..],
+        @mutable buffers.path[..],
+        @mutable buffers.contributors[..],
+        @mutable buffers.block_ids[..],
+        @mutable buffers.block_offsets[..],
+        @mutable buffers.patch_text_offsets[..],
+        @mutable buffers.patch_target_blocks[..],
+        @mutable buffers.patch_kinds[..],
+        @mutable buffers.patch_cond_codes[..],
+        @mutable buffers.flags_dead_after_cache[..],
+        @mutable buffers.signature_scratch[..],
+        @mutable buffers.container_scratch[..],
+        @mutable buffers.image_output[..],
+        0u64,
+        1u64
+    )
+}
+
+machine wc_e1_verify_direct_aliased_scan_x86(
+    buffers: @mutable WcE1DirectEmitBufs
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    buffers.bound = |bound_ir|::BoundFramedMachineProgram {
+        admitted: true,
+        refusal_code: |bound_ir|::ALLOC_OK,
+        target_arch: |bound_ir|::BOUND_ARCH_X86_64,
+        entry_machine_id: 1u64,
+        function_count: 1u64,
+        block_count: 1u64,
+        instruction_count: 3u64,
+        ..
+    };
+    buffers.bf_functions[0u64] = |emit_support|::simple_function(1u64, 1u64, 0u64, 1u64);
+    buffers.bf_blocks[0u64] = |emit_support|::bound_block(1u64, 0u64, 3u64);
+    buffers.bf_instructions[0u64] = |emit_support|::move_immediate(0u8, 4096u64);
+    buffers.bf_instructions[1u64] = |emit_support|::move_immediate(1u8, 8u64);
+    // Forced aliasing: destination == left_operand (rax == rax), with right_operand = rcx.
+    buffers.bf_instructions[2u64] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SCAN_BYTE_SEQUENCE,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        source_right_preg: 1u8,
+        auxiliary_kind: |abstract_ir|::SCAN_PRED_NO_NUL,
+        ..
+    };
+    buffers.bf_terminators[0u64] = |emit_support|::return_register(0u8);
+
+    // `cursor=r10` saved in xmm0, `byte=r11` saved in xmm1, aliased `temporary=rdx` saved in xmm2.
+    let movq_xmm2_rdx: [u8; 5] = [0x66u8, 0x48u8, 0x0Fu8, 0x6Eu8, 0xD2u8];
+    let movq_rdx_xmm2: [u8; 5] = [0x66u8, 0x48u8, 0x0Fu8, 0x7Eu8, 0xD2u8];
+    let push_r12: [u8; 2] = [0x41u8, 0x54u8];
+
+    let emitted_lhs: |emit_driver|::EmittedNativeImage = wc_e1_run_direct_emit(buffers, |profile|::PROFILE_LINUX_X64, 0u64);
+    |fixtures|::require_ok(emitted_lhs.admitted && emitted_lhs.status == |emit_driver|::EMIT_OK);
+    let lhs_len: u64 = emitted_lhs.text_byte_length;
+    |fixtures|::require_ok(lhs_len >= 16u64 && lhs_len <= 4096u64);
+    |fixtures|::require_ok(wc_e1_find_pattern_offset(@buffers.text_bytes[..lhs_len], @movq_xmm2_rdx[..], 0u64) < lhs_len);
+    |fixtures|::require_ok(wc_e1_find_pattern_offset(@buffers.text_bytes[..lhs_len], @movq_rdx_xmm2[..], 0u64) < lhs_len);
+    |fixtures|::require_ok(wc_e1_find_pattern_offset(@buffers.text_bytes[..lhs_len], @push_r12[..], 0u64) == lhs_len);
+
+    // Forced aliasing: destination == right_operand (rcx == rcx), with left_operand = rax.
+    buffers.bf_instructions[2u64].destination_preg = 1u8;
+    buffers.bf_terminators[0u64] = |emit_support|::return_register(1u8);
+    let emitted_rhs: |emit_driver|::EmittedNativeImage = wc_e1_run_direct_emit(buffers, |profile|::PROFILE_WINDOWS_X64, 0u64);
+    |fixtures|::require_ok(emitted_rhs.admitted && emitted_rhs.status == |emit_driver|::EMIT_OK);
+    let rhs_len: u64 = emitted_rhs.text_byte_length;
+    |fixtures|::require_ok(rhs_len >= 16u64 && rhs_len <= 4096u64);
+    |fixtures|::require_ok(wc_e1_find_pattern_offset(@buffers.text_bytes[..rhs_len], @movq_xmm2_rdx[..], 0u64) < rhs_len);
+    |fixtures|::require_ok(wc_e1_find_pattern_offset(@buffers.text_bytes[..rhs_len], @movq_rdx_xmm2[..], 0u64) < rhs_len);
+    |fixtures|::require_ok(wc_e1_find_pattern_offset(@buffers.text_bytes[..rhs_len], @push_r12[..], 0u64) == rhs_len);
+
+    // Forced Win64 volatile r10/r11 operands with destination == left_operand (r10 == r10, r11).
+    buffers.bf_instructions[0u64] = |emit_support|::move_immediate(10u8, 4096u64);
+    buffers.bf_instructions[1u64] = |emit_support|::move_immediate(11u8, 8u64);
+    buffers.bf_instructions[2u64].destination_preg = 10u8;
+    buffers.bf_instructions[2u64].source_left_preg = 10u8;
+    buffers.bf_instructions[2u64].source_right_preg = 11u8;
+    buffers.bf_terminators[0u64] = |emit_support|::return_register(10u8);
+    let emitted_r10: |emit_driver|::EmittedNativeImage = wc_e1_run_direct_emit(buffers, |profile|::PROFILE_WINDOWS_X64, 0u64);
+    |fixtures|::require_ok(emitted_r10.admitted && emitted_r10.status == |emit_driver|::EMIT_OK);
+    let r10_len: u64 = emitted_r10.text_byte_length;
+    |fixtures|::require_ok(r10_len >= 16u64 && r10_len <= 4096u64);
+    |fixtures|::require_ok(wc_e1_find_pattern_offset(@buffers.text_bytes[..r10_len], @movq_xmm2_rdx[..], 0u64) < r10_len);
+    |fixtures|::require_ok(wc_e1_find_pattern_offset(@buffers.text_bytes[..r10_len], @movq_rdx_xmm2[..], 0u64) < r10_len);
+    |fixtures|::require_ok(wc_e1_find_pattern_offset(@buffers.text_bytes[..r10_len], @push_r12[..], 0u64) == r10_len);
+
+    // Fail-closed negative twin: invalid destination `rsp` (4) must be refused.
+    buffers.bf_instructions[2u64].destination_preg = 4u8;
+    let refused_rsp: |emit_driver|::EmittedNativeImage = wc_e1_run_direct_emit(buffers, |profile|::PROFILE_LINUX_X64, 0u64);
+    |fixtures|::require_ok(!refused_rsp.admitted && refused_rsp.status == |emit_driver|::EMIT_REFUSAL_INVALID_PREG);
+}
+
+public machine test_native_pcc_byte_sequence_equal_and_scan_all_six_targets()
+    satisfies NativePccEndToEndTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |vm_pages|::allocate_zeroed::<WcE1AdmittedTestBufs>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
+            mutable buffers_page: |vm_pages|::PageBuffer<WcE1AdmittedTestBufs> = move raw_bufs;
+            let buffers_slice: @mutable [WcE1AdmittedTestBufs] = |vm_pages|::as_mut_slice::<WcE1AdmittedTestBufs>(@mutable buffers_page);
+            match buffers_slice.length >= 1u64 {
+                true -> {
+                    run_admitted_suite(@mutable buffers_slice[0u64]);
+                    |vm_pages|::release_plain::<WcE1AdmittedTestBufs>(move buffers_page);
+                },
+                false -> {
+                    |vm_pages|::release_plain::<WcE1AdmittedTestBufs>(move buffers_page);
+                    crash Trap;
+                }
+            }
+        }
+    };
+    match |vm_pages|::allocate_zeroed::<WcE1DirectEmitBufs>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_emit } -> {
+            mutable emit_page: |vm_pages|::PageBuffer<WcE1DirectEmitBufs> = move raw_emit;
+            let emit_slice: @mutable [WcE1DirectEmitBufs] = |vm_pages|::as_mut_slice::<WcE1DirectEmitBufs>(@mutable emit_page);
+            match emit_slice.length >= 1u64 {
+                true -> {
+                    wc_e1_verify_direct_aliased_scan_x86(@mutable emit_slice[0u64]);
+                    |vm_pages|::release_plain::<WcE1DirectEmitBufs>(move emit_page);
+                },
+                false -> {
+                    |vm_pages|::release_plain::<WcE1DirectEmitBufs>(move emit_page);
+                    crash Trap;
+                }
+            }
+        }
+    };
+
+    machine run_admitted_suite(
+        buffers: @mutable WcE1AdmittedTestBufs
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        // All 6 hosted targets: Linux/macOS/Windows x86-64 and ARM64.
+        // Windows x86-64 and macOS ARM64 run via the tamper helpers (which also
+        // verify the clean baseline end-to-end compile + Native PCC gate).
+        let baseline_targets: [u8; 4] = [
+            |profile|::PROFILE_LINUX_X64,
+            |profile|::PROFILE_MACOS_X64,
+            |profile|::PROFILE_LINUX_ARM64,
+            |profile|::PROFILE_WINDOWS_ARM64
+        ];
+        run_profile_loop(buffers, @baseline_targets[..], 0u64);
+        wc_e1_verify_byte_eq_tamper_x86(buffers, |profile|::PROFILE_WINDOWS_X64);
+        wc_e1_verify_byte_eq_tamper_a64(buffers, |profile|::PROFILE_MACOS_ARM64);
+    }
+
+    machine run_profile_loop(
+        buffers: @mutable WcE1AdmittedTestBufs,
+        targets: @[u8],
+        target_index: u64
+    )
+        requires target_index <= targets.length
+        terminates by targets.length - target_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match target_index < targets.length {
+            false -> {},
+            true -> {
+                let selected_profile: u8 = targets[target_index];
+                wc_e1_seed_byte_sequence_equal_program(buffers, selected_profile);
+                _ = wc_e1_run_admitted_with_pcc(buffers, selected_profile, 0u64, true);
+            }
+        };
+        transition target_index < targets.length {
+            false -> {},
+            true -> run_profile_loop(buffers, targets, target_index + 1u64)
+        }
+    }
+}
+
+machine wc_e1_seed_external_call_admitted(
+    buffers: @mutable WcE1AdmittedTestBufs,
+    selected_profile: u8,
+    argument_count: u64,
+    library_name: @[u8],
+    symbol_name: @[u8],
+    is_linux_syscall: bool8
+)
+    requires argument_count > 0u64 && argument_count <= 10u64
+    crashes? Trap
+{
+    let target_arch: u8 = wc_e1_target_arch_for_profile(selected_profile);
+    let total_ops: u32 = (argument_count + 1u64) as u32;
+    wc_e1_seed_base_admitted_program(buffers, target_arch, total_ops, total_ops, |abstract_ir|::SCALAR_TYPE_U64);
+    buffers.input_program.external_imports = |publication|::ExternalImportTable { .. };
+    let library_start: u64 = match library_name.length == 0u64 {
+        true -> 0u64,
+        false -> |publication|::append_external_import_name(@mutable buffers.input_program.external_imports, @mutable buffers.import_names[..], library_name)
+    };
+    let symbol_start: u64 = match symbol_name.length == 0u64 {
+        true -> 0u64,
+        false -> |publication|::append_external_import_name(@mutable buffers.input_program.external_imports, @mutable buffers.import_names[..], symbol_name)
+    };
+    |fixtures|::require_ok(library_start <= 256u64 && symbol_start <= 256u64 && library_name.length <= 256u64 && symbol_name.length <= 256u64);
+    buffers.input_program.external_imports.count = 1u64;
+    buffers.input_program.external_imports.param_len = argument_count;
+    fill_scalar_params(@mutable buffers.import_params[..], argument_count, 0u64);
+    buffers.import_entries[0u64] = |publication|::ExternalImportEntry {
+        boundary_id: 77u64,
+        library_start: library_start as u32,
+        library_len: library_name.length as u32,
+        symbol_start: symbol_start as u32,
+        symbol_len: symbol_name.length as u32,
+        param_start: 0u32,
+        param_count: argument_count as u32,
+        is_process_exit: false,
+        is_linux_syscall: is_linux_syscall,
+        syscall_number: 64u32
+    };
+    buffers.input_program.arguments.count = argument_count;
+    fill_const_args(buffers, argument_count, 0u64);
+    buffers.admitted_operations[argument_count] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_EXTERNAL,
+        psi_operation: argument_count + 1u64,
+        result_value_id: argument_count + 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        call_target_id: 0u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: argument_count as u32 },
+        ..
+    };
+
+    machine fill_scalar_params(
+        params: @mutable [u8],
+        count: u64,
+        index: u64
+    )
+        requires count <= 10u64 && index <= count && params.length >= 10u64
+        terminates by count - index
+    {
+        match index < count {
+            false -> {},
+            true -> {
+                params[index] = |publication|::EXTERNAL_PARAM_SCALAR;
+            }
+        };
+        transition index < count {
+            false -> {},
+            true -> fill_scalar_params(params, count, index + 1u64)
+        }
+    }
+
+    machine fill_const_args(
+        target_buffers: @mutable WcE1AdmittedTestBufs,
+        count: u64,
+        index: u64
+    )
+        requires count <= 10u64 && index <= count
+        terminates by count - index
+    {
+        match index < count {
+            false -> {},
+            true -> {
+                let value_id: u64 = index + 1u64;
+                target_buffers.admitted_operations[index] = wc_e1_const_u64_op(value_id, 100u64 + value_id);
+                target_buffers.admitted_arguments[index] = value_id as u32;
+            }
+        };
+        transition index < count {
+            false -> {},
+            true -> fill_const_args(target_buffers, count, index + 1u64)
+        }
+    }
+}
+
+machine wc_e1_verify_direct_a64_external_call_bounds(
+    buffers: @mutable WcE1DirectEmitBufs
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    buffers.bound = |bound_ir|::BoundFramedMachineProgram {
+        admitted: true,
+        refusal_code: |bound_ir|::ALLOC_OK,
+        target_arch: |bound_ir|::BOUND_ARCH_AARCH64,
+        entry_machine_id: 1u64,
+        function_count: 1u64,
+        block_count: 1u64,
+        instruction_count: 1u64,
+        scalar_calls: |bound_ir|::ScalarCallLayout {
+            register_count: 8u64,
+            registers: [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8],
+            ..
+        },
+        ..
+    };
+    buffers.bound.arguments.count = 10u64;
+    let library_name: @[u8] = "kernel32.dll";
+    let symbol_name: @[u8] = "ExtTenArgs";
+    let library_start: u64 = |publication|::append_external_import_name(
+        @mutable buffers.bound.external_imports,
+        @mutable buffers.import_names[..],
+        library_name
+    );
+    let symbol_start: u64 = |publication|::append_external_import_name(@mutable buffers.bound.external_imports, @mutable buffers.import_names[..], symbol_name);
+    |fixtures|::require_ok(library_start <= 256u64 && symbol_start <= 256u64);
+    buffers.bound.external_imports.count = 1u64;
+    buffers.bound.external_imports.param_len = 10u64;
+    fill_params_and_args(buffers, 0u64);
+    buffers.import_entries[0u64] = |publication|::ExternalImportEntry {
+        boundary_id: 88u64,
+        library_start: library_start as u32,
+        library_len: library_name.length as u32,
+        symbol_start: symbol_start as u32,
+        symbol_len: symbol_name.length as u32,
+        param_start: 0u32,
+        param_count: 10u32,
+        is_process_exit: false,
+        is_linux_syscall: false,
+        syscall_number: 0u32
+    };
+    buffers.bf_functions[0u64] = |bound_ir|::BoundFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        frame_size_bytes: 32u64,
+        spill_slot_count: 2u64,
+        outgoing_storage_bytes: 16u16,
+        has_calls: true,
+        ..
+    };
+    buffers.bf_blocks[0u64] = |emit_support|::bound_block(1u64, 0u64, 1u64);
+    buffers.bf_instructions[0u64] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
+        destination_preg: 0u8,
+        call_target_id: 0u64,
+        call_arg_start: 0u16,
+        call_arg_count: 10u16,
+        outgoing_bytes: 16u16,
+        ..
+    };
+    buffers.bf_terminators[0u64] = |emit_support|::return_register(0u8);
+
+    // Positive: valid 10-arg AArch64 external import with 16-byte aligned outgoing area.
+    let valid_ten: |emit_driver|::EmittedNativeImage = wc_e1_run_direct_emit(buffers, |profile|::PROFILE_WINDOWS_ARM64, 1u64);
+    |fixtures|::require_ok(valid_ten.admitted && valid_ten.status == |emit_driver|::EMIT_OK);
+    let ten_len: u64 = valid_ten.text_byte_length;
+    |fixtures|::require_ok(ten_len >= 24u64 && ten_len <= 4096u64);
+    // Verify stack marshaling balances `sub sp, sp, #128` -> `add sp, sp, #128` BEFORE `blr x16`.
+    let sub_sp_128: [u8; 4] = [0xFFu8, 0x03u8, 0x02u8, 0xD1u8];
+    let add_sp_128: [u8; 4] = [0xFFu8, 0x03u8, 0x02u8, 0x91u8];
+    let blr_x16: [u8; 4] = [0x00u8, 0x02u8, 0x3Fu8, 0xD6u8];
+    let sub_off: u64 = wc_e1_find_pattern_offset(@buffers.text_bytes[..ten_len], @sub_sp_128[..], 0u64);
+    let add_off: u64 = wc_e1_find_pattern_offset(@buffers.text_bytes[..ten_len], @add_sp_128[..], 0u64);
+    let blr_off: u64 = wc_e1_find_pattern_offset(@buffers.text_bytes[..ten_len], @blr_x16[..], 0u64);
+    |fixtures|::require_ok(sub_off < add_off && add_off < blr_off && blr_off < ten_len);
+
+    // Negative 1: >8 args with outgoing_bytes == 0 must fail closed.
+    buffers.bf_instructions[0u64].outgoing_bytes = 0u16;
+    let bad_zero_out: |emit_driver|::EmittedNativeImage = wc_e1_run_direct_emit(buffers, |profile|::PROFILE_WINDOWS_ARM64, 1u64);
+    |fixtures|::require_ok(!bad_zero_out.admitted);
+
+    // Negative 2: unaligned outgoing_bytes (8) must fail closed.
+    buffers.bf_instructions[0u64].outgoing_bytes = 8u16;
+    let bad_unaligned: |emit_driver|::EmittedNativeImage = wc_e1_run_direct_emit(buffers, |profile|::PROFILE_WINDOWS_ARM64, 1u64);
+    |fixtures|::require_ok(!bad_unaligned.admitted);
+
+    // Negative 3: outgoing_bytes (32) exceeding frame outgoing_storage_bytes (16) must fail closed.
+    buffers.bf_instructions[0u64].outgoing_bytes = 32u16;
+    let bad_oversized: |emit_driver|::EmittedNativeImage = wc_e1_run_direct_emit(buffers, |profile|::PROFILE_WINDOWS_ARM64, 1u64);
+    |fixtures|::require_ok(!bad_oversized.admitted);
+
+    // Negative 4: <=8 args with non-zero outgoing_bytes (16) must fail closed.
+    buffers.bf_instructions[0u64].call_arg_count = 4u16;
+    buffers.bf_instructions[0u64].outgoing_bytes = 16u16;
+    let bad_spurious_out: |emit_driver|::EmittedNativeImage = wc_e1_run_direct_emit(buffers, |profile|::PROFILE_WINDOWS_ARM64, 1u64);
+    |fixtures|::require_ok(!bad_spurious_out.admitted);
+
+    // Negative 5: Linux AArch64 syscall with >6 args (7 reg args or 10 stacked args) must fail closed.
+    buffers.import_entries[0u64].is_linux_syscall = true;
+    buffers.import_entries[0u64].syscall_number = 64u32;
+    buffers.bf_instructions[0u64].call_arg_count = 7u16;
+    buffers.bf_instructions[0u64].outgoing_bytes = 0u16;
+    let bad_syscall_seven: |emit_driver|::EmittedNativeImage = wc_e1_run_direct_emit(buffers, |profile|::PROFILE_LINUX_ARM64, 1u64);
+    |fixtures|::require_ok(!bad_syscall_seven.admitted);
+
+    buffers.bf_instructions[0u64].call_arg_count = 10u16;
+    buffers.bf_instructions[0u64].outgoing_bytes = 16u16;
+    let bad_syscall_ten: |emit_driver|::EmittedNativeImage = wc_e1_run_direct_emit(buffers, |profile|::PROFILE_LINUX_ARM64, 1u64);
+    |fixtures|::require_ok(!bad_syscall_ten.admitted);
+
+    machine fill_params_and_args(
+        target_buffers: @mutable WcE1DirectEmitBufs,
+        index: u64
+    )
+        requires index <= 10u64
+        terminates by 10u64 - index
+    {
+        match index < 10u64 {
+            false -> {},
+            true -> {
+                target_buffers.import_params[index] = |publication|::EXTERNAL_PARAM_SCALAR;
+                target_buffers.bf_arg_rows[index] = match index < 8u64 {
+                    true ->
+                        |bound_ir|::CallArgument {
+                            preg: index as u8,
+                            spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+                            target: |bound_ir|::ScalarInput { register: index as u8, bytes: 8u8, .. },
+                            ..
+                        },
+                    false ->
+                        |bound_ir|::CallArgument {
+                            preg: (index - 8u64) as u8,
+                            spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+                            target: |bound_ir|::ScalarInput {
+                                register: |bound_ir|::PHYS_REG_NONE,
+                                offset: ((index - 8u64) * 8u64) as u16,
+                                bytes: 8u8,
+                                ..
+                            },
+                            ..
+                        }
+                };
+            }
+        };
+        transition index < 10u64 {
+            false -> {},
+            true -> fill_params_and_args(target_buffers, index + 1u64)
+        }
+    }
+}
+
+public machine test_native_pcc_aarch64_external_call_ten_args_and_fail_closed()
+    satisfies NativePccEndToEndTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |vm_pages|::allocate_zeroed::<WcE1AdmittedTestBufs>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
+            mutable buffers_page: |vm_pages|::PageBuffer<WcE1AdmittedTestBufs> = move raw_bufs;
+            let buffers_slice: @mutable [WcE1AdmittedTestBufs] = |vm_pages|::as_mut_slice::<WcE1AdmittedTestBufs>(@mutable buffers_page);
+            match buffers_slice.length >= 1u64 {
+                true -> {
+                    run_ten_arg_end_to_end(@mutable buffers_slice[0u64]);
+                    |vm_pages|::release_plain::<WcE1AdmittedTestBufs>(move buffers_page);
+                },
+                false -> {
+                    |vm_pages|::release_plain::<WcE1AdmittedTestBufs>(move buffers_page);
+                    crash Trap;
+                }
+            }
+        }
+    };
+    match |vm_pages|::allocate_zeroed::<WcE1DirectEmitBufs>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_emit } -> {
+            mutable emit_page: |vm_pages|::PageBuffer<WcE1DirectEmitBufs> = move raw_emit;
+            let emit_slice: @mutable [WcE1DirectEmitBufs] = |vm_pages|::as_mut_slice::<WcE1DirectEmitBufs>(@mutable emit_page);
+            match emit_slice.length >= 1u64 {
+                true -> {
+                    wc_e1_verify_direct_a64_external_call_bounds(@mutable emit_slice[0u64]);
+                    |vm_pages|::release_plain::<WcE1DirectEmitBufs>(move emit_page);
+                },
+                false -> {
+                    |vm_pages|::release_plain::<WcE1DirectEmitBufs>(move emit_page);
+                    crash Trap;
+                }
+            }
+        }
+    };
+
+    machine run_ten_arg_end_to_end(
+        buffers: @mutable WcE1AdmittedTestBufs
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        // Positive 1: 8-arg AArch64 external call on Windows ARM64 (PE64) through all 5 stages + Native PCC.
+        wc_e1_seed_external_call_admitted(buffers, |profile|::PROFILE_WINDOWS_ARM64, 8u64, "kernel32.dll", "ExtEightArgs", false);
+        _ = wc_e1_run_admitted_with_pcc(buffers, |profile|::PROFILE_WINDOWS_ARM64, 1u64, true);
+
+        // Positive 2: 8-arg AArch64 external call on macOS ARM64 (Mach-O) through all 5 stages + Native PCC.
+        wc_e1_seed_external_call_admitted(buffers, |profile|::PROFILE_MACOS_ARM64, 8u64, "/usr/lib/libSystem.B.dylib", "_ext_eight_args", false);
+        _ = wc_e1_run_admitted_with_pcc(buffers, |profile|::PROFILE_MACOS_ARM64, 1u64, true);
+
+        // Negative: 10-arg Linux ARM64 syscall must be refused fail-closed.
+        wc_e1_seed_external_call_admitted(buffers, |profile|::PROFILE_LINUX_ARM64, 10u64, "", "", true);
+        _ = wc_e1_run_admitted_with_pcc(buffers, |profile|::PROFILE_LINUX_ARM64, 1u64, false);
     }
 }
