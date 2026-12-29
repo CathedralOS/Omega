@@ -1,8 +1,7 @@
 # MAX_*, CANONICAL_MAX_* and TIER_* declarations in source/**/*.omg, keyed by file and symbol.
 # Counts may only fall. Use DynamicBuffer for variable-size storage (AGENTS.md).
 # Written by `./target/release/xtask check-rules --update-fixed-capacity`.
-# Total declarations: 71
-1 source/application/project_build/source_to_native/application_image.omg::MAX_ARTIFACT_BYTES
+# Total declarations: 64
 1 source/subsystems/compiler/psi-to-code/representations/abstract-operations/abstract_operation_program.omg::MAX_ABSTRACT_VREGS
 1 source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/bound_framed_machine_program.omg::MAX_BOUND_BLOCKS
 1 source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/bound_framed_machine_program.omg::MAX_BOUND_FUNCTIONS
@@ -21,11 +20,6 @@
 1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg::CANONICAL_MAX_DECL_MIXED_PARAMS
 1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg::CANONICAL_MAX_STRUCT_OPS
 1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg::MAX_BLOCKS
-1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg::MAX_BLOCK_PARAMS
-1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg::MAX_BYTE_LITERAL_POOL
-1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg::MAX_COLD_PROOFS
-1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg::MAX_COLD_RECORD_RESULTS
-1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg::MAX_COLD_RUNTIME_INDICES
 1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/module_catalog.omg::MAX_CALLING_POLICY_REQUESTS
 1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/module_catalog.omg::MAX_MACHINES
 1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/module_catalog.omg::MAX_OPERATIONS
@@ -72,4 +66,3 @@
 1 source/subsystems/compiler/source-to-psi/representations/prepared-source/prepared_syntax_side_table.omg::MAX_SPEC_ARGS
 1 source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/resolved_syntax_side_table.omg::MAX_SYMBOLS
 1 source/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices/typed_syntax_side_table.omg::MAX_TYPED_SYMBOLS
-1 source/subsystems/interpreter/memory/storage.omg::MAX_PATH_DEPTH

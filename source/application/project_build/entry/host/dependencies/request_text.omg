@@ -18,7 +18,7 @@ machine readable(
             interpreter.byte_arena_used <= interpreter.byte_arena.length && view.offset <= interpreter.byte_arena_used && view.len <= interpreter.byte_arena_used - view.offset,
         _ ->
             view.kind == |storage|::PLACE_ELEM_VIEW && view.root_id != 0 && view.root_id <= interpreter.next_root_id && view.len <= 18446744073709551615u64 - view.offset
-                && (view.path.len as u64) < |storage|::MAX_PATH_DEPTH
+                && (view.path.len as u64) < |storage|::CANONICAL_PATH_SEGMENTS
     }
 }
 

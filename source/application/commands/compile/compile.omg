@@ -2013,10 +2013,10 @@ machine batch_windows(
         request.mode in |compile|::ProjectBuildModeKind::Check && !request.verify && !request.tests && !request.compare_tests -> BatchWindows { .. },
         _ ->
             BatchWindows {
-                artifact_end: |executable|::MAX_ARTIFACT_BYTES,
+                artifact_end: |executable|::INITIAL_ARTIFACT_BYTES,
                 capacity: match retain {
-                    true -> |executable|::MAX_ARTIFACT_BYTES + |executable|::MAX_ARTIFACT_BYTES,
-                    false -> |executable|::MAX_ARTIFACT_BYTES
+                    true -> |executable|::INITIAL_ARTIFACT_BYTES + |executable|::INITIAL_ARTIFACT_BYTES,
+                    false -> |executable|::INITIAL_ARTIFACT_BYTES
                 },
                 ..
             }

@@ -122,7 +122,7 @@ machine allocate_and_run<'a>(
                     |test_entries|::GroupRunResult::DiscoveryFailed
                 },
                 |decode|::Allocation::Ready { storage as owned_scratch } ->
-                    match |dynamic_buffer|::allocate_zeroed::<u8>(|executable|::MAX_ARTIFACT_BYTES) {
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(|executable|::INITIAL_ARTIFACT_BYTES) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |decode|::release(move owned_scratch);
                             |vm_pages|::release_plain::<StreamBuffers>(move storage);

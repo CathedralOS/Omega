@@ -67,7 +67,7 @@ use read_file.omg as input;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 
 public const DEFAULT_PSI_WORK_BUDGET: u64 = |exec_policy|::DEFAULT_PSI_WORK_ALLOWANCE;
-const RUN_ARTIFACT_INITIAL_BYTES: u64 = |executable|::MAX_ARTIFACT_BYTES;
+const RUN_ARTIFACT_INITIAL_BYTES: u64 = |executable|::INITIAL_ARTIFACT_BYTES;
 
 // Keep invocation options and their owned Product scope together through
 // selection and publication. Only guest entry may install its directories.

@@ -2079,7 +2079,7 @@ machine verify_scalar_program_bodies_small(
     mutable local_args: [u64; 4096];
     mutable local_blocks: [|scalar_body|::ScalarBlock; 1024];
     mutable local_bparams: [|scalar_body|::ScalarValue; 2048];
-    mutable local_lits: [u8; |scalar_body|::MAX_BYTE_LITERAL_POOL];
+    mutable local_lits: [u8; |scalar_body|::DEFAULT_BYTE_LITERAL_POOL_BYTES];
     mutable local_recs: [|inputs|::Input; 1024];
     mutable local_proofs: [[u64; 4]; 1024];
     mutable local_rts: [|scalar_body|::RuntimeIndex; 1024];
@@ -2161,7 +2161,7 @@ machine verify_scalar_program_bodies_large(
     mutable local_args: [u64; STACK_LARGE_BODY_ARGS];
     mutable local_blocks: [|scalar_body|::ScalarBlock; STACK_LARGE_BODY_BLOCKS];
     mutable local_bparams: [|scalar_body|::ScalarValue; STACK_LARGE_BODY_BPARAMS];
-    mutable local_lits: [u8; |scalar_body|::MAX_BYTE_LITERAL_POOL];
+    mutable local_lits: [u8; |scalar_body|::DEFAULT_BYTE_LITERAL_POOL_BYTES];
     mutable local_recs: [|inputs|::Input; 1024];
     mutable local_proofs: [[u64; 4]; STACK_LARGE_BODY_COLD];
     mutable local_rts: [|scalar_body|::RuntimeIndex; STACK_LARGE_BODY_COLD];

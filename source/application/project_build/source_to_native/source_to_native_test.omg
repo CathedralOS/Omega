@@ -24,8 +24,8 @@ use {build_inputs_package_selection_and_generated}/package_selection_and_contrac
 public data SourceToNativeTestBuffers [linear] {
     application_workspace: |application|::Workspace;
     retained: |application|::SharedPsi;
-    artifact_buf: [u8; |application|::MAX_ARTIFACT_BYTES];
-    retained_bytes: [u8; |application|::MAX_ARTIFACT_BYTES];
+    artifact_buf: [u8; |application|::INITIAL_ARTIFACT_BYTES];
+    retained_bytes: [u8; |application|::INITIAL_ARTIFACT_BYTES];
     image_output: [u8; |application|::INITIAL_IMAGE_BYTES];
 }
 
@@ -1540,7 +1540,7 @@ public machine test_portable_batch_compares_the_complete_written_prefix(
         @mutable buffers.retained,
         @mutable buffers.retained_bytes[..],
         @buffers.artifact_buf[..],
-        |application|::MAX_ARTIFACT_BYTES + 1,
+        |application|::INITIAL_ARTIFACT_BYTES + 1,
         manifest
     ));
     require_ok(buffers.retained.length == 0);

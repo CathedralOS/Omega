@@ -284,8 +284,8 @@ machine read_owned_medium(
     cold_frame_guard[0] = bytes.length;
     mutable ids: [|prefix|::IdentitySlot; 32768];
     mutable block_rows: [|scalar|::ScalarBlock; 2048];
-    mutable block_params: [|scalar|::ScalarValue; |scalar|::MAX_BLOCK_PARAMS];
-    mutable block_literals: [u8; |scalar|::MAX_BYTE_LITERAL_POOL];
+    mutable block_params: [|scalar|::ScalarValue; |scalar|::DEFAULT_BLOCK_PARAM_SLOTS];
+    mutable block_literals: [u8; |scalar|::DEFAULT_BYTE_LITERAL_POOL_BYTES];
     mutable record_rows: [|inputs|::Input; 1024];
     mutable proof_rows: [[u64; 4]; 1024];
     mutable rt_rows: [|scalar|::RuntimeIndex; 1024];
@@ -362,7 +362,7 @@ machine read_owned_large(
     mutable ids: [|prefix|::IdentitySlot; STACK_LARGE_IDENTITIES];
     mutable block_rows: [|scalar|::ScalarBlock; STACK_LARGE_BLOCKS];
     mutable block_params: [|scalar|::ScalarValue; STACK_LARGE_BLOCK_PARAMS];
-    mutable block_literals: [u8; |scalar|::MAX_BYTE_LITERAL_POOL];
+    mutable block_literals: [u8; |scalar|::DEFAULT_BYTE_LITERAL_POOL_BYTES];
     mutable record_rows: [|inputs|::Input; STACK_LARGE_COLD_ROWS];
     mutable proof_rows: [[u64; 4]; STACK_LARGE_COLD_ROWS];
     mutable rt_rows: [|scalar|::RuntimeIndex; STACK_LARGE_COLD_ROWS];
@@ -6139,8 +6139,8 @@ machine within_work(
                 true -> parameters,
                 _ -> operations
             };
-            let max_capacity: u64 = match supplied < |scalar|::MAX_BLOCK_PARAMS {
-                true -> |scalar|::MAX_BLOCK_PARAMS,
+            let max_capacity: u64 = match supplied < |scalar|::DEFAULT_BLOCK_PARAM_SLOTS {
+                true -> |scalar|::DEFAULT_BLOCK_PARAM_SLOTS,
                 _ -> supplied
             };
             let side: u64 = match max_in_payload < max_capacity {

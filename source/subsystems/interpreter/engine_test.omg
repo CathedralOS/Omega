@@ -6510,8 +6510,8 @@ public machine test_store_payload_respects_the_destination_window(
     require_ok(|storage|::byte_field_get(@bufs.vm, 1, left).found);
     require_ok(!|storage|::store_payload(@mutable bufs.vm, 2, root, 1, left, false) && |storage|::store_payload(@mutable bufs.vm, 1, left, 3, root, false));
     require_ok(|storage|::byte_field_get(@bufs.vm, 3, root).found);
-    let full: |storage|::PathKey = append_field_chain(root, |storage|::MAX_PATH_DEPTH, 1);
-    require_ok(|storage|::path_is_valid(@full) && full.len as u64 == |storage|::MAX_PATH_DEPTH);
+    let full: |storage|::PathKey = append_field_chain(root, |storage|::CANONICAL_PATH_SEGMENTS, 1);
+    require_ok(|storage|::path_is_valid(@full) && full.len as u64 == |storage|::CANONICAL_PATH_SEGMENTS);
     require_ok(!|storage|::store_payload(@mutable bufs.vm, 1, root, 4, full, false) && !|storage|::cell_get(@bufs.vm, 4, full).found);
     require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|storage|::ByteFieldCell>(@mutable bufs.vm.byte_fields, 4096u64));
     bufs.vm.byte_field_count = 4096u64;
@@ -7771,7 +7771,7 @@ public machine test_path_key_overflow_and_rejected_segments(
     let leaf: |storage|::PathKey = |storage|::path_append(parent, |storage|::SEG_KIND_INDEX, |storage|::MAX_U64);
     let sibling: |storage|::PathKey = |storage|::path_append(parent, |storage|::SEG_KIND_INDEX, 4294967295);
     let other: |storage|::PathKey = |storage|::path_append(parent, |storage|::SEG_KIND_CASE, |storage|::MAX_U64);
-    require_ok(|storage|::path_is_valid(@leaf) && leaf.len as u64 == |storage|::MAX_PATH_DEPTH);
+    require_ok(|storage|::path_is_valid(@leaf) && leaf.len as u64 == |storage|::CANONICAL_PATH_SEGMENTS);
     require_ok(!|storage|::path_equal_ref(@leaf, @sibling) && !|storage|::path_equal_ref(@leaf, @other));
     require_ok(|storage|::has_prefix_ref(@leaf, @parent) && !|storage|::has_prefix_ref(@parent, @leaf));
     |storage|::reset_interpreter_state(@mutable bufs.vm);

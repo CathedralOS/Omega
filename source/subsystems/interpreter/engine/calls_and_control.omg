@@ -379,7 +379,7 @@ machine eval_case_field_payloads_loop(
                     let ident: u64 = |structural_operations|::resolve_case_field_identity(interpreter, owner_type, active_case, field_id_read.value);
                     let fpath: |storage|::PathKey = |indexing|::scalar_field_path(base_path, true, ident);
                     let cell: |storage|::ScalarLookupResult = |storage|::cell_get(interpreter, root_id, fpath);
-                    match cell.found && ident != 4294967296u64 && (base_path.len as u64) < |storage|::MAX_PATH_DEPTH {
+                    match cell.found && ident != 4294967296u64 && (base_path.len as u64) < |storage|::CANONICAL_PATH_SEGMENTS {
                         false -> false,
                         true -> {
                             match |storage|::opt_set_at::<|scalar_values|::ScalarVal>(@mutable interpreter.tmp_scalars, index, cell.val) {

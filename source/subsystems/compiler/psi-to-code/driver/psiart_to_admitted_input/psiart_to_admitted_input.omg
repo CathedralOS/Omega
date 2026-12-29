@@ -4110,9 +4110,9 @@ public machine inspect_and_lower_to_admitted(
         && ad_ev_idx.length <= 4294967295u64
         && ad_ev_rows.length <= 4294967295u64
 {
-    let literal_capacity: u64 = match artifact_bytes.length > |scalar_body|::MAX_BYTE_LITERAL_POOL {
+    let literal_capacity: u64 = match artifact_bytes.length > |scalar_body|::DEFAULT_BYTE_LITERAL_POOL_BYTES {
         true -> artifact_bytes.length,
-        false -> |scalar_body|::MAX_BYTE_LITERAL_POOL
+        false -> |scalar_body|::DEFAULT_BYTE_LITERAL_POOL_BYTES
     };
     let selected_outcome: BlockTranslationStatus = match alloc_direct_decode_buffers(
             nonzero_cap(ad_fns.length),

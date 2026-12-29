@@ -244,7 +244,7 @@ public machine write(
 ) -> bool8 {
     let shape: |storage|::ArrayShape = |storage|::lookup_array_shape(vm, array_type);
     let outcome: bool8 = match {
-        root == 0 || root != vm.next_root_id || (array.len as u64) + 3 > |storage|::MAX_PATH_DEPTH -> false,
+        root == 0 || root != vm.next_root_id || (array.len as u64) + 3 > |storage|::CANONICAL_PATH_SEGMENTS -> false,
         shape.element == 0 || shape.extent != input.length -> false,
         _ -> {
             let binding: Binding = bind(semantic, identities, records, shape.element);

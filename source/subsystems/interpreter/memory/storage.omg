@@ -31,7 +31,7 @@ use record_requests.omg as requests;
 // Match the canonical structural segment window in operation_encoding.omg.
 // Four bits per kind fit the entire window in one word. Keep identities
 // full width, including runtime indices and case identities.
-public const MAX_PATH_DEPTH: u64 = 16u64;
+public const CANONICAL_PATH_SEGMENTS: u64 = |places|::PL_MAX_SEGMENTS;
 public const PATH_OVERFLOW_LEN: u8 = 255u8;
 
 public const CLEANUP_NONE: u8 = 0u8;
@@ -2002,7 +2002,7 @@ machine path_tag(
     tags: u64,
     index: u64
 ) -> u8
-    requires index < MAX_PATH_DEPTH
+    requires index < CANONICAL_PATH_SEGMENTS
 {
     (|scalar_values|::wshr64(tags, (index * 4) as u8) & 15u64) as u8
 }
@@ -2023,7 +2023,7 @@ machine push_segment(
     id: u64
 ) {
     let index: u64 = target_path.len as u64;
-    match index < MAX_PATH_DEPTH && index < target_path.ids.length && tag >= SEG_KIND_FIELD && tag <= SEG_KIND_CASE_FIELD {
+    match index < CANONICAL_PATH_SEGMENTS && index < target_path.ids.length && tag >= SEG_KIND_FIELD && tag <= SEG_KIND_CASE_FIELD {
         false -> {
             target_path.len = PATH_OVERFLOW_LEN;
         },
@@ -2057,7 +2057,7 @@ public machine invalid_path(
 public machine path_is_valid(
     path: @PathKey
 ) -> bool8 {
-    (path.len as u64) <= MAX_PATH_DEPTH
+    (path.len as u64) <= CANONICAL_PATH_SEGMENTS
 }
 
 public machine path_append(
@@ -2075,7 +2075,7 @@ public machine path_concat_loop(
     right: PathKey,
     index: u64
 ) -> PathKey
-    requires index <= MAX_PATH_DEPTH
+    requires index <= CANONICAL_PATH_SEGMENTS
 {
     let outcome: PathKey = match {
         !path_is_valid(@left) || !path_is_valid(@right) -> invalid_path(),
@@ -2092,7 +2092,7 @@ public machine path_concat_loop(
 machine path_tag_mask(
     length: u8
 ) -> u64 {
-    let outcome: u64 = match (length as u64) < MAX_PATH_DEPTH {
+    let outcome: u64 = match (length as u64) < CANONICAL_PATH_SEGMENTS {
         true -> |scalar_values|::wshl64(1u64, ((length as u64) * 4) as u8) -| 1u64,
         false -> MAX_U64
     };
@@ -2104,12 +2104,12 @@ machine same_ids(
     prefix: @PathKey,
     index: u64
 ) -> bool8
-    requires index <= MAX_PATH_DEPTH
-    terminates by MAX_PATH_DEPTH - index
+    requires index <= CANONICAL_PATH_SEGMENTS
+    terminates by CANONICAL_PATH_SEGMENTS - index
 {
     transition {
         index >= (prefix.len as u64) -> true,
-        index >= MAX_PATH_DEPTH || index >= full.ids.length || index >= prefix.ids.length -> false,
+        index >= CANONICAL_PATH_SEGMENTS || index >= full.ids.length || index >= prefix.ids.length -> false,
         full.ids[index] != prefix.ids[index] -> false,
         _ -> same_ids(full, prefix, index + 1)
     }
@@ -3173,7 +3173,7 @@ public machine vacant_home(
     let cells: @[LeafCell] = cell_storage(vm);
     let outcome: bool8 = match {
         place.kind != PLACE_HOME || place.type_id == 0 || place.root_id == 0 || place.root_id > vm.next_root_id -> false,
-        (place.path.len as u64) > MAX_PATH_DEPTH || vm.cell_count > cells.length -> false,
+        (place.path.len as u64) > CANONICAL_PATH_SEGMENTS || vm.cell_count > cells.length -> false,
         _ -> !cell_lookup_fast(vm, place.root_id, @place.path, vm.cell_count).found
     };
     outcome
@@ -3259,7 +3259,7 @@ public machine append_initial_scalar(
     reaches |virtual_memory|::OsPageMemory
 {
     let leaf: LeafCell = LeafCell { root_id: root_id, path: path, val: value, .. };
-    root_id != 0 && root_id == vm.next_root_id && vm.frame_depth == 0 && (path.len as u64) <= MAX_PATH_DEPTH && append_leaf_ref(vm, @leaf)
+    root_id != 0 && root_id == vm.next_root_id && vm.frame_depth == 0 && (path.len as u64) <= CANONICAL_PATH_SEGMENTS && append_leaf_ref(vm, @leaf)
 }
 
 public machine append_initial_case(
@@ -3270,7 +3270,7 @@ public machine append_initial_case(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    root_id != 0 && root_id == vm.next_root_id && vm.frame_depth == 0 && (path.len as u64) <= MAX_PATH_DEPTH && case_id != 0 && append_case(
+    root_id != 0 && root_id == vm.next_root_id && vm.frame_depth == 0 && (path.len as u64) <= CANONICAL_PATH_SEGMENTS && case_id != 0 && append_case(
         vm,
         CaseCell { root_id: root_id, path: path, case_id: case_id }
     )
@@ -3587,7 +3587,7 @@ public machine opaque_identity(
     let cells: @[LeafCell] = cell_storage(vm);
     let outcome: u64 = match {
         binding.kind != PLACE_HOME || binding.root_id == 0 || binding.root_id > vm.next_root_id || binding.type_id == 0 -> 0,
-        count > cells.length || (binding.path.len as u64) > MAX_PATH_DEPTH -> 0,
+        count > cells.length || (binding.path.len as u64) > CANONICAL_PATH_SEGMENTS -> 0,
         _ -> {
             let found: IndexLookupResult = cell_lookup_fast(vm, binding.root_id, @binding.path, count);
             match found.found && found.index < cells.length && cells[found.index].opaque_type == binding.type_id {
@@ -4023,7 +4023,7 @@ machine fits_at_destination_ref(
     source: @PathKey,
     destination: @PathKey
 ) -> bool8 {
-    path_is_valid(path) && path_is_valid(source) && path_is_valid(destination) && (destination.len as u64) + ((path.len as u64) -| (source.len as u64)) <= MAX_PATH_DEPTH
+    path_is_valid(path) && path_is_valid(source) && path_is_valid(destination) && (destination.len as u64) + ((path.len as u64) -| (source.len as u64)) <= CANONICAL_PATH_SEGMENTS
 }
 
 machine path_append_suffix_in_place(
@@ -4031,14 +4031,14 @@ machine path_append_suffix_in_place(
     full: @PathKey,
     index: u64
 )
-    requires index <= MAX_PATH_DEPTH
-    terminates by MAX_PATH_DEPTH - index
+    requires index <= CANONICAL_PATH_SEGMENTS
+    terminates by CANONICAL_PATH_SEGMENTS - index
 {
     match {
         !path_is_valid(destination) || !path_is_valid(full) -> {
             destination.len = PATH_OVERFLOW_LEN;
         },
-        index >= (full.len as u64) || index >= MAX_PATH_DEPTH -> {},
+        index >= (full.len as u64) || index >= CANONICAL_PATH_SEGMENTS -> {},
         _ -> {
             push_segment(destination, path_tag(full.tags, index), path_id_at(full, index));
             path_append_suffix_in_place(destination, full, index + 1)
@@ -4053,7 +4053,7 @@ machine find_next_root_cell(
     index: u64,
     end: u64
 ) -> u64
-    requires index <= end && end <= cells.length && (source_prefix.len as u64) <= MAX_PATH_DEPTH
+    requires index <= end && end <= cells.length && (source_prefix.len as u64) <= CANONICAL_PATH_SEGMENTS
     ensures result >= index && result <= end
     terminates by end - index
 {
@@ -4079,7 +4079,7 @@ machine copy_subtree_cells_loop(
     end_index: u64
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
-    requires index <= end_index && (source_prefix.len as u64) <= MAX_PATH_DEPTH
+    requires index <= end_index && (source_prefix.len as u64) <= CANONICAL_PATH_SEGMENTS
     terminates by end_index - index
 {
     let outcome: bool8 = match index >= end_index {
@@ -4145,7 +4145,7 @@ public machine store_payload(
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
-        src_root == 0 || dst_root == 0 || (src_prefix.len as u64) > MAX_PATH_DEPTH || (dst_prefix.len as u64) > MAX_PATH_DEPTH -> false,
+        src_root == 0 || dst_root == 0 || (src_prefix.len as u64) > CANONICAL_PATH_SEGMENTS || (dst_prefix.len as u64) > CANONICAL_PATH_SEGMENTS -> false,
         src_root == dst_root && path_equal(src_prefix, dst_prefix) -> replace,
         src_root == dst_root && (has_prefix(src_prefix, dst_prefix) || has_prefix(dst_prefix, src_prefix)) -> false,
         _ -> {
@@ -5015,7 +5015,7 @@ public machine copy_payload(
     let cell_span: FieldRange = root_cell_span(vm, src_root, cells);
     let case_span: FieldRange = root_case_span(vm, src_root, cases);
     let view_span: FieldRange = root_view_span(vm, src_root, views);
-    let outcome: bool8 = match (src_prefix.len as u64) <= MAX_PATH_DEPTH && cells <= |dynamic_buffer|::len::<LeafCell>(@vm.cells) && cases <= opt_len::<CaseCell>(@vm.cases)
+    let outcome: bool8 = match (src_prefix.len as u64) <= CANONICAL_PATH_SEGMENTS && cells <= |dynamic_buffer|::len::<LeafCell>(@vm.cells) && cases <= opt_len::<CaseCell>(@vm.cases)
             && views <= |dynamic_buffer|::len::<ByteFieldCell>(@vm.byte_fields) {
         false -> false,
         true ->
@@ -5087,7 +5087,7 @@ public machine copy_subtree_cells(
 {
     let original_count: u64 = vm.cell_count;
     let cell_span: FieldRange = root_cell_span(vm, src_root, original_count);
-    let outcome: bool8 = match original_count <= |dynamic_buffer|::len::<LeafCell>(@vm.cells) && (src_prefix.len as u64) <= MAX_PATH_DEPTH {
+    let outcome: bool8 = match original_count <= |dynamic_buffer|::len::<LeafCell>(@vm.cells) && (src_prefix.len as u64) <= CANONICAL_PATH_SEGMENTS {
         false -> false,
         true ->
             cell_span.start == cell_span.end || copy_subtree_cells_loop(vm, src_root, @src_prefix, dst_root, @dst_prefix, false, cell_span.start, cell_span.end)
@@ -5102,7 +5102,7 @@ machine find_next_root_case(
     index: u64,
     end: u64
 ) -> u64
-    requires index <= end && end <= cases.length && (source_prefix.len as u64) <= MAX_PATH_DEPTH
+    requires index <= end && end <= cases.length && (source_prefix.len as u64) <= CANONICAL_PATH_SEGMENTS
     ensures result >= index && result <= end
     terminates by end - index
 {
@@ -5128,7 +5128,7 @@ machine copy_subtree_cases_loop(
     original_count: u64
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
-    requires index <= original_count && (source_prefix.len as u64) <= MAX_PATH_DEPTH
+    requires index <= original_count && (source_prefix.len as u64) <= CANONICAL_PATH_SEGMENTS
     terminates by original_count - index
 {
     let outcome: bool8 = match index >= original_count {
@@ -5186,7 +5186,7 @@ public machine copy_subtree_cases(
 {
     let original_count: u64 = vm.case_count;
     let case_span: FieldRange = root_case_span(vm, src_root, original_count);
-    let outcome: bool8 = match original_count <= opt_len::<CaseCell>(@vm.cases) && (src_prefix.len as u64) <= MAX_PATH_DEPTH {
+    let outcome: bool8 = match original_count <= opt_len::<CaseCell>(@vm.cases) && (src_prefix.len as u64) <= CANONICAL_PATH_SEGMENTS {
         false -> false,
         true ->
             case_span.start == case_span.end || copy_subtree_cases_loop(vm, src_root, @src_prefix, dst_root, @dst_prefix, false, case_span.start, case_span.end)
@@ -5301,7 +5301,7 @@ machine packed_layout_loop(
     let meta: @[FieldMeta] = opt_as_slice::<FieldMeta>(@vm.field_meta);
     let outcome: ScalarViewLayout = match {
         index >= end || index >= vm.field_map_count || index >= meta.length || (size != 0u64 && meta[index].owner_type != owner) -> {
-            match size == 0u64 || depth >= MAX_PATH_DEPTH || alignment == 0u64 || alignment > 8u64 || size % alignment != 0u64 {
+            match size == 0u64 || depth >= CANONICAL_PATH_SEGMENTS || alignment == 0u64 || alignment > 8u64 || size % alignment != 0u64 {
                 true -> plain_layout(),
                 false -> {
                     mutable layout: ScalarViewLayout = plain_layout();
@@ -5351,7 +5351,7 @@ machine representation_path(
     terminates by remaining
 {
     let outcome: PathKey = match {
-        remaining == 0u64 || base.len as u64 >= MAX_PATH_DEPTH || cells == 0u64 -> empty_path(),
+        remaining == 0u64 || base.len as u64 >= CANONICAL_PATH_SEGMENTS || cells == 0u64 -> empty_path(),
         _ -> {
             let path: PathKey = path_append(base, SEG_KIND_INDEX, position / cells);
             let shape: ArrayShape = match element == 0u64 {
@@ -5401,7 +5401,7 @@ public machine read_scalar_representation(
                         layout.array_type,
                         layout.cells_per_element,
                         |scalar_values|::wshr64(position, index_shift),
-                        MAX_PATH_DEPTH
+                        CANONICAL_PATH_SEGMENTS
                     );
                     let cell: ScalarLookupResult = cell_get(vm, binding.root_id, path);
                     let lane: u64 = position & |scalar_values|::wsub64(lanes, 1u64);
@@ -5451,7 +5451,7 @@ machine field_element_path(
             let shape: ArrayShape = lookup_array_shape(vm, layout.array_type);
             match shape.extent == 0u64 || position >= layout.cells_per_element {
                 true -> empty_path(),
-                false -> representation_path(vm, path, shape.element, layout.cells_per_element / shape.extent, position, MAX_PATH_DEPTH)
+                false -> representation_path(vm, path, shape.element, layout.cells_per_element / shape.extent, position, CANONICAL_PATH_SEGMENTS)
             }
         }
     };
@@ -5508,7 +5508,7 @@ machine record_leaf_at(
 {
     let meta: @[FieldMeta] = opt_as_slice::<FieldMeta>(@vm.field_meta);
     let outcome: LayoutLeaf = match {
-        remaining == 0u64 || index >= vm.field_map_count || index >= meta.length || record.len as u64 >= MAX_PATH_DEPTH -> no_leaf(),
+        remaining == 0u64 || index >= vm.field_map_count || index >= meta.length || record.len as u64 >= CANONICAL_PATH_SEGMENTS -> no_leaf(),
         _ -> {
             let width: u64 = meta[index].width;
             match {
@@ -5585,7 +5585,7 @@ public machine read_place_byte_at(
                                 layout.array_type,
                                 layout.cells_per_element,
                                 position / layout.record_bytes,
-                                MAX_PATH_DEPTH
+                                CANONICAL_PATH_SEGMENTS
                             );
                             match path.len == 0u8 {
                                 true -> ScalarLookupResult { found: false, val: |scalar_values|::zero_val() },
@@ -6243,7 +6243,7 @@ public machine parent_case_id_ref(
     parent: @PathKey
 ) -> u64 {
     let last: u64 = (parent.len as u64) -| 1u64;
-    let outcome: u64 = match parent.len > 0 && last < MAX_PATH_DEPTH {
+    let outcome: u64 = match parent.len > 0 && last < CANONICAL_PATH_SEGMENTS {
         false -> 0u64,
         true ->
             match path_tag(parent.tags, last) == SEG_KIND_CASE {
@@ -6270,7 +6270,7 @@ public machine primitive_cell_path(
 ) -> PathKey {
     let count: u64 = path.len as u64;
     let outcome: PathKey = match {
-        count > MAX_PATH_DEPTH -> invalid_path(),
+        count > CANONICAL_PATH_SEGMENTS -> invalid_path(),
         count < 2 || path_tag(path.tags, count - 1) != SEG_KIND_FIELD || path_tag(path.tags, count - 2) != SEG_KIND_CASE -> path,
         _ -> {
             mutable parent: PathKey = path;
@@ -6775,7 +6775,7 @@ public machine staged_field_index(
     let not_found: u64 = MAX_U64;
     let outcome: u64 = match {
         vm.frame_depth != 0 || zeroed.length > tmp_places.length || position >= zeroed.length || position >= tmp_places.length -> not_found,
-        !zeroed[position] || field_id == 0 || (parent.len as u64) >= MAX_PATH_DEPTH -> not_found,
+        !zeroed[position] || field_id == 0 || (parent.len as u64) >= CANONICAL_PATH_SEGMENTS -> not_found,
         vm.field_map_count > meta.length -> not_found,
         _ -> {
             let home: PlaceBinding = tmp_places[position];
@@ -6807,11 +6807,11 @@ public machine staged_field_index(
         path: PathKey,
         index: u64
     ) -> u64
-        requires index <= MAX_PATH_DEPTH
-        terminates by MAX_PATH_DEPTH - index
+        requires index <= CANONICAL_PATH_SEGMENTS
+        terminates by CANONICAL_PATH_SEGMENTS - index
     {
         let outcome: u64 = match {
-            owner == 0 || index >= MAX_PATH_DEPTH -> 0u64,
+            owner == 0 || index >= CANONICAL_PATH_SEGMENTS -> 0u64,
             index == (path.len as u64) -> owner,
             _ -> {
                 let part: u64 = path_id_at(path, index);
@@ -7256,8 +7256,8 @@ machine project_leaf(
     step: u64,
     current: Projection
 ) -> Projection
-    requires step <= MAX_PATH_DEPTH
-    terminates by MAX_PATH_DEPTH - step
+    requires step <= CANONICAL_PATH_SEGMENTS
+    terminates by CANONICAL_PATH_SEGMENTS - step
 {
     let layout: ScalarViewLayout = current.layout;
     let outcome: Projection = match {
@@ -7267,7 +7267,7 @@ machine project_leaf(
                 true -> current,
                 false -> no_projection()
             },
-        step >= MAX_PATH_DEPTH -> no_projection(),
+        step >= CANONICAL_PATH_SEGMENTS -> no_projection(),
         _ -> {
             let tag: u8 = path_tag(path.tags, step);
             let id: u64 = path_id_at(path, step);
@@ -7601,7 +7601,7 @@ public machine write_place_le_scalar(
         // Fixed u8 arrays keep their own cells. Validate the entire destination
         // before writing any byte so a bad higher lane cannot change a prefix.
         binding.kind != PLACE_ELEM_VIEW || binding.root_id == 0 || binding.layout.backing_bytes != 0u8 -> false,
-        !path_is_valid(@binding.path) || binding.path.len as u64 >= MAX_PATH_DEPTH || vm.cell_count > MAX_U64 - write_width -> false,
+        !path_is_valid(@binding.path) || binding.path.len as u64 >= CANONICAL_PATH_SEGMENTS || vm.cell_count > MAX_U64 - write_width -> false,
         _ -> {
             mutable lane: PlaceBinding = binding;
             lane.offset = |scalar_values|::wadd64(binding.offset, byte_index);
@@ -7749,7 +7749,7 @@ public machine descriptor_prefix(
     path: PathKey
 ) -> IndexLookupResult {
     let count: u64 = vm.byte_field_count;
-    let outcome: IndexLookupResult = match count > 0u64 && count <= |dynamic_buffer|::len::<ByteFieldCell>(@vm.byte_fields) && path.len as u64 <= MAX_PATH_DEPTH {
+    let outcome: IndexLookupResult = match count > 0u64 && count <= |dynamic_buffer|::len::<ByteFieldCell>(@vm.byte_fields) && path.len as u64 <= CANONICAL_PATH_SEGMENTS {
         false -> IndexLookupResult { .. },
         true -> {
             let span: FieldRange = root_view_span(vm, root_id, count);
@@ -8045,7 +8045,7 @@ machine find_next_root_view(
     cursor: u64,
     end: u64
 ) -> u64
-    requires cursor <= end && end <= views.length && (src_prefix.len as u64) <= MAX_PATH_DEPTH
+    requires cursor <= end && end <= views.length && (src_prefix.len as u64) <= CANONICAL_PATH_SEGMENTS
     ensures result >= cursor && result <= end
     terminates by end - cursor
 {
@@ -8071,7 +8071,7 @@ machine copy_subtree_byte_fields_loop(
     original_count: u64
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
-    requires cursor <= original_count && (src_prefix.len as u64) <= MAX_PATH_DEPTH
+    requires cursor <= original_count && (src_prefix.len as u64) <= CANONICAL_PATH_SEGMENTS
     terminates by original_count - cursor
 {
     let outcome: bool8 = match cursor >= original_count {
@@ -8118,7 +8118,7 @@ public machine copy_subtree_byte_fields(
 {
     let original_count: u64 = vm.byte_field_count;
     let span: FieldRange = root_view_span(vm, src_root, original_count);
-    let outcome: bool8 = match original_count <= |dynamic_buffer|::len::<ByteFieldCell>(@vm.byte_fields) && (src_prefix.len as u64) <= MAX_PATH_DEPTH {
+    let outcome: bool8 = match original_count <= |dynamic_buffer|::len::<ByteFieldCell>(@vm.byte_fields) && (src_prefix.len as u64) <= CANONICAL_PATH_SEGMENTS {
         false -> false,
         true -> span.start == span.end || copy_subtree_byte_fields_loop(vm, src_root, @src_prefix, dst_root, @dst_prefix, false, span.start, span.end)
     };
