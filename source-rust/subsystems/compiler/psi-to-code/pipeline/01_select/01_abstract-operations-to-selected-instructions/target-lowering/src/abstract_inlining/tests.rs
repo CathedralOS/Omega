@@ -1852,13 +1852,18 @@ fn fold_impossible_cpu_feature_probes_handles_claims_and_short_circuit_and() {
                     structural_parameters: vec![test_support::parameter_at(50, element_type)],
                     parameters: Vec::new(),
                     operations: vec![
-                        AbstractOperation::Call {
+                        AbstractOperation::CallStructural {
                             psi_operation: test_support::op(2),
                             suspension_crossing: None,
-                            result: ValueId::new(90).unwrap(),
-                            scalar_type: ScalarType::Boolean,
-                            callee: avx2_helper,
+                            callee: AbstractCallTarget::Machine(avx2_helper),
+                            opening: None,
                             arguments: Vec::new(),
+                            structural_arguments: Vec::new(),
+                            claim_transfers: Vec::new(),
+                            result: AbstractStructuralCallResult::Scalar(AbstractResult {
+                                value: ValueId::new(90).unwrap(),
+                                scalar_type: ScalarType::Boolean,
+                            }),
                             requirement_obligations: Vec::new(),
                             crash_continuations: Vec::new(),
                         },
@@ -2062,13 +2067,18 @@ fn fold_impossible_cpu_feature_probes_handles_claims_and_short_circuit_and() {
                 structural_parameters: Vec::new(),
                 parameters: Vec::new(),
                 operations: vec![
-                    AbstractOperation::Call {
+                    AbstractOperation::CallStructural {
                         psi_operation: test_support::op(3),
                         suspension_crossing: None,
-                        result: ValueId::new(91).unwrap(),
-                        scalar_type: ScalarType::Boolean,
-                        callee: avx2_helper,
+                        callee: AbstractCallTarget::Machine(avx2_helper),
+                        opening: None,
                         arguments: Vec::new(),
+                        structural_arguments: Vec::new(),
+                        claim_transfers: Vec::new(),
+                        result: AbstractStructuralCallResult::Scalar(AbstractResult {
+                            value: ValueId::new(91).unwrap(),
+                            scalar_type: ScalarType::Boolean,
+                        }),
                         requirement_obligations: Vec::new(),
                         crash_continuations: Vec::new(),
                     },
@@ -2216,13 +2226,18 @@ fn inlining_graph_counts_surviving_sites_and_orders_unique_callees_across_ranges
         structural_bindings: Vec::new(),
         cleanup_actions: Vec::new(),
     };
-    let call = |id, callee| AbstractOperation::Call {
+    let call = |id, callee| AbstractOperation::CallStructural {
         psi_operation: op(id),
         suspension_crossing: None,
-        result: val(id),
-        scalar_type: ScalarType::Boolean,
-        callee,
+        callee: AbstractCallTarget::Machine(callee),
+        opening: None,
         arguments: Vec::new(),
+        structural_arguments: Vec::new(),
+        claim_transfers: Vec::new(),
+        result: AbstractStructuralCallResult::Scalar(AbstractResult {
+            value: val(id),
+            scalar_type: ScalarType::Boolean,
+        }),
         requirement_obligations: Vec::new(),
         crash_continuations: Vec::new(),
     };
@@ -2320,13 +2335,18 @@ fn reachability_includes_direct_selected_and_cleanup_calls_and_extra_roots() {
         vec![test_support::entry(
             1,
             vec![
-                AbstractOperation::Call {
+                AbstractOperation::CallStructural {
                     psi_operation: test_support::op(1),
                     suspension_crossing: None,
-                    result: ValueId::new(92).unwrap(),
-                    scalar_type: ScalarType::Boolean,
-                    callee: live_id,
+                    callee: AbstractCallTarget::Machine(live_id),
+                    opening: None,
                     arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    claim_transfers: Vec::new(),
+                    result: AbstractStructuralCallResult::Scalar(AbstractResult {
+                        value: ValueId::new(92).unwrap(),
+                        scalar_type: ScalarType::Boolean,
+                    }),
                     requirement_obligations: Vec::new(),
                     crash_continuations: Vec::new(),
                 },
@@ -2452,13 +2472,18 @@ fn compute_reachable_from_roots_retains_live_provider_candidates_and_prunes_dead
         vec![test_support::entry(
             1,
             vec![
-                AbstractOperation::Call {
+                AbstractOperation::CallStructural {
                     psi_operation: test_support::op(2),
                     suspension_crossing: None,
-                    result: ValueId::new(1).unwrap(),
-                    scalar_type: ScalarType::Boolean,
-                    callee: provider_helper_id,
+                    callee: AbstractCallTarget::Machine(provider_helper_id),
+                    opening: None,
                     arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    claim_transfers: Vec::new(),
+                    result: AbstractStructuralCallResult::Scalar(AbstractResult {
+                        value: ValueId::new(1).unwrap(),
+                        scalar_type: ScalarType::Boolean,
+                    }),
                     requirement_obligations: Vec::new(),
                     crash_continuations: Vec::new(),
                 },

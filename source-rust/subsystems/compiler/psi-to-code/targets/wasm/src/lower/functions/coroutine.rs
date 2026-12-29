@@ -8,7 +8,7 @@ use abstract_operations::{
 };
 use diagnostics::Diagnostic;
 use semantic_vocabulary::{
-    BlockId, BoundaryMachineId, InvocationSite, MachineId, PlaceId, ScalarType, StructuralCaseId,
+    BlockId, BoundaryMachineId, InvocationSite, MachineId, ScalarType, StructuralCaseId,
     StructuralTypeId, ValueId,
 };
 use target_vocabulary::{FixedActivationAction, FixedActivationCall};
@@ -354,22 +354,6 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
 
             // 2. Check nested `suspends?` calls whose callee is also a worker coroutine.
             let nested_coroutine = match operation {
-                AbstractOperation::Call {
-                    callee,
-                    arguments,
-                    result,
-                    scalar_type,
-                    suspension_crossing: Some(_),
-                    ..
-                } => worker_layouts.get(callee).map(|sub| {
-                    (
-                        sub.clone(),
-                        arguments.as_slice(),
-                        &[][..],
-                        Some((*result, *scalar_type)),
-                        None::<(PlaceId, StructuralTypeId)>,
-                    )
-                }),
                 AbstractOperation::CallStructural {
                     callee: AbstractCallTarget::Machine(callee),
                     arguments,
@@ -490,7 +474,6 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
                 | AbstractOperation::BoundaryCall { .. }
                 | AbstractOperation::PortWrite { .. }
                 | AbstractOperation::RegisterAccess { .. }
-                | AbstractOperation::Call { .. }
                 | AbstractOperation::IntegerConstant { .. }
                 | AbstractOperation::IeeeFloatConstant { .. }
                 | AbstractOperation::FloatResultPolicy { .. }

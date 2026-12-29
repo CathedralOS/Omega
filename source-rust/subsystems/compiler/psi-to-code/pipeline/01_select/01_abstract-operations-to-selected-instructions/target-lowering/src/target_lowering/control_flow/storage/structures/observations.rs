@@ -193,7 +193,6 @@ pub(crate) fn lower<'a>(
         | AbstractOperation::BoundaryCall { .. }
         | AbstractOperation::PortWrite { .. }
         | AbstractOperation::RegisterAccess { .. }
-        | AbstractOperation::Call { .. }
         | AbstractOperation::IntegerConstant { .. }
         | AbstractOperation::IeeeFloatConstant { .. }
         | AbstractOperation::FloatResultPolicy { .. }
@@ -626,7 +625,6 @@ pub(crate) fn lower<'a>(
         | abstract_operations::AbstractOperation::BoundaryCall { .. }
         | abstract_operations::AbstractOperation::PortWrite { .. }
         | abstract_operations::AbstractOperation::RegisterAccess { .. }
-        | abstract_operations::AbstractOperation::Call { .. }
         | abstract_operations::AbstractOperation::IntegerConstant { .. }
         | abstract_operations::AbstractOperation::IeeeFloatConstant { .. }
         | abstract_operations::AbstractOperation::FloatResultPolicy { .. }

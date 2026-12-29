@@ -209,7 +209,6 @@ pub(super) fn scan_op_max_ids(
         | AbstractOperation::BoundaryCall { .. }
         | AbstractOperation::PortWrite { .. }
         | AbstractOperation::RegisterAccess { .. }
-        | AbstractOperation::Call { .. }
         | AbstractOperation::IntegerConstant { .. }
         | AbstractOperation::IeeeFloatConstant { .. }
         | AbstractOperation::FloatResultPolicy { .. }
@@ -1512,28 +1511,6 @@ impl<'a> Remapper<'a> {
                     result: result.map(|result| self.map_result(result)),
                 }
             }
-            AbstractOperation::Call {
-                psi_operation,
-                suspension_crossing,
-                result,
-                scalar_type,
-                callee,
-                arguments,
-                requirement_obligations,
-                crash_continuations,
-            } => AbstractOperation::Call {
-                psi_operation: self.map_op(*psi_operation),
-                suspension_crossing: *suspension_crossing,
-                result: self.map_value(*result),
-                scalar_type: *scalar_type,
-                callee: *callee,
-                arguments: arguments
-                    .iter()
-                    .map(|value| self.map_value(*value))
-                    .collect(),
-                requirement_obligations: requirement_obligations.clone(),
-                crash_continuations: crash_continuations.clone(),
-            },
             AbstractOperation::IntegerConstant {
                 psi_operation,
                 observed,

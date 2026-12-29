@@ -1,4 +1,4 @@
-// Lowers `Call`, `CallStructural`, `InvokeNoNormal`, and affine `CleanupCall`
+// Lowers `CallStructural`, `InvokeNoNormal`, and affine `CleanupCall`
 // sites by matching callee ABI contracts, dispatching structural argument
 // lowering, and landing call results.
 
@@ -16,9 +16,8 @@ use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use crate::target_lowering::unit::roster_arguments::lower_structural_argument;
 use abstract_operations::{
     AbstractCallSignature, AbstractCallTarget, AbstractFunction, AbstractFunctionResult,
-    AbstractOperation, AbstractResult, AbstractStructuralCallResult, StructuralCallFormal,
+    AbstractOperation, AbstractStructuralCallResult, StructuralCallFormal,
 };
-use calling_conventions::ValueLocation;
 use semantic_vocabulary::{MachineId, ObligationId, OperationId, PlaceId, ValueId};
 use target::NativeTarget;
 use target_operations::TargetStructuralResultContract;
@@ -30,12 +29,6 @@ use terminal_psi::{
     ClaimTransfer, CrashRouteBucket, StructuralAccess, StructuralArgument,
     StructuralParameterDeclaration, StructuralPathSegment, StructuralTypeShape,
 };
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CallContract {
-    PublishedScalar, // Legacy pure-scalar `Call` that must match a published `ScalarFunctionAbi`.
-    Ordinary,        // General `CallStructural` supporting unit, scalar, or structural results.
-}
 
 pub(crate) fn lower_no_normal(
     operation: &AbstractOperation,
@@ -220,71 +213,35 @@ fn lower_call_inner<'a>(
 ) -> Result<(), LoweringError> {
     let inlined_origins = site.inlined_origins;
     let (function, types, live, operations, provenance) = site.parts();
-    let published_result;
-    #[allow(
-        clippy::wildcard_enum_match_arm,
-        reason = "subset dispatch over full 100+ variant operation catalog"
-    )]
-    let (call, contract) = match operation {
-        AbstractOperation::CallStructural {
-            psi_operation,
-            suspension_crossing,
-            callee,
-            arguments,
-            structural_arguments,
-            opening,
-            claim_transfers,
-            result,
-            requirement_obligations,
-            crash_continuations,
-        } => {
-            let call = Invocation {
-                psi_operation: *psi_operation,
-                suspension_crossing: *suspension_crossing,
-                target: *callee,
-                diagnostic_owner: callee.machine().unwrap_or(function.machine),
-                scalar_arguments: arguments,
-                structural_arguments,
-                opened_arguments: opening
-                    .as_ref()
-                    .map_or(&[], |call| call.stored_arguments.as_slice()),
-                claim_transfers,
-                requirement_obligations,
-                crash_continuations,
-                result,
-            };
-            (call, CallContract::Ordinary)
-        }
-        AbstractOperation::Call {
-            psi_operation,
-            suspension_crossing,
-            result,
-            scalar_type,
-            callee,
-            arguments,
-            requirement_obligations,
-            crash_continuations,
-        } => {
-            published_result = AbstractStructuralCallResult::Scalar(AbstractResult {
-                value: *result,
-                scalar_type: *scalar_type,
-            });
-            let call = Invocation {
-                psi_operation: *psi_operation,
-                suspension_crossing: *suspension_crossing,
-                target: AbstractCallTarget::Machine(*callee),
-                diagnostic_owner: *callee,
-                scalar_arguments: arguments,
-                structural_arguments: &[],
-                opened_arguments: &[],
-                claim_transfers: &[],
-                requirement_obligations,
-                crash_continuations,
-                result: &published_result,
-            };
-            (call, CallContract::PublishedScalar)
-        }
-        _ => return Err(LoweringError::unsupported_control_flow(function.machine)),
+    let AbstractOperation::CallStructural {
+        psi_operation,
+        suspension_crossing,
+        callee,
+        arguments,
+        structural_arguments,
+        opening,
+        claim_transfers,
+        result,
+        requirement_obligations,
+        crash_continuations,
+    } = operation
+    else {
+        return Err(LoweringError::unsupported_control_flow(function.machine));
+    };
+    let call = Invocation {
+        psi_operation: *psi_operation,
+        suspension_crossing: *suspension_crossing,
+        target: *callee,
+        diagnostic_owner: callee.machine().unwrap_or(function.machine),
+        scalar_arguments: arguments,
+        structural_arguments,
+        opened_arguments: opening
+            .as_ref()
+            .map_or(&[], |call| call.stored_arguments.as_slice()),
+        claim_transfers,
+        requirement_obligations,
+        crash_continuations,
+        result,
     };
     let (declaration, callee_function) = match call.target {
         AbstractCallTarget::Machine(machine) => {
@@ -336,61 +293,14 @@ fn lower_call_inner<'a>(
     } else {
         Vec::new()
     };
-    let (signature, structural_home) = match contract {
-        CallContract::PublishedScalar => {
-            let callee =
-                callee_function.ok_or(LoweringError::unsupported_control_flow(function.machine))?;
-            let prepared = if let Some(existing) = types.published_scalar_signature(callee.machine)
-            {
-                let AbstractStructuralCallResult::Scalar(result) = call.result else {
-                    return Err(LoweringError::UnitScalarCallTargetShapeUnsupported(
-                        callee.machine,
-                    ));
-                };
-                let Some(callee_result) = callee.result.scalar() else {
-                    return Err(LoweringError::UnitScalarCallTargetShapeUnsupported(
-                        callee.machine,
-                    ));
-                };
-                if result.scalar_type != callee_result.scalar_type {
-                    return Err(LoweringError::UnitScalarCallResultTypeMismatch {
-                        callee: callee.machine,
-                        result: result.value,
-                    });
-                }
-                if call.scalar_arguments.len() != callee.parameters.len()
-                    || call.scalar_arguments.len() != existing.call_plan.parameters.len()
-                {
-                    return Err(LoweringError::CallArgumentCountMismatch {
-                        callee: callee.machine,
-                        expected: callee.parameters.len(),
-                        actual: call.scalar_arguments.len(),
-                    });
-                }
-                existing
-            } else {
-                let prepared: std::rc::Rc<super::call_signature::PreparedCallSignature> =
-                    std::rc::Rc::new(
-                        published_scalar_contract(&call, callee, target, types, scalar_abis)?
-                            .into(),
-                    );
-                types.record_published_scalar_signature(
-                    callee.machine,
-                    std::rc::Rc::clone(&prepared),
-                );
-                prepared
-            };
-            (prepared, None)
-        }
-        CallContract::Ordinary => ordinary_contract(
-            &call,
-            declaration,
-            callee_function.and_then(|callee| scalar_abis.get(&callee.machine)),
-            function,
-            target,
-            types,
-        )?,
-    };
+    let (signature, structural_home) = ordinary_contract(
+        &call,
+        declaration,
+        callee_function.and_then(|callee| scalar_abis.get(&callee.machine)),
+        function,
+        target,
+        types,
+    )?;
     let moved = if call.structural_arguments.is_empty() {
         super::references::ReferenceStorageMap::new()
     } else {
@@ -481,7 +391,6 @@ fn lower_call_inner<'a>(
             .collect::<Result<Vec<_>, LoweringError>>()?
     };
     let result = land_result(
-        contract,
         &call,
         borrowed_result,
         declaration,
@@ -522,7 +431,6 @@ fn lower_call_inner<'a>(
 }
 
 fn land_result<'a>(
-    contract: CallContract,
     call: &Invocation<'_>,
     borrowed_result: Option<&'a terminal_psi::StructuralOperationResult>,
     declaration: AbstractCallSignature<'_>,
@@ -536,9 +444,7 @@ fn land_result<'a>(
     Ok(match call.result {
         AbstractStructuralCallResult::Unit => TargetCallResult::Unit,
         AbstractStructuralCallResult::Scalar(result) => {
-            if contract == CallContract::PublishedScalar
-                && super::scalar_sources::source(result.value, function, live).is_ok()
-            {
+            if super::scalar_sources::source(result.value, function, live).is_ok() {
                 return Err(LoweringError::DuplicateValue(result.value));
             }
             TargetCallResult::Scalar(retain_result(call.psi_operation, *result, live)?)
@@ -623,123 +529,6 @@ fn land_result<'a>(
                 },
             ))
         }
-    })
-}
-
-fn published_scalar_contract(
-    call: &Invocation<'_>,
-    callee_function: &AbstractFunction,
-    target: NativeTarget,
-    types: &StructuralTypeLookup<'_>,
-    scalar_abis: &DenseIdMap<MachineId, ScalarFunctionAbi>,
-) -> Result<PreparedFunctionSignature, LoweringError> {
-    let callee = call.diagnostic_owner;
-    let unsupported = || LoweringError::UnitScalarCallTargetShapeUnsupported(callee);
-    let AbstractStructuralCallResult::Scalar(result) = call.result else {
-        return Err(unsupported());
-    };
-    if !callee_function.structural_parameters.is_empty() || !callee_function.entry_claims.is_empty()
-    {
-        return Err(unsupported());
-    }
-    let callee_result = callee_function.result.scalar().ok_or_else(unsupported)?;
-    let result_shape = calling_conventions::ValueShape::for_internal_scalar(result.scalar_type)
-        .ok_or(LoweringError::UnitScalarCallIntegerTypeUnsupported(
-            result.value,
-        ))?;
-    if result.scalar_type != callee_result.scalar_type {
-        return Err(LoweringError::UnitScalarCallResultTypeMismatch {
-            callee,
-            result: result.value,
-        });
-    }
-    let target_abi = scalar_abis
-        .get(&callee)
-        .ok_or(LoweringError::UnitScalarCallTargetAbiMismatch(callee))?;
-    let parameter_shapes = callee_function
-        .parameters
-        .iter()
-        .map(|parameter| {
-            calling_conventions::ValueShape::for_internal_scalar(parameter.scalar_type)
-                .ok_or_else(unsupported)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let call_plan = crate::target_lowering::structural_signature::StructuralCallSignature::derive(
-        &parameter_shapes,
-        [],
-        Some(result_shape),
-        &calling_conventions::terminal_layout::StructuralLayouts::default(),
-        calling_conventions::CallingPolicy::for_machine(
-            target,
-            types.permits_extended_arguments(callee),
-        ),
-    )?
-    .bind_scalar_plan(&target_abi.call_plan)
-    .ok_or(LoweringError::UnitScalarCallTargetAbiMismatch(callee))?;
-    if call.scalar_arguments.len() != callee_function.parameters.len()
-        || call.scalar_arguments.len() != call_plan.parameters.len()
-    {
-        return Err(LoweringError::CallArgumentCountMismatch {
-            callee,
-            expected: callee_function.parameters.len(),
-            actual: call.scalar_arguments.len(),
-        });
-    }
-    let placement_unsupported = || LoweringError::UnitScalarCallResultPlacementUnsupported {
-        callee,
-        result: result.value,
-    };
-    let result_placement = call_plan
-        .result
-        .as_ref()
-        .ok_or_else(placement_unsupported)?;
-    let wide_result = result_shape.byte_size > 8 && result_shape.byte_size.is_multiple_of(8);
-    let supported = if wide_result {
-        result_placement.shape == result_shape
-            && (matches!(
-                result_placement.locations.as_slice(),
-                [ValueLocation::Indirect { byte_size, .. }] if *byte_size == result_shape.byte_size
-            ) || (!result_placement.locations.is_empty()
-                && result_placement
-                    .locations
-                    .iter()
-                    .all(|loc| matches!(loc, ValueLocation::Register { .. }))))
-    } else {
-        matches!(
-            result_placement.locations.as_slice(),
-            [ValueLocation::Register {
-                value_byte_offset: 0,
-                byte_size,
-                ..
-            }] if *byte_size == result_shape.byte_size
-        )
-    };
-    if !supported {
-        return Err(placement_unsupported());
-    }
-    let parameters_match = target_abi.parameters.len() == callee_function.parameters.len()
-        && target_abi.parameters.len() == call_plan.parameters.len()
-        && target_abi
-            .parameters
-            .iter()
-            .zip(callee_function.parameters.iter().zip(&call_plan.parameters))
-            .all(|(actual, (parameter, placement))| {
-                actual.value == parameter.value
-                    && actual.scalar_type == parameter.scalar_type
-                    && actual.placement == *placement
-            });
-    let result_matches = target_abi.result.as_ref().is_some_and(|actual| {
-        actual.value == callee_result.value
-            && actual.scalar_type == callee_result.scalar_type
-            && actual.placement == *result_placement
-    });
-    if !parameters_match || !result_matches || target_abi.call_plan != *call_plan {
-        return Err(LoweringError::UnitScalarCallTargetAbiMismatch(callee));
-    }
-    Ok(PreparedFunctionSignature {
-        call_plan,
-        scalar_parameters: target_abi.parameters.clone(),
-        parameters: Vec::new(),
     })
 }
 

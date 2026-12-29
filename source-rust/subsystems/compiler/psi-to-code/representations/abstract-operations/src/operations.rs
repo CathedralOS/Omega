@@ -545,16 +545,6 @@ define_abstract_operations! {
         event: terminal_psi::RegisterAccessEvent,
         result: Option<AbstractResult>,
     },
-    Call {
-        psi_operation: OperationId,
-        suspension_crossing: Option<semantic_vocabulary::SuspensionCrossingId>,
-        result: ValueId,
-        scalar_type: ScalarType,
-        callee: MachineId,
-        arguments: Vec<ValueId>,
-        requirement_obligations: Vec<semantic_vocabulary::ObligationId>,
-        crash_continuations: Vec<CrashRouteBucket>,
-    },
     IntegerConstant {
         psi_operation: OperationId,
         /// Evaluated storage supplying a constant result, including checked index uses.
@@ -1055,7 +1045,6 @@ macro_rules! visit_structural_paths {
             | AbstractOperation::SelectMachine { .. }
             | AbstractOperation::PortWrite { .. }
             | AbstractOperation::RegisterAccess { .. }
-            | AbstractOperation::Call { .. }
             | AbstractOperation::IntegerConstant { .. }
             | AbstractOperation::IeeeFloatConstant { .. }
             | AbstractOperation::FloatResultPolicy { .. }
@@ -1097,22 +1086,6 @@ impl AbstractOperation {
             requirement_obligations,
             crash_continuations,
         ) = match self {
-            Self::Call {
-                psi_operation,
-                callee,
-                arguments,
-                requirement_obligations,
-                crash_continuations,
-                ..
-            } => (
-                (*psi_operation).into(),
-                *callee,
-                arguments.as_slice(),
-                &[][..],
-                &[][..],
-                requirement_obligations.as_slice(),
-                crash_continuations.as_slice(),
-            ),
             Self::CallStructural {
                 psi_operation,
                 callee: AbstractCallTarget::Machine(callee),
@@ -1342,7 +1315,6 @@ impl AbstractOperation {
             | Self::SelectMachine { .. }
             | Self::PortWrite { .. }
             | Self::RegisterAccess { .. }
-            | Self::Call { .. }
             | Self::IntegerConstant { .. }
             | Self::IeeeFloatConstant { .. }
             | Self::FloatResultPolicy { .. }
@@ -1478,7 +1450,6 @@ impl AbstractOperation {
             | Self::BoundaryCall { .. }
             | Self::PortWrite { .. }
             | Self::RegisterAccess { .. }
-            | Self::Call { .. }
             | Self::IntegerConstant { .. }
             | Self::IeeeFloatConstant { .. }
             | Self::FloatResultPolicy { .. }
@@ -1604,7 +1575,6 @@ impl AbstractOperation {
             | Self::BoundaryCall { .. }
             | Self::PortWrite { .. }
             | Self::RegisterAccess { .. }
-            | Self::Call { .. }
             | Self::IntegerConstant { .. }
             | Self::IeeeFloatConstant { .. }
             | Self::FloatResultPolicy { .. }
@@ -1772,7 +1742,6 @@ impl AbstractOperation {
             | Self::BoundaryCall { .. }
             | Self::PortWrite { .. }
             | Self::RegisterAccess { .. }
-            | Self::Call { .. }
             | Self::IntegerConstant { .. }
             | Self::IeeeFloatConstant { .. }
             | Self::FloatResultPolicy { .. }
@@ -1886,7 +1855,6 @@ impl AbstractOperation {
             | Self::BoundaryCall { .. }
             | Self::PortWrite { .. }
             | Self::RegisterAccess { .. }
-            | Self::Call { .. }
             | Self::IntegerConstant { .. }
             | Self::IeeeFloatConstant { .. }
             | Self::FloatResultPolicy { .. }
@@ -2029,7 +1997,6 @@ impl AbstractOperation {
             | Self::BoundaryCall { psi_operation, .. }
             | Self::PortWrite { psi_operation, .. }
             | Self::RegisterAccess { psi_operation, .. }
-            | Self::Call { psi_operation, .. }
             | Self::IntegerConstant { psi_operation, .. }
             | Self::IeeeFloatConstant { psi_operation, .. }
             | Self::IeeeFloatCompare { psi_operation, .. }
@@ -2343,14 +2310,6 @@ macro_rules! structural_array_or_case_pattern {
     ($($fields:tt)*) => {
         $crate::AbstractOperation::EstablishStructuralArray { $($fields)* }
             | $crate::AbstractOperation::EstablishCase { $($fields)* }
-    };
-}
-
-#[macro_export]
-macro_rules! call_or_call_structural_pattern {
-    ($($fields:tt)*) => {
-        $crate::AbstractOperation::Call { $($fields)* }
-            | $crate::AbstractOperation::CallStructural { $($fields)* }
     };
 }
 

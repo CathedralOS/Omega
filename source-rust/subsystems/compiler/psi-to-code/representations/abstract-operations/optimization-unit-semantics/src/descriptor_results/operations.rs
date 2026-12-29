@@ -453,9 +453,18 @@ where
                     &mut step,
                 )?;
             }
-            O::CallStructural { .. } | O::Call { .. }
-                if self.track_native_address_effects
-                    || matches!(operation, O::CallStructural { .. }) =>
+            O::CallStructural {
+                structural_arguments,
+                claim_transfers,
+                result: call_result,
+                ..
+            } if self.track_native_address_effects
+                || !structural_arguments.is_empty()
+                || !claim_transfers.is_empty()
+                || !matches!(
+                    call_result,
+                    abstract_operations::AbstractStructuralCallResult::Scalar(_)
+                ) =>
             {
                 self.adapt_module_call(position, node, operation, result, &mut step)?;
             }
@@ -553,7 +562,6 @@ where
             | abstract_operations::AbstractOperation::SelectMachine { .. }
             | abstract_operations::AbstractOperation::PortWrite { .. }
             | abstract_operations::AbstractOperation::RegisterAccess { .. }
-            | abstract_operations::AbstractOperation::Call { .. }
             | abstract_operations::AbstractOperation::IntegerConstant { .. }
             | abstract_operations::AbstractOperation::IeeeFloatConstant { .. }
             | abstract_operations::AbstractOperation::FloatResultPolicy { .. }
@@ -591,10 +599,7 @@ where
 
         if matches!(
             operation,
-            O::Call { .. }
-                | O::CallStructural { .. }
-                | O::BoundaryCall { .. }
-                | O::InvokeNoNormal { .. }
+            O::CallStructural { .. } | O::BoundaryCall { .. } | O::InvokeNoNormal { .. }
         ) && !self.graph.calls.contains_key(&position)
         {
             self.graph.calls.insert(position, None);
@@ -1080,7 +1085,6 @@ where
             | O::SelectMachine { .. }
             | O::PortWrite { .. }
             | O::RegisterAccess { .. }
-            | O::Call { .. }
             | O::IntegerConstant { .. }
             | O::IeeeFloatConstant { .. }
             | O::FloatResultPolicy { .. }

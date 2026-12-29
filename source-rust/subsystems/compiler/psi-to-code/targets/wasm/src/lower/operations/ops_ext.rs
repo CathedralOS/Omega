@@ -1542,16 +1542,6 @@ pub(in crate::wasm::lower) fn collect_sorted_worker_machines(
                             push_worker(func.machine);
                         }
                     }
-                    AbstractOperation::Call {
-                        callee,
-                        suspension_crossing: Some(_),
-                        ..
-                    } => {
-                        push_worker(func.machine);
-                        if func_by_id.contains_key(callee) {
-                            push_worker(*callee);
-                        }
-                    }
                     AbstractOperation::CallStructural {
                         callee: AbstractCallTarget::Machine(callee),
                         suspension_crossing: Some(_),
@@ -1625,7 +1615,6 @@ pub(in crate::wasm::lower) fn collect_sorted_worker_machines(
                     | AbstractOperation::SelectMachine { .. }
                     | AbstractOperation::PortWrite { .. }
                     | AbstractOperation::RegisterAccess { .. }
-                    | AbstractOperation::Call { .. }
                     | AbstractOperation::IntegerConstant { .. }
                     | AbstractOperation::IeeeFloatConstant { .. }
                     | AbstractOperation::FloatResultPolicy { .. }
@@ -1684,15 +1673,6 @@ pub(in crate::wasm::lower) fn collect_sorted_worker_machines(
             for blk in &func.blocks {
                 for operation in &blk.operations {
                     match operation {
-                        AbstractOperation::Call {
-                            callee,
-                            suspension_crossing: Some(_),
-                            ..
-                        } if workers.contains_key(callee) && *callee != mid => {
-                            if !set.contains(callee) {
-                                set.push(*callee);
-                            }
-                        }
                         AbstractOperation::CallStructural {
                             callee: AbstractCallTarget::Machine(callee),
                             suspension_crossing: Some(_),
@@ -1793,7 +1773,6 @@ pub(in crate::wasm::lower) fn collect_sorted_worker_machines(
                         | AbstractOperation::SelectMachine { .. }
                         | AbstractOperation::PortWrite { .. }
                         | AbstractOperation::RegisterAccess { .. }
-                        | AbstractOperation::Call { .. }
                         | AbstractOperation::IntegerConstant { .. }
                         | AbstractOperation::IeeeFloatConstant { .. }
                         | AbstractOperation::FloatResultPolicy { .. }

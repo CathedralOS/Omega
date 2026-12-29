@@ -1044,7 +1044,6 @@ fn collect_referenced_machines(
         );
     }
     match operation {
-        AbstractOperation::Call { callee, .. } => out.push(*callee),
         AbstractOperation::CallStructural {
             callee: AbstractCallTarget::Machine(callee),
             ..
@@ -1174,7 +1173,6 @@ fn collect_referenced_machines(
 
 fn direct_callee_machine(operation: &AbstractOperation) -> Option<MachineId> {
     match operation {
-        AbstractOperation::Call { callee, .. } => Some(*callee),
         AbstractOperation::CallStructural {
             callee: AbstractCallTarget::Machine(callee),
             ..

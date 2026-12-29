@@ -523,7 +523,6 @@ impl<'function> ScalarExpressions<'function> {
                 | O::BoundaryCall { .. }
                 | O::PortWrite { .. }
                 | O::RegisterAccess { .. }
-                | O::Call { .. }
                 | O::IntegerConstant { .. }
                 | O::IeeeFloatConstant { .. }
                 | O::FloatResultPolicy { .. }
@@ -724,7 +723,6 @@ impl<'function> ScalarExpressions<'function> {
                         | O::BoundaryCall { .. }
                         | O::PortWrite { .. }
                         | O::RegisterAccess { .. }
-                        | O::Call { .. }
                         | O::IntegerConstant { .. }
                         | O::IeeeFloatConstant { .. }
                         | O::FloatResultPolicy { .. }

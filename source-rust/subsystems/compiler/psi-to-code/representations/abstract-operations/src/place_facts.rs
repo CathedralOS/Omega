@@ -620,7 +620,6 @@ fn compute_function_place_facts_inner(
                 | AbstractOperation::StoreStructuralField { .. }
                 | AbstractOperation::SelectMachine { .. }
                 | AbstractOperation::PortWrite { .. }
-                | AbstractOperation::Call { .. }
                 | AbstractOperation::IntegerConstant { .. }
                 | AbstractOperation::IeeeFloatConstant { .. }
                 | AbstractOperation::FloatResultPolicy { .. }

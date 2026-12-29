@@ -13,146 +13,28 @@ pub(super) fn inline_call_site(
 ) -> Option<isize> {
     let block_index = site.block_index;
     let op_idx = site.operation_index;
-    let (scalar_args, structural_args, outcome) =
-        match &caller.blocks[block_index].operations[op_idx] {
-            AbstractOperation::Call {
-                result,
-                scalar_type,
-                arguments,
-                ..
-            } => (
-                arguments.clone(),
-                Vec::new(),
-                CallOutcome::Scalar {
-                    value: *result,
-                    scalar_type: *scalar_type,
-                },
-            ),
-            AbstractOperation::CallStructural {
-                psi_operation,
-                arguments,
-                structural_arguments,
-                result,
-                ..
-            } => {
-                let outcome = match result {
-                    AbstractStructuralCallResult::Unit => CallOutcome::Unit,
-                    AbstractStructuralCallResult::Scalar(scalar_result) => CallOutcome::Scalar {
-                        value: scalar_result.value,
-                        scalar_type: scalar_result.scalar_type,
-                    },
-                    AbstractStructuralCallResult::Structural { result, .. } => {
-                        CallOutcome::Structural {
-                            call_op: *psi_operation,
-                            result: result.clone(),
-                        }
-                    }
-                };
-                (arguments.clone(), structural_arguments.clone(), outcome)
-            }
-            AbstractOperation::EstablishActivationClaim { .. }
-            | AbstractOperation::ReleaseActivationClaim { .. }
-            | AbstractOperation::SplitActivationClaim { .. }
-            | AbstractOperation::MergeActivationClaim { .. }
-            | AbstractOperation::EstablishNativeCodeLayout { .. }
-            | AbstractOperation::MachineAddress { .. }
-            | AbstractOperation::ActivateTaskRegister { .. }
-            | AbstractOperation::ReloadSegmentDescriptors { .. }
-            | AbstractOperation::ReadSegmentSelector { .. }
-            | AbstractOperation::ReadTaskRegister { .. }
-            | AbstractOperation::GlobalDescriptorTable { .. }
-            | AbstractOperation::FxState { .. }
-            | AbstractOperation::ObserveStorageLocation { .. }
-            | AbstractOperation::EstablishScalarArray { .. }
-            | AbstractOperation::EstablishStructuralArray { .. }
-            | AbstractOperation::EstablishPrimitiveLocal { .. }
-            | AbstractOperation::PrimitiveLocalStore { .. }
-            | AbstractOperation::PrimitiveScalarRead { .. }
-            | AbstractOperation::StructuralCaseMembership { .. }
-            | AbstractOperation::ByteSequenceSubslice { .. }
-            | AbstractOperation::ByteSequenceRead { .. }
-            | AbstractOperation::ByteSequencePredicate { .. }
-            | AbstractOperation::ByteSequenceEqual { .. }
-            | AbstractOperation::ByteSequenceWrite { .. }
-            | AbstractOperation::StructuralByteSequenceFieldByteStore { .. }
-            | AbstractOperation::ByteSequenceStore { .. }
-            | AbstractOperation::StructuralByteSequenceFieldStore { .. }
-            | AbstractOperation::StructuralByteViewFieldStore { .. }
-            | AbstractOperation::StructuralByteSequenceFieldRead { .. }
-            | AbstractOperation::StructuralByteSequenceFieldLength { .. }
-            | AbstractOperation::ByteSequenceLength { .. }
-            | AbstractOperation::EstablishElementView { .. }
-            | AbstractOperation::ElementViewLength { .. }
-            | AbstractOperation::ElementViewRead { .. }
-            | AbstractOperation::ElementViewWrite { .. }
-            | AbstractOperation::ElementViewSubslice { .. }
-            | AbstractOperation::ElementViewFixedArray { .. }
-            | AbstractOperation::WriteOnlyPrimitiveStore { .. }
-            | AbstractOperation::StructuralScalarFieldStore { .. }
-            | AbstractOperation::MoveStructuralField { .. }
-            | AbstractOperation::MoveStructuralValue { .. }
-            | AbstractOperation::DecomposeStructuralValue { .. }
-            | AbstractOperation::TransformContent { .. }
-            | AbstractOperation::PackedIntegerUnary { .. }
-            | AbstractOperation::PackedIntegerBinary { .. }
-            | AbstractOperation::PackedFloatUnary { .. }
-            | AbstractOperation::PackedFloatBinary { .. }
-            | AbstractOperation::PackedIntegerTernary { .. }
-            | AbstractOperation::PackedFloatTernary { .. }
-            | AbstractOperation::StructuralLeafCopy { .. }
-            | AbstractOperation::StoreStructuralField { .. }
-            | AbstractOperation::AtomicEvent { .. }
-            | AbstractOperation::EstablishCase { .. }
-            | AbstractOperation::EstablishByteSequenceConcatenation { .. }
-            | AbstractOperation::EstablishByteSequenceLiteral { .. }
-            | AbstractOperation::EstablishTrivialAffineLocal { .. }
-            | AbstractOperation::EstablishZeroedStructural { .. }
-            | AbstractOperation::EstablishStructuralLocal { .. }
-            | AbstractOperation::EstablishRecord { .. }
-            | AbstractOperation::SelectMachine { .. }
-            | AbstractOperation::BoundaryCall { .. }
-            | AbstractOperation::PortWrite { .. }
-            | AbstractOperation::RegisterAccess { .. }
-            | AbstractOperation::IntegerConstant { .. }
-            | AbstractOperation::IeeeFloatConstant { .. }
-            | AbstractOperation::FloatResultPolicy { .. }
-            | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
-            | AbstractOperation::IeeeFloatCompare { .. }
-            | AbstractOperation::BooleanConstant { .. }
-            | AbstractOperation::StructuralScalarFieldRead { .. }
-            | AbstractOperation::BooleanNot { .. }
-            | AbstractOperation::BooleanEqual { .. }
-            | AbstractOperation::IntegerEqual { .. }
-            | AbstractOperation::IntegerLessThan { .. }
-            | AbstractOperation::IntegerLessOrEqual { .. }
-            | AbstractOperation::IntegerBitwiseNot { .. }
-            | AbstractOperation::IntegerBitOp { .. }
-            | AbstractOperation::IntegerWiden { .. }
-            | AbstractOperation::IntegerExactCast { .. }
-            | AbstractOperation::ScalarRepresentationView { .. }
-            | AbstractOperation::IntegerBitwiseAnd { .. }
-            | AbstractOperation::IntegerBitwiseOr { .. }
-            | AbstractOperation::IntegerBitwiseXor { .. }
-            | AbstractOperation::IntegerShift { .. }
-            | AbstractOperation::IntegerArithmetic { .. }
-            | AbstractOperation::TrappingInteger { .. }
-            | AbstractOperation::Jump { .. }
-            | AbstractOperation::Conditional { .. }
-            | AbstractOperation::StructuralCase { .. }
-            | AbstractOperation::Return { .. }
-            | AbstractOperation::ReturnUnit { .. }
-            | AbstractOperation::ReturnStructural { .. }
-            | AbstractOperation::EstablishAccessReference { .. }
-            | AbstractOperation::BorrowAt { .. }
-            | AbstractOperation::UpgradeMutability { .. }
-            | AbstractOperation::EstablishReference { .. }
-            | AbstractOperation::ReleaseReference { .. }
-            | AbstractOperation::EliminateEmpty { .. }
-            | AbstractOperation::InvokeNoNormal { .. }
-            | AbstractOperation::ExternalCompletion { .. }
-            | AbstractOperation::Crash { .. }
-            | AbstractOperation::PrivilegeExit { .. } => return None,
-        };
+    let AbstractOperation::CallStructural {
+        psi_operation,
+        arguments,
+        structural_arguments,
+        result,
+        ..
+    } = &caller.blocks[block_index].operations[op_idx]
+    else {
+        return None;
+    };
+    let outcome = match result {
+        AbstractStructuralCallResult::Unit => CallOutcome::Unit,
+        AbstractStructuralCallResult::Scalar(scalar_result) => CallOutcome::Scalar {
+            value: scalar_result.value,
+            scalar_type: scalar_result.scalar_type,
+        },
+        AbstractStructuralCallResult::Structural { result, .. } => CallOutcome::Structural {
+            call_op: *psi_operation,
+            result: result.clone(),
+        },
+    };
+    let (scalar_args, structural_args) = (arguments.clone(), structural_arguments.clone());
 
     let scalar_result_pinned = matches!(
         &outcome,
@@ -517,7 +399,6 @@ pub(super) fn inline_call_site(
                 | AbstractOperation::BoundaryCall { .. }
                 | AbstractOperation::PortWrite { .. }
                 | AbstractOperation::RegisterAccess { .. }
-                | AbstractOperation::Call { .. }
                 | AbstractOperation::IntegerConstant { .. }
                 | AbstractOperation::IeeeFloatConstant { .. }
                 | AbstractOperation::FloatResultPolicy { .. }
@@ -975,7 +856,6 @@ pub(super) fn inline_call_site(
                 | AbstractOperation::BoundaryCall { .. }
                 | AbstractOperation::PortWrite { .. }
                 | AbstractOperation::RegisterAccess { .. }
-                | AbstractOperation::Call { .. }
                 | AbstractOperation::IntegerConstant { .. }
                 | AbstractOperation::IeeeFloatConstant { .. }
                 | AbstractOperation::FloatResultPolicy { .. }
@@ -1279,7 +1159,6 @@ fn substitute_caller_producer(
                 | AbstractOperation::BoundaryCall { .. }
                 | AbstractOperation::PortWrite { .. }
                 | AbstractOperation::RegisterAccess { .. }
-                | AbstractOperation::Call { .. }
                 | AbstractOperation::IntegerConstant { .. }
                 | AbstractOperation::IeeeFloatConstant { .. }
                 | AbstractOperation::FloatResultPolicy { .. }
@@ -1718,11 +1597,6 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
                         sub_arg(structural_argument);
                     }
                 }
-                AbstractOperation::Call { arguments, .. } => {
-                    for argument in arguments {
-                        sub(argument);
-                    }
-                }
                 AbstractOperation::RegisterAccess { event, .. } => match event {
                     RegisterAccessEvent::Write { value, .. } => sub(value),
                     RegisterAccessEvent::PortRead { port }
@@ -1980,7 +1854,6 @@ fn operation_introduced_places(operation: &AbstractOperation, out: &mut Vec<Plac
         | AbstractOperation::SelectMachine { .. }
         | AbstractOperation::PortWrite { .. }
         | AbstractOperation::RegisterAccess { .. }
-        | AbstractOperation::Call { .. }
         | AbstractOperation::InvokeNoNormal { .. }
         | AbstractOperation::ExternalCompletion { .. }
         | AbstractOperation::PrivilegeExit { .. }
@@ -2173,7 +2046,6 @@ pub(super) fn fold_impossible_cpu_feature_probes(
                         | AbstractOperation::BoundaryCall { .. }
                         | AbstractOperation::PortWrite { .. }
                         | AbstractOperation::RegisterAccess { .. }
-                        | AbstractOperation::Call { .. }
                         | AbstractOperation::IntegerConstant { .. }
                         | AbstractOperation::IeeeFloatConstant { .. }
                         | AbstractOperation::FloatResultPolicy { .. }
@@ -2454,7 +2326,6 @@ pub(super) fn merge_trivial_jump_blocks(function: &mut AbstractFunction) {
                 | AbstractOperation::BoundaryCall { .. }
                 | AbstractOperation::PortWrite { .. }
                 | AbstractOperation::RegisterAccess { .. }
-                | AbstractOperation::Call { .. }
                 | AbstractOperation::IntegerConstant { .. }
                 | AbstractOperation::IeeeFloatConstant { .. }
                 | AbstractOperation::FloatResultPolicy { .. }

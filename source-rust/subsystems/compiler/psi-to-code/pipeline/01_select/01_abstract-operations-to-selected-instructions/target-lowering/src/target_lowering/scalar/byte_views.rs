@@ -519,7 +519,6 @@ pub(crate) fn resolve_byte_view(
             | AbstractOperation::BoundaryCall { .. }
             | AbstractOperation::PortWrite { .. }
             | AbstractOperation::RegisterAccess { .. }
-            | AbstractOperation::Call { .. }
             | AbstractOperation::IntegerConstant { .. }
             | AbstractOperation::IeeeFloatConstant { .. }
             | AbstractOperation::FloatResultPolicy { .. }

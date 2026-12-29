@@ -740,7 +740,6 @@ fn source_checked_obligation_facts<Workers: optimization_core::function_ranges::
                     | abstract_operations::AbstractOperation::BoundaryCall { .. }
                     | abstract_operations::AbstractOperation::PortWrite { .. }
                     | abstract_operations::AbstractOperation::RegisterAccess { .. }
-                    | abstract_operations::AbstractOperation::Call { .. }
                     | abstract_operations::AbstractOperation::IntegerConstant { .. }
                     | abstract_operations::AbstractOperation::IeeeFloatConstant { .. }
                     | abstract_operations::AbstractOperation::FloatResultPolicy { .. }
@@ -1028,7 +1027,6 @@ fn source_checked_obligation_facts<Workers: optimization_core::function_ranges::
                             | abstract_operations::AbstractOperation::BoundaryCall { .. }
                             | abstract_operations::AbstractOperation::PortWrite { .. }
                             | abstract_operations::AbstractOperation::RegisterAccess { .. }
-                            | abstract_operations::AbstractOperation::Call { .. }
                             | abstract_operations::AbstractOperation::IntegerConstant { .. }
                             | abstract_operations::AbstractOperation::IeeeFloatConstant { .. }
                             | abstract_operations::AbstractOperation::FloatResultPolicy { .. }
@@ -1161,7 +1159,6 @@ fn source_checked_obligation_facts<Workers: optimization_core::function_ranges::
                     | abstract_operations::AbstractOperation::BoundaryCall { .. }
                     | abstract_operations::AbstractOperation::PortWrite { .. }
                     | abstract_operations::AbstractOperation::RegisterAccess { .. }
-                    | abstract_operations::AbstractOperation::Call { .. }
                     | abstract_operations::AbstractOperation::IntegerConstant { .. }
                     | abstract_operations::AbstractOperation::IeeeFloatConstant { .. }
                     | abstract_operations::AbstractOperation::FloatResultPolicy { .. }

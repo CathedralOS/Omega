@@ -192,14 +192,6 @@ pub(super) fn callee_is_sound_to_inline(
                     | RegisterAccessEvent::TimeStampCounterRead => {}
                 },
 
-                AbstractOperation::Call {
-                    suspension_crossing,
-                    ..
-                } => {
-                    if suspension_crossing.is_some() {
-                        return false;
-                    }
-                }
                 AbstractOperation::CallStructural {
                     psi_operation,
                     callee: call_target,
@@ -539,10 +531,7 @@ pub(super) fn find_next_inline_site(
                 block.operations[first_op..].iter().any(|operation| {
                     matches!(
                         operation,
-                        AbstractOperation::Call {
-                            suspension_crossing: None,
-                            ..
-                        } | AbstractOperation::CallStructural {
+                        AbstractOperation::CallStructural {
                             suspension_crossing: None,
                             callee: AbstractCallTarget::Machine(_),
                             opening: None,
@@ -576,12 +565,6 @@ pub(super) fn find_next_inline_site(
         for (op_idx, operation) in block.operations.iter().enumerate().skip(first_op) {
             let (callee_machine, scalar_args, structural_args, call_result_multiplicity) =
                 match operation {
-                    AbstractOperation::Call {
-                        suspension_crossing: None,
-                        callee,
-                        arguments,
-                        ..
-                    } => (*callee, arguments.as_slice(), &[][..], None),
                     AbstractOperation::CallStructural {
                         suspension_crossing: None,
                         callee: AbstractCallTarget::Machine(callee),
@@ -670,7 +653,6 @@ pub(super) fn find_next_inline_site(
                     | AbstractOperation::BoundaryCall { .. }
                     | AbstractOperation::PortWrite { .. }
                     | AbstractOperation::RegisterAccess { .. }
-                    | AbstractOperation::Call { .. }
                     | AbstractOperation::IntegerConstant { .. }
                     | AbstractOperation::IeeeFloatConstant { .. }
                     | AbstractOperation::FloatResultPolicy { .. }
@@ -1491,7 +1473,6 @@ fn callee_param_materialization_eligibility(
                 | AbstractOperation::EstablishStructuralLocal { .. }
                 | AbstractOperation::SelectMachine { .. }
                 | AbstractOperation::PortWrite { .. }
-                | AbstractOperation::Call { .. }
                 | AbstractOperation::IntegerConstant { .. }
                 | AbstractOperation::IeeeFloatConstant { .. }
                 | AbstractOperation::FloatResultPolicy { .. }
@@ -2062,7 +2043,6 @@ pub(super) fn call_site_arguments_compatible(
                 | AbstractOperation::SelectMachine { .. }
                 | AbstractOperation::PortWrite { .. }
                 | AbstractOperation::RegisterAccess { .. }
-                | AbstractOperation::Call { .. }
                 | AbstractOperation::IntegerConstant { .. }
                 | AbstractOperation::IeeeFloatConstant { .. }
                 | AbstractOperation::FloatResultPolicy { .. }
@@ -2507,7 +2487,6 @@ pub(super) fn operation_structural_result(
         | AbstractOperation::SelectMachine { .. }
         | AbstractOperation::PortWrite { .. }
         | AbstractOperation::RegisterAccess { .. }
-        | AbstractOperation::Call { .. }
         | AbstractOperation::IntegerConstant { .. }
         | AbstractOperation::IeeeFloatConstant { .. }
         | AbstractOperation::FloatResultPolicy { .. }
