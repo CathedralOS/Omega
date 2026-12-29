@@ -1,12 +1,13 @@
 use {omega}/language/core/cryptography/blake3.omg;
 use {wire}/hashes/digest_encoder.omg;
-use {compiler_foundation}/semantic-records/source/authority.omg as auth;
+use {compiler_foundation}/semantic-records/source/authority.omg;
 
 use exclusions.omg;
-use physical.omg as phys;
+use physical.omg as physical_authority;
 use closure.omg;
-use receipt.omg as rcpt;
-use behavior_exclusions.omg as entry;
+use receipt.omg as receipt_module;
+use behavior_exclusions.omg;
+use behavior_exclusions_support_test.omg as support;
 
 public data Trap [copy] {}
 
@@ -37,49 +38,10 @@ machine require_true(
 {
     transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
-}
-
-machine repeat32(
-    byte: u8
-) -> [u8; 32] {
-    [
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte
-    ]
 }
 
 public machine test_service_lookup_and_exclusion_sets(
@@ -93,56 +55,50 @@ public machine test_service_lookup_and_exclusion_sets(
         |exclusions|::ServiceDeclRow { id: 2u64, identity_token: 20u64 },
         |exclusions|::ServiceDeclRow { id: 3u64, identity_token: 30u64 }
     ];
-    let ok: |exclusions|::ServiceLookupResult = |exclusions|::service_for_exclusion(@rows[..], 30u64);
-    require_true(ok.status == |exclusions|::SVC_LOOKUP_OK && ok.service_id == 3u64);
+    let ok_lookup: |exclusions|::ServiceLookupResult = |exclusions|::service_for_exclusion(@rows[..], 30u64);
+    require_true(ok_lookup.status == |exclusions|::SVC_LOOKUP_OK && ok_lookup.service_id == 3u64);
     require_true(|exclusions|::service_for_exclusion(@rows[..], 99u64).status == |exclusions|::SVC_LOOKUP_MISSING);
 
-    let dup_rows: [|exclusions|::ServiceDeclRow; 4] = [
+    let duplicate_rows: [|exclusions|::ServiceDeclRow; 4] = [
         rows[0],
         rows[1],
         rows[2],
         |exclusions|::ServiceDeclRow { id: 4u64, identity_token: 30u64 }
     ];
-    require_true(|exclusions|::service_for_exclusion(@dup_rows[..], 30u64).status == |exclusions|::SVC_LOOKUP_AMBIGUOUS);
+    require_true(|exclusions|::service_for_exclusion(@duplicate_rows[..], 30u64).status == |exclusions|::SVC_LOOKUP_AMBIGUOUS);
 
     // Exclusion set union, deduplication, and binary-search lookup.
-    let e0: |exclusions|::BehaviorExclusions = |exclusions|::exclusions_empty();
-    require_true(|exclusions|::exclusions_is_empty(e0));
-    mutable svcs1: [u64; 8] = zero_value::<[u64; 8]>();
-    mutable abs1: [u64; 8] = zero_value::<[u64; 8]>();
-    mutable exclusion_counts_1: |exclusions|::ExclusionCounts = |exclusions|::ExclusionCounts {
-        crash_mask: |exclusions|::CRASH_BIT_TRAP,
-        physical_mask: 0u16,
-        service_count: 0u64,
-        absent_service_count: 0u64
-    };
-    require_true(|exclusions|::exclusions_with_service_into(@mutable svcs1[..], @mutable exclusion_counts_1, 7u64));
-    mutable svcs2: [u64; 8] = zero_value::<[u64; 8]>();
-    let abs2: [u64; 0] = [];
-    mutable exclusion_counts_2: |exclusions|::ExclusionCounts = |exclusions|::ExclusionCounts {
-        crash_mask: 0u8,
-        physical_mask: |auth|::authority_class_bit(|auth|::AUTH_PORT_IO),
-        service_count: 0u64,
-        absent_service_count: 0u64
-    };
-    require_true(|exclusions|::exclusions_with_service_into(@mutable svcs2[..], @mutable exclusion_counts_2, 3u64));
+    require_true(|exclusions|::exclusions_is_empty(|exclusions|::exclusions_empty()));
+    mutable services_1: [u64; 8] = zero_value::<[u64; 8]>();
+    mutable absent_1: [u64; 8] = zero_value::<[u64; 8]>();
+    mutable exclusion_counts_1: |exclusions|::ExclusionCounts = |support|::exclusion_counts(|exclusions|::CRASH_BIT_TRAP, 0u16, 0u64, 0u64);
+    require_true(|exclusions|::exclusions_with_service_into(@mutable services_1[..], @mutable exclusion_counts_1, 7u64));
+    mutable services_2: [u64; 8] = zero_value::<[u64; 8]>();
+    let absent_2: [u64; 0] = [];
+    mutable exclusion_counts_2: |exclusions|::ExclusionCounts = |support|::exclusion_counts(
+        0u8,
+        |authority|::authority_class_bit(|authority|::AUTH_PORT_IO),
+        0u64,
+        0u64
+    );
+    require_true(|exclusions|::exclusions_with_service_into(@mutable services_2[..], @mutable exclusion_counts_2, 3u64));
     require_true(|exclusions|::exclusions_union_into(
-        @mutable svcs1[..],
-        @mutable abs1[..],
+        @mutable services_1[..],
+        @mutable absent_1[..],
         @mutable exclusion_counts_1,
-        @svcs2[..],
-        @abs2[..],
+        @services_2[..],
+        @absent_2[..],
         exclusion_counts_2
     ));
     require_true((exclusion_counts_1.crash_mask & |exclusions|::CRASH_BIT_TRAP) != 0u8);
     require_true((exclusion_counts_1.crash_mask & |exclusions|::CRASH_BIT_ABORT) == 0u8);
-    require_true(|exclusions|::excludes_service_slice(@svcs1[..], exclusion_counts_1.service_count, 3u64) && |exclusions|::excludes_service_slice(
-        @svcs1[..],
+    require_true(|exclusions|::excludes_service_slice(@services_1[..], exclusion_counts_1.service_count, 3u64) && |exclusions|::excludes_service_slice(
+        @services_1[..],
         exclusion_counts_1.service_count,
         7u64
-    ) && !|exclusions|::excludes_service_slice(@svcs1[..], exclusion_counts_1.service_count, 5u64));
-    require_true((exclusion_counts_1.physical_mask & |auth|::authority_class_bit(|auth|::AUTH_PORT_IO)) != 0u16);
-    require_true((exclusion_counts_1.physical_mask & |auth|::authority_class_bit(|auth|::AUTH_HOST_NETWORK_STACK)) == 0u16);
+    ) && !|exclusions|::excludes_service_slice(@services_1[..], exclusion_counts_1.service_count, 5u64));
+    require_true((exclusion_counts_1.physical_mask & |authority|::authority_class_bit(|authority|::AUTH_PORT_IO)) != 0u16);
+    require_true((exclusion_counts_1.physical_mask & |authority|::authority_class_bit(|authority|::AUTH_HOST_NETWORK_STACK)) == 0u16);
 }
 
 public machine test_physical_authority_closure_validation(
@@ -151,37 +107,37 @@ public machine test_physical_authority_closure_validation(
     satisfies BehaviorExclusionsTests::run
     crashes? Trap
 {
-    let port_and_tx: u16 = |auth|::authority_class_bit(|auth|::AUTH_PORT_IO) | |auth|::authority_class_bit(|auth|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT);
-    let device_tx: [|phys|::AuthorityClosureLeaf; 1] = [|phys|::AuthorityClosureLeaf { subject_id: 1u64, mechanism_tag: 1u8, classified: true, exercised: |auth|::TerminalAuthorityDisposition { mask: port_and_tx } }];
+    let port_and_tx: u16 = |authority|::authority_class_bit(|authority|::AUTH_PORT_IO) | |authority|::authority_class_bit(|authority|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT);
+    let device_tx: [|physical_authority|::AuthorityClosureLeaf; 1] = [|physical_authority|::AuthorityClosureLeaf { subject_id: 1u64, mechanism_tag: 1u8, classified: true, exercised: |authority|::TerminalAuthorityDisposition { mask: port_and_tx } }];
     let ex_host_net: |exclusions|::BehaviorExclusions = |exclusions|::exclusions_with_physical_class(
         |exclusions|::exclusions_empty(),
-        |auth|::AUTH_HOST_NETWORK_STACK
+        |authority|::AUTH_HOST_NETWORK_STACK
     );
     let ex_offset_tx: |exclusions|::BehaviorExclusions = |exclusions|::exclusions_with_physical_class(
         |exclusions|::exclusions_empty(),
-        |auth|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT
+        |authority|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT
     );
-    let ex_port: |exclusions|::BehaviorExclusions = |exclusions|::exclusions_with_physical_class(|exclusions|::exclusions_empty(), |auth|::AUTH_PORT_IO);
+    let ex_port: |exclusions|::BehaviorExclusions = |exclusions|::exclusions_with_physical_class(|exclusions|::exclusions_empty(), |authority|::AUTH_PORT_IO);
 
-    require_true(|phys|::validate_physical_authority_closure(ex_host_net, @device_tx[..]).status == |phys|::PHYS_OK);
-    require_true(|phys|::validate_physical_authority_closure(ex_offset_tx, @device_tx[..]).status == |phys|::PHYS_ERR_EXCLUDED_CLASS);
-    require_true(|phys|::validate_physical_authority_closure(ex_port, @device_tx[..]).status == |phys|::PHYS_ERR_EXCLUDED_CLASS);
+    require_true(|physical_authority|::validate_physical_authority_closure(ex_host_net, @device_tx[..]).status == |physical_authority|::PHYS_OK);
+    require_true(|physical_authority|::validate_physical_authority_closure(ex_offset_tx, @device_tx[..]).status == |physical_authority|::PHYS_ERR_EXCLUDED_CLASS);
+    require_true(|physical_authority|::validate_physical_authority_closure(ex_port, @device_tx[..]).status == |physical_authority|::PHYS_ERR_EXCLUDED_CLASS);
 
     // Serial port (PortIo alone) satisfies both network exclusions.
-    let serial: [|phys|::AuthorityClosureLeaf; 1] = [|phys|::AuthorityClosureLeaf { subject_id: 1u64, mechanism_tag: 1u8, classified: true, exercised: |auth|::TerminalAuthorityDisposition { mask: |auth|::authority_class_bit(|auth|::AUTH_PORT_IO) } }];
-    require_true(|phys|::validate_physical_authority_closure(ex_host_net, @serial[..]).status == |phys|::PHYS_OK);
-    require_true(|phys|::validate_physical_authority_closure(ex_offset_tx, @serial[..]).status == |phys|::PHYS_OK);
-    require_true(|phys|::validate_physical_authority_closure(ex_port, @serial[..]).status == |phys|::PHYS_ERR_EXCLUDED_CLASS);
+    let serial: [|physical_authority|::AuthorityClosureLeaf; 1] = [|physical_authority|::AuthorityClosureLeaf { subject_id: 1u64, mechanism_tag: 1u8, classified: true, exercised: |authority|::TerminalAuthorityDisposition { mask: |authority|::authority_class_bit(|authority|::AUTH_PORT_IO) } }];
+    require_true(|physical_authority|::validate_physical_authority_closure(ex_host_net, @serial[..]).status == |physical_authority|::PHYS_OK);
+    require_true(|physical_authority|::validate_physical_authority_closure(ex_offset_tx, @serial[..]).status == |physical_authority|::PHYS_OK);
+    require_true(|physical_authority|::validate_physical_authority_closure(ex_port, @serial[..]).status == |physical_authority|::PHYS_ERR_EXCLUDED_CLASS);
 
     // Unclassified leaf cannot satisfy any physical exclusion.
-    let unclassified: [|phys|::AuthorityClosureLeaf; 1] = [|phys|::AuthorityClosureLeaf { subject_id: 1u64, mechanism_tag: 1u8, classified: false, exercised: |auth|::disposition_empty() }];
-    require_true(|phys|::validate_physical_authority_closure(ex_host_net, @unclassified[..]).status == |phys|::PHYS_ERR_UNCLASSIFIED_LEAF);
+    let unclassified: [|physical_authority|::AuthorityClosureLeaf; 1] = [|physical_authority|::AuthorityClosureLeaf { subject_id: 1u64, mechanism_tag: 1u8, classified: false, exercised: |authority|::disposition_empty() }];
+    require_true(|physical_authority|::validate_physical_authority_closure(ex_host_net, @unclassified[..]).status == |physical_authority|::PHYS_ERR_UNCLASSIFIED_LEAF);
 
     // Empty mechanism closure satisfies all exclusions.
-    let empty_leaves: [|phys|::AuthorityClosureLeaf; 0] = [];
-    require_true(|phys|::validate_physical_authority_closure(ex_host_net, @empty_leaves[..]).status == |phys|::PHYS_OK);
-    require_true(|phys|::validate_physical_authority_closure(ex_offset_tx, @empty_leaves[..]).status == |phys|::PHYS_OK);
-    require_true(|phys|::validate_physical_authority_closure(ex_port, @empty_leaves[..]).status == |phys|::PHYS_OK);
+    let empty_leaves: [|physical_authority|::AuthorityClosureLeaf; 0] = [];
+    require_true(|physical_authority|::validate_physical_authority_closure(ex_host_net, @empty_leaves[..]).status == |physical_authority|::PHYS_OK);
+    require_true(|physical_authority|::validate_physical_authority_closure(ex_offset_tx, @empty_leaves[..]).status == |physical_authority|::PHYS_OK);
+    require_true(|physical_authority|::validate_physical_authority_closure(ex_port, @empty_leaves[..]).status == |physical_authority|::PHYS_OK);
 }
 
 public machine test_semantic_scope_and_boundary_reach_closure(
@@ -191,146 +147,35 @@ public machine test_semantic_scope_and_boundary_reach_closure(
     crashes? Trap
 {
     // Mirrors `native_admission_checks_selected_preoptimization_bodies_and_missing_evidence`.
-    let ops: [|closure|::BehaviorOpNode; 2] = [
+    let operations: [|closure|::BehaviorOpNode; 2] = [
         |closure|::BehaviorOpNode {
             kind: |closure|::BOP_CRASH,
-            target_id: |auth|::CRASH_TRAP as u64
+            target_id: |authority|::CRASH_TRAP as u64
         },
         |closure|::BehaviorOpNode { kind: |closure|::BOP_INVOCATION, target_id: 2u64 }
     ];
     mutable machines: [|closure|::MachineBehaviorNode; 2] = [
-        |closure|::MachineBehaviorNode {
-            machine_id: 1u64,
-            has_unoptimized_behavior: true,
-            ops_start: 0u64,
-            ops_len: 0u64
-        },
-        |closure|::MachineBehaviorNode {
-            machine_id: 2u64,
-            has_unoptimized_behavior: true,
-            ops_start: 0u64,
-            ops_len: 1u64
-        }
+        |support|::machine_node(1u64, 0u64, 0u64),
+        |support|::machine_node(2u64, 0u64, 1u64)
     ];
-    let empty_b: [|closure|::BoundaryNode; 0] = [];
-    let empty_s: [|closure|::ServiceParentsNode; 0] = [];
-    let empty_u: [u64; 0] = [];
-    let ex_trap_counts: |exclusions|::ExclusionCounts = |exclusions|::ExclusionCounts {
-        crash_mask: |exclusions|::CRASH_BIT_TRAP,
-        physical_mask: 0u16,
-        service_count: 0u64,
-        absent_service_count: 0u64
-    };
-    mutable visited: [u64; 8] = zero_value::<[u64; 8]>();
-    mutable queue: [u64; 8] = zero_value::<[u64; 8]>();
-    mutable svc_visited: [u64; 8] = zero_value::<[u64; 8]>();
-    mutable svc_stack: [u64; 8] = zero_value::<[u64; 8]>();
-    mutable remaining: [u64; 8] = zero_value::<[u64; 8]>();
+    let empty_u64: [u64; 0] = [];
+    let ex_trap_counts: |exclusions|::ExclusionCounts = |support|::exclusion_counts(|exclusions|::CRASH_BIT_TRAP, 0u16, 0u64, 0u64);
+    mutable scratch: |support|::ClosureScratch8 = zero_value::<|support|::ClosureScratch8>();
 
     let scope_entry: [u64; 1] = [1u64];
     let scope_both: [u64; 2] = [1u64, 2u64];
-    require_true(|closure|::validate_semantic_scope_into(
-        @machines[..],
-        @ops[..],
-        @empty_b[..],
-        @empty_s[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
-        1u64,
-        true,
-        @scope_entry[..],
-        ex_trap_counts,
-        @empty_u[..],
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable svc_visited[..],
-        @mutable svc_stack[..],
-        @mutable remaining[..]
-    ) == |closure|::SCOPE_OK);
-    require_true(|closure|::validate_semantic_scope_into(
-        @machines[..],
-        @ops[..],
-        @empty_b[..],
-        @empty_s[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
-        1u64,
-        true,
-        @scope_both[..],
-        ex_trap_counts,
-        @empty_u[..],
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable svc_visited[..],
-        @mutable svc_stack[..],
-        @mutable remaining[..]
-    ) == |closure|::SCOPE_ERR_PROHIBITED);
-    require_true(|closure|::validate_semantic_scope_into(
-        @machines[..],
-        @ops[..],
-        @empty_b[..],
-        @empty_s[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
-        1u64,
-        false,
-        @empty_u[..],
-        ex_trap_counts,
-        @empty_u[..],
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable svc_visited[..],
-        @mutable svc_stack[..],
-        @mutable remaining[..]
-    ) == |closure|::SCOPE_ERR_NEEDS_SELECTED_SCOPE);
+    require_true(|support|::validate_scope_simple(@machines[..], @operations[..], 1u64, true, @scope_entry[..], ex_trap_counts, @mutable scratch) == |closure|::SCOPE_OK);
+    require_true(|support|::validate_scope_simple(@machines[..], @operations[..], 1u64, true, @scope_both[..], ex_trap_counts, @mutable scratch) == |closure|::SCOPE_ERR_PROHIBITED);
+    require_true(|support|::validate_scope_simple(@machines[..], @operations[..], 1u64, false, @empty_u64[..], ex_trap_counts, @mutable scratch) == |closure|::SCOPE_ERR_NEEDS_SELECTED_SCOPE);
 
     // Direct call from entry to machine 2 brings Trap into single-entry scope.
     machines[0].ops_start = 1u64;
     machines[0].ops_len = 1u64;
-    require_true(|closure|::validate_semantic_scope_into(
-        @machines[..],
-        @ops[..],
-        @empty_b[..],
-        @empty_s[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
-        1u64,
-        true,
-        @scope_entry[..],
-        ex_trap_counts,
-        @empty_u[..],
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable svc_visited[..],
-        @mutable svc_stack[..],
-        @mutable remaining[..]
-    ) == |closure|::SCOPE_ERR_PROHIBITED);
+    require_true(|support|::validate_scope_simple(@machines[..], @operations[..], 1u64, true, @scope_entry[..], ex_trap_counts, @mutable scratch) == |closure|::SCOPE_ERR_PROHIBITED);
 
     // Missing unoptimized behavior reports insufficient evidence.
     machines[1].has_unoptimized_behavior = false;
-    require_true(|closure|::validate_semantic_scope_into(
-        @machines[..],
-        @ops[..],
-        @empty_b[..],
-        @empty_s[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
-        1u64,
-        true,
-        @scope_entry[..],
-        ex_trap_counts,
-        @empty_u[..],
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable svc_visited[..],
-        @mutable svc_stack[..],
-        @mutable remaining[..]
-    ) == |closure|::SCOPE_ERR_INSUFFICIENT_EVIDENCE);
+    require_true(|support|::validate_scope_simple(@machines[..], @operations[..], 1u64, true, @scope_entry[..], ex_trap_counts, @mutable scratch) == |closure|::SCOPE_ERR_INSUFFICIENT_EVIDENCE);
 
     // Service parent DAG reach + installation-bound ceiling vs fixed reach.
     let services: [|closure|::ServiceParentsNode; 3] = [
@@ -339,68 +184,53 @@ public machine test_semantic_scope_and_boundary_reach_closure(
         |closure|::ServiceParentsNode { service_id: 3u64, parents_start: 0u64, parents_len: 1u64 }
     ];
     let parent_edges: [u64; 1] = [2u64]; // Child(3) -> Parent(2)
-    let svc_pool: [u64; 2] = [3u64, 2u64];
-    let real_pool: [u64; 1] = [7u64];
-    let b_ops: [|closure|::BehaviorOpNode; 1] = [|closure|::BehaviorOpNode { kind: |closure|::BOP_BOUNDARY_INVOCATION, target_id: 1u64 }];
-    let b_machines: [|closure|::MachineBehaviorNode; 2] = [
-        |closure|::MachineBehaviorNode {
-            machine_id: 1u64,
-            has_unoptimized_behavior: true,
-            ops_start: 0u64,
-            ops_len: 1u64
-        },
-        |closure|::MachineBehaviorNode {
-            machine_id: 7u64,
-            has_unoptimized_behavior: true,
-            ops_start: 0u64,
-            ops_len: 0u64
-        }
+    let service_pool: [u64; 2] = [3u64, 2u64];
+    let realization_pool: [u64; 1] = [7u64];
+    let boundary_ops: [|closure|::BehaviorOpNode; 1] = [|closure|::BehaviorOpNode { kind: |closure|::BOP_BOUNDARY_INVOCATION, target_id: 1u64 }];
+    let boundary_machines: [|closure|::MachineBehaviorNode; 2] = [
+        |support|::machine_node(1u64, 0u64, 1u64),
+        |support|::machine_node(7u64, 0u64, 0u64)
     ];
 
     // Case 1: silent checked adapter (needs_contract = false) with ceiling=[2] satisfies exclude_service(2).
-    let b_silent: [|closure|::BoundaryNode; 1] = [|closure|::BoundaryNode { id: 1u64, is_trait: true, has_owning_service: true, fixed_reach_start: 0u64, fixed_reach_len: 0u64, ceiling_reach_start: 1u64, ceiling_reach_len: 1u64, crash_mask: 0u8, component_verified: false, provider_error: false, needs_contract: false, realizations_start: 0u64, realizations_len: 1u64 }];
-    let ex_parent_counts: |exclusions|::ExclusionCounts = |exclusions|::ExclusionCounts {
-        crash_mask: 0u8,
-        physical_mask: 0u16,
-        service_count: 1u64,
-        absent_service_count: 0u64
-    };
+    let silent_boundary: [|closure|::BoundaryNode; 1] = [|support|::boundary_node(1u64, true, true, 0u64, 0u64, 1u64, 1u64, 0u8, false, false, 1u64)];
+    let ex_parent_counts: |exclusions|::ExclusionCounts = |support|::exclusion_counts(0u8, 0u16, 1u64, 0u64);
     let ex_parent_ids: [u64; 1] = [2u64];
     let rep_silent: |closure|::ClosureReport = |closure|::establish_behavior_exclusions_into(
-        @b_machines[..],
-        @b_ops[..],
-        @b_silent[..],
+        @boundary_machines[..],
+        @boundary_ops[..],
+        @silent_boundary[..],
         @services[..],
         @parent_edges[..],
-        @svc_pool[..],
-        @real_pool[..],
+        @service_pool[..],
+        @realization_pool[..],
         @scope_entry[..],
         ex_parent_counts,
         @ex_parent_ids[..],
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable svc_visited[..],
-        @mutable svc_stack[..]
+        @mutable scratch.visited[..],
+        @mutable scratch.queue[..],
+        @mutable scratch.service_visited[..],
+        @mutable scratch.service_stack[..]
     );
     require_true(|closure|::closure_verdict(rep_silent) == |closure|::VERDICT_SATISFIED);
 
     // Case 2: fixed_reach=[3] (Child -> Parent 2) rejects exclude_service(2) even with silent checked adapter.
-    let b_fixed: [|closure|::BoundaryNode; 1] = [|closure|::BoundaryNode { id: 1u64, is_trait: true, has_owning_service: true, fixed_reach_start: 0u64, fixed_reach_len: 1u64, ceiling_reach_start: 0u64, ceiling_reach_len: 0u64, crash_mask: 0u8, component_verified: false, provider_error: false, needs_contract: false, realizations_start: 0u64, realizations_len: 1u64 }];
+    let fixed_boundary: [|closure|::BoundaryNode; 1] = [|support|::boundary_node(1u64, true, true, 0u64, 1u64, 0u64, 0u64, 0u8, false, false, 1u64)];
     let rep_fixed: |closure|::ClosureReport = |closure|::establish_behavior_exclusions_into(
-        @b_machines[..],
-        @b_ops[..],
-        @b_fixed[..],
+        @boundary_machines[..],
+        @boundary_ops[..],
+        @fixed_boundary[..],
         @services[..],
         @parent_edges[..],
-        @svc_pool[..],
-        @real_pool[..],
+        @service_pool[..],
+        @realization_pool[..],
         @scope_entry[..],
         ex_parent_counts,
         @ex_parent_ids[..],
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable svc_visited[..],
-        @mutable svc_stack[..]
+        @mutable scratch.visited[..],
+        @mutable scratch.queue[..],
+        @mutable scratch.service_visited[..],
+        @mutable scratch.service_stack[..]
     );
     require_true(|closure|::closure_verdict(rep_fixed) == |closure|::VERDICT_PROHIBITED);
 }
@@ -412,245 +242,114 @@ public machine test_receipt_sealing_integrity_and_saved_publication(
     crashes? Trap
 {
     let text_pool: [u8; 20] = "linux_x64linux_arm64";
-    let t_x64: |rcpt|::ByteSpan = |rcpt|::ByteSpan { start: 0u64, len: 9u64 };
-    let t_arm64: |rcpt|::ByteSpan = |rcpt|::ByteSpan { start: 9u64, len: 11u64 };
+    let target_x64: |receipt_module|::ByteSpan = |receipt_module|::ByteSpan { start: 0u64, len: 9u64 };
+    let target_arm64: |receipt_module|::ByteSpan = |receipt_module|::ByteSpan { start: 9u64, len: 11u64 };
     let scope1: [u64; 1] = [1u64];
     let scope_wide: [u64; 2] = [1u64, 2u64];
-    let empty_spans: [|rcpt|::ByteSpan; 0] = [];
-    let trap_masks: |rcpt|::CanonicalExclusionMasks = |rcpt|::CanonicalExclusionMasks {
+    let empty_spans: [|receipt_module|::ByteSpan; 0] = [];
+    let trap_masks: |receipt_module|::CanonicalExclusionMasks = |receipt_module|::CanonicalExclusionMasks {
         crash_mask: |exclusions|::CRASH_BIT_TRAP,
         physical_mask: 0u16
     };
-    let stricter_masks: |rcpt|::CanonicalExclusionMasks = |rcpt|::CanonicalExclusionMasks {
+    let stricter_masks: |receipt_module|::CanonicalExclusionMasks = |receipt_module|::CanonicalExclusionMasks {
         crash_mask: |exclusions|::CRASH_BIT_TRAP | |exclusions|::CRASH_BIT_ABORT,
         physical_mask: 0u16
     };
-    let draft_header: |rcpt|::ReceiptHeader = |rcpt|::ReceiptHeader {
-        schema: |rcpt|::BEHAVIOR_EXCLUSION_SCHEMA_V1,
-        artifact_identity: repeat32(1u8),
-        vocabulary_marker: 1u32,
-        program_fingerprint: repeat32(2u8),
-        target_span: t_x64,
-        entry: 1u64,
-        selected_provider_closure: repeat32(3u8),
-        terminal_authority_closure_review: repeat32(4u8),
-        has_realization_identity: true,
-        realization_identity: repeat32(170u8),
-        exclusion_masks: trap_masks,
-        evidence_digest: |rcpt|::zero_digest32()
-    };
+    let draft_header: |receipt_module|::ReceiptHeader = |support|::receipt_header(1u8, 1u32, 2u8, target_x64, 1u64, 3u8, 4u8, true, 170u8, trap_masks);
 
-    let sealed: |rcpt|::ReceiptSealResult = |rcpt|::receipt_seal_slice(@mutable bufs.enc, draft_header, @scope1[..], @empty_spans[..], @text_pool[..]);
-    require_true(sealed.ok);
-    let receipt: |rcpt|::ReceiptHeader = sealed.header;
-    require_true(|rcpt|::receipt_verify_integrity_slice(@mutable bufs.enc, receipt, @scope1[..], @empty_spans[..], @text_pool[..]) == |rcpt|::RCPT_OK);
-
-    let inputs: |rcpt|::SavedPublicationCheckHeader = |rcpt|::SavedPublicationCheckHeader {
-        artifact_identity: repeat32(1u8),
-        vocabulary_marker: 1u32,
-        program_fingerprint: repeat32(2u8),
-        target_span: t_x64,
-        entry: 1u64,
-        selected_provider_closure: repeat32(3u8),
-        terminal_authority_closure_review: repeat32(4u8),
-        has_realization_identity: true,
-        realization_identity: repeat32(170u8)
-    };
-    require_true(|rcpt|::verify_saved_publication_claim_slice(
+    let sealed: |receipt_module|::ReceiptSealResult = |receipt_module|::receipt_seal_slice(
         @mutable bufs.enc,
-        inputs,
+        draft_header,
         @scope1[..],
-        receipt,
-        @scope1[..],
-        @empty_spans[..],
-        trap_masks,
         @empty_spans[..],
         @text_pool[..]
-    ) == |rcpt|::RCPT_OK);
+    );
+    require_true(sealed.ok);
+    let receipt: |receipt_module|::ReceiptHeader = sealed.header;
+    require_true(|receipt_module|::receipt_verify_integrity_slice(@mutable bufs.enc, receipt, @scope1[..], @empty_spans[..], @text_pool[..]) == |receipt_module|::RCPT_OK);
+
+    let inputs: |receipt_module|::SavedPublicationCheckHeader = |support|::saved_publication_header(1u8, 1u32, 2u8, target_x64, 1u64, 3u8, 4u8, 170u8);
+    require_true(|support|::verify_claim_no_services(@mutable bufs.enc, inputs, @scope1[..], receipt, @scope1[..], trap_masks, @text_pool[..]) == |receipt_module|::RCPT_OK);
 
     // Tampered digest rejects.
-    mutable tampered: |rcpt|::ReceiptHeader = receipt;
+    mutable tampered: |receipt_module|::ReceiptHeader = receipt;
     tampered.evidence_digest[0] = tampered.evidence_digest[0] ^ 1u8;
-    require_true(|rcpt|::verify_saved_publication_claim_slice(
-        @mutable bufs.enc,
-        inputs,
-        @scope1[..],
-        tampered,
-        @scope1[..],
-        @empty_spans[..],
-        trap_masks,
-        @empty_spans[..],
-        @text_pool[..]
-    ) == |rcpt|::RCPT_ERR_DIGEST_MISMATCH);
+    require_true(|support|::verify_claim_no_services(@mutable bufs.enc, inputs, @scope1[..], tampered, @scope1[..], trap_masks, @text_pool[..]) == |receipt_module|::RCPT_ERR_DIGEST_MISMATCH);
 
     // Unsupported schema rejects.
-    mutable bad_schema: |rcpt|::ReceiptHeader = receipt;
+    mutable bad_schema: |receipt_module|::ReceiptHeader = receipt;
     bad_schema.schema = 99u32;
-    require_true(|rcpt|::verify_saved_publication_claim_slice(
-        @mutable bufs.enc,
-        inputs,
-        @scope1[..],
-        bad_schema,
-        @scope1[..],
-        @empty_spans[..],
-        trap_masks,
-        @empty_spans[..],
-        @text_pool[..]
-    ) == |rcpt|::RCPT_ERR_UNSUPPORTED_SCHEMA);
+    require_true(|support|::verify_claim_no_services(@mutable bufs.enc, inputs, @scope1[..], bad_schema, @scope1[..], trap_masks, @text_pool[..]) == |receipt_module|::RCPT_ERR_UNSUPPORTED_SCHEMA);
 
     // Stale scope, entry, target, realization, artifact, and weaker policy each reject with exact code.
-    require_true(|rcpt|::verify_saved_publication_claim_slice(
-        @mutable bufs.enc,
-        inputs,
-        @scope_wide[..],
-        receipt,
-        @scope1[..],
-        @empty_spans[..],
-        trap_masks,
-        @empty_spans[..],
-        @text_pool[..]
-    ) == |rcpt|::RCPT_ERR_SCOPE_DIFFERS);
+    require_true(|support|::verify_claim_no_services(@mutable bufs.enc, inputs, @scope_wide[..], receipt, @scope1[..], trap_masks, @text_pool[..]) == |receipt_module|::RCPT_ERR_SCOPE_DIFFERS);
 
-    mutable stale_entry: |rcpt|::SavedPublicationCheckHeader = inputs;
+    mutable stale_entry: |receipt_module|::SavedPublicationCheckHeader = inputs;
     stale_entry.entry = 2u64;
-    require_true(|rcpt|::verify_saved_publication_claim_slice(
-        @mutable bufs.enc,
-        stale_entry,
-        @scope1[..],
-        receipt,
-        @scope1[..],
-        @empty_spans[..],
-        trap_masks,
-        @empty_spans[..],
-        @text_pool[..]
-    ) == |rcpt|::RCPT_ERR_ENTRY_DIFFERS);
+    require_true(|support|::verify_claim_no_services(@mutable bufs.enc, stale_entry, @scope1[..], receipt, @scope1[..], trap_masks, @text_pool[..]) == |receipt_module|::RCPT_ERR_ENTRY_DIFFERS);
 
-    mutable stale_target: |rcpt|::SavedPublicationCheckHeader = inputs;
-    stale_target.target_span = t_arm64;
-    require_true(|rcpt|::verify_saved_publication_claim_slice(
-        @mutable bufs.enc,
-        stale_target,
-        @scope1[..],
-        receipt,
-        @scope1[..],
-        @empty_spans[..],
-        trap_masks,
-        @empty_spans[..],
-        @text_pool[..]
-    ) == |rcpt|::RCPT_ERR_TARGET_DIFFERS);
+    mutable stale_target: |receipt_module|::SavedPublicationCheckHeader = inputs;
+    stale_target.target_span = target_arm64;
+    require_true(|support|::verify_claim_no_services(@mutable bufs.enc, stale_target, @scope1[..], receipt, @scope1[..], trap_masks, @text_pool[..]) == |receipt_module|::RCPT_ERR_TARGET_DIFFERS);
 
-    mutable stale_real: |rcpt|::SavedPublicationCheckHeader = inputs;
-    stale_real.realization_identity = repeat32(187u8);
-    require_true(|rcpt|::verify_saved_publication_claim_slice(
-        @mutable bufs.enc,
-        stale_real,
-        @scope1[..],
-        receipt,
-        @scope1[..],
-        @empty_spans[..],
-        trap_masks,
-        @empty_spans[..],
-        @text_pool[..]
-    ) == |rcpt|::RCPT_ERR_REALIZATION_DIFFERS);
+    mutable stale_realization: |receipt_module|::SavedPublicationCheckHeader = inputs;
+    stale_realization.realization_identity = |support|::digest32_filled(187u8);
+    require_true(|support|::verify_claim_no_services(@mutable bufs.enc, stale_realization, @scope1[..], receipt, @scope1[..], trap_masks, @text_pool[..]) == |receipt_module|::RCPT_ERR_REALIZATION_DIFFERS);
 
-    mutable stale_art: |rcpt|::SavedPublicationCheckHeader = inputs;
-    stale_art.artifact_identity = repeat32(9u8);
-    require_true(|rcpt|::verify_saved_publication_claim_slice(
-        @mutable bufs.enc,
-        stale_art,
-        @scope1[..],
-        receipt,
-        @scope1[..],
-        @empty_spans[..],
-        trap_masks,
-        @empty_spans[..],
-        @text_pool[..]
-    ) == |rcpt|::RCPT_ERR_ARTIFACT_DIFFERS);
+    mutable stale_artifact: |receipt_module|::SavedPublicationCheckHeader = inputs;
+    stale_artifact.artifact_identity = |support|::digest32_filled(9u8);
+    require_true(|support|::verify_claim_no_services(@mutable bufs.enc, stale_artifact, @scope1[..], receipt, @scope1[..], trap_masks, @text_pool[..]) == |receipt_module|::RCPT_ERR_ARTIFACT_DIFFERS);
 
-    require_true(|rcpt|::verify_saved_publication_claim_slice(
-        @mutable bufs.enc,
-        inputs,
-        @scope1[..],
-        receipt,
-        @scope1[..],
-        @empty_spans[..],
-        stricter_masks,
-        @empty_spans[..],
-        @text_pool[..]
-    ) == |rcpt|::RCPT_ERR_WEAKER_POLICY);
+    require_true(|support|::verify_claim_no_services(@mutable bufs.enc, inputs, @scope1[..], receipt, @scope1[..], stricter_masks, @text_pool[..]) == |receipt_module|::RCPT_ERR_WEAKER_POLICY);
 
     // Malformed receipt fields (OOB target_span, OOB service_span, unknown crash_mask bits)
     // must fail closed with RCPT_ERR_MALFORMED rather than silently clamping or hashing empty bytes.
-    mutable oob_target: |rcpt|::ReceiptHeader = receipt;
-    oob_target.target_span = |rcpt|::ByteSpan { start: 18u64, len: 5u64 };
-    require_true(!|rcpt|::compute_receipt_digest_checked_slice(@mutable bufs.enc, oob_target, @scope1[..], @empty_spans[..], @text_pool[..]).ok);
-    require_true(|rcpt|::receipt_verify_integrity_slice(@mutable bufs.enc, oob_target, @scope1[..], @empty_spans[..], @text_pool[..]) == |rcpt|::RCPT_ERR_MALFORMED);
+    mutable oob_target: |receipt_module|::ReceiptHeader = receipt;
+    oob_target.target_span = |receipt_module|::ByteSpan { start: 18u64, len: 5u64 };
+    require_true(!|receipt_module|::compute_receipt_digest_checked_slice(@mutable bufs.enc, oob_target, @scope1[..], @empty_spans[..], @text_pool[..]).ok);
+    require_true(|receipt_module|::receipt_verify_integrity_slice(@mutable bufs.enc, oob_target, @scope1[..], @empty_spans[..], @text_pool[..]) == |receipt_module|::RCPT_ERR_MALFORMED);
 
-    mutable bad_crash_mask: |rcpt|::ReceiptHeader = receipt;
+    mutable bad_crash_mask: |receipt_module|::ReceiptHeader = receipt;
     bad_crash_mask.exclusion_masks.crash_mask = 4u8;
-    require_true(|rcpt|::receipt_verify_integrity_slice(@mutable bufs.enc, bad_crash_mask, @scope1[..], @empty_spans[..], @text_pool[..]) == |rcpt|::RCPT_ERR_MALFORMED);
+    require_true(|receipt_module|::receipt_verify_integrity_slice(@mutable bufs.enc, bad_crash_mask, @scope1[..], @empty_spans[..], @text_pool[..]) == |receipt_module|::RCPT_ERR_MALFORMED);
 
-    let bad_svc_spans: [|rcpt|::ByteSpan; 1] = [|rcpt|::ByteSpan { start: 100u64, len: 2u64 }];
-    require_true(|rcpt|::receipt_verify_integrity_slice(@mutable bufs.enc, receipt, @scope1[..], @bad_svc_spans[..], @text_pool[..]) == |rcpt|::RCPT_ERR_MALFORMED);
+    let bad_service_spans: [|receipt_module|::ByteSpan; 1] = [|receipt_module|::ByteSpan { start: 100u64, len: 2u64 }];
+    require_true(|receipt_module|::receipt_verify_integrity_slice(@mutable bufs.enc, receipt, @scope1[..], @bad_service_spans[..], @text_pool[..]) == |receipt_module|::RCPT_ERR_MALFORMED);
 
     // Bounded exclusion insertion and union must fail closed when exceeding caller slice capacity.
-    mutable full16_svcs: [u64; 16] = zero_value::<[u64; 16]>();
-    mutable full16_abs: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable full16_services: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable full16_absent: [u64; 16] = zero_value::<[u64; 16]>();
     mutable full16_counts: |exclusions|::ExclusionCounts = |exclusions|::exclusion_counts_empty();
-    require_true(fill_16_services(@mutable full16_svcs[..], @mutable full16_counts, 1u64));
+    require_true(|support|::fill_16_services(@mutable full16_services[..], @mutable full16_counts, 1u64));
     require_true(full16_counts.service_count == 16u64);
     // Re-inserting an existing service stays valid; adding a 17th unique service fails closed.
-    require_true(|exclusions|::exclusions_with_service_into(@mutable full16_svcs[..], @mutable full16_counts, 8u64));
-    require_true(!|exclusions|::exclusions_with_service_into(@mutable full16_svcs[..], @mutable full16_counts, 17u64));
-    let extra1_svcs: [u64; 1] = [17u64];
-    let extra1_abs: [u64; 0] = [];
-    let extra1_counts: |exclusions|::ExclusionCounts = |exclusions|::ExclusionCounts {
-        crash_mask: 0u8,
-        physical_mask: 0u16,
-        service_count: 1u64,
-        absent_service_count: 0u64
-    };
+    require_true(|exclusions|::exclusions_with_service_into(@mutable full16_services[..], @mutable full16_counts, 8u64));
+    require_true(!|exclusions|::exclusions_with_service_into(@mutable full16_services[..], @mutable full16_counts, 17u64));
+    let extra1_services: [u64; 1] = [17u64];
+    let extra1_absent: [u64; 0] = [];
+    let extra1_counts: |exclusions|::ExclusionCounts = |support|::exclusion_counts(0u8, 0u16, 1u64, 0u64);
     require_true(!|exclusions|::exclusions_union_into(
-        @mutable full16_svcs[..],
-        @mutable full16_abs[..],
+        @mutable full16_services[..],
+        @mutable full16_absent[..],
         @mutable full16_counts,
-        @extra1_svcs[..],
-        @extra1_abs[..],
+        @extra1_services[..],
+        @extra1_absent[..],
         extra1_counts
     ));
 
     // blake3::update_field_span_checked rejects OOB spans without mutating hasher state,
     // and valid spans agree with update_field.
-    mutable h_clean: |blake3|::Hasher = |blake3|::init();
-    mutable h_oob: |blake3|::Hasher = |blake3|::init();
+    mutable clean_hasher: |blake3|::Hasher = |blake3|::init();
+    mutable oob_hasher: |blake3|::Hasher = |blake3|::init();
     let sample: [u8; 4] = "abcd";
-    require_true(!|blake3|::update_field_span_checked(@mutable h_oob, @sample[..], 3u64, 2u64));
-    require_true(|rcpt|::digest32_eq(|blake3|::finalize(@h_clean), |blake3|::finalize(@h_oob)));
+    require_true(!|blake3|::update_field_span_checked(@mutable oob_hasher, @sample[..], 3u64, 2u64));
+    require_true(|receipt_module|::digest32_eq(|blake3|::finalize(@clean_hasher), |blake3|::finalize(@oob_hasher)));
 
-    mutable h_valid: |blake3|::Hasher = |blake3|::init();
-    mutable h_ref: |blake3|::Hasher = |blake3|::init();
-    require_true(|blake3|::update_field_span_checked(@mutable h_valid, @sample[..], 1u64, 2u64) == true);
-    |blake3|::update_field(@mutable h_ref, @sample[1..3]);
-    require_true(|rcpt|::digest32_eq(|blake3|::finalize(@h_valid), |blake3|::finalize(@h_ref)));
-
-    machine fill_16_services(
-        svcs: @mutable [u64],
-        counts: @mutable |exclusions|::ExclusionCounts,
-        next_id: u64
-    ) -> bool8
-        requires next_id >= 1u64 && next_id <= 17u64
-        terminates by 17u64 - next_id
-    {
-        let outcome: bool8 = match next_id <= 16u64 {
-            true ->
-                match |exclusions|::exclusions_with_service_into(svcs, counts, next_id) {
-                    true -> fill_16_services(svcs, counts, next_id + 1u64),
-                    false -> false
-                },
-            _ -> true
-        };
-        outcome
-    }
+    mutable valid_hasher: |blake3|::Hasher = |blake3|::init();
+    mutable reference_hasher: |blake3|::Hasher = |blake3|::init();
+    require_true(|blake3|::update_field_span_checked(@mutable valid_hasher, @sample[..], 1u64, 2u64));
+    |blake3|::update_field(@mutable reference_hasher, @sample[1..3]);
+    require_true(|receipt_module|::digest32_eq(|blake3|::finalize(@valid_hasher), |blake3|::finalize(@reference_hasher)));
 }
 
 public machine test_intrusive_service_reverse_children_propagation(
@@ -663,14 +362,22 @@ public machine test_intrusive_service_reverse_children_propagation(
     mutable child_head: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
     mutable child_node: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable child_next: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let e1: u64 = |closure|::push_reverse_child_intrusive(0u64, 1u64, @mutable child_head[..], @mutable child_node[..], @mutable child_next[..], 0u64);
-    let e2: u64 = |closure|::push_reverse_child_intrusive(0u64, 2u64, @mutable child_head[..], @mutable child_node[..], @mutable child_next[..], e1);
-    let e3: u64 = |closure|::push_reverse_child_intrusive(2u64, 4u64, @mutable child_head[..], @mutable child_node[..], @mutable child_next[..], e2);
-    require_true(e3 == 3u64);
+    let edge_1: u64 = |closure|::push_reverse_child_intrusive(0u64, 1u64, @mutable child_head[..], @mutable child_node[..], @mutable child_next[..], 0u64);
+    let edge_2: u64 = |closure|::push_reverse_child_intrusive(0u64, 2u64, @mutable child_head[..], @mutable child_node[..], @mutable child_next[..], edge_1);
+    let edge_3: u64 = |closure|::push_reverse_child_intrusive(2u64, 4u64, @mutable child_head[..], @mutable child_node[..], @mutable child_next[..], edge_2);
+    require_true(edge_3 == 3u64);
 
     mutable reached: [bool8; 5] = [true, false, false, false, false];
     mutable worklist: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    |closure|::propagate_excluded_services_intrusive(@child_head[..], @child_node[..], @child_next[..], e3, @mutable reached[..], @mutable worklist[..], 1u64);
+    |closure|::propagate_excluded_services_intrusive(
+        @child_head[..],
+        @child_node[..],
+        @child_next[..],
+        edge_3,
+        @mutable reached[..],
+        @mutable worklist[..],
+        1u64
+    );
     require_true(reached[0u64] && reached[1u64] && reached[2u64] && !reached[3u64] && reached[4u64]);
 
     // Empty initial worklist leaves all services untouched.
@@ -679,7 +386,7 @@ public machine test_intrusive_service_reverse_children_propagation(
         @child_head[..],
         @child_node[..],
         @child_next[..],
-        e3,
+        edge_3,
         @mutable none_reached[..],
         @mutable worklist[..],
         0u64
@@ -699,17 +406,16 @@ public machine test_wired_all_behavior_exclusions_entrypoints(
         first_gap_kind: |closure|::GAP_NONE,
         first_gap_target: 0u64
     };
-    require_true(|entry|::behavior_exclusions_closure_verdict(report) == |closure|::VERDICT_SATISFIED);
+    require_true(|behavior_exclusions|::behavior_exclusions_closure_verdict(report) == |closure|::VERDICT_SATISFIED);
 
-    let empty_ex: |exclusions|::BehaviorExclusions = |entry|::behavior_exclusions_empty();
-    require_true(|entry|::behavior_exclusions_is_empty(empty_ex));
+    let empty_exclusions: |exclusions|::BehaviorExclusions = |behavior_exclusions|::behavior_exclusions_empty();
+    require_true(|behavior_exclusions|::behavior_exclusions_is_empty(empty_exclusions));
 
-    let leaves: [|phys|::AuthorityClosureLeaf; 0] = [];
-    let phys_result: |phys|::PhysicalClosureResult = |entry|::behavior_exclusions_validate_physical_authority_closure(empty_ex, @leaves[..]);
-    require_true(phys_result.status == |phys|::PHYS_OK);
+    let leaves: [|physical_authority|::AuthorityClosureLeaf; 0] = [];
+    require_true(|behavior_exclusions|::behavior_exclusions_validate_physical_authority_closure(empty_exclusions, @leaves[..]).status == |physical_authority|::PHYS_OK);
 
-    let third_value: [u8; 32] = |entry|::behavior_exclusions_zero_digest32();
-    require_true(|entry|::behavior_exclusions_digest32_eq(third_value, third_value));
+    let zero_digest: [u8; 32] = |behavior_exclusions|::behavior_exclusions_zero_digest32();
+    require_true(|behavior_exclusions|::behavior_exclusions_digest32_eq(zero_digest, zero_digest));
 }
 
 public machine test_exclusions_and_receipts_unbounded_slices(
@@ -719,330 +425,220 @@ public machine test_exclusions_and_receipts_unbounded_slices(
     crashes? Trap
 {
     // 1. Exclusions union & membership with 36 unique services + 24 absent services (exceeding old 16 cap):
-    mutable left_operand_svcs: [u64; 40] = zero_value::<[u64; 40]>();
-    mutable left_operand_abs: [u64; 32] = zero_value::<[u64; 32]>();
-    mutable left_operand_counts: |exclusions|::ExclusionCounts = |exclusions|::exclusion_counts_empty();
-    left_operand_counts.crash_mask = |exclusions|::CRASH_BIT_TRAP;
+    mutable left_services: [u64; 40] = zero_value::<[u64; 40]>();
+    mutable left_absent: [u64; 32] = zero_value::<[u64; 32]>();
+    mutable left_counts: |exclusions|::ExclusionCounts = |support|::exclusion_counts(|exclusions|::CRASH_BIT_TRAP, 0u16, 0u64, 0u64);
 
-    mutable right_operand_svcs: [u64; 24] = zero_value::<[u64; 24]>();
-    mutable right_operand_abs: [u64; 24] = zero_value::<[u64; 24]>();
-    mutable right_operand_counts: |exclusions|::ExclusionCounts = |exclusions|::exclusion_counts_empty();
-    right_operand_counts.crash_mask = |exclusions|::CRASH_BIT_ABORT;
+    mutable right_services: [u64; 24] = zero_value::<[u64; 24]>();
+    mutable right_absent: [u64; 24] = zero_value::<[u64; 24]>();
+    mutable right_counts: |exclusions|::ExclusionCounts = |support|::exclusion_counts(|exclusions|::CRASH_BIT_ABORT, 0u16, 0u64, 0u64);
 
     // Insert 24 services (ids 1..25) into lhs, 20 services (ids 13..33 -> 12 overlap + 8 new = 32 total) into rhs.
-    insert_range_svcs(@mutable left_operand_svcs[..], @mutable left_operand_counts, 1u64, 25u64);
-    insert_range_svcs(@mutable right_operand_svcs[..], @mutable right_operand_counts, 13u64, 33u64);
-    insert_range_abs(@mutable left_operand_abs[..], @mutable left_operand_counts, 100u64, 114u64);
-    insert_range_abs(@mutable right_operand_abs[..], @mutable right_operand_counts, 110u64, 124u64);
+    require_true(|support|::insert_range_services(@mutable left_services[..], @mutable left_counts, 1u64, 25u64));
+    require_true(|support|::insert_range_services(@mutable right_services[..], @mutable right_counts, 13u64, 33u64));
+    require_true(|support|::insert_range_absent_services(@mutable left_absent[..], @mutable left_counts, 100u64, 114u64));
+    require_true(|support|::insert_range_absent_services(@mutable right_absent[..], @mutable right_counts, 110u64, 124u64));
 
-    require_true(left_operand_counts.service_count == 24u64 && right_operand_counts.service_count == 20u64);
-    require_true(|entry|::behavior_exclusions_union_into(
-        @mutable left_operand_svcs[..],
-        @mutable left_operand_abs[..],
-        @mutable left_operand_counts,
-        @right_operand_svcs[..],
-        @right_operand_abs[..],
-        right_operand_counts
+    require_true(left_counts.service_count == 24u64 && right_counts.service_count == 20u64);
+    require_true(|behavior_exclusions|::behavior_exclusions_union_into(
+        @mutable left_services[..],
+        @mutable left_absent[..],
+        @mutable left_counts,
+        @right_services[..],
+        @right_absent[..],
+        right_counts
     ));
-    require_true(left_operand_counts.service_count == 32u64 && left_operand_counts.absent_service_count == 24u64);
-    require_true(left_operand_counts.crash_mask == (|exclusions|::CRASH_BIT_TRAP | |exclusions|::CRASH_BIT_ABORT));
-    require_true(|entry|::behavior_exclusions_excludes_service_slice(@left_operand_svcs[..], left_operand_counts.service_count, 1u64));
-    require_true(|entry|::behavior_exclusions_excludes_service_slice(@left_operand_svcs[..], left_operand_counts.service_count, 32u64));
-    require_true(!|entry|::behavior_exclusions_excludes_service_slice(@left_operand_svcs[..], left_operand_counts.service_count, 33u64));
+    require_true(left_counts.service_count == 32u64 && left_counts.absent_service_count == 24u64);
+    require_true(left_counts.crash_mask == (|exclusions|::CRASH_BIT_TRAP | |exclusions|::CRASH_BIT_ABORT));
+    require_true(|behavior_exclusions|::behavior_exclusions_excludes_service_slice(@left_services[..], left_counts.service_count, 1u64));
+    require_true(|behavior_exclusions|::behavior_exclusions_excludes_service_slice(@left_services[..], left_counts.service_count, 32u64));
+    require_true(!|behavior_exclusions|::behavior_exclusions_excludes_service_slice(@left_services[..], left_counts.service_count, 33u64));
 
     mutable direct_sorted: [u64; 2] = zero_value::<[u64; 2]>();
-    let ins0: |exclusions|::InsertSortedResult = |entry|::behavior_exclusions_insert_sorted_unique_u64_into(@mutable direct_sorted[..], 0u64, 20u64);
-    let ins1: |exclusions|::InsertSortedResult = |entry|::behavior_exclusions_insert_sorted_unique_u64_into(@mutable direct_sorted[..], ins0.count, 10u64);
-    let ins_dup: |exclusions|::InsertSortedResult = |entry|::behavior_exclusions_insert_sorted_unique_u64_into(@mutable direct_sorted[..], ins1.count, 10u64);
-    let ins_full: |exclusions|::InsertSortedResult = |entry|::behavior_exclusions_insert_sorted_unique_u64_into(@mutable direct_sorted[..], ins1.count, 30u64);
-    require_true(ins0.ok && ins0.count == 1u64 && ins1.ok && ins1.count == 2u64 && direct_sorted[0u64] == 10u64 && direct_sorted[1u64] == 20u64
-        && ins_dup.ok && ins_dup.count == 2u64 && !ins_full.ok);
+    let insert_0: |exclusions|::InsertSortedResult = |behavior_exclusions|::behavior_exclusions_insert_sorted_unique_u64_into(
+        @mutable direct_sorted[..],
+        0u64,
+        20u64
+    );
+    let insert_1: |exclusions|::InsertSortedResult = |behavior_exclusions|::behavior_exclusions_insert_sorted_unique_u64_into(
+        @mutable direct_sorted[..],
+        insert_0.count,
+        10u64
+    );
+    let insert_dup: |exclusions|::InsertSortedResult = |behavior_exclusions|::behavior_exclusions_insert_sorted_unique_u64_into(
+        @mutable direct_sorted[..],
+        insert_1.count,
+        10u64
+    );
+    let insert_full: |exclusions|::InsertSortedResult = |behavior_exclusions|::behavior_exclusions_insert_sorted_unique_u64_into(
+        @mutable direct_sorted[..],
+        insert_1.count,
+        30u64
+    );
+    require_true(insert_0.ok && insert_0.count == 1u64 && insert_1.ok && insert_1.count == 2u64 && direct_sorted[0u64] == 10u64 && direct_sorted[1u64] == 20u64
+        && insert_dup.ok && insert_dup.count == 2u64 && !insert_full.ok);
 
     // Fail-closed when destination slice is undersized for union:
-    mutable tiny_svcs: [u64; 4] = zero_value::<[u64; 4]>();
-    mutable tiny_abs: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable tiny_services: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable tiny_absent: [u64; 4] = zero_value::<[u64; 4]>();
     mutable tiny_counts: |exclusions|::ExclusionCounts = |exclusions|::exclusion_counts_empty();
-    require_true(!|entry|::behavior_exclusions_union_into(
-        @mutable tiny_svcs[..],
-        @mutable tiny_abs[..],
+    require_true(!|behavior_exclusions|::behavior_exclusions_union_into(
+        @mutable tiny_services[..],
+        @mutable tiny_absent[..],
         @mutable tiny_counts,
-        @right_operand_svcs[..],
-        @right_operand_abs[..],
-        right_operand_counts
+        @right_services[..],
+        @right_absent[..],
+        right_counts
     ));
 
     // 2. Receipt sealing, integrity, and saved-publication verification with 32 selected machines & 24 services (> 16 cap):
     mutable text_pool: [u8; 128] = zero_value::<[u8; 128]>();
-    // Target "arm64" at [0..5], followed by 24 distinct 4-byte service names "s00\0".."s23\0" at [8 + i*4 .. 8 + i*4 + 3].
     text_pool[0u64] = 97u8;
     text_pool[1u64] = 114u8;
     text_pool[2u64] = 109u8;
     text_pool[3u64] = 54u8;
     text_pool[4u64] = 52u8;
-    mutable svc_spans: [|rcpt|::ByteSpan; 24] = zero_value::<[|rcpt|::ByteSpan; 24]>();
-    init_service_pool_24(@mutable text_pool[..], @mutable svc_spans[..], 0u64);
+    mutable service_spans: [|receipt_module|::ByteSpan; 24] = zero_value::<[|receipt_module|::ByteSpan; 24]>();
+    |support|::init_service_pool_24(@mutable text_pool[..], @mutable service_spans[..], 0u64);
 
     mutable machines32: [u64; 32] = zero_value::<[u64; 32]>();
-    init_machines_32(@mutable machines32[..], 0u64);
+    |support|::init_machines_32(@mutable machines32[..], 0u64);
 
-    let art_id: [u8; 32] = fill_digest32(11u8);
-    let prog_fp: [u8; 32] = fill_digest32(22u8);
-    let prov_cl: [u8; 32] = fill_digest32(33u8);
-    let auth_rev: [u8; 32] = fill_digest32(44u8);
-    let real_id: [u8; 32] = fill_digest32(55u8);
-    let target_sp: |rcpt|::ByteSpan = |rcpt|::ByteSpan { start: 0u64, len: 5u64 };
-
-    let draft_header: |rcpt|::ReceiptHeader = |rcpt|::ReceiptHeader {
-        schema: |rcpt|::BEHAVIOR_EXCLUSION_SCHEMA_V1,
-        artifact_identity: art_id,
-        vocabulary_marker: 7u32,
-        program_fingerprint: prog_fp,
-        target_span: target_sp,
-        entry: 100u64,
-        selected_provider_closure: prov_cl,
-        terminal_authority_closure_review: auth_rev,
-        has_realization_identity: true,
-        realization_identity: real_id,
-        exclusion_masks: |rcpt|::CanonicalExclusionMasks {
+    let target_span: |receipt_module|::ByteSpan = |receipt_module|::ByteSpan { start: 0u64, len: 5u64 };
+    let draft_header: |receipt_module|::ReceiptHeader = |support|::receipt_header(
+        11u8,
+        7u32,
+        22u8,
+        target_span,
+        100u64,
+        33u8,
+        44u8,
+        true,
+        55u8,
+        |receipt_module|::CanonicalExclusionMasks {
             crash_mask: |exclusions|::CRASH_BIT_TRAP,
             physical_mask: 3u16
-        },
-        evidence_digest: |rcpt|::zero_digest32()
-    };
+        }
+    );
 
-    let sealed: |rcpt|::ReceiptSealResult = |entry|::behavior_exclusions_receipt_seal_slice(
+    let sealed: |receipt_module|::ReceiptSealResult = |behavior_exclusions|::behavior_exclusions_receipt_seal_slice(
         @mutable bufs.enc,
         draft_header,
         @machines32[..],
-        @svc_spans[..],
+        @service_spans[..],
         @text_pool[..]
     );
     require_true(sealed.ok);
-    require_true(!|rcpt|::digest32_eq(sealed.header.evidence_digest, |rcpt|::zero_digest32()));
-    let chk_digest: |rcpt|::ReceiptDigestResult = |entry|::behavior_exclusions_compute_receipt_digest_checked_slice(
+    require_true(!|receipt_module|::digest32_eq(sealed.header.evidence_digest, |receipt_module|::zero_digest32()));
+    let checked_digest: |receipt_module|::ReceiptDigestResult = |behavior_exclusions|::behavior_exclusions_compute_receipt_digest_checked_slice(
         @mutable bufs.enc,
         draft_header,
         @machines32[..],
-        @svc_spans[..],
+        @service_spans[..],
         @text_pool[..]
     );
-    require_true(chk_digest.ok && |entry|::behavior_exclusions_digest32_eq(chk_digest.digest, sealed.header.evidence_digest));
-    require_true(|entry|::behavior_exclusions_receipt_verify_integrity_slice(@mutable bufs.enc, sealed.header, @machines32[..], @svc_spans[..], @text_pool[..]) == |rcpt|::RCPT_OK);
-    require_true(|entry|::behavior_exclusions_canonical_set_covers_slice(
+    require_true(checked_digest.ok && |behavior_exclusions|::behavior_exclusions_digest32_eq(checked_digest.digest, sealed.header.evidence_digest));
+    require_true(|behavior_exclusions|::behavior_exclusions_receipt_verify_integrity_slice(
+        @mutable bufs.enc,
+        sealed.header,
+        @machines32[..],
+        @service_spans[..],
+        @text_pool[..]
+    ) == |receipt_module|::RCPT_OK);
+    require_true(|behavior_exclusions|::behavior_exclusions_canonical_set_covers_slice(
         sealed.header.exclusion_masks,
-        @svc_spans[..],
+        @service_spans[..],
         @text_pool[..],
-        |rcpt|::CanonicalExclusionMasks {
+        |receipt_module|::CanonicalExclusionMasks {
             crash_mask: |exclusions|::CRASH_BIT_TRAP,
             physical_mask: 1u16
         },
-        @svc_spans[0u64..20u64],
+        @service_spans[0u64..20u64],
         @text_pool[..]
     ));
-    require_true(!|entry|::behavior_exclusions_canonical_set_covers_slice(
+    require_true(!|behavior_exclusions|::behavior_exclusions_canonical_set_covers_slice(
         sealed.header.exclusion_masks,
-        @svc_spans[0u64..20u64],
+        @service_spans[0u64..20u64],
         @text_pool[..],
         sealed.header.exclusion_masks,
-        @svc_spans[..],
+        @service_spans[..],
         @text_pool[..]
     ));
 
-    let check_inputs: |rcpt|::SavedPublicationCheckHeader = |rcpt|::SavedPublicationCheckHeader {
-        artifact_identity: art_id,
-        vocabulary_marker: 7u32,
-        program_fingerprint: prog_fp,
-        target_span: target_sp,
-        entry: 100u64,
-        selected_provider_closure: prov_cl,
-        terminal_authority_closure_review: auth_rev,
-        has_realization_identity: true,
-        realization_identity: real_id
-    };
+    let check_inputs: |receipt_module|::SavedPublicationCheckHeader = |support|::saved_publication_header(
+        11u8,
+        7u32,
+        22u8,
+        target_span,
+        100u64,
+        33u8,
+        44u8,
+        55u8
+    );
 
     // Exact 32-machine scope + subset (20 of 24) required services succeeds:
-    require_true(|entry|::behavior_exclusions_verify_saved_publication_claim_slice(
+    require_true(|support|::verify_claim_via_entrypoint(
         @mutable bufs.enc,
         check_inputs,
         @machines32[..],
         sealed.header,
         @machines32[..],
-        @svc_spans[..],
-        |rcpt|::CanonicalExclusionMasks {
-            crash_mask: |exclusions|::CRASH_BIT_TRAP,
-            physical_mask: 1u16
-        },
-        @svc_spans[0u64..20u64],
+        @service_spans[..],
+        |exclusions|::CRASH_BIT_TRAP,
+        @service_spans[0u64..20u64],
         @text_pool[..]
-    ) == |rcpt|::RCPT_OK);
+    ) == |receipt_module|::RCPT_OK);
 
     // Scope mismatch (31 vs 32 machines) fails closed with RCPT_ERR_SCOPE_DIFFERS:
-    require_true(|entry|::behavior_exclusions_verify_saved_publication_claim_slice(
+    require_true(|support|::verify_claim_via_entrypoint(
         @mutable bufs.enc,
         check_inputs,
         @machines32[0u64..31u64],
         sealed.header,
         @machines32[..],
-        @svc_spans[..],
-        |rcpt|::CanonicalExclusionMasks {
-            crash_mask: |exclusions|::CRASH_BIT_TRAP,
-            physical_mask: 1u16
-        },
-        @svc_spans[0u64..20u64],
+        @service_spans[..],
+        |exclusions|::CRASH_BIT_TRAP,
+        @service_spans[0u64..20u64],
         @text_pool[..]
-    ) == |rcpt|::RCPT_ERR_SCOPE_DIFFERS);
+    ) == |receipt_module|::RCPT_ERR_SCOPE_DIFFERS);
 
     // Stronger required policy (requiring Abort bit not in claimed receipt) fails closed with RCPT_ERR_WEAKER_POLICY:
-    require_true(|entry|::behavior_exclusions_verify_saved_publication_claim_slice(
+    require_true(|support|::verify_claim_via_entrypoint(
         @mutable bufs.enc,
         check_inputs,
         @machines32[..],
         sealed.header,
         @machines32[..],
-        @svc_spans[..],
-        |rcpt|::CanonicalExclusionMasks {
-            crash_mask: |exclusions|::CRASH_BIT_ABORT,
-            physical_mask: 1u16
-        },
-        @svc_spans[0u64..20u64],
+        @service_spans[..],
+        |exclusions|::CRASH_BIT_ABORT,
+        @service_spans[0u64..20u64],
         @text_pool[..]
-    ) == |rcpt|::RCPT_ERR_WEAKER_POLICY);
+    ) == |receipt_module|::RCPT_ERR_WEAKER_POLICY);
 
     // Tampered machine list fails digest integrity with RCPT_ERR_DIGEST_MISMATCH:
     mutable tampered_machines: [u64; 32] = machines32;
     tampered_machines[31u64] = 9999u64;
-    require_true(|entry|::behavior_exclusions_verify_saved_publication_claim_slice(
+    require_true(|support|::verify_claim_via_entrypoint(
         @mutable bufs.enc,
         check_inputs,
         @tampered_machines[..],
         sealed.header,
         @tampered_machines[..],
-        @svc_spans[..],
-        |rcpt|::CanonicalExclusionMasks {
-            crash_mask: |exclusions|::CRASH_BIT_TRAP,
-            physical_mask: 1u16
-        },
-        @svc_spans[0u64..20u64],
+        @service_spans[..],
+        |exclusions|::CRASH_BIT_TRAP,
+        @service_spans[0u64..20u64],
         @text_pool[..]
-    ) == |rcpt|::RCPT_ERR_DIGEST_MISMATCH);
+    ) == |receipt_module|::RCPT_ERR_DIGEST_MISMATCH);
 
     // Out-of-bounds service span fails sealing cleanly:
-    mutable bad_spans: [|rcpt|::ByteSpan; 1] = [|rcpt|::ByteSpan { start: 200u64, len: 4u64 }];
-    require_true(!|entry|::behavior_exclusions_receipt_seal_slice(@mutable bufs.enc, draft_header, @machines32[..], @bad_spans[..], @text_pool[..]).ok);
-
-    machine insert_range_svcs(
-        svcs: @mutable [u64],
-        counts: @mutable |exclusions|::ExclusionCounts,
-        current: u64,
-        end: u64
-    )
-        requires current <= end
-        crashes? Trap
-        terminates by end - current
-    {
-        match current < end {
-            true -> {
-                require_true(|entry|::behavior_exclusions_with_service_into(svcs, counts, current));
-                insert_range_svcs(svcs, counts, current + 1u64, end)
-            },
-            _ -> {}
-        };
-    }
-
-    machine insert_range_abs(
-        abs: @mutable [u64],
-        counts: @mutable |exclusions|::ExclusionCounts,
-        current: u64,
-        end: u64
-    )
-        requires current <= end
-        crashes? Trap
-        terminates by end - current
-    {
-        match current < end {
-            true -> {
-                require_true(|entry|::behavior_exclusions_with_absent_service_into(abs, counts, current));
-                insert_range_abs(abs, counts, current + 1u64, end)
-            },
-            _ -> {}
-        };
-    }
-
-    machine init_service_pool_24(
-        pool: @mutable [u8],
-        spans: @mutable [|rcpt|::ByteSpan],
-        index: u64
-    )
-        requires pool.length >= 128u64 && spans.length >= 24u64 && index <= 24u64
-        terminates by 24u64 - index
-    {
-        match index < 24u64 {
-            true -> {
-                let start: u64 = 8u64 + (index * 4u64);
-                pool[start] = 115u8;
-                pool[start + 1u64] = (48u64 + (index / 10u64)) as u8;
-                pool[start + 2u64] = (48u64 + (index % 10u64)) as u8;
-                spans[index] = |rcpt|::ByteSpan { start: start, len: 3u64 };
-                init_service_pool_24(pool, spans, index + 1u64)
-            },
-            _ -> {}
-        };
-    }
-
-    machine init_machines_32(
-        machines: @mutable [u64],
-        index: u64
-    )
-        requires machines.length >= 32u64 && index <= 32u64
-        terminates by 32u64 - index
-    {
-        match index < 32u64 {
-            true -> {
-                machines[index] = 100u64 + index;
-                init_machines_32(machines, index + 1u64)
-            },
-            _ -> {}
-        };
-    }
-
-    machine fill_digest32(
-        byte: u8
-    ) -> [u8; 32] {
-        [
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte,
-            byte
-        ]
-    }
+    let bad_spans: [|receipt_module|::ByteSpan; 1] = [|receipt_module|::ByteSpan { start: 200u64, len: 4u64 }];
+    require_true(!|behavior_exclusions|::behavior_exclusions_receipt_seal_slice(
+        @mutable bufs.enc,
+        draft_header,
+        @machines32[..],
+        @bad_spans[..],
+        @text_pool[..]
+    ).ok);
 }
 
 public machine test_closure_and_semantic_scope_unbounded_slices(
@@ -1051,113 +647,98 @@ public machine test_closure_and_semantic_scope_unbounded_slices(
     satisfies BehaviorExclusionsTests::run
     crashes? Trap
 {
-    // Build a 72-machine call chain (exceeding old 64-entry visited/queue/remaining caps):
-    // machine 100 -> 101 -> ... -> 171, where machine 171 executes an instruction using service 0.
-    // Build a 40-deep service parent chain (exceeding old 32-entry svc_visited/svc_stack caps):
-    // service 0 -> parent 1 -> ... -> parent 39, where service 39 is excluded (in a 20-service excluded slice > 16 cap).
+    // 72-machine call chain + 40-deep service parent chain + 20 sorted excluded services.
     mutable machines: [|closure|::MachineBehaviorNode; 72] = zero_value::<[|closure|::MachineBehaviorNode; 72]>();
-    mutable ops: [|closure|::BehaviorOpNode; 72] = zero_value::<[|closure|::BehaviorOpNode; 72]>();
-    init_machine_chain_72(@mutable machines[..], @mutable ops[..], 0u64);
+    mutable operations: [|closure|::BehaviorOpNode; 72] = zero_value::<[|closure|::BehaviorOpNode; 72]>();
+    |support|::init_machine_chain_72(@mutable machines[..], @mutable operations[..], 0u64);
 
     mutable services: [|closure|::ServiceParentsNode; 40] = zero_value::<[|closure|::ServiceParentsNode; 40]>();
     mutable parent_edges: [u64; 39] = zero_value::<[u64; 39]>();
-    init_service_chain_40(@mutable services[..], @mutable parent_edges[..], 0u64);
+    |support|::init_service_chain_40(@mutable services[..], @mutable parent_edges[..], 0u64);
 
-    // 20 sorted excluded services: 20..39 (includes root ancestor 39!).
-    mutable excl_svcs: [u64; 20] = zero_value::<[u64; 20]>();
-    init_excluded_20(@mutable excl_svcs[..], 0u64);
-    let excl_counts: |exclusions|::ExclusionCounts = |exclusions|::ExclusionCounts {
-        crash_mask: 0u8,
-        physical_mask: 0u16,
-        service_count: 20u64,
-        absent_service_count: 0u64
-    };
+    mutable excluded_services: [u64; 20] = zero_value::<[u64; 20]>();
+    |support|::init_excluded_20(@mutable excluded_services[..], 0u64);
+    let excluded_counts: |exclusions|::ExclusionCounts = |support|::exclusion_counts(0u8, 0u16, 20u64, 0u64);
 
-    let empty_bounds: [|closure|::BoundaryNode; 0] = [];
+    let empty_boundaries: [|closure|::BoundaryNode; 0] = [];
     let empty_u64: [u64; 0] = [];
     let entries: [u64; 1] = [100u64];
 
     mutable visited: [u64; 80] = zero_value::<[u64; 80]>();
     mutable queue: [u64; 80] = zero_value::<[u64; 80]>();
-    mutable svc_visited: [u64; 48] = zero_value::<[u64; 48]>();
-    mutable svc_stack: [u64; 48] = zero_value::<[u64; 48]>();
+    mutable service_visited: [u64; 48] = zero_value::<[u64; 48]>();
+    mutable service_stack: [u64; 48] = zero_value::<[u64; 48]>();
     mutable remaining_buffer: [u64; 80] = zero_value::<[u64; 80]>();
 
     // 1. Full 72-machine + 40-service-ancestor traversal detects prohibited service 39 at depth 72 + 40:
-    let rep_prohib: |closure|::ClosureReport = |entry|::behavior_exclusions_establish_into(
+    let rep_prohibited: |closure|::ClosureReport = |behavior_exclusions|::behavior_exclusions_establish_into(
         @machines[..],
-        @ops[..],
-        @empty_bounds[..],
+        @operations[..],
+        @empty_boundaries[..],
         @services[..],
         @parent_edges[..],
         @empty_u64[..],
         @empty_u64[..],
         @entries[..],
-        excl_counts,
-        @excl_svcs[..],
+        excluded_counts,
+        @excluded_services[..],
         @mutable visited[..],
         @mutable queue[..],
-        @mutable svc_visited[..],
-        @mutable svc_stack[..]
+        @mutable service_visited[..],
+        @mutable service_stack[..]
     );
-    require_true(|entry|::behavior_exclusions_closure_verdict(rep_prohib) == |closure|::VERDICT_PROHIBITED);
-    require_true(rep_prohib.prohibited_count == 1u64 && rep_prohib.gap_count == 0u64);
+    require_true(|behavior_exclusions|::behavior_exclusions_closure_verdict(rep_prohibited) == |closure|::VERDICT_PROHIBITED);
+    require_true(rep_prohibited.prohibited_count == 1u64 && rep_prohibited.gap_count == 0u64);
 
     // 2. Undersized queue (16 < 72) fails closed with GAP_SCRATCH_CAPACITY -> VERDICT_INSUFFICIENT_EVIDENCE:
     mutable small_queue: [u64; 16] = zero_value::<[u64; 16]>();
-    let rep_q_fail: |closure|::ClosureReport = |entry|::behavior_exclusions_establish_into(
+    let rep_queue_fail: |closure|::ClosureReport = |behavior_exclusions|::behavior_exclusions_establish_into(
         @machines[..],
-        @ops[..],
-        @empty_bounds[..],
+        @operations[..],
+        @empty_boundaries[..],
         @services[..],
         @parent_edges[..],
         @empty_u64[..],
         @empty_u64[..],
         @entries[..],
-        excl_counts,
-        @excl_svcs[..],
+        excluded_counts,
+        @excluded_services[..],
         @mutable visited[..],
         @mutable small_queue[..],
-        @mutable svc_visited[..],
-        @mutable svc_stack[..]
+        @mutable service_visited[..],
+        @mutable service_stack[..]
     );
-    require_true(|entry|::behavior_exclusions_closure_verdict(rep_q_fail) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE);
-    require_true(rep_q_fail.first_gap_kind == |closure|::GAP_SCRATCH_CAPACITY);
+    require_true(|behavior_exclusions|::behavior_exclusions_closure_verdict(rep_queue_fail) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE);
+    require_true(rep_queue_fail.first_gap_kind == |closure|::GAP_SCRATCH_CAPACITY);
 
     // 3. Undersized service DFS scratch (16 < 40) fails closed with GAP_SCRATCH_CAPACITY:
-    mutable small_svc: [u64; 16] = zero_value::<[u64; 16]>();
-    let rep_svc_fail: |closure|::ClosureReport = |entry|::behavior_exclusions_establish_into(
+    mutable small_service_visited: [u64; 16] = zero_value::<[u64; 16]>();
+    let rep_service_fail: |closure|::ClosureReport = |behavior_exclusions|::behavior_exclusions_establish_into(
         @machines[..],
-        @ops[..],
-        @empty_bounds[..],
+        @operations[..],
+        @empty_boundaries[..],
         @services[..],
         @parent_edges[..],
         @empty_u64[..],
         @empty_u64[..],
         @entries[..],
-        excl_counts,
-        @excl_svcs[..],
+        excluded_counts,
+        @excluded_services[..],
         @mutable visited[..],
         @mutable queue[..],
-        @mutable small_svc[..],
-        @mutable svc_stack[..]
+        @mutable small_service_visited[..],
+        @mutable service_stack[..]
     );
-    require_true(|entry|::behavior_exclusions_closure_verdict(rep_svc_fail) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE);
-    require_true(rep_svc_fail.first_gap_kind == |closure|::GAP_SCRATCH_CAPACITY);
+    require_true(|behavior_exclusions|::behavior_exclusions_closure_verdict(rep_service_fail) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE);
+    require_true(rep_service_fail.first_gap_kind == |closure|::GAP_SCRATCH_CAPACITY);
 
-    // 4. Clean 72-machine program (excluding service 999 not in parent chain) passes validate_semantic_scope_into
-    // without selected scope (> 64 remaining machines!), and fails closed with undersized remaining_buf:
-    let clean_excl_svcs: [u64; 1] = [999u64];
-    let clean_counts: |exclusions|::ExclusionCounts = |exclusions|::ExclusionCounts {
-        crash_mask: 0u8,
-        physical_mask: 0u16,
-        service_count: 1u64,
-        absent_service_count: 0u64
-    };
-    require_true(|entry|::behavior_exclusions_validate_semantic_scope_into(
+    // 4. Clean 72-machine program passes validate_semantic_scope_into without selected scope, and fails closed with undersized remaining_buf:
+    let clean_excluded_services: [u64; 1] = [999u64];
+    let clean_counts: |exclusions|::ExclusionCounts = |support|::exclusion_counts(0u8, 0u16, 1u64, 0u64);
+    require_true(|behavior_exclusions|::behavior_exclusions_validate_semantic_scope_into(
         @machines[..],
-        @ops[..],
-        @empty_bounds[..],
+        @operations[..],
+        @empty_boundaries[..],
         @services[..],
         @parent_edges[..],
         @empty_u64[..],
@@ -1166,19 +747,19 @@ public machine test_closure_and_semantic_scope_unbounded_slices(
         false,
         @empty_u64[..],
         clean_counts,
-        @clean_excl_svcs[..],
+        @clean_excluded_services[..],
         @mutable visited[..],
         @mutable queue[..],
-        @mutable svc_visited[..],
-        @mutable svc_stack[..],
+        @mutable service_visited[..],
+        @mutable service_stack[..],
         @mutable remaining_buffer[..]
     ) == |closure|::SCOPE_OK);
 
-    mutable small_rem: [u64; 32] = zero_value::<[u64; 32]>();
-    require_true(|entry|::behavior_exclusions_validate_semantic_scope_into(
+    mutable small_remaining: [u64; 32] = zero_value::<[u64; 32]>();
+    require_true(|behavior_exclusions|::behavior_exclusions_validate_semantic_scope_into(
         @machines[..],
-        @ops[..],
-        @empty_bounds[..],
+        @operations[..],
+        @empty_boundaries[..],
         @services[..],
         @parent_edges[..],
         @empty_u64[..],
@@ -1187,80 +768,13 @@ public machine test_closure_and_semantic_scope_unbounded_slices(
         false,
         @empty_u64[..],
         clean_counts,
-        @clean_excl_svcs[..],
+        @clean_excluded_services[..],
         @mutable visited[..],
         @mutable queue[..],
-        @mutable svc_visited[..],
-        @mutable svc_stack[..],
-        @mutable small_rem[..]
+        @mutable service_visited[..],
+        @mutable service_stack[..],
+        @mutable small_remaining[..]
     ) == |closure|::SCOPE_ERR_INSUFFICIENT_EVIDENCE);
-
-    machine init_machine_chain_72(
-        machines: @mutable [|closure|::MachineBehaviorNode],
-        ops: @mutable [|closure|::BehaviorOpNode],
-        index: u64
-    )
-        requires machines.length >= 72u64 && ops.length >= 72u64 && index <= 72u64
-        terminates by 72u64 - index
-    {
-        match index < 72u64 {
-            true -> {
-                machines[index] = |closure|::MachineBehaviorNode {
-                    machine_id: 100u64 + index,
-                    has_unoptimized_behavior: true,
-                    ops_start: index,
-                    ops_len: 1u64
-                };
-                ops[index] = match index < 71u64 {
-                    true -> |closure|::BehaviorOpNode { kind: |closure|::BOP_INVOCATION, target_id: 101u64 + index },
-                    false -> |closure|::BehaviorOpNode { kind: |closure|::BOP_INSTRUCTION_SERVICE, target_id: 0u64 }
-                };
-                init_machine_chain_72(machines, ops, index + 1u64)
-            },
-            _ -> {}
-        };
-    }
-
-    machine init_service_chain_40(
-        services: @mutable [|closure|::ServiceParentsNode],
-        parent_edges: @mutable [u64],
-        index: u64
-    )
-        requires services.length >= 40u64 && parent_edges.length >= 39u64 && index <= 40u64
-        terminates by 40u64 - index
-    {
-        match index < 40u64 {
-            true -> {
-                match index < 39u64 {
-                    true -> {
-                        parent_edges[index] = index + 1u64;
-                        services[index] = |closure|::ServiceParentsNode { service_id: index, parents_start: index, parents_len: 1u64 };
-                    },
-                    false -> {
-                        services[index] = |closure|::ServiceParentsNode { service_id: index, parents_start: 0u64, parents_len: 0u64 };
-                    }
-                };
-                init_service_chain_40(services, parent_edges, index + 1u64)
-            },
-            _ -> {}
-        };
-    }
-
-    machine init_excluded_20(
-        output: @mutable [u64],
-        index: u64
-    )
-        requires output.length >= 20u64 && index <= 20u64
-        terminates by 20u64 - index
-    {
-        match index < 20u64 {
-            true -> {
-                output[index] = 20u64 + index;
-                init_excluded_20(output, index + 1u64)
-            },
-            _ -> {}
-        };
-    }
 }
 
 public machine test_linear_backward_union_atomic_and_interleaved_48(
@@ -1270,137 +784,58 @@ public machine test_linear_backward_union_atomic_and_interleaved_48(
     crashes? Trap
 {
     // Interleaved union with overlaps: evens {2,4..48} U odds+multiples-of-4 (36 elems) -> {1..48}.
-    mutable destination_svcs: [u64; 48] = zero_value::<[u64; 48]>();
-    mutable destination_abs: [u64; 4] = zero_value::<[u64; 4]>();
-    mutable destination_counts: |exclusions|::ExclusionCounts = |exclusions|::exclusion_counts_empty();
-    fill_evens_24(@mutable destination_svcs[..], 0u64);
-    destination_counts.service_count = 24u64;
-    destination_abs[0u64] = 10u64;
-    destination_abs[1u64] = 20u64;
-    destination_counts.absent_service_count = 2u64;
+    mutable destination_services: [u64; 48] = zero_value::<[u64; 48]>();
+    mutable destination_absent: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable destination_counts: |exclusions|::ExclusionCounts = |support|::exclusion_counts(0u8, 0u16, 24u64, 2u64);
+    |support|::fill_evens_24(@mutable destination_services[..], 0u64);
+    destination_absent[0u64] = 10u64;
+    destination_absent[1u64] = 20u64;
 
-    mutable right_operand_svcs: [u64; 36] = zero_value::<[u64; 36]>();
-    mutable right_operand_abs_fit: [u64; 2] = [15u64, 25u64];
-    mutable right_operand_abs_overflow: [u64; 3] = [15u64, 25u64, 35u64];
-    fill_odds_and_overlap_36(@mutable right_operand_svcs[..], 0u64);
+    mutable right_services: [u64; 36] = zero_value::<[u64; 36]>();
+    let right_absent_fit: [u64; 2] = [15u64, 25u64];
+    let right_absent_overflow: [u64; 3] = [15u64, 25u64, 35u64];
+    |support|::fill_odds_and_overlap_36(@mutable right_services[..], 0u64);
 
-    let right_operand_overflow_counts: |exclusions|::ExclusionCounts = |exclusions|::ExclusionCounts {
-        crash_mask: |exclusions|::CRASH_BIT_TRAP,
-        physical_mask: 0u16,
-        service_count: 36u64,
-        absent_service_count: 3u64
-    };
+    let overflow_counts: |exclusions|::ExclusionCounts = |support|::exclusion_counts(|exclusions|::CRASH_BIT_TRAP, 0u16, 36u64, 3u64);
     // Atomic overflow: rhs_svcs fits in 48, but rhs_abs overflows 4 -> MUST NOT mutate dst_svcs or dst_counts!
     require_true(!|exclusions|::exclusions_union_into(
-        @mutable destination_svcs[..],
-        @mutable destination_abs[..],
+        @mutable destination_services[..],
+        @mutable destination_absent[..],
         @mutable destination_counts,
-        @right_operand_svcs[..],
-        @right_operand_abs_overflow[..],
-        right_operand_overflow_counts
+        @right_services[..],
+        @right_absent_overflow[..],
+        overflow_counts
     ));
     require_true(destination_counts.service_count == 24u64 && destination_counts.absent_service_count == 2u64 && destination_counts.crash_mask == 0u8);
-    require_true(destination_svcs[0u64] == 2u64 && destination_svcs[23u64] == 48u64 && destination_svcs[24u64] == 0u64);
+    require_true(destination_services[0u64] == 2u64 && destination_services[23u64] == 48u64 && destination_services[24u64] == 0u64);
 
     // Unsorted rhs fails closed without mutating dst.
-    mutable bad_right_operand: [u64; 2] = [9u64, 5u64];
-    let bad_counts: |exclusions|::ExclusionCounts = |exclusions|::ExclusionCounts {
-        crash_mask: 0u8,
-        physical_mask: 0u16,
-        service_count: 2u64,
-        absent_service_count: 0u64
-    };
+    let bad_right: [u64; 2] = [9u64, 5u64];
+    let bad_counts: |exclusions|::ExclusionCounts = |support|::exclusion_counts(0u8, 0u16, 2u64, 0u64);
     require_true(!|exclusions|::exclusions_union_into(
-        @mutable destination_svcs[..],
-        @mutable destination_abs[..],
+        @mutable destination_services[..],
+        @mutable destination_absent[..],
         @mutable destination_counts,
-        @bad_right_operand[..],
-        @right_operand_abs_fit[0u64..0u64],
+        @bad_right[..],
+        @right_absent_fit[0u64..0u64],
         bad_counts
     ));
-    require_true(destination_counts.service_count == 24u64 && destination_svcs[0u64] == 2u64);
+    require_true(destination_counts.service_count == 24u64 && destination_services[0u64] == 2u64);
 
     // Exact interleaved union succeeds in O(N + M) and produces strictly sorted 1..=48 and [10, 15, 20, 25].
-    let right_operand_fit_counts: |exclusions|::ExclusionCounts = |exclusions|::ExclusionCounts {
-        crash_mask: |exclusions|::CRASH_BIT_ABORT,
-        physical_mask: 4u16,
-        service_count: 36u64,
-        absent_service_count: 2u64
-    };
+    let fit_counts: |exclusions|::ExclusionCounts = |support|::exclusion_counts(|exclusions|::CRASH_BIT_ABORT, 4u16, 36u64, 2u64);
     require_true(|exclusions|::exclusions_union_into(
-        @mutable destination_svcs[..],
-        @mutable destination_abs[..],
+        @mutable destination_services[..],
+        @mutable destination_absent[..],
         @mutable destination_counts,
-        @right_operand_svcs[..],
-        @right_operand_abs_fit[..],
-        right_operand_fit_counts
+        @right_services[..],
+        @right_absent_fit[..],
+        fit_counts
     ));
     require_true(destination_counts.service_count == 48u64 && destination_counts.absent_service_count == 4u64);
     require_true(destination_counts.crash_mask == |exclusions|::CRASH_BIT_ABORT && destination_counts.physical_mask == 4u16);
-    require_true(check_iota_48(@destination_svcs[..], 0u64));
-    require_true(destination_abs[0u64] == 10u64 && destination_abs[1u64] == 15u64 && destination_abs[2u64] == 20u64 && destination_abs[3u64] == 25u64);
-
-    machine fill_evens_24(
-        output: @mutable [u64],
-        index: u64
-    )
-        requires output.length >= 24u64 && index <= 24u64
-        terminates by 24u64 - index
-    {
-        match index < 24u64 {
-            true -> {
-                output[index] = (index + 1u64) * 2u64;
-                fill_evens_24(output, index + 1u64)
-            },
-            _ -> {}
-        };
-    }
-
-    machine fill_odds_and_overlap_36(
-        output: @mutable [u64],
-        index: u64
-    )
-        requires output.length >= 36u64 && index <= 36u64
-        terminates by 36u64 - index
-    {
-        match index < 36u64 {
-            true -> {
-                // Groups of 3 per 4 numbers: (4k+1, 4k+3, 4k+4) for k = 0..11 -> strictly ascending 36 elements.
-                let key: u64 = index / 3u64;
-                let range_value: u64 = index % 3u64;
-                let base: u64 = key * 4u64;
-                let value: u64 = match range_value == 0u64 {
-                    true -> base + 1u64,
-                    _ ->
-                        match range_value == 1u64 {
-                            true -> base + 3u64,
-                            _ -> base + 4u64
-                        }
-                };
-                output[index] = value;
-                fill_odds_and_overlap_36(output, index + 1u64)
-            },
-            _ -> {}
-        };
-    }
-
-    machine check_iota_48(
-        array: @[u64],
-        index: u64
-    ) -> bool8
-        requires array.length >= 48u64 && index <= 48u64
-        terminates by 48u64 - index
-    {
-        let outcome: bool8 = match index < 48u64 {
-            true ->
-                match array[index] == index + 1u64 {
-                    true -> check_iota_48(array, index + 1u64),
-                    _ -> false
-                },
-            _ -> true
-        };
-        outcome
-    }
+    require_true(|support|::check_iota_48(@destination_services[..], 0u64));
+    require_true(destination_absent[0u64] == 10u64 && destination_absent[1u64] == 15u64 && destination_absent[2u64] == 20u64 && destination_absent[3u64] == 25u64);
 }
 
 public machine test_closure_fails_closed_on_oob_spans_and_unknown_ops(
@@ -1410,147 +845,104 @@ public machine test_closure_fails_closed_on_oob_spans_and_unknown_ops(
     crashes? Trap
 {
     let scope_entry: [u64; 1] = [1u64];
-    let ex_svc_counts: |exclusions|::ExclusionCounts = |exclusions|::ExclusionCounts {
-        crash_mask: 0u8,
-        physical_mask: 0u16,
-        service_count: 1u64,
-        absent_service_count: 0u64
-    };
-    let ex_svc_ids: [u64; 1] = [2u64];
-    let ex_trap_counts: |exclusions|::ExclusionCounts = |exclusions|::ExclusionCounts {
-        crash_mask: |exclusions|::CRASH_BIT_TRAP,
-        physical_mask: 0u16,
-        service_count: 0u64,
-        absent_service_count: 0u64
-    };
-    let empty_b: [|closure|::BoundaryNode; 0] = [];
-    let empty_s: [|closure|::ServiceParentsNode; 0] = [];
-    let empty_u: [u64; 0] = [];
-    mutable visited: [u64; 8] = zero_value::<[u64; 8]>();
-    mutable queue: [u64; 8] = zero_value::<[u64; 8]>();
-    mutable svc_visited: [u64; 8] = zero_value::<[u64; 8]>();
-    mutable svc_stack: [u64; 8] = zero_value::<[u64; 8]>();
+    let ex_service_counts: |exclusions|::ExclusionCounts = |support|::exclusion_counts(0u8, 0u16, 1u64, 0u64);
+    let ex_service_ids: [u64; 1] = [2u64];
+    let ex_trap_counts: |exclusions|::ExclusionCounts = |support|::exclusion_counts(|exclusions|::CRASH_BIT_TRAP, 0u16, 0u64, 0u64);
+    let empty_boundaries: [|closure|::BoundaryNode; 0] = [];
+    let empty_services: [|closure|::ServiceParentsNode; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    mutable scratch: |support|::ClosureScratch8 = zero_value::<|support|::ClosureScratch8>();
 
     // 1. Out-of-bounds machine ops_start/ops_len fails closed with GAP_SCRATCH_CAPACITY.
-    let ok_operations: [|closure|::BehaviorOpNode; 1] = [|closure|::BehaviorOpNode { kind: |closure|::BOP_CRASH, target_id: |auth|::CRASH_ABORT as u64 }];
-    let bad_operations_machine: [|closure|::MachineBehaviorNode; 1] = [|closure|::MachineBehaviorNode { machine_id: 1u64, has_unoptimized_behavior: true, ops_start: 0u64, ops_len: 2u64 }];
-    let rep_oob_operations: |closure|::ClosureReport = |closure|::establish_behavior_exclusions_into(
+    let ok_operations: [|closure|::BehaviorOpNode; 1] = [|closure|::BehaviorOpNode { kind: |closure|::BOP_CRASH, target_id: |authority|::CRASH_ABORT as u64 }];
+    let bad_operations_machine: [|closure|::MachineBehaviorNode; 1] = [|support|::machine_node(1u64, 0u64, 2u64)];
+    let rep_oob_ops: |closure|::ClosureReport = |support|::establish_simple(
         @bad_operations_machine[..],
         @ok_operations[..],
-        @empty_b[..],
-        @empty_s[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
+        @empty_boundaries[..],
+        @empty_services[..],
+        @empty_u64[..],
         @scope_entry[..],
         ex_trap_counts,
-        @empty_u[..],
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable svc_visited[..],
-        @mutable svc_stack[..]
+        @empty_u64[..],
+        @mutable scratch
     );
-    require_true(|closure|::closure_verdict(rep_oob_operations) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE && rep_oob_operations.first_gap_kind == |closure|::GAP_SCRATCH_CAPACITY);
+    require_true(|closure|::closure_verdict(rep_oob_ops) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE && rep_oob_ops.first_gap_kind == |closure|::GAP_SCRATCH_CAPACITY);
 
     // 2. Out-of-bounds service parent edges span fails closed instead of skipping parents.
     let bad_services: [|closure|::ServiceParentsNode; 1] = [|closure|::ServiceParentsNode { service_id: 3u64, parents_start: 0u64, parents_len: 2u64 }];
-    let svc_operations: [|closure|::BehaviorOpNode; 1] = [|closure|::BehaviorOpNode { kind: |closure|::BOP_INSTRUCTION_SERVICE, target_id: 3u64 }];
-    let one_machine: [|closure|::MachineBehaviorNode; 1] = [|closure|::MachineBehaviorNode { machine_id: 1u64, has_unoptimized_behavior: true, ops_start: 0u64, ops_len: 1u64 }];
-    let rep_oob_parents: |closure|::ClosureReport = |closure|::establish_behavior_exclusions_into(
+    let service_ops: [|closure|::BehaviorOpNode; 1] = [|closure|::BehaviorOpNode { kind: |closure|::BOP_INSTRUCTION_SERVICE, target_id: 3u64 }];
+    let one_machine: [|closure|::MachineBehaviorNode; 1] = [|support|::machine_node(1u64, 0u64, 1u64)];
+    let rep_oob_parents: |closure|::ClosureReport = |support|::establish_simple(
         @one_machine[..],
-        @svc_operations[..],
-        @empty_b[..],
+        @service_ops[..],
+        @empty_boundaries[..],
         @bad_services[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
+        @empty_u64[..],
         @scope_entry[..],
-        ex_svc_counts,
-        @ex_svc_ids[..],
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable svc_visited[..],
-        @mutable svc_stack[..]
+        ex_service_counts,
+        @ex_service_ids[..],
+        @mutable scratch
     );
     require_true(|closure|::closure_verdict(rep_oob_parents) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE && rep_oob_parents.first_gap_kind == |closure|::GAP_SCRATCH_CAPACITY);
 
     // 3. Out-of-bounds boundary fixed_reach span on service_pool fails closed when services are excluded.
-    let b_ops: [|closure|::BehaviorOpNode; 1] = [|closure|::BehaviorOpNode { kind: |closure|::BOP_BOUNDARY_INVOCATION, target_id: 10u64 }];
-    let b_oob_svc: [|closure|::BoundaryNode; 1] = [|closure|::BoundaryNode { id: 10u64, is_trait: false, has_owning_service: true, fixed_reach_start: 1u64, fixed_reach_len: 1u64, ceiling_reach_start: 0u64, ceiling_reach_len: 0u64, crash_mask: 0u8, component_verified: true, provider_error: false, needs_contract: false, realizations_start: 0u64, realizations_len: 0u64 }];
-    let rep_oob_svc: |closure|::ClosureReport = |closure|::establish_behavior_exclusions_into(
+    let boundary_ops: [|closure|::BehaviorOpNode; 1] = [|closure|::BehaviorOpNode { kind: |closure|::BOP_BOUNDARY_INVOCATION, target_id: 10u64 }];
+    let oob_service_boundary: [|closure|::BoundaryNode; 1] = [|support|::boundary_node(10u64, false, true, 1u64, 1u64, 0u64, 0u64, 0u8, true, false, 0u64)];
+    let rep_oob_service: |closure|::ClosureReport = |support|::establish_simple(
         @one_machine[..],
-        @b_ops[..],
-        @b_oob_svc[..],
-        @empty_s[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
+        @boundary_ops[..],
+        @oob_service_boundary[..],
+        @empty_services[..],
+        @empty_u64[..],
         @scope_entry[..],
-        ex_svc_counts,
-        @ex_svc_ids[..],
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable svc_visited[..],
-        @mutable svc_stack[..]
+        ex_service_counts,
+        @ex_service_ids[..],
+        @mutable scratch
     );
-    require_true(|closure|::closure_verdict(rep_oob_svc) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE && rep_oob_svc.first_gap_kind == |closure|::GAP_SCRATCH_CAPACITY);
+    require_true(|closure|::closure_verdict(rep_oob_service) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE && rep_oob_service.first_gap_kind == |closure|::GAP_SCRATCH_CAPACITY);
 
     // 4. Out-of-bounds boundary realizations span fails closed instead of skipping realizations.
-    let b_oob_real: [|closure|::BoundaryNode; 1] = [|closure|::BoundaryNode { id: 10u64, is_trait: false, has_owning_service: true, fixed_reach_start: 0u64, fixed_reach_len: 0u64, ceiling_reach_start: 0u64, ceiling_reach_len: 0u64, crash_mask: 0u8, component_verified: false, provider_error: false, needs_contract: false, realizations_start: 0u64, realizations_len: 1u64 }];
-    let rep_oob_real: |closure|::ClosureReport = |closure|::establish_behavior_exclusions_into(
+    let oob_real_boundary: [|closure|::BoundaryNode; 1] = [|support|::boundary_node(10u64, false, true, 0u64, 0u64, 0u64, 0u64, 0u8, false, false, 1u64)];
+    let rep_oob_real: |closure|::ClosureReport = |support|::establish_simple(
         @one_machine[..],
-        @b_ops[..],
-        @b_oob_real[..],
-        @empty_s[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
+        @boundary_ops[..],
+        @oob_real_boundary[..],
+        @empty_services[..],
+        @empty_u64[..],
         @scope_entry[..],
         ex_trap_counts,
-        @empty_u[..],
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable svc_visited[..],
-        @mutable svc_stack[..]
+        @empty_u64[..],
+        @mutable scratch
     );
     require_true(|closure|::closure_verdict(rep_oob_real) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE && rep_oob_real.first_gap_kind == |closure|::GAP_SCRATCH_CAPACITY);
 
     // 5. Unknown behavior operation kind and unknown crash cause fail closed with GAP_MISSING_UNOPTIMIZED_BEHAVIOR.
-    let unknown_kind_operation: [|closure|::BehaviorOpNode; 1] = [|closure|::BehaviorOpNode { kind: 99u8, target_id: 77u64 }];
-    let rep_unknown_operation: |closure|::ClosureReport = |closure|::establish_behavior_exclusions_into(
+    let unknown_kind_op: [|closure|::BehaviorOpNode; 1] = [|closure|::BehaviorOpNode { kind: 99u8, target_id: 77u64 }];
+    let rep_unknown_op: |closure|::ClosureReport = |support|::establish_simple(
         @one_machine[..],
-        @unknown_kind_operation[..],
-        @empty_b[..],
-        @empty_s[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
+        @unknown_kind_op[..],
+        @empty_boundaries[..],
+        @empty_services[..],
+        @empty_u64[..],
         @scope_entry[..],
         ex_trap_counts,
-        @empty_u[..],
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable svc_visited[..],
-        @mutable svc_stack[..]
+        @empty_u64[..],
+        @mutable scratch
     );
-    require_true(|closure|::closure_verdict(rep_unknown_operation) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE && rep_unknown_operation.first_gap_kind == |closure|::GAP_MISSING_UNOPTIMIZED_BEHAVIOR);
+    require_true(|closure|::closure_verdict(rep_unknown_op) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE && rep_unknown_op.first_gap_kind == |closure|::GAP_MISSING_UNOPTIMIZED_BEHAVIOR);
 
-    let unknown_crash_operation: [|closure|::BehaviorOpNode; 1] = [|closure|::BehaviorOpNode { kind: |closure|::BOP_CRASH, target_id: 99u64 }];
-    let rep_unknown_crash: |closure|::ClosureReport = |closure|::establish_behavior_exclusions_into(
+    let unknown_crash_op: [|closure|::BehaviorOpNode; 1] = [|closure|::BehaviorOpNode { kind: |closure|::BOP_CRASH, target_id: 99u64 }];
+    let rep_unknown_crash: |closure|::ClosureReport = |support|::establish_simple(
         @one_machine[..],
-        @unknown_crash_operation[..],
-        @empty_b[..],
-        @empty_s[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
+        @unknown_crash_op[..],
+        @empty_boundaries[..],
+        @empty_services[..],
+        @empty_u64[..],
         @scope_entry[..],
         ex_trap_counts,
-        @empty_u[..],
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable svc_visited[..],
-        @mutable svc_stack[..]
+        @empty_u64[..],
+        @mutable scratch
     );
     require_true(|closure|::closure_verdict(rep_unknown_crash) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE && rep_unknown_crash.first_gap_kind == |closure|::GAP_MISSING_UNOPTIMIZED_BEHAVIOR);
 }
@@ -1561,233 +953,196 @@ public machine test_behavior_exclusions_hardening_cycles_ordering_and_canonical_
     satisfies BehaviorExclusionsTests::run
     crashes? Trap
 {
-    let empty_b: [|closure|::BoundaryNode; 0] = [];
-    let empty_s: [|closure|::ServiceParentsNode; 0] = [];
-    let empty_u: [u64; 0] = [];
+    let empty_boundaries: [|closure|::BoundaryNode; 0] = [];
+    let empty_services: [|closure|::ServiceParentsNode; 0] = [];
+    let empty_u64: [u64; 0] = [];
     let entries: [u64; 1] = [1u64];
+    mutable scratch: |support|::ClosureScratch8 = zero_value::<|support|::ClosureScratch8>();
 
     // 1. Unsorted or duplicate `excluded_services` fails closed instead of missing binary-search matches.
-    let svc_operations: [|closure|::BehaviorOpNode; 1] = [|closure|::BehaviorOpNode { kind: |closure|::BOP_INSTRUCTION_SERVICE, target_id: 5u64 }];
-    let one_m: [|closure|::MachineBehaviorNode; 1] = [|closure|::MachineBehaviorNode { machine_id: 1u64, has_unoptimized_behavior: true, ops_start: 0u64, ops_len: 1u64 }];
-    let unsorted_svcs: [u64; 2] = [5u64, 2u64];
-    let dup_svcs: [u64; 2] = [5u64, 5u64];
-    let svc2_counts: |exclusions|::ExclusionCounts = |exclusions|::ExclusionCounts {
-        crash_mask: 0u8,
-        physical_mask: 0u16,
-        service_count: 2u64,
-        absent_service_count: 0u64
-    };
-    mutable vis4: [u64; 4] = zero_value::<[u64; 4]>();
-    mutable q4: [u64; 4] = zero_value::<[u64; 4]>();
-    mutable svis4: [u64; 4] = zero_value::<[u64; 4]>();
-    mutable sstk4: [u64; 4] = zero_value::<[u64; 4]>();
-    let rep_unsorted: |closure|::ClosureReport = |closure|::establish_behavior_exclusions_into(
-        @one_m[..],
-        @svc_operations[..],
-        @empty_b[..],
-        @empty_s[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
+    let service_ops: [|closure|::BehaviorOpNode; 1] = [|closure|::BehaviorOpNode { kind: |closure|::BOP_INSTRUCTION_SERVICE, target_id: 5u64 }];
+    let one_machine: [|closure|::MachineBehaviorNode; 1] = [|support|::machine_node(1u64, 0u64, 1u64)];
+    let unsorted_services: [u64; 2] = [5u64, 2u64];
+    let duplicate_services: [u64; 2] = [5u64, 5u64];
+    let two_service_counts: |exclusions|::ExclusionCounts = |support|::exclusion_counts(0u8, 0u16, 2u64, 0u64);
+    let rep_unsorted: |closure|::ClosureReport = |support|::establish_simple(
+        @one_machine[..],
+        @service_ops[..],
+        @empty_boundaries[..],
+        @empty_services[..],
+        @empty_u64[..],
         @entries[..],
-        svc2_counts,
-        @unsorted_svcs[..],
-        @mutable vis4[..],
-        @mutable q4[..],
-        @mutable svis4[..],
-        @mutable sstk4[..]
+        two_service_counts,
+        @unsorted_services[..],
+        @mutable scratch
     );
     require_true(|closure|::closure_verdict(rep_unsorted) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE && rep_unsorted.first_gap_kind == |closure|::GAP_SCRATCH_CAPACITY);
 
-    let rep_dup: |closure|::ClosureReport = |closure|::establish_behavior_exclusions_into(
-        @one_m[..],
-        @svc_operations[..],
-        @empty_b[..],
-        @empty_s[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
+    let rep_dup: |closure|::ClosureReport = |support|::establish_simple(
+        @one_machine[..],
+        @service_ops[..],
+        @empty_boundaries[..],
+        @empty_services[..],
+        @empty_u64[..],
         @entries[..],
-        svc2_counts,
-        @dup_svcs[..],
-        @mutable vis4[..],
-        @mutable q4[..],
-        @mutable svis4[..],
-        @mutable sstk4[..]
+        two_service_counts,
+        @duplicate_services[..],
+        @mutable scratch
     );
     require_true(|closure|::closure_verdict(rep_dup) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE && rep_dup.first_gap_kind == |closure|::GAP_SCRATCH_CAPACITY);
 
     // 2. Unknown crash_mask bits in ExclusionCounts and BoundaryNode fail closed.
-    let bad_mask_counts: |exclusions|::ExclusionCounts = |exclusions|::ExclusionCounts {
-        crash_mask: 4u8,
-        physical_mask: 0u16,
-        service_count: 0u64,
-        absent_service_count: 0u64
-    };
-    let rep_bad_mask: |closure|::ClosureReport = |closure|::establish_behavior_exclusions_into(
-        @one_m[..],
-        @svc_operations[..],
-        @empty_b[..],
-        @empty_s[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
+    let bad_mask_counts: |exclusions|::ExclusionCounts = |support|::exclusion_counts(4u8, 0u16, 0u64, 0u64);
+    let rep_bad_mask: |closure|::ClosureReport = |support|::establish_simple(
+        @one_machine[..],
+        @service_ops[..],
+        @empty_boundaries[..],
+        @empty_services[..],
+        @empty_u64[..],
         @entries[..],
         bad_mask_counts,
-        @empty_u[..],
-        @mutable vis4[..],
-        @mutable q4[..],
-        @mutable svis4[..],
-        @mutable sstk4[..]
+        @empty_u64[..],
+        @mutable scratch
     );
     require_true(|closure|::closure_verdict(rep_bad_mask) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE && rep_bad_mask.first_gap_kind == |closure|::GAP_MISSING_UNOPTIMIZED_BEHAVIOR);
 
-    let b_call_operation: [|closure|::BehaviorOpNode; 1] = [|closure|::BehaviorOpNode { kind: |closure|::BOP_BOUNDARY_INVOCATION, target_id: 10u64 }];
-    let b_bad_mask: [|closure|::BoundaryNode; 1] = [|closure|::BoundaryNode { id: 10u64, is_trait: false, has_owning_service: true, fixed_reach_start: 0u64, fixed_reach_len: 0u64, ceiling_reach_start: 0u64, ceiling_reach_len: 0u64, crash_mask: 8u8, component_verified: false, provider_error: false, needs_contract: true, realizations_start: 0u64, realizations_len: 0u64 }];
-    let trap_counts: |exclusions|::ExclusionCounts = |exclusions|::ExclusionCounts {
-        crash_mask: |exclusions|::CRASH_BIT_TRAP,
-        physical_mask: 0u16,
-        service_count: 0u64,
-        absent_service_count: 0u64
-    };
-    let rep_b_mask: |closure|::ClosureReport = |closure|::establish_behavior_exclusions_into(
-        @one_m[..],
-        @b_call_operation[..],
-        @b_bad_mask[..],
-        @empty_s[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
+    let boundary_call_op: [|closure|::BehaviorOpNode; 1] = [|closure|::BehaviorOpNode { kind: |closure|::BOP_BOUNDARY_INVOCATION, target_id: 10u64 }];
+    let bad_mask_boundary: [|closure|::BoundaryNode; 1] = [|support|::boundary_node(10u64, false, true, 0u64, 0u64, 0u64, 0u64, 8u8, false, true, 0u64)];
+    let trap_counts: |exclusions|::ExclusionCounts = |support|::exclusion_counts(|exclusions|::CRASH_BIT_TRAP, 0u16, 0u64, 0u64);
+    let rep_boundary_mask: |closure|::ClosureReport = |support|::establish_simple(
+        @one_machine[..],
+        @boundary_call_op[..],
+        @bad_mask_boundary[..],
+        @empty_services[..],
+        @empty_u64[..],
         @entries[..],
         trap_counts,
-        @empty_u[..],
-        @mutable vis4[..],
-        @mutable q4[..],
-        @mutable svis4[..],
-        @mutable sstk4[..]
+        @empty_u64[..],
+        @mutable scratch
     );
-    require_true(|closure|::closure_verdict(rep_b_mask) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE && rep_b_mask.first_gap_kind == |closure|::GAP_MISSING_UNOPTIMIZED_BEHAVIOR);
+    require_true(|closure|::closure_verdict(rep_boundary_mask) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE && rep_boundary_mask.first_gap_kind == |closure|::GAP_MISSING_UNOPTIMIZED_BEHAVIOR);
 
     // 3. Repeated calls + mutual recursion (`1 -> 2, 2, 2` and `2 -> 1, 1`) succeed with exact 2-slot queue/visited.
-    let cyc_operations: [|closure|::BehaviorOpNode; 5] = [
+    let cycle_ops: [|closure|::BehaviorOpNode; 5] = [
         |closure|::BehaviorOpNode { kind: |closure|::BOP_INVOCATION, target_id: 2u64 },
         |closure|::BehaviorOpNode { kind: |closure|::BOP_INVOCATION, target_id: 2u64 },
         |closure|::BehaviorOpNode { kind: |closure|::BOP_INVOCATION, target_id: 2u64 },
         |closure|::BehaviorOpNode { kind: |closure|::BOP_INVOCATION, target_id: 1u64 },
         |closure|::BehaviorOpNode { kind: |closure|::BOP_INVOCATION, target_id: 1u64 }
     ];
-    let cyc_machines: [|closure|::MachineBehaviorNode; 2] = [
-        |closure|::MachineBehaviorNode {
-            machine_id: 1u64,
-            has_unoptimized_behavior: true,
-            ops_start: 0u64,
-            ops_len: 3u64
-        },
-        |closure|::MachineBehaviorNode {
-            machine_id: 2u64,
-            has_unoptimized_behavior: true,
-            ops_start: 3u64,
-            ops_len: 2u64
-        }
+    let cycle_machines: [|closure|::MachineBehaviorNode; 2] = [
+        |support|::machine_node(1u64, 0u64, 3u64),
+        |support|::machine_node(2u64, 3u64, 2u64)
     ];
-    mutable vis2: [u64; 2] = zero_value::<[u64; 2]>();
-    mutable q2: [u64; 2] = zero_value::<[u64; 2]>();
-    let rep_cyc: |closure|::ClosureReport = |closure|::establish_behavior_exclusions_into(
-        @cyc_machines[..],
-        @cyc_operations[..],
-        @empty_b[..],
-        @empty_s[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
+    mutable visited2: [u64; 2] = zero_value::<[u64; 2]>();
+    mutable queue2: [u64; 2] = zero_value::<[u64; 2]>();
+    let rep_cycle: |closure|::ClosureReport = |closure|::establish_behavior_exclusions_into(
+        @cycle_machines[..],
+        @cycle_ops[..],
+        @empty_boundaries[..],
+        @empty_services[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
         @entries[..],
         trap_counts,
-        @empty_u[..],
-        @mutable vis2[..],
-        @mutable q2[..],
-        @mutable svis4[..],
-        @mutable sstk4[..]
+        @empty_u64[..],
+        @mutable visited2[..],
+        @mutable queue2[..],
+        @mutable scratch.service_visited[0u64..4u64],
+        @mutable scratch.service_stack[0u64..4u64]
     );
-    require_true(|closure|::closure_verdict(rep_cyc) == |closure|::VERDICT_SATISFIED);
+    require_true(|closure|::closure_verdict(rep_cycle) == |closure|::VERDICT_SATISFIED);
 
     // 4. `validate_semantic_scope_into` accepts unsorted `selected_machines = [2, 1]` covering `entry = 1`.
     let unsorted_scope: [u64; 2] = [2u64, 1u64];
-    mutable rem2: [u64; 2] = zero_value::<[u64; 2]>();
+    mutable remaining2: [u64; 2] = zero_value::<[u64; 2]>();
     require_true(|closure|::validate_semantic_scope_into(
-        @cyc_machines[..],
-        @cyc_operations[..],
-        @empty_b[..],
-        @empty_s[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
+        @cycle_machines[..],
+        @cycle_ops[..],
+        @empty_boundaries[..],
+        @empty_services[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
         1u64,
         true,
         @unsorted_scope[..],
         trap_counts,
-        @empty_u[..],
-        @mutable vis2[..],
-        @mutable q2[..],
-        @mutable svis4[..],
-        @mutable sstk4[..],
-        @mutable rem2[..]
+        @empty_u64[..],
+        @mutable visited2[..],
+        @mutable queue2[..],
+        @mutable scratch.service_visited[0u64..4u64],
+        @mutable scratch.service_stack[0u64..4u64],
+        @mutable remaining2[..]
     ) == |closure|::SCOPE_OK);
 
     // 5. Receipt digest & sealing reject non-canonical (unsorted/duplicate) machines or service spans,
     //    and `canonical_set_covers_slice` rejects OOB `super_spans` even when `req_spans` is empty.
     let pool: [u8; 10] = "arm64bbbaa";
-    let header: |rcpt|::ReceiptHeader = |rcpt|::ReceiptHeader {
-        schema: |rcpt|::BEHAVIOR_EXCLUSION_SCHEMA_V1,
-        artifact_identity: repeat32(1u8),
-        vocabulary_marker: 1u32,
-        program_fingerprint: repeat32(2u8),
-        target_span: |rcpt|::ByteSpan { start: 0u64, len: 5u64 },
-        entry: 1u64,
-        selected_provider_closure: repeat32(3u8),
-        terminal_authority_closure_review: repeat32(4u8),
-        has_realization_identity: false,
-        realization_identity: repeat32(0u8),
-        exclusion_masks: |rcpt|::CanonicalExclusionMasks {
+    let header: |receipt_module|::ReceiptHeader = |support|::receipt_header(
+        1u8,
+        1u32,
+        2u8,
+        |receipt_module|::ByteSpan { start: 0u64, len: 5u64 },
+        1u64,
+        3u8,
+        4u8,
+        false,
+        0u8,
+        |receipt_module|::CanonicalExclusionMasks {
             crash_mask: |exclusions|::CRASH_BIT_TRAP,
             physical_mask: 0u16
-        },
-        evidence_digest: |rcpt|::zero_digest32()
-    };
+        }
+    );
     let ok_machines: [u64; 2] = [1u64, 2u64];
     let bad_order_machines: [u64; 2] = [2u64, 1u64];
     let dup_machines: [u64; 2] = [1u64, 1u64];
-    let ok_spans: [|rcpt|::ByteSpan; 2] = [
-        |rcpt|::ByteSpan { start: 8u64, len: 2u64 }, // "aa"
-        |rcpt|::ByteSpan { start: 5u64, len: 3u64 } // "bbb"
+    let ok_spans: [|receipt_module|::ByteSpan; 2] = [
+        |receipt_module|::ByteSpan { start: 8u64, len: 2u64 },
+        |receipt_module|::ByteSpan { start: 5u64, len: 3u64 }
     ];
-    let bad_order_spans: [|rcpt|::ByteSpan; 2] = [
-        |rcpt|::ByteSpan { start: 5u64, len: 3u64 }, // "bbb"
-        |rcpt|::ByteSpan { start: 8u64, len: 2u64 } // "aa"
+    let bad_order_spans: [|receipt_module|::ByteSpan; 2] = [
+        |receipt_module|::ByteSpan { start: 5u64, len: 3u64 },
+        |receipt_module|::ByteSpan { start: 8u64, len: 2u64 }
     ];
-    let dup_spans: [|rcpt|::ByteSpan; 2] = [
-        |rcpt|::ByteSpan { start: 8u64, len: 2u64 },
-        |rcpt|::ByteSpan { start: 8u64, len: 2u64 }
+    let dup_spans: [|receipt_module|::ByteSpan; 2] = [
+        |receipt_module|::ByteSpan { start: 8u64, len: 2u64 },
+        |receipt_module|::ByteSpan { start: 8u64, len: 2u64 }
     ];
-    let sealed_ok: |rcpt|::ReceiptSealResult = |rcpt|::receipt_seal_slice(@mutable bufs.enc, header, @ok_machines[..], @ok_spans[..], @pool[..]);
+    let sealed_ok: |receipt_module|::ReceiptSealResult = |receipt_module|::receipt_seal_slice(
+        @mutable bufs.enc,
+        header,
+        @ok_machines[..],
+        @ok_spans[..],
+        @pool[..]
+    );
     require_true(sealed_ok.ok);
-    require_true(!|rcpt|::receipt_seal_slice(@mutable bufs.enc, header, @bad_order_machines[..], @ok_spans[..], @pool[..]).ok);
-    require_true(!|rcpt|::receipt_seal_slice(@mutable bufs.enc, header, @dup_machines[..], @ok_spans[..], @pool[..]).ok);
-    require_true(!|rcpt|::receipt_seal_slice(@mutable bufs.enc, header, @ok_machines[..], @bad_order_spans[..], @pool[..]).ok);
-    require_true(!|rcpt|::receipt_seal_slice(@mutable bufs.enc, header, @ok_machines[..], @dup_spans[..], @pool[..]).ok);
-    require_true(|rcpt|::receipt_verify_integrity_slice(@mutable bufs.enc, sealed_ok.header, @bad_order_machines[..], @ok_spans[..], @pool[..]) == |rcpt|::RCPT_ERR_MALFORMED);
+    require_true(!|receipt_module|::receipt_seal_slice(@mutable bufs.enc, header, @bad_order_machines[..], @ok_spans[..], @pool[..]).ok);
+    require_true(!|receipt_module|::receipt_seal_slice(@mutable bufs.enc, header, @dup_machines[..], @ok_spans[..], @pool[..]).ok);
+    require_true(!|receipt_module|::receipt_seal_slice(@mutable bufs.enc, header, @ok_machines[..], @bad_order_spans[..], @pool[..]).ok);
+    require_true(!|receipt_module|::receipt_seal_slice(@mutable bufs.enc, header, @ok_machines[..], @dup_spans[..], @pool[..]).ok);
+    require_true(|receipt_module|::receipt_verify_integrity_slice(@mutable bufs.enc, sealed_ok.header, @bad_order_machines[..], @ok_spans[..], @pool[..]) == |receipt_module|::RCPT_ERR_MALFORMED);
 
     let names: @[u8] = "read_all";
-    let prefix: |rcpt|::ByteSpan = |rcpt|::ByteSpan { start: 0, len: 4 };
-    let full: |rcpt|::ByteSpan = |rcpt|::ByteSpan { start: 0, len: 8 };
-    let ascending: [|rcpt|::ByteSpan; 2] = [prefix, full];
-    let descending: [|rcpt|::ByteSpan; 2] = [full, prefix];
-    require_true(|rcpt|::receipt_seal_slice(@mutable bufs.enc, header, @ok_machines[..], @ascending[..], names).ok);
-    require_true(!|rcpt|::receipt_seal_slice(@mutable bufs.enc, header, @ok_machines[..], @descending[..], names).ok);
+    let prefix: |receipt_module|::ByteSpan = |receipt_module|::ByteSpan { start: 0, len: 4 };
+    let full: |receipt_module|::ByteSpan = |receipt_module|::ByteSpan { start: 0, len: 8 };
+    let ascending: [|receipt_module|::ByteSpan; 2] = [prefix, full];
+    let descending: [|receipt_module|::ByteSpan; 2] = [full, prefix];
+    require_true(|receipt_module|::receipt_seal_slice(@mutable bufs.enc, header, @ok_machines[..], @ascending[..], names).ok);
+    require_true(!|receipt_module|::receipt_seal_slice(@mutable bufs.enc, header, @ok_machines[..], @descending[..], names).ok);
 
-    let oob_super: [|rcpt|::ByteSpan; 1] = [|rcpt|::ByteSpan { start: 9u64, len: 5u64 }];
-    require_true(!|rcpt|::receipt_seal_slice(@mutable bufs.enc, header, @ok_machines[..], @oob_super[..], @pool[..]).ok);
-    let empty_req: [|rcpt|::ByteSpan; 0] = [];
-    require_true(!|rcpt|::canonical_set_covers_slice(header.exclusion_masks, @oob_super[..], @pool[..], header.exclusion_masks, @empty_req[..], @pool[..]));
+    let oob_super: [|receipt_module|::ByteSpan; 1] = [|receipt_module|::ByteSpan { start: 9u64, len: 5u64 }];
+    require_true(!|receipt_module|::receipt_seal_slice(@mutable bufs.enc, header, @ok_machines[..], @oob_super[..], @pool[..]).ok);
+    let empty_req: [|receipt_module|::ByteSpan; 0] = [];
+    require_true(!|receipt_module|::canonical_set_covers_slice(
+        header.exclusion_masks,
+        @oob_super[..],
+        @pool[..],
+        header.exclusion_masks,
+        @empty_req[..],
+        @pool[..]
+    ));
 }
 
 public machine test_unique_nonzero_lookups_fail_closed(
@@ -1818,73 +1173,43 @@ public machine test_unique_nonzero_lookups_fail_closed(
     let empty_boundaries: [|closure|::BoundaryNode; 0] = [];
     let empty_services: [|closure|::ServiceParentsNode; 0] = [];
     let empty_u64: [u64; 0] = [];
-    let trap_counts: |exclusions|::ExclusionCounts = |exclusions|::ExclusionCounts {
-        crash_mask: |exclusions|::CRASH_BIT_TRAP,
-        physical_mask: 0u16,
-        service_count: 0u64,
-        absent_service_count: 0u64
-    };
-    mutable visited: [u64; 8] = zero_value::<[u64; 8]>();
-    mutable queue: [u64; 8] = zero_value::<[u64; 8]>();
-    mutable service_visited: [u64; 8] = zero_value::<[u64; 8]>();
-    mutable service_stack: [u64; 8] = zero_value::<[u64; 8]>();
+    let trap_counts: |exclusions|::ExclusionCounts = |support|::exclusion_counts(|exclusions|::CRASH_BIT_TRAP, 0u16, 0u64, 0u64);
+    mutable scratch: |support|::ClosureScratch8 = zero_value::<|support|::ClosureScratch8>();
 
     // 2. Zero machine ID and duplicate entry machine ID both fail closed as GAP_UNKNOWN_ENTRY.
-    let zero_machine: [|closure|::MachineBehaviorNode; 1] = [|closure|::MachineBehaviorNode { machine_id: 0u64, has_unoptimized_behavior: true, ops_start: 0u64, ops_len: 0u64 }];
+    let zero_machine: [|closure|::MachineBehaviorNode; 1] = [|support|::machine_node(0u64, 0u64, 0u64)];
     let zero_entry: [u64; 1] = [0u64];
-    let zero_entry_report: |closure|::ClosureReport = |closure|::establish_behavior_exclusions_into(
+    let zero_entry_report: |closure|::ClosureReport = |support|::establish_simple(
         @zero_machine[..],
         @empty_operations[..],
         @empty_boundaries[..],
         @empty_services[..],
         @empty_u64[..],
-        @empty_u64[..],
-        @empty_u64[..],
         @zero_entry[..],
         trap_counts,
         @empty_u64[..],
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable service_visited[..],
-        @mutable service_stack[..]
+        @mutable scratch
     );
-    require_true(|closure|::closure_verdict(zero_entry_report) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE);
-    require_true(zero_entry_report.first_gap_kind == |closure|::GAP_UNKNOWN_ENTRY);
+    require_true(|closure|::closure_verdict(zero_entry_report) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE && zero_entry_report.first_gap_kind == |closure|::GAP_UNKNOWN_ENTRY);
 
     let crash_operations: [|closure|::BehaviorOpNode; 1] = [|closure|::BehaviorOpNode { kind: |closure|::BOP_CRASH, target_id: 1u64 }];
     let duplicate_entry_machines: [|closure|::MachineBehaviorNode; 2] = [
-        |closure|::MachineBehaviorNode {
-            machine_id: 5u64,
-            has_unoptimized_behavior: true,
-            ops_start: 0u64,
-            ops_len: 0u64
-        },
-        |closure|::MachineBehaviorNode {
-            machine_id: 5u64,
-            has_unoptimized_behavior: true,
-            ops_start: 0u64,
-            ops_len: 1u64
-        }
+        |support|::machine_node(5u64, 0u64, 0u64),
+        |support|::machine_node(5u64, 0u64, 1u64)
     ];
     let entry_five: [u64; 1] = [5u64];
-    let duplicate_entry_report: |closure|::ClosureReport = |closure|::establish_behavior_exclusions_into(
+    let duplicate_entry_report: |closure|::ClosureReport = |support|::establish_simple(
         @duplicate_entry_machines[..],
         @crash_operations[..],
         @empty_boundaries[..],
         @empty_services[..],
         @empty_u64[..],
-        @empty_u64[..],
-        @empty_u64[..],
         @entry_five[..],
         trap_counts,
         @empty_u64[..],
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable service_visited[..],
-        @mutable service_stack[..]
+        @mutable scratch
     );
-    require_true(|closure|::closure_verdict(duplicate_entry_report) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE);
-    require_true(duplicate_entry_report.first_gap_kind == |closure|::GAP_UNKNOWN_ENTRY);
+    require_true(|closure|::closure_verdict(duplicate_entry_report) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE && duplicate_entry_report.first_gap_kind == |closure|::GAP_UNKNOWN_ENTRY);
 
     // 3. Duplicate callee machine ID fails closed as GAP_UNKNOWN_CALLEE.
     let call_duplicate_operations: [|closure|::BehaviorOpNode; 2] = [
@@ -1892,118 +1217,57 @@ public machine test_unique_nonzero_lookups_fail_closed(
         |closure|::BehaviorOpNode { kind: |closure|::BOP_CRASH, target_id: 1u64 }
     ];
     let duplicate_callee_machines: [|closure|::MachineBehaviorNode; 3] = [
-        |closure|::MachineBehaviorNode {
-            machine_id: 5u64,
-            has_unoptimized_behavior: true,
-            ops_start: 0u64,
-            ops_len: 1u64
-        },
-        |closure|::MachineBehaviorNode {
-            machine_id: 6u64,
-            has_unoptimized_behavior: true,
-            ops_start: 0u64,
-            ops_len: 0u64
-        },
-        |closure|::MachineBehaviorNode {
-            machine_id: 6u64,
-            has_unoptimized_behavior: true,
-            ops_start: 1u64,
-            ops_len: 1u64
-        }
+        |support|::machine_node(5u64, 0u64, 1u64),
+        |support|::machine_node(6u64, 0u64, 0u64),
+        |support|::machine_node(6u64, 1u64, 1u64)
     ];
-    let duplicate_callee_report: |closure|::ClosureReport = |closure|::establish_behavior_exclusions_into(
+    let duplicate_callee_report: |closure|::ClosureReport = |support|::establish_simple(
         @duplicate_callee_machines[..],
         @call_duplicate_operations[..],
         @empty_boundaries[..],
         @empty_services[..],
         @empty_u64[..],
-        @empty_u64[..],
-        @empty_u64[..],
         @entry_five[..],
         trap_counts,
         @empty_u64[..],
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable service_visited[..],
-        @mutable service_stack[..]
+        @mutable scratch
     );
-    require_true(|closure|::closure_verdict(duplicate_callee_report) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE);
-    require_true(duplicate_callee_report.first_gap_kind == |closure|::GAP_UNKNOWN_CALLEE);
+    require_true(|closure|::closure_verdict(duplicate_callee_report) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE && duplicate_callee_report.first_gap_kind == |closure|::GAP_UNKNOWN_CALLEE);
 
     // 4. Zero boundary ID and duplicate boundary ID both fail closed as GAP_UNKNOWN_BOUNDARY.
     let call_zero_boundary_operations: [|closure|::BehaviorOpNode; 1] = [|closure|::BehaviorOpNode { kind: |closure|::BOP_BOUNDARY_INVOCATION, target_id: 0u64 }];
-    let caller_machine: [|closure|::MachineBehaviorNode; 1] = [|closure|::MachineBehaviorNode { machine_id: 5u64, has_unoptimized_behavior: true, ops_start: 0u64, ops_len: 1u64 }];
-    let zero_boundary: [|closure|::BoundaryNode; 1] = [|closure|::BoundaryNode { id: 0u64, is_trait: false, has_owning_service: false, fixed_reach_start: 0u64, fixed_reach_len: 0u64, ceiling_reach_start: 0u64, ceiling_reach_len: 0u64, crash_mask: 0u8, component_verified: true, provider_error: false, needs_contract: false, realizations_start: 0u64, realizations_len: 0u64 }];
-    let zero_boundary_report: |closure|::ClosureReport = |closure|::establish_behavior_exclusions_into(
+    let caller_machine: [|closure|::MachineBehaviorNode; 1] = [|support|::machine_node(5u64, 0u64, 1u64)];
+    let zero_boundary: [|closure|::BoundaryNode; 1] = [|support|::boundary_node(0u64, false, false, 0u64, 0u64, 0u64, 0u64, 0u8, true, false, 0u64)];
+    let zero_boundary_report: |closure|::ClosureReport = |support|::establish_simple(
         @caller_machine[..],
         @call_zero_boundary_operations[..],
         @zero_boundary[..],
         @empty_services[..],
         @empty_u64[..],
-        @empty_u64[..],
-        @empty_u64[..],
         @entry_five[..],
         trap_counts,
         @empty_u64[..],
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable service_visited[..],
-        @mutable service_stack[..]
+        @mutable scratch
     );
-    require_true(|closure|::closure_verdict(zero_boundary_report) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE);
-    require_true(zero_boundary_report.first_gap_kind == |closure|::GAP_UNKNOWN_BOUNDARY);
+    require_true(|closure|::closure_verdict(zero_boundary_report) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE && zero_boundary_report.first_gap_kind == |closure|::GAP_UNKNOWN_BOUNDARY);
 
     let call_dup_boundary_operations: [|closure|::BehaviorOpNode; 1] = [|closure|::BehaviorOpNode { kind: |closure|::BOP_BOUNDARY_INVOCATION, target_id: 77u64 }];
     let duplicate_boundaries: [|closure|::BoundaryNode; 2] = [
-        |closure|::BoundaryNode {
-            id: 77u64,
-            is_trait: false,
-            has_owning_service: false,
-            fixed_reach_start: 0u64,
-            fixed_reach_len: 0u64,
-            ceiling_reach_start: 0u64,
-            ceiling_reach_len: 0u64,
-            crash_mask: 0u8,
-            component_verified: true,
-            provider_error: false,
-            needs_contract: false,
-            realizations_start: 0u64,
-            realizations_len: 0u64
-        },
-        |closure|::BoundaryNode {
-            id: 77u64,
-            is_trait: false,
-            has_owning_service: false,
-            fixed_reach_start: 0u64,
-            fixed_reach_len: 0u64,
-            ceiling_reach_start: 0u64,
-            ceiling_reach_len: 0u64,
-            crash_mask: |exclusions|::CRASH_BIT_TRAP,
-            component_verified: false,
-            provider_error: false,
-            needs_contract: true,
-            realizations_start: 0u64,
-            realizations_len: 0u64
-        }
+        |support|::boundary_node(77u64, false, false, 0u64, 0u64, 0u64, 0u64, 0u8, true, false, 0u64),
+        |support|::boundary_node(77u64, false, false, 0u64, 0u64, 0u64, 0u64, |exclusions|::CRASH_BIT_TRAP, false, true, 0u64)
     ];
-    let duplicate_boundary_report: |closure|::ClosureReport = |closure|::establish_behavior_exclusions_into(
+    let duplicate_boundary_report: |closure|::ClosureReport = |support|::establish_simple(
         @caller_machine[..],
         @call_dup_boundary_operations[..],
         @duplicate_boundaries[..],
         @empty_services[..],
         @empty_u64[..],
-        @empty_u64[..],
-        @empty_u64[..],
         @entry_five[..],
         trap_counts,
         @empty_u64[..],
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable service_visited[..],
-        @mutable service_stack[..]
+        @mutable scratch
     );
-    require_true(|closure|::closure_verdict(duplicate_boundary_report) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE);
-    require_true(duplicate_boundary_report.first_gap_kind == |closure|::GAP_UNKNOWN_BOUNDARY);
+    require_true(|closure|::closure_verdict(duplicate_boundary_report) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE && duplicate_boundary_report.first_gap_kind == |closure|::GAP_UNKNOWN_BOUNDARY);
 
     // 5. Duplicate service parent rows fail closed as VERDICT_INSUFFICIENT_EVIDENCE instead of ignoring the second row.
     let use_service_operations: [|closure|::BehaviorOpNode; 1] = [|closure|::BehaviorOpNode { kind: |closure|::BOP_INSTRUCTION_SERVICE, target_id: 10u64 }];
@@ -2013,28 +1277,17 @@ public machine test_unique_nonzero_lookups_fail_closed(
     ];
     let parent_edges: [u64; 1] = [99u64];
     let excluded_services: [u64; 1] = [99u64];
-    let service_exclusion_counts: |exclusions|::ExclusionCounts = |exclusions|::ExclusionCounts {
-        crash_mask: 0u8,
-        physical_mask: 0u16,
-        service_count: 1u64,
-        absent_service_count: 0u64
-    };
-    let duplicate_service_report: |closure|::ClosureReport = |closure|::establish_behavior_exclusions_into(
+    let service_exclusion_counts: |exclusions|::ExclusionCounts = |support|::exclusion_counts(0u8, 0u16, 1u64, 0u64);
+    let duplicate_service_report: |closure|::ClosureReport = |support|::establish_simple(
         @caller_machine[..],
         @use_service_operations[..],
         @empty_boundaries[..],
         @duplicate_service_parents[..],
         @parent_edges[..],
-        @empty_u64[..],
-        @empty_u64[..],
         @entry_five[..],
         service_exclusion_counts,
         @excluded_services[..],
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable service_visited[..],
-        @mutable service_stack[..]
+        @mutable scratch
     );
-    require_true(|closure|::closure_verdict(duplicate_service_report) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE);
-    require_true(duplicate_service_report.first_gap_kind == |closure|::GAP_SCRATCH_CAPACITY);
+    require_true(|closure|::closure_verdict(duplicate_service_report) == |closure|::VERDICT_INSUFFICIENT_EVIDENCE && duplicate_service_report.first_gap_kind == |closure|::GAP_SCRATCH_CAPACITY);
 }

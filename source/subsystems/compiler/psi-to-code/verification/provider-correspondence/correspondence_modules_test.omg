@@ -5,8 +5,9 @@ use bodies.omg;
 use boundary.omg;
 use callbacks/callback_roots.omg;
 use callbacks/callbacks.omg;
+use correspondence_modules_support_test.omg as test_support;
 use selection/external_providers.omg;
-use selection/intrinsic_selection.omg as isel;
+use selection/intrinsic_selection.omg;
 
 public data CorrespondenceModulesBufs {
     ext_providers: [|external_providers|::ExternalProviderRecord; 8];
@@ -27,10 +28,10 @@ public data CorrespondenceModulesBufs {
     cb_prepared: [|callback_roots|::PreparedCallbackProviderRow; 8];
     out_cb_roots: [u32; 8];
     out_cb_diags: [u32; 8];
-    isel_rows: [|isel|::SelectedIntrinsicRow; 8];
-    isel_demanded: [|isel|::DemandedBoundaryQuery; 8];
-    isel_boundaries: [|isel|::TerminalBoundaryDeclaration; 8];
-    out_visits: [|isel|::MatchedIntrinsicVisit; 8];
+    isel_rows: [|intrinsic_selection|::SelectedIntrinsicRow; 8];
+    isel_demanded: [|intrinsic_selection|::DemandedBoundaryQuery; 8];
+    isel_boundaries: [|intrinsic_selection|::TerminalBoundaryDeclaration; 8];
+    out_visits: [|intrinsic_selection|::MatchedIntrinsicVisit; 8];
     out_isel_diags: [u32; 8];
 }
 
@@ -50,21 +51,7 @@ public machine with_correspondence_modules_bufs<const Test: CorrespondenceModule
     Test(@mutable buffers);
 }
 
-machine require_true(
-    condition: bool8
-)
-    crashes? Trap
-{
-    transition condition {
-        true -> {},
-        _ -> {
-            crash Trap;
-        }
-    }
-}
-
-// Test 1: external_providers sealed execution & numeric meaning reconciliation
-// Mirrors `external_providers::sealed_execution_tests`.
+// Test 1: external_providers sealed execution & numeric meaning reconciliation.
 public machine test_sealed_and_numeric_external_execution(
     bufs: @mutable CorrespondenceModulesBufs
 )
@@ -73,90 +60,80 @@ public machine test_sealed_and_numeric_external_execution(
 {
     bufs.out_cb_roots[0u64] = 0u32;
 
-    // Retired ConsoleReadByte fails on hosted targets.
-    let read_error: |external_providers|::ExecutionOutcome = |external_providers|::sealed_native_execution(
+    |test_support|::require_true(|external_providers|::sealed_native_execution(
         |external_providers|::SEALED_HOSTED_CONSOLE_READ_BYTE,
         |external_providers|::TARGET_KIND_HOSTED
-    );
-    require_true(read_error.status == |external_providers|::EXT_ERR_RETIRED_READ_BYTE);
+    ).status == |external_providers|::EXT_ERR_RETIRED_READ_BYTE);
 
-    // Hosted ProcessExit succeeds on hosted, fails on UEFI.
-    let exit_ok: |external_providers|::ExecutionOutcome = |external_providers|::sealed_native_execution(
+    let exit_hosted: |external_providers|::ExecutionOutcome = |external_providers|::sealed_native_execution(
         |external_providers|::SEALED_HOSTED_PROCESS_EXIT,
         |external_providers|::TARGET_KIND_HOSTED
     );
-    require_true(exit_ok.status == |external_providers|::EXT_OK);
-    require_true(exit_ok.execution_id == |external_providers|::EXEC_HOSTED_EXIT_PROCESS_I32);
-
-    let exit_uefi: |external_providers|::ExecutionOutcome = |external_providers|::sealed_native_execution(
+    |test_support|::require_true(exit_hosted.status == |external_providers|::EXT_OK && exit_hosted.execution_id == |external_providers|::EXEC_HOSTED_EXIT_PROCESS_I32);
+    |test_support|::require_true(|external_providers|::sealed_native_execution(
         |external_providers|::SEALED_HOSTED_PROCESS_EXIT,
         |external_providers|::TARGET_KIND_UEFI_X86_64
-    );
-    require_true(exit_uefi.status == |external_providers|::EXT_ERR_HOSTED_TARGET_UNSUPPORTED);
+    ).status == |external_providers|::EXT_ERR_HOSTED_TARGET_UNSUPPORTED);
 
     // Reconcile sealed execution preserves exact meaning and rejects drift.
-    let rec_same: |external_providers|::ExecutionOutcome = |external_providers|::reconcile_sealed_execution(
+    |test_support|::require_true(|external_providers|::reconcile_sealed_execution(
         |external_providers|::EXEC_HOSTED_EXIT_PROCESS_I32,
         true,
         |external_providers|::EXEC_HOSTED_EXIT_PROCESS_I32
-    );
-    require_true(rec_same.status == |external_providers|::EXT_OK);
-    let rec_drift: |external_providers|::ExecutionOutcome = |external_providers|::reconcile_sealed_execution(
+    ).status == |external_providers|::EXT_OK);
+    |test_support|::require_true(|external_providers|::reconcile_sealed_execution(
         |external_providers|::EXEC_HOSTED_EXIT_PROCESS_I32,
         true,
         |external_providers|::EXEC_HOSTED_WRITE_BYTE_I32
-    );
-    require_true(rec_drift.status == |external_providers|::EXT_ERR_SEALED_EXECUTION_DRIFT);
-    let rec_none: |external_providers|::ExecutionOutcome = |external_providers|::reconcile_sealed_execution(
+    ).status == |external_providers|::EXT_ERR_SEALED_EXECUTION_DRIFT);
+    let reconciled_none: |external_providers|::ExecutionOutcome = |external_providers|::reconcile_sealed_execution(
         |external_providers|::EXEC_HOSTED_EXIT_PROCESS_I32,
         false,
         0u32
     );
-    require_true(rec_none.status == |external_providers|::EXT_OK && rec_none.execution_id == |external_providers|::EXEC_HOSTED_EXIT_PROCESS_I32);
+    |test_support|::require_true(reconciled_none.status == |external_providers|::EXT_OK && reconciled_none.execution_id == |external_providers|::EXEC_HOSTED_EXIT_PROCESS_I32);
 
     // Fixed-image intrinsics succeed only on UEFI.
-    let fixed_ok: |external_providers|::ExecutionOutcome = |external_providers|::sealed_native_execution(
+    let fixed_uefi: |external_providers|::ExecutionOutcome = |external_providers|::sealed_native_execution(
         |external_providers|::SEALED_FIXED_RETAINED_SUFFIX_START,
         |external_providers|::TARGET_KIND_UEFI_X86_64
     );
-    require_true(fixed_ok.status == |external_providers|::EXT_OK && fixed_ok.execution_id == |external_providers|::EXEC_PROGRAM_RETAINED_SUFFIX_START);
-    let fixed_hosted: |external_providers|::ExecutionOutcome = |external_providers|::sealed_native_execution(
+    |test_support|::require_true(fixed_uefi.status == |external_providers|::EXT_OK && fixed_uefi.execution_id == |external_providers|::EXEC_PROGRAM_RETAINED_SUFFIX_START);
+    |test_support|::require_true(|external_providers|::sealed_native_execution(
         |external_providers|::SEALED_FIXED_RETAINED_SUFFIX_START,
         |external_providers|::TARGET_KIND_HOSTED
-    );
-    require_true(fixed_hosted.status == |external_providers|::EXT_ERR_FIXED_IMAGE_TARGET);
+    ).status == |external_providers|::EXT_ERR_FIXED_IMAGE_TARGET);
 
     // Wasm intrinsics succeed only on Wasm targets.
     let wasm_wait: |external_providers|::ExecutionOutcome = |external_providers|::sealed_native_execution(
         |external_providers|::SEALED_WASM_ATOMIC_CELL_WAIT64,
         |external_providers|::TARGET_KIND_WASM
     );
-    require_true(wasm_wait.status == |external_providers|::EXT_OK && wasm_wait.execution_id == |external_providers|::EXEC_WASM_ATOMIC_WAIT64);
+    |test_support|::require_true(wasm_wait.status == |external_providers|::EXT_OK && wasm_wait.execution_id == |external_providers|::EXEC_WASM_ATOMIC_WAIT64);
     let wasm_notify: |external_providers|::ExecutionOutcome = |external_providers|::sealed_native_execution(
         |external_providers|::SEALED_WASM_ATOMIC_NOTIFY,
         |external_providers|::TARGET_KIND_WASM
     );
-    require_true(wasm_notify.status == |external_providers|::EXT_OK && wasm_notify.execution_id == |external_providers|::EXEC_WASM_ATOMIC_NOTIFY);
-    let wasm_hosted: |external_providers|::ExecutionOutcome = |external_providers|::sealed_native_execution(
+    |test_support|::require_true(wasm_notify.status == |external_providers|::EXT_OK && wasm_notify.execution_id == |external_providers|::EXEC_WASM_ATOMIC_NOTIFY);
+    |test_support|::require_true(|external_providers|::sealed_native_execution(
         |external_providers|::SEALED_WASM_MEMORY_GROW,
         |external_providers|::TARGET_KIND_HOSTED
-    );
-    require_true(wasm_hosted.status == |external_providers|::EXT_ERR_WASM_TARGET);
+    ).status == |external_providers|::EXT_ERR_WASM_TARGET);
     let wasm_unknown: |external_providers|::ExecutionOutcome = |external_providers|::sealed_native_execution(999u32, |external_providers|::TARGET_KIND_WASM);
-    require_true(wasm_unknown.status == |external_providers|::EXT_ERR_INVALID_RECORD && !wasm_unknown.has_execution);
+    |test_support|::require_true(wasm_unknown.status == |external_providers|::EXT_ERR_INVALID_RECORD && !wasm_unknown.has_execution);
     let wasm_none: |external_providers|::ExecutionOutcome = |external_providers|::sealed_native_execution(
         |external_providers|::SEALED_NONE,
         |external_providers|::TARGET_KIND_WASM
     );
-    require_true(wasm_none.status == |external_providers|::EXT_ERR_INVALID_RECORD && !wasm_none.has_execution);
+    |test_support|::require_true(wasm_none.status == |external_providers|::EXT_ERR_INVALID_RECORD && !wasm_none.has_execution);
 
     // Numeric reconciliation.
-    let num_exec: u32 = |external_providers|::numeric_to_execution(5u32);
-    let num_exec_other: u32 = |external_providers|::numeric_to_execution(6u32);
-    require_true(|external_providers|::reconcile_numeric_meaning(true, 5u32, true, true, num_exec) == |external_providers|::EXT_OK);
-    require_true(|external_providers|::reconcile_numeric_meaning(true, 5u32, true, true, num_exec_other) == |external_providers|::EXT_ERR_NUMERIC_MEANING_DISAGREES);
-    require_true(|external_providers|::reconcile_numeric_meaning(false, 0u32, false, false, 0u32) == |external_providers|::EXT_OK);
-    require_true(|external_providers|::reconcile_numeric_meaning(false, 0u32, false, true, num_exec) == |external_providers|::EXT_ERR_NUMERIC_MEANING_DISAGREES)
+    let numeric_execution: u32 = |external_providers|::numeric_to_execution(5u32);
+    let numeric_execution_other: u32 = |external_providers|::numeric_to_execution(6u32);
+    |test_support|::require_true(|external_providers|::reconcile_numeric_meaning(true, 5u32, true, true, numeric_execution) == |external_providers|::EXT_OK);
+    |test_support|::require_true(|external_providers|::reconcile_numeric_meaning(true, 5u32, true, true, numeric_execution_other) == |external_providers|::EXT_ERR_NUMERIC_MEANING_DISAGREES);
+    |test_support|::require_true(|external_providers|::reconcile_numeric_meaning(false, 0u32, false, false, 0u32) == |external_providers|::EXT_OK);
+    |test_support|::require_true(|external_providers|::reconcile_numeric_meaning(false, 0u32, false, true, numeric_execution) == |external_providers|::EXT_ERR_NUMERIC_MEANING_DISAGREES)
 }
 
 // Test 2: boundary application selection (CompilerIntrinsic + CheckedAdapter) and bodies.
@@ -166,96 +143,29 @@ public machine test_boundary_application_selection_and_bodies(
     satisfies CorrespondenceModulesTests::run
     crashes? Trap
 {
-    let plan0: |external_providers|::PlanSummary = |external_providers|::PlanSummary {
-        plan_digest: 1111u64,
-        target_id: 1u32,
-        target_kind: |external_providers|::TARGET_KIND_HOSTED,
-        trait_name_id: 10u32,
-        has_trait_package: true,
-        trait_package_id: 7u32,
-        has_origin_package: true,
-        origin_package_id: 7u32,
-        has_provider_type: true,
-        provider_type_id: 20u32,
-        has_provider_type_package: true,
-        provider_type_package_id: 7u32,
-        single_method_and_row: true,
-        method_requirement_identity_id: 10u32,
-        has_method_owner_package: true,
-        method_owner_package_id: 7u32,
-        method_name_id: 30u32,
-        method_owner_id: 40u32,
-        row_binds_method: true
-    };
-    let plan1: |external_providers|::PlanSummary = |external_providers|::PlanSummary {
-        plan_digest: 2222u64,
-        target_id: 1u32,
-        target_kind: |external_providers|::TARGET_KIND_HOSTED,
-        trait_name_id: 11u32,
-        has_trait_package: true,
-        trait_package_id: 7u32,
-        has_origin_package: true,
-        origin_package_id: 7u32,
-        has_provider_type: false,
-        provider_type_id: 0u32,
-        has_provider_type_package: false,
-        provider_type_package_id: 0u32,
-        single_method_and_row: false,
-        method_requirement_identity_id: 0u32,
-        has_method_owner_package: false,
-        method_owner_package_id: 0u32,
-        method_name_id: 0u32,
-        method_owner_id: 0u32,
-        row_binds_method: false
-    };
-    bufs.plans[0u64] = plan0;
-    bufs.plans[1u64] = plan1;
+    mutable first_plan: |external_providers|::PlanSummary = |test_support|::hosted_plan(1111u64, 10u32, true, 7u32, true);
+    first_plan.has_provider_type = true;
+    first_plan.provider_type_id = 20u32;
+    first_plan.has_provider_type_package = true;
+    first_plan.provider_type_package_id = 7u32;
+    bufs.plans[0u64] = first_plan;
+    bufs.plans[1u64] = |test_support|::hosted_plan(2222u64, 11u32, true, 7u32, false);
 
-    bufs.provenance[0u64] = |boundary|::PlanProvenanceEntry {
-        plan_digest: 1111u64,
-        rows_start: 0u64,
-        rows_len: 1u64,
-        row_executions_len: 1u64,
-        row_realizations_len: 1u64
-    };
-    bufs.provenance[1u64] = |boundary|::PlanProvenanceEntry {
-        plan_digest: 2222u64,
-        rows_start: 1u64,
-        rows_len: 1u64,
-        row_executions_len: 1u64,
-        row_realizations_len: 1u64
-    };
+    bufs.provenance[0u64] = |test_support|::provenance_entry(1111u64, 0u64, 1u64);
+    bufs.provenance[1u64] = |test_support|::provenance_entry(2222u64, 1u64, 1u64);
 
-    bufs.flat_rows[0u64] = |boundary|::FlatSelectedRow {
-        plan_index: 0u64,
-        row: |external_providers|::PlanRowSummary {
-            row_index: 0u32,
-            requirement_identity_id: 10u32,
-            binding_kind: |external_providers|::BINDING_COMPILER_INTRINSIC,
-            machine_or_adapter_id: 50u32,
-            has_adapter_package: false,
-            adapter_package_id: 0u32
-        },
-        has_retained_execution: true,
-        retained_execution_id: |external_providers|::EXEC_HOSTED_EXIT_PROCESS_I32,
-        has_external_realization: false,
-        external_realization_id: 0u32
-    };
-    bufs.flat_rows[1u64] = |boundary|::FlatSelectedRow {
-        plan_index: 1u64,
-        row: |external_providers|::PlanRowSummary {
-            row_index: 0u32,
-            requirement_identity_id: 11u32,
-            binding_kind: |external_providers|::BINDING_CHECKED_ADAPTER,
-            machine_or_adapter_id: 60u32,
-            has_adapter_package: true,
-            adapter_package_id: 7u32
-        },
-        has_retained_execution: false,
-        retained_execution_id: 0u32,
-        has_external_realization: false,
-        external_realization_id: 0u32
-    };
+    bufs.flat_rows[0u64] = |test_support|::flat_row(
+        0u64,
+        |test_support|::plan_row(10u32, |external_providers|::BINDING_COMPILER_INTRINSIC, 50u32, false, 0u32),
+        true,
+        |external_providers|::EXEC_HOSTED_EXIT_PROCESS_I32
+    );
+    bufs.flat_rows[1u64] = |test_support|::flat_row(
+        1u64,
+        |test_support|::plan_row(11u32, |external_providers|::BINDING_CHECKED_ADAPTER, 60u32, true, 7u32),
+        false,
+        0u32
+    );
 
     bufs.ext_providers[0u64] = |external_providers|::ExternalProviderRecord {
         requirement_decl_id: 100u32,
@@ -277,11 +187,9 @@ public machine test_boundary_application_selection_and_bodies(
         provider_identity_id: 20u32,
         has_provider_package: true,
         provider_package_id: 7u32,
-        has_numeric_intrinsic: false,
-        numeric_intrinsic_id: 0u32,
-        numeric_has_signature: false,
         sealed_intrinsic: |external_providers|::SEALED_HOSTED_PROCESS_EXIT,
-        valid: true
+        valid: true,
+        ..
     };
 
     bufs.body_candidates[0u64] = |bodies|::BoundaryApplicationCandidate {
@@ -326,59 +234,40 @@ public machine test_boundary_application_selection_and_bodies(
         @bufs.demands[0u64..2u64],
         @mutable bufs.out_realizations[..]
     );
-    require_true(outcome.status == |boundary|::BND_OK);
-    require_true(outcome.written == 2u64);
-    require_true(bufs.out_realizations[0u64].kind == |boundary|::REALIZATION_EXACT_INTRINSIC);
-    require_true(bufs.out_realizations[0u64].execution_id == |external_providers|::EXEC_HOSTED_EXIT_PROCESS_I32);
-    require_true(bufs.out_realizations[1u64].kind == |boundary|::REALIZATION_SPECIALIZED_BODY);
-    require_true(bufs.out_realizations[1u64].body_machine_id == 901u32);
-    require_true(bufs.out_realizations[1u64].specialization_commitment == 6666u64);
+    |test_support|::require_true(outcome.status == |boundary|::BND_OK && outcome.written == 2u64);
+    |test_support|::require_true(bufs.out_realizations[0u64].kind == |boundary|::REALIZATION_EXACT_INTRINSIC && bufs.out_realizations[0u64].execution_id == |external_providers|::EXEC_HOSTED_EXIT_PROCESS_I32);
+    |test_support|::require_true(bufs.out_realizations[1u64].kind == |boundary|::REALIZATION_SPECIALIZED_BODY && bufs.out_realizations[1u64].body_machine_id == 901u32
+        && bufs.out_realizations[1u64].specialization_commitment == 6666u64);
 
     // Out-of-bounds provenance rows_start/rows_len fails closed even with empty demands.
-    let bad_prov_span: [|boundary|::PlanProvenanceEntry; 2] = [
+    let bad_provenance_span: [|boundary|::PlanProvenanceEntry; 2] = [
         bufs.provenance[0u64],
-        |boundary|::PlanProvenanceEntry {
-            plan_digest: 2222u64,
-            rows_start: 1u64,
-            rows_len: 2u64,
-            row_executions_len: 2u64,
-            row_realizations_len: 2u64
-        }
+        |test_support|::provenance_entry(2222u64, 1u64, 2u64)
     ];
-    let empty_demands: [|boundary|::BoundaryApplicationDemand; 0] = [];
-    let oob_prov_result: |boundary|::SelectBoundaryOutcome = |boundary|::select_boundary_applications(
+    let oob_provenance_result: |boundary|::SelectBoundaryOutcome = |test_support|::select_boundary_empty_demands(
         @bufs.plans[0u64..2u64],
-        @bad_prov_span[..],
+        @bad_provenance_span[..],
         @bufs.flat_rows[0u64..2u64],
         @bufs.ext_providers[0u64..1u64],
         @bufs.body_candidates[0u64..1u64],
-        @empty_demands[..],
         @mutable bufs.out_realizations[..]
     );
-    require_true(oob_prov_result.status == |boundary|::BND_ERR_SUBSTITUTED_OR_INCOMPLETE_ROWS && oob_prov_result.written == 0u64);
+    |test_support|::require_true(oob_provenance_result.status == |boundary|::BND_ERR_SUBSTITUTED_OR_INCOMPLETE_ROWS && oob_provenance_result.written == 0u64);
 
     // Out-of-range flat_rows.plan_index fails closed instead of being silently skipped.
     let bad_plan_index_rows: [|boundary|::FlatSelectedRow; 2] = [
         bufs.flat_rows[0u64],
-        |boundary|::FlatSelectedRow {
-            plan_index: 9u64,
-            row: bufs.flat_rows[1u64].row,
-            has_retained_execution: false,
-            retained_execution_id: 0u32,
-            has_external_realization: false,
-            external_realization_id: 0u32
-        }
+        |test_support|::flat_row(9u64, bufs.flat_rows[1u64].row, false, 0u32)
     ];
-    let oob_row_result: |boundary|::SelectBoundaryOutcome = |boundary|::select_boundary_applications(
+    let oob_row_result: |boundary|::SelectBoundaryOutcome = |test_support|::select_boundary_empty_demands(
         @bufs.plans[0u64..2u64],
         @bufs.provenance[0u64..2u64],
         @bad_plan_index_rows[..],
         @bufs.ext_providers[0u64..1u64],
         @bufs.body_candidates[0u64..1u64],
-        @empty_demands[..],
         @mutable bufs.out_realizations[..]
     );
-    require_true(oob_row_result.status == |boundary|::BND_ERR_MISALIGNED_PROVENANCE && oob_row_result.written == 0u64)
+    |test_support|::require_true(oob_row_result.status == |boundary|::BND_ERR_MISALIGNED_PROVENANCE && oob_row_result.written == 0u64)
 }
 
 // Test 3: callbacks thunk resolution/joins + installed_helper_roots + select_callback_declarations.
@@ -388,73 +277,19 @@ public machine test_callbacks_and_callback_roots(
     satisfies CorrespondenceModulesTests::run
     crashes? Trap
 {
-    let id1: |callbacks|::CallbackBodyIdentity = |callbacks|::CallbackBodyIdentity {
-        callable_id: 10u32,
-        contract_digest: 101u64,
-        package_id: 1u32,
-        specialization_digest: 0u64
-    };
-    let id2: |callbacks|::CallbackBodyIdentity = |callbacks|::CallbackBodyIdentity {
-        callable_id: 20u32,
-        contract_digest: 202u64,
-        package_id: 1u32,
-        specialization_digest: 0u64
-    };
-    let id3: |callbacks|::CallbackBodyIdentity = |callbacks|::CallbackBodyIdentity {
-        callable_id: 30u32,
-        contract_digest: 303u64,
-        package_id: 1u32,
-        specialization_digest: 0u64
-    };
+    let first_body: |callbacks|::CallbackBodyIdentity = |test_support|::callback_body_identity(10u32, 101u64);
+    let second_body: |callbacks|::CallbackBodyIdentity = |test_support|::callback_body_identity(20u32, 202u64);
+    let third_body: |callbacks|::CallbackBodyIdentity = |test_support|::callback_body_identity(30u32, 303u64);
 
     bufs.cb_ops[0u64] = |callbacks|::CallbackOperationRecord { operation_id: 7u32, is_boundary_call: true };
-    bufs.cb_machines[0u64] = |callbacks|::CallbackMachineRecord {
-        machine_id: 1u32,
-        has_declaration: false,
-        declaration: id1,
-        ops_start: 0u64,
-        ops_len: 1u64
-    };
-    bufs.cb_machines[1u64] = |callbacks|::CallbackMachineRecord {
-        machine_id: 101u32,
-        has_declaration: true,
-        declaration: id1,
-        ops_start: 0u64,
-        ops_len: 0u64
-    };
-    bufs.cb_machines[2u64] = |callbacks|::CallbackMachineRecord {
-        machine_id: 102u32,
-        has_declaration: true,
-        declaration: id2,
-        ops_start: 0u64,
-        ops_len: 0u64
-    };
-    bufs.cb_machines[3u64] = |callbacks|::CallbackMachineRecord {
-        machine_id: 103u32,
-        has_declaration: true,
-        declaration: id3,
-        ops_start: 0u64,
-        ops_len: 0u64
-    };
+    bufs.cb_machines[0u64] = |test_support|::callback_machine(1u32, false, first_body, 0u64, 1u64);
+    bufs.cb_machines[1u64] = |test_support|::callback_machine(101u32, true, first_body, 0u64, 0u64);
+    bufs.cb_machines[2u64] = |test_support|::callback_machine(102u32, true, second_body, 0u64, 0u64);
+    bufs.cb_machines[3u64] = |test_support|::callback_machine(103u32, true, third_body, 0u64, 0u64);
 
-    bufs.cb_apps[0u64] = |callbacks|::CallbackApplicationRecord {
-        registrar_machine_id: 1u32,
-        registrar_operation_id: 7u32,
-        static_machine_ordinal: 1u32,
-        body_identity: id1
-    };
-    bufs.cb_apps[1u64] = |callbacks|::CallbackApplicationRecord {
-        registrar_machine_id: 1u32,
-        registrar_operation_id: 7u32,
-        static_machine_ordinal: 2u32,
-        body_identity: id2
-    };
-    bufs.cb_apps[2u64] = |callbacks|::CallbackApplicationRecord {
-        registrar_machine_id: 1u32,
-        registrar_operation_id: 7u32,
-        static_machine_ordinal: 3u32,
-        body_identity: id3
-    };
+    bufs.cb_apps[0u64] = |test_support|::callback_application(1u32, 7u32, 1u32, first_body);
+    bufs.cb_apps[1u64] = |test_support|::callback_application(1u32, 7u32, 2u32, second_body);
+    bufs.cb_apps[2u64] = |test_support|::callback_application(1u32, 7u32, 3u32, third_body);
 
     // Resolve callback thunk and validate joins.
     let caller_id: u64 = 9999u64;
@@ -464,8 +299,7 @@ public machine test_callbacks_and_callback_roots(
         @bufs.cb_machines[0u64..4u64],
         0u32
     );
-    require_true(resolved.status == |callbacks|::CALLBACK_OK);
-    require_true(resolved.thunk.entry_machine_id == 101u32);
+    |test_support|::require_true(resolved.status == |callbacks|::CALLBACK_OK && resolved.thunk.entry_machine_id == 101u32);
 
     bufs.cb_occurrences[0u64] = |callbacks|::TerminalCallbackOccurrenceProposal {
         placement_index: 0u64,
@@ -474,39 +308,36 @@ public machine test_callbacks_and_callback_roots(
         callback_thunk_identity: |callbacks|::expected_callback_thunk_identity(caller_id, 0u64),
         thunk_artifact: resolved.thunk
     };
-    let join_ok: u32 = |callbacks|::validate_callback_thunk_joins(
+    |test_support|::require_true(|callbacks|::validate_callback_thunk_joins(
         caller_id,
         @bufs.cb_apps[0u64..3u64],
         @bufs.cb_machines[0u64..4u64],
         @bufs.cb_ops[0u64..1u64],
         @bufs.cb_occurrences[0u64..1u64]
-    );
-    require_true(join_ok == |callbacks|::CALLBACK_OK);
+    ) == |callbacks|::CALLBACK_OK);
 
     // Installed interrupt helper roots (unique + duplicate detection).
     bufs.interrupt_regs[0u64] = |callback_roots|::InstalledInterruptRegistration { machine_id: 1u32, operation_id: 7u32 };
-    let hr_ok: |callback_roots|::InstalledHelperRootsOutcome = |callback_roots|::installed_helper_roots(
+    let helper_roots_ok: |callback_roots|::InstalledHelperRootsOutcome = |callback_roots|::installed_helper_roots(
         @bufs.interrupt_regs[0u64..1u64],
         @bufs.cb_apps[0u64..3u64],
         @bufs.cb_machines[0u64..4u64],
         @mutable bufs.helper_entries[..]
     );
-    require_true(hr_ok.status == |callback_roots|::CBROOT_OK && hr_ok.count == 1u64);
-    require_true(bufs.helper_entries[0u64].status == |callback_roots|::CBROOT_OK);
-    require_true(bufs.helper_entries[0u64].helper_1 == 101u32);
-    require_true(bufs.helper_entries[0u64].helper_2 == 102u32);
-    require_true(bufs.helper_entries[0u64].helper_3 == 103u32);
+    |test_support|::require_true(helper_roots_ok.status == |callback_roots|::CBROOT_OK && helper_roots_ok.count == 1u64);
+    |test_support|::require_true(bufs.helper_entries[0u64].status == |callback_roots|::CBROOT_OK && bufs.helper_entries[0u64].helper_1 == 101u32
+        && bufs.helper_entries[0u64].helper_2 == 102u32 && bufs.helper_entries[0u64].helper_3 == 103u32);
 
     // Duplicate registration gets collapsed and marked as error.
     bufs.interrupt_regs[1u64] = |callback_roots|::InstalledInterruptRegistration { machine_id: 1u32, operation_id: 7u32 };
-    let hr_dup: |callback_roots|::InstalledHelperRootsOutcome = |callback_roots|::installed_helper_roots(
+    let helper_roots_dup: |callback_roots|::InstalledHelperRootsOutcome = |callback_roots|::installed_helper_roots(
         @bufs.interrupt_regs[0u64..2u64],
         @bufs.cb_apps[0u64..3u64],
         @bufs.cb_machines[0u64..4u64],
         @mutable bufs.helper_entries[..]
     );
-    require_true(hr_dup.status == |callback_roots|::CBROOT_OK && hr_dup.count == 1u64);
-    require_true(bufs.helper_entries[0u64].status == |callback_roots|::CBROOT_ERR_DUPLICATE_REGISTRATION);
+    |test_support|::require_true(helper_roots_dup.status == |callback_roots|::CBROOT_OK && helper_roots_dup.count == 1u64);
+    |test_support|::require_true(bufs.helper_entries[0u64].status == |callback_roots|::CBROOT_ERR_DUPLICATE_REGISTRATION);
 
     // select_callback_declarations: foreign binding -> root; checked adapter -> not root.
     bufs.cb_prepared[0u64] = |callback_roots|::PreparedCallbackProviderRow {
@@ -540,7 +371,7 @@ public machine test_callbacks_and_callback_roots(
     bufs.cb_calling_reqs[0u64] = 90u32;
     bufs.cb_calling_reqs[1u64] = 91u32;
 
-    let sel_cb: |callback_roots|::SelectCallbacksOutcome = |callback_roots|::select_callback_declarations(
+    let selected_callbacks: |callback_roots|::SelectCallbacksOutcome = |callback_roots|::select_callback_declarations(
         @bufs.cb_uses[0u64..2u64],
         @bufs.cb_calling_reqs[0u64..2u64],
         true,
@@ -548,12 +379,10 @@ public machine test_callbacks_and_callback_roots(
         @mutable bufs.out_cb_roots[..],
         @mutable bufs.out_cb_diags[..]
     );
-    require_true(sel_cb.status == |callback_roots|::CBROOT_OK);
-    require_true(sel_cb.roots_len == 1u64);
-    require_true(bufs.out_cb_roots[0u64] == 41u32);
+    |test_support|::require_true(selected_callbacks.status == |callback_roots|::CBROOT_OK && selected_callbacks.roots_len == 1u64 && bufs.out_cb_roots[0u64] == 41u32);
 
     bufs.cb_uses[0u64].registration_kind = 99u8;
-    let sel_cb_bad: |callback_roots|::SelectCallbacksOutcome = |callback_roots|::select_callback_declarations(
+    let selected_callbacks_bad: |callback_roots|::SelectCallbacksOutcome = |callback_roots|::select_callback_declarations(
         @bufs.cb_uses[0u64..1u64],
         @bufs.cb_calling_reqs[0u64..1u64],
         true,
@@ -561,9 +390,8 @@ public machine test_callbacks_and_callback_roots(
         @mutable bufs.out_cb_roots[..],
         @mutable bufs.out_cb_diags[..]
     );
-    require_true(sel_cb_bad.status == |callback_roots|::CBROOT_ERR_DIAGNOSTICS);
-    require_true(sel_cb_bad.diagnostics_len == 1u64);
-    require_true(bufs.out_cb_diags[0u64] == |callback_roots|::CBDIAG_REGISTRATION_ERROR)
+    |test_support|::require_true(selected_callbacks_bad.status == |callback_roots|::CBROOT_ERR_DIAGNOSTICS && selected_callbacks_bad.diagnostics_len == 1u64
+        && bufs.out_cb_diags[0u64] == |callback_roots|::CBDIAG_REGISTRATION_ERROR)
 }
 
 // Test 4: intrinsic_selection demanded boundary matching & diagnostics.
@@ -573,35 +401,9 @@ public machine test_visit_selected_intrinsics(
     satisfies CorrespondenceModulesTests::run
     crashes? Trap
 {
-    bufs.plans[0u64] = |external_providers|::PlanSummary {
-        plan_digest: 3333u64,
-        target_id: 1u32,
-        target_kind: |external_providers|::TARGET_KIND_HOSTED,
-        trait_name_id: 1u32,
-        has_trait_package: false,
-        trait_package_id: 0u32,
-        has_origin_package: false,
-        origin_package_id: 0u32,
-        has_provider_type: false,
-        provider_type_id: 0u32,
-        has_provider_type_package: false,
-        provider_type_package_id: 0u32,
-        single_method_and_row: false,
-        method_requirement_identity_id: 0u32,
-        has_method_owner_package: false,
-        method_owner_package_id: 0u32,
-        method_name_id: 0u32,
-        method_owner_id: 0u32,
-        row_binds_method: false
-    };
-    bufs.provenance[0u64] = |boundary|::PlanProvenanceEntry {
-        plan_digest: 3333u64,
-        rows_start: 0u64,
-        rows_len: 1u64,
-        row_executions_len: 1u64,
-        row_realizations_len: 1u64
-    };
-    bufs.isel_rows[0u64] = |isel|::SelectedIntrinsicRow {
+    bufs.plans[0u64] = |test_support|::hosted_plan(3333u64, 1u32, false, 0u32, false);
+    bufs.provenance[0u64] = |test_support|::provenance_entry(3333u64, 0u64, 1u64);
+    bufs.isel_rows[0u64] = |intrinsic_selection|::SelectedIntrinsicRow {
         requirement_identity_id: 700u32,
         plan_index: 0u64,
         plan_fingerprint: 3333u64,
@@ -609,20 +411,20 @@ public machine test_visit_selected_intrinsics(
         has_execution: true,
         execution_id: |external_providers|::EXEC_HOSTED_WRITE_BYTE_I32
     };
-    bufs.isel_demanded[0u64] = |isel|::DemandedBoundaryQuery {
+    bufs.isel_demanded[0u64] = |intrinsic_selection|::DemandedBoundaryQuery {
         requirement_id: 700u32,
         actual_requirement_id: 700u32,
         has_pinned_plan_fingerprint: true,
         pinned_plan_fingerprint: 3333u64
     };
-    bufs.isel_boundaries[0u64] = |isel|::TerminalBoundaryDeclaration {
+    bufs.isel_boundaries[0u64] = |intrinsic_selection|::TerminalBoundaryDeclaration {
         boundary_id: 15u32,
         identity_id: 700u32,
         has_checked_callable: true,
         callable_id: 701u32
     };
 
-    let ok: |isel|::VisitIntrinsicsOutcome = |isel|::visit_selected_intrinsics(
+    let visit_ok: |intrinsic_selection|::VisitIntrinsicsOutcome = |intrinsic_selection|::visit_selected_intrinsics(
         @bufs.plans[0u64..1u64],
         @bufs.provenance[0u64..1u64],
         @bufs.isel_rows[0u64..1u64],
@@ -631,15 +433,12 @@ public machine test_visit_selected_intrinsics(
         @mutable bufs.out_visits[..],
         @mutable bufs.out_isel_diags[..]
     );
-    require_true(ok.status == |isel|::ISEL_OK);
-    require_true(ok.visits_len == 1u64);
-    require_true(bufs.out_visits[0u64].boundary_id == 15u32);
-    require_true(bufs.out_visits[0u64].callable_id == 701u32);
-    require_true(bufs.out_visits[0u64].execution_id == |external_providers|::EXEC_HOSTED_WRITE_BYTE_I32);
+    |test_support|::require_true(visit_ok.status == |intrinsic_selection|::ISEL_OK && visit_ok.visits_len == 1u64);
+    |test_support|::require_true(bufs.out_visits[0u64].boundary_id == 15u32 && bufs.out_visits[0u64].callable_id == 701u32 && bufs.out_visits[0u64].execution_id == |external_providers|::EXEC_HOSTED_WRITE_BYTE_I32);
 
     // Missing checked callable produces diagnostic.
     bufs.isel_boundaries[0u64].has_checked_callable = false;
-    let bad: |isel|::VisitIntrinsicsOutcome = |isel|::visit_selected_intrinsics(
+    let visit_bad: |intrinsic_selection|::VisitIntrinsicsOutcome = |intrinsic_selection|::visit_selected_intrinsics(
         @bufs.plans[0u64..1u64],
         @bufs.provenance[0u64..1u64],
         @bufs.isel_rows[0u64..1u64],
@@ -648,55 +447,7 @@ public machine test_visit_selected_intrinsics(
         @mutable bufs.out_visits[..],
         @mutable bufs.out_isel_diags[..]
     );
-    require_true(bad.status == |isel|::ISEL_ERR_DIAGNOSTICS);
-    require_true(bad.diagnostics_len == 1u64);
-    require_true(bufs.out_isel_diags[0u64] == |isel|::IDIAG_MISSING_CHECKED_CALLABLE)
-}
-
-machine fill_reversed_registrations(
-    registers: @mutable [|callback_roots|::InstalledInterruptRegistration],
-    index: u64
-)
-    requires index <=
-    registers.length &&
-    registers.length == 48u64
-    terminates by
-    registers.length - index
-{
-    match index < 48u64 {
-        true -> {
-            // Reversed keys with duplicate pairs at i = 10 and i = 30.
-            let raw_m: u32 = (48u64 - index) as u32;
-            let m_id: u32 = match index == 30u64 {
-                true -> 38u32,
-                _ -> raw_m
-            };
-            registers[index] = |callback_roots|::InstalledInterruptRegistration { machine_id: m_id, operation_id: 100u32 };
-            fill_reversed_registrations(registers, index + 1u64)
-        },
-        _ -> {}
-    };
-}
-
-machine check_sorted_helper_entries(
-    entries: @[|callback_roots|::InstalledHelperRootsEntry],
-    byte_length: u64,
-    index: u64
-)
-    requires byte_length <= entries.length && index <= byte_length
-    terminates by byte_length - index
-    crashes? Trap
-{
-    match index < byte_length {
-        true -> {
-            match index > 0u64 {
-                true -> require_true(entries[index - 1u64].machine_id < entries[index].machine_id),
-                _ -> {}
-            };
-            check_sorted_helper_entries(entries, byte_length, index + 1u64)
-        },
-        _ -> {}
-    };
+    |test_support|::require_true(visit_bad.status == |intrinsic_selection|::ISEL_ERR_DIAGNOSTICS && visit_bad.diagnostics_len == 1u64 && bufs.out_isel_diags[0u64] == |intrinsic_selection|::IDIAG_MISSING_CHECKED_CALLABLE)
 }
 
 // Test 5: 48-element unsorted installed_helper_roots heapsort + duplicate marking + ordinal error precedence.
@@ -706,124 +457,50 @@ public machine test_installed_helper_roots_heapsort_48_and_error_precedence(
     satisfies CorrespondenceModulesTests::run
     crashes? Trap
 {
-    mutable registers: [|callback_roots|::InstalledInterruptRegistration; 48];
-    mutable out: [|callback_roots|::InstalledHelperRootsEntry; 48];
-    fill_reversed_registrations(@mutable registers[..], 0u64);
+    mutable registrations: [|callback_roots|::InstalledInterruptRegistration; 48];
+    mutable output_entries: [|callback_roots|::InstalledHelperRootsEntry; 48];
+    |test_support|::fill_reversed_registrations(@mutable registrations[..], 0u64);
 
-    // Register unique helper apps + bodies for machine 38 (duplicated) and machine 48 (unique).
-    let b1: |callbacks|::CallbackBodyIdentity = |callbacks|::CallbackBodyIdentity {
-        callable_id: 1u32,
-        contract_digest: 11u64,
-        package_id: 1u32,
-        specialization_digest: 0u64
-    };
-    let b2: |callbacks|::CallbackBodyIdentity = |callbacks|::CallbackBodyIdentity {
-        callable_id: 2u32,
-        contract_digest: 22u64,
-        package_id: 1u32,
-        specialization_digest: 0u64
-    };
-    let b3: |callbacks|::CallbackBodyIdentity = |callbacks|::CallbackBodyIdentity {
-        callable_id: 3u32,
-        contract_digest: 33u64,
-        package_id: 1u32,
-        specialization_digest: 0u64
-    };
-    mutable apps: [|callbacks|::CallbackApplicationRecord; 6];
-    apps[0u64] = |callbacks|::CallbackApplicationRecord {
-        registrar_machine_id: 48u32,
-        registrar_operation_id: 100u32,
-        static_machine_ordinal: 1u32,
-        body_identity: b1
-    };
-    apps[1u64] = |callbacks|::CallbackApplicationRecord {
-        registrar_machine_id: 48u32,
-        registrar_operation_id: 100u32,
-        static_machine_ordinal: 2u32,
-        body_identity: b2
-    };
-    apps[2u64] = |callbacks|::CallbackApplicationRecord {
-        registrar_machine_id: 48u32,
-        registrar_operation_id: 100u32,
-        static_machine_ordinal: 3u32,
-        body_identity: b3
-    };
-    apps[3u64] = |callbacks|::CallbackApplicationRecord {
-        registrar_machine_id: 38u32,
-        registrar_operation_id: 100u32,
-        static_machine_ordinal: 1u32,
-        body_identity: b1
-    };
-    apps[4u64] = |callbacks|::CallbackApplicationRecord {
-        registrar_machine_id: 38u32,
-        registrar_operation_id: 100u32,
-        static_machine_ordinal: 2u32,
-        body_identity: b2
-    };
-    apps[5u64] = |callbacks|::CallbackApplicationRecord {
-        registrar_machine_id: 38u32,
-        registrar_operation_id: 100u32,
-        static_machine_ordinal: 3u32,
-        body_identity: b3
-    };
-    mutable machs: [|callbacks|::CallbackMachineRecord; 3];
-    machs[0u64] = |callbacks|::CallbackMachineRecord {
-        machine_id: 501u32,
-        has_declaration: true,
-        declaration: b1,
-        ops_start: 0u64,
-        ops_len: 0u64
-    };
-    machs[1u64] = |callbacks|::CallbackMachineRecord {
-        machine_id: 502u32,
-        has_declaration: true,
-        declaration: b2,
-        ops_start: 0u64,
-        ops_len: 0u64
-    };
-    machs[2u64] = |callbacks|::CallbackMachineRecord {
-        machine_id: 503u32,
-        has_declaration: true,
-        declaration: b3,
-        ops_start: 0u64,
-        ops_len: 0u64
-    };
+    let first_body: |callbacks|::CallbackBodyIdentity = |test_support|::callback_body_identity(1u32, 11u64);
+    let second_body: |callbacks|::CallbackBodyIdentity = |test_support|::callback_body_identity(2u32, 22u64);
+    let third_body: |callbacks|::CallbackBodyIdentity = |test_support|::callback_body_identity(3u32, 33u64);
+    let applications: [|callbacks|::CallbackApplicationRecord; 6] = [
+        |test_support|::callback_application(48u32, 100u32, 1u32, first_body),
+        |test_support|::callback_application(48u32, 100u32, 2u32, second_body),
+        |test_support|::callback_application(48u32, 100u32, 3u32, third_body),
+        |test_support|::callback_application(38u32, 100u32, 1u32, first_body),
+        |test_support|::callback_application(38u32, 100u32, 2u32, second_body),
+        |test_support|::callback_application(38u32, 100u32, 3u32, third_body)
+    ];
+    let machines: [|callbacks|::CallbackMachineRecord; 3] = [
+        |test_support|::callback_machine(501u32, true, first_body, 0u64, 0u64),
+        |test_support|::callback_machine(502u32, true, second_body, 0u64, 0u64),
+        |test_support|::callback_machine(503u32, true, third_body, 0u64, 0u64)
+    ];
 
     let outcome: |callback_roots|::InstalledHelperRootsOutcome = |callback_roots|::installed_helper_roots(
-        @registers[..],
-        @apps[..],
-        @machs[..],
-        @mutable out[..]
+        @registrations[..],
+        @applications[..],
+        @machines[..],
+        @mutable output_entries[..]
     );
-    require_true(outcome.status == |callback_roots|::CBROOT_OK);
-    require_true(outcome.count == 47u64);
-    check_sorted_helper_entries(@out[..], 47u64, 0u64);
-    // Machine 48 is at index 46 (last) and resolved cleanly.
-    require_true(out[46u64].machine_id == 48u32);
-    require_true(out[46u64].status == |callback_roots|::CBROOT_OK);
-    require_true(out[46u64].helper_1 == 501u32 && out[46u64].helper_2 == 502u32 && out[46u64].helper_3 == 503u32);
-    // Machine 38 (duplicated at i=10 and i=30; missing machine 18) sits at index 36 and is marked duplicate.
-    require_true(out[36u64].machine_id == 38u32);
-    require_true(out[36u64].status == |callback_roots|::CBROOT_ERR_DUPLICATE_REGISTRATION);
+    |test_support|::require_true(outcome.status == |callback_roots|::CBROOT_OK && outcome.count == 47u64);
+    |test_support|::check_sorted_helper_entries(@output_entries[..], 47u64, 0u64);
+    |test_support|::require_true(output_entries[46u64].machine_id == 48u32 && output_entries[46u64].status == |callback_roots|::CBROOT_OK && output_entries[46u64].helper_1 == 501u32
+        && output_entries[46u64].helper_2 == 502u32 && output_entries[46u64].helper_3 == 503u32);
+    |test_support|::require_true(output_entries[36u64].machine_id == 38u32 && output_entries[36u64].status == |callback_roots|::CBROOT_ERR_DUPLICATE_REGISTRATION);
 
     // Ordinal 1 missing body must take precedence over ordinal 2 missing application.
-    mutable single_reg: [|callback_roots|::InstalledInterruptRegistration; 1];
-    single_reg[0u64] = |callback_roots|::InstalledInterruptRegistration { machine_id: 48u32, operation_id: 100u32 };
-    mutable apps_no_ord2: [|callbacks|::CallbackApplicationRecord; 2];
-    apps_no_ord2[0u64] = apps[0u64];
-    apps_no_ord2[1u64] = apps[2u64];
-    mutable machs_no_b1: [|callbacks|::CallbackMachineRecord; 2];
-    machs_no_b1[0u64] = machs[1u64];
-    machs_no_b1[1u64] = machs[2u64];
-    let prec: |callback_roots|::InstalledHelperRootsOutcome = |callback_roots|::installed_helper_roots(
-        @single_reg[..],
-        @apps_no_ord2[..],
-        @machs_no_b1[..],
-        @mutable out[0u64..1u64]
+    let single_registration: [|callback_roots|::InstalledInterruptRegistration; 1] = [|callback_roots|::InstalledInterruptRegistration { machine_id: 48u32, operation_id: 100u32 }];
+    let applications_without_second: [|callbacks|::CallbackApplicationRecord; 2] = [applications[0u64], applications[2u64]];
+    let machines_without_first: [|callbacks|::CallbackMachineRecord; 2] = [machines[1u64], machines[2u64]];
+    let precedence: |callback_roots|::InstalledHelperRootsOutcome = |callback_roots|::installed_helper_roots(
+        @single_registration[..],
+        @applications_without_second[..],
+        @machines_without_first[..],
+        @mutable output_entries[0u64..1u64]
     );
-    require_true(prec.status == |callback_roots|::CBROOT_OK);
-    require_true(prec.count == 1u64);
-    require_true(out[0u64].status == |callback_roots|::CBROOT_ERR_NO_UNIQUE_HELPER_BODY);
+    |test_support|::require_true(precedence.status == |callback_roots|::CBROOT_OK && precedence.count == 1u64 && output_entries[0u64].status == |callback_roots|::CBROOT_ERR_NO_UNIQUE_HELPER_BODY);
     let _touch: u64 = bufs.plans.length;
 }
 
@@ -837,150 +514,47 @@ public machine test_external_execution_rejects_invalid_ids_and_stale_retained(
 
     // 1. reconcile_sealed_execution rejects EXEC_NONE, out-of-range, and numeric execution IDs.
     let bad_none: |external_providers|::ExecutionOutcome = |external_providers|::reconcile_sealed_execution(|external_providers|::EXEC_NONE, false, 0u32);
-    require_true(bad_none.status == |external_providers|::EXT_ERR_INVALID_RECORD && !bad_none.has_execution && bad_none.execution_id == |external_providers|::EXEC_NONE);
+    |test_support|::require_true(bad_none.status == |external_providers|::EXT_ERR_INVALID_RECORD && !bad_none.has_execution && bad_none.execution_id == |external_providers|::EXEC_NONE);
     let bad_oob: |external_providers|::ExecutionOutcome = |external_providers|::reconcile_sealed_execution(99u32, false, 0u32);
-    require_true(bad_oob.status == |external_providers|::EXT_ERR_INVALID_RECORD && !bad_oob.has_execution && bad_oob.execution_id == |external_providers|::EXEC_NONE);
-    let bad_num: |external_providers|::ExecutionOutcome = |external_providers|::reconcile_sealed_execution(
+    |test_support|::require_true(bad_oob.status == |external_providers|::EXT_ERR_INVALID_RECORD && !bad_oob.has_execution && bad_oob.execution_id == |external_providers|::EXEC_NONE);
+    let bad_numeric: |external_providers|::ExecutionOutcome = |external_providers|::reconcile_sealed_execution(
         |external_providers|::numeric_to_execution(5u32),
         false,
         0u32
     );
-    require_true(bad_num.status == |external_providers|::EXT_ERR_INVALID_RECORD && !bad_num.has_execution && bad_num.execution_id == |external_providers|::EXEC_NONE);
+    |test_support|::require_true(bad_numeric.status == |external_providers|::EXT_ERR_INVALID_RECORD && !bad_numeric.has_execution && bad_numeric.execution_id == |external_providers|::EXEC_NONE);
 
     // 2. canonical_external_execution fails closed when has_numeric_intrinsic maps to EXEC_NONE.
-    let num_zero_declaration: |external_providers|::ExternalProviderRecord = |external_providers|::ExternalProviderRecord {
-        requirement_decl_id: 1u32,
-        requirement_identity_id: 10u32,
-        has_requirement_package: false,
-        requirement_package_id: 0u32,
-        has_requirement_schema: true,
-        schema_identity_id: 10u32,
-        schema_method_id: 30u32,
-        schema_owner_id: 40u32,
-        realization_machine_id: 2u32,
-        realization_callable_id: 50u32,
-        has_realization_package: false,
-        realization_package_id: 0u32,
-        has_target: true,
-        target_id: 1u32,
-        binding_kind: |external_providers|::BINDING_COMPILER_INTRINSIC,
-        has_provider: false,
-        provider_identity_id: 0u32,
-        has_provider_package: false,
-        provider_package_id: 0u32,
-        has_numeric_intrinsic: true,
-        numeric_intrinsic_id: 0u32,
-        numeric_has_signature: true,
-        sealed_intrinsic: |external_providers|::SEALED_NONE,
-        valid: true
-    };
-    let canon_zero: |external_providers|::ExecutionOutcome = |external_providers|::canonical_external_execution(
-        num_zero_declaration,
+    let zero_numeric_decl: |external_providers|::ExternalProviderRecord = |test_support|::numeric_provider_record(0u32, true, true);
+    let canonical_zero: |external_providers|::ExecutionOutcome = |external_providers|::canonical_external_execution(
+        zero_numeric_decl,
         1u32,
         |external_providers|::TARGET_KIND_HOSTED
     );
-    require_true(canon_zero.status == |external_providers|::EXT_ERR_INVALID_RECORD && !canon_zero.has_execution && canon_zero.execution_id == |external_providers|::EXEC_NONE);
+    |test_support|::require_true(canonical_zero.status == |external_providers|::EXT_ERR_INVALID_RECORD && !canonical_zero.has_execution && canonical_zero.execution_id == |external_providers|::EXEC_NONE);
 
-    let num_huge_declaration: |external_providers|::ExternalProviderRecord = |external_providers|::ExternalProviderRecord {
-        requirement_decl_id: 1u32,
-        requirement_identity_id: 10u32,
-        has_requirement_package: false,
-        requirement_package_id: 0u32,
-        has_requirement_schema: true,
-        schema_identity_id: 10u32,
-        schema_method_id: 30u32,
-        schema_owner_id: 40u32,
-        realization_machine_id: 2u32,
-        realization_callable_id: 50u32,
-        has_realization_package: false,
-        realization_package_id: 0u32,
-        has_target: true,
-        target_id: 1u32,
-        binding_kind: |external_providers|::BINDING_COMPILER_INTRINSIC,
-        has_provider: false,
-        provider_identity_id: 0u32,
-        has_provider_package: false,
-        provider_package_id: 0u32,
-        has_numeric_intrinsic: true,
-        numeric_intrinsic_id: 1000001u32,
-        numeric_has_signature: true,
-        sealed_intrinsic: |external_providers|::SEALED_NONE,
-        valid: true
-    };
-    let canon_huge: |external_providers|::ExecutionOutcome = |external_providers|::canonical_external_execution(
-        num_huge_declaration,
+    let huge_numeric_decl: |external_providers|::ExternalProviderRecord = |test_support|::numeric_provider_record(1000001u32, true, true);
+    let canonical_huge: |external_providers|::ExecutionOutcome = |external_providers|::canonical_external_execution(
+        huge_numeric_decl,
         1u32,
         |external_providers|::TARGET_KIND_HOSTED
     );
-    require_true(canon_huge.status == |external_providers|::EXT_ERR_INVALID_RECORD && !canon_huge.has_execution && canon_huge.execution_id == |external_providers|::EXEC_NONE);
+    |test_support|::require_true(canonical_huge.status == |external_providers|::EXT_ERR_INVALID_RECORD && !canonical_huge.has_execution && canonical_huge.execution_id == |external_providers|::EXEC_NONE);
 
-    let num_ok_declaration: |external_providers|::ExternalProviderRecord = |external_providers|::ExternalProviderRecord {
-        requirement_decl_id: 1u32,
-        requirement_identity_id: 10u32,
-        has_requirement_package: false,
-        requirement_package_id: 0u32,
-        has_requirement_schema: true,
-        schema_identity_id: 10u32,
-        schema_method_id: 30u32,
-        schema_owner_id: 40u32,
-        realization_machine_id: 2u32,
-        realization_callable_id: 50u32,
-        has_realization_package: false,
-        realization_package_id: 0u32,
-        has_target: true,
-        target_id: 1u32,
-        binding_kind: |external_providers|::BINDING_COMPILER_INTRINSIC,
-        has_provider: false,
-        provider_identity_id: 0u32,
-        has_provider_package: false,
-        provider_package_id: 0u32,
-        has_numeric_intrinsic: true,
-        numeric_intrinsic_id: 5u32,
-        numeric_has_signature: true,
-        sealed_intrinsic: |external_providers|::SEALED_NONE,
-        valid: true
-    };
-    let canon_ok: |external_providers|::ExecutionOutcome = |external_providers|::canonical_external_execution(
-        num_ok_declaration,
+    let valid_numeric_decl: |external_providers|::ExternalProviderRecord = |test_support|::numeric_provider_record(5u32, true, true);
+    let canonical_ok: |external_providers|::ExecutionOutcome = |external_providers|::canonical_external_execution(
+        valid_numeric_decl,
         1u32,
         |external_providers|::TARGET_KIND_HOSTED
     );
-    require_true(canon_ok.status == |external_providers|::EXT_OK && canon_ok.has_execution && canon_ok.execution_id == |external_providers|::numeric_to_execution(5u32));
+    |test_support|::require_true(canonical_ok.status == |external_providers|::EXT_OK && canonical_ok.has_execution && canonical_ok.execution_id == |external_providers|::numeric_to_execution(5u32));
 
-    // 3. selected_external_execution fails closed on invalid numeric_intrinsic_id even when !has_retained,
-    //    and clears stale retained_exec when !has_retained and no external provider matches.
-    let plan: |external_providers|::PlanSummary = |external_providers|::PlanSummary {
-        plan_digest: 999u64,
-        target_id: 1u32,
-        target_kind: |external_providers|::TARGET_KIND_HOSTED,
-        trait_name_id: 10u32,
-        has_trait_package: false,
-        trait_package_id: 0u32,
-        has_origin_package: false,
-        origin_package_id: 0u32,
-        has_provider_type: false,
-        provider_type_id: 0u32,
-        has_provider_type_package: false,
-        provider_type_package_id: 0u32,
-        single_method_and_row: true,
-        method_requirement_identity_id: 10u32,
-        has_method_owner_package: false,
-        method_owner_package_id: 0u32,
-        method_name_id: 30u32,
-        method_owner_id: 40u32,
-        row_binds_method: true
-    };
-    let row: |external_providers|::PlanRowSummary = |external_providers|::PlanRowSummary {
-        row_index: 0u32,
-        requirement_identity_id: 10u32,
-        binding_kind: |external_providers|::BINDING_COMPILER_INTRINSIC,
-        machine_or_adapter_id: 50u32,
-        has_adapter_package: false,
-        adapter_package_id: 0u32
-    };
-    let bad_num_providers: [|external_providers|::ExternalProviderRecord; 1] = [num_zero_declaration];
-    let sel_bad_num: |external_providers|::ExecutionOutcome = |bodies|::selected_external_execution(
-        @bad_num_providers[..],
+    // 3. selected_external_execution fails closed on invalid numeric_intrinsic_id and clears stale retained_exec.
+    let plan: |external_providers|::PlanSummary = |test_support|::hosted_plan(999u64, 10u32, false, 0u32, true);
+    let row: |external_providers|::PlanRowSummary = |test_support|::plan_row(10u32, |external_providers|::BINDING_COMPILER_INTRINSIC, 50u32, false, 0u32);
+    let bad_numeric_providers: [|external_providers|::ExternalProviderRecord; 1] = [zero_numeric_decl];
+    let selected_bad_numeric: |external_providers|::ExecutionOutcome = |bodies|::selected_external_execution(
+        @bad_numeric_providers[..],
         1u32,
         plan,
         row,
@@ -989,11 +563,12 @@ public machine test_external_execution_rejects_invalid_ids_and_stale_retained(
         false,
         0u32
     );
-    require_true(sel_bad_num.status == |external_providers|::EXT_ERR_INVALID_RECORD && !sel_bad_num.has_execution && sel_bad_num.execution_id == |external_providers|::EXEC_NONE);
+    |test_support|::require_true(selected_bad_numeric.status == |external_providers|::EXT_ERR_INVALID_RECORD && !selected_bad_numeric.has_execution
+        && selected_bad_numeric.execution_id == |external_providers|::EXEC_NONE);
 
-    let ok_num_providers: [|external_providers|::ExternalProviderRecord; 1] = [num_ok_declaration];
-    let sel_ok_num: |external_providers|::ExecutionOutcome = |bodies|::selected_external_execution(
-        @ok_num_providers[..],
+    let ok_numeric_providers: [|external_providers|::ExternalProviderRecord; 1] = [valid_numeric_decl];
+    let selected_ok_numeric: |external_providers|::ExecutionOutcome = |bodies|::selected_external_execution(
+        @ok_numeric_providers[..],
         1u32,
         plan,
         row,
@@ -1002,10 +577,10 @@ public machine test_external_execution_rejects_invalid_ids_and_stale_retained(
         false,
         0u32
     );
-    require_true(sel_ok_num.status == |external_providers|::EXT_OK && sel_ok_num.has_execution && sel_ok_num.execution_id == |external_providers|::numeric_to_execution(5u32));
+    |test_support|::require_true(selected_ok_numeric.status == |external_providers|::EXT_OK && selected_ok_numeric.has_execution && selected_ok_numeric.execution_id == |external_providers|::numeric_to_execution(5u32));
 
     let empty_providers: [|external_providers|::ExternalProviderRecord; 0] = [];
-    let sel_no_match: |external_providers|::ExecutionOutcome = |bodies|::selected_external_execution(
+    let selected_no_match: |external_providers|::ExecutionOutcome = |bodies|::selected_external_execution(
         @empty_providers[..],
         1u32,
         plan,
@@ -1015,78 +590,28 @@ public machine test_external_execution_rejects_invalid_ids_and_stale_retained(
         false,
         0u32
     );
-    require_true(sel_no_match.status == |external_providers|::EXT_OK && !sel_no_match.has_execution && sel_no_match.execution_id == |external_providers|::EXEC_NONE);
+    |test_support|::require_true(selected_no_match.status == |external_providers|::EXT_OK && !selected_no_match.has_execution && selected_no_match.execution_id == |external_providers|::EXEC_NONE);
 
     // 4. canonical_external_execution refuses invalid records and signatureless numeric intrinsics.
-    let invalid_declaration: |external_providers|::ExternalProviderRecord = |external_providers|::ExternalProviderRecord {
-        requirement_decl_id: 1u32,
-        requirement_identity_id: 10u32,
-        has_requirement_package: false,
-        requirement_package_id: 0u32,
-        has_requirement_schema: true,
-        schema_identity_id: 10u32,
-        schema_method_id: 30u32,
-        schema_owner_id: 40u32,
-        realization_machine_id: 2u32,
-        realization_callable_id: 50u32,
-        has_realization_package: false,
-        realization_package_id: 0u32,
-        has_target: true,
-        target_id: 1u32,
-        binding_kind: |external_providers|::BINDING_COMPILER_INTRINSIC,
-        has_provider: false,
-        provider_identity_id: 0u32,
-        has_provider_package: false,
-        provider_package_id: 0u32,
-        has_numeric_intrinsic: true,
-        numeric_intrinsic_id: 5u32,
-        numeric_has_signature: true,
-        sealed_intrinsic: |external_providers|::SEALED_NONE,
-        valid: false
-    };
-    let canon_invalid: |external_providers|::ExecutionOutcome = |external_providers|::canonical_external_execution(
-        invalid_declaration,
+    let invalid_decl: |external_providers|::ExternalProviderRecord = |test_support|::numeric_provider_record(5u32, true, false);
+    let canonical_invalid: |external_providers|::ExecutionOutcome = |external_providers|::canonical_external_execution(
+        invalid_decl,
         1u32,
         |external_providers|::TARGET_KIND_HOSTED
     );
-    require_true(canon_invalid.status == |external_providers|::EXT_ERR_INVALID_RECORD && !canon_invalid.has_execution);
+    |test_support|::require_true(canonical_invalid.status == |external_providers|::EXT_ERR_INVALID_RECORD && !canonical_invalid.has_execution);
 
-    let nosig_declaration: |external_providers|::ExternalProviderRecord = |external_providers|::ExternalProviderRecord {
-        requirement_decl_id: 1u32,
-        requirement_identity_id: 10u32,
-        has_requirement_package: false,
-        requirement_package_id: 0u32,
-        has_requirement_schema: true,
-        schema_identity_id: 10u32,
-        schema_method_id: 30u32,
-        schema_owner_id: 40u32,
-        realization_machine_id: 2u32,
-        realization_callable_id: 50u32,
-        has_realization_package: false,
-        realization_package_id: 0u32,
-        has_target: true,
-        target_id: 1u32,
-        binding_kind: |external_providers|::BINDING_COMPILER_INTRINSIC,
-        has_provider: false,
-        provider_identity_id: 0u32,
-        has_provider_package: false,
-        provider_package_id: 0u32,
-        has_numeric_intrinsic: true,
-        numeric_intrinsic_id: 5u32,
-        numeric_has_signature: false,
-        sealed_intrinsic: |external_providers|::SEALED_NONE,
-        valid: true
-    };
-    let canon_nosig: |external_providers|::ExecutionOutcome = |external_providers|::canonical_external_execution(
-        nosig_declaration,
+    let signatureless_decl: |external_providers|::ExternalProviderRecord = |test_support|::numeric_provider_record(5u32, false, true);
+    let canonical_nosig: |external_providers|::ExecutionOutcome = |external_providers|::canonical_external_execution(
+        signatureless_decl,
         1u32,
         |external_providers|::TARGET_KIND_HOSTED
     );
-    require_true(canon_nosig.status == |external_providers|::EXT_ERR_NUMERIC_MEANING_DISAGREES && !canon_nosig.has_execution);
+    |test_support|::require_true(canonical_nosig.status == |external_providers|::EXT_ERR_NUMERIC_MEANING_DISAGREES && !canonical_nosig.has_execution);
 
-    let nosig_providers: [|external_providers|::ExternalProviderRecord; 1] = [nosig_declaration];
-    let sel_nosig: |external_providers|::ExecutionOutcome = |bodies|::selected_external_execution(
-        @nosig_providers[..],
+    let signatureless_providers: [|external_providers|::ExternalProviderRecord; 1] = [signatureless_decl];
+    let selected_nosig: |external_providers|::ExecutionOutcome = |bodies|::selected_external_execution(
+        @signatureless_providers[..],
         1u32,
         plan,
         row,
@@ -1095,317 +620,185 @@ public machine test_external_execution_rejects_invalid_ids_and_stale_retained(
         false,
         0u32
     );
-    require_true(sel_nosig.status == |external_providers|::EXT_ERR_NUMERIC_MEANING_DISAGREES && !sel_nosig.has_execution);
+    |test_support|::require_true(selected_nosig.status == |external_providers|::EXT_ERR_NUMERIC_MEANING_DISAGREES && !selected_nosig.has_execution);
 
     // 5. select_terminal_checked_body rejects zero body_machine_id and zero requirement_id.
     let zero_body_candidates: [|bodies|::BoundaryApplicationCandidate; 1] = [|bodies|::BoundaryApplicationCandidate { requirement_id: 10u32, application_id: 0u32, selection_identity_id: 50u32, has_selection_package: false, selection_package_id: 0u32, has_target: true, target_id: 1u32, body_machine_id: 0u32, body_state_id: 1u32, body_contract_digest: 55u64, has_specialization: false, specialization_template_id: 0u32, specialization_commitment: 0u64 }];
-    let adapter_row: |external_providers|::PlanRowSummary = |external_providers|::PlanRowSummary {
-        row_index: 0u32,
-        requirement_identity_id: 10u32,
-        binding_kind: |external_providers|::BINDING_CHECKED_ADAPTER,
-        machine_or_adapter_id: 50u32,
-        has_adapter_package: false,
-        adapter_package_id: 0u32
-    };
-    let body_zero_m: |bodies|::CheckedBodySelectionOutcome = |bodies|::select_terminal_checked_body(@zero_body_candidates[..], 10u32, 0u32, plan, adapter_row);
-    require_true(body_zero_m.status == |bodies|::BODY_ERR_NO_UNIQUE_CANDIDATE);
+    let adapter_row: |external_providers|::PlanRowSummary = |test_support|::plan_row(10u32, |external_providers|::BINDING_CHECKED_ADAPTER, 50u32, false, 0u32);
+    |test_support|::require_true(|bodies|::select_terminal_checked_body(@zero_body_candidates[..], 10u32, 0u32, plan, adapter_row).status == |bodies|::BODY_ERR_NO_UNIQUE_CANDIDATE);
 
-    // 6. select_boundary_applications rejects provenance spans that cover a row belonging to another plan or omit flat rows.
+    // 6. select_boundary_applications rejects provenance spans covering another plan or omitting flat rows.
     let two_plans: [|external_providers|::PlanSummary; 2] = [plan, plan];
     let swapped_rows: [|boundary|::FlatSelectedRow; 2] = [
-        |boundary|::FlatSelectedRow {
-            plan_index: 1u64,
-            row: row,
-            has_retained_execution: false,
-            retained_execution_id: 0u32,
-            has_external_realization: false,
-            external_realization_id: 0u32
-        },
-        |boundary|::FlatSelectedRow {
-            plan_index: 0u64,
-            row: row,
-            has_retained_execution: false,
-            retained_execution_id: 0u32,
-            has_external_realization: false,
-            external_realization_id: 0u32
-        }
+        |test_support|::flat_row(1u64, row, false, 0u32),
+        |test_support|::flat_row(0u64, row, false, 0u32)
     ];
-    let two_prov: [|boundary|::PlanProvenanceEntry; 2] = [
-        |boundary|::PlanProvenanceEntry {
-            plan_digest: 999u64,
-            rows_start: 0u64,
-            rows_len: 1u64,
-            row_executions_len: 1u64,
-            row_realizations_len: 1u64
-        },
-        |boundary|::PlanProvenanceEntry {
-            plan_digest: 999u64,
-            rows_start: 1u64,
-            rows_len: 1u64,
-            row_executions_len: 1u64,
-            row_realizations_len: 1u64
-        }
+    let two_provenance: [|boundary|::PlanProvenanceEntry; 2] = [
+        |test_support|::provenance_entry(999u64, 0u64, 1u64),
+        |test_support|::provenance_entry(999u64, 1u64, 1u64)
     ];
-    let empty_demands: [|boundary|::BoundaryApplicationDemand; 0] = [];
-    let swapped_result: |boundary|::SelectBoundaryOutcome = |boundary|::select_boundary_applications(
+    |test_support|::require_true(|test_support|::select_boundary_empty_demands(
         @two_plans[..],
-        @two_prov[..],
+        @two_provenance[..],
         @swapped_rows[..],
-        @ok_num_providers[..],
+        @ok_numeric_providers[..],
         @zero_body_candidates[..],
-        @empty_demands[..],
         @mutable bufs.out_realizations[..]
-    );
-    require_true(swapped_result.status == |boundary|::BND_ERR_MISALIGNED_PROVENANCE);
+    ).status == |boundary|::BND_ERR_MISALIGNED_PROVENANCE);
 
-    let incomplete_prov: [|boundary|::PlanProvenanceEntry; 2] = [
-        |boundary|::PlanProvenanceEntry {
-            plan_digest: 999u64,
-            rows_start: 0u64,
-            rows_len: 1u64,
-            row_executions_len: 1u64,
-            row_realizations_len: 1u64
-        },
-        |boundary|::PlanProvenanceEntry {
-            plan_digest: 999u64,
-            rows_start: 1u64,
-            rows_len: 0u64,
-            row_executions_len: 0u64,
-            row_realizations_len: 0u64
-        }
+    let incomplete_provenance: [|boundary|::PlanProvenanceEntry; 2] = [
+        |test_support|::provenance_entry(999u64, 0u64, 1u64),
+        |test_support|::provenance_entry(999u64, 1u64, 0u64)
     ];
     let aligned_rows: [|boundary|::FlatSelectedRow; 2] = [
-        |boundary|::FlatSelectedRow {
-            plan_index: 0u64,
-            row: row,
-            has_retained_execution: false,
-            retained_execution_id: 0u32,
-            has_external_realization: false,
-            external_realization_id: 0u32
-        },
-        |boundary|::FlatSelectedRow {
-            plan_index: 1u64,
-            row: row,
-            has_retained_execution: false,
-            retained_execution_id: 0u32,
-            has_external_realization: false,
-            external_realization_id: 0u32
-        }
+        |test_support|::flat_row(0u64, row, false, 0u32),
+        |test_support|::flat_row(1u64, row, false, 0u32)
     ];
-    let incomplete_result: |boundary|::SelectBoundaryOutcome = |boundary|::select_boundary_applications(
+    |test_support|::require_true(|test_support|::select_boundary_empty_demands(
         @two_plans[..],
-        @incomplete_prov[..],
+        @incomplete_provenance[..],
         @aligned_rows[..],
-        @ok_num_providers[..],
+        @ok_numeric_providers[..],
         @zero_body_candidates[..],
-        @empty_demands[..],
         @mutable bufs.out_realizations[..]
-    );
-    require_true(incomplete_result.status == |boundary|::BND_ERR_SUBSTITUTED_OR_INCOMPLETE_ROWS);
+    ).status == |boundary|::BND_ERR_SUBSTITUTED_OR_INCOMPLETE_ROWS);
 
     // 7. callbacks reject zero caller_identity / zero artifact_identity.
-    let cb_id: |callbacks|::CallbackBodyIdentity = |callbacks|::CallbackBodyIdentity {
-        callable_id: 10u32,
-        contract_digest: 101u64,
-        package_id: 1u32,
-        specialization_digest: 0u64
-    };
-    let cb_apps: [|callbacks|::CallbackApplicationRecord; 1] = [|callbacks|::CallbackApplicationRecord { registrar_machine_id: 1u32, registrar_operation_id: 2u32, static_machine_ordinal: 1u32, body_identity: cb_id }];
-    let cb_machines: [|callbacks|::CallbackMachineRecord; 1] = [|callbacks|::CallbackMachineRecord { machine_id: 1u32, has_declaration: true, declaration: cb_id, ops_start: 0u64, ops_len: 1u64 }];
-    let cb_operations: [|callbacks|::CallbackOperationRecord; 1] = [|callbacks|::CallbackOperationRecord { operation_id: 2u32, is_boundary_call: true }];
-    let cb_zero_occ: [|callbacks|::TerminalCallbackOccurrenceProposal; 1] = [|callbacks|::TerminalCallbackOccurrenceProposal { placement_index: 0u64, application_index: 0u32, terminal_operation_id: 2u32, callback_thunk_identity: |callbacks|::expected_callback_thunk_identity(0u64, 0u64), thunk_artifact: |callbacks|::TerminalCallbackThunkArtifact { artifact_identity: 0u64, entry_machine_id: 1u32 } }];
-    let cb_res_zero: |callbacks|::ThunkResolveOutcome = |callbacks|::resolve_callback_thunk_for_application(0u64, @cb_apps[..], @cb_machines[..], 0u32);
-    require_true(cb_res_zero.status == |callbacks|::CALLBACK_ERR_DIFFERENT_PROGRAM);
-    let cb_join_zero: u32 = |callbacks|::validate_callback_thunk_joins(0u64, @cb_apps[..], @cb_machines[..], @cb_operations[..], @cb_zero_occ[..]);
-    require_true(cb_join_zero == |callbacks|::CALLBACK_ERR_DIFFERENT_PROGRAM);
+    let callback_id: |callbacks|::CallbackBodyIdentity = |test_support|::callback_body_identity(10u32, 101u64);
+    let callback_apps: [|callbacks|::CallbackApplicationRecord; 1] = [|test_support|::callback_application(1u32, 2u32, 1u32, callback_id)];
+    let callback_machines: [|callbacks|::CallbackMachineRecord; 1] = [|test_support|::callback_machine(1u32, true, callback_id, 0u64, 1u64)];
+    let callback_operations: [|callbacks|::CallbackOperationRecord; 1] = [|callbacks|::CallbackOperationRecord { operation_id: 2u32, is_boundary_call: true }];
+    let zero_occurrence: [|callbacks|::TerminalCallbackOccurrenceProposal; 1] = [|callbacks|::TerminalCallbackOccurrenceProposal { placement_index: 0u64, application_index: 0u32, terminal_operation_id: 2u32, callback_thunk_identity: |callbacks|::expected_callback_thunk_identity(0u64, 0u64), thunk_artifact: |callbacks|::TerminalCallbackThunkArtifact { artifact_identity: 0u64, entry_machine_id: 1u32 } }];
+    |test_support|::require_true(|callbacks|::resolve_callback_thunk_for_application(0u64, @callback_apps[..], @callback_machines[..], 0u32).status == |callbacks|::CALLBACK_ERR_DIFFERENT_PROGRAM);
+    |test_support|::require_true(|callbacks|::validate_callback_thunk_joins(
+        0u64,
+        @callback_apps[..],
+        @callback_machines[..],
+        @callback_operations[..],
+        @zero_occurrence[..]
+    ) == |callbacks|::CALLBACK_ERR_DIFFERENT_PROGRAM);
 
     // 8. callbacks reject duplicate registrar/entry machine IDs and duplicate operation IDs.
-    let cb_caller: u64 = 777u64;
-    let cb_valid_occ: [|callbacks|::TerminalCallbackOccurrenceProposal; 1] = [|callbacks|::TerminalCallbackOccurrenceProposal { placement_index: 0u64, application_index: 0u32, terminal_operation_id: 2u32, callback_thunk_identity: |callbacks|::expected_callback_thunk_identity(cb_caller, 0u64), thunk_artifact: |callbacks|::TerminalCallbackThunkArtifact { artifact_identity: cb_caller, entry_machine_id: 10u32 } }];
-    let cb_two_machines_ok: [|callbacks|::CallbackMachineRecord; 2] = [
-        |callbacks|::CallbackMachineRecord {
-            machine_id: 1u32,
-            has_declaration: false,
-            declaration: cb_id,
-            ops_start: 0u64,
-            ops_len: 1u64
-        },
-        |callbacks|::CallbackMachineRecord {
-            machine_id: 10u32,
-            has_declaration: true,
-            declaration: cb_id,
-            ops_start: 0u64,
-            ops_len: 0u64
-        }
+    let callback_caller: u64 = 777u64;
+    let valid_occurrence: [|callbacks|::TerminalCallbackOccurrenceProposal; 1] = [|callbacks|::TerminalCallbackOccurrenceProposal { placement_index: 0u64, application_index: 0u32, terminal_operation_id: 2u32, callback_thunk_identity: |callbacks|::expected_callback_thunk_identity(callback_caller, 0u64), thunk_artifact: |callbacks|::TerminalCallbackThunkArtifact { artifact_identity: callback_caller, entry_machine_id: 10u32 } }];
+    let two_valid_machines: [|callbacks|::CallbackMachineRecord; 2] = [
+        |test_support|::callback_machine(1u32, false, callback_id, 0u64, 1u64),
+        |test_support|::callback_machine(10u32, true, callback_id, 0u64, 0u64)
     ];
-    require_true(|callbacks|::validate_callback_thunk_joins(cb_caller, @cb_apps[..], @cb_two_machines_ok[..], @cb_operations[..], @cb_valid_occ[..]) == |callbacks|::CALLBACK_OK);
+    |test_support|::require_true(|callbacks|::validate_callback_thunk_joins(
+        callback_caller,
+        @callback_apps[..],
+        @two_valid_machines[..],
+        @callback_operations[..],
+        @valid_occurrence[..]
+    ) == |callbacks|::CALLBACK_OK);
 
-    let cb_dup_registrar: [|callbacks|::CallbackMachineRecord; 3] = [
-        cb_two_machines_ok[0u64],
-        |callbacks|::CallbackMachineRecord {
-            machine_id: 1u32,
-            has_declaration: false,
-            declaration: cb_id,
-            ops_start: 0u64,
-            ops_len: 0u64
-        },
-        cb_two_machines_ok[1u64]
+    let duplicate_registrar: [|callbacks|::CallbackMachineRecord; 3] = [
+        two_valid_machines[0u64],
+        |test_support|::callback_machine(1u32, false, callback_id, 0u64, 0u64),
+        two_valid_machines[1u64]
     ];
-    require_true(|callbacks|::validate_callback_thunk_joins(cb_caller, @cb_apps[..], @cb_dup_registrar[..], @cb_operations[..], @cb_valid_occ[..]) == |callbacks|::CALLBACK_ERR_LOST_REGISTRAR);
+    |test_support|::require_true(|callbacks|::validate_callback_thunk_joins(
+        callback_caller,
+        @callback_apps[..],
+        @duplicate_registrar[..],
+        @callback_operations[..],
+        @valid_occurrence[..]
+    ) == |callbacks|::CALLBACK_ERR_LOST_REGISTRAR);
 
-    let cb_dup_entry: [|callbacks|::CallbackMachineRecord; 3] = [
-        cb_two_machines_ok[0u64],
-        cb_two_machines_ok[1u64],
-        |callbacks|::CallbackMachineRecord {
-            machine_id: 10u32,
-            has_declaration: false,
-            declaration: cb_id,
-            ops_start: 0u64,
-            ops_len: 0u64
-        }
+    let duplicate_entry: [|callbacks|::CallbackMachineRecord; 3] = [
+        two_valid_machines[0u64],
+        two_valid_machines[1u64],
+        |test_support|::callback_machine(10u32, false, callback_id, 0u64, 0u64)
     ];
-    require_true(|callbacks|::validate_callback_thunk_joins(cb_caller, @cb_apps[..], @cb_dup_entry[..], @cb_operations[..], @cb_valid_occ[..]) == |callbacks|::CALLBACK_ERR_NO_ENTRY_DECL);
+    |test_support|::require_true(|callbacks|::validate_callback_thunk_joins(
+        callback_caller,
+        @callback_apps[..],
+        @duplicate_entry[..],
+        @callback_operations[..],
+        @valid_occurrence[..]
+    ) == |callbacks|::CALLBACK_ERR_NO_ENTRY_DECL);
 
-    let cb_machines_two_operations: [|callbacks|::CallbackMachineRecord; 2] = [
-        |callbacks|::CallbackMachineRecord {
-            machine_id: 1u32,
-            has_declaration: false,
-            declaration: cb_id,
-            ops_start: 0u64,
-            ops_len: 2u64
-        },
-        cb_two_machines_ok[1u64]
+    let two_op_machines: [|callbacks|::CallbackMachineRecord; 2] = [
+        |test_support|::callback_machine(1u32, false, callback_id, 0u64, 2u64),
+        two_valid_machines[1u64]
     ];
-    let cb_dup_operations: [|callbacks|::CallbackOperationRecord; 2] = [
+    let duplicate_operations: [|callbacks|::CallbackOperationRecord; 2] = [
         |callbacks|::CallbackOperationRecord { operation_id: 2u32, is_boundary_call: true },
         |callbacks|::CallbackOperationRecord { operation_id: 2u32, is_boundary_call: false }
     ];
-    require_true(|callbacks|::validate_callback_thunk_joins(cb_caller, @cb_apps[..], @cb_machines_two_operations[..], @cb_dup_operations[..], @cb_valid_occ[..]) == |callbacks|::CALLBACK_ERR_LOST_REGISTRAR);
+    |test_support|::require_true(|callbacks|::validate_callback_thunk_joins(
+        callback_caller,
+        @callback_apps[..],
+        @two_op_machines[..],
+        @duplicate_operations[..],
+        @valid_occurrence[..]
+    ) == |callbacks|::CALLBACK_ERR_LOST_REGISTRAR);
 
-    let cb_bad_span: [|callbacks|::CallbackMachineRecord; 2] = [
-        |callbacks|::CallbackMachineRecord {
-            machine_id: 1u32,
-            has_declaration: false,
-            declaration: cb_id,
-            ops_start: 2u64,
-            ops_len: 1u64
-        },
-        cb_two_machines_ok[1u64]
+    let bad_span_machines: [|callbacks|::CallbackMachineRecord; 2] = [
+        |test_support|::callback_machine(1u32, false, callback_id, 2u64, 1u64),
+        two_valid_machines[1u64]
     ];
-    require_true(|callbacks|::validate_callback_thunk_joins(cb_caller, @cb_apps[..], @cb_bad_span[..], @cb_operations[..], @cb_valid_occ[..]) == |callbacks|::CALLBACK_ERR_LOST_REGISTRAR);
+    |test_support|::require_true(|callbacks|::validate_callback_thunk_joins(
+        callback_caller,
+        @callback_apps[..],
+        @bad_span_machines[..],
+        @callback_operations[..],
+        @valid_occurrence[..]
+    ) == |callbacks|::CALLBACK_ERR_LOST_REGISTRAR);
 
-    let cb_drifted_occ: [|callbacks|::TerminalCallbackOccurrenceProposal; 1] = [|callbacks|::TerminalCallbackOccurrenceProposal { placement_index: 0u64, application_index: 0u32, terminal_operation_id: 2u32, callback_thunk_identity: |callbacks|::expected_callback_thunk_identity(cb_caller, 0u64) ^ 1u64, thunk_artifact: |callbacks|::TerminalCallbackThunkArtifact { artifact_identity: cb_caller, entry_machine_id: 10u32 } }];
-    require_true(|callbacks|::validate_callback_thunk_joins(cb_caller, @cb_apps[..], @cb_two_machines_ok[..], @cb_operations[..], @cb_drifted_occ[..]) == |callbacks|::CALLBACK_ERR_DRIFTED_IDENTITY);
+    let drifted_occurrence: [|callbacks|::TerminalCallbackOccurrenceProposal; 1] = [|callbacks|::TerminalCallbackOccurrenceProposal { placement_index: 0u64, application_index: 0u32, terminal_operation_id: 2u32, callback_thunk_identity: |callbacks|::expected_callback_thunk_identity(callback_caller, 0u64) ^ 1u64, thunk_artifact: |callbacks|::TerminalCallbackThunkArtifact { artifact_identity: callback_caller, entry_machine_id: 10u32 } }];
+    |test_support|::require_true(|callbacks|::validate_callback_thunk_joins(
+        callback_caller,
+        @callback_apps[..],
+        @two_valid_machines[..],
+        @callback_operations[..],
+        @drifted_occurrence[..]
+    ) == |callbacks|::CALLBACK_ERR_DRIFTED_IDENTITY);
 
     // 9. installed_helper_roots rejects zero machine_id bodies and zero registration IDs.
-    let cb_id_2: |callbacks|::CallbackBodyIdentity = |callbacks|::CallbackBodyIdentity {
-        callable_id: 11u32,
-        contract_digest: 102u64,
-        package_id: 1u32,
-        specialization_digest: 0u64
-    };
-    let cb_id_3: |callbacks|::CallbackBodyIdentity = |callbacks|::CallbackBodyIdentity {
-        callable_id: 12u32,
-        contract_digest: 103u64,
-        package_id: 1u32,
-        specialization_digest: 0u64
-    };
-    let hr_apps: [|callbacks|::CallbackApplicationRecord; 3] = [
-        |callbacks|::CallbackApplicationRecord {
-            registrar_machine_id: 1u32,
-            registrar_operation_id: 2u32,
-            static_machine_ordinal: 1u32,
-            body_identity: cb_id
-        },
-        |callbacks|::CallbackApplicationRecord {
-            registrar_machine_id: 1u32,
-            registrar_operation_id: 2u32,
-            static_machine_ordinal: 2u32,
-            body_identity: cb_id_2
-        },
-        |callbacks|::CallbackApplicationRecord {
-            registrar_machine_id: 1u32,
-            registrar_operation_id: 2u32,
-            static_machine_ordinal: 3u32,
-            body_identity: cb_id_3
-        }
+    let callback_id_2: |callbacks|::CallbackBodyIdentity = |test_support|::callback_body_identity(11u32, 102u64);
+    let callback_id_3: |callbacks|::CallbackBodyIdentity = |test_support|::callback_body_identity(12u32, 103u64);
+    let helper_apps: [|callbacks|::CallbackApplicationRecord; 3] = [
+        |test_support|::callback_application(1u32, 2u32, 1u32, callback_id),
+        |test_support|::callback_application(1u32, 2u32, 2u32, callback_id_2),
+        |test_support|::callback_application(1u32, 2u32, 3u32, callback_id_3)
     ];
-    let hr_zero_body_machines: [|callbacks|::CallbackMachineRecord; 3] = [
-        |callbacks|::CallbackMachineRecord {
-            machine_id: 0u32,
-            has_declaration: true,
-            declaration: cb_id,
-            ops_start: 0u64,
-            ops_len: 0u64
-        },
-        |callbacks|::CallbackMachineRecord {
-            machine_id: 20u32,
-            has_declaration: true,
-            declaration: cb_id_2,
-            ops_start: 0u64,
-            ops_len: 0u64
-        },
-        |callbacks|::CallbackMachineRecord {
-            machine_id: 30u32,
-            has_declaration: true,
-            declaration: cb_id_3,
-            ops_start: 0u64,
-            ops_len: 0u64
-        }
+    let zero_body_machines: [|callbacks|::CallbackMachineRecord; 3] = [
+        |test_support|::callback_machine(0u32, true, callback_id, 0u64, 0u64),
+        |test_support|::callback_machine(20u32, true, callback_id_2, 0u64, 0u64),
+        |test_support|::callback_machine(30u32, true, callback_id_3, 0u64, 0u64)
     ];
-    let hr_register: [|callback_roots|::InstalledInterruptRegistration; 1] = [|callback_roots|::InstalledInterruptRegistration { machine_id: 1u32, operation_id: 2u32 }];
-    let hr_zero_body_result: |callback_roots|::InstalledHelperRootsOutcome = |callback_roots|::installed_helper_roots(
-        @hr_register[..],
-        @hr_apps[..],
-        @hr_zero_body_machines[..],
+    let helper_registration: [|callback_roots|::InstalledInterruptRegistration; 1] = [|callback_roots|::InstalledInterruptRegistration { machine_id: 1u32, operation_id: 2u32 }];
+    let zero_body_result: |callback_roots|::InstalledHelperRootsOutcome = |callback_roots|::installed_helper_roots(
+        @helper_registration[..],
+        @helper_apps[..],
+        @zero_body_machines[..],
         @mutable bufs.helper_entries[..]
     );
-    require_true(hr_zero_body_result.status == |callback_roots|::CBROOT_OK && hr_zero_body_result.count == 1u64);
-    require_true(bufs.helper_entries[0u64].status == |callback_roots|::CBROOT_ERR_NO_UNIQUE_HELPER_BODY);
+    |test_support|::require_true(zero_body_result.status == |callback_roots|::CBROOT_OK && zero_body_result.count == 1u64 && bufs.helper_entries[0u64].status == |callback_roots|::CBROOT_ERR_NO_UNIQUE_HELPER_BODY);
 
-    let hr_zero_apps: [|callbacks|::CallbackApplicationRecord; 3] = [
-        |callbacks|::CallbackApplicationRecord {
-            registrar_machine_id: 0u32,
-            registrar_operation_id: 2u32,
-            static_machine_ordinal: 1u32,
-            body_identity: cb_id
-        },
-        |callbacks|::CallbackApplicationRecord {
-            registrar_machine_id: 0u32,
-            registrar_operation_id: 2u32,
-            static_machine_ordinal: 2u32,
-            body_identity: cb_id_2
-        },
-        |callbacks|::CallbackApplicationRecord {
-            registrar_machine_id: 0u32,
-            registrar_operation_id: 2u32,
-            static_machine_ordinal: 3u32,
-            body_identity: cb_id_3
-        }
+    let zero_apps: [|callbacks|::CallbackApplicationRecord; 3] = [
+        |test_support|::callback_application(0u32, 2u32, 1u32, callback_id),
+        |test_support|::callback_application(0u32, 2u32, 2u32, callback_id_2),
+        |test_support|::callback_application(0u32, 2u32, 3u32, callback_id_3)
     ];
-    let hr_valid_machines: [|callbacks|::CallbackMachineRecord; 3] = [
-        |callbacks|::CallbackMachineRecord {
-            machine_id: 10u32,
-            has_declaration: true,
-            declaration: cb_id,
-            ops_start: 0u64,
-            ops_len: 0u64
-        },
-        hr_zero_body_machines[1u64],
-        hr_zero_body_machines[2u64]
+    let valid_machines: [|callbacks|::CallbackMachineRecord; 3] = [
+        |test_support|::callback_machine(10u32, true, callback_id, 0u64, 0u64),
+        zero_body_machines[1u64],
+        zero_body_machines[2u64]
     ];
-    let hr_zero_register: [|callback_roots|::InstalledInterruptRegistration; 1] = [|callback_roots|::InstalledInterruptRegistration { machine_id: 0u32, operation_id: 2u32 }];
-    let hr_zero_register_result: |callback_roots|::InstalledHelperRootsOutcome = |callback_roots|::installed_helper_roots(
-        @hr_zero_register[..],
-        @hr_zero_apps[..],
-        @hr_valid_machines[..],
+    let zero_registration: [|callback_roots|::InstalledInterruptRegistration; 1] = [|callback_roots|::InstalledInterruptRegistration { machine_id: 0u32, operation_id: 2u32 }];
+    let zero_registration_result: |callback_roots|::InstalledHelperRootsOutcome = |callback_roots|::installed_helper_roots(
+        @zero_registration[..],
+        @zero_apps[..],
+        @valid_machines[..],
         @mutable bufs.helper_entries[..]
     );
-    require_true(hr_zero_register_result.status == |callback_roots|::CBROOT_OK && hr_zero_register_result.count == 1u64);
-    require_true(bufs.helper_entries[0u64].status == |callback_roots|::CBROOT_ERR_NO_UNIQUE_HELPER_APP);
+    |test_support|::require_true(zero_registration_result.status == |callback_roots|::CBROOT_OK && zero_registration_result.count == 1u64 && bufs.helper_entries[0u64].status == |callback_roots|::CBROOT_ERR_NO_UNIQUE_HELPER_APP);
 
     // 10. select_callback_declarations rejects duplicate prepared provider rows for the same requirement.
-    let dup_prepared: [|callback_roots|::PreparedCallbackProviderRow; 2] = [
+    let duplicate_prepared: [|callback_roots|::PreparedCallbackProviderRow; 2] = [
         |callback_roots|::PreparedCallbackProviderRow {
             requirement_identity_id: 500u32,
             binding_kind: |external_providers|::BINDING_CHECKED_ADAPTER,
@@ -1419,16 +812,16 @@ public machine test_external_execution_rejects_invalid_ids_and_stale_retained(
             adapter_supplies_checked_body: false
         }
     ];
-    let dup_uses: [|callback_roots|::CallbackUseRecord; 1] = [|callback_roots|::CallbackUseRecord { usage_id: 41u32, requirement_id: 90u32, registration_kind: |callback_roots|::CBREG_EXTERNAL, external_identity_id: 500u32, has_checked_entry: true, satisfaction_is_boundary: true }];
-    let dup_calling: [u32; 1] = [90u32];
-    let dup_sel: |callback_roots|::SelectCallbacksOutcome = |callback_roots|::select_callback_declarations(
-        @dup_uses[..],
-        @dup_calling[..],
+    let duplicate_uses: [|callback_roots|::CallbackUseRecord; 1] = [|callback_roots|::CallbackUseRecord { usage_id: 41u32, requirement_id: 90u32, registration_kind: |callback_roots|::CBREG_EXTERNAL, external_identity_id: 500u32, has_checked_entry: true, satisfaction_is_boundary: true }];
+    let duplicate_calling: [u32; 1] = [90u32];
+    let duplicate_selection: |callback_roots|::SelectCallbacksOutcome = |callback_roots|::select_callback_declarations(
+        @duplicate_uses[..],
+        @duplicate_calling[..],
         true,
-        @dup_prepared[..],
+        @duplicate_prepared[..],
         @mutable bufs.out_cb_roots[..],
         @mutable bufs.out_cb_diags[..]
     );
-    require_true(dup_sel.status == |callback_roots|::CBROOT_ERR_DIAGNOSTICS);
-    require_true(dup_sel.diagnostics_len == 1u64 && bufs.out_cb_diags[0u64] == |callback_roots|::CBDIAG_REGISTRATION_ERROR);
+    |test_support|::require_true(duplicate_selection.status == |callback_roots|::CBROOT_ERR_DIAGNOSTICS && duplicate_selection.diagnostics_len == 1u64
+        && bufs.out_cb_diags[0u64] == |callback_roots|::CBDIAG_REGISTRATION_ERROR);
 }
