@@ -1243,11 +1243,11 @@ public machine test_field_runtime_index_record_array_write_and_read(
         alignment: 8u16,
         ..
     };
-    fields_buffer[0u64] = |record_fields|::FieldBytes { byte_offset: 0u32, byte_size: 8u32 };
-    fields_buffer[1u64] = |record_fields|::FieldBytes { byte_offset: 8u32, byte_size: 1u32 };
-    fields_buffer[2u64] = |record_fields|::FieldBytes { byte_offset: 16u32, byte_size: 8u32 };
-    fields_buffer[3u64] = |record_fields|::FieldBytes { byte_offset: 24u32, byte_size: 1u32 };
-    fields_buffer[4u64] = |record_fields|::FieldBytes { byte_offset: 32u32, byte_size: 8u32 };
+    fields_buffer[0u64] = |record_fields|::FieldBytes { byte_offset: 0u32, byte_size: 8u32, .. };
+    fields_buffer[1u64] = |record_fields|::FieldBytes { byte_offset: 8u32, byte_size: 1u32, .. };
+    fields_buffer[2u64] = |record_fields|::FieldBytes { byte_offset: 16u32, byte_size: 8u32, .. };
+    fields_buffer[3u64] = |record_fields|::FieldBytes { byte_offset: 24u32, byte_size: 1u32, .. };
+    fields_buffer[4u64] = |record_fields|::FieldBytes { byte_offset: 32u32, byte_size: 8u32, .. };
 
     homes_buffer[1u64] = |record_fields|::RecordHome {
         reference: true,
@@ -1256,8 +1256,8 @@ public machine test_field_runtime_index_record_array_write_and_read(
         alignment: 8u16,
         ..
     };
-    fields_buffer[5u64] = |record_fields|::FieldBytes { byte_offset: 0u32, byte_size: 1u32 };
-    fields_buffer[6u64] = |record_fields|::FieldBytes { byte_offset: 8u32, byte_size: 8u32 };
+    fields_buffer[5u64] = |record_fields|::FieldBytes { byte_offset: 0u32, byte_size: 1u32, .. };
+    fields_buffer[6u64] = |record_fields|::FieldBytes { byte_offset: 8u32, byte_size: 8u32, .. };
 
     let rt_index: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
         value: 3u64,
@@ -1672,8 +1672,8 @@ public machine test_move_fields_preserves_moved_record_field_bytes_twins(
     let no_rt: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex { .. };
 
     homes_buffer[0u64] = |record_fields|::RecordHome { address: 4u64, count: 2u64, alignment: 8u16, .. };
-    fields_buffer[0u64] = |record_fields|::FieldBytes { byte_offset: 0u32, byte_size: 4u32 };
-    fields_buffer[1u64] = |record_fields|::FieldBytes { byte_offset: 8u32, byte_size: 8u32 };
+    fields_buffer[0u64] = |record_fields|::FieldBytes { byte_offset: 0u32, byte_size: 4u32, .. };
+    fields_buffer[1u64] = |record_fields|::FieldBytes { byte_offset: 8u32, byte_size: 8u32, .. };
 
     let move_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 1u64,
@@ -3118,8 +3118,8 @@ public machine test_large_field_offset_and_2d_record_array_lowering_twins(
     // Place 1: materialized record home with field 0 at byte offset 20000 (> old 16384 cap)
     // and field 1 at u32-overflowing offset 0xfffffffc (with 8-byte width).
     homes_buffer[0u64] = |record_fields|::RecordHome { address: 2u64, count: 8u64, slot: 0u32, alignment: 8u16, .. };
-    fields_buffer[0u64] = |record_fields|::FieldBytes { byte_offset: 20000u32, byte_size: 8u32 };
-    fields_buffer[1u64] = |record_fields|::FieldBytes { byte_offset: 4294967292u32, byte_size: 8u32 };
+    fields_buffer[0u64] = |record_fields|::FieldBytes { byte_offset: 20000u32, byte_size: 8u32, .. };
+    fields_buffer[1u64] = |record_fields|::FieldBytes { byte_offset: 4294967292u32, byte_size: 8u32, .. };
 
     // Positive twin 1: store & load at offset 20000 lower cleanly.
     let large_store: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
@@ -3181,14 +3181,14 @@ public machine test_large_field_offset_and_2d_record_array_lowering_twins(
 
     // Positive twin 2: 2D record-element indexed read `[RuntimeIndex(outer), Field, RuntimeIndex(inner)]`
     // Layout: 2 rows * 4 fields/row (32-byte row stride), inner [u64; 3] starting at field 1 (offset 8).
-    fields_buffer[0u64] = |record_fields|::FieldBytes { byte_offset: 0u32, byte_size: 8u32 };
-    fields_buffer[1u64] = |record_fields|::FieldBytes { byte_offset: 8u32, byte_size: 8u32 };
-    fields_buffer[2u64] = |record_fields|::FieldBytes { byte_offset: 16u32, byte_size: 8u32 };
-    fields_buffer[3u64] = |record_fields|::FieldBytes { byte_offset: 24u32, byte_size: 8u32 };
-    fields_buffer[4u64] = |record_fields|::FieldBytes { byte_offset: 32u32, byte_size: 8u32 };
-    fields_buffer[5u64] = |record_fields|::FieldBytes { byte_offset: 40u32, byte_size: 8u32 };
-    fields_buffer[6u64] = |record_fields|::FieldBytes { byte_offset: 48u32, byte_size: 8u32 };
-    fields_buffer[7u64] = |record_fields|::FieldBytes { byte_offset: 56u32, byte_size: 8u32 };
+    fields_buffer[0u64] = |record_fields|::FieldBytes { byte_offset: 0u32, byte_size: 8u32, .. };
+    fields_buffer[1u64] = |record_fields|::FieldBytes { byte_offset: 8u32, byte_size: 8u32, .. };
+    fields_buffer[2u64] = |record_fields|::FieldBytes { byte_offset: 16u32, byte_size: 8u32, .. };
+    fields_buffer[3u64] = |record_fields|::FieldBytes { byte_offset: 24u32, byte_size: 8u32, .. };
+    fields_buffer[4u64] = |record_fields|::FieldBytes { byte_offset: 32u32, byte_size: 8u32, .. };
+    fields_buffer[5u64] = |record_fields|::FieldBytes { byte_offset: 40u32, byte_size: 8u32, .. };
+    fields_buffer[6u64] = |record_fields|::FieldBytes { byte_offset: 48u32, byte_size: 8u32, .. };
+    fields_buffer[7u64] = |record_fields|::FieldBytes { byte_offset: 56u32, byte_size: 8u32, .. };
 
     let nested_read_index: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
         value: 6u64,
@@ -5710,4 +5710,488 @@ public machine test_register_backed_array_copy_into_record_and_storage_address_t
         @bufs.input_program,
         @mutable bufs.ad_ops[..]
     ).ok);
+}
+
+// Positive + fail-closed negative twins for:
+// 1. Wide (>64-field) struct return binding & forwarding (`CommandResponse`, 387 fields).
+// 2. Record-array member element alignment & tail padding (`Problem { sites: [Site; 3], demands: [Demand; 4], budget }`,
+//    28-byte raw `Site` aligned to 32-byte stride, plus leading `u8` + trailing `u32` ABI alignment).
+// 3. Fail-closed rejection of malformed `record_element`, ragged element counts, and element type mismatch.
+public machine test_large_record_return_and_record_array_member_padding_twins(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable locals: |record_fields|::LocalFields;
+    mutable zext: [u8; 2050];
+    mutable fields_buffer: [|record_fields|::FieldBytes; |record_fields|::LOCAL_RECORD_FIELDS_CAPACITY];
+    mutable homes_buffer: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable arrays_buffer: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable records: |record_inputs|::Table;
+    let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let i32_ty: |scalar_body|::ScalarType = |scalar_body|::signed_type(32u16);
+    let u8_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8u16);
+    let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+    let no_rt: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex { .. };
+    let empty_args: [u64; 1] = [0u64];
+
+    // --- Part 1: 387-field struct return (`CommandResponse`: status, processed, checksum, words[384]) ---
+    locals.layout.first[0u64] = 0u16;
+    fill_u64_fields(@mutable locals.layout.fields[..], 0u64, 387u64, u64_ty);
+    locals.layout.place_count = 6u64;
+    locals.layout.field_count = 500u64;
+    locals.next_register = 500u64;
+
+    require_ok(|record_fields|::bind_record(
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        1u64,
+        1u64,
+        387u64
+    ));
+    require_ok(homes_buffer[0u64].count == 387u64 && homes_buffer[0u64].alignment == 8u16);
+    require_ok(fields_buffer[0u64].written && fields_buffer[0u64].value_register == 1u32);
+    require_ok(fields_buffer[63u64].written && fields_buffer[63u64].value_register == 64u32);
+    require_ok(fields_buffer[64u64].written && fields_buffer[64u64].value_register == 65u32);
+    require_ok(fields_buffer[386u64].written && fields_buffer[386u64].value_register == 387u32 && fields_buffer[386u64].byte_offset == 3088u32);
+
+    // Reading field 64 and field 386 forwards tracked registers 65 and 387 directly.
+    let read_f64: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        left: 1u64,
+        constant: 64u64,
+        result: |scalar_body|::ScalarValue { id: 400u64, scalar_type: u64_ty },
+        ..
+    };
+    let step_f64: |record_fields|::FieldStep = |record_fields|::lower(
+        @records,
+        @bufs.record_rows[..],
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        read_f64,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(step_f64.ok && step_f64.next_dest == 1u64 && bufs.ad_ops[0u64].operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE && bufs.ad_ops[0u64].left_value_id == 65u64
+        && bufs.ad_ops[0u64].result_value_id == 400u64);
+
+    let store_f300: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        left: 1u64,
+        right: 401u64,
+        constant: 300u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_ty, .. },
+        ..
+    };
+    let step_store300: |record_fields|::FieldStep = |record_fields|::lower(
+        @records,
+        @bufs.record_rows[..],
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        store_f300,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        step_f64.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(step_store300.ok && step_store300.next_dest == 1u64 && fields_buffer[300u64].value_register == 401u32);
+
+    let read_f300: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 3u64,
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        left: 1u64,
+        constant: 300u64,
+        result: |scalar_body|::ScalarValue { id: 402u64, scalar_type: u64_ty },
+        ..
+    };
+    let step_read300: |record_fields|::FieldStep = |record_fields|::lower(
+        @records,
+        @bufs.record_rows[..],
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        read_f300,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        true,
+        step_store300.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(step_read300.ok && step_read300.next_dest == 2u64 && bufs.ad_ops[1u64].operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE && bufs.ad_ops[1u64].left_value_id == 401u64
+        && bufs.ad_ops[1u64].result_value_id == 402u64);
+
+    // --- Part 2: `spatial_sensor_deployment` Problem { sites: [Site; 3], demands: [Demand; 4], budget: u64 } ---
+    // Site = { x: i32, y: i32, cost: u64, capacity: u64, radius: i32 } -> 28 raw bytes, align 8, padded stride 32.
+    let p2_base: u64 = 387u64;
+    locals.layout.first[1u64] = p2_base as u16;
+    populate_site_array(@mutable locals.layout, p2_base, 10u64, 3u64, i32_ty, u64_ty);
+    // Demand = { x: i32, y: i32, weight: u64 } x 4 -> fields 15..27
+    populate_demand_array(@mutable locals.layout, p2_base + 15u64, 11u64, 4u64, i32_ty, u64_ty);
+    // budget: u64 -> field 27
+    locals.layout.fields[p2_base + 27u64] = u64_ty;
+    locals.layout.frame_required[1u64] = true;
+
+    let zero_problem: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 4u64,
+        kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        left: 2u64,
+        right: 1u64,
+        constant: 28u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_ty, .. },
+        ..
+    };
+    mutable ad_ops_wide: [|abstract_ir|::AdmittedOpInput; 128];
+    let step_problem: |record_fields|::FieldStep = |record_fields|::lower(
+        @records,
+        @bufs.record_rows[..],
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        zero_problem,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable ad_ops_wide[..]
+    );
+    require_ok(step_problem.ok && homes_buffer[1u64].count == 28u64 && homes_buffer[1u64].alignment == 8u16);
+    // sites[0..2].x at 0, 32, 64; sites[0..2].radius at 24, 56, 88; demands[0].x at 96; budget at 160.
+    require_ok(fields_buffer[p2_base + 0u64].byte_offset == 0u32 && fields_buffer[p2_base + 4u64].byte_offset == 24u32);
+    require_ok(fields_buffer[p2_base + 5u64].byte_offset == 32u32 && fields_buffer[p2_base + 9u64].byte_offset == 56u32);
+    require_ok(fields_buffer[p2_base + 10u64].byte_offset == 64u32 && fields_buffer[p2_base + 14u64].byte_offset == 88u32);
+    require_ok(fields_buffer[p2_base + 15u64].byte_offset == 96u32 && fields_buffer[p2_base + 18u64].byte_offset == 112u32);
+    require_ok(fields_buffer[p2_base + 27u64].byte_offset == 160u32);
+
+    // Runtime indexed read of `problem.sites[site].x` computes uniform stride = 32 (not rejected by uniform_offsets).
+    let site_idx_rt: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 450u64,
+        obligation: 1u64,
+        field: 1u64,
+        extent: 3u64,
+        element_fields: 5u64,
+        ..
+    };
+    let read_site_x: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 5u64,
+        kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+        left: 2u64,
+        constant: 0u64,
+        result: |scalar_body|::ScalarValue { id: 451u64, scalar_type: i32_ty },
+        ..
+    };
+    let step_site_x: |record_fields|::FieldStep = |record_fields|::lower(
+        @records,
+        @bufs.record_rows[..],
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        read_site_x,
+        site_idx_rt,
+        |abstract_ir|::SCALAR_TYPE_I32,
+        true,
+        step_problem.next_dest,
+        @bufs.input_program,
+        @mutable ad_ops_wide[..]
+    );
+    require_ok(step_site_x.ok && step_site_x.next_dest > step_problem.next_dest);
+    // The indexed read emits CONST_INT 32 (stride) -> MUL -> ADD -> LOAD_FIELD (4 bytes).
+    let stride_op_idx: u64 = step_problem.next_dest;
+    match stride_op_idx < ad_ops_wide.length {
+        true -> {
+            require_ok(ad_ops_wide[stride_op_idx].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && ad_ops_wide[stride_op_idx].immediate_magnitude == 32u64);
+        },
+        false -> {
+            require_ok(false);
+        }
+    };
+
+    // --- Part 3: Leading `u8` + `[Site; 3]` + trailing `u32` aligns array start to 8 and tail to 104 ---
+    let p3_base: u64 = 420u64;
+    locals.layout.first[2u64] = p3_base as u16;
+    locals.layout.fields[p3_base] = u8_ty;
+    populate_site_array(@mutable locals.layout, p3_base + 1u64, 20u64, 3u64, i32_ty, u64_ty);
+    locals.layout.fields[p3_base + 16u64] = i32_ty;
+    let zero_p3: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 6u64,
+        kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        left: 3u64,
+        right: 1u64,
+        constant: 17u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_ty, .. },
+        ..
+    };
+    let step_p3: |record_fields|::FieldStep = |record_fields|::lower(
+        @records,
+        @bufs.record_rows[..],
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        zero_p3,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        step_site_x.next_dest,
+        @bufs.input_program,
+        @mutable ad_ops_wide[..]
+    );
+    require_ok(step_p3.ok && homes_buffer[2u64].alignment == 8u16);
+    require_ok(fields_buffer[p3_base].byte_offset == 0u32 && fields_buffer[p3_base + 1u64].byte_offset == 8u32 && fields_buffer[p3_base + 6u64].byte_offset == 40u32
+        && fields_buffer[p3_base + 11u64].byte_offset == 72u32 && fields_buffer[p3_base + 16u64].byte_offset == 104u32);
+
+    // --- Part 4: Fail-closed negative twins on malformed record-array member keys ---
+    // Negative 1: record_element starts at 2 instead of 1 -> fails closed.
+    let p4_base: u64 = 440u64;
+    locals.layout.first[3u64] = p4_base as u16;
+    populate_site_array(@mutable locals.layout, p4_base, 30u64, 2u64, i32_ty, u64_ty);
+    locals.layout.field_keys[p4_base].record_element = 2u64;
+    let bad_start: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 7u64,
+        kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        left: 4u64,
+        right: 1u64,
+        constant: 10u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_ty, .. },
+        ..
+    };
+    require_ok(!|record_fields|::lower(
+        @records,
+        @bufs.record_rows[..],
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        bad_start,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        step_p3.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    ).ok);
+
+    // Negative 2: ragged element count (8 fields for 5-field element) -> fails closed.
+    let p5_base: u64 = 455u64;
+    locals.layout.first[4u64] = p5_base as u16;
+    populate_site_array(@mutable locals.layout, p5_base, 31u64, 2u64, i32_ty, u64_ty);
+    let bad_ragged: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 8u64,
+        kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        left: 5u64,
+        right: 1u64,
+        constant: 8u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_ty, .. },
+        ..
+    };
+    require_ok(!|record_fields|::lower(
+        @records,
+        @bufs.record_rows[..],
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        bad_ragged,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        step_p3.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    ).ok);
+
+    // Negative 3: element 1 field type mismatches element 0 (`i32` vs `u64`) -> fails closed.
+    let p6_base: u64 = 470u64;
+    locals.layout.first[5u64] = p6_base as u16;
+    populate_site_array(@mutable locals.layout, p6_base, 32u64, 2u64, i32_ty, u64_ty);
+    locals.layout.fields[p6_base + 7u64] = i32_ty;
+    let bad_mismatch: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 9u64,
+        kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        left: 6u64,
+        right: 1u64,
+        constant: 10u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_ty, .. },
+        ..
+    };
+    require_ok(!|record_fields|::lower(
+        @records,
+        @bufs.record_rows[..],
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        bad_mismatch,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        step_p3.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    ).ok);
+
+    machine fill_u64_fields(
+        fields: @mutable [|scalar_body|::ScalarType],
+        index: u64,
+        limit: u64,
+        word: |scalar_body|::ScalarType
+    )
+        requires index <= limit && limit <= fields.length
+        terminates by limit - index
+    {
+        match index < limit {
+            true -> {
+                fields[index] = word;
+                fill_u64_fields(fields, index + 1u64, limit, word)
+            },
+            false -> {}
+        };
+    }
+
+    machine populate_site_array(
+        layout: @mutable |scalar_body|::FieldLayout,
+        base: u64,
+        array_id: u64,
+        extent: u64,
+        i32_ty: |scalar_body|::ScalarType,
+        u64_ty: |scalar_body|::ScalarType
+    ) {
+        step(layout, base, array_id, 0u64, extent, i32_ty, u64_ty)
+
+        machine step(
+            layout: @mutable |scalar_body|::FieldLayout,
+            base: u64,
+            array_id: u64,
+            elem: u64,
+            extent: u64,
+            i32_ty: |scalar_body|::ScalarType,
+            u64_ty: |scalar_body|::ScalarType
+        )
+            requires elem <= extent
+            terminates by extent - elem
+        {
+            match elem < extent {
+                true -> {
+                    let off: u64 = base +| (elem *| 5u64);
+                    match off <= 2043u64 {
+                        true -> {
+                            layout.fields[off] = i32_ty;
+                            layout.fields[off + 1u64] = i32_ty;
+                            layout.fields[off + 2u64] = u64_ty;
+                            layout.fields[off + 3u64] = u64_ty;
+                            layout.fields[off + 4u64] = i32_ty;
+                            set_elem_keys(layout, off, array_id, elem + 1u64, 0u64, 5u64);
+                        },
+                        false -> {}
+                    };
+                    step(layout, base, array_id, elem + 1u64, extent, i32_ty, u64_ty)
+                },
+                false -> {}
+            };
+        }
+    }
+
+    machine populate_demand_array(
+        layout: @mutable |scalar_body|::FieldLayout,
+        base: u64,
+        array_id: u64,
+        extent: u64,
+        i32_ty: |scalar_body|::ScalarType,
+        u64_ty: |scalar_body|::ScalarType
+    ) {
+        step(layout, base, array_id, 0u64, extent, i32_ty, u64_ty)
+
+        machine step(
+            layout: @mutable |scalar_body|::FieldLayout,
+            base: u64,
+            array_id: u64,
+            elem: u64,
+            extent: u64,
+            i32_ty: |scalar_body|::ScalarType,
+            u64_ty: |scalar_body|::ScalarType
+        )
+            requires elem <= extent
+            terminates by extent - elem
+        {
+            match elem < extent {
+                true -> {
+                    let off: u64 = base +| (elem *| 3u64);
+                    match off <= 2045u64 {
+                        true -> {
+                            layout.fields[off] = i32_ty;
+                            layout.fields[off + 1u64] = i32_ty;
+                            layout.fields[off + 2u64] = u64_ty;
+                            set_elem_keys(layout, off, array_id, elem + 1u64, 0u64, 3u64);
+                        },
+                        false -> {}
+                    };
+                    step(layout, base, array_id, elem + 1u64, extent, i32_ty, u64_ty)
+                },
+                false -> {}
+            };
+        }
+    }
+
+    machine set_elem_keys(
+        layout: @mutable |scalar_body|::FieldLayout,
+        off: u64,
+        array_id: u64,
+        record_element: u64,
+        idx: u64,
+        width: u64
+    )
+        requires idx <= width && off <= layout.field_keys.length && width <= layout.field_keys.length - off
+        terminates by width - idx
+    {
+        match idx < width {
+            true -> {
+                layout.field_keys[off + idx].record_element = record_element;
+                layout.field_keys[off + idx].record_depth = 1u64;
+                layout.field_keys[off + idx].depth = 2u64;
+                layout.field_keys[off + idx].ids[0u64] = array_id;
+                layout.field_keys[off + idx].ids[1u64] = idx + 1u64;
+                set_elem_keys(layout, off, array_id, record_element, idx + 1u64, width)
+            },
+            false -> {}
+        };
+    }
 }

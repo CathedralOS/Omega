@@ -1317,7 +1317,6 @@ public machine test_red_team_full_context_exit_verification_and_interior_branch_
         0u32,
         0u16
     );
-    let interrupt_binding: [|verify|::FullContextExitBinding; 1] = [|verify|::FullContextExitBinding { machine_id: 1u64, exit_kind: |verify|::FULL_CONTEXT_EXIT_INTERRUPT }];
     mutable wit_interrupt: |dynamic_buffer|::DynamicBuffer<u8> = |test_support|::build_single_function_witness(
         |native_pcc_witness|::ARCH_X86_64,
         |native_pcc_witness|::ABI_SYSV_AMD64,
@@ -1327,12 +1326,6 @@ public machine test_red_team_full_context_exit_verification_and_interior_branch_
         @empty_obligations[..],
         @interrupt_code[..]
     );
-    let ok_interrupt: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index_and_context_exits(
-        @psi_index,
-        @interrupt_binding[..],
-        @interrupt_code[..],
-        |dynamic_buffer|::as_slice::<u8>(@wit_interrupt)
-    );
     // Negative twin: without checked full-context exit authority, restoring `rbx` and pushing
     // the five-word interrupt frame MUST fail closed as `CalleeSavedRegisterClobbered`.
     let unauthorized_interrupt: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
@@ -1340,11 +1333,17 @@ public machine test_red_team_full_context_exit_verification_and_interior_branch_
         @interrupt_code[..],
         |dynamic_buffer|::as_slice::<u8>(@wit_interrupt)
     );
-    // Negative twin: swapped exit kind (`System` for `Interrupt` bytes) MUST fail closed with `EpilogueInvariantViolation`.
-    let system_binding: [|verify|::FullContextExitBinding; 1] = [|verify|::FullContextExitBinding { machine_id: 1u64, exit_kind: |verify|::FULL_CONTEXT_EXIT_SYSTEM }];
-    let swapped_kind: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index_and_context_exits(
+    // Positive twin: with checked `Interrupt` authority on `PsiVerificationIndex`, exact `iretq` restore sequence verifies cleanly.
+    require_true(|psi_extract|::psi_index_set_machine_full_context_exit(@mutable psi_index, 1u64, |psi_extract|::FULL_CONTEXT_EXIT_INTERRUPT));
+    let ok_interrupt: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
         @psi_index,
-        @system_binding[..],
+        @interrupt_code[..],
+        |dynamic_buffer|::as_slice::<u8>(@wit_interrupt)
+    );
+    // Negative twin: swapped exit kind (`System` for `Interrupt` bytes) MUST fail closed with `EpilogueInvariantViolation`.
+    require_true(|psi_extract|::psi_index_set_machine_full_context_exit(@mutable psi_index, 1u64, |psi_extract|::FULL_CONTEXT_EXIT_SYSTEM));
+    let swapped_kind: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
+        @psi_index,
         @interrupt_code[..],
         |dynamic_buffer|::as_slice::<u8>(@wit_interrupt)
     );
@@ -1380,9 +1379,8 @@ public machine test_red_team_full_context_exit_verification_and_interior_branch_
         @empty_obligations[..],
         @system_code[..]
     );
-    let ok_system: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index_and_context_exits(
+    let ok_system: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
         @psi_index,
-        @system_binding[..],
         @system_code[..],
         |dynamic_buffer|::as_slice::<u8>(@wit_system)
     );
@@ -1421,9 +1419,9 @@ public machine test_red_team_full_context_exit_verification_and_interior_branch_
         @empty_obligations[..],
         @interior_branch_code[..]
     );
-    let rejected_interior: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index_and_context_exits(
+    require_true(|psi_extract|::psi_index_set_machine_full_context_exit(@mutable psi_index, 1u64, |psi_extract|::FULL_CONTEXT_EXIT_INTERRUPT));
+    let rejected_interior: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
         @psi_index,
-        @interrupt_binding[..],
         @interior_branch_code[..],
         |dynamic_buffer|::as_slice::<u8>(@wit_interior)
     );

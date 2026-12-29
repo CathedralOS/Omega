@@ -8,6 +8,7 @@ use {native_machine_forms}/arithmetic.omg;
 use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as arithmetic_policy;
 use {operation_operands}/integer_arithmetic.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_program;
+use {native_abstract_operations}/operations/calls.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_program;
 use select_pipeline.omg;
 use lowering/record_results.omg;
@@ -2656,7 +2657,7 @@ public machine test_selects_packed_simd_cpu_supports_and_atomics_with_negative_t
     bufs.ab_operations[3u64].immediate_magnitude = 0u64;
     |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_REFUSAL_UNSUPPORTED_OP);
 
-    // 7. Positive twin (#777): 10-arg AArch64 ADMIT_OP_CALL_EXTERNAL fills 64-bit parameter widths cleanly.
+    // 7. Positive twin (U6): 10-arg AArch64 ADMIT_OP_CALL_EXTERNAL threads formal C ABI parameter widths.
     seed_shifted_add(bufs, |abstract_program|::TARGET_ARCH_AARCH64);
     set_single_block_operation_count(bufs, 2u32);
     bufs.abstract_program.arguments.count = 10u64;
@@ -2670,6 +2671,17 @@ public machine test_selects_packed_simd_cpu_supports_and_atomics_with_negative_t
     bufs.ab_arguments[7u64] = 1u32;
     bufs.ab_arguments[8u64] = 1u32;
     bufs.ab_arguments[9u64] = 1u32;
+    bufs.ab_types[0u64] = |abstract_program|::SCALAR_TYPE_U64;
+    bufs.ab_types[1u64] = |abstract_program|::SCALAR_TYPE_U32;
+    bufs.ab_types[2u64] = |abstract_program|::SCALAR_TYPE_U16;
+    bufs.ab_types[3u64] = |abstract_program|::SCALAR_TYPE_U8;
+    bufs.ab_types[4u64] = |abstract_program|::SCALAR_TYPE_BOOL;
+    bufs.ab_types[5u64] = |abstract_program|::SCALAR_TYPE_F32;
+    bufs.ab_types[6u64] = |abstract_program|::SCALAR_TYPE_F64;
+    bufs.ab_types[7u64] = |abstract_program|::SCALAR_TYPE_I32;
+    bufs.ab_types[8u64] = |abstract_program|::SCALAR_TYPE_I16;
+    bufs.ab_types[9u64] = |abstract_program|::SCALAR_TYPE_I8;
+    bufs.abstract_program.scalar_types.count = 10u64;
     bufs.ab_operations[0u64] = |test_support|::const_int_operation(300u64, 1u64, |abstract_program|::SCALAR_TYPE_U64, false, 7u64);
     bufs.ab_operations[1u64] = |abstract_program|::AbstractOperationEntry {
         operation_kind: |abstract_program|::ADMIT_OP_CALL_EXTERNAL,
@@ -2679,12 +2691,28 @@ public machine test_selects_packed_simd_cpu_supports_and_atomics_with_negative_t
         register_class: |abstract_program|::REG_CLASS_GPR64,
         call_target_id: 9001u64,
         arguments: |abstract_program|::CallArgumentSpan { start: 0u32, count: 10u32 },
+        external_parameter_types: |calls|::ScalarTypeSpan { start: 0u32, count: 10u32 },
         ..
     };
     bufs.ab_terminators[0u64] = |test_support|::return_scalar(2u32);
     |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_OK && bufs.selected_program.admitted);
     |test_support|::require_true(bufs.si_instructions[1u64].opcode == |selected_program|::SEL_OP_CALL_EXTERNAL && bufs.si_arg_param_bits[0u64] == 64u16
-        && bufs.si_arg_param_bits[9u64] == 64u16);
+        && bufs.si_arg_param_bits[1u64] == 32u16 && bufs.si_arg_param_bits[2u64] == 16u16 && bufs.si_arg_param_bits[3u64] == 8u16 && bufs.si_arg_param_bits[4u64] == 8u16
+        && bufs.si_arg_param_bits[5u64] == 32u16 && bufs.si_arg_param_bits[6u64] == 64u16 && bufs.si_arg_param_bits[7u64] == 32u16 && bufs.si_arg_param_bits[8u64] == 16u16
+        && bufs.si_arg_param_bits[9u64] == 8u16);
+
+    // 8. Negative twins (U6): missing, mismatched-arity, out-of-bounds, and invalid external param widths fail closed.
+    bufs.ab_operations[1u64].external_parameter_types = |calls|::ScalarTypeSpan { start: 0u32, count: 0u32 };
+    |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_REFUSAL_INVALID_OPERAND);
+    bufs.ab_operations[1u64].external_parameter_types = |calls|::ScalarTypeSpan { start: 0u32, count: 9u32 };
+    |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_REFUSAL_INVALID_OPERAND);
+    bufs.ab_operations[1u64].external_parameter_types = |calls|::ScalarTypeSpan { start: 1u32, count: 10u32 };
+    |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_REFUSAL_INVALID_OPERAND);
+    bufs.ab_operations[1u64].external_parameter_types = |calls|::ScalarTypeSpan { start: 0u32, count: 10u32 };
+    bufs.ab_types[9u64] = |abstract_program|::SCALAR_TYPE_UNIT;
+    |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_REFUSAL_INVALID_OPERAND);
+    bufs.ab_types[9u64] = 255u8;
+    |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_REFUSAL_INVALID_OPERAND);
 }
 
 public machine test_core_resident_memory_ops_select_and_fail_closed(

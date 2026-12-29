@@ -36,11 +36,6 @@ public const FULL_CONTEXT_EXIT_NONE: u8 = 0u8;
 public const FULL_CONTEXT_EXIT_INTERRUPT: u8 = 1u8;
 public const FULL_CONTEXT_EXIT_SYSTEM: u8 = 2u8;
 
-public data FullContextExitBinding [copy] {
-    machine_id: u64;
-    exit_kind: u8;
-}
-
 public const RED_ZONE_ERR_WRONG_ABI: u8 = 1u8;
 public const RED_ZONE_ERR_TOO_LARGE_OR_CALL: u8 = 2u8;
 public const RED_ZONE_ERR_BELOW_FLOOR: u8 = 3u8;
@@ -210,18 +205,6 @@ public machine verify_native_body_with_index(
 ) -> VerificationOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let empty_context_exits: [FullContextExitBinding; 0] = [];
-    verify_native_body_with_index_and_context_exits(psi_index, @empty_context_exits[..], text_bytes, witness_bytes)
-}
-
-public machine verify_native_body_with_index_and_context_exits(
-    psi_index: @|psi|::PsiVerificationIndex,
-    context_exits: @[FullContextExitBinding],
-    text_bytes: @[u8],
-    witness_bytes: @[u8]
-) -> VerificationOutcome
-    reaches |virtual_memory|::OsPageMemory
-{
     let parsed: |witness|::WitnessParseOutcome = |witness|::parse_witness_view(witness_bytes);
     let outcome: VerificationOutcome = match parsed {
         |witness|::WitnessParseOutcome::Failed { error } -> VerificationOutcome::Failed { error: NativePccError::WitnessCodec { error: error } },
@@ -233,51 +216,11 @@ public machine verify_native_body_with_index_and_context_exits(
                     VerificationOutcome::Failed { error: NativePccError::PsiIdentityMismatch },
                 !bytes32_equal(@header.text_digest, @computed_digest) -> VerificationOutcome::Failed { error: NativePccError::TextDigestMismatch },
                 header.function_count == 0u32 -> VerificationOutcome::Failed { error: NativePccError::EmptyFunctionTable },
-                _ -> verify_all_functions(@view, witness_bytes, psi_index, context_exits, text_bytes)
+                _ -> verify_all_functions(@view, witness_bytes, psi_index, text_bytes)
             }
         }
     };
     outcome
-}
-
-// Looks up a unique checked full-context exit binding for `machine_id`.
-// Duplicate bindings for the same machine fail closed to `FULL_CONTEXT_EXIT_NONE`
-// (mirroring Rust `exits.next().filter(|_| exits.next().is_none())`).
-machine lookup_full_context_exit(
-    context_exits: @[FullContextExitBinding],
-    machine_id: u64
-) -> u8
-    reaches none
-{
-    scan_bindings(context_exits, machine_id, 0u64, false, FULL_CONTEXT_EXIT_NONE)
-
-    machine scan_bindings(
-        bindings: @[FullContextExitBinding],
-        target_machine_id: u64,
-        index: u64,
-        seen_one: bool8,
-        found_kind: u8
-    ) -> u8
-        requires index <= bindings.length
-        terminates by bindings.length - index
-        reaches none
-    {
-        let outcome: u8 = match index == bindings.length {
-            true -> found_kind,
-            false -> {
-                let row: FullContextExitBinding = bindings[index];
-                match row.machine_id == target_machine_id {
-                    false -> scan_bindings(bindings, target_machine_id, index + 1u64, seen_one, found_kind),
-                    true ->
-                        match seen_one {
-                            true -> FULL_CONTEXT_EXIT_NONE,
-                            false -> scan_bindings(bindings, target_machine_id, index + 1u64, true, row.exit_kind)
-                        }
-                }
-            }
-        };
-        outcome
-    }
 }
 
 machine bytes32_equal(
@@ -1146,7 +1089,6 @@ machine verify_all_functions(
     view: @|witness|::WitnessView,
     witness_bytes: @[u8],
     psi_index: @|psi|::PsiVerificationIndex,
-    context_exits: @[FullContextExitBinding],
     text_bytes: @[u8]
 ) -> VerificationOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -1192,7 +1134,6 @@ machine verify_all_functions(
                                         view,
                                         witness_bytes,
                                         psi_index,
-                                        context_exits,
                                         text_bytes,
                                         |dynamic_buffer|::as_slice::<FunctionRangeRow>(@function_ranges),
                                         @mutable scratch,
@@ -1395,7 +1336,6 @@ machine verify_functions_loop(
     view: @|witness|::WitnessView,
     witness_bytes: @[u8],
     psi_index: @|psi|::PsiVerificationIndex,
-    context_exits: @[FullContextExitBinding],
     text_bytes: @[u8],
     function_ranges: @[FunctionRangeRow],
     scratch: @mutable VerifyScratch,
@@ -1433,10 +1373,7 @@ machine verify_functions_loop(
                                     },
                                 false -> {
                                     let code_bytes: @[u8] = @text_bytes[start..start + byte_len];
-                                    let full_context_exit: u8 = match context_exits.length == 0u64 {
-                                        true -> |psi|::psi_index_machine_full_context_exit(psi_index, machine_slot),
-                                        false -> lookup_full_context_exit(context_exits, func.machine_id)
-                                    };
+                                    let full_context_exit: u8 = |psi|::psi_index_machine_full_context_exit(psi_index, machine_slot);
                                     let err: NativePccError = match {
                                         view.header.architecture == |witness|::ARCH_X86_64 ->
                                             verify_x86_64_function(
@@ -1476,7 +1413,6 @@ machine verify_functions_loop(
                                                 view,
                                                 witness_bytes,
                                                 psi_index,
-                                                context_exits,
                                                 text_bytes,
                                                 function_ranges,
                                                 scratch,

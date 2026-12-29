@@ -840,6 +840,7 @@ public data AdmittedOpInput [copy] {
     obligation: u64;
     call_target_id: u64;
     arguments: CallArgumentSpan;
+    external_parameter_types: |call_defs|::ScalarTypeSpan;
     storage_byte_offset: u32;
     result_field_count: u32;
     // Original machine-local Psi result ValueId (0 for synthetic/void/inlined ops).
@@ -1040,6 +1041,7 @@ public data AbstractOperationEntry [copy] {
     shift: |integer|::IntegerShiftPolicy;
     call_target_id: u64;
     arguments: CallArgumentSpan;
+    external_parameter_types: |call_defs|::ScalarTypeSpan;
     storage_byte_offset: u32;
     result_field_count: u32;
     // Original machine-local Psi result ValueId (0 for synthetic/void/inlined ops).
