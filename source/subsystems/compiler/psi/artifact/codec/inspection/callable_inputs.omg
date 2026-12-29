@@ -527,6 +527,10 @@ machine resolve_sites_small(
     )
 }
 
+// Safe stack ceiling for the pure `reaches none` fallback tier.
+// Large/self-hosted callers pass heap-backed slices to `resolve_with_site_scratch`.
+const LARGE_CALL_SITE_SCRATCH: u64 = 4096u64;
+
 machine resolve_sites_large(
     graph: @|scope|::ScalarGraph,
     graph_rows: @[|scope|::GraphMachine],
@@ -540,9 +544,9 @@ machine resolve_sites_large(
 ) -> bool8 {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = machines.length;
-    mutable site_rows: [|reach|::CallSiteDesc; |scalar|::MAX_CALL_SITES];
-    mutable selected: [u64; |scalar|::MAX_CALL_SITES];
-    mutable unresolved: [bool8; |scalar|::MAX_CALL_SITES];
+    mutable site_rows: [|reach|::CallSiteDesc; LARGE_CALL_SITE_SCRATCH];
+    mutable selected: [u64; LARGE_CALL_SITE_SCRATCH];
+    mutable unresolved: [bool8; LARGE_CALL_SITE_SCRATCH];
     resolve_with_site_scratch(
         graph,
         graph_rows,
@@ -559,7 +563,7 @@ machine resolve_sites_large(
     )
 }
 
-machine resolve_with_site_scratch(
+public machine resolve_with_site_scratch(
     graph: @|scope|::ScalarGraph,
     graph_rows: @[|scope|::GraphMachine],
     machines: @[|program|::MachineSummary],

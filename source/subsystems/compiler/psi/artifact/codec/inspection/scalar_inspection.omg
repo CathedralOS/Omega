@@ -2,7 +2,6 @@ use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expande
 use {psi_artifact_wire}/codecs/machines/scalar/calls/array_guarantees.omg;
 use {psi_artifact_wire}/codecs/machines/scalar/calls/transfer_bounds.omg as transfers;
 use {psi_artifact_wire}/codecs/machines/records/integer_predicates.omg as predicates;
-use publication/canonical_publish.omg as canon;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callables;
 use {psi_artifact_wire}/codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
 use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
@@ -330,6 +329,21 @@ machine read_owned_medium(
     )
 }
 
+// Safe stack ceilings for the pure `reaches none` fallback wrapper `read_owned_large`.
+// Hosted / self-hosted callers supply heap-backed `DynamicBuffer` slices directly to `inspect_program`.
+const STACK_LARGE_IDENTITIES: u64 = 8192u64;
+const STACK_LARGE_BLOCKS: u64 = 2048u64;
+const STACK_LARGE_BLOCK_PARAMS: u64 = 2048u64;
+const STACK_LARGE_META_BYTES: u64 = 131072u64;
+const STACK_LARGE_MACHINES: u64 = 2048u64;
+const STACK_LARGE_COLD_ROWS: u64 = 1024u64;
+const STACK_LARGE_GOALS: u64 = 2048u64;
+const STACK_LARGE_RL_PLACES: u64 = 1024u64;
+const STACK_LARGE_RL_FIELDS: u64 = 2048u64;
+const STACK_LARGE_RL_KEYS: u64 = 4096u64;
+const STACK_LARGE_RL_DOMAINS: u64 = 512u64;
+const STACK_LARGE_RL_CLAUSES: u64 = 512u64;
+
 machine read_owned_large(
     bytes: @[u8],
     limits: |closed|::PsiLoadLimits,
@@ -343,23 +357,23 @@ machine read_owned_large(
 ) -> InspectionStatus {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = bytes.length;
-    mutable ids: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
-    mutable block_rows: [|scalar|::ScalarBlock; |scalar|::MAX_BLOCKS];
-    mutable block_params: [|scalar|::ScalarValue; |scalar|::MAX_BLOCK_PARAMS];
+    mutable ids: [|prefix|::IdentitySlot; STACK_LARGE_IDENTITIES];
+    mutable block_rows: [|scalar|::ScalarBlock; STACK_LARGE_BLOCKS];
+    mutable block_params: [|scalar|::ScalarValue; STACK_LARGE_BLOCK_PARAMS];
     mutable block_literals: [u8; |scalar|::MAX_BYTE_LITERAL_POOL];
     mutable record_rows: [|inputs|::Input; |inputs|::MAX_INPUTS];
-    mutable proof_rows: [[u64; 4]; |scalar|::MAX_COLD_PROOFS];
-    mutable rt_rows: [|scalar|::RuntimeIndex; |scalar|::MAX_COLD_RUNTIME_INDICES];
-    mutable rr_rows: [|inputs|::RecordResult; |scalar|::MAX_COLD_RECORD_RESULTS];
-    mutable declaration_scratch: [u8; |canon|::CANONICAL_MAX_META_BYTES];
-    mutable goals: [|evidence|::GoalLink; 8192];
+    mutable proof_rows: [[u64; 4]; STACK_LARGE_COLD_ROWS];
+    mutable rt_rows: [|scalar|::RuntimeIndex; STACK_LARGE_COLD_ROWS];
+    mutable rr_rows: [|inputs|::RecordResult; STACK_LARGE_COLD_ROWS];
+    mutable declaration_scratch: [u8; STACK_LARGE_META_BYTES];
+    mutable goals: [|evidence|::GoalLink; STACK_LARGE_GOALS];
     mutable types: [u32; 1024];
-    mutable graph_rows: [|scope|::GraphMachine; |catalog|::MAX_MACHINES];
-    mutable rl_places: [|retained|::Place; 16384];
-    mutable rl_fields: [|retained|::Field; 32768];
-    mutable rl_key_segments: [u64; 65536];
-    mutable rl_domains: [|retained|::DomainRow; 4096];
-    mutable rl_clauses: [|conditions|::Comparison; 4096];
+    mutable graph_rows: [|scope|::GraphMachine; STACK_LARGE_MACHINES];
+    mutable rl_places: [|retained|::Place; STACK_LARGE_RL_PLACES];
+    mutable rl_fields: [|retained|::Field; STACK_LARGE_RL_FIELDS];
+    mutable rl_key_segments: [u64; STACK_LARGE_RL_KEYS];
+    mutable rl_domains: [|retained|::DomainRow; STACK_LARGE_RL_DOMAINS];
+    mutable rl_clauses: [|conditions|::Comparison; STACK_LARGE_RL_CLAUSES];
     inspect_program(
         bytes,
         limits,
