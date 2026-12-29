@@ -324,10 +324,22 @@ machine compute_function_frame_bytes(
         true -> function.frame_size_bytes,
         false -> min_frame_bytes
     };
-    transition target_arch == |bound_ir|::BOUND_ARCH_X86_64 && (!is_entry_function || profile != |target_profile_mod|::PROFILE_LINUX_X64) && function.has_calls {
-        true -> aligned_frame | 8u64,
-        false -> aligned_frame
-    }
+    let needs_x86_call_alignment: bool8 = target_arch == |bound_ir|::BOUND_ARCH_X86_64 && (!is_entry_function || profile != |target_profile_mod|::PROFILE_LINUX_X64)
+        && function.has_calls;
+    let overflow_sentinel: u64 = |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT + 8u64;
+    let outcome: u64 = match needs_x86_call_alignment {
+        true ->
+            match aligned_frame > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT || (aligned_frame | 8u64) > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT {
+                true -> overflow_sentinel,
+                false -> aligned_frame | 8u64
+            },
+        false ->
+            match aligned_frame > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT {
+                true -> overflow_sentinel,
+                false -> aligned_frame
+            }
+    };
+    outcome
 }
 
 machine compute_pe_unwind_step_budget(
@@ -351,13 +363,10 @@ machine compute_pe_unwind_step_budget(
                 true -> 18446744073709551615u64,
                 false -> {
                     let frame_bytes: u64 = compute_function_frame_bytes(target_arch, profile, function.machine_id == entry_machine_id, function);
-                    let need: u64 = |frames|::count_prologue_step_budget(
-                        target_arch,
-                        frame_bytes,
-                        probe_interval,
-                        function.has_calls,
-                        function.callee_saved_mask
-                    );
+                    let need: u64 = match frame_bytes > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT {
+                        true -> 18446744073709551615u64,
+                        false -> |frames|::count_prologue_step_budget(target_arch, frame_bytes, probe_interval, function.has_calls, function.callee_saved_mask)
+                    };
                     match need > 18446744073709551615u64 - total_steps {
                         true -> 18446744073709551615u64,
                         false ->
@@ -1830,8 +1839,9 @@ machine emit_hosted_image_impl(
                                 },
                             false -> {
                                 let frame_bytes: u64 = compute_function_frame_bytes(prog.target_arch, profile, is_entry_function, function);
+                                let frame_fits: bool8 = frame_bytes <= |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT;
                                 let call_start_ok: bool8 = ws.call_patch_count <= 4294967295u64;
-                                match call_start_ok {
+                                match call_start_ok && frame_fits {
                                     true -> {
                                         ws.current_frame = |hosted_stack|::frame(function.machine_id, frame_bytes, ws.call_patch_count);
                                         ws.current_outgoing_bytes = function.outgoing_storage_bytes as u64;
@@ -1845,7 +1855,7 @@ machine emit_hosted_image_impl(
                                     count: unwind_step_position,
                                     overflow: false
                                 };
-                                let saved_entry: u64 = match !call_start_ok || frame_bytes > 2147483647 {
+                                let saved_entry: u64 = match !call_start_ok || !frame_fits {
                                     true -> |text|::INVALID_OFFSET,
                                     false ->
                                         |frames|::emit_function_prologue_recorded(
@@ -2780,8 +2790,20 @@ machine emit_hosted_image_impl(
                             true -> |batch|::append(text_store, after_left, block_scratch.tile.right_loads[slot]),
                             false -> after_left
                         };
-                        let is_call_with_arguments: bool8 = (instruction.opcode == |machine_forms|::OP_CALL_DIRECT || instruction.opcode == |machine_forms|::OP_CALL_EXTERNAL)
-                            && (instruction.call_arg_count as u64) > 0u64;
+                        let is_external_call: bool8 = instruction.opcode == |machine_forms|::OP_CALL_EXTERNAL;
+                        let external_import_index: u64 = instruction.call_target_id;
+                        let is_linux_syscall: bool8 = is_external_call && external_import_index < prog.external_imports.count && external_import_index < import_entries.length
+                            && import_entries[external_import_index].is_linux_syscall;
+                        let allow_external_fp_abi: bool8 = is_external_call && !is_linux_syscall;
+                        let external_return_kind: u8 = match is_external_call {
+                            true -> instruction.auxiliary_kind,
+                            false -> |calls|::EXTERNAL_CALL_RET_INTEGER
+                        };
+                        let external_return_invalid: bool8 = is_external_call && (external_return_kind > |calls|::EXTERNAL_CALL_RET_F64 || (external_return_kind != |calls|::EXTERNAL_CALL_RET_INTEGER
+                            && (is_linux_syscall || instruction.high_result.present || instruction.result_storage_bytes != 0u16)));
+                        let is_external_float_return: bool8 = is_external_call && !external_return_invalid && (external_return_kind == |calls|::EXTERNAL_CALL_RET_F32
+                            || external_return_kind == |calls|::EXTERNAL_CALL_RET_F64);
+                        let is_call_with_arguments: bool8 = (instruction.opcode == |machine_forms|::OP_CALL_DIRECT || is_external_call) && (instruction.call_arg_count as u64) > 0u64;
                         let indirect: bool8 = instruction.result_storage_bytes != 0;
                         let bank: |bound_ir|::ScalarCallLayout = |bound_ir|::argument_bank(prog.scalar_calls, prog.target_arch, indirect);
                         let after_arguments: u64 = match is_call_with_arguments {
@@ -2795,6 +2817,7 @@ machine emit_hosted_image_impl(
                                             prog.target_arch,
                                             bank,
                                             instruction.opcode,
+                                            allow_external_fp_abi,
                                             instruction.outgoing_bytes,
                                             @bf_argument_rows[first..first + count],
                                             spill_slot_count,
@@ -2819,7 +2842,7 @@ machine emit_hosted_image_impl(
                                 ),
                             false -> after_arguments
                         };
-                        match after_call_marshal > |text|::REL32_SPAN {
+                        match external_return_invalid || after_call_marshal > |text|::REL32_SPAN {
                             true ->
                                 |text|::EncodeCursor {
                                     status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -2834,7 +2857,7 @@ machine emit_hosted_image_impl(
                                     text_len: after_call_marshal,
                                     encoded_count: encoded_count
                                 };
-                                let reloaded: bool8 = spill_left || spill_right || spill_destination || instruction.high_result.present;
+                                let reloaded: bool8 = spill_left || spill_right || spill_destination || instruction.high_result.present || is_external_float_return;
                                 let encoded_cursor: |text|::EncodeCursor = match {
                                     row.handled -> |batch|::publish(text_store, row, pre_cursor, islot),
                                     reloaded -> {
@@ -2861,7 +2884,7 @@ machine emit_hosted_image_impl(
                                             },
                                             false -> {}
                                         };
-                                        resolved.destination_preg = match instruction.high_result.present {
+                                        resolved.destination_preg = match instruction.high_result.present || (is_external_float_return && low != |bound_ir|::PHYS_REG_NONE) {
                                             true -> 0,
                                             false -> low
                                         };
@@ -2915,8 +2938,21 @@ machine emit_hosted_image_impl(
                                 match encoded_cursor.status != |pipeline|::EMIT_OK {
                                     true -> encoded_cursor,
                                     false -> {
+                                        let after_float_return: u64 = match is_external_float_return && low != |bound_ir|::PHYS_REG_NONE {
+                                            true ->
+                                                |calls|::emit_external_float_return(
+                                                    text_store,
+                                                    prog.target_arch,
+                                                    external_return_kind,
+                                                    low,
+                                                    encoded_cursor.text_len,
+                                                    ws
+                                                ),
+                                            false -> encoded_cursor.text_len
+                                        };
                                         let after_pair: u64 = match {
-                                            !instruction.high_result.present -> encoded_cursor.text_len,
+                                            after_float_return > |text|::REL32_SPAN -> |text|::INVALID_OFFSET,
+                                            !instruction.high_result.present -> after_float_return,
                                             instruction.opcode != |machine_forms|::OP_CALL_DIRECT || prog.scalar_calls.shadow_bytes != 0 ->
                                                 |text|::INVALID_OFFSET,
                                             _ ->
@@ -2927,7 +2963,7 @@ machine emit_hosted_image_impl(
                                                     low,
                                                     instruction.high_result,
                                                     spill_slot_count,
-                                                    encoded_cursor.text_len,
+                                                    after_float_return,
                                                     ws
                                                 )
                                         };

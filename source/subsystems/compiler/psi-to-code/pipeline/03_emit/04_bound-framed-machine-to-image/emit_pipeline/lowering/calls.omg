@@ -3,8 +3,45 @@ use image/text_buffer.omg as text;
 use arm64/arm64_opcodes.omg as opcodes;
 use lowering/frames.omg;
 use x86/x86_memory_forms.omg as x86_bytes;
+use {backend_isa_aarch64}/encoding/scalar_float_and_system_forms.omg as arm64_scalar;
 use {native_machine_forms}/opcodes.omg as machine_forms;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+
+// Tagged FP ABI target-register range on `CallArgument.target.register` for
+// `OP_CALL_EXTERNAL` float arguments (`XMM0..7` SysV x86-64, `XMM0..3` Win64
+// paired with `RCX/RDX/R8/R9`, and `D0..7`/`S0..7` on AArch64). Values below
+// `CALL_ARG_FP_REG_BASE` preserve integer GPR marshaling; `target.bytes`
+// selects IEEE-754 binary32 (`4`) vs binary64 (`8`).
+public const CALL_ARG_FP_REG_BASE: u8 = 64u8;
+public const CALL_ARG_FP_REG_LIMIT: u8 = 72u8;
+
+// Tagged `BoundInstructionEntry.auxiliary_kind` values on `OP_CALL_EXTERNAL`
+// selecting the ABI return register (`RAX`/`X0` integer by default = `0`;
+// `XMM0`/`S0` for binary32 = `1`; `XMM0`/`D0` for binary64 = `2`).
+public const EXTERNAL_CALL_RET_INTEGER: u8 = 0u8;
+public const EXTERNAL_CALL_RET_F32: u8 = 1u8;
+public const EXTERNAL_CALL_RET_F64: u8 = 2u8;
+
+const ARM64_OPC_LDR_D_OFF: u32 = 0xFD40_0000u32;
+const ARM64_OPC_LDR_S_OFF: u32 = 0xBD40_0000u32;
+
+const X86_ARG_SCAN_PURE_INT: u8 = 0u8;
+const X86_ARG_SCAN_HAS_FP: u8 = 1u8;
+const X86_ARG_SCAN_INVALID: u8 = 2u8;
+
+data X86FpCallPlan [copy] {
+    valid: bool8;
+    int_reg_count: u64;
+    fp_reg_count: u64;
+    stack_count: u64;
+    fp_mask: u8;
+}
+
+data Arm64CallPlan [copy] {
+    valid: bool8;
+    reg_arg_count: u64;
+    fp_mask: u8;
+}
 
 machine append_x86_push_pop_reg(
     text_store: @mutable [u8],
@@ -31,6 +68,135 @@ machine append_x86_push_pop_reg(
                 }
             }
         }
+    };
+    outcome
+}
+
+// Baseline SSE2 `movq xmm, r64` (`is_f64 = true`) or `movd xmm, r32` (`is_f64 = false`).
+machine append_x86_gpr_to_xmm(
+    text_store: @mutable [u8],
+    xmm_register: u8,
+    gpr_register: u8,
+    is_f64: bool8,
+    text_length: u64
+) -> u64 {
+    let outcome: u64 = match text_length > |text|::REL32_SPAN || xmm_register >= 8u8 || gpr_register >= 16u8 {
+        true -> |text|::INVALID_OFFSET,
+        false -> {
+            let modrm: u8 = 0xC0u8 | (xmm_register << 3u8) | (gpr_register & 7u8);
+            match is_f64 {
+                true -> {
+                    let rex: u8 = 0x48u8 | (
+                        match gpr_register >= 8u8 {
+                            true -> 1u8,
+                            false -> 0u8
+                        }
+                    );
+                    let instruction_bytes: [u8; 5] = [0x66u8, rex, 0x0Fu8, 0x6Eu8, modrm];
+                    |text|::append_text_slice(@instruction_bytes[..], 5u64, text_length, text_store)
+                },
+                false ->
+                    match gpr_register < 8u8 {
+                        true -> {
+                            let instruction_bytes: [u8; 4] = [0x66u8, 0x0Fu8, 0x6Eu8, modrm];
+                            |text|::append_text_slice(@instruction_bytes[..], 4u64, text_length, text_store)
+                        },
+                        false -> {
+                            let instruction_bytes: [u8; 5] = [0x66u8, 0x41u8, 0x0Fu8, 0x6Eu8, modrm];
+                            |text|::append_text_slice(@instruction_bytes[..], 5u64, text_length, text_store)
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Baseline SSE2 `movsd xmm, [rsp + disp]` (`is_f64 = true`) or `movss xmm, [rsp + disp]`.
+machine append_x86_spill_to_xmm(
+    text_store: @mutable [u8],
+    xmm_register: u8,
+    spill_slot: u16,
+    is_f64: bool8,
+    text_length: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64 {
+    let outcome: u64 = match text_length > |text|::REL32_SPAN || xmm_register >= 8u8 || spill_slot == |bound_ir|::SPILL_SLOT_NONE || (spill_slot as u64) > |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT {
+        true -> |text|::INVALID_OFFSET,
+        false -> {
+            let displacement: u32 = ((spill_slot - 1u16) as u32) * 8u32;
+            let prefix_byte: u8 = match is_f64 {
+                true -> 0xF2u8,
+                false -> 0xF3u8
+            };
+            let prefix: [u8; 3] = [prefix_byte, 0x0Fu8, 0x10u8];
+            let after_prefix: u64 = |text|::append_text_slice(@prefix[..], 3u64, text_length, text_store);
+            match after_prefix > |text|::REL32_SPAN {
+                true -> after_prefix,
+                false -> |x86_bytes|::append_x86_mem_modrm_disp32(text_store, xmm_register, 4u8, displacement, after_prefix, workspace)
+            }
+        }
+    };
+    outcome
+}
+
+// Baseline SSE2 `movq r64, xmm0` (`is_f64 = true`) or `movd r32, xmm0` (`is_f64 = false`).
+machine append_x86_xmm0_to_gpr(
+    text_store: @mutable [u8],
+    gpr_register: u8,
+    is_f64: bool8,
+    text_length: u64
+) -> u64 {
+    let outcome: u64 = match text_length > |text|::REL32_SPAN || gpr_register >= 16u8 {
+        true -> |text|::INVALID_OFFSET,
+        false -> {
+            let modrm: u8 = 0xC0u8 | (gpr_register & 7u8);
+            match is_f64 {
+                true -> {
+                    let rex: u8 = 0x48u8 | (
+                        match gpr_register >= 8u8 {
+                            true -> 1u8,
+                            false -> 0u8
+                        }
+                    );
+                    let instruction_bytes: [u8; 5] = [0x66u8, rex, 0x0Fu8, 0x7Eu8, modrm];
+                    |text|::append_text_slice(@instruction_bytes[..], 5u64, text_length, text_store)
+                },
+                false ->
+                    match gpr_register < 8u8 {
+                        true -> {
+                            let instruction_bytes: [u8; 4] = [0x66u8, 0x0Fu8, 0x7Eu8, modrm];
+                            |text|::append_text_slice(@instruction_bytes[..], 4u64, text_length, text_store)
+                        },
+                        false -> {
+                            let instruction_bytes: [u8; 5] = [0x66u8, 0x41u8, 0x0Fu8, 0x7Eu8, modrm];
+                            |text|::append_text_slice(@instruction_bytes[..], 5u64, text_length, text_store)
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Extract an IEEE-754 scalar float return from `XMM0` (x86-64) or `D0`/`S0`
+// (AArch64) into the allocated GPR home holding raw float bits.
+public machine emit_external_float_return(
+    text_store: @mutable [u8],
+    target_arch: u8,
+    return_kind: u8,
+    destination: u8,
+    text_length: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64 {
+    let valid_kind: bool8 = return_kind == EXTERNAL_CALL_RET_F32 || return_kind == EXTERNAL_CALL_RET_F64;
+    let is_f64: bool8 = return_kind == EXTERNAL_CALL_RET_F64;
+    let outcome: u64 = match {
+        text_length > |text|::REL32_SPAN || !valid_kind -> |text|::INVALID_OFFSET,
+        target_arch == |bound_ir|::BOUND_ARCH_X86_64 && destination < 16u8 -> append_x86_xmm0_to_gpr(text_store, destination, is_f64, text_length),
+        target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && destination <= 30u8 ->
+            |text|::append_u32_le_text(|arm64_scalar|::word_fmov_to_g(is_f64, destination, 0u8), text_length, text_store),
+        _ -> |text|::INVALID_OFFSET
     };
     outcome
 }
@@ -177,6 +343,424 @@ machine x86_store_spill_stack_args_loop(
     outcome
 }
 
+// Classify x86-64 call arguments before selecting pure-integer vs FP-aware
+// marshaling. Rejects any invalid register tag or FP tag when FP ABI is off.
+machine x86_scan_fp_mode(
+    arguments: @[|bound_ir|::CallArgument],
+    allow_fp_args: bool8,
+    argument_index: u64,
+    saw_fp: bool8
+) -> u8
+    requires argument_index <= arguments.length && arguments.length <= 65535u64
+    terminates by arguments.length - argument_index
+{
+    let outcome: u8 = match argument_index >= arguments.length {
+        true ->
+            match saw_fp {
+                true -> X86_ARG_SCAN_HAS_FP,
+                false -> X86_ARG_SCAN_PURE_INT
+            },
+        false -> {
+            let target_register: u8 = arguments[argument_index].target.register;
+            match {
+                target_register < 16u8 || target_register == |bound_ir|::PHYS_REG_NONE ->
+                    x86_scan_fp_mode(arguments, allow_fp_args, argument_index + 1u64, saw_fp),
+                target_register >= CALL_ARG_FP_REG_BASE && target_register < CALL_ARG_FP_REG_LIMIT && allow_fp_args ->
+                    x86_scan_fp_mode(arguments, allow_fp_args, argument_index + 1u64, true),
+                _ -> X86_ARG_SCAN_INVALID
+            }
+        }
+    };
+    outcome
+}
+
+// Validate mixed integer + float external call arguments for SysV AMD64
+// (`is_win64 = false`, independent GPR `layout.registers[0..bank]` and
+// `XMM0..7`) or Windows x64 (`is_win64 = true`, positional slots `0..3`
+// pairing `XMM0..3` with `RCX/RDX/R8/R9`, stack-only for slots `4+`).
+machine validate_x86_fp_call_args(
+    arguments: @[|bound_ir|::CallArgument],
+    spill_slot_count: u64,
+    bank: u64,
+    is_win64: bool8,
+    argument_index: u64,
+    int_reg_count: u64,
+    fp_reg_count: u64,
+    stack_count: u64,
+    fp_mask: u8
+) -> X86FpCallPlan
+    requires argument_index <= arguments.length
+        && arguments.length <= 65535u64
+        && int_reg_count <= argument_index
+        && fp_reg_count <= argument_index
+        && stack_count <= argument_index
+    terminates by arguments.length - argument_index
+{
+    let invalid: X86FpCallPlan = X86FpCallPlan {
+        valid: false,
+        int_reg_count: 0u64,
+        fp_reg_count: 0u64,
+        stack_count: 0u64,
+        fp_mask: 0u8
+    };
+    let outcome: X86FpCallPlan = match argument_index >= arguments.length {
+        true ->
+            X86FpCallPlan {
+                valid: int_reg_count <= bank && fp_reg_count <= 8u64,
+                int_reg_count: int_reg_count,
+                fp_reg_count: fp_reg_count,
+                stack_count: stack_count,
+                fp_mask: fp_mask
+            },
+        false -> {
+            let argument: |bound_ir|::CallArgument = arguments[argument_index];
+            let source_ok: bool8 = argument.preg < 16u8 || (argument.preg == |bound_ir|::PHYS_REG_NONE && argument.spill_slot != |bound_ir|::SPILL_SLOT_NONE
+                && (argument.spill_slot as u64) <= spill_slot_count);
+            let target_register: u8 = argument.target.register;
+            let width_bytes: u8 = argument.target.bytes;
+            match !source_ok {
+                true -> invalid,
+                false ->
+                    match is_win64 {
+                        true ->
+                            match argument_index < 4u64 {
+                                true ->
+                                    match {
+                                        target_register >= CALL_ARG_FP_REG_BASE && target_register < CALL_ARG_FP_REG_LIMIT -> {
+                                            let float_register: u8 = target_register - CALL_ARG_FP_REG_BASE;
+                                            let float_bit: u8 = 1u8 << float_register;
+                                            match float_register == (argument_index as u8) && (width_bytes == 4u8 || width_bytes == 8u8) && (fp_mask & float_bit) == 0u8 {
+                                                true ->
+                                                    validate_x86_fp_call_args(
+                                                        arguments,
+                                                        spill_slot_count,
+                                                        bank,
+                                                        true,
+                                                        argument_index + 1u64,
+                                                        int_reg_count + 1u64,
+                                                        fp_reg_count + 1u64,
+                                                        stack_count,
+                                                        fp_mask | float_bit
+                                                    ),
+                                                false -> invalid
+                                            }
+                                        },
+                                        target_register < 16u8 ->
+                                            validate_x86_fp_call_args(
+                                                arguments,
+                                                spill_slot_count,
+                                                bank,
+                                                true,
+                                                argument_index + 1u64,
+                                                int_reg_count + 1u64,
+                                                fp_reg_count,
+                                                stack_count,
+                                                fp_mask
+                                            ),
+                                        _ -> invalid
+                                    },
+                                false ->
+                                    match target_register == |bound_ir|::PHYS_REG_NONE && width_bytes <= 8u8 {
+                                        true ->
+                                            validate_x86_fp_call_args(
+                                                arguments,
+                                                spill_slot_count,
+                                                bank,
+                                                true,
+                                                argument_index + 1u64,
+                                                int_reg_count,
+                                                fp_reg_count,
+                                                stack_count + 1u64,
+                                                fp_mask
+                                            ),
+                                        false -> invalid
+                                    }
+                            },
+                        false ->
+                            match {
+                                target_register >= CALL_ARG_FP_REG_BASE && target_register < CALL_ARG_FP_REG_LIMIT -> {
+                                    let float_register: u8 = target_register - CALL_ARG_FP_REG_BASE;
+                                    let float_bit: u8 = 1u8 << float_register;
+                                    match (width_bytes == 4u8 || width_bytes == 8u8) && (fp_mask & float_bit) == 0u8 {
+                                        true ->
+                                            validate_x86_fp_call_args(
+                                                arguments,
+                                                spill_slot_count,
+                                                bank,
+                                                false,
+                                                argument_index + 1u64,
+                                                int_reg_count,
+                                                fp_reg_count + 1u64,
+                                                stack_count,
+                                                fp_mask | float_bit
+                                            ),
+                                        false -> invalid
+                                    }
+                                },
+                                target_register == |bound_ir|::PHYS_REG_NONE && width_bytes <= 8u8 ->
+                                    validate_x86_fp_call_args(
+                                        arguments,
+                                        spill_slot_count,
+                                        bank,
+                                        false,
+                                        argument_index + 1u64,
+                                        int_reg_count,
+                                        fp_reg_count,
+                                        stack_count + 1u64,
+                                        fp_mask
+                                    ),
+                                target_register < 16u8 && int_reg_count < bank ->
+                                    validate_x86_fp_call_args(
+                                        arguments,
+                                        spill_slot_count,
+                                        bank,
+                                        false,
+                                        argument_index + 1u64,
+                                        int_reg_count + 1u64,
+                                        fp_reg_count,
+                                        stack_count,
+                                        fp_mask
+                                    ),
+                                _ -> invalid
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Load every FP-register-targeted argument into its target `XMM0..7` (`XMM0..3`
+// on Win64) while original GPRs and caller RSP are still untouched.
+machine x86_load_fp_args_loop(
+    text_store: @mutable [u8],
+    arguments: @[|bound_ir|::CallArgument],
+    argument_index: u64,
+    text_length: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64
+    requires argument_index <= arguments.length && arguments.length <= 65535u64
+    terminates by arguments.length - argument_index
+{
+    let outcome: u64 = match argument_index >= arguments.length || text_length > |text|::REL32_SPAN {
+        true -> text_length,
+        false -> {
+            let argument: |bound_ir|::CallArgument = arguments[argument_index];
+            let target_register: u8 = argument.target.register;
+            let next_length: u64 = match target_register >= CALL_ARG_FP_REG_BASE && target_register < CALL_ARG_FP_REG_LIMIT {
+                false -> text_length,
+                true -> {
+                    let xmm_register: u8 = target_register - CALL_ARG_FP_REG_BASE;
+                    let is_f64: bool8 = argument.target.bytes == 8u8;
+                    match argument.preg < 16u8 {
+                        true -> append_x86_gpr_to_xmm(text_store, xmm_register, argument.preg, is_f64, text_length),
+                        false -> append_x86_spill_to_xmm(text_store, xmm_register, argument.spill_slot, is_f64, text_length, workspace)
+                    }
+                }
+            };
+            x86_load_fp_args_loop(text_store, arguments, argument_index + 1u64, next_length, workspace)
+        }
+    };
+    outcome
+}
+
+machine x86_sysv_store_reg_stack_args_loop(
+    text_store: @mutable [u8],
+    arguments: @[|bound_ir|::CallArgument],
+    argument_index: u64,
+    stack_slot_index: u64,
+    text_length: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64
+    requires argument_index <= arguments.length && arguments.length <= 65535u64 && stack_slot_index <= argument_index
+    terminates by arguments.length - argument_index
+{
+    let outcome: u64 = match argument_index >= arguments.length || text_length > |text|::REL32_SPAN {
+        true -> text_length,
+        false -> {
+            let argument: |bound_ir|::CallArgument = arguments[argument_index];
+            match argument.target.register == |bound_ir|::PHYS_REG_NONE {
+                false -> x86_sysv_store_reg_stack_args_loop(text_store, arguments, argument_index + 1u64, stack_slot_index, text_length, workspace),
+                true -> {
+                    let next_length: u64 = match argument.preg < 16u8 {
+                        true -> {
+                            let destination_slot: u64 = stack_slot_index + 1u64;
+                            match destination_slot <= |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT {
+                                true ->
+                                    |frames|::emit_spill_store(
+                                        text_store,
+                                        |bound_ir|::BOUND_ARCH_X86_64,
+                                        argument.preg,
+                                        destination_slot as u16,
+                                        text_length,
+                                        workspace
+                                    ),
+                                false -> |text|::INVALID_OFFSET
+                            }
+                        },
+                        false -> text_length
+                    };
+                    x86_sysv_store_reg_stack_args_loop(text_store, arguments, argument_index + 1u64, stack_slot_index + 1u64, next_length, workspace)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine x86_sysv_push_int_reg_args_loop(
+    text_store: @mutable [u8],
+    arguments: @[|bound_ir|::CallArgument],
+    spill_slot_count: u64,
+    argument_index: u64,
+    pushed_count: u64,
+    text_length: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64
+    requires argument_index <= arguments.length && arguments.length <= 65535u64 && pushed_count <= 8u64
+    terminates by arguments.length - argument_index
+{
+    let outcome: u64 = match argument_index >= arguments.length || text_length > |text|::REL32_SPAN {
+        true -> text_length,
+        false -> {
+            let argument: |bound_ir|::CallArgument = arguments[argument_index];
+            match argument.target.register < 16u8 {
+                false -> x86_sysv_push_int_reg_args_loop(text_store, arguments, spill_slot_count, argument_index + 1u64, pushed_count, text_length, workspace),
+                true ->
+                    match pushed_count >= 8u64 {
+                        true -> |text|::INVALID_OFFSET,
+                        false -> {
+                            let next_length: u64 = match {
+                                argument.preg < 16u8 -> append_x86_push_pop_reg(text_store, argument.preg, false, text_length, workspace),
+                                argument.preg == |bound_ir|::PHYS_REG_NONE && argument.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (argument.spill_slot as u64) <= spill_slot_count -> {
+                                    let slot: u32 = ((argument.spill_slot - 1u16) as u32) + (pushed_count as u32);
+                                    let opcode: [u8; 1] = [255u8];
+                                    let after_opcode: u64 = |text|::append_text_slice(@opcode[..], 1u64, text_length, text_store);
+                                    |x86_bytes|::append_x86_mem_modrm_disp32(text_store, 6u8, 4u8, slot << 3u32, after_opcode, workspace)
+                                },
+                                _ -> |text|::INVALID_OFFSET
+                            };
+                            x86_sysv_push_int_reg_args_loop(
+                                text_store,
+                                arguments,
+                                spill_slot_count,
+                                argument_index + 1u64,
+                                pushed_count + 1u64,
+                                next_length,
+                                workspace
+                            )
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine x86_sysv_store_spill_stack_args_loop(
+    text_store: @mutable [u8],
+    arguments: @[|bound_ir|::CallArgument],
+    spill_slot_count: u64,
+    argument_index: u64,
+    stack_slot_index: u64,
+    text_length: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64
+    requires argument_index <= arguments.length && arguments.length <= 65535u64 && stack_slot_index <= argument_index
+    terminates by arguments.length - argument_index
+{
+    let outcome: u64 = match argument_index >= arguments.length || text_length > |text|::REL32_SPAN {
+        true -> text_length,
+        false -> {
+            let argument: |bound_ir|::CallArgument = arguments[argument_index];
+            match argument.target.register == |bound_ir|::PHYS_REG_NONE {
+                false ->
+                    x86_sysv_store_spill_stack_args_loop(
+                        text_store,
+                        arguments,
+                        spill_slot_count,
+                        argument_index + 1u64,
+                        stack_slot_index,
+                        text_length,
+                        workspace
+                    ),
+                true -> {
+                    let next_length: u64 = match {
+                        argument.preg < 16u8 -> text_length,
+                        argument.preg == |bound_ir|::PHYS_REG_NONE && argument.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (argument.spill_slot as u64) <= spill_slot_count -> {
+                            let loaded: u64 = |frames|::emit_spill_load(
+                                text_store,
+                                |bound_ir|::BOUND_ARCH_X86_64,
+                                10u8,
+                                argument.spill_slot,
+                                text_length,
+                                workspace
+                            );
+                            let destination_slot: u64 = stack_slot_index + 1u64;
+                            match destination_slot <= |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT {
+                                true -> |frames|::emit_spill_store(text_store, |bound_ir|::BOUND_ARCH_X86_64, 10u8, destination_slot as u16, loaded, workspace),
+                                false -> |text|::INVALID_OFFSET
+                            }
+                        },
+                        _ -> |text|::INVALID_OFFSET
+                    };
+                    x86_sysv_store_spill_stack_args_loop(
+                        text_store,
+                        arguments,
+                        spill_slot_count,
+                        argument_index + 1u64,
+                        stack_slot_index + 1u64,
+                        next_length,
+                        workspace
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_arm64_call_args(
+    arguments: @[|bound_ir|::CallArgument],
+    allow_fp_args: bool8,
+    argument_index: u64,
+    reg_arg_count: u64,
+    fp_mask: u8
+) -> Arm64CallPlan
+    requires argument_index <= arguments.length && arguments.length <= 65535u64 && reg_arg_count <= argument_index
+    terminates by arguments.length - argument_index
+{
+    let invalid: Arm64CallPlan = Arm64CallPlan { valid: false, reg_arg_count: 0u64, fp_mask: 0u8 };
+    let outcome: Arm64CallPlan = match argument_index >= arguments.length {
+        true -> Arm64CallPlan {
+                valid: reg_arg_count <= 16u64,
+                reg_arg_count: reg_arg_count,
+                fp_mask: fp_mask
+            },
+        false -> {
+            let argument: |bound_ir|::CallArgument = arguments[argument_index];
+            let target_register: u8 = argument.target.register;
+            let width_bytes: u8 = argument.target.bytes;
+            match {
+                target_register == |bound_ir|::PHYS_REG_NONE ->
+                    validate_arm64_call_args(arguments, allow_fp_args, argument_index + 1u64, reg_arg_count, fp_mask),
+                target_register >= CALL_ARG_FP_REG_BASE && target_register < CALL_ARG_FP_REG_LIMIT -> {
+                    let float_register: u8 = target_register - CALL_ARG_FP_REG_BASE;
+                    let float_bit: u8 = 1u8 << float_register;
+                    match allow_fp_args && (width_bytes == 4u8 || width_bytes == 8u8) && (fp_mask & float_bit) == 0u8 && reg_arg_count < 16u64 {
+                        true -> validate_arm64_call_args(arguments, allow_fp_args, argument_index + 1u64, reg_arg_count + 1u64, fp_mask | float_bit),
+                        false -> invalid
+                    }
+                },
+                target_register <= 15u8 && target_register != 8u8 && reg_arg_count < 16u64 ->
+                    validate_arm64_call_args(arguments, allow_fp_args, argument_index + 1u64, reg_arg_count + 1u64, fp_mask),
+                _ -> invalid
+            }
+        }
+    };
+    outcome
+}
+
 // Stage register arguments in a temporary `[sp, sp + prefix)` scratch window
 // while writing outgoing stack arguments directly into the pre-allocated
 // `[caller_sp + target.offset]` slots at `[sp + prefix + target.offset]`.
@@ -188,10 +772,11 @@ machine arm64_store_call_args_loop(
     prefix: u16,
     limit: u32,
     index: u64,
+    register_slot: u64,
     position: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64
-    requires index <= arguments.length && arguments.length <= 65535u64 && (prefix as u32) <= limit
+    requires index <= arguments.length && arguments.length <= 65535u64 && register_slot <= index && (prefix as u32) <= limit
     terminates by arguments.length - index
 {
     let outcome: u64 = match index >= arguments.length || position > |text|::REL32_SPAN {
@@ -213,11 +798,16 @@ machine arm64_store_call_args_loop(
             };
             let next: u64 = match {
                 stacked && offset + (argument.target.bytes as u32) <= limit ->
-                    |frames|::arm64_memory(text_store, false, argument.target.bytes, offset, 31, register_id, loaded),
-                !stacked && index < ((prefix >> 3) as u64) -> |frames|::arm64_memory(text_store, false, 8, (index as u32) << 3, 31, register_id, loaded),
+                    |frames|::arm64_sp_memory(text_store, false, argument.target.bytes, offset, register_id, loaded),
+                !stacked && register_slot < ((prefix >> 3) as u64) ->
+                    |frames|::arm64_memory(text_store, false, 8, (register_slot as u32) << 3, 31, register_id, loaded),
                 _ -> |text|::INVALID_OFFSET
             };
-            arm64_store_call_args_loop(text_store, arguments, spill_slot_count, prefix, limit, index + 1, next, workspace)
+            let next_register_slot: u64 = match stacked {
+                true -> register_slot,
+                false -> register_slot + 1u64
+            };
+            arm64_store_call_args_loop(text_store, arguments, spill_slot_count, prefix, limit, index + 1, next_register_slot, next, workspace)
         }
     };
     outcome
@@ -226,22 +816,41 @@ machine arm64_store_call_args_loop(
 machine arm64_load_call_args_loop(
     text_store: @mutable [u8],
     arguments: @[|bound_ir|::CallArgument],
+    allow_fp_args: bool8,
+    prefix: u16,
     index: u64,
+    register_slot: u64,
     position: u64
 ) -> u64
-    requires index <= arguments.length && arguments.length <= 65535u64
+    requires index <= arguments.length && arguments.length <= 65535u64 && register_slot <= index
     terminates by arguments.length - index
 {
     let outcome: u64 = match index >= arguments.length || position > |text|::REL32_SPAN {
         true -> position,
         false -> {
-            let register_id: u8 = arguments[index].target.register;
+            let argument: |bound_ir|::CallArgument = arguments[index];
+            let register_id: u8 = argument.target.register;
             match {
-                register_id == |bound_ir|::PHYS_REG_NONE -> position,
-                register_id > 15 || register_id == 8 -> |text|::INVALID_OFFSET,
+                register_id == |bound_ir|::PHYS_REG_NONE ->
+                    arm64_load_call_args_loop(text_store, arguments, allow_fp_args, prefix, index + 1u64, register_slot, position),
+                register_slot >= ((prefix >> 3u16) as u64) -> |text|::INVALID_OFFSET,
+                register_id >= CALL_ARG_FP_REG_BASE && register_id < CALL_ARG_FP_REG_LIMIT ->
+                    match allow_fp_args && (argument.target.bytes == 4u8 || argument.target.bytes == 8u8) {
+                        false -> |text|::INVALID_OFFSET,
+                        true -> {
+                            let float_register: u32 = (register_id - CALL_ARG_FP_REG_BASE) as u32;
+                            let load_word: u32 = match argument.target.bytes == 8u8 {
+                                true -> ARM64_OPC_LDR_D_OFF | (((register_slot as u32) & 4095u32) << 10u32) | (31u32 << 5u32) | float_register,
+                                false -> ARM64_OPC_LDR_S_OFF | ((((register_slot as u32) << 1u32) & 4095u32) << 10u32) | (31u32 << 5u32) | float_register
+                            };
+                            let next: u64 = |text|::append_u32_le_text(load_word, position, text_store);
+                            arm64_load_call_args_loop(text_store, arguments, allow_fp_args, prefix, index + 1u64, register_slot + 1u64, next)
+                        }
+                    },
+                register_id > 15u8 || register_id == 8u8 -> |text|::INVALID_OFFSET,
                 _ -> {
-                    let next: u64 = |frames|::arm64_memory(text_store, true, 8, (index as u32) << 3, 31, register_id, position);
-                    arm64_load_call_args_loop(text_store, arguments, index + 1, next)
+                    let next: u64 = |frames|::arm64_memory(text_store, true, 8, (register_slot as u32) << 3, 31, register_id, position);
+                    arm64_load_call_args_loop(text_store, arguments, allow_fp_args, prefix, index + 1u64, register_slot + 1u64, next)
                 }
             }
         }
@@ -282,7 +891,7 @@ machine prepare_result_address(
     let out_bytes: u64 = scratch.current_outgoing_bytes;
     let outcome: u64 = match {
         position > |text|::REL32_SPAN || instruction.opcode != |machine_forms|::OP_CALL_DIRECT || instruction.high_result.present -> |text|::INVALID_OFFSET,
-        out_bytes > 512 || slots > 510 || instruction.result_storage_bytes == 0 || (instruction.result_storage_bytes as u64) + shadow + out_bytes > slots * 8 ->
+        shadow > 32u64 || out_bytes > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT || slots > |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT || instruction.result_storage_bytes == 0 || (instruction.result_storage_bytes as u64) + shadow + out_bytes > slots * 8u64 ->
             |text|::INVALID_OFFSET,
         arch == |bound_ir|::BOUND_ARCH_X86_64 && hidden < 16 && shadow <= 32 -> frame_address(text, arch, hidden, shadow + out_bytes, position, scratch),
         arch == |bound_ir|::BOUND_ARCH_AARCH64 && hidden < 31 && shadow == 0 -> frame_address(text, arch, hidden, out_bytes, position, scratch),
@@ -296,6 +905,7 @@ machine emit_call_arg_marshaling(
     target_arch: u8,
     layout: |bound_ir|::ScalarCallLayout,
     opcode: u8,
+    allow_fp_args: bool8,
     outgoing: u16,
     arguments: @[|bound_ir|::CallArgument],
     spill_slot_count: u64,
@@ -307,51 +917,220 @@ machine emit_call_arg_marshaling(
         true -> text_len,
         false -> {
             let bank: u64 = layout.register_count;
+            let fp_allowed: bool8 = allow_fp_args && opcode == |machine_forms|::OP_CALL_EXTERNAL;
             match bank == 0 || bank > 8 || arg_count > 65535u64 || (arg_count > bank && opcode != |machine_forms|::OP_CALL_DIRECT && opcode != |machine_forms|::OP_CALL_EXTERNAL)
                     || layout.shadow_bytes > 32 || text_len > |text|::REL32_SPAN {
                 true -> |text|::INVALID_OFFSET,
                 false ->
                     match {
                         target_arch == |bound_ir|::BOUND_ARCH_X86_64 -> {
-                            let registers: u64 = match arg_count > bank {
-                                true -> bank,
-                                false -> arg_count
-                            };
-                            let shadow_slots: u64 = (layout.shadow_bytes as u64) >> 3u64;
-                            let stack_count: u64 = arg_count - registers;
-                            let need_out_bytes: u64 = stack_count * 8u64;
-                            let out_fits: bool8 = stack_count == 0u64 || (need_out_bytes <= workspace.current_outgoing_bytes && shadow_slots + stack_count <= spill_slot_count);
-                            match registers > 8 || shadow_slots > 4u64 || !out_fits {
-                                true -> |text|::INVALID_OFFSET,
-                                false -> {
-                                    let after_reg_stack: u64 = match stack_count == 0u64 {
-                                        true -> text_len,
-                                        false -> x86_store_reg_stack_args_loop(text_store, arguments, shadow_slots, registers, registers, text_len, workspace)
+                            let mode: u8 = x86_scan_fp_mode(arguments, fp_allowed, 0u64, false);
+                            match {
+                                mode == X86_ARG_SCAN_INVALID -> |text|::INVALID_OFFSET,
+                                mode == X86_ARG_SCAN_PURE_INT -> {
+                                    let registers: u64 = match arg_count > bank {
+                                        true -> bank,
+                                        false -> arg_count
                                     };
-                                    let after_push: u64 = x86_push_call_args_loop(
-                                        text_store,
-                                        arguments,
-                                        spill_slot_count,
-                                        0,
-                                        registers,
-                                        0,
-                                        after_reg_stack,
-                                        workspace
-                                    );
-                                    let after_pop: u64 = x86_pop_call_args_loop(text_store, layout, registers, after_push, workspace);
-                                    match stack_count == 0u64 {
-                                        true -> after_pop,
-                                        false ->
-                                            x86_store_spill_stack_args_loop(
+                                    let shadow_slots: u64 = (layout.shadow_bytes as u64) >> 3u64;
+                                    let stack_count: u64 = arg_count - registers;
+                                    let need_out_bytes: u64 = stack_count * 8u64;
+                                    let out_fits: bool8 = stack_count == 0u64 || (need_out_bytes <= workspace.current_outgoing_bytes && shadow_slots + stack_count <= spill_slot_count);
+                                    match registers > 8 || shadow_slots > 4u64 || !out_fits {
+                                        true -> |text|::INVALID_OFFSET,
+                                        false -> {
+                                            let after_reg_stack: u64 = match stack_count == 0u64 {
+                                                true -> text_len,
+                                                false ->
+                                                    x86_store_reg_stack_args_loop(
+                                                        text_store,
+                                                        arguments,
+                                                        shadow_slots,
+                                                        registers,
+                                                        registers,
+                                                        text_len,
+                                                        workspace
+                                                    )
+                                            };
+                                            let after_push: u64 = x86_push_call_args_loop(
                                                 text_store,
                                                 arguments,
                                                 spill_slot_count,
-                                                shadow_slots,
+                                                0,
                                                 registers,
-                                                registers,
-                                                after_pop,
+                                                0,
+                                                after_reg_stack,
                                                 workspace
-                                            )
+                                            );
+                                            let after_pop: u64 = x86_pop_call_args_loop(text_store, layout, registers, after_push, workspace);
+                                            match stack_count == 0u64 {
+                                                true -> after_pop,
+                                                false ->
+                                                    x86_store_spill_stack_args_loop(
+                                                        text_store,
+                                                        arguments,
+                                                        spill_slot_count,
+                                                        shadow_slots,
+                                                        registers,
+                                                        registers,
+                                                        after_pop,
+                                                        workspace
+                                                    )
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    let is_win64: bool8 = layout.shadow_bytes == 32u16;
+                                    let is_sysv: bool8 = layout.shadow_bytes == 0u16;
+                                    let abi_ok: bool8 = (is_win64 && bank == 4u64) || (is_sysv && bank <= 6u64);
+                                    match !abi_ok {
+                                        true -> |text|::INVALID_OFFSET,
+                                        false -> {
+                                            let plan: X86FpCallPlan = validate_x86_fp_call_args(
+                                                arguments,
+                                                spill_slot_count,
+                                                bank,
+                                                is_win64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u8
+                                            );
+                                            let shadow_slots: u64 = (layout.shadow_bytes as u64) >> 3u64;
+                                            match !plan.valid || shadow_slots > 4u64 || plan.int_reg_count > arg_count || plan.int_reg_count > 8u64
+                                                    || plan.stack_count > arg_count || plan.fp_reg_count == 0u64 || plan.fp_reg_count > 8u64 {
+                                                true -> |text|::INVALID_OFFSET,
+                                                false -> {
+                                                    let need_out_bytes: u64 = plan.stack_count * 8u64;
+                                                    let out_fits: bool8 = plan.stack_count == 0u64 || (need_out_bytes <= workspace.current_outgoing_bytes
+                                                        && shadow_slots + plan.stack_count <= spill_slot_count);
+                                                    match !out_fits {
+                                                        true -> |text|::INVALID_OFFSET,
+                                                        false ->
+                                                            match is_win64 {
+                                                                true -> {
+                                                                    let reg_count: u64 = plan.int_reg_count;
+                                                                    let after_reg_stack: u64 = match plan.stack_count == 0u64 {
+                                                                        true -> text_len,
+                                                                        false ->
+                                                                            x86_store_reg_stack_args_loop(
+                                                                                text_store,
+                                                                                arguments,
+                                                                                shadow_slots,
+                                                                                reg_count,
+                                                                                reg_count,
+                                                                                text_len,
+                                                                                workspace
+                                                                            )
+                                                                    };
+                                                                    let after_fp: u64 = x86_load_fp_args_loop(
+                                                                        text_store,
+                                                                        arguments,
+                                                                        0u64,
+                                                                        after_reg_stack,
+                                                                        workspace
+                                                                    );
+                                                                    let after_push: u64 = x86_push_call_args_loop(
+                                                                        text_store,
+                                                                        arguments,
+                                                                        spill_slot_count,
+                                                                        0u64,
+                                                                        reg_count,
+                                                                        0u64,
+                                                                        after_fp,
+                                                                        workspace
+                                                                    );
+                                                                    let after_pop: u64 = x86_pop_call_args_loop(
+                                                                        text_store,
+                                                                        layout,
+                                                                        reg_count,
+                                                                        after_push,
+                                                                        workspace
+                                                                    );
+                                                                    match plan.stack_count == 0u64 {
+                                                                        true -> after_pop,
+                                                                        false ->
+                                                                            x86_store_spill_stack_args_loop(
+                                                                                text_store,
+                                                                                arguments,
+                                                                                spill_slot_count,
+                                                                                shadow_slots,
+                                                                                reg_count,
+                                                                                reg_count,
+                                                                                after_pop,
+                                                                                workspace
+                                                                            )
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    let after_reg_stack: u64 = match plan.stack_count == 0u64 {
+                                                                        true -> text_len,
+                                                                        false ->
+                                                                            x86_sysv_store_reg_stack_args_loop(
+                                                                                text_store,
+                                                                                arguments,
+                                                                                0u64,
+                                                                                0u64,
+                                                                                text_len,
+                                                                                workspace
+                                                                            )
+                                                                    };
+                                                                    let after_fp: u64 = x86_load_fp_args_loop(
+                                                                        text_store,
+                                                                        arguments,
+                                                                        0u64,
+                                                                        after_reg_stack,
+                                                                        workspace
+                                                                    );
+                                                                    let after_push: u64 = match plan.int_reg_count == 0u64 {
+                                                                        true -> after_fp,
+                                                                        false ->
+                                                                            x86_sysv_push_int_reg_args_loop(
+                                                                                text_store,
+                                                                                arguments,
+                                                                                spill_slot_count,
+                                                                                0u64,
+                                                                                0u64,
+                                                                                after_fp,
+                                                                                workspace
+                                                                            )
+                                                                    };
+                                                                    let after_pop: u64 = x86_pop_call_args_loop(
+                                                                        text_store,
+                                                                        layout,
+                                                                        plan.int_reg_count,
+                                                                        after_push,
+                                                                        workspace
+                                                                    );
+                                                                    let after_spills: u64 = match plan.stack_count == 0u64 {
+                                                                        true -> after_pop,
+                                                                        false ->
+                                                                            x86_sysv_store_spill_stack_args_loop(
+                                                                                text_store,
+                                                                                arguments,
+                                                                                spill_slot_count,
+                                                                                0u64,
+                                                                                0u64,
+                                                                                after_pop,
+                                                                                workspace
+                                                                            )
+                                                                    };
+                                                                    match after_spills > |text|::REL32_SPAN {
+                                                                        true -> after_spills,
+                                                                        false -> {
+                                                                            // SysV AMD64 variadic ABI: AL carries the count of XMM argument registers (0..8).
+                                                                            let mov_eax_fp_count: [u8; 5] = [0xB8u8, plan.fp_reg_count as u8, 0u8, 0u8, 0u8];
+                                                                            |text|::append_text_slice(@mov_eax_fp_count[..], 5u64, after_spills, text_store)
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -359,16 +1138,32 @@ machine emit_call_arg_marshaling(
                         (outgoing & 15) != 0 || (outgoing > 0 && ((outgoing as u64) > workspace.current_outgoing_bytes || ((outgoing as u64) >> 3u64) > spill_slot_count)) ->
                             |text|::INVALID_OFFSET,
                         _ -> {
-                            let prefix: u16 = match {
-                                arg_count <= 4 -> 32,
-                                arg_count <= 8 -> 64,
-                                _ -> 128
-                            };
-                            let limit: u32 = (prefix as u32) + (outgoing as u32);
-                            let reserved: u64 = |frames|::arm64_adjust_sp(text_store, false, prefix as u64, text_len);
-                            let stored: u64 = arm64_store_call_args_loop(text_store, arguments, spill_slot_count, prefix, limit, 0, reserved, workspace);
-                            let loaded: u64 = arm64_load_call_args_loop(text_store, arguments, 0, stored);
-                            |frames|::arm64_adjust_sp(text_store, true, prefix as u64, loaded)
+                            let arm64_plan: Arm64CallPlan = validate_arm64_call_args(arguments, fp_allowed, 0u64, 0u64, 0u8);
+                            match !arm64_plan.valid {
+                                true -> |text|::INVALID_OFFSET,
+                                false -> {
+                                    let prefix: u16 = match {
+                                        arg_count <= 4u64 && arm64_plan.reg_arg_count <= 4u64 -> 32u16,
+                                        arg_count <= 8u64 && arm64_plan.reg_arg_count <= 8u64 -> 64u16,
+                                        _ -> 128u16
+                                    };
+                                    let limit: u32 = (prefix as u32) + (outgoing as u32);
+                                    let reserved: u64 = |frames|::arm64_adjust_sp(text_store, false, prefix as u64, text_len);
+                                    let stored: u64 = arm64_store_call_args_loop(
+                                        text_store,
+                                        arguments,
+                                        spill_slot_count,
+                                        prefix,
+                                        limit,
+                                        0u64,
+                                        0u64,
+                                        reserved,
+                                        workspace
+                                    );
+                                    let loaded: u64 = arm64_load_call_args_loop(text_store, arguments, fp_allowed, prefix, 0u64, 0u64, stored);
+                                    |frames|::arm64_adjust_sp(text_store, true, prefix as u64, loaded)
+                                }
+                            }
                         }
                     }
             }
