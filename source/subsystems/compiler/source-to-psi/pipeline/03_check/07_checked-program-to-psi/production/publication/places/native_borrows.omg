@@ -16,16 +16,20 @@ use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 
 // Finds the published structural type ID for an existing structural place ID
-// (either an operation result in `structural_places` or a machine parameter in
+// (either an operation result in `struct_op_results` or a formal parameter in
+// the current machine's `[first_storage..end_storage]` slice of
 // `structural_params`). Returns 0 if not found.
 machine published_place_structural_type(
     input: @|canonical_publish|::CanonicalPublishInput,
-    place_id: u64
+    place_id: u64,
+    first_storage: u64,
+    end_storage: u64
 ) -> u64 {
     let from_places: u64 = scan_places(input, place_id, 0u64);
-    let outcome: u64 = match from_places != 0u64 {
-        true -> from_places,
-        false -> scan_params(input, place_id, 0u64)
+    let outcome: u64 = match {
+        from_places != 0u64 -> from_places,
+        first_storage > end_storage || end_storage > input.structural_param_count || end_storage > input.structural_params.length -> 0u64,
+        _ -> scan_params(input, place_id, first_storage, end_storage)
     };
     outcome
 
@@ -47,16 +51,18 @@ machine published_place_structural_type(
     machine scan_params(
         input: @|canonical_publish|::CanonicalPublishInput,
         target_place: u64,
-        index: u64
+        index: u64,
+        limit: u64
     ) -> u64
-        terminates by input.structural_param_count -| index
+        requires limit <= input.structural_params.length
+        requires index <= limit
+        terminates by limit - index
     {
-        let outcome: u64 = match {
-            index >= input.structural_param_count || index >= input.structural_params.length -> 0u64,
+        transition {
+            index == limit -> 0u64,
             input.structural_params[index].place_id == target_place -> input.structural_params[index].structural_type,
-            _ -> scan_params(input, target_place, index + 1u64)
-        };
-        outcome
+            _ -> scan_params(input, target_place, index + 1u64, limit)
+        }
     }
 }
 
@@ -334,7 +340,12 @@ public machine emit_upgrade_mutability_op(
                     false -> source_place.seg_count
                 };
                 let root_ref_ok: bool8 = match ends_referent && arg_seg_count == 0u32 {
-                    true -> is_shared_reference_type_for(@ws.input, published_place_structural_type(@ws.input, source_place.id), dest_shape.referent),
+                    true ->
+                        is_shared_reference_type_for(
+                            @ws.input,
+                            published_place_structural_type(@ws.input, source_place.id, current_state.first_storage, current_state.end_storage),
+                            dest_shape.referent
+                        ),
                     false -> true
                 };
                 match !root_ref_ok {
