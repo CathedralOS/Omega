@@ -1,7 +1,10 @@
-// Count silent fallbacks and optimization caps in Rust and Omega identifiers.
+// Count silent fallbacks, optimization caps and fixed-capacity declarations.
 
 use bootstrap_subset.omg as subset;
+use dynamic_storage.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/text_list.omg;
 
 machine skip_ident(
     text: @[u8],
@@ -330,5 +333,107 @@ public machine count_performance_fallbacks_omega(
                 }
         };
         outcome
+    }
+}
+
+// Match declarations only. U32_MAX*, I64_MAX*, WASM_SPEC_* and CODE_LIMIT_U32
+// fall outside these prefixes. Exempt numeric maxima and their carrier aliases
+// exactly: a name like MAX_U32_ID_WORDS can still impose an arbitrary ceiling.
+machine is_fixed_capacity_name(
+    name: @[u8]
+) -> bool8
+    reaches none
+{
+    let candidate: bool8 = |byte_buffer|::bytes_starts_with(name, "MAX_") || |byte_buffer|::bytes_starts_with(name, "CANONICAL_MAX_") || |byte_buffer|::bytes_starts_with(
+        name,
+        "TIER_"
+    );
+    candidate && !(|byte_buffer|::bytes_equal(name, "MAX_U8") || |byte_buffer|::bytes_equal(name, "MAX_U16") || |byte_buffer|::bytes_equal(name, "MAX_U32")
+        || |byte_buffer|::bytes_equal(name, "MAX_U64") || |byte_buffer|::bytes_equal(name, "MAX_I64") || |byte_buffer|::bytes_equal(name, "MAX_U128")
+        || |byte_buffer|::bytes_equal(name, "MAX_U8_AS_U64") || |byte_buffer|::bytes_equal(name, "MAX_U16_AS_U32") || |byte_buffer|::bytes_equal(
+        name,
+        "MAX_U16_AS_U64"
+    ) || |byte_buffer|::bytes_equal(name, "MAX_U32_AS_U64") || |byte_buffer|::bytes_equal(name, "MAX_U32_U64") || |byte_buffer|::bytes_equal(
+        name,
+        "MAX_I32_U64"
+    ) || |byte_buffer|::bytes_equal(name, "MAX_I64_AS_U64") || |byte_buffer|::bytes_equal(name, "MAX_U64_VAL") || |byte_buffer|::bytes_equal(
+        name,
+        "MAX_U64_VALUE"
+    ) || |byte_buffer|::bytes_equal(name, "MAX_U32_SENTINEL") || |byte_buffer|::bytes_equal(name, "MAX_U32_INDEX") || |byte_buffer|::bytes_equal(
+        name,
+        "MAX_U64_ALIGN"
+    ) || |byte_buffer|::bytes_equal(name, "MAX_U64_SECONDS_FOR_NANOS") || |byte_buffer|::bytes_equal(name, "MAX_U16_VREG_LIMIT") || |byte_buffer|::bytes_equal(
+        name,
+        "MAX_U32_SLOT_ENTRIES"
+    ) || |byte_buffer|::bytes_equal(name, "MAX_U32_SLOTS") || |byte_buffer|::bytes_equal(name, "MAX_U32_DEPS") || |byte_buffer|::bytes_equal(
+        name,
+        "MAX_U32_ENTRY_INDEX"
+    ))
+}
+
+public machine collect_fixed_capacity(
+    source: @[u8],
+    relative_path: @[u8],
+    counts: @mutable |dynamic_storage|::CountMap
+)
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Avoid tokenizing files without candidate names. The subset lexer skips
+    // nested comments and keeps quoted text (including raw strings) intact.
+    let candidate: bool8 = |byte_buffer|::bytes_contains(source, "MAX_") || |byte_buffer|::bytes_contains(source, "TIER_");
+    transition candidate {
+        false -> {},
+        true -> collect_tokens(source, relative_path, counts)
+    }
+
+    machine collect_tokens(
+        text: @[u8],
+        path: @[u8],
+        output: @mutable |dynamic_storage|::CountMap
+    )
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let tokens: |text_list|::TextList = |subset|::import_tokens(text);
+        scan(@tokens, 1u64, path, output);
+        |text_list|::text_list_release(move tokens);
+    }
+
+    machine scan(
+        tokens: @|text_list|::TextList,
+        index: u64,
+        path: @[u8],
+        output: @mutable |dynamic_storage|::CountMap
+    )
+        requires index > 0u64
+        terminates?
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let finished: bool8 = index >= |text_list|::text_list_count(tokens);
+        match finished {
+            true -> {},
+            false -> {
+                let name: @[u8] = |text_list|::text_list_at(tokens, index);
+                match |byte_buffer|::bytes_equal(|text_list|::text_list_at(tokens, index - 1u64), "const") && is_fixed_capacity_name(name) {
+                    false -> {},
+                    true -> {
+                        // A removal cannot pay for a different symbol in the same file.
+                        mutable key: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(path);
+                        |byte_buffer|::buffer_append_bytes(@mutable key, "::");
+                        |byte_buffer|::buffer_append_bytes(@mutable key, name);
+                        |dynamic_storage|::count_map_add(output, |byte_buffer|::buffer_as_bytes(@key), 1u64);
+                        |byte_buffer|::buffer_release(move key);
+                    }
+                };
+            }
+        };
+        transition finished {
+            true -> {},
+            false -> scan(tokens, index + 1u64, path, output)
+        }
     }
 }
