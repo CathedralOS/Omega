@@ -360,6 +360,13 @@ fn policy_review_is_closed_under_direct_calls_and_cannot_enter_callbacks() {
     };
     module.machines[3].blocks[0].operations = vec![operation.clone()].into();
     assert_eq!(package_policies(&module).unwrap(), vec![root]);
+    operation.kind = OperationKind::StructuralCaseMembership {
+        source: semantic_vocabulary::PlaceId::new(1).unwrap(),
+        path: Vec::new(),
+        case: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
+    };
+    module.machines[3].blocks[0].operations = vec![operation.clone()].into();
+    assert_eq!(package_policies(&module).unwrap(), vec![root]);
     operation.kind = OperationKind::RegisterAccess {
         service: None,
         event: terminal_psi::RegisterAccessEvent::CpuPause,

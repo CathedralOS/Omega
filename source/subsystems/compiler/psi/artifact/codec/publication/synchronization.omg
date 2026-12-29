@@ -295,6 +295,7 @@ public machine is_policy_wire_operation(
         46u8 -> true, // StructuralScalarFieldStore (unchecked)
         50u8 -> true, // CallStructuralWithScalarArguments
         62u8 -> true, // PrimitiveScalarRead (root-only)
+        66u8 -> true, // StructuralCaseMembership
         68u8 -> true, // EstablishRecord
         69u8 -> true, // EstablishReference (no offset)
         70u8 -> true, // ReleaseReference (root)

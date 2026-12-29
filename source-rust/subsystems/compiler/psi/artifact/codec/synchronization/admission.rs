@@ -476,6 +476,7 @@ fn policy_operation(kind: &OperationKind) -> bool {
                 | PrimitiveScalarRead { .. }
                 | ReleaseReference { .. }
                 | StoreStructuralField { .. }
+                | StructuralCaseMembership { .. }
                 | StructuralLeafCopy { .. }
                 | StructuralScalarFieldStore { .. }
                 | WriteOnlyPrimitiveStore { .. }
