@@ -73,6 +73,7 @@ use {syntax_trees_text}/storage/relocation.omg;
 use arguments/build_inputs.omg as capture;
 use {omega_interpreter}/memory/storage.omg;
 use project_build/planning/activation.omg;
+use project_build/planning/hosted_activation.omg;
 use {pm_bundled_build_store}/member.omg;
 use project_build/planning/check_subject.omg as subject;
 use {cli_options}/subcommands.omg as tokens;
@@ -3263,7 +3264,7 @@ machine follow(
             |plan_core|::BuildInputResult::Activation {
                 machine_id: machine_id,
                 written: written,
-                result: blocks? |activation|::answer_files(
+                result: blocks? |hosted_activation|::answer_files(
                     result,
                     @buffers.directories,
                     descriptors,
@@ -9253,7 +9254,7 @@ machine drive_root_build_query(
                         root_vm,
                         buffers
                     );
-                    let resumed: |initial|::Invocation = blocks? |activation|::answer_files(
+                    let resumed: |initial|::Invocation = blocks? |hosted_activation|::answer_files(
                         reply,
                         @buffers.directories,
                         descriptors,

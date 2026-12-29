@@ -28,7 +28,7 @@ use {build_entry}/activation/returned_providers.omg;
 use project_build/planning/provider_declarations.omg as providers;
 use project_build/planning/calling_policy_check.omg as calling_policies;
 use {build_entry}/activation/calling_policy.omg as calling_policy_exec;
-use arguments/build_inputs.omg as capture;
+use arguments/build_arguments.omg;
 use {omega_interpreter}/memory/storage.omg;
 use project_build/planning/activation.omg;
 use {pm_bundled_build_store}/member.omg;
@@ -706,7 +706,7 @@ public machine advance(
     candidates: @|children|::Workspace,
     target: u8,
     chain: @mutable |successor|::ClosedChain,
-    arguments: @|capture|::BuildArguments,
+    arguments: @|build_arguments|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
     additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
@@ -838,7 +838,7 @@ public machine evaluate_child(
     plan_buffers: @|planner|::DynamicPlanBuffers,
     candidates: @|children|::Workspace,
     target: u8,
-    arguments: @|capture|::BuildArguments,
+    arguments: @|build_arguments|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
     additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
@@ -927,7 +927,7 @@ machine evaluate_retained(
     validated: @|planner|::ValidatedBuildPlan,
     plan_buffers: @|planner|::DynamicPlanBuffers,
     candidates: @|children|::Workspace,
-    arguments: @|capture|::BuildArguments,
+    arguments: @|build_arguments|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
     additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
@@ -990,7 +990,7 @@ machine evaluate_captured(
     validated: @|planner|::ValidatedBuildPlan,
     plan_buffers: @|planner|::DynamicPlanBuffers,
     candidates: @|children|::Workspace,
-    arguments: @|capture|::BuildArguments,
+    arguments: @|build_arguments|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
     additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
@@ -1065,7 +1065,7 @@ machine evaluate_stage(
     validated: @|planner|::ValidatedBuildPlan,
     plan_buffers: @|planner|::DynamicPlanBuffers,
     candidates: @|children|::Workspace,
-    arguments: @|capture|::BuildArguments,
+    arguments: @|build_arguments|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
     additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
@@ -1141,7 +1141,7 @@ machine evaluate_stage(
 public machine activate_stage(
     host: u8,
     plan: @|planner|::SelectedStage,
-    arguments: @|capture|::BuildArguments,
+    arguments: @|build_arguments|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     additional: @|packed|::Block,
     additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
@@ -2168,7 +2168,7 @@ public machine check_snapshot(
         bound_pool,
         checked
     );
-    let outcome: |bound|::Preparation = match prepared in |bound|::Preparation::Ready {
+    let selected: |bound|::Preparation = match prepared in |bound|::Preparation::Ready {
         false -> prepared,
         true ->
             |bound|::select_entry(
@@ -2185,6 +2185,10 @@ public machine check_snapshot(
                 plan_buffers,
                 checked
             )
+    };
+    let outcome: |bound|::Preparation = match selected in |bound|::Preparation::Ready {
+        false -> selected,
+        true -> check_selected_entry_unsafe(product, @checked.verdict)
     };
     outcome
 }
@@ -2263,7 +2267,7 @@ machine prepare_snapshot(
                             |build_sources|::extra_members_release(move extras);
                             match {
                                 !resolved_ok -> |bound|::Preparation::InvalidSources,
-                                !(lower_resolved(pages, additional, |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings), typed_pages, prepared_pages, scratch, |dynamic_buffer|::as_slice::<u8>(product_pool), checked) in ProductStep::Ready) ->
+                                !(lower_resolved_with_children(pages, additional, |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings), typed_pages, prepared_pages, scratch, |dynamic_buffer|::as_slice::<u8>(product_pool), RetainedChildren::Present { retained: children }, RetainedPackages::Present { packages_bufs: @$package_buffers }, checked) in ProductStep::Ready) ->
                                     |bound|::Preparation::InvalidSources,
                                 _ -> {
                                     let loaded: SourceCheck = load_entry_from_slabs(@pages.entry_binding, @$typed_pages, @$prepared_pages, checked);

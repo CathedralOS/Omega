@@ -1,5 +1,10 @@
+use arguments/build_arguments.omg;
 use arguments/build_inputs.omg as capture;
 use project_build/inputs/build_inputs.omg as inventory;
+use project_build/planning/bound_product.omg as bound;
+use project_build/planning/project_plan.omg as plan_core;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
@@ -418,6 +423,58 @@ public machine test_capture_grows_without_losing_prior_source_bytes()
             check(bytes.length >= 65548u64 && bytes[5] == 65u8 && bytes[6] == 98u8);
             check(captured.used == 65548u64 && captured.files[1].source.start == 11u64);
             |dynamic_buffer|::release::<u8>(move pool);
+        }
+    };
+}
+
+public machine test_check_selected_entry_unsafe_twins()
+    satisfies CapturedSourceTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let empty_args: |build_arguments|::BuildArguments = |build_arguments|::BuildArguments { .. };
+    check(empty_args.cursor.count == 0u64);
+    match |pages|::allocate_zeroed::<|bound|::Workspace>(1u64) {
+        |pages|::ZeroedAllocation::Failed -> check(false),
+        |pages|::ZeroedAllocation::Ready { storage as owned_product } -> {
+            mutable product_storage: |pages|::PageBuffer<|bound|::Workspace> = move owned_product;
+            let slots: @mutable [|bound|::Workspace] = |pages|::as_mut_slice::<|bound|::Workspace>(@mutable product_storage);
+            match slots.length == 0u64 {
+                true -> check(false),
+                false ->
+                    match |verdict|::verdict_create() {
+                        |verdict|::VerdictCreateOutcome::Failed -> check(false),
+                        |verdict|::VerdictCreateOutcome::Ok { verdict as owned_proof } -> {
+                            mutable proof: |verdict|::CheckedProgramVerdict = move owned_proof;
+                            proof.admitted = true;
+                            let rw_bits: u8 = |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE;
+                            |verdict|::set_machine_unsafe_atoms(@mutable proof, 0u64, |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ, rw_bits);
+
+                            slots[0u64].planning.validated.product_kind = |planner|::PRODUCT_KIND_APPLICATION;
+                            slots[0u64].machine_id = 1u64;
+
+                            // Negative twin 1: missing all unsafe opt-ins refuses fail-closed.
+                            slots[0u64].enabled_unsafe_atoms = 0u8;
+                            check(|plan_core|::check_selected_entry_unsafe(@slots[0u64], @proof) in |bound|::Preparation::UnauthorizedUnsafe);
+
+                            // Negative twin 2: partial unsafe opt-in (missing write atom) refuses fail-closed.
+                            slots[0u64].enabled_unsafe_atoms = |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ;
+                            check(|plan_core|::check_selected_entry_unsafe(@slots[0u64], @proof) in |bound|::Preparation::UnauthorizedUnsafe);
+
+                            // Positive twin: full required unsafe opt-in admits the selected entry.
+                            slots[0u64].enabled_unsafe_atoms = rw_bits;
+                            check(|plan_core|::check_selected_entry_unsafe(@slots[0u64], @proof) in |bound|::Preparation::Ready);
+
+                            // Non-application products defer to package-level unsafe admission.
+                            slots[0u64].planning.validated.product_kind = |planner|::PRODUCT_KIND_PACKAGE;
+                            slots[0u64].enabled_unsafe_atoms = 0u8;
+                            check(|plan_core|::check_selected_entry_unsafe(@slots[0u64], @proof) in |bound|::Preparation::Ready);
+
+                            |verdict|::verdict_release(move proof);
+                        }
+                    }
+            };
+            |pages|::release_plain::<|bound|::Workspace>(move product_storage);
         }
     };
 }
