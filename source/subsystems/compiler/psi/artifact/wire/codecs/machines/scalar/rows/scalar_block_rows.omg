@@ -880,8 +880,7 @@ machine read_exit(
             dispatch.count != 0
         },
         bytes[offset] == |terminator|::TAG_INVOKE_NO_NORMAL -> {
-            match index < sites.length && end < operations.length && |sets|::empty(locals.roots) && |sets|::empty(locals.decomposed) && locals.discard == 0
-                    && locals.open_reference == 0 {
+            match index < sites.length && end < operations.length && |sets|::empty(locals.decomposed) && locals.discard == 0 && locals.open_reference == 0 {
                 true ->
                     read_invoke(
                         bytes,

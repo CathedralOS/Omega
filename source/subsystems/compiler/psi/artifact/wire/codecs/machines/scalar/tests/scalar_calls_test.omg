@@ -29,6 +29,10 @@ use codecs/machines/scalar/calls/scalar_call_operands.omg as call_operands;
 use codecs/machines/scalar/calls/scalar_range_evidence.omg as range_evidence;
 use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
 use codecs/machines/scalar/tests/scalar_test_support.omg as support;
+use codecs/machines/records/record_obligations.omg as obligations;
+use codecs/machines/scalar/rows/scalar_crash_routes.omg as crash_routes;
+use {psi_wire_terminator_wire}/terminator_wire.omg as terminator;
+use {wire}/codec_bytes.omg;
 
 public machine test_call_retains_the_index_and_proof_of_the_selected_record()
     satisfies ScalarCallsTests::run
@@ -2810,5 +2814,245 @@ public machine test_unbounded_call_site_distinctness_and_formations_scratch_twin
                 fill_distinct_sites(rows, index + 1u64)
             }
         };
+    }
+}
+
+// Positive + fail-closed negative twins for:
+// - SG3 (`record_inputs::argument_disjoint`): copyable (`MULTIPLICITY_UNRESTRICTED`)
+//   by-value owned arguments coexist read-only with same-place copyable owned and
+//   shared-borrow arguments, while mutable/write-only borrows and affine owned moves
+//   still fail closed on overlapping ranges.
+// - SG2 (`scalar_block_rows::read_blocks` on `TAG_INVOKE_NO_NORMAL`): live non-copy
+//   affine roots in `locals.roots` are permitted across unconditionally-crashing
+//   `InvokeNoNormal` and cleared on block close, while `ReturnUnit` with live affine
+//   roots, `locals.discard != 0`, and `locals.open_reference != 0` still fail closed.
+public machine test_invoke_no_normal_affine_roots_and_copyable_argument_disjoint_twins()
+    satisfies ScalarCallsTests::run
+    crashes? Trap
+{
+    let copy_owned: |inputs|::Input = |inputs|::Input {
+        place: 1u64,
+        count: 2u64,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    let copy_shared: |inputs|::Input = |inputs|::Input {
+        place: 1u64,
+        count: 2u64,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    let mut_borrow: |inputs|::Input = |inputs|::Input {
+        place: 1u64,
+        count: 2u64,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    let write_only: |inputs|::Input = |inputs|::Input {
+        place: 1u64,
+        count: 2u64,
+        access: |tags|::ACCESS_WRITE_ONLY_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    let affine_owned: |inputs|::Input = |inputs|::Input {
+        place: 1u64,
+        count: 2u64,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    let affine_shared: |inputs|::Input = |inputs|::Input {
+        place: 1u64,
+        count: 2u64,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+
+    // Prior = copy_owned: (copy, copy) and (copy, @copy) accept; mutable/write-only/affine reject.
+    mutable store_copy: |support|::RecordTableStore;
+    mutable span_copy: |inputs|::Span;
+    |support|::require_true(|inputs|::append(@mutable store_copy.table, @mutable store_copy.rows[..], @mutable span_copy, copy_owned));
+    |support|::require_true(|inputs|::argument_disjoint(@store_copy.table, @store_copy.rows[..], span_copy, copy_owned));
+    |support|::require_true(|inputs|::argument_disjoint(@store_copy.table, @store_copy.rows[..], span_copy, copy_shared));
+    |support|::require_true(!|inputs|::argument_disjoint(@store_copy.table, @store_copy.rows[..], span_copy, mut_borrow));
+    |support|::require_true(!|inputs|::argument_disjoint(@store_copy.table, @store_copy.rows[..], span_copy, write_only));
+    |support|::require_true(!|inputs|::argument_disjoint(@store_copy.table, @store_copy.rows[..], span_copy, affine_owned));
+
+    // Prior = copy_shared: (@copy, copy) and (@copy, @copy) accept; (@copy, move affine) and (@copy, @mutable) reject.
+    mutable store_shared: |support|::RecordTableStore;
+    mutable span_shared: |inputs|::Span;
+    |support|::require_true(|inputs|::append(@mutable store_shared.table, @mutable store_shared.rows[..], @mutable span_shared, copy_shared));
+    |support|::require_true(|inputs|::argument_disjoint(@store_shared.table, @store_shared.rows[..], span_shared, copy_owned));
+    |support|::require_true(|inputs|::argument_disjoint(@store_shared.table, @store_shared.rows[..], span_shared, copy_shared));
+    |support|::require_true(!|inputs|::argument_disjoint(@store_shared.table, @store_shared.rows[..], span_shared, affine_owned));
+    |support|::require_true(!|inputs|::argument_disjoint(@store_shared.table, @store_shared.rows[..], span_shared, mut_borrow));
+
+    // Prior = affine_owned: (move a, move a) and (move a, @a) both reject.
+    mutable store_affine: |support|::RecordTableStore;
+    mutable span_affine: |inputs|::Span;
+    |support|::require_true(|inputs|::append(@mutable store_affine.table, @mutable store_affine.rows[..], @mutable span_affine, affine_owned));
+    |support|::require_true(!|inputs|::argument_disjoint(@store_affine.table, @store_affine.rows[..], span_affine, affine_owned));
+    |support|::require_true(!|inputs|::argument_disjoint(@store_affine.table, @store_affine.rows[..], span_affine, affine_shared));
+    |support|::require_true(!|inputs|::argument_disjoint(@store_affine.table, @store_affine.rows[..], span_affine, copy_shared));
+
+    // Prior = mut_borrow: (@mutable p, p) and (@mutable p, @p) both reject.
+    mutable store_mut: |support|::RecordTableStore;
+    mutable span_mut: |inputs|::Span;
+    |support|::require_true(|inputs|::append(@mutable store_mut.table, @mutable store_mut.rows[..], @mutable span_mut, mut_borrow));
+    |support|::require_true(!|inputs|::argument_disjoint(@store_mut.table, @store_mut.rows[..], span_mut, copy_owned));
+    |support|::require_true(!|inputs|::argument_disjoint(@store_mut.table, @store_mut.rows[..], span_mut, copy_shared));
+
+    // SG2: Encode a 1-block payload ending in TAG_INVOKE_NO_NORMAL (edge=1, callee=2, abort route).
+    mutable invoke_wire: [u8; 128];
+    let head_end: u64 = write_single_block_prefix(@mutable invoke_wire[..]);
+    let invoke_head: |terminator|::TerminatorHead = |terminator|::TerminatorHead {
+        tag: |terminator|::TAG_INVOKE_NO_NORMAL,
+        primary_id: 1u64,
+        secondary_id: 2u64,
+        ..
+    };
+    let after_head: |terminator|::WireCursor = |terminator|::encode_terminator_head(@mutable invoke_wire[..], head_end, invoke_head);
+    |support|::require_true(after_head.code == |terminator|::OK);
+    // args_count=0, 2 empty lists, record_args=0, count_is(0), obligations=0 => 6 zero u32s (24 bytes),
+    // crash_routes count=1 (4 bytes), cause=2 (1 byte), single_guard=1 (4 bytes), route_tag=0 (1 byte), trailing 0 (1 byte).
+    let after_zeros: |codec_bytes|::WriteResult = write_zero_u32_run(@mutable invoke_wire[..], after_head.offset, 6u64);
+    let after_route_count: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(@mutable invoke_wire[..], after_zeros.next_pos, 1u32);
+    let after_cause: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(@mutable invoke_wire[..], after_route_count.next_pos, 2u8);
+    let after_guard_count: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(@mutable invoke_wire[..], after_cause.next_pos, 1u32);
+    let after_truth_tag: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(@mutable invoke_wire[..], after_guard_count.next_pos, 0u8);
+    let after_tail: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(@mutable invoke_wire[..], after_truth_tag.next_pos, 0u8);
+    |support|::require_true(after_zeros.ok && after_route_count.ok && after_cause.ok && after_guard_count.ok && after_truth_tag.ok && after_tail.ok
+        && after_tail.next_pos <= invoke_wire.length);
+
+    // Positive SG2 twin: live affine root in `locals.roots` is accepted across `TAG_INVOKE_NO_NORMAL`
+    // and cleared on block close.
+    |support|::require_true(run_read_blocks_case(@invoke_wire[..after_tail.next_pos], 1u64, true, 0u64, 0u64, true));
+
+    // Fail-closed SG2 negative twin 1: `locals.discard != 0` still fails closed.
+    |support|::require_true(!run_read_blocks_case(@invoke_wire[..after_tail.next_pos], 1u64, true, 1u64, 0u64, false));
+
+    // Fail-closed SG2 negative twin 2: `locals.open_reference != 0` still fails closed.
+    |support|::require_true(!run_read_blocks_case(@invoke_wire[..after_tail.next_pos], 1u64, true, 0u64, 1u64, false));
+
+    // Fail-closed SG2 negative twin 3: ordinary `TAG_RETURN_UNIT` with live affine root fails closed.
+    mutable return_wire: [u8; 80];
+    let ret_head_end: u64 = write_single_block_prefix(@mutable return_wire[..]);
+    let ret_tag: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(@mutable return_wire[..], ret_head_end, |terminator|::TAG_RETURN_UNIT);
+    let ret_edge: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(@mutable return_wire[..], ret_tag.next_pos, 1u64);
+    let ret_cleanups: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(@mutable return_wire[..], ret_edge.next_pos, 0u32);
+    let ret_tail: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(@mutable return_wire[..], ret_cleanups.next_pos, 0u8);
+    |support|::require_true(ret_tag.ok && ret_edge.ok && ret_cleanups.ok && ret_tail.ok && ret_tail.next_pos <= return_wire.length);
+    |support|::require_true(!run_read_blocks_case(@return_wire[..ret_tail.next_pos], 0u64, true, 0u64, 0u64, false));
+    // Control check: the exact same `TAG_RETURN_UNIT` payload succeeds when `locals.roots` is empty.
+    |support|::require_true(run_read_blocks_case(@return_wire[..ret_tail.next_pos], 0u64, false, 0u64, 0u64, false));
+
+    machine write_zero_u32_run(
+        output: @mutable [u8],
+        offset: u64,
+        remaining: u64
+    ) -> |codec_bytes|::WriteResult
+        terminates by remaining
+    {
+        let outcome: |codec_bytes|::WriteResult = match remaining == 0u64 {
+            true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+            false -> {
+                let step: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output, offset, 0u32);
+                match step.ok {
+                    true -> write_zero_u32_run(output, step.next_pos, remaining - 1u64),
+                    false -> step
+                }
+            }
+        };
+        outcome
+    }
+
+    machine write_single_block_prefix(
+        output: @mutable [u8]
+    ) -> u64
+        crashes? Trap
+    {
+        let step0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output, 0u64, 1u64);
+        let step1: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output, step0.next_pos, 1u32);
+        let step2: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output, step1.next_pos, 1u64);
+        let step3: |codec_bytes|::WriteResult = write_zero_u32_run(output, step2.next_pos, 5u64);
+        |support|::require_true(step0.ok && step1.ok && step2.ok && step3.ok);
+        step3.next_pos
+    }
+
+    machine run_read_blocks_case(
+        wire_bytes: @[u8],
+        site_count: u64,
+        has_live_affine_root: bool8,
+        discard_count: u64,
+        open_reference_slot: u64,
+        check_roots_cleared: bool8
+    ) -> bool8
+        requires site_count <= 1u64
+    {
+        let qualifications: |prelude|::QualificationRows = |prelude|::QualificationRows { .. };
+        let empty_records: [|catalog|::StructuralRow; 0] = [];
+        mutable locals: |homes|::Locals;
+        locals.count = 1u64;
+        locals.slots[0u64] = |homes|::Place {
+            storage: 1u64,
+            count: 1u64,
+            live: true,
+            multiplicity: |tags|::MULTIPLICITY_AFFINE,
+            ..
+        };
+        locals.roots = match has_live_affine_root {
+            true -> |sets|::single(1u64),
+            false -> |sets|::PlaceSet { .. }
+        };
+        locals.discard = discard_count;
+        locals.open_reference = open_reference_slot;
+        mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 0u64 };
+        mutable operations: [|body|::ScalarOperation; 2];
+        mutable sites: [|body|::CallSite; 1];
+        sites[0u64] = |body|::CallSite {
+            block: 1u64,
+            callee: 2u64,
+            location: |formation_wire|::CallSiteRecord { tag: |formation_wire|::TAG_CALL_SITE_EDGE, id: 1u64 },
+            ..
+        };
+        mutable arguments: [u64; 4];
+        mutable table: |body|::ScalarBlocks;
+        mutable block_rows: [|body|::ScalarBlock; 2];
+        mutable block_params: [|body|::ScalarValue; 2];
+        mutable block_literals: [u8; 4];
+        mutable record_rows: [|inputs|::Input; 4];
+        mutable rt_rows: [|body|::RuntimeIndex; 2];
+        mutable rr_rows: [|inputs|::RecordResult; 2];
+        mutable domain_rows: [|obligations|::Obligation; 2];
+        mutable route_rows: [|crash_routes|::RoutePredicates; 2];
+        mutable transfers_out: [|inputs|::BlockInputs; 2];
+        mutable body_result: |body|::ScalarBodyResult;
+        let read_ok: bool8 = |block_rows|::read_blocks(
+            @qualifications,
+            @empty_records[..],
+            @mutable locals,
+            wire_bytes,
+            @mutable cursor_position,
+            @mutable operations[..],
+            @sites[..site_count],
+            @mutable arguments[..],
+            @mutable table,
+            @mutable block_rows[..],
+            @mutable block_params[..],
+            @mutable block_literals[..],
+            @mutable record_rows[..],
+            @mutable rt_rows[..],
+            @mutable rr_rows[..],
+            @mutable domain_rows[..],
+            @mutable route_rows[..],
+            @mutable transfers_out[..],
+            @mutable body_result
+        );
+        read_ok && (!check_roots_cleared || (locals.closed && |sets|::empty(locals.roots)))
     }
 }
