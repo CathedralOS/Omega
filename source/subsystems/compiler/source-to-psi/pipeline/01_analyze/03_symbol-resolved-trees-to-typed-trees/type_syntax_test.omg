@@ -12782,3 +12782,291 @@ public machine test_w_s2p3a_static_selection_and_alias_unfold_twins()
     |trees|::syntax_tree_tables_release(move tables);
     |resolved_table|::resolved_syntax_side_table_release(move resolved);
 }
+
+public machine test_data_variant_constructor_carrier_and_static_selection_member_twins()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_resolved_page();
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    tables.text.sources[0].generation = 1u32;
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_typed_page(@resolved);
+
+    let alloc_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "ZeroedAllocation");
+    let alias_alloc_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "AliasAlloc");
+    let alias_u64_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "AliasU64");
+    let trait_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "CallbackTrait");
+    let step_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "step");
+    let param_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "Item");
+    let u64_name: u32 = |resolved_table|::lookup_name_id(@resolved.names, "u64");
+    let u32_name: u32 = |resolved_table|::lookup_name_id(@resolved.names, "u32");
+    let u64_sym: u32 = |resolved_table|::lookup_lexical(@resolved, |resolved_table|::ROOT_SYMBOL, u64_name, |resolved_table|::NS_TYPE);
+    let u32_sym: u32 = |resolved_table|::lookup_lexical(@resolved, |resolved_table|::ROOT_SYMBOL, u32_name, |resolved_table|::NS_TYPE);
+
+    let alloc_sym: u32 = insert_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, alloc_name, true, 0u32, 0u64, 16u64);
+    let alloc_param: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_GENERIC_PARAM,
+        alloc_sym,
+        param_name,
+        true,
+        0u32,
+        0u64,
+        4u64
+    );
+    let alias_alloc_sym: u32 = insert_root_symbol(@mutable resolved, |resolved_table|::KIND_TYPE_ALIAS, alias_alloc_name, true, 1u32, 0u64, 10u64);
+    let alias_alloc_param: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_GENERIC_PARAM,
+        alias_alloc_sym,
+        param_name,
+        true,
+        1u32,
+        0u64,
+        4u64
+    );
+    let alias_u64_sym: u32 = insert_root_symbol(@mutable resolved, |resolved_table|::KIND_TYPE_ALIAS, alias_u64_name, true, 2u32, 0u64, 8u64);
+    let trait_sym: u32 = insert_root_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, trait_name, true, 3u32, 0u64, 13u64);
+    let trait_param: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_GENERIC_PARAM,
+        trait_sym,
+        param_name,
+        true,
+        2u32,
+        0u64,
+        4u64
+    );
+    let trait_step: u32 = |resolved_table|::insert_symbol_raw(@mutable resolved, |resolved_table|::KIND_MACHINE, trait_sym, step_name, true, 4u32, 0u64, 4u64);
+
+    require_ok(u64_sym > 0u32 && u32_sym > 0u32 && alloc_sym > 0u32 && alloc_param > 0u32 && alias_alloc_sym > 0u32 && alias_alloc_param > 0u32
+        && alias_u64_sym > 0u32 && trait_sym > 0u32 && trait_param > 0u32 && trait_step > 0u32);
+    require_ok((alloc_sym as u64) <= resolved.type_parameters.length && (alias_alloc_sym as u64) <= resolved.type_parameters.length && (trait_sym as u64) <= resolved.type_parameters.length
+        && (alias_alloc_sym as u64) <= resolved.alias_targets.length && (alias_u64_sym as u64) <= resolved.alias_targets.length);
+
+    |resolved_table|::type_parameters_set(@mutable resolved, (alloc_sym - 1u32) as u64, make_span(0u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, (alias_alloc_sym - 1u32) as u64, make_span(1u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, (trait_sym - 1u32) as u64, make_span(2u64, 1u64));
+    |resolved_table|::alias_targets_set(@mutable resolved, (alias_alloc_sym - 1u32) as u64, |resolved_table|::AliasTarget { named_symbol: alloc_sym,.. });
+    |resolved_table|::alias_targets_set(@mutable resolved, (alias_u64_sym - 1u32) as u64, |resolved_table|::AliasTarget { named_symbol: u64_sym,.. });
+
+    let alloc_param_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, alloc_param, 0u32, 0u32);
+    let alias_alloc_param_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, alias_alloc_param, 0u32, 0u32);
+    let trait_param_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, trait_param, 0u32, 0u32);
+    let alloc_data_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, alloc_sym, 0u32, 0u32);
+    let alias_arg_start: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, alias_alloc_param_ty));
+    let alias_alloc_body_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, alloc_sym, alias_arg_start, 1u32);
+    let trait_step_arg_start: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, trait_param_ty));
+    let trait_step_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, trait_step_arg_start, 1u32, trait_param_ty);
+
+    |type_declarations|::set_sym_type(@mutable typed, alloc_sym, alloc_data_ty);
+    |type_declarations|::set_sym_type(@mutable typed, alloc_param, alloc_param_ty);
+    |type_declarations|::set_sym_type(@mutable typed, alias_alloc_sym, alias_alloc_body_ty);
+    |type_declarations|::set_sym_type(@mutable typed, alias_alloc_param, alias_alloc_param_ty);
+    |type_declarations|::set_sym_type(@mutable typed, alias_u64_sym, |typed_table|::TYPE_U64);
+    |type_declarations|::set_sym_type(@mutable typed, trait_param, trait_param_ty);
+    |type_declarations|::set_sym_type(@mutable typed, trait_step, trait_step_ty);
+
+    // Static arguments reproducing Stage 02 output for ZeroedAllocation::<u64>::Failed / Ready:
+    //   0: Name(u64)
+    //   1: Name(u32)
+    //   2: Name("Failed", static_syms[2] = SYMBOL_NONE — Stage 02 leaves variant member unresolved in static_syms)
+    //   3: Name(ZeroedAllocation<arg 0>::member=2)      [Positive 1: ConstructorCarrier on KIND_DATA]
+    //   4: Name(AliasAlloc<arg 0>::member=2)            [Positive 2: ConstructorCarrier on KIND_TYPE_ALIAS -> KIND_DATA]
+    //   5: Name(trait_step) [static_syms[5] = trait_step]
+    //   6: Name(Trait<arg 0>::member=5)                 [Positive 3: StaticSelection on KIND_TRAIT]
+    //   7: ConstLiteral(7)                              [Corrupt non-name member]
+    //   8: Name(ZeroedAllocation<arg 0>::member=7)      [Negative 1: corrupt ConstLiteral member -> INVALID_HANDLE]
+    //   9: Name(ZeroedAllocation<arg 0>::member=gen 99) [Negative 2: bad member generation -> INVALID_HANDLE]
+    //  10: Name(ZeroedAllocation<arg 0, arg 1>::member=2) [Negative 3: arity mismatch -> ARITY_MISMATCH]
+    //  11: Name(u64::member=2)                          [Negative 4: builtin owner with member -> UNRESOLVED_SYMBOL]
+    //  12: Name(AliasU64::member=2)                     [Negative 5: non-data alias owner with member -> UNRESOLVED_SYMBOL]
+    //  13: Name(Trait<arg 0>::member=2)                 [Negative 6: trait owner with unresolved member -> UNRESOLVED_SYMBOL]
+    |expressions|::expr_static_arguments_set(@mutable tables.expressions, 0u64, |expressions|::StaticMachineArgument::Name { path: make_span(0u64, 1u64),.. });
+    |resolved_table|::static_syms_set(@mutable resolved, 0u64, u64_sym);
+    |expressions|::expr_static_arguments_set(@mutable tables.expressions, 1u64, |expressions|::StaticMachineArgument::Name { path: make_span(0u64, 1u64),.. });
+    |resolved_table|::static_syms_set(@mutable resolved, 1u64, u32_sym);
+    |expressions|::expr_static_arguments_set(@mutable tables.expressions, 2u64, |expressions|::StaticMachineArgument::Name { path: make_span(0u64, 1u64),.. });
+    |resolved_table|::static_syms_set(@mutable resolved, 2u64, 0u32);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        3u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication {
+                arguments: make_span(0u64, 1u64),
+                member: make_handle(2u64),
+                ..
+            }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 3u64, alloc_sym);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        4u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication {
+                arguments: make_span(0u64, 1u64),
+                member: make_handle(2u64),
+                ..
+            }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 4u64, alias_alloc_sym);
+    |expressions|::expr_static_arguments_set(@mutable tables.expressions, 5u64, |expressions|::StaticMachineArgument::Name { path: make_span(0u64, 1u64),.. });
+    |resolved_table|::static_syms_set(@mutable resolved, 5u64, trait_step);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        6u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication {
+                arguments: make_span(0u64, 1u64),
+                member: make_handle(5u64),
+                ..
+            }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 6u64, trait_sym);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        7u64,
+        |expressions|::StaticMachineArgument::ConstLiteral { value: |numbers|::int_lit_from_value(7i64), .. }
+    );
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        8u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication {
+                arguments: make_span(0u64, 1u64),
+                member: make_handle(7u64),
+                ..
+            }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 8u64, alloc_sym);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        9u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication {
+                arguments: make_span(0u64, 1u64),
+                member: |relocation|::PageHandle { arena_index: 3u32, generation: 99u32 },
+                ..
+            }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 9u64, alloc_sym);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        10u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication {
+                arguments: make_span(0u64, 2u64),
+                member: make_handle(2u64),
+                ..
+            }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 10u64, alias_alloc_sym);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        11u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication { member: make_handle(2u64), .. }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 11u64, u64_sym);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        12u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication { member: make_handle(2u64), .. }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 12u64, alias_u64_sym);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        13u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication {
+                arguments: make_span(0u64, 1u64),
+                member: make_handle(2u64),
+                ..
+            }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 13u64, trait_sym);
+    tables.expressions.static_count = 14u32;
+
+    |types|::tref_nodes_set(@mutable tables.type_references, 0u64, |types|::TypeReferenceNode::ConstructorCarrier { selection: make_handle(3u64) });
+    |types|::tref_nodes_set(@mutable tables.type_references, 1u64, |types|::TypeReferenceNode::ConstructorCarrier { selection: make_handle(4u64) });
+    |types|::tref_nodes_set(@mutable tables.type_references, 2u64, |types|::TypeReferenceNode::StaticSelection { selection: make_handle(6u64) });
+    |types|::tref_nodes_set(@mutable tables.type_references, 3u64, |types|::TypeReferenceNode::ConstructorCarrier { selection: make_handle(8u64) });
+    |types|::tref_nodes_set(@mutable tables.type_references, 4u64, |types|::TypeReferenceNode::ConstructorCarrier { selection: make_handle(9u64) });
+    |types|::tref_nodes_set(@mutable tables.type_references, 5u64, |types|::TypeReferenceNode::ConstructorCarrier { selection: make_handle(10u64) });
+    |types|::tref_nodes_set(@mutable tables.type_references, 6u64, |types|::TypeReferenceNode::StaticSelection { selection: make_handle(11u64) });
+    |types|::tref_nodes_set(@mutable tables.type_references, 7u64, |types|::TypeReferenceNode::StaticSelection { selection: make_handle(12u64) });
+    |types|::tref_nodes_set(@mutable tables.type_references, 8u64, |types|::TypeReferenceNode::StaticSelection { selection: make_handle(13u64) });
+    tables.type_references.count = 9u64;
+
+    // Positive 1: ZeroedAllocation::<u64>::Failed lowers cleanly to GenericInstance(ZeroedAllocation, [u64]).
+    let lowered_alloc_carrier: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(0u64), @mutable typed);
+    require_ok(|typed_table|::is_ok(@typed));
+    require_ok(|typed_table|::type_kind(@typed.pool, lowered_alloc_carrier) == |typed_table|::TY_KIND_GENERIC_INSTANCE);
+    require_ok(|typed_table|::type_data_a(@typed.pool, lowered_alloc_carrier) == alloc_sym);
+    require_ok(|typed_table|::type_data_c(@typed.pool, lowered_alloc_carrier) == 1u32);
+    require_ok(|typed_table|::pool_args_get(@typed.pool, |typed_table|::type_data_b(@typed.pool, lowered_alloc_carrier) as u64) == |typed_table|::TYPE_U64);
+
+    // Positive 2: AliasAlloc::<u64>::Failed unfolds alias cleanly to GenericInstance(ZeroedAllocation, [u64]).
+    let lowered_alias_carrier: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(1u64), @mutable typed);
+    require_ok(|typed_table|::is_ok(@typed) && lowered_alias_carrier == lowered_alloc_carrier);
+
+    // Positive 3: Trait::<u64>::step still instantiates to fn(u64) -> u64.
+    let lowered_trait_member: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(2u64), @mutable typed);
+    require_ok(|typed_table|::is_ok(@typed));
+    require_ok(|typed_table|::type_kind(@typed.pool, lowered_trait_member) == |typed_table|::TY_KIND_MACHINE);
+    require_ok(|typed_table|::type_data_c(@typed.pool, lowered_trait_member) == |typed_table|::TYPE_U64);
+
+    // Negative 1: corrupt ConstLiteral member fails closed with TYPE_REFUSAL_INVALID_HANDLE.
+    let bad_const_member: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(3u64), @mutable typed);
+    require_ok(bad_const_member == |typed_table|::TYPE_NONE && typed.refusal.kind == |typed_table|::TYPE_REFUSAL_INVALID_HANDLE);
+    typed.refusal = |typed_table|::TypeRefusal { .. };
+
+    // Negative 2: generation-mismatched member fails closed with TYPE_REFUSAL_INVALID_HANDLE.
+    let bad_gen_member: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(4u64), @mutable typed);
+    require_ok(bad_gen_member == |typed_table|::TYPE_NONE && typed.refusal.kind == |typed_table|::TYPE_REFUSAL_INVALID_HANDLE);
+    typed.refusal = |typed_table|::TypeRefusal { .. };
+
+    // Negative 3: wrong generic arity on variant carrier fails closed with TYPE_REFUSAL_ARITY_MISMATCH.
+    let bad_arity_carrier: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(5u64), @mutable typed);
+    require_ok(bad_arity_carrier == |typed_table|::TYPE_NONE && typed.refusal.kind == |typed_table|::TYPE_REFUSAL_ARITY_MISMATCH);
+    typed.refusal = |typed_table|::TypeRefusal { .. };
+
+    // Negative 4: builtin u64::Bogus fails closed with TYPE_REFUSAL_UNRESOLVED_SYMBOL.
+    let bad_builtin_member: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(6u64), @mutable typed);
+    require_ok(bad_builtin_member == |typed_table|::TYPE_NONE && typed.refusal.kind == |typed_table|::TYPE_REFUSAL_UNRESOLVED_SYMBOL);
+    typed.refusal = |typed_table|::TypeRefusal { .. };
+
+    // Negative 5: alias-to-builtin AliasU64::Bogus fails closed with TYPE_REFUSAL_UNRESOLVED_SYMBOL.
+    let bad_alias_builtin_member: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(7u64), @mutable typed);
+    require_ok(bad_alias_builtin_member == |typed_table|::TYPE_NONE && typed.refusal.kind == |typed_table|::TYPE_REFUSAL_UNRESOLVED_SYMBOL);
+    typed.refusal = |typed_table|::TypeRefusal { .. };
+
+    // Negative 6: Trait<u64>::MissingMethod fails closed with TYPE_REFUSAL_UNRESOLVED_SYMBOL.
+    let bad_trait_member: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(8u64), @mutable typed);
+    require_ok(bad_trait_member == |typed_table|::TYPE_NONE && typed.refusal.kind == |typed_table|::TYPE_REFUSAL_UNRESOLVED_SYMBOL);
+
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
