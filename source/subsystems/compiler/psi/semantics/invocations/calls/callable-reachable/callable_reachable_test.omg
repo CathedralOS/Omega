@@ -6,103 +6,130 @@ public trait CallableReachableTests {
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
-        true -> ok(),
-        _ -> fail()
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
+}
 
-    machine ok() {
-    }
+machine bit_mask(
+    machine_index: u64
+) -> u64
+    requires machine_index < 64u64
+{
+    |callable_reachable|::bit_u64(machine_index)
+}
 
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
+machine call_site(
+    caller: u64,
+    target_kind: u32,
+    direct_callee: u64,
+    constructed_mask: u64,
+    actual_kind: u32,
+    actual_mask: u64,
+    registrar_roots_mask: u64
+) -> |callable_reachable|::CallSiteDesc {
+    |callable_reachable|::CallSiteDesc {
+        caller: caller,
+        target_kind: target_kind,
+        direct_callee: direct_callee,
+        constructed_mask: constructed_mask,
+        actual_kind: actual_kind,
+        actual_mask: actual_mask,
+        registrar_roots_mask: registrar_roots_mask
     }
+}
+
+machine direct_call_site(
+    caller: u64,
+    callee: u64,
+    actual_kind: u32,
+    actual_mask: u64
+) -> |callable_reachable|::CallSiteDesc {
+    call_site(caller, |callable_reachable|::TARGET_DIRECT, callee, 0u64, actual_kind, actual_mask, 0u64)
+}
+
+machine dynamic_formal_call_site(
+    caller: u64
+) -> |callable_reachable|::CallSiteDesc {
+    call_site(caller, |callable_reachable|::TARGET_DYNAMIC_FORMAL, 0u64, 0u64, |callable_reachable|::ACTUAL_NONE, 0u64, 0u64)
+}
+
+machine edge_node(
+    invocation_index: u32,
+    next_edge: u32
+) -> |callable_reachable|::IncomingEdgeNode {
+    |callable_reachable|::IncomingEdgeNode { invocation_index: invocation_index, next_edge: next_edge }
+}
+
+machine empty_edge_heads_three(
+) -> [u32; 3] {
+    [
+        |callable_reachable|::NO_INCOMING_EDGE,
+        |callable_reachable|::NO_INCOMING_EDGE,
+        |callable_reachable|::NO_INCOMING_EDGE
+    ]
+}
+
+machine empty_edge_nodes_four(
+) -> [|callable_reachable|::IncomingEdgeNode; 4] {
+    let sentinel: |callable_reachable|::IncomingEdgeNode = edge_node(0u32, |callable_reachable|::NO_INCOMING_EDGE);
+    [sentinel, sentinel, sentinel, sentinel]
+}
+
+machine solve_reachable_small(
+    machine_count: u64,
+    sites: @[|callable_reachable|::CallSiteDesc],
+    initial_roots: u64,
+    selected: @mutable [u64],
+    unresolved: @mutable [bool8]
+) -> |callable_reachable|::ReachSolveResult
+    requires machine_count <= 6u64 && selected.length == sites.length && unresolved.length == sites.length
+{
+    mutable formal_descriptors: [u64; 6];
+    mutable formal_inputs: [u64; 6];
+    mutable formal_active: [bool8; 6];
+    mutable formal_ceilings: [bool8; 6];
+    |callable_reachable|::solve_reachable_callables_into(
+        machine_count,
+        sites,
+        initial_roots,
+        selected,
+        unresolved,
+        @mutable formal_descriptors[..],
+        @mutable formal_inputs[..],
+        @mutable formal_active[..],
+        @mutable formal_ceilings[..]
+    )
 }
 
 public machine test_direct_dynamic_and_registrar_reachability()
     satisfies CallableReachableTests::run
     crashes? Trap
 {
-    // Machines:
-    //   0: entry root -> calls 1 directly, passing constructed descriptor {2}
-    //   1: dispatcher -> calls its formal parameter dynamically
-    //   2: callback target -> boundary registrar activates root {3}
-    //   3: registered handler (no calls)
-    //   4: unreachable dead machine -> calls 5 (must stay unreached)
+    // 0 -> calls 1 directly passing constructed {2}; 1 -> dynamic formal; 2 -> registrar root {3}; 4 -> dead call to 5.
     let sites: [|callable_reachable|::CallSiteDesc; 4] = [
-        |callable_reachable|::CallSiteDesc {
-            caller: 0u64,
-            target_kind: |callable_reachable|::TARGET_DIRECT,
-            direct_callee: 1u64,
-            constructed_mask: 0u64,
-            actual_kind: |callable_reachable|::ACTUAL_CONSTRUCTED,
-            actual_mask: |callable_reachable|::bit_u64(2u64),
-            registrar_roots_mask: 0u64
-        },
-        |callable_reachable|::CallSiteDesc {
-            caller: 1u64,
-            target_kind: |callable_reachable|::TARGET_DYNAMIC_FORMAL,
-            direct_callee: 0u64,
-            constructed_mask: 0u64,
-            actual_kind: |callable_reachable|::ACTUAL_NONE,
-            actual_mask: 0u64,
-            registrar_roots_mask: 0u64
-        },
-        |callable_reachable|::CallSiteDesc {
-            caller: 2u64,
-            target_kind: |callable_reachable|::TARGET_OPAQUE,
-            direct_callee: 0u64,
-            constructed_mask: 0u64,
-            actual_kind: |callable_reachable|::ACTUAL_NONE,
-            actual_mask: 0u64,
-            registrar_roots_mask: |callable_reachable|::bit_u64(3u64)
-        },
-        |callable_reachable|::CallSiteDesc {
-            caller: 4u64,
-            target_kind: |callable_reachable|::TARGET_DIRECT,
-            direct_callee: 5u64,
-            constructed_mask: 0u64,
-            actual_kind: |callable_reachable|::ACTUAL_NONE,
-            actual_mask: 0u64,
-            registrar_roots_mask: 0u64
-        }
+        direct_call_site(0u64, 1u64, |callable_reachable|::ACTUAL_CONSTRUCTED, bit_mask(2u64)),
+        dynamic_formal_call_site(1u64),
+        call_site(2u64, |callable_reachable|::TARGET_OPAQUE, 0u64, 0u64, |callable_reachable|::ACTUAL_NONE, 0u64, bit_mask(3u64)),
+        direct_call_site(4u64, 5u64, |callable_reachable|::ACTUAL_NONE, 0u64)
     ];
     mutable selected: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable unresolved: [bool8; 4] = [false, false, false, false];
-    mutable f_desc: [u64; 6];
-    mutable f_in: [u64; 6];
-    mutable f_act: [bool8; 6];
-    mutable f_ceil: [bool8; 6];
 
-    let solved: |callable_reachable|::ReachSolveResult = |callable_reachable|::solve_reachable_callables_into(
-        6u64,
-        @sites[..],
-        |callable_reachable|::bit_u64(0u64),
-        @mutable selected[..],
-        @mutable unresolved[..],
-        @mutable f_desc[..],
-        @mutable f_in[..],
-        @mutable f_act[..],
-        @mutable f_ceil[..]
-    );
+    let solved: |callable_reachable|::ReachSolveResult = solve_reachable_small(6u64, @sites[..], bit_mask(0u64), @mutable selected[..], @mutable unresolved[..]);
     require_true(solved.ok);
     let summary: |callable_reachable|::ReachSummary = solved.summary;
-
-    let expected_reached: u64 = |callable_reachable|::bit_u64(0u64) | |callable_reachable|::bit_u64(1u64) | |callable_reachable|::bit_u64(2u64) | |callable_reachable|::bit_u64(3u64);
-    let expected_roots: u64 = |callable_reachable|::bit_u64(0u64) | |callable_reachable|::bit_u64(3u64);
-    require_true(summary.reached_mask == expected_reached);
-    require_true(summary.roots_mask == expected_roots);
+    require_true(summary.reached_mask == (bit_mask(0u64) | bit_mask(1u64) | bit_mask(2u64) | bit_mask(3u64)));
+    require_true(summary.roots_mask == (bit_mask(0u64) | bit_mask(3u64)));
     require_true(summary.formal_ceiling_mask == 0u64);
-    require_true(selected[0] == |callable_reachable|::bit_u64(1u64));
-    require_true(selected[1] == |callable_reachable|::bit_u64(2u64));
-    require_true(selected[2] == 0u64);
-    require_true(selected[3] == 0u64);
+    require_true(selected[0] == bit_mask(1u64) && selected[1] == bit_mask(2u64) && selected[2] == 0u64 && selected[3] == 0u64);
     require_true(!unresolved[1]);
 }
 
@@ -111,333 +138,114 @@ public machine test_root_formal_and_cyclic_bottom_ceilings()
     crashes? Trap
 {
     // Part A: root machine 0 invokes its own formal parameter -> retains root input -> unresolved ceiling.
-    let open_sites: [|callable_reachable|::CallSiteDesc; 1] = [|callable_reachable|::CallSiteDesc { caller: 0u64, target_kind: |callable_reachable|::TARGET_DYNAMIC_FORMAL, direct_callee: 0u64, constructed_mask: 0u64, actual_kind: |callable_reachable|::ACTUAL_NONE, actual_mask: 0u64, registrar_roots_mask: 0u64 }];
-    mutable open_sel: [u64; 1] = [0u64];
-    mutable open_unres: [bool8; 1] = [false];
-    mutable f_desc: [u64; 4];
-    mutable f_in: [u64; 4];
-    mutable f_act: [bool8; 4];
-    mutable f_ceil: [bool8; 4];
-    let solve_reachable_callables_into_result: |callable_reachable|::ReachSolveResult = |callable_reachable|::solve_reachable_callables_into(
+    let open_sites: [|callable_reachable|::CallSiteDesc; 1] = [dynamic_formal_call_site(0u64)];
+    mutable open_selected: [u64; 1] = [0u64];
+    mutable open_unresolved: [bool8; 1] = [false];
+    let open_solved: |callable_reachable|::ReachSolveResult = solve_reachable_small(
         1u64,
         @open_sites[..],
-        |callable_reachable|::bit_u64(0u64),
-        @mutable open_sel[..],
-        @mutable open_unres[..],
-        @mutable f_desc[..],
-        @mutable f_in[..],
-        @mutable f_act[..],
-        @mutable f_ceil[..]
+        bit_mask(0u64),
+        @mutable open_selected[..],
+        @mutable open_unresolved[..]
     );
-    require_true(solve_reachable_callables_into_result.ok);
-    let reach_summary: |callable_reachable|::ReachSummary = solve_reachable_callables_into_result.summary;
-    require_true(reach_summary.reached_mask == |callable_reachable|::bit_u64(0u64));
-    require_true(open_sel[0] == 0u64);
-    require_true(open_unres[0]);
+    require_true(open_solved.ok && open_solved.summary.reached_mask == bit_mask(0u64));
+    require_true(open_selected[0] == 0u64 && open_unresolved[0]);
 
-    // Part B: cyclic formal-parameter chain (0 -> calls 1 with no descriptor, 1 <-> 2 pass formals,
-    // and 1 invokes its formal) -> starts bottom -> promoted to formal ceiling!
-    let cyc_sites: [|callable_reachable|::CallSiteDesc; 4] = [
-        |callable_reachable|::CallSiteDesc {
-            caller: 0u64,
-            target_kind: |callable_reachable|::TARGET_DIRECT,
-            direct_callee: 1u64,
-            constructed_mask: 0u64,
-            actual_kind: |callable_reachable|::ACTUAL_NONE,
-            actual_mask: 0u64,
-            registrar_roots_mask: 0u64
-        },
-        |callable_reachable|::CallSiteDesc {
-            caller: 1u64,
-            target_kind: |callable_reachable|::TARGET_DIRECT,
-            direct_callee: 2u64,
-            constructed_mask: 0u64,
-            actual_kind: |callable_reachable|::ACTUAL_FORMAL,
-            actual_mask: 0u64,
-            registrar_roots_mask: 0u64
-        },
-        |callable_reachable|::CallSiteDesc {
-            caller: 2u64,
-            target_kind: |callable_reachable|::TARGET_DIRECT,
-            direct_callee: 1u64,
-            constructed_mask: 0u64,
-            actual_kind: |callable_reachable|::ACTUAL_FORMAL,
-            actual_mask: 0u64,
-            registrar_roots_mask: 0u64
-        },
-        |callable_reachable|::CallSiteDesc {
-            caller: 1u64,
-            target_kind: |callable_reachable|::TARGET_DYNAMIC_FORMAL,
-            direct_callee: 0u64,
-            constructed_mask: 0u64,
-            actual_kind: |callable_reachable|::ACTUAL_NONE,
-            actual_mask: 0u64,
-            registrar_roots_mask: 0u64
-        }
+    // Part B: cyclic formal-parameter chain (0 -> 1 with no descriptor, 1 <-> 2 forwarding formals, 1 invokes formal).
+    let cyclic_sites: [|callable_reachable|::CallSiteDesc; 4] = [
+        direct_call_site(0u64, 1u64, |callable_reachable|::ACTUAL_NONE, 0u64),
+        direct_call_site(1u64, 2u64, |callable_reachable|::ACTUAL_FORMAL, 0u64),
+        direct_call_site(2u64, 1u64, |callable_reachable|::ACTUAL_FORMAL, 0u64),
+        dynamic_formal_call_site(1u64)
     ];
-    mutable cyc_sel: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable cyc_unres: [bool8; 4] = [false, false, false, false];
-    let reach_solve_result: |callable_reachable|::ReachSolveResult = |callable_reachable|::solve_reachable_callables_into(
+    mutable cyclic_selected: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable cyclic_unresolved: [bool8; 4] = [false, false, false, false];
+    let cyclic_solved: |callable_reachable|::ReachSolveResult = solve_reachable_small(
         3u64,
-        @cyc_sites[..],
-        |callable_reachable|::bit_u64(0u64),
-        @mutable cyc_sel[..],
-        @mutable cyc_unres[..],
-        @mutable f_desc[..],
-        @mutable f_in[..],
-        @mutable f_act[..],
-        @mutable f_ceil[..]
+        @cyclic_sites[..],
+        bit_mask(0u64),
+        @mutable cyclic_selected[..],
+        @mutable cyclic_unresolved[..]
     );
-    require_true(reach_solve_result.ok);
-    let reach_summary_2: |callable_reachable|::ReachSummary = reach_solve_result.summary;
-    require_true(reach_summary_2.reached_mask == (|callable_reachable|::bit_u64(0u64) | |callable_reachable|::bit_u64(1u64) | |callable_reachable|::bit_u64(2u64)));
-    require_true((reach_summary_2.formal_ceiling_mask & |callable_reachable|::bit_u64(1u64)) != 0u64);
-    require_true(cyc_unres[3]);
+    require_true(cyclic_solved.ok);
+    require_true(cyclic_solved.summary.reached_mask == (bit_mask(0u64) | bit_mask(1u64) | bit_mask(2u64)));
+    require_true((cyclic_solved.summary.formal_ceiling_mask & bit_mask(1u64)) != 0u64 && cyclic_unresolved[3]);
 
-    // Part C: OOB initial_roots_mask bits are masked out, OOB constructed_mask marks site unresolved,
-    // and unknown actual_kind conservatively raises formal_ceiling.
-    let bad_sites: [|callable_reachable|::CallSiteDesc; 3] = [
-        |callable_reachable|::CallSiteDesc {
-            caller: 0u64,
-            target_kind: |callable_reachable|::TARGET_DYNAMIC_CONSTRUCTED,
-            direct_callee: 0u64,
-            constructed_mask: |callable_reachable|::bit_u64(5u64),
-            actual_kind: |callable_reachable|::ACTUAL_NONE,
-            actual_mask: 0u64,
-            registrar_roots_mask: 0u64
-        },
-        |callable_reachable|::CallSiteDesc {
-            caller: 0u64,
-            target_kind: |callable_reachable|::TARGET_DIRECT,
-            direct_callee: 1u64,
-            constructed_mask: 0u64,
-            actual_kind: 99u32,
-            actual_mask: 0u64,
-            registrar_roots_mask: 0u64
-        },
-        |callable_reachable|::CallSiteDesc {
-            caller: 1u64,
-            target_kind: |callable_reachable|::TARGET_DYNAMIC_FORMAL,
-            direct_callee: 0u64,
-            constructed_mask: 0u64,
-            actual_kind: |callable_reachable|::ACTUAL_NONE,
-            actual_mask: 0u64,
-            registrar_roots_mask: 0u64
-        }
+    // Part C: out-of-bounds initial roots masked out, out-of-bounds constructed mask unresolved, unknown actual kind raises ceiling.
+    let malformed_sites: [|callable_reachable|::CallSiteDesc; 3] = [
+        call_site(0u64, |callable_reachable|::TARGET_DYNAMIC_CONSTRUCTED, 0u64, bit_mask(5u64), |callable_reachable|::ACTUAL_NONE, 0u64, 0u64),
+        direct_call_site(0u64, 1u64, 99u32, 0u64),
+        dynamic_formal_call_site(1u64)
     ];
-    mutable bad_sel: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable bad_unres: [bool8; 3] = [false, false, false];
-    let reach_solve_result_2: |callable_reachable|::ReachSolveResult = |callable_reachable|::solve_reachable_callables_into(
+    mutable malformed_selected: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable malformed_unresolved: [bool8; 3] = [false, false, false];
+    let malformed_solved: |callable_reachable|::ReachSolveResult = solve_reachable_small(
         2u64,
-        @bad_sites[..],
-        |callable_reachable|::bit_u64(0u64) | |callable_reachable|::bit_u64(10u64),
-        @mutable bad_sel[..],
-        @mutable bad_unres[..],
-        @mutable f_desc[..],
-        @mutable f_in[..],
-        @mutable f_act[..],
-        @mutable f_ceil[..]
+        @malformed_sites[..],
+        bit_mask(0u64) | bit_mask(10u64),
+        @mutable malformed_selected[..],
+        @mutable malformed_unresolved[..]
     );
-    require_true(reach_solve_result_2.ok);
-    let reach_summary_3: |callable_reachable|::ReachSummary = reach_solve_result_2.summary;
-    require_true(reach_summary_3.roots_mask == |callable_reachable|::bit_u64(0u64));
-    require_true(reach_summary_3.reached_mask == (|callable_reachable|::bit_u64(0u64) | |callable_reachable|::bit_u64(1u64)));
-    require_true(bad_unres[0]);
-    require_true((reach_summary_3.formal_ceiling_mask & |callable_reachable|::bit_u64(1u64)) != 0u64);
-    require_true(bad_unres[2]);
+    require_true(malformed_solved.ok && malformed_solved.summary.roots_mask == bit_mask(0u64));
+    require_true(malformed_solved.summary.reached_mask == (bit_mask(0u64) | bit_mask(1u64)));
+    require_true(malformed_unresolved[0] && (malformed_solved.summary.formal_ceiling_mask & bit_mask(1u64)) != 0u64 && malformed_unresolved[2]);
 }
 
 public machine test_intrusive_incoming_edges_list()
     satisfies CallableReachableTests::run
     crashes? Trap
 {
-    mutable head: [u32; 3] = [
-        |callable_reachable|::NO_INCOMING_EDGE,
-        |callable_reachable|::NO_INCOMING_EDGE,
-        |callable_reachable|::NO_INCOMING_EDGE
-    ];
-    mutable tail: [u32; 3] = [
-        |callable_reachable|::NO_INCOMING_EDGE,
-        |callable_reachable|::NO_INCOMING_EDGE,
-        |callable_reachable|::NO_INCOMING_EDGE
-    ];
-    mutable nodes: [|callable_reachable|::IncomingEdgeNode; 4] = [
-        |callable_reachable|::IncomingEdgeNode {
-            invocation_index: 0u32,
-            next_edge: |callable_reachable|::NO_INCOMING_EDGE
-        },
-        |callable_reachable|::IncomingEdgeNode {
-            invocation_index: 0u32,
-            next_edge: |callable_reachable|::NO_INCOMING_EDGE
-        },
-        |callable_reachable|::IncomingEdgeNode {
-            invocation_index: 0u32,
-            next_edge: |callable_reachable|::NO_INCOMING_EDGE
-        },
-        |callable_reachable|::IncomingEdgeNode {
-            invocation_index: 0u32,
-            next_edge: |callable_reachable|::NO_INCOMING_EDGE
-        }
-    ];
-    let push_incoming_edge_intrusive_result: u64 = |callable_reachable|::push_incoming_edge_intrusive(
-        1u64,
-        10u32,
-        0u64,
-        @mutable head[..],
-        @mutable tail[..],
-        @mutable nodes[..]
-    );
-    let push_incoming_edge_intrusive_result_2: u64 = |callable_reachable|::push_incoming_edge_intrusive(
-        2u64,
-        20u32,
-        push_incoming_edge_intrusive_result,
-        @mutable head[..],
-        @mutable tail[..],
-        @mutable nodes[..]
-    );
-    let push_incoming_edge_intrusive_result_3: u64 = |callable_reachable|::push_incoming_edge_intrusive(
-        1u64,
-        30u32,
-        push_incoming_edge_intrusive_result_2,
-        @mutable head[..],
-        @mutable tail[..],
-        @mutable nodes[..]
-    );
-    let push_incoming_edge_intrusive_result_4: u64 = |callable_reachable|::push_incoming_edge_intrusive(
-        1u64,
-        40u32,
-        push_incoming_edge_intrusive_result_3,
-        @mutable head[..],
-        @mutable tail[..],
-        @mutable nodes[..]
-    );
-    require_true(push_incoming_edge_intrusive_result_4 == 4u64);
+    mutable head: [u32; 3] = empty_edge_heads_three();
+    mutable tail: [u32; 3] = empty_edge_heads_three();
+    mutable nodes: [|callable_reachable|::IncomingEdgeNode; 4] = empty_edge_nodes_four();
+
+    let count_one: u64 = |callable_reachable|::push_incoming_edge_intrusive(1u64, 10u32, 0u64, @mutable head[..], @mutable tail[..], @mutable nodes[..]);
+    let count_two: u64 = |callable_reachable|::push_incoming_edge_intrusive(2u64, 20u32, count_one, @mutable head[..], @mutable tail[..], @mutable nodes[..]);
+    let count_three: u64 = |callable_reachable|::push_incoming_edge_intrusive(1u64, 30u32, count_two, @mutable head[..], @mutable tail[..], @mutable nodes[..]);
+    let count_four: u64 = |callable_reachable|::push_incoming_edge_intrusive(1u64, 40u32, count_three, @mutable head[..], @mutable tail[..], @mutable nodes[..]);
+    require_true(count_four == 4u64);
 
     mutable output: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let collect_incoming_edges_intrusive_result: u64 = |callable_reachable|::collect_incoming_edges_intrusive(
-        0u64,
-        push_incoming_edge_intrusive_result_4,
-        @head[..],
-        @nodes[..],
-        @mutable output[..]
-    );
-    require_true(collect_incoming_edges_intrusive_result == 0u64);
-    let collect_incoming_edges_intrusive_result_2: u64 = |callable_reachable|::collect_incoming_edges_intrusive(
-        1u64,
-        push_incoming_edge_intrusive_result_4,
-        @head[..],
-        @nodes[..],
-        @mutable output[..]
-    );
-    require_true(collect_incoming_edges_intrusive_result_2 == 3u64 && output[0u64] == 10u32 && output[1u64] == 30u32 && output[2u64] == 40u32);
-    let collect_incoming_edges_intrusive_result_3: u64 = |callable_reachable|::collect_incoming_edges_intrusive(
-        2u64,
-        push_incoming_edge_intrusive_result_4,
-        @head[..],
-        @nodes[..],
-        @mutable output[..]
-    );
-    require_true(collect_incoming_edges_intrusive_result_3 == 1u64 && output[0u64] == 20u32);
+    require_true(|callable_reachable|::collect_incoming_edges_intrusive(0u64, count_four, @head[..], @nodes[..], @mutable output[..]) == 0u64);
+    let collected_first: u64 = |callable_reachable|::collect_incoming_edges_intrusive(1u64, count_four, @head[..], @nodes[..], @mutable output[..]);
+    require_true(collected_first == 3u64 && output[0u64] == 10u32 && output[1u64] == 30u32 && output[2u64] == 40u32);
+    let collected_second: u64 = |callable_reachable|::collect_incoming_edges_intrusive(2u64, count_four, @head[..], @nodes[..], @mutable output[..]);
+    require_true(collected_second == 1u64 && output[0u64] == 20u32);
 
-    // Corrupted head/tail link pointing >= node_count is rejected without mutating nodes/head/tail,
-    // and collect stops at node_count boundary.
-    mutable bad_head: [u32; 1] = [2u32];
-    mutable bad_tail: [u32; 1] = [2u32];
-    mutable bad_nodes: [|callable_reachable|::IncomingEdgeNode; 4] = [
-        |callable_reachable|::IncomingEdgeNode {
-            invocation_index: 77u32,
-            next_edge: |callable_reachable|::NO_INCOMING_EDGE
-        },
-        |callable_reachable|::IncomingEdgeNode {
-            invocation_index: 88u32,
-            next_edge: |callable_reachable|::NO_INCOMING_EDGE
-        },
-        |callable_reachable|::IncomingEdgeNode {
-            invocation_index: 99u32,
-            next_edge: |callable_reachable|::NO_INCOMING_EDGE
-        },
-        |callable_reachable|::IncomingEdgeNode {
-            invocation_index: 0u32,
-            next_edge: |callable_reachable|::NO_INCOMING_EDGE
-        }
+    // Corrupted head/tail link pointing >= node_count is rejected without mutating nodes/head/tail.
+    mutable corrupt_head: [u32; 1] = [2u32];
+    mutable corrupt_tail: [u32; 1] = [2u32];
+    mutable corrupt_nodes: [|callable_reachable|::IncomingEdgeNode; 4] = [
+        edge_node(77u32, |callable_reachable|::NO_INCOMING_EDGE),
+        edge_node(88u32, |callable_reachable|::NO_INCOMING_EDGE),
+        edge_node(99u32, |callable_reachable|::NO_INCOMING_EDGE),
+        edge_node(0u32, |callable_reachable|::NO_INCOMING_EDGE)
     ];
-    let rejected_n: u64 = |callable_reachable|::push_incoming_edge_intrusive(
+    let rejected_count: u64 = |callable_reachable|::push_incoming_edge_intrusive(
         0u64,
         55u32,
         1u64,
-        @mutable bad_head[..],
-        @mutable bad_tail[..],
-        @mutable bad_nodes[..]
+        @mutable corrupt_head[..],
+        @mutable corrupt_tail[..],
+        @mutable corrupt_nodes[..]
     );
-    require_true(rejected_n == 1u64 && bad_nodes[1u64].invocation_index == 88u32 && bad_tail[0u64] == 2u32);
-    let collected_oob: u64 = |callable_reachable|::collect_incoming_edges_intrusive(0u64, 1u64, @bad_head[..], @bad_nodes[..], @mutable output[..]);
-    require_true(collected_oob == 0u64);
+    require_true(rejected_count == 1u64 && corrupt_nodes[1u64].invocation_index == 88u32 && corrupt_tail[0u64] == 2u32);
+    require_true(|callable_reachable|::collect_incoming_edges_intrusive(0u64, 1u64, @corrupt_head[..], @corrupt_nodes[..], @mutable output[..]) == 0u64);
 }
 
 public machine test_dependency_worklist_selective_wakeup()
     satisfies CallableReachableTests::run
     crashes? Trap
 {
-    mutable site_head: [u32; 3] = [
-        |callable_reachable|::NO_INCOMING_EDGE,
-        |callable_reachable|::NO_INCOMING_EDGE,
-        |callable_reachable|::NO_INCOMING_EDGE
-    ];
-    mutable site_tail: [u32; 3] = [
-        |callable_reachable|::NO_INCOMING_EDGE,
-        |callable_reachable|::NO_INCOMING_EDGE,
-        |callable_reachable|::NO_INCOMING_EDGE
-    ];
-    mutable site_nodes: [|callable_reachable|::IncomingEdgeNode; 4] = [
-        |callable_reachable|::IncomingEdgeNode {
-            invocation_index: 0u32,
-            next_edge: |callable_reachable|::NO_INCOMING_EDGE
-        },
-        |callable_reachable|::IncomingEdgeNode {
-            invocation_index: 0u32,
-            next_edge: |callable_reachable|::NO_INCOMING_EDGE
-        },
-        |callable_reachable|::IncomingEdgeNode {
-            invocation_index: 0u32,
-            next_edge: |callable_reachable|::NO_INCOMING_EDGE
-        },
-        |callable_reachable|::IncomingEdgeNode {
-            invocation_index: 0u32,
-            next_edge: |callable_reachable|::NO_INCOMING_EDGE
-        }
-    ];
-    mutable input_head: [u32; 3] = [
-        |callable_reachable|::NO_INCOMING_EDGE,
-        |callable_reachable|::NO_INCOMING_EDGE,
-        |callable_reachable|::NO_INCOMING_EDGE
-    ];
-    mutable input_tail: [u32; 3] = [
-        |callable_reachable|::NO_INCOMING_EDGE,
-        |callable_reachable|::NO_INCOMING_EDGE,
-        |callable_reachable|::NO_INCOMING_EDGE
-    ];
-    mutable input_nodes: [|callable_reachable|::IncomingEdgeNode; 4] = [
-        |callable_reachable|::IncomingEdgeNode {
-            invocation_index: 0u32,
-            next_edge: |callable_reachable|::NO_INCOMING_EDGE
-        },
-        |callable_reachable|::IncomingEdgeNode {
-            invocation_index: 0u32,
-            next_edge: |callable_reachable|::NO_INCOMING_EDGE
-        },
-        |callable_reachable|::IncomingEdgeNode {
-            invocation_index: 0u32,
-            next_edge: |callable_reachable|::NO_INCOMING_EDGE
-        },
-        |callable_reachable|::IncomingEdgeNode {
-            invocation_index: 0u32,
-            next_edge: |callable_reachable|::NO_INCOMING_EDGE
-        }
-    ];
+    mutable site_head: [u32; 3] = empty_edge_heads_three();
+    mutable site_tail: [u32; 3] = empty_edge_heads_three();
+    mutable site_nodes: [|callable_reachable|::IncomingEdgeNode; 4] = empty_edge_nodes_four();
+    mutable input_head: [u32; 3] = empty_edge_heads_three();
+    mutable input_tail: [u32; 3] = empty_edge_heads_three();
+    mutable input_nodes: [|callable_reachable|::IncomingEdgeNode; 4] = empty_edge_nodes_four();
 
-    // Formal input 0 feeds dynamic sites 1 and 3, plus formal input 2.
-    // Formal input 1 feeds unrelated dynamic site 2.
-    let push_incoming_edge_intrusive_result: u64 = |callable_reachable|::push_incoming_edge_intrusive(
+    // Formal input 0 feeds dynamic sites 1 and 3 plus formal input 2; formal input 1 feeds unrelated dynamic site 2.
+    let site_count_one: u64 = |callable_reachable|::push_incoming_edge_intrusive(
         0u64,
         1u32,
         0u64,
@@ -445,24 +253,24 @@ public machine test_dependency_worklist_selective_wakeup()
         @mutable site_tail[..],
         @mutable site_nodes[..]
     );
-    let push_incoming_edge_intrusive_result_2: u64 = |callable_reachable|::push_incoming_edge_intrusive(
+    let site_count_two: u64 = |callable_reachable|::push_incoming_edge_intrusive(
         0u64,
         3u32,
-        push_incoming_edge_intrusive_result,
+        site_count_one,
         @mutable site_head[..],
         @mutable site_tail[..],
         @mutable site_nodes[..]
     );
-    let push_incoming_edge_intrusive_result_3: u64 = |callable_reachable|::push_incoming_edge_intrusive(
+    let site_count_three: u64 = |callable_reachable|::push_incoming_edge_intrusive(
         1u64,
         2u32,
-        push_incoming_edge_intrusive_result_2,
+        site_count_two,
         @mutable site_head[..],
         @mutable site_tail[..],
         @mutable site_nodes[..]
     );
-    require_true(push_incoming_edge_intrusive_result_3 == 3u64);
-    let push_incoming_edge_intrusive_result_4: u64 = |callable_reachable|::push_incoming_edge_intrusive(
+    require_true(site_count_three == 3u64);
+    let input_count: u64 = |callable_reachable|::push_incoming_edge_intrusive(
         0u64,
         2u32,
         0u64,
@@ -470,14 +278,14 @@ public machine test_dependency_worklist_selective_wakeup()
         @mutable input_tail[..],
         @mutable input_nodes[..]
     );
-    require_true(push_incoming_edge_intrusive_result_4 == 1u64);
+    require_true(input_count == 1u64);
 
     mutable site_queue: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable site_in_queue: [bool8; 4] = [false, false, false, false];
     mutable input_queue: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable input_in_queue: [bool8; 4] = [false, false, false, false];
 
-    let counts1: |callable_reachable|::DirtyQueueCounts = |callable_reachable|::notify_input_dependents_intrusive(
+    let first_counts: |callable_reachable|::DirtyQueueCounts = |callable_reachable|::notify_input_dependents_intrusive(
         0u64,
         4u64,
         @site_head[..],
@@ -491,13 +299,12 @@ public machine test_dependency_worklist_selective_wakeup()
         @mutable input_in_queue[..],
         0u64
     );
-    require_true(counts1.site_queue_len == 2u64);
-    require_true(site_queue[0u64] == 1u32 && site_queue[1u64] == 3u32);
+    require_true(first_counts.site_queue_len == 2u64 && site_queue[0u64] == 1u32 && site_queue[1u64] == 3u32);
     require_true(!site_in_queue[0u64] && site_in_queue[1u64] && !site_in_queue[2u64] && site_in_queue[3u64]);
-    require_true(counts1.input_queue_len == 1u64 && input_queue[0u64] == 2u32 && input_in_queue[2u64]);
+    require_true(first_counts.input_queue_len == 1u64 && input_queue[0u64] == 2u32 && input_in_queue[2u64]);
 
     // Second notification for formal input 0 must deduplicate without re-enqueuing.
-    let counts2: |callable_reachable|::DirtyQueueCounts = |callable_reachable|::notify_input_dependents_intrusive(
+    let second_counts: |callable_reachable|::DirtyQueueCounts = |callable_reachable|::notify_input_dependents_intrusive(
         0u64,
         4u64,
         @site_head[..],
@@ -506,12 +313,12 @@ public machine test_dependency_worklist_selective_wakeup()
         @input_nodes[..],
         @mutable site_queue[..],
         @mutable site_in_queue[..],
-        counts1.site_queue_len,
+        first_counts.site_queue_len,
         @mutable input_queue[..],
         @mutable input_in_queue[..],
-        counts1.input_queue_len
+        first_counts.input_queue_len
     );
-    require_true(counts2.site_queue_len == 2u64 && counts2.input_queue_len == 1u64);
+    require_true(second_counts.site_queue_len == 2u64 && second_counts.input_queue_len == 1u64);
 }
 
 public machine test_intrusive_dependent_registration_and_machine_inputs()
@@ -519,70 +326,61 @@ public machine test_intrusive_dependent_registration_and_machine_inputs()
     crashes? Trap
 {
     // 1. Deduplicated dependent registration feeding notify_input_dependents_intrusive.
-    mutable site_head: [u32; 3] = [
-        |callable_reachable|::NO_INCOMING_EDGE,
-        |callable_reachable|::NO_INCOMING_EDGE,
-        |callable_reachable|::NO_INCOMING_EDGE
-    ];
+    mutable site_head: [u32; 3] = empty_edge_heads_three();
     mutable site_nodes: [|callable_reachable|::IncomingEdgeNode; 3];
-    mutable input_head: [u32; 3] = [
-        |callable_reachable|::NO_INCOMING_EDGE,
-        |callable_reachable|::NO_INCOMING_EDGE,
-        |callable_reachable|::NO_INCOMING_EDGE
-    ];
+    mutable input_head: [u32; 3] = empty_edge_heads_three();
     mutable input_nodes: [|callable_reachable|::IncomingEdgeNode; 2];
 
-    let intrusive_push_result: |callable_reachable|::IntrusivePushResult = |callable_reachable|::register_dependent_intrusive(
+    let first_site: |callable_reachable|::IntrusivePushResult = |callable_reachable|::register_dependent_intrusive(
         0u64,
         1u32,
         0u64,
         @mutable site_head[..],
         @mutable site_nodes[..]
     );
-    require_true(intrusive_push_result.ok && intrusive_push_result.inserted && intrusive_push_result.node_count == 1u64);
-    // Duplicate dependent site 1 on input 0 must not allocate a second node.
-    let s1_dup: |callable_reachable|::IntrusivePushResult = |callable_reachable|::register_dependent_intrusive(
+    require_true(first_site.ok && first_site.inserted && first_site.node_count == 1u64);
+    let duplicate_site: |callable_reachable|::IntrusivePushResult = |callable_reachable|::register_dependent_intrusive(
         0u64,
         1u32,
-        intrusive_push_result.node_count,
+        first_site.node_count,
         @mutable site_head[..],
         @mutable site_nodes[..]
     );
-    require_true(s1_dup.ok && !s1_dup.inserted && s1_dup.node_count == 1u64);
-    let intrusive_push_result_2: |callable_reachable|::IntrusivePushResult = |callable_reachable|::register_dependent_intrusive(
+    require_true(duplicate_site.ok && !duplicate_site.inserted && duplicate_site.node_count == 1u64);
+    let second_site: |callable_reachable|::IntrusivePushResult = |callable_reachable|::register_dependent_intrusive(
         0u64,
         3u32,
-        s1_dup.node_count,
+        duplicate_site.node_count,
         @mutable site_head[..],
         @mutable site_nodes[..]
     );
-    require_true(intrusive_push_result_2.ok && intrusive_push_result_2.inserted && intrusive_push_result_2.node_count == 2u64);
-    let intrusive_push_result_3: |callable_reachable|::IntrusivePushResult = |callable_reachable|::register_dependent_intrusive(
+    require_true(second_site.ok && second_site.inserted && second_site.node_count == 2u64);
+    let third_site: |callable_reachable|::IntrusivePushResult = |callable_reachable|::register_dependent_intrusive(
         1u64,
         2u32,
-        intrusive_push_result_2.node_count,
+        second_site.node_count,
         @mutable site_head[..],
         @mutable site_nodes[..]
     );
-    require_true(intrusive_push_result_3.ok && intrusive_push_result_3.inserted && intrusive_push_result_3.node_count == 3u64);
+    require_true(third_site.ok && third_site.inserted && third_site.node_count == 3u64);
     // Pool exhausted (3 == site_nodes.length): new dependent fails closed without mutating count.
-    let s_full: |callable_reachable|::IntrusivePushResult = |callable_reachable|::register_dependent_intrusive(
+    let overflow_site: |callable_reachable|::IntrusivePushResult = |callable_reachable|::register_dependent_intrusive(
         0u64,
         4u32,
-        intrusive_push_result_3.node_count,
+        third_site.node_count,
         @mutable site_head[..],
         @mutable site_nodes[..]
     );
-    require_true(!s_full.ok && !s_full.inserted && s_full.node_count == 3u64);
+    require_true(!overflow_site.ok && !overflow_site.inserted && overflow_site.node_count == 3u64);
 
-    let intrusive_push_result_4: |callable_reachable|::IntrusivePushResult = |callable_reachable|::register_dependent_intrusive(
+    let first_input: |callable_reachable|::IntrusivePushResult = |callable_reachable|::register_dependent_intrusive(
         0u64,
         2u32,
         0u64,
         @mutable input_head[..],
         @mutable input_nodes[..]
     );
-    require_true(intrusive_push_result_4.ok && intrusive_push_result_4.inserted && intrusive_push_result_4.node_count == 1u64);
+    require_true(first_input.ok && first_input.inserted && first_input.node_count == 1u64);
 
     mutable site_queue: [u32; 4];
     mutable site_in_queue: [bool8; 4];
@@ -606,278 +404,159 @@ public machine test_intrusive_dependent_registration_and_machine_inputs()
     require_true(counts.input_queue_len == 1u64 && input_in_queue[2u64]);
 
     // 2. Per-callee machine-input intrusive list + dirty enqueue wakeup.
-    mutable mach_head: [u32; 3] = [
-        |callable_reachable|::NO_INCOMING_EDGE,
-        |callable_reachable|::NO_INCOMING_EDGE,
-        |callable_reachable|::NO_INCOMING_EDGE
-    ];
-    mutable mach_nodes: [|callable_reachable|::IncomingEdgeNode; 3];
-    let machine_nodes_write_result: |callable_reachable|::IntrusivePushResult = |callable_reachable|::push_machine_input_intrusive(
+    mutable machine_head: [u32; 3] = empty_edge_heads_three();
+    mutable machine_nodes: [|callable_reachable|::IncomingEdgeNode; 3];
+    let machine_push_one: |callable_reachable|::IntrusivePushResult = |callable_reachable|::push_machine_input_intrusive(
         1u64,
         0u32,
         0u64,
-        @mutable mach_head[..],
-        @mutable mach_nodes[..]
+        @mutable machine_head[..],
+        @mutable machine_nodes[..]
     );
-    let machine_nodes_write_result_2: |callable_reachable|::IntrusivePushResult = |callable_reachable|::push_machine_input_intrusive(
+    let machine_push_two: |callable_reachable|::IntrusivePushResult = |callable_reachable|::push_machine_input_intrusive(
         2u64,
         1u32,
-        machine_nodes_write_result.node_count,
-        @mutable mach_head[..],
-        @mutable mach_nodes[..]
+        machine_push_one.node_count,
+        @mutable machine_head[..],
+        @mutable machine_nodes[..]
     );
-    let machine_nodes_write_result_3: |callable_reachable|::IntrusivePushResult = |callable_reachable|::push_machine_input_intrusive(
+    let machine_push_three: |callable_reachable|::IntrusivePushResult = |callable_reachable|::push_machine_input_intrusive(
         1u64,
         3u32,
-        machine_nodes_write_result_2.node_count,
-        @mutable mach_head[..],
-        @mutable mach_nodes[..]
+        machine_push_two.node_count,
+        @mutable machine_head[..],
+        @mutable machine_nodes[..]
     );
-    require_true(machine_nodes_write_result.ok && machine_nodes_write_result_2.ok && machine_nodes_write_result_3.ok && machine_nodes_write_result_3.node_count == 3u64);
+    require_true(machine_push_one.ok && machine_push_two.ok && machine_push_three.ok && machine_push_three.node_count == 3u64);
 
-    mutable m_queue: [u32; 4];
-    mutable m_in_queue: [bool8; 4];
-    let q_len1: u64 = |callable_reachable|::enqueue_machine_inputs_intrusive(
+    mutable machine_queue: [u32; 4];
+    mutable machine_in_queue: [bool8; 4];
+    let first_queue_length: u64 = |callable_reachable|::enqueue_machine_inputs_intrusive(
         1u64,
-        machine_nodes_write_result_3.node_count,
-        @mach_head[..],
-        @mach_nodes[..],
-        @mutable m_queue[..],
-        @mutable m_in_queue[..],
+        machine_push_three.node_count,
+        @machine_head[..],
+        @machine_nodes[..],
+        @mutable machine_queue[..],
+        @mutable machine_in_queue[..],
         0u64
     );
-    require_true(q_len1 == 2u64 && m_in_queue[0u64] && m_in_queue[3u64] && !m_in_queue[1u64]);
-    // Re-enqueuing same callee deduplicates via m_in_queue.
-    let q_len2: u64 = |callable_reachable|::enqueue_machine_inputs_intrusive(
+    require_true(first_queue_length == 2u64 && machine_in_queue[0u64] && machine_in_queue[3u64] && !machine_in_queue[1u64]);
+    let second_queue_length: u64 = |callable_reachable|::enqueue_machine_inputs_intrusive(
         1u64,
-        machine_nodes_write_result_3.node_count,
-        @mach_head[..],
-        @mach_nodes[..],
-        @mutable m_queue[..],
-        @mutable m_in_queue[..],
-        q_len1
+        machine_push_three.node_count,
+        @machine_head[..],
+        @machine_nodes[..],
+        @mutable machine_queue[..],
+        @mutable machine_in_queue[..],
+        first_queue_length
     );
-    require_true(q_len2 == 2u64);
+    require_true(second_queue_length == 2u64);
 
-    // 3. Fail-closed negative twins: OOB entry/callee and corrupt cyclic chain.
-    let bad_entry: |callable_reachable|::IntrusivePushResult = |callable_reachable|::register_dependent_intrusive(
-        3u64,
-        0u32,
-        0u64,
-        @mutable site_head[..],
-        @mutable site_nodes[..]
-    );
-    require_true(!bad_entry.ok);
-    let bad_callee: |callable_reachable|::IntrusivePushResult = |callable_reachable|::push_machine_input_intrusive(
-        3u64,
-        0u32,
-        0u64,
-        @mutable mach_head[..],
-        @mutable mach_nodes[..]
-    );
-    require_true(!bad_callee.ok);
+    // 3. Fail-closed negative twins: out-of-bounds entry/callee and corrupt cyclic chain.
+    require_true(!|callable_reachable|::register_dependent_intrusive(3u64, 0u32, 0u64, @mutable site_head[..], @mutable site_nodes[..]).ok);
+    require_true(!|callable_reachable|::push_machine_input_intrusive(3u64, 0u32, 0u64, @mutable machine_head[..], @mutable machine_nodes[..]).ok);
     mutable corrupt_head: [u32; 1] = [0u32];
     mutable corrupt_nodes: [|callable_reachable|::IncomingEdgeNode; 2] = [
-        |callable_reachable|::IncomingEdgeNode { invocation_index: 1u32, next_edge: 0u32 },
-        |callable_reachable|::IncomingEdgeNode {
-            invocation_index: 0u32,
-            next_edge: |callable_reachable|::NO_INCOMING_EDGE
-        }
+        edge_node(1u32, 0u32),
+        edge_node(0u32, |callable_reachable|::NO_INCOMING_EDGE)
     ];
-    let corrupt_result: |callable_reachable|::IntrusivePushResult = |callable_reachable|::register_dependent_intrusive(
+    let corrupt_dependent: |callable_reachable|::IntrusivePushResult = |callable_reachable|::register_dependent_intrusive(
         0u64,
         9u32,
         1u64,
         @mutable corrupt_head[..],
         @mutable corrupt_nodes[..]
     );
-    require_true(!corrupt_result.ok && corrupt_result.node_count == 1u64);
-    mutable corrupt_mach_head: [u32; 1] = [2u32];
-    let corrupt_mach: |callable_reachable|::IntrusivePushResult = |callable_reachable|::push_machine_input_intrusive(
+    require_true(!corrupt_dependent.ok && corrupt_dependent.node_count == 1u64);
+    mutable corrupt_machine_head: [u32; 1] = [2u32];
+    let corrupt_machine: |callable_reachable|::IntrusivePushResult = |callable_reachable|::push_machine_input_intrusive(
         0u64,
         5u32,
         1u64,
-        @mutable corrupt_mach_head[..],
+        @mutable corrupt_machine_head[..],
         @mutable corrupt_nodes[..]
     );
-    require_true(!corrupt_mach.ok && corrupt_mach.node_count == 1u64);
+    require_true(!corrupt_machine.ok && corrupt_machine.node_count == 1u64);
+}
+
+machine init_forwarding_chain(
+    sites: @mutable [|callable_reachable|::CallSiteDesc],
+    site_index: u64
+)
+    requires sites.length == 49u64 && site_index >= 1u64 && site_index <= 44u64
+    terminates by 44u64 - site_index
+{
+    match site_index < 44u64 {
+        true -> {
+            sites[site_index] = direct_call_site(site_index, site_index + 1u64, |callable_reachable|::ACTUAL_FORMAL, 0u64);
+            init_forwarding_chain(sites, site_index + 1u64)
+        },
+        false -> {}
+    };
 }
 
 public machine test_solve_reachable_callables_unbounded_slices()
     satisfies CallableReachableTests::run
     crashes? Trap
 {
-    // 48 machines (> 32 MAX_MACHINES) and 49 call sites (> 32 MAX_SITES):
-    // - Site 0: machine 0 directly calls machine 1 passing ACTUAL_CONSTRUCTED(bit 47)
-    // - Sites 1..44: machine i directly calls machine i+1 forwarding ACTUAL_FORMAL
-    // - Site 44: machine 44 invokes TARGET_DYNAMIC_FORMAL (must resolve to machine 47!)
-    // - Site 48: machine 0 directly calls non-root machine 45 with ACTUAL_NONE
-    // - Sites 45..47: machine 45 <-> 46 cyclic formal-forwarding pair + dynamic formal call on 46 (bottom-promoted to ceiling!)
+    // 48 machines and 49 call sites: 44-hop formal forwarding chain to machine 47 plus cyclic pair 45 <-> 46.
     mutable sites: [|callable_reachable|::CallSiteDesc; 49] = zero_value::<[|callable_reachable|::CallSiteDesc; 49]>();
-    init_49_sites(@mutable sites[..], 0u64);
+    sites[0u64] = direct_call_site(0u64, 1u64, |callable_reachable|::ACTUAL_CONSTRUCTED, bit_mask(47u64));
+    init_forwarding_chain(@mutable sites[..], 1u64);
+    sites[44u64] = dynamic_formal_call_site(44u64);
+    sites[45u64] = direct_call_site(45u64, 46u64, |callable_reachable|::ACTUAL_FORMAL, 0u64);
+    sites[46u64] = direct_call_site(46u64, 45u64, |callable_reachable|::ACTUAL_FORMAL, 0u64);
+    sites[47u64] = dynamic_formal_call_site(46u64);
+    sites[48u64] = direct_call_site(0u64, 45u64, |callable_reachable|::ACTUAL_NONE, 0u64);
 
-    mutable out_sel: [u64; 49] = zero_value::<[u64; 49]>();
-    mutable out_unres: [bool8; 49] = zero_value::<[bool8; 49]>();
-    mutable f_desc: [u64; 48] = zero_value::<[u64; 48]>();
-    mutable f_in: [u64; 48] = zero_value::<[u64; 48]>();
-    mutable f_act: [bool8; 48] = zero_value::<[bool8; 48]>();
-    mutable f_ceil: [bool8; 48] = zero_value::<[bool8; 48]>();
+    mutable selected: [u64; 49] = zero_value::<[u64; 49]>();
+    mutable unresolved: [bool8; 49] = zero_value::<[bool8; 49]>();
+    mutable formal_descriptors: [u64; 48] = zero_value::<[u64; 48]>();
+    mutable formal_inputs: [u64; 48] = zero_value::<[u64; 48]>();
+    mutable formal_active: [bool8; 48] = zero_value::<[bool8; 48]>();
+    mutable formal_ceilings: [bool8; 48] = zero_value::<[bool8; 48]>();
 
-    // Single root machine 0; machine 45 is reached via site 48 without any concrete descriptor.
-    let roots: u64 = |callable_reachable|::bit_u64(0u64);
+    let roots: u64 = bit_mask(0u64);
     let outcome: |callable_reachable|::ReachSolveResult = |callable_reachable|::solve_reachable_callables_into(
         48u64,
         @sites[..],
         roots,
-        @mutable out_sel[..],
-        @mutable out_unres[..],
-        @mutable f_desc[..],
-        @mutable f_in[..],
-        @mutable f_act[..],
-        @mutable f_ceil[..]
+        @mutable selected[..],
+        @mutable unresolved[..],
+        @mutable formal_descriptors[..],
+        @mutable formal_inputs[..],
+        @mutable formal_active[..],
+        @mutable formal_ceilings[..]
     );
     require_true(outcome.ok);
-    // Machine 47 must be reached via the 44-hop formal forwarding chain into dynamic site 44!
-    require_true((outcome.summary.reached_mask & |callable_reachable|::bit_u64(47u64)) != 0u64);
-    require_true(out_sel[44u64] == |callable_reachable|::bit_u64(47u64) && !out_unres[44u64]);
-    // Cyclic formal pair 45 <-> 46 has no concrete descriptor: bottom-promoted to ceiling and site 47 unresolved!
-    require_true((outcome.summary.formal_ceiling_mask & |callable_reachable|::bit_u64(45u64)) != 0u64);
-    require_true((outcome.summary.formal_ceiling_mask & |callable_reachable|::bit_u64(46u64)) != 0u64);
-    require_true(out_unres[47u64]);
+    require_true((outcome.summary.reached_mask & bit_mask(47u64)) != 0u64);
+    require_true(selected[44u64] == bit_mask(47u64) && !unresolved[44u64]);
+    require_true((outcome.summary.formal_ceiling_mask & bit_mask(45u64)) != 0u64);
+    require_true((outcome.summary.formal_ceiling_mask & bit_mask(46u64)) != 0u64);
+    require_true(unresolved[47u64]);
 
-    // Fail-closed on undersized formal_desc slice (16 < 48) and num_machines > 64:
-    mutable tiny_desc: [u64; 16] = zero_value::<[u64; 16]>();
-    let bad_buffer: |callable_reachable|::ReachSolveResult = |callable_reachable|::solve_reachable_callables_into(
+    // Fail-closed on undersized formal_descriptors slice (16 < 48) and machine count > 64.
+    mutable undersized_descriptors: [u64; 16] = zero_value::<[u64; 16]>();
+    require_true(!|callable_reachable|::solve_reachable_callables_into(
         48u64,
         @sites[..],
         roots,
-        @mutable out_sel[..],
-        @mutable out_unres[..],
-        @mutable tiny_desc[..],
-        @mutable f_in[..],
-        @mutable f_act[..],
-        @mutable f_ceil[..]
-    );
-    require_true(!bad_buffer.ok);
-    let too_many: |callable_reachable|::ReachSolveResult = |callable_reachable|::solve_reachable_callables_into(
+        @mutable selected[..],
+        @mutable unresolved[..],
+        @mutable undersized_descriptors[..],
+        @mutable formal_inputs[..],
+        @mutable formal_active[..],
+        @mutable formal_ceilings[..]
+    ).ok);
+    require_true(!|callable_reachable|::solve_reachable_callables_into(
         65u64,
         @sites[..],
         roots,
-        @mutable out_sel[..],
-        @mutable out_unres[..],
-        @mutable f_desc[..],
-        @mutable f_in[..],
-        @mutable f_act[..],
-        @mutable f_ceil[..]
-    );
-    require_true(!too_many.ok);
-
-    machine init_49_sites(
-        out: @mutable [|callable_reachable|::CallSiteDesc],
-        index: u64
-    )
-        requires out.length == 49u64 && index <= 49u64
-        terminates by 49u64 - index
-    {
-        match index < 49u64 {
-            true -> {
-                match index == 0u64 {
-                    true -> {
-                        out[0u64] = |callable_reachable|::CallSiteDesc {
-                            caller: 0u64,
-                            target_kind: |callable_reachable|::TARGET_DIRECT,
-                            direct_callee: 1u64,
-                            constructed_mask: 0u64,
-                            actual_kind: |callable_reachable|::ACTUAL_CONSTRUCTED,
-                            actual_mask: |callable_reachable|::bit_u64(47u64),
-                            registrar_roots_mask: 0u64
-                        };
-                    },
-                    false ->
-                        match index < 44u64 {
-                            true -> {
-                                out[index] = |callable_reachable|::CallSiteDesc {
-                                    caller: index,
-                                    target_kind: |callable_reachable|::TARGET_DIRECT,
-                                    direct_callee: index + 1u64,
-                                    constructed_mask: 0u64,
-                                    actual_kind: |callable_reachable|::ACTUAL_FORMAL,
-                                    actual_mask: 0u64,
-                                    registrar_roots_mask: 0u64
-                                };
-                            },
-                            false ->
-                                match index == 44u64 {
-                                    true -> {
-                                        out[44u64] = |callable_reachable|::CallSiteDesc {
-                                            caller: 44u64,
-                                            target_kind: |callable_reachable|::TARGET_DYNAMIC_FORMAL,
-                                            direct_callee: 0u64,
-                                            constructed_mask: 0u64,
-                                            actual_kind: |callable_reachable|::ACTUAL_NONE,
-                                            actual_mask: 0u64,
-                                            registrar_roots_mask: 0u64
-                                        };
-                                    },
-                                    false ->
-                                        match index == 45u64 {
-                                            true -> {
-                                                out[45u64] = |callable_reachable|::CallSiteDesc {
-                                                    caller: 45u64,
-                                                    target_kind: |callable_reachable|::TARGET_DIRECT,
-                                                    direct_callee: 46u64,
-                                                    constructed_mask: 0u64,
-                                                    actual_kind: |callable_reachable|::ACTUAL_FORMAL,
-                                                    actual_mask: 0u64,
-                                                    registrar_roots_mask: 0u64
-                                                };
-                                            },
-                                            false ->
-                                                match index == 46u64 {
-                                                    true -> {
-                                                        out[46u64] = |callable_reachable|::CallSiteDesc {
-                                                            caller: 46u64,
-                                                            target_kind: |callable_reachable|::TARGET_DIRECT,
-                                                            direct_callee: 45u64,
-                                                            constructed_mask: 0u64,
-                                                            actual_kind: |callable_reachable|::ACTUAL_FORMAL,
-                                                            actual_mask: 0u64,
-                                                            registrar_roots_mask: 0u64
-                                                        };
-                                                    },
-                                                    false ->
-                                                        match index == 47u64 {
-                                                            true -> {
-                                                                out[47u64] = |callable_reachable|::CallSiteDesc {
-                                                                    caller: 46u64,
-                                                                    target_kind: |callable_reachable|::TARGET_DYNAMIC_FORMAL,
-                                                                    direct_callee: 0u64,
-                                                                    constructed_mask: 0u64,
-                                                                    actual_kind: |callable_reachable|::ACTUAL_NONE,
-                                                                    actual_mask: 0u64,
-                                                                    registrar_roots_mask: 0u64
-                                                                };
-                                                            },
-                                                            false -> {
-                                                                out[48u64] = |callable_reachable|::CallSiteDesc {
-                                                                    caller: 0u64,
-                                                                    target_kind: |callable_reachable|::TARGET_DIRECT,
-                                                                    direct_callee: 45u64,
-                                                                    constructed_mask: 0u64,
-                                                                    actual_kind: |callable_reachable|::ACTUAL_NONE,
-                                                                    actual_mask: 0u64,
-                                                                    registrar_roots_mask: 0u64
-                                                                };
-                                                            }
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
-                };
-                init_49_sites(out, index + 1u64)
-            },
-            _ -> {}
-        };
-    }
+        @mutable selected[..],
+        @mutable unresolved[..],
+        @mutable formal_descriptors[..],
+        @mutable formal_inputs[..],
+        @mutable formal_active[..],
+        @mutable formal_ceilings[..]
+    ).ok);
 }

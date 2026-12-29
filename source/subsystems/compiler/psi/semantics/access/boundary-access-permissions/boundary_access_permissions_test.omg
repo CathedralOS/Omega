@@ -1,7 +1,7 @@
 use boundary_access_rules.omg;
 use operation_permission_checks.omg;
 use isolated_exposure_and_tables.omg;
-use boundary_access_permissions.omg as entry;
+use boundary_access_permissions.omg;
 
 public trait BoundaryAccessPermissionsTests {
     machine run()
@@ -9,16 +9,121 @@ public trait BoundaryAccessPermissionsTests {
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition (cond) {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
         }
     }
+}
+
+machine inline_type_declaration(
+    type_id: u64,
+    has_erased_lifetimes: bool8,
+    shape_kind: u64,
+    scalar_kind: u64,
+    has_custom_storage: bool8,
+    child_first: u64,
+    child_second: u64
+) -> |boundary_access_rules|::InlineTypeDecl {
+    |boundary_access_rules|::InlineTypeDecl {
+        type_id: type_id,
+        has_erased_lifetimes: has_erased_lifetimes,
+        shape_kind: shape_kind,
+        scalar_kind: scalar_kind,
+        has_custom_storage: has_custom_storage,
+        leaf_fields_inline_ok: true,
+        child_a: child_first,
+        child_b: child_second
+    }
+}
+
+machine base_provider_argument_check(
+    formal_access: u64,
+    actual_access: u64
+) -> |operation_permission_checks|::ProviderArgCheck {
+    |operation_permission_checks|::ProviderArgCheck {
+        formal_access: formal_access,
+        actual_access: actual_access,
+        formal_has_operation_rules: false,
+        type_has_governed_scalar: false,
+        formal_multiplicity: |boundary_access_rules|::MULTIPLICITY_UNRESTRICTED,
+        has_query: true,
+        is_element_view: false,
+        view_has_declared_access: false,
+        descriptor_value_access_known: false,
+        descriptor_value_access: 0u64,
+        element_type_id: 0u64,
+        element_shared_mutation_is_none: true,
+        is_shared_readable_byte_view: false,
+        borrowed_result_leaves_empty: false,
+        formal_shared_mutation_is_none: true,
+        has_shared_byte_element_view: false
+    }
+}
+
+machine classify_provider_check(
+    check: |operation_permission_checks|::ProviderArgCheck,
+    declarations: @[|boundary_access_rules|::InlineTypeDecl]
+) -> |operation_permission_checks|::ProviderArgCheckOutcome {
+    mutable scratch: [u64; 8];
+    |operation_permission_checks|::classify_provider_argument_origin_check(check, declarations, @mutable scratch[..])
+}
+
+machine classify_borrowed_permission(
+    operation: u8,
+    variant_index: u8,
+    has_declared_access: bool8,
+    declared_access: u8
+) -> u8 {
+    |boundary_access_permissions|::boundary_access_classify_borrowed_provider_permission_access(operation, variant_index, has_declared_access, declared_access)
+}
+
+machine is_read_only_primitive(
+    primitive_kind: u8,
+    variant_index: u8,
+    mutates_resident: bool8
+) -> bool8 {
+    |boundary_access_permissions|::boundary_access_is_read_only_compiler_primitive_boundary(primitive_kind, variant_index, mutates_resident)
+}
+
+machine is_sealed_borrow_view(
+    operation: u8,
+    variant_index: u8
+) -> bool8 {
+    |boundary_access_permissions|::boundary_access_is_sealed_borrow_view_permission_execution(operation, variant_index)
+}
+
+machine path_segment(
+    kind: u64,
+    segment_id: u64
+) -> |operation_permission_checks|::PathSeg {
+    |operation_permission_checks|::PathSeg { kind: kind, id: segment_id }
+}
+
+machine routed_body(
+    boundary: u64,
+    body: u64
+) -> |boundary_access_rules|::RoutedBodyRow {
+    |boundary_access_rules|::RoutedBodyRow { boundary: boundary, body: body }
+}
+
+machine flow_edge(
+    from: u64,
+    target: u64
+) -> |isolated_exposure_and_tables|::FlowEdge {
+    |isolated_exposure_and_tables|::FlowEdge { from: from, target: target }
+}
+
+machine candidate_row(
+    position: u64,
+    payload: u64
+) -> |isolated_exposure_and_tables|::CandidateRow {
+    |isolated_exposure_and_tables|::CandidateRow { position: position, payload: payload }
 }
 
 public machine test_non_address_scalar_and_inline_data()
@@ -31,68 +136,19 @@ public machine test_non_address_scalar_and_inline_data()
     assert_true(!|boundary_access_rules|::non_address_scalar(3u64));
     assert_true(!|boundary_access_rules|::non_address_scalar(4u64));
 
-    mutable decls: [|boundary_access_rules|::InlineTypeDecl; 5];
-    // 1 = NonAddressScalar
-    decls[0u64] = |boundary_access_rules|::InlineTypeDecl {
-        type_id: 1u64,
-        has_erased_lifetimes: false,
-        shape_kind: 0u64,
-        scalar_kind: 2u64,
-        has_custom_storage: false,
-        leaf_fields_inline_ok: true,
-        child_a: 0u64,
-        child_b: 0u64
-    };
-    // 2 = FixedArray[1]
-    decls[1u64] = |boundary_access_rules|::InlineTypeDecl {
-        type_id: 2u64,
-        has_erased_lifetimes: false,
-        shape_kind: 3u64,
-        scalar_kind: 0u64,
-        has_custom_storage: false,
-        leaf_fields_inline_ok: true,
-        child_a: 1u64,
-        child_b: 0u64
-    };
-    // 3 = PackedRecord { a: 2 }
-    decls[2u64] = |boundary_access_rules|::InlineTypeDecl {
-        type_id: 3u64,
-        has_erased_lifetimes: false,
-        shape_kind: 4u64,
-        scalar_kind: 0u64,
-        has_custom_storage: false,
-        leaf_fields_inline_ok: true,
-        child_a: 2u64,
-        child_b: 0u64
-    };
-    // 4 = PackedRecord with custom storage (rejected)
-    decls[3u64] = |boundary_access_rules|::InlineTypeDecl {
-        type_id: 4u64,
-        has_erased_lifetimes: false,
-        shape_kind: 4u64,
-        scalar_kind: 0u64,
-        has_custom_storage: true,
-        leaf_fields_inline_ok: true,
-        child_a: 1u64,
-        child_b: 0u64
-    };
-    // 5 = Scalar with erased lifetimes (rejected)
-    decls[4u64] = |boundary_access_rules|::InlineTypeDecl {
-        type_id: 5u64,
-        has_erased_lifetimes: true,
-        shape_kind: 0u64,
-        scalar_kind: 2u64,
-        has_custom_storage: false,
-        leaf_fields_inline_ok: true,
-        child_a: 0u64,
-        child_b: 0u64
-    };
+    let declarations: [|boundary_access_rules|::InlineTypeDecl; 5] = [
+        inline_type_declaration(1u64, false, 0u64, 2u64, false, 0u64, 0u64),
+        inline_type_declaration(2u64, false, 3u64, 0u64, false, 1u64, 0u64),
+        inline_type_declaration(3u64, false, 4u64, 0u64, false, 2u64, 0u64),
+        inline_type_declaration(4u64, false, 4u64, 0u64, true, 1u64, 0u64),
+        inline_type_declaration(5u64, true, 0u64, 2u64, false, 0u64, 0u64)
+    ];
 
     mutable scheduled: [u64; 8];
-    assert_true(|boundary_access_rules|::inline_data_with_scratch(@decls[..], 1u64, @mutable scheduled[..]));
-    assert_true(|boundary_access_rules|::inline_data_with_scratch(@decls[..], 3u64, @mutable scheduled[..]));
-    assert_true(!|boundary_access_rules|::inline_data_with_scratch(@decls[..], 4u64, @mutable scheduled[..]));
-    assert_true(!|boundary_access_rules|::inline_data_with_scratch(@decls[..], 5u64, @mutable scheduled[..]));
+    assert_true(|boundary_access_rules|::inline_data_with_scratch(@declarations[..], 1u64, @mutable scheduled[..]));
+    assert_true(|boundary_access_rules|::inline_data_with_scratch(@declarations[..], 3u64, @mutable scheduled[..]));
+    assert_true(!|boundary_access_rules|::inline_data_with_scratch(@declarations[..], 4u64, @mutable scheduled[..]));
+    assert_true(!|boundary_access_rules|::inline_data_with_scratch(@declarations[..], 5u64, @mutable scheduled[..]));
 }
 
 public machine test_missing_inline_identity_cannot_alias_catalog_slot_999()
@@ -107,12 +163,28 @@ public machine test_missing_inline_identity_cannot_alias_catalog_slot_999()
     assert_true(!|boundary_access_rules|::inline_data_with_scratch(@declarations[..], 1, @mutable scheduled[..]));
 }
 
+machine fill_repeated_inline_declarations(
+    declarations: @mutable [|boundary_access_rules|::InlineTypeDecl],
+    index: u64
+)
+    requires index <= declarations.length && declarations.length == 33u64
+    terminates by declarations.length - index
+{
+    match index < declarations.length {
+        true -> {
+            declarations[index] = inline_type_declaration(index + 1u64, false, 4u64, 0u64, false, index + 2u64, index + 2u64);
+            fill_repeated_inline_declarations(declarations, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
 public machine test_repeated_inline_children_fit_at_capacity()
     satisfies BoundaryAccessPermissionsTests::run
     crashes? Trap
 {
     mutable declarations: [|boundary_access_rules|::InlineTypeDecl; 33];
-    fill(@mutable declarations[..], 0);
+    fill_repeated_inline_declarations(@mutable declarations[..], 0);
     mutable scheduled: [u64; 33];
     declarations[31].shape_kind = 2;
     assert_true(|boundary_access_rules|::inline_data_with_scratch(@declarations[..], 1, @mutable scheduled[..32]));
@@ -127,158 +199,112 @@ public machine test_repeated_inline_children_fit_at_capacity()
     assert_true(|boundary_access_rules|::inline_data_with_scratch(@declarations[..], 1, @mutable scheduled[..]));
     declarations[32].child_a = 0;
     assert_true(!|boundary_access_rules|::inline_data_with_scratch(@declarations[..], 1, @mutable scheduled[..]));
-
-    machine fill(
-        declarations: @mutable [|boundary_access_rules|::InlineTypeDecl],
-        index: u64
-    )
-        requires index <= declarations.length && declarations.length == 33u64
-        terminates by declarations.length - index
-    {
-        match index < declarations.length {
-            true -> {
-                declarations[index].type_id = index + 1u64;
-                declarations[index].shape_kind = 4;
-                declarations[index].leaf_fields_inline_ok = true;
-                declarations[index].child_a = index + 2u64;
-                declarations[index].child_b = index + 2u64;
-                fill(declarations, index + 1u64)
-            },
-            false -> {}
-        };
-    }
 }
 
 public machine test_closed_boundary_arg_access_and_witness_root()
     satisfies BoundaryAccessPermissionsTests::run
     crashes? Trap
 {
-    // SharedBorrow of read-only borrowed byte sequence => Read (0) + is_borrowed_byte_view.
-    let classified_boundary_access: |boundary_access_rules|::ClassifiedBoundaryAccess = |boundary_access_rules|::classify_closed_boundary_arg_access(
-        2u64,
-        2u64,
-        false
-    );
-    assert_true(classified_boundary_access.ok && classified_boundary_access.operation == 0u64 && classified_boundary_access.is_borrowed_byte_view);
+    let shared_byte_access: |boundary_access_rules|::ClassifiedBoundaryAccess = |boundary_access_rules|::classify_closed_boundary_arg_access(2u64, 2u64, false);
+    assert_true(shared_byte_access.ok && shared_byte_access.operation == 0u64 && shared_byte_access.is_borrowed_byte_view);
 
-    // SharedBorrow of AtomicCell => CompoundMutation (2).
-    let classified_boundary_access_2: |boundary_access_rules|::ClassifiedBoundaryAccess = |boundary_access_rules|::classify_closed_boundary_arg_access(
-        2u64,
-        0u64,
-        false
-    );
-    assert_true(classified_boundary_access_2.ok && classified_boundary_access_2.operation == 2u64 && (!classified_boundary_access_2.is_borrowed_byte_view));
+    let atomic_access: |boundary_access_rules|::ClassifiedBoundaryAccess = |boundary_access_rules|::classify_closed_boundary_arg_access(2u64, 0u64, false);
+    assert_true(atomic_access.ok && atomic_access.operation == 2u64 && (!atomic_access.is_borrowed_byte_view));
 
-    // WriteOnlyBorrow => Write (1); unknown formal_access (>= 4) fails closed.
-    let classified_boundary_access_3: |boundary_access_rules|::ClassifiedBoundaryAccess = |boundary_access_rules|::classify_closed_boundary_arg_access(
-        3u64,
-        1u64,
-        false
-    );
-    assert_true(classified_boundary_access_3.ok && classified_boundary_access_3.operation == 1u64);
+    let write_only_access: |boundary_access_rules|::ClassifiedBoundaryAccess = |boundary_access_rules|::classify_closed_boundary_arg_access(3u64, 1u64, false);
+    assert_true(write_only_access.ok && write_only_access.operation == 1u64);
     assert_true(!|boundary_access_rules|::classify_closed_boundary_arg_access(4u64, 1u64, false).ok);
 
     // Routed bodies binary search range (and unsorted rows fail closed with empty range).
-    mutable routed: [|boundary_access_rules|::RoutedBodyRow; 4];
-    routed[0u64] = |boundary_access_rules|::RoutedBodyRow { boundary: 1u64, body: 10u64 };
-    routed[1u64] = |boundary_access_rules|::RoutedBodyRow { boundary: 2u64, body: 20u64 };
-    routed[2u64] = |boundary_access_rules|::RoutedBodyRow { boundary: 2u64, body: 21u64 };
-    routed[3u64] = |boundary_access_rules|::RoutedBodyRow { boundary: 5u64, body: 50u64 };
+    mutable routed: [|boundary_access_rules|::RoutedBodyRow; 4] = [
+        routed_body(1u64, 10u64),
+        routed_body(2u64, 20u64),
+        routed_body(2u64, 21u64),
+        routed_body(5u64, 50u64)
+    ];
     let slice_range: |boundary_access_rules|::SliceRange = |boundary_access_rules|::routed_bodies_range(@routed[..], 2u64);
     assert_true(slice_range.start == 1u64 && slice_range.end == 3u64);
-    routed[2u64] = |boundary_access_rules|::RoutedBodyRow { boundary: 1u64, body: 21u64 };
-    let r_unsorted: |boundary_access_rules|::SliceRange = |boundary_access_rules|::routed_bodies_range(@routed[..], 2u64);
-    assert_true(r_unsorted.start == 0u64 && r_unsorted.end == 0u64);
+    routed[2u64] = routed_body(1u64, 21u64);
+    let unsorted_range: |boundary_access_rules|::SliceRange = |boundary_access_rules|::routed_bodies_range(@routed[..], 2u64);
+    assert_true(unsorted_range.start == 0u64 && unsorted_range.end == 0u64);
 
-    // Witness root supply check: moved owned formal with single use at forward call succeeds.
-    mutable ops: [|boundary_access_rules|::WitnessOpRow; 2];
-    ops[0u64] = |boundary_access_rules|::WitnessOpRow {
-        op_id: 1u64,
-        is_move_from_formal: true,
-        result_place: 7u64,
-        result_type_matches: true,
-        uses_root_outside_forward: false
-    };
-    ops[1u64] = |boundary_access_rules|::WitnessOpRow {
-        op_id: 2u64,
-        is_move_from_formal: false,
-        result_place: 8u64,
-        result_type_matches: false,
-        uses_root_outside_forward: true
-    };
-    assert_true(|boundary_access_rules|::witness_supplies_root_check(1u64, true, true, 7u64, true, 7u64, 2u64, @ops[..], false));
-
-    // Extra terminator use refuses witness supply.
-    assert_true(!|boundary_access_rules|::witness_supplies_root_check(1u64, true, true, 7u64, true, 7u64, 2u64, @ops[..], true));
+    // Witness root supply check: moved owned formal with single use at forward call succeeds; extra terminator use refuses.
+    let operations: [|boundary_access_rules|::WitnessOpRow; 2] = [
+        |boundary_access_rules|::WitnessOpRow {
+            op_id: 1u64,
+            is_move_from_formal: true,
+            result_place: 7u64,
+            result_type_matches: true,
+            uses_root_outside_forward: false
+        },
+        |boundary_access_rules|::WitnessOpRow {
+            op_id: 2u64,
+            is_move_from_formal: false,
+            result_place: 8u64,
+            result_type_matches: false,
+            uses_root_outside_forward: true
+        }
+    ];
+    assert_true(|boundary_access_rules|::witness_supplies_root_check(1u64, true, true, 7u64, true, 7u64, 2u64, @operations[..], false));
+    assert_true(!|boundary_access_rules|::witness_supplies_root_check(1u64, true, true, 7u64, true, 7u64, 2u64, @operations[..], true));
 }
 
 public machine test_policy_requirement_matching_and_entry_routing()
     satisfies BoundaryAccessPermissionsTests::run
     crashes? Trap
 {
-    mutable pref: [|operation_permission_checks|::PathSeg; 1];
-    pref[0u64] = |operation_permission_checks|::PathSeg { kind: 0u64, id: 10u64 };
-
-    mutable sel_field: [|operation_permission_checks|::PathSeg; 2];
-    sel_field[0u64] = |operation_permission_checks|::PathSeg { kind: 0u64, id: 10u64 };
-    sel_field[1u64] = |operation_permission_checks|::PathSeg { kind: 0u64, id: 20u64 };
-    let policy_path_match: |operation_permission_checks|::PolicyPathMatch = |operation_permission_checks|::match_policy_requirement_path(
-        @pref[..],
-        @sel_field[..],
+    let prefix: [|operation_permission_checks|::PathSeg; 1] = [path_segment(0u64, 10u64)];
+    let selected_field: [|operation_permission_checks|::PathSeg; 2] = [path_segment(0u64, 10u64), path_segment(0u64, 20u64)];
+    let field_match: |operation_permission_checks|::PolicyPathMatch = |operation_permission_checks|::match_policy_requirement_path(
+        @prefix[..],
+        @selected_field[..],
         false
     );
-    assert_true(policy_path_match.status == 1u64 && policy_path_match.relative_len == 1u64);
+    assert_true(field_match.status == 1u64 && field_match.relative_len == 1u64);
 
     // Unknown PathSeg kind (> 2) fails closed as NoMatch even when both sides share it.
-    mutable bad_seg: [|operation_permission_checks|::PathSeg; 1];
-    bad_seg[0u64] = |operation_permission_checks|::PathSeg { kind: 9u64, id: 10u64 };
-    assert_true(|operation_permission_checks|::match_policy_requirement_path(@bad_seg[..], @bad_seg[..], false).status == 0u64);
+    let unknown_segment: [|operation_permission_checks|::PathSeg; 1] = [path_segment(9u64, 10u64)];
+    assert_true(|operation_permission_checks|::match_policy_requirement_path(@unknown_segment[..], @unknown_segment[..], false).status == 0u64);
 
     // Referent inside relative suffix returns status 2 (unchecked referent).
-    mutable sel_ref: [|operation_permission_checks|::PathSeg; 2];
-    sel_ref[0u64] = |operation_permission_checks|::PathSeg { kind: 0u64, id: 10u64 };
-    sel_ref[1u64] = |operation_permission_checks|::PathSeg { kind: 1u64, id: 0u64 };
-    let policy_path_match_2: |operation_permission_checks|::PolicyPathMatch = |operation_permission_checks|::match_policy_requirement_path(
-        @pref[..],
-        @sel_ref[..],
-        false
-    );
-    assert_true(policy_path_match_2.status == 2u64);
+    let selected_referent: [|operation_permission_checks|::PathSeg; 2] = [path_segment(0u64, 10u64), path_segment(1u64, 0u64)];
+    assert_true(|operation_permission_checks|::match_policy_requirement_path(@prefix[..], @selected_referent[..], false).status == 2u64);
 
     // Whole observation (`selected` shorter than `prefix`) matches when `include_contents == true`.
-    let policy_path_match_3: |operation_permission_checks|::PolicyPathMatch = |operation_permission_checks|::match_policy_requirement_path(
-        @sel_field[..],
-        @pref[..],
+    let whole_match: |operation_permission_checks|::PolicyPathMatch = |operation_permission_checks|::match_policy_requirement_path(
+        @selected_field[..],
+        @prefix[..],
         true
     );
-    assert_true(policy_path_match_3.status == 1u64 && policy_path_match_3.relative_len == 0u64);
+    assert_true(whole_match.status == 1u64 && whole_match.relative_len == 0u64);
 
-    mutable incoming: [u64; 2];
-    incoming[0u64] = 5u64;
-    incoming[1u64] = 15u64;
-    mutable routed: [|boundary_access_rules|::RoutedBodyRow; 1];
-    routed[0u64] = |boundary_access_rules|::RoutedBodyRow { boundary: 77u64, body: 10u64 };
-    let b_found: u64 = |operation_permission_checks|::uncalled_routed_boundary_lookup(10u64, false, false, false, false, true, @incoming[..], @routed[..]);
-    assert_true(b_found == 77u64);
+    let incoming: [u64; 2] = [5u64, 15u64];
+    let routed: [|boundary_access_rules|::RoutedBodyRow; 1] = [routed_body(77u64, 10u64)];
+    let boundary_found: u64 = |operation_permission_checks|::uncalled_routed_boundary_lookup(
+        10u64,
+        false,
+        false,
+        false,
+        false,
+        true,
+        @incoming[..],
+        @routed[..]
+    );
+    assert_true(boundary_found == 77u64);
 
-    // Unsorted incoming callees fail closed (return 0 rather than missing a call).
-    mutable unsorted_u64: [u64; 2];
-    unsorted_u64[0u64] = 15u64;
-    unsorted_u64[1u64] = 5u64;
-    assert_true(|operation_permission_checks|::uncalled_routed_boundary_lookup(10u64, false, false, false, false, true, @unsorted_u64[..], @routed[..]) == 0u64);
+    // Unsorted incoming callees fail closed.
+    let unsorted_values: [u64; 2] = [15u64, 5u64];
+    assert_true(|operation_permission_checks|::uncalled_routed_boundary_lookup(10u64, false, false, false, false, true, @unsorted_values[..], @routed[..]) == 0u64);
 
-    mutable priv_helpers: [u64; 1];
-    priv_helpers[0u64] = 99u64;
-    // Library module (no entry): non-private body with uncalled routed boundary is NOT a direct entry; without one it IS.
-    assert_true(!|operation_permission_checks|::is_entry_machine(false, false, false, 10u64, @priv_helpers[..], b_found));
+    let private_helpers: [u64; 1] = [99u64];
+    assert_true(!|operation_permission_checks|::is_entry_machine(false, false, false, 10u64, @private_helpers[..], boundary_found));
     let called: [u64; 1] = [10u64];
     assert_true(|operation_permission_checks|::uncalled_routed_boundary_lookup(10u64, false, false, false, false, true, @called[..], @routed[..]) == 0u64);
-    let routed_body: u64 = |operation_permission_checks|::routed_boundary_lookup(10u64, false, false, false, false, true, @routed[..]);
-    assert_true(routed_body == b_found);
-    assert_true(!|operation_permission_checks|::is_entry_machine(false, false, false, 10u64, @priv_helpers[..], routed_body));
-    assert_true(|operation_permission_checks|::is_entry_machine(false, false, false, 10u64, @priv_helpers[..], 0u64));
-    // Unsorted private helpers fail closed (do not promote to entry).
-    assert_true(!|operation_permission_checks|::is_entry_machine(false, false, false, 10u64, @unsorted_u64[..], 0u64));
+    let routed_boundary: u64 = |operation_permission_checks|::routed_boundary_lookup(10u64, false, false, false, false, true, @routed[..]);
+    assert_true(routed_boundary == boundary_found);
+    assert_true(!|operation_permission_checks|::is_entry_machine(false, false, false, 10u64, @private_helpers[..], routed_boundary));
+    assert_true(|operation_permission_checks|::is_entry_machine(false, false, false, 10u64, @private_helpers[..], 0u64));
+    assert_true(!|operation_permission_checks|::is_entry_machine(false, false, false, 10u64, @unsorted_values[..], 0u64));
 }
 
 public machine test_repeated_seeds_cannot_hide_exposure()
@@ -288,20 +314,24 @@ public machine test_repeated_seeds_cannot_hide_exposure()
     mutable seeds: [u64; 65];
     seeds[64] = 2;
     mutable edges: [|isolated_exposure_and_tables|::FlowEdge; 66];
-    mutable candidates: [|isolated_exposure_and_tables|::CandidateRow; 2];
-    candidates[0].position = 2;
-    candidates[1].position = 9;
-    candidates[1].payload = 90;
-    mutable positions64: [u64; 64];
-    let kept: u64 = |isolated_exposure_and_tables|::filter_isolated_with_scratch(@seeds[..], @edges[..0], @mutable candidates[..], 2, @mutable positions64[..]);
+    mutable candidates: [|isolated_exposure_and_tables|::CandidateRow; 2] = [candidate_row(2u64, 0u64), candidate_row(9u64, 90u64)];
+    mutable positions_large: [u64; 64];
+    let kept: u64 = |isolated_exposure_and_tables|::filter_isolated_with_scratch(
+        @seeds[..],
+        @edges[..0],
+        @mutable candidates[..],
+        2,
+        @mutable positions_large[..]
+    );
     assert_true(kept == 1 && candidates[0].position == 9 && candidates[0].payload == 90);
+
     // Repeated self edges leave room for a late successor and its backedge.
     edges[64].target = 2;
-    edges[65].from = 2;
-    edges[65].target = 0;
+    edges[65] = flow_edge(2u64, 0u64);
     candidates[0].position = 2;
-    assert_true(|isolated_exposure_and_tables|::filter_isolated_with_scratch(@seeds[..1], @edges[..], @mutable candidates[..], 2, @mutable positions64[..]) == 1);
+    assert_true(|isolated_exposure_and_tables|::filter_isolated_with_scratch(@seeds[..1], @edges[..], @mutable candidates[..], 2, @mutable positions_large[..]) == 1);
     assert_true(candidates[0].position == 9 && candidates[0].payload == 90);
+
     mutable positions: [u64; 2];
     assert_true(|isolated_exposure_and_tables|::filter_isolated_with_scratch(@seeds[..], @edges[..], @mutable candidates[..], 1, @mutable positions[..1]) == 0);
     assert_true(|isolated_exposure_and_tables|::filter_isolated_with_scratch(@seeds[..], @edges[..], @mutable candidates[..], 1, @mutable positions[..]) == 1);
@@ -314,69 +344,55 @@ public machine test_isolated_exposure_visit_table_and_private_helpers()
     crashes? Trap
 {
     // Flow graph: 1 -> 2 -> 4 (cycle 4 -> 2), disjoint node 3.
-    mutable edges: [|isolated_exposure_and_tables|::FlowEdge; 3];
-    edges[0u64] = |isolated_exposure_and_tables|::FlowEdge { from: 1u64, target: 2u64 };
-    edges[1u64] = |isolated_exposure_and_tables|::FlowEdge { from: 2u64, target: 4u64 };
-    edges[2u64] = |isolated_exposure_and_tables|::FlowEdge { from: 4u64, target: 2u64 };
+    let edges: [|isolated_exposure_and_tables|::FlowEdge; 3] = [
+        flow_edge(1u64, 2u64),
+        flow_edge(2u64, 4u64),
+        flow_edge(4u64, 2u64)
+    ];
+    let seeds: [u64; 1] = [1u64];
+    mutable candidates: [|isolated_exposure_and_tables|::CandidateRow; 3] = [
+        candidate_row(2u64, 20u64),
+        candidate_row(3u64, 30u64),
+        candidate_row(4u64, 40u64)
+    ];
 
-    mutable seeds: [u64; 1];
-    seeds[0u64] = 1u64;
-
-    mutable candidates: [|isolated_exposure_and_tables|::CandidateRow; 3];
-    candidates[0u64] = |isolated_exposure_and_tables|::CandidateRow { position: 2u64, payload: 20u64 };
-    candidates[1u64] = |isolated_exposure_and_tables|::CandidateRow { position: 3u64, payload: 30u64 };
-    candidates[2u64] = |isolated_exposure_and_tables|::CandidateRow { position: 4u64, payload: 40u64 };
-
-    // Positive + negative twins: exposed positions 2 and 4 are pruned; isolated position 3 survives.
     mutable positions: [u64; 8];
     let kept: u64 = |isolated_exposure_and_tables|::filter_isolated_with_scratch(@seeds[..], @edges[..], @mutable candidates[..], 3u64, @mutable positions[..]);
     assert_true(kept == 1u64 && candidates[0u64].position == 3u64 && candidates[0u64].payload == 30u64);
 
     // SubjectVisitRow slice: active entry detects cycle (VISIT_CYCLE); completed entry returns VISIT_DONE.
     mutable visit_rows: [|isolated_exposure_and_tables|::SubjectVisitRow; 8];
-    let visit_enter_slice_result: |isolated_exposure_and_tables|::VisitEnterSliceResult = |isolated_exposure_and_tables|::visit_enter_slice(
+    let first_visit: |isolated_exposure_and_tables|::VisitEnterSliceResult = |isolated_exposure_and_tables|::visit_enter_slice(
         @mutable visit_rows[..],
         0u64,
         50u64,
         false
     );
-    assert_true(visit_enter_slice_result.status == |isolated_exposure_and_tables|::VISIT_NEW);
-    let visit_enter_slice_result_2: |isolated_exposure_and_tables|::VisitEnterSliceResult = |isolated_exposure_and_tables|::visit_enter_slice(
+    assert_true(first_visit.status == |isolated_exposure_and_tables|::VISIT_NEW);
+    let second_visit: |isolated_exposure_and_tables|::VisitEnterSliceResult = |isolated_exposure_and_tables|::visit_enter_slice(
         @mutable visit_rows[..],
-        visit_enter_slice_result.next_len,
+        first_visit.next_len,
         10u64,
         true
     );
-    assert_true(visit_enter_slice_result_2.status == |isolated_exposure_and_tables|::VISIT_NEW);
-    assert_true(visit_enter_slice_result_2.next_len == 2u64 && visit_rows[0u64].subject_id == 10u64 && visit_rows[1u64].subject_id == 50u64);
+    assert_true(second_visit.status == |isolated_exposure_and_tables|::VISIT_NEW && second_visit.next_len == 2u64);
+    assert_true(visit_rows[0u64].subject_id == 10u64 && visit_rows[1u64].subject_id == 50u64);
 
-    // Negative twin: re-entering active (uncompleted) subject 50 reports VISIT_CYCLE.
-    assert_true(|isolated_exposure_and_tables|::visit_enter_slice(@mutable visit_rows[..], visit_enter_slice_result_2.next_len, 50u64, false).status == |isolated_exposure_and_tables|::VISIT_CYCLE);
-    // Completing subject 50 transitions it to VISIT_DONE on subsequent visits.
-    assert_true(|isolated_exposure_and_tables|::visit_complete_slice(@mutable visit_rows[..], visit_enter_slice_result_2.next_len, 50u64));
-    assert_true(|isolated_exposure_and_tables|::visit_enter_slice(@mutable visit_rows[..], visit_enter_slice_result_2.next_len, 50u64, false).status == |isolated_exposure_and_tables|::VISIT_DONE);
-    assert_true(|isolated_exposure_and_tables|::visit_enter_slice(@mutable visit_rows[..], visit_enter_slice_result_2.next_len, 10u64, false).status == |isolated_exposure_and_tables|::VISIT_DONE);
-    // Negative twin: completing an unknown subject returns false.
-    assert_true(!|isolated_exposure_and_tables|::visit_complete_slice(@mutable visit_rows[..], visit_enter_slice_result_2.next_len, 999u64));
+    assert_true(|isolated_exposure_and_tables|::visit_enter_slice(@mutable visit_rows[..], second_visit.next_len, 50u64, false).status == |isolated_exposure_and_tables|::VISIT_CYCLE);
+    assert_true(|isolated_exposure_and_tables|::visit_complete_slice(@mutable visit_rows[..], second_visit.next_len, 50u64));
+    assert_true(|isolated_exposure_and_tables|::visit_enter_slice(@mutable visit_rows[..], second_visit.next_len, 50u64, false).status == |isolated_exposure_and_tables|::VISIT_DONE);
+    assert_true(|isolated_exposure_and_tables|::visit_enter_slice(@mutable visit_rows[..], second_visit.next_len, 10u64, false).status == |isolated_exposure_and_tables|::VISIT_DONE);
+    assert_true(!|isolated_exposure_and_tables|::visit_complete_slice(@mutable visit_rows[..], second_visit.next_len, 999u64));
 
     // filter_private_helpers strips separately callable IDs using sorted binary search.
-    mutable helpers: [u64; 4];
-    helpers[0u64] = 2u64;
-    helpers[1u64] = 5u64;
-    helpers[2u64] = 8u64;
-    helpers[3u64] = 12u64;
-    mutable callable: [u64; 2];
-    callable[0u64] = 5u64;
-    callable[1u64] = 12u64;
+    mutable helpers: [u64; 4] = [2u64, 5u64, 8u64, 12u64];
+    let callable: [u64; 2] = [5u64, 12u64];
     let remaining: u64 = |isolated_exposure_and_tables|::filter_private_helpers(@mutable helpers[..], 4u64, @callable[..]);
     assert_true(remaining == 2u64 && helpers[0u64] == 2u64 && helpers[1u64] == 8u64);
 
-    // Negative twins: unsorted slices fail closed in sorted_u64_contains and filter_private_helpers.
-    mutable unsorted_call: [u64; 2];
-    unsorted_call[0u64] = 12u64;
-    unsorted_call[1u64] = 5u64;
-    assert_true(!|isolated_exposure_and_tables|::sorted_u64_contains(@unsorted_call[..], 12u64));
-    assert_true(|isolated_exposure_and_tables|::filter_private_helpers(@mutable helpers[..], 2u64, @unsorted_call[..]) == 0u64);
+    let unsorted_callable: [u64; 2] = [12u64, 5u64];
+    assert_true(!|isolated_exposure_and_tables|::sorted_u64_contains(@unsorted_callable[..], 12u64));
+    assert_true(|isolated_exposure_and_tables|::filter_private_helpers(@mutable helpers[..], 2u64, @unsorted_callable[..]) == 0u64);
 }
 
 // Mirrors Rust `#18674` (mutable slice element tracing) and `#18959`
@@ -385,91 +401,46 @@ public machine test_inline_view_elements_and_provider_arg_origin_checks()
     satisfies BoundaryAccessPermissionsTests::run
     crashes? Trap
 {
-    mutable decls: [|boundary_access_rules|::InlineTypeDecl; 3];
-    // 1 = inline u64 scalar
-    decls[0u64] = |boundary_access_rules|::InlineTypeDecl {
-        type_id: 1u64,
-        has_erased_lifetimes: false,
-        shape_kind: 0u64,
-        scalar_kind: 2u64,
-        has_custom_storage: false,
-        leaf_fields_inline_ok: true,
-        child_a: 0u64,
-        child_b: 0u64
-    };
-    // 2 = packed inline record containing u64
-    decls[1u64] = |boundary_access_rules|::InlineTypeDecl {
-        type_id: 2u64,
-        has_erased_lifetimes: false,
-        shape_kind: 4u64,
-        scalar_kind: 0u64,
-        has_custom_storage: false,
-        leaf_fields_inline_ok: true,
-        child_a: 1u64,
-        child_b: 0u64
-    };
-    // 3 = non-inline custom storage record
-    decls[2u64] = |boundary_access_rules|::InlineTypeDecl {
-        type_id: 3u64,
-        has_erased_lifetimes: false,
-        shape_kind: 4u64,
-        scalar_kind: 0u64,
-        has_custom_storage: true,
-        leaf_fields_inline_ok: true,
-        child_a: 1u64,
-        child_b: 0u64
-    };
+    let declarations: [|boundary_access_rules|::InlineTypeDecl; 3] = [
+        inline_type_declaration(1u64, false, 0u64, 2u64, false, 0u64, 0u64),
+        inline_type_declaration(2u64, false, 4u64, 0u64, false, 1u64, 0u64),
+        inline_type_declaration(3u64, false, 4u64, 0u64, true, 1u64, 0u64)
+    ];
 
-    mutable scratch: [u64; 8];
     // #18674 positive: direct unrestricted `@mutable [WorkState]` routes to MUTABLE_INLINE_VIEW with may_write = true.
-    let mut_slice_argument: |operation_permission_checks|::ProviderArgCheck = |operation_permission_checks|::ProviderArgCheck {
-        formal_access: |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
-        actual_access: |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
-        formal_has_operation_rules: false,
-        type_has_governed_scalar: false,
-        formal_multiplicity: |boundary_access_rules|::MULTIPLICITY_UNRESTRICTED,
-        has_query: true,
-        is_element_view: true,
-        view_has_declared_access: false,
-        descriptor_value_access_known: false,
-        descriptor_value_access: 0u64,
-        element_type_id: 2u64,
-        element_shared_mutation_is_none: true,
-        is_shared_readable_byte_view: false,
-        borrowed_result_leaves_empty: false,
-        formal_shared_mutation_is_none: true,
-        has_shared_byte_element_view: false
-    };
-    let mut_result: |operation_permission_checks|::ProviderArgCheckOutcome = |operation_permission_checks|::classify_provider_argument_origin_check(
-        mut_slice_argument,
-        @decls[..],
-        @mutable scratch[..]
+    mutable mutable_slice_argument: |operation_permission_checks|::ProviderArgCheck = base_provider_argument_check(
+        |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+        |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW
     );
-    assert_true(mut_result.admitted && mut_result.route == |operation_permission_checks|::PROVIDER_ARG_MUTABLE_INLINE_VIEW && mut_result.may_write);
+    mutable_slice_argument.is_element_view = true;
+    mutable_slice_argument.element_type_id = 2u64;
+    let mutable_result: |operation_permission_checks|::ProviderArgCheckOutcome = classify_provider_check(mutable_slice_argument, @declarations[..]);
+    assert_true(mutable_result.admitted && mutable_result.route == |operation_permission_checks|::PROVIDER_ARG_MUTABLE_INLINE_VIEW && mutable_result.may_write);
 
     // #18674 negative twins: non-inline element, shared mutation on element, linear multiplicity, or missing query fail closed.
-    mutable bad_elem: |operation_permission_checks|::ProviderArgCheck = mut_slice_argument;
-    bad_elem.element_type_id = 3u64;
-    assert_true(!|operation_permission_checks|::classify_provider_argument_origin_check(bad_elem, @decls[..], @mutable scratch[..]).admitted);
+    mutable bad_element: |operation_permission_checks|::ProviderArgCheck = mutable_slice_argument;
+    bad_element.element_type_id = 3u64;
+    assert_true(!classify_provider_check(bad_element, @declarations[..]).admitted);
 
-    mutable bad_shared_mut: |operation_permission_checks|::ProviderArgCheck = mut_slice_argument;
-    bad_shared_mut.element_shared_mutation_is_none = false;
-    assert_true(!|operation_permission_checks|::classify_provider_argument_origin_check(bad_shared_mut, @decls[..], @mutable scratch[..]).admitted);
+    mutable bad_shared_mutation: |operation_permission_checks|::ProviderArgCheck = mutable_slice_argument;
+    bad_shared_mutation.element_shared_mutation_is_none = false;
+    assert_true(!classify_provider_check(bad_shared_mutation, @declarations[..]).admitted);
 
-    mutable bad_linear: |operation_permission_checks|::ProviderArgCheck = mut_slice_argument;
+    mutable bad_linear: |operation_permission_checks|::ProviderArgCheck = mutable_slice_argument;
     bad_linear.formal_multiplicity = |boundary_access_rules|::MULTIPLICITY_LINEAR;
-    assert_true(!|operation_permission_checks|::classify_provider_argument_origin_check(bad_linear, @decls[..], @mutable scratch[..]).admitted);
+    assert_true(!classify_provider_check(bad_linear, @declarations[..]).admitted);
 
-    mutable bad_no_query: |operation_permission_checks|::ProviderArgCheck = mut_slice_argument;
+    mutable bad_no_query: |operation_permission_checks|::ProviderArgCheck = mutable_slice_argument;
     bad_no_query.has_query = false;
-    assert_true(!|operation_permission_checks|::classify_provider_argument_origin_check(bad_no_query, @decls[..], @mutable scratch[..]).admitted);
+    assert_true(!classify_provider_check(bad_no_query, @declarations[..]).admitted);
 
     // #18674 owned shared element view also admitted via scratch entrypoint facade, with fail-closed zero-scratch and non-inline twins.
-    assert_true(|entry|::boundary_access_inline_data_with_scratch(@decls[..], 2u64, @mutable scratch[..]));
-    assert_true(!|entry|::boundary_access_inline_data_with_scratch(@decls[..], 3u64, @mutable scratch[..]));
-    assert_true(!|entry|::boundary_access_inline_data_with_scratch(@decls[..], 2u64, @mutable scratch[0u64..1u64]));
-    assert_true(|entry|::boundary_access_inline_view_elements_admitted_with_scratch(
-        @decls[..],
+    mutable scratch: [u64; 8];
+    assert_true(|boundary_access_permissions|::boundary_access_inline_data_with_scratch(@declarations[..], 2u64, @mutable scratch[..]));
+    assert_true(!|boundary_access_permissions|::boundary_access_inline_data_with_scratch(@declarations[..], 3u64, @mutable scratch[..]));
+    assert_true(!|boundary_access_permissions|::boundary_access_inline_data_with_scratch(@declarations[..], 2u64, @mutable scratch[0u64..1u64]));
+    assert_true(|boundary_access_permissions|::boundary_access_inline_view_elements_admitted_with_scratch(
+        @declarations[..],
         true,
         true,
         true,
@@ -482,8 +453,8 @@ public machine test_inline_view_elements_and_provider_arg_origin_checks()
         |boundary_access_rules|::FORMAL_ACCESS_SHARED_BORROW,
         @mutable scratch[..]
     ));
-    assert_true(!|entry|::boundary_access_inline_view_elements_admitted_with_scratch(
-        @decls[..],
+    assert_true(!|boundary_access_permissions|::boundary_access_inline_view_elements_admitted_with_scratch(
+        @declarations[..],
         true,
         true,
         true,
@@ -498,76 +469,54 @@ public machine test_inline_view_elements_and_provider_arg_origin_checks()
     ));
 
     // #18959 positive: direct unrestricted shared byte slice with query bypasses borrowed_result_leaves emptiness.
-    let shared_byte_argument: |operation_permission_checks|::ProviderArgCheck = |operation_permission_checks|::ProviderArgCheck {
-        formal_access: |boundary_access_rules|::FORMAL_ACCESS_SHARED_BORROW,
-        actual_access: |boundary_access_rules|::FORMAL_ACCESS_SHARED_BORROW,
-        formal_has_operation_rules: false,
-        type_has_governed_scalar: false,
-        formal_multiplicity: |boundary_access_rules|::MULTIPLICITY_UNRESTRICTED,
-        has_query: true,
-        is_element_view: false,
-        view_has_declared_access: false,
-        descriptor_value_access_known: false,
-        descriptor_value_access: 0u64,
-        element_type_id: 0u64,
-        element_shared_mutation_is_none: true,
-        is_shared_readable_byte_view: true,
-        borrowed_result_leaves_empty: false,
-        formal_shared_mutation_is_none: true,
-        has_shared_byte_element_view: false
-    };
-    let byte_result: |operation_permission_checks|::ProviderArgCheckOutcome = |operation_permission_checks|::classify_provider_argument_origin_check(
-        shared_byte_argument,
-        @decls[..],
-        @mutable scratch[..]
+    mutable shared_byte_argument: |operation_permission_checks|::ProviderArgCheck = base_provider_argument_check(
+        |boundary_access_rules|::FORMAL_ACCESS_SHARED_BORROW,
+        |boundary_access_rules|::FORMAL_ACCESS_SHARED_BORROW
     );
+    shared_byte_argument.is_shared_readable_byte_view = true;
+    let byte_result: |operation_permission_checks|::ProviderArgCheckOutcome = classify_provider_check(shared_byte_argument, @declarations[..]);
     assert_true(byte_result.admitted && byte_result.route == |operation_permission_checks|::PROVIDER_ARG_DIRECT_SHARED_BYTE_VIEW && !byte_result.may_write);
 
-    // #18959 negative twins: missing query, linear multiplicity, non-readable byte view, or governed scalar refuse.
+    // #18959 negative twins: missing query, linear multiplicity, or governed scalar refuse.
     mutable byte_no_query: |operation_permission_checks|::ProviderArgCheck = shared_byte_argument;
     byte_no_query.has_query = false;
     byte_no_query.has_shared_byte_element_view = true;
-    assert_true(!|operation_permission_checks|::classify_provider_argument_origin_check(byte_no_query, @decls[..], @mutable scratch[..]).admitted);
+    assert_true(!classify_provider_check(byte_no_query, @declarations[..]).admitted);
 
     mutable byte_linear: |operation_permission_checks|::ProviderArgCheck = shared_byte_argument;
     byte_linear.formal_multiplicity = |boundary_access_rules|::MULTIPLICITY_LINEAR;
-    assert_true(!|operation_permission_checks|::classify_provider_argument_origin_check(byte_linear, @decls[..], @mutable scratch[..]).admitted);
+    assert_true(!classify_provider_check(byte_linear, @declarations[..]).admitted);
 
     mutable byte_governed: |operation_permission_checks|::ProviderArgCheck = shared_byte_argument;
     byte_governed.type_has_governed_scalar = true;
-    assert_true(!|operation_permission_checks|::classify_provider_argument_origin_check(byte_governed, @decls[..], @mutable scratch[..]).admitted);
+    assert_true(!classify_provider_check(byte_governed, @declarations[..]).admitted);
 
     // Standard read-only indexed byte fallback works when borrowed_result_leaves_empty == true.
-    mutable elem_view_fallback: |operation_permission_checks|::ProviderArgCheck = shared_byte_argument;
-    elem_view_fallback.has_query = false;
-    elem_view_fallback.is_shared_readable_byte_view = false;
-    elem_view_fallback.borrowed_result_leaves_empty = true;
-    elem_view_fallback.has_shared_byte_element_view = true;
-    let provider_argument_check_outcome: |operation_permission_checks|::ProviderArgCheckOutcome = |operation_permission_checks|::classify_provider_argument_origin_check(
-        elem_view_fallback,
-        @decls[..],
-        @mutable scratch[..]
-    );
-    assert_true(provider_argument_check_outcome.admitted && provider_argument_check_outcome.route == |operation_permission_checks|::PROVIDER_ARG_SHARED_BYTE_ELEMENT_VIEW
-        && !provider_argument_check_outcome.may_write);
+    mutable fallback_check: |operation_permission_checks|::ProviderArgCheck = shared_byte_argument;
+    fallback_check.has_query = false;
+    fallback_check.is_shared_readable_byte_view = false;
+    fallback_check.borrowed_result_leaves_empty = true;
+    fallback_check.has_shared_byte_element_view = true;
+    let fallback_result: |operation_permission_checks|::ProviderArgCheckOutcome = classify_provider_check(fallback_check, @declarations[..]);
+    assert_true(fallback_result.admitted && fallback_result.route == |operation_permission_checks|::PROVIDER_ARG_SHARED_BYTE_ELEMENT_VIEW && !fallback_result.may_write);
 }
 
 public machine test_wired_all_boundary_access_permissions_entrypoints()
     satisfies BoundaryAccessPermissionsTests::run
     crashes? Trap
 {
-    assert_true(|entry|::boundary_access_non_address_scalar(1u64));
-    assert_true(!|entry|::boundary_access_non_address_scalar(5u64));
+    assert_true(|boundary_access_permissions|::boundary_access_non_address_scalar(1u64));
+    assert_true(!|boundary_access_permissions|::boundary_access_non_address_scalar(5u64));
 
-    let xs: [u64; 3] = [2u64, 5u64, 9u64];
-    assert_true(|entry|::boundary_access_sorted_u64_contains(@xs[..], 5u64));
-    assert_true(!|entry|::boundary_access_sorted_u64_contains(@xs[..], 6u64));
+    let values: [u64; 3] = [2u64, 5u64, 9u64];
+    assert_true(|boundary_access_permissions|::boundary_access_sorted_u64_contains(@values[..], 5u64));
+    assert_true(!|boundary_access_permissions|::boundary_access_sorted_u64_contains(@values[..], 6u64));
 
     let helpers: [u64; 1] = [10u64];
-    assert_true(|entry|::boundary_access_is_entry_machine(true, true, false, 1u64, @helpers[..], 0u64));
+    assert_true(|boundary_access_permissions|::boundary_access_is_entry_machine(true, true, false, 1u64, @helpers[..], 0u64));
 }
 
-machine insert_exposed_desc_loop(
+machine insert_exposed_descending_loop(
     positions: @mutable [u64],
     length: u64,
     step: u64,
@@ -580,20 +529,19 @@ machine insert_exposed_desc_loop(
     let selected_outcome: u64 = match step < total {
         false -> length,
         true -> {
-            let position_id: u64 = (total - step) * 3u64;
-            let outcome: |isolated_exposure_and_tables|::ExposedInsertSliceResult = |entry|::boundary_access_exposed_insert_slice(
+            let outcome: |isolated_exposure_and_tables|::ExposedInsertSliceResult = |boundary_access_permissions|::boundary_access_exposed_insert_slice(
                 positions,
                 length,
-                position_id
+                (total - step) * 3u64
             );
             assert_true(outcome.inserted && outcome.next_len == step + 1u64);
-            insert_exposed_desc_loop(positions, outcome.next_len, step + 1u64, total)
+            insert_exposed_descending_loop(positions, outcome.next_len, step + 1u64, total)
         }
     };
     selected_outcome
 }
 
-machine enter_subjects_desc_loop(
+machine enter_subjects_descending_loop(
     rows: @mutable [|isolated_exposure_and_tables|::SubjectVisitRow],
     length: u64,
     step: u64,
@@ -606,10 +554,14 @@ machine enter_subjects_desc_loop(
     let selected_outcome: u64 = match step < total {
         false -> length,
         true -> {
-            let sid: u64 = (total - step) * 2u64;
-            let outcome: |isolated_exposure_and_tables|::VisitEnterSliceResult = |entry|::boundary_access_visit_enter_slice(rows, length, sid, false);
+            let outcome: |isolated_exposure_and_tables|::VisitEnterSliceResult = |boundary_access_permissions|::boundary_access_visit_enter_slice(
+                rows,
+                length,
+                (total - step) * 2u64,
+                false
+            );
             assert_true(outcome.status == |isolated_exposure_and_tables|::VISIT_NEW && outcome.next_len == step + 1u64);
-            enter_subjects_desc_loop(rows, outcome.next_len, step + 1u64, total)
+            enter_subjects_descending_loop(rows, outcome.next_len, step + 1u64, total)
         }
     };
     selected_outcome
@@ -625,7 +577,7 @@ machine fill_chain_edges_79(
     match index < 79u64 {
         false -> {},
         true -> {
-            edges[index] = |isolated_exposure_and_tables|::FlowEdge { from: index + 1u64, target: index + 2u64 };
+            edges[index] = flow_edge(index + 1u64, index + 2u64);
             fill_chain_edges_79(edges, index + 1u64)
         }
     };
@@ -633,18 +585,18 @@ machine fill_chain_edges_79(
 
 machine fill_helpers_40(
     helpers: @mutable [u64],
-    sep: @mutable [u64],
+    separately_callable: @mutable [u64],
     index: u64
 )
-    requires helpers.length == 40u64 && sep.length == 40u64 && index <= 40u64
+    requires helpers.length == 40u64 && separately_callable.length == 40u64 && index <= 40u64
     terminates by 40u64 - index
 {
     match index < 40u64 {
         false -> {},
         true -> {
             helpers[index] = index * 2u64;
-            sep[index] = index * 4u64;
-            fill_helpers_40(helpers, sep, index + 1u64)
+            separately_callable[index] = index * 4u64;
+            fill_helpers_40(helpers, separately_callable, index + 1u64)
         }
     };
 }
@@ -653,86 +605,91 @@ public machine test_unbounded_isolated_exposure_and_visit_tables_past_32()
     satisfies BoundaryAccessPermissionsTests::run
     crashes? Trap
 {
-    // 1. Exposed slice scales past IE_MAX_NODES=32 (48 distinct sorted positions).
-    mutable exposed48: [u64; 48];
-    let exp_length: u64 = insert_exposed_desc_loop(@mutable exposed48[..], 0u64, 0u64, 48u64);
-    assert_true(exp_length == 48u64);
-    assert_true(|entry|::boundary_access_exposed_contains_slice(@exposed48[..], exp_length, 144u64));
-    assert_true(!|entry|::boundary_access_exposed_contains_slice(@exposed48[..], exp_length, 145u64));
+    // 1. Exposed slice scales past 32 (48 distinct sorted positions).
+    mutable exposed: [u64; 48];
+    let exposed_length: u64 = insert_exposed_descending_loop(@mutable exposed[..], 0u64, 0u64, 48u64);
+    assert_true(exposed_length == 48u64);
+    assert_true(|boundary_access_permissions|::boundary_access_exposed_contains_slice(@exposed[..], exposed_length, 144u64));
+    assert_true(!|boundary_access_permissions|::boundary_access_exposed_contains_slice(@exposed[..], exposed_length, 145u64));
 
-    // Negative twin: duplicate insert and 49th overflow fail closed without mutating length.
-    let exp_dup: |isolated_exposure_and_tables|::ExposedInsertSliceResult = |entry|::boundary_access_exposed_insert_slice(
-        @mutable exposed48[..],
-        exp_length,
+    let duplicate_insert: |isolated_exposure_and_tables|::ExposedInsertSliceResult = |boundary_access_permissions|::boundary_access_exposed_insert_slice(
+        @mutable exposed[..],
+        exposed_length,
         3u64
     );
-    assert_true(!exp_dup.inserted && exp_dup.next_len == 48u64);
-    let exp_full: |isolated_exposure_and_tables|::ExposedInsertSliceResult = |entry|::boundary_access_exposed_insert_slice(
-        @mutable exposed48[..],
-        exp_length,
+    assert_true(!duplicate_insert.inserted && duplicate_insert.next_len == 48u64);
+    let full_insert: |isolated_exposure_and_tables|::ExposedInsertSliceResult = |boundary_access_permissions|::boundary_access_exposed_insert_slice(
+        @mutable exposed[..],
+        exposed_length,
         999u64
     );
-    assert_true(!exp_full.inserted && exp_full.next_len == 48u64);
+    assert_true(!full_insert.inserted && full_insert.next_len == 48u64);
 
-    // 2. SubjectVisitRow slice scales past IE_MAX_NODES=32 (48 distinct subjects).
-    mutable visits48: [|isolated_exposure_and_tables|::SubjectVisitRow; 48];
-    let vis_length: u64 = enter_subjects_desc_loop(@mutable visits48[..], 0u64, 0u64, 48u64);
-    assert_true(vis_length == 48u64);
-    let vis_cyc: |isolated_exposure_and_tables|::VisitEnterSliceResult = |entry|::boundary_access_visit_enter_slice(
-        @mutable visits48[..],
-        vis_length,
+    // 2. SubjectVisitRow slice scales past 32 (48 distinct subjects).
+    mutable visits: [|isolated_exposure_and_tables|::SubjectVisitRow; 48];
+    let visit_length: u64 = enter_subjects_descending_loop(@mutable visits[..], 0u64, 0u64, 48u64);
+    assert_true(visit_length == 48u64);
+    let visit_cycle: |isolated_exposure_and_tables|::VisitEnterSliceResult = |boundary_access_permissions|::boundary_access_visit_enter_slice(
+        @mutable visits[..],
+        visit_length,
         96u64,
         false
     );
-    assert_true(vis_cyc.status == |isolated_exposure_and_tables|::VISIT_CYCLE && vis_cyc.next_len == 48u64);
-    assert_true(|entry|::boundary_access_visit_complete_slice(@mutable visits48[..], vis_length, 96u64));
-    let vis_done: |isolated_exposure_and_tables|::VisitEnterSliceResult = |entry|::boundary_access_visit_enter_slice(
-        @mutable visits48[..],
-        vis_length,
+    assert_true(visit_cycle.status == |isolated_exposure_and_tables|::VISIT_CYCLE && visit_cycle.next_len == 48u64);
+    assert_true(|boundary_access_permissions|::boundary_access_visit_complete_slice(@mutable visits[..], visit_length, 96u64));
+    let visit_done: |isolated_exposure_and_tables|::VisitEnterSliceResult = |boundary_access_permissions|::boundary_access_visit_enter_slice(
+        @mutable visits[..],
+        visit_length,
         96u64,
         false
     );
-    assert_true(vis_done.status == |isolated_exposure_and_tables|::VISIT_DONE && vis_done.next_len == 48u64);
+    assert_true(visit_done.status == |isolated_exposure_and_tables|::VISIT_DONE && visit_done.next_len == 48u64);
 
-    // Negative twin: 49th distinct subject fails closed with VISIT_FULL.
-    let vis_full: |isolated_exposure_and_tables|::VisitEnterSliceResult = |entry|::boundary_access_visit_enter_slice(
-        @mutable visits48[..],
-        vis_length,
+    let visit_full: |isolated_exposure_and_tables|::VisitEnterSliceResult = |boundary_access_permissions|::boundary_access_visit_enter_slice(
+        @mutable visits[..],
+        visit_length,
         999u64,
         false
     );
-    assert_true(vis_full.status == |isolated_exposure_and_tables|::VISIT_FULL && vis_full.next_len == 48u64);
+    assert_true(visit_full.status == |isolated_exposure_and_tables|::VISIT_FULL && visit_full.next_len == 48u64);
 
-    // Negative twin: unsorted visit rows fail closed on both enter and complete.
-    mutable bad_vis: [|isolated_exposure_and_tables|::SubjectVisitRow; 3];
-    bad_vis[0u64] = |isolated_exposure_and_tables|::SubjectVisitRow { subject_id: 20u64, completed: false };
-    bad_vis[1u64] = |isolated_exposure_and_tables|::SubjectVisitRow { subject_id: 10u64, completed: false };
-    assert_true(|entry|::boundary_access_visit_enter_slice(@mutable bad_vis[..], 2u64, 30u64, false).status == |isolated_exposure_and_tables|::VISIT_FULL);
-    assert_true(!|entry|::boundary_access_visit_complete_slice(@mutable bad_vis[..], 2u64, 10u64));
+    // Unsorted visit rows fail closed on both enter and complete.
+    mutable unsorted_visits: [|isolated_exposure_and_tables|::SubjectVisitRow; 3];
+    unsorted_visits[0u64] = |isolated_exposure_and_tables|::SubjectVisitRow { subject_id: 20u64, completed: false };
+    unsorted_visits[1u64] = |isolated_exposure_and_tables|::SubjectVisitRow { subject_id: 10u64, completed: false };
+    assert_true(|boundary_access_permissions|::boundary_access_visit_enter_slice(@mutable unsorted_visits[..], 2u64, 30u64, false).status == |isolated_exposure_and_tables|::VISIT_FULL);
+    assert_true(!|boundary_access_permissions|::boundary_access_visit_complete_slice(@mutable unsorted_visits[..], 2u64, 10u64));
 
-    // 3. filter_isolated_with_scratch scales past IE_MAX_WORK=64 (80-node flow chain).
-    mutable chain79: [|isolated_exposure_and_tables|::FlowEdge; 79];
-    fill_chain_edges_79(@mutable chain79[..], 0u64);
-    let seed1: [u64; 1] = [1u64];
-    mutable cands: [|isolated_exposure_and_tables|::CandidateRow; 2];
-    cands[0u64] = |isolated_exposure_and_tables|::CandidateRow { position: 80u64, payload: 10u64 };
-    cands[1u64] = |isolated_exposure_and_tables|::CandidateRow { position: 999u64, payload: 20u64 };
-    mutable scratch80: [u64; 80];
-    let kept: u64 = |entry|::boundary_access_filter_isolated_with_scratch(@seed1[..], @chain79[..], @mutable cands[..], 2u64, @mutable scratch80[..]);
-    assert_true(kept == 1u64 && cands[0u64].position == 999u64);
+    // 3. filter_isolated_with_scratch scales past 64 (80-node flow chain).
+    mutable chain_edges: [|isolated_exposure_and_tables|::FlowEdge; 79];
+    fill_chain_edges_79(@mutable chain_edges[..], 0u64);
+    let seeds: [u64; 1] = [1u64];
+    mutable candidates: [|isolated_exposure_and_tables|::CandidateRow; 2] = [candidate_row(80u64, 10u64), candidate_row(999u64, 20u64)];
+    mutable scratch_full: [u64; 80];
+    let kept: u64 = |boundary_access_permissions|::boundary_access_filter_isolated_with_scratch(
+        @seeds[..],
+        @chain_edges[..],
+        @mutable candidates[..],
+        2u64,
+        @mutable scratch_full[..]
+    );
+    assert_true(kept == 1u64 && candidates[0u64].position == 999u64);
 
-    // Negative twin: undersized exposure scratch (79 < 80) fails closed to 0 kept candidates.
-    mutable scratch79: [u64; 79];
-    let kept_ovf: u64 = |entry|::boundary_access_filter_isolated_with_scratch(@seed1[..], @chain79[..], @mutable cands[..], 1u64, @mutable scratch79[..]);
-    assert_true(kept_ovf == 0u64);
+    mutable scratch_undersized: [u64; 79];
+    assert_true(|boundary_access_permissions|::boundary_access_filter_isolated_with_scratch(
+        @seeds[..],
+        @chain_edges[..],
+        @mutable candidates[..],
+        1u64,
+        @mutable scratch_undersized[..]
+    ) == 0u64);
 
     // 4. filter_private_helpers filters 40 helpers against 40 sorted separately_callable entries.
-    mutable helpers40: [u64; 40];
-    mutable sep40: [u64; 40];
-    fill_helpers_40(@mutable helpers40[..], @mutable sep40[..], 0u64);
-    let remaining_helpers: u64 = |entry|::boundary_access_filter_private_helpers(@mutable helpers40[..], 40u64, @sep40[..]);
-    // Even multiples of 4 (0, 4, ..., 76 -> 20 items) are removed, leaving 20 items (2, 6, ..., 78).
-    assert_true(remaining_helpers == 20u64 && helpers40[0u64] == 2u64 && helpers40[19u64] == 78u64);
+    mutable helpers: [u64; 40];
+    mutable separately_callable: [u64; 40];
+    fill_helpers_40(@mutable helpers[..], @mutable separately_callable[..], 0u64);
+    let remaining_helpers: u64 = |boundary_access_permissions|::boundary_access_filter_private_helpers(@mutable helpers[..], 40u64, @separately_callable[..]);
+    assert_true(remaining_helpers == 20u64 && helpers[0u64] == 2u64 && helpers[19u64] == 78u64);
 }
 
 public machine test_core_resident_and_core_each_boundary_permissions()
@@ -740,80 +697,47 @@ public machine test_core_resident_and_core_each_boundary_permissions()
     crashes? Trap
 {
     // 1. Read-only compiler primitive admission (`boundary_access_rules.omg`).
-    assert_true(|entry|::boundary_access_is_read_only_compiler_primitive_boundary(|boundary_access_rules|::PRIM_EXEC_ACCESS_VIEW, 0u8, false));
-    assert_true(|entry|::boundary_access_is_read_only_compiler_primitive_boundary(|boundary_access_rules|::PRIM_EXEC_CORE_RESIDENT, 0u8, false));
-    assert_true(|entry|::boundary_access_is_read_only_compiler_primitive_boundary(|boundary_access_rules|::PRIM_EXEC_CORE_RESIDENT, 15u8, false));
-    assert_true(!|entry|::boundary_access_is_read_only_compiler_primitive_boundary(|boundary_access_rules|::PRIM_EXEC_CORE_RESIDENT, 16u8, false));
-    assert_true(|entry|::boundary_access_is_read_only_compiler_primitive_boundary(|boundary_access_rules|::PRIM_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8, false));
-    assert_true(|entry|::boundary_access_is_read_only_compiler_primitive_boundary(|boundary_access_rules|::PRIM_EXEC_CORE_EACH, 0u8, false));
-    assert_true(|entry|::boundary_access_is_read_only_compiler_primitive_boundary(|boundary_access_rules|::PRIM_EXEC_CORE_EACH, 24u8, false));
-    assert_true(!|entry|::boundary_access_is_read_only_compiler_primitive_boundary(|boundary_access_rules|::PRIM_EXEC_CORE_EACH, 25u8, false));
-    assert_true(!|entry|::boundary_access_is_read_only_compiler_primitive_boundary(|boundary_access_rules|::PRIM_EXEC_CORE_RESIDENT, 4u8, true));
-    assert_true(!|entry|::boundary_access_is_read_only_compiler_primitive_boundary(9u8, 0u8, false));
+    assert_true(is_read_only_primitive(|boundary_access_rules|::PRIM_EXEC_ACCESS_VIEW, 0u8, false));
+    assert_true(is_read_only_primitive(|boundary_access_rules|::PRIM_EXEC_CORE_RESIDENT, 0u8, false));
+    assert_true(is_read_only_primitive(|boundary_access_rules|::PRIM_EXEC_CORE_RESIDENT, 15u8, false));
+    assert_true(!is_read_only_primitive(|boundary_access_rules|::PRIM_EXEC_CORE_RESIDENT, 16u8, false));
+    assert_true(is_read_only_primitive(|boundary_access_rules|::PRIM_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8, false));
+    assert_true(is_read_only_primitive(|boundary_access_rules|::PRIM_EXEC_CORE_EACH, 0u8, false));
+    assert_true(is_read_only_primitive(|boundary_access_rules|::PRIM_EXEC_CORE_EACH, 24u8, false));
+    assert_true(!is_read_only_primitive(|boundary_access_rules|::PRIM_EXEC_CORE_EACH, 25u8, false));
+    assert_true(!is_read_only_primitive(|boundary_access_rules|::PRIM_EXEC_CORE_RESIDENT, 4u8, true));
+    assert_true(!is_read_only_primitive(9u8, 0u8, false));
 
     // 2. Borrowed-provider permission access (`operation_permission_checks.omg`).
-    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(
+    assert_true(classify_borrowed_permission(
         |operation_permission_checks|::OP_PERM_EXEC_ACCESS_VIEW,
         0u8,
         true,
         |operation_permission_checks|::OP_PERM_BORROW_MUTABLE
     ) == |operation_permission_checks|::OP_PERM_BORROW_MUTABLE);
-    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(
+    assert_true(classify_borrowed_permission(
         |operation_permission_checks|::OP_PERM_EXEC_ACCESS_VIEW,
         0u8,
         false,
         |operation_permission_checks|::OP_PERM_BORROW_MUTABLE
     ) == |operation_permission_checks|::OP_PERM_BORROW_NONE);
-    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(
-        |operation_permission_checks|::OP_PERM_EXEC_CORE_RESIDENT,
-        4u8,
-        false,
-        0u8
-    ) == |operation_permission_checks|::OP_PERM_BORROW_SHARED);
-    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(
-        |operation_permission_checks|::OP_PERM_EXEC_CORE_RESIDENT,
-        10u8,
-        false,
-        0u8
-    ) == |operation_permission_checks|::OP_PERM_BORROW_SHARED);
-    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(
-        |operation_permission_checks|::OP_PERM_EXEC_CORE_RESIDENT,
-        6u8,
-        false,
-        0u8
-    ) == |operation_permission_checks|::OP_PERM_BORROW_MUTABLE);
-    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(
-        |operation_permission_checks|::OP_PERM_EXEC_CORE_RESIDENT,
-        11u8,
-        false,
-        0u8
-    ) == |operation_permission_checks|::OP_PERM_BORROW_MUTABLE);
-    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(
-        |operation_permission_checks|::OP_PERM_EXEC_CORE_RESIDENT,
-        15u8,
-        false,
-        0u8
-    ) == |operation_permission_checks|::OP_PERM_BORROW_NONE);
-    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(
-        |operation_permission_checks|::OP_PERM_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT,
-        0u8,
-        false,
-        0u8
-    ) == |operation_permission_checks|::OP_PERM_BORROW_MUTABLE);
-    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(|operation_permission_checks|::OP_PERM_EXEC_CORE_EACH, 14u8, false, 0u8) == |operation_permission_checks|::OP_PERM_BORROW_SHARED);
-    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(|operation_permission_checks|::OP_PERM_EXEC_CORE_EACH, 23u8, false, 0u8) == |operation_permission_checks|::OP_PERM_BORROW_SHARED);
-    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(|operation_permission_checks|::OP_PERM_EXEC_CORE_EACH, 15u8, false, 0u8) == |operation_permission_checks|::OP_PERM_BORROW_MUTABLE);
-    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(|operation_permission_checks|::OP_PERM_EXEC_CORE_EACH, 24u8, false, 0u8) == |operation_permission_checks|::OP_PERM_BORROW_MUTABLE);
-    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(|operation_permission_checks|::OP_PERM_EXEC_CORE_EACH, 22u8, false, 0u8) == |operation_permission_checks|::OP_PERM_BORROW_NONE);
+    assert_true(classify_borrowed_permission(|operation_permission_checks|::OP_PERM_EXEC_CORE_RESIDENT, 4u8, false, 0u8) == |operation_permission_checks|::OP_PERM_BORROW_SHARED);
+    assert_true(classify_borrowed_permission(|operation_permission_checks|::OP_PERM_EXEC_CORE_RESIDENT, 10u8, false, 0u8) == |operation_permission_checks|::OP_PERM_BORROW_SHARED);
+    assert_true(classify_borrowed_permission(|operation_permission_checks|::OP_PERM_EXEC_CORE_RESIDENT, 6u8, false, 0u8) == |operation_permission_checks|::OP_PERM_BORROW_MUTABLE);
+    assert_true(classify_borrowed_permission(|operation_permission_checks|::OP_PERM_EXEC_CORE_RESIDENT, 11u8, false, 0u8) == |operation_permission_checks|::OP_PERM_BORROW_MUTABLE);
+    assert_true(classify_borrowed_permission(|operation_permission_checks|::OP_PERM_EXEC_CORE_RESIDENT, 15u8, false, 0u8) == |operation_permission_checks|::OP_PERM_BORROW_NONE);
+    assert_true(classify_borrowed_permission(|operation_permission_checks|::OP_PERM_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8, false, 0u8) == |operation_permission_checks|::OP_PERM_BORROW_MUTABLE);
+    assert_true(classify_borrowed_permission(|operation_permission_checks|::OP_PERM_EXEC_CORE_EACH, 14u8, false, 0u8) == |operation_permission_checks|::OP_PERM_BORROW_SHARED);
+    assert_true(classify_borrowed_permission(|operation_permission_checks|::OP_PERM_EXEC_CORE_EACH, 23u8, false, 0u8) == |operation_permission_checks|::OP_PERM_BORROW_SHARED);
+    assert_true(classify_borrowed_permission(|operation_permission_checks|::OP_PERM_EXEC_CORE_EACH, 15u8, false, 0u8) == |operation_permission_checks|::OP_PERM_BORROW_MUTABLE);
+    assert_true(classify_borrowed_permission(|operation_permission_checks|::OP_PERM_EXEC_CORE_EACH, 24u8, false, 0u8) == |operation_permission_checks|::OP_PERM_BORROW_MUTABLE);
+    assert_true(classify_borrowed_permission(|operation_permission_checks|::OP_PERM_EXEC_CORE_EACH, 22u8, false, 0u8) == |operation_permission_checks|::OP_PERM_BORROW_NONE);
 
     // 3. Sealed borrow-view permission predicate.
-    assert_true(|entry|::boundary_access_is_sealed_borrow_view_permission_execution(|operation_permission_checks|::OP_PERM_EXEC_CORE_RESIDENT, 10u8));
-    assert_true(|entry|::boundary_access_is_sealed_borrow_view_permission_execution(|operation_permission_checks|::OP_PERM_EXEC_CORE_RESIDENT, 11u8));
-    assert_true(!|entry|::boundary_access_is_sealed_borrow_view_permission_execution(|operation_permission_checks|::OP_PERM_EXEC_CORE_RESIDENT, 6u8));
-    assert_true(|entry|::boundary_access_is_sealed_borrow_view_permission_execution(
-        |operation_permission_checks|::OP_PERM_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT,
-        0u8
-    ));
-    assert_true(|entry|::boundary_access_is_sealed_borrow_view_permission_execution(|operation_permission_checks|::OP_PERM_EXEC_CORE_EACH, 24u8));
-    assert_true(!|entry|::boundary_access_is_sealed_borrow_view_permission_execution(|operation_permission_checks|::OP_PERM_EXEC_CORE_EACH, 10u8));
+    assert_true(is_sealed_borrow_view(|operation_permission_checks|::OP_PERM_EXEC_CORE_RESIDENT, 10u8));
+    assert_true(is_sealed_borrow_view(|operation_permission_checks|::OP_PERM_EXEC_CORE_RESIDENT, 11u8));
+    assert_true(!is_sealed_borrow_view(|operation_permission_checks|::OP_PERM_EXEC_CORE_RESIDENT, 6u8));
+    assert_true(is_sealed_borrow_view(|operation_permission_checks|::OP_PERM_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8));
+    assert_true(is_sealed_borrow_view(|operation_permission_checks|::OP_PERM_EXEC_CORE_EACH, 24u8));
+    assert_true(!is_sealed_borrow_view(|operation_permission_checks|::OP_PERM_EXEC_CORE_EACH, 10u8));
 }

@@ -15,27 +15,145 @@ public machine run_identity_formations_test<const Test: IdentityFormationsTestFn
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
     reaches none
 {
-    transition cond {
-        true -> pass(),
-        _ -> fail()
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
+}
 
-    machine pass()
-        reaches none
-    {
+machine valid_catalog_header(
+) -> |identity_formations|::IdentityCatalogHeader
+    reaches none
+{
+    |identity_formations|::IdentityCatalogHeader {
+        proof_evidence_present: 1u64,
+        level_arity: 0u64,
+        context_len: 0u64,
+        root_term: 1u64,
+        root_expected: 0u64,
+        kernel_check_ok: 1u64
     }
+}
 
-    machine fail()
-        crashes? Trap
-        reaches none
-    {
-        crash Trap;
+machine term_node(
+    kind: u64,
+    domain_term: u64,
+    body_or_codomain: u64,
+    structural_hash: u64,
+    carrier_key: u64
+) -> |identity_formations|::TermNode
+    reaches none
+{
+    |identity_formations|::TermNode {
+        kind: kind,
+        domain_term: domain_term,
+        body_or_codomain: body_or_codomain,
+        structural_hash: structural_hash,
+        sort_valid: 1u64,
+        carrier_key: carrier_key
     }
+}
+
+machine kernel_declaration(
+    type_term: u64,
+    body_term: u64,
+    declaration_hash: u64
+) -> |identity_formations|::KernelDeclaration
+    reaches none
+{
+    |identity_formations|::KernelDeclaration {
+        level_arity: 0u64,
+        ty_term: type_term,
+        has_body: 1u64,
+        body_term: body_term,
+        decl_hash: declaration_hash
+    }
+}
+
+machine math_argument(
+    kind: u64,
+    formal_position: u64,
+    scalar_type_identity: u64,
+    scalar_value_id: u64,
+    scalar_type: u64
+) -> |identity_formations|::MathArg
+    reaches none
+{
+    |identity_formations|::MathArg {
+        kind: kind,
+        formal_position: formal_position,
+        scalar_type_identity: scalar_type_identity,
+        scalar_value_id: scalar_value_id,
+        scalar_type: scalar_type
+    }
+}
+
+machine init_base_four_terms(
+    terms: @mutable [|identity_formations|::TermNode]
+)
+    requires terms.length >= 4u64
+    reaches none
+{
+    terms[0u64] = term_node(|identity_formations|::TERM_TWO, 0u64, 0u64, 101u64, 11u64);
+    terms[1u64] = term_node(|identity_formations|::TERM_TWO_ZERO, 0u64, 0u64, 102u64, 12u64);
+    terms[2u64] = term_node(|identity_formations|::TERM_SORT, 0u64, 0u64, 103u64, 13u64);
+    terms[3u64] = term_node(|identity_formations|::TERM_ID, 0u64, 0u64, 104u64, 14u64);
+}
+
+machine verify_flat_with_matching_subjects(
+    header: @|identity_formations|::IdentityCatalogHeader,
+    rows: @[|identity_formations|::FlatIdentityFormationRow],
+    subject_carriers: @[u64],
+    subject_origins: @[|identity_formations|::SubjectOrigin],
+    signature: @[|identity_formations|::KernelDeclaration],
+    terms: @[|identity_formations|::TermNode],
+    shared_prefix_hash: u64,
+    expected_rows: @[|identity_formations|::FlatExpectedFormationRow]
+) -> u64
+    reaches none
+{
+    |identity_formations|::verify_identity_formations_flat(
+        header,
+        rows,
+        subject_carriers,
+        subject_origins,
+        signature,
+        terms,
+        shared_prefix_hash,
+        expected_rows,
+        subject_carriers,
+        subject_origins
+    )
+}
+
+machine prepare_application_matching_tables(
+    header: @|identity_formations|::MathApplicationHeader,
+    arguments: @[|identity_formations|::MathArg],
+    caller_formals: @[|identity_formations|::ErasedFormal],
+    slot_parameters: @[|identity_formations|::ScalarParam],
+    carriers: @[|identity_formations|::CarrierRow],
+    terms: @[|identity_formations|::TermNode]
+) -> u64
+    reaches none
+{
+    |identity_formations|::prepare_mathematical_application_slice(
+        header,
+        arguments,
+        caller_formals,
+        caller_formals,
+        slot_parameters,
+        slot_parameters,
+        carriers,
+        carriers,
+        terms
+    )
 }
 
 public machine test_identity_formations_decode_and_source_bound_verify()
@@ -43,142 +161,81 @@ public machine test_identity_formations_decode_and_source_bound_verify()
     crashes? Trap
     reaches none
 {
-    // Term arena:
-    // 0: Two, 1: TwoZero, 2: Sort(Type 0), 3: Id(Two, Zero, Zero),
-    // 4: Lambda(dom=0, body=3), 5: Pi(dom=0, cod=2)
-    let header: |identity_formations|::IdentityCatalogHeader = |identity_formations|::IdentityCatalogHeader {
-        proof_evidence_present: 1u64,
-        level_arity: 0u64,
-        context_len: 0u64,
-        root_term: 1u64,
-        root_expected: 0u64,
-        kernel_check_ok: 1u64
-    };
+    let header: |identity_formations|::IdentityCatalogHeader = valid_catalog_header();
     mutable terms: [|identity_formations|::TermNode; 6];
-    terms[0] = |identity_formations|::TermNode {
-        kind: |identity_formations|::TERM_TWO,
-        domain_term: 0,
-        body_or_codomain: 0,
-        structural_hash: 101,
-        sort_valid: 1,
-        carrier_key: 11
-    };
-    terms[1] = |identity_formations|::TermNode {
-        kind: |identity_formations|::TERM_TWO_ZERO,
-        domain_term: 0,
-        body_or_codomain: 0,
-        structural_hash: 102,
-        sort_valid: 1,
-        carrier_key: 12
-    };
-    terms[2] = |identity_formations|::TermNode {
-        kind: |identity_formations|::TERM_SORT,
-        domain_term: 0,
-        body_or_codomain: 0,
-        structural_hash: 103,
-        sort_valid: 1,
-        carrier_key: 13
-    };
-    terms[3] = |identity_formations|::TermNode {
-        kind: |identity_formations|::TERM_ID,
-        domain_term: 0,
-        body_or_codomain: 0,
-        structural_hash: 104,
-        sort_valid: 1,
-        carrier_key: 14
-    };
-    terms[4] = |identity_formations|::TermNode {
-        kind: |identity_formations|::TERM_LAMBDA,
-        domain_term: 0,
-        body_or_codomain: 3,
-        structural_hash: 105,
-        sort_valid: 1,
-        carrier_key: 15
-    };
-    terms[5] = |identity_formations|::TermNode {
-        kind: |identity_formations|::TERM_PI,
-        domain_term: 0,
-        body_or_codomain: 2,
-        structural_hash: 106,
-        sort_valid: 1,
-        carrier_key: 16
-    };
+    init_base_four_terms(@mutable terms[..]);
+    terms[4u64] = term_node(|identity_formations|::TERM_LAMBDA, 0u64, 3u64, 105u64, 15u64);
+    terms[5u64] = term_node(|identity_formations|::TERM_PI, 0u64, 2u64, 106u64, 16u64);
 
-    // Shared prefix decl 0, Id formation decl 1.
     let signature: [|identity_formations|::KernelDeclaration; 2] = [
-        |identity_formations|::KernelDeclaration {
-            level_arity: 0,
-            ty_term: 2,
-            has_body: 1,
-            body_term: 0,
-            decl_hash: 777
-        },
-        |identity_formations|::KernelDeclaration {
-            level_arity: 0,
-            ty_term: 5,
-            has_body: 1,
-            body_term: 4,
-            decl_hash: 888
-        }
+        kernel_declaration(2u64, 0u64, 777u64),
+        kernel_declaration(5u64, 4u64, 888u64)
     ];
-
     let rows: [|identity_formations|::FlatIdentityFormationRow; 1] = [|identity_formations|::FlatIdentityFormationRow { declaration: 1u64, source_owner: 500u64, source_carrier: 501u64, subject_start: 0u32, subject_count: 1u32, origin_start: 0u32, origin_count: 1u32 }];
-    let subj_carriers: [u64; 1] = [601u64];
-    let subj_origins: [|identity_formations|::SubjectOrigin; 1] = [|identity_formations|::SubjectOrigin { start: 10u64, end: 20u64 }];
+    let subject_carriers: [u64; 1] = [601u64];
+    let subject_origins: [|identity_formations|::SubjectOrigin; 1] = [|identity_formations|::SubjectOrigin { start: 10u64, end: 20u64 }];
 
     // judgment_hash = level_arity(0) ^ ctx(101) ^ body(104) ^ ty(103) = 101 ^ 104 ^ 103
-    let j_hash: u64 = terms[0].structural_hash ^ terms[3].structural_hash ^ terms[2].structural_hash;
-    let exp_rows: [|identity_formations|::FlatExpectedFormationRow; 1] = [|identity_formations|::FlatExpectedFormationRow { source_owner: 500u64, source_carrier: 501u64, judgment_hash: j_hash, subject_start: 0u32, subject_count: 1u32 }];
+    let judgment_hash: u64 = terms[0u64].structural_hash ^ terms[3u64].structural_hash ^ terms[2u64].structural_hash;
+    let expected_rows: [|identity_formations|::FlatExpectedFormationRow; 1] = [|identity_formations|::FlatExpectedFormationRow { source_owner: 500u64, source_carrier: 501u64, judgment_hash: judgment_hash, subject_start: 0u32, subject_count: 1u32 }];
 
-    // Decode-time check succeeds and source-bound verification succeeds.
-    require_true(|identity_formations|::validate_identity_formations_flat(@header, @rows[..], @subj_carriers[..], @subj_origins[..], @signature[..], @terms[..]) == |identity_formations|::ID_OK);
-    require_true(|identity_formations|::verify_identity_formations_flat(
+    // Decode-time check and source-bound verification both succeed.
+    require_true(|identity_formations|::validate_identity_formations_flat(
         @header,
         @rows[..],
-        @subj_carriers[..],
-        @subj_origins[..],
+        @subject_carriers[..],
+        @subject_origins[..],
+        @signature[..],
+        @terms[..]
+    ) == |identity_formations|::ID_OK);
+    require_true(verify_flat_with_matching_subjects(
+        @header,
+        @rows[..],
+        @subject_carriers[..],
+        @subject_origins[..],
         @signature[..],
         @terms[..],
         777u64,
-        @exp_rows[..],
-        @subj_carriers[..],
-        @subj_origins[..]
+        @expected_rows[..]
     ) == |identity_formations|::ID_OK);
 
     // Negative twin: non-Id body passes decode-time structural check, fails source-bound kernel check.
-    terms[3].kind = |identity_formations|::TERM_TWO_ZERO;
-    require_true(|identity_formations|::validate_identity_formations_flat(@header, @rows[..], @subj_carriers[..], @subj_origins[..], @signature[..], @terms[..]) == |identity_formations|::ID_OK);
-    require_true(|identity_formations|::verify_identity_formations_flat(
+    terms[3u64].kind = |identity_formations|::TERM_TWO_ZERO;
+    require_true(|identity_formations|::validate_identity_formations_flat(
         @header,
         @rows[..],
-        @subj_carriers[..],
-        @subj_origins[..],
+        @subject_carriers[..],
+        @subject_origins[..],
+        @signature[..],
+        @terms[..]
+    ) == |identity_formations|::ID_OK);
+    require_true(verify_flat_with_matching_subjects(
+        @header,
+        @rows[..],
+        @subject_carriers[..],
+        @subject_origins[..],
         @signature[..],
         @terms[..],
         777u64,
-        @exp_rows[..],
-        @subj_carriers[..],
-        @subj_origins[..]
+        @expected_rows[..]
     ) == |identity_formations|::ERR_NOT_KERNEL_ID);
 
     // Restore Id kind; test domain tampering refusal.
-    terms[3].kind = |identity_formations|::TERM_ID;
-    terms[5].domain_term = 1;
-    require_true(|identity_formations|::verify_identity_formations_flat(
+    terms[3u64].kind = |identity_formations|::TERM_ID;
+    terms[5u64].domain_term = 1u64;
+    require_true(verify_flat_with_matching_subjects(
         @header,
         @rows[..],
-        @subj_carriers[..],
-        @subj_origins[..],
+        @subject_carriers[..],
+        @subject_origins[..],
         @signature[..],
         @terms[..],
         777u64,
-        @exp_rows[..],
-        @subj_carriers[..],
-        @subj_origins[..]
+        @expected_rows[..]
     ) == |identity_formations|::ERR_SUBJECT_DOMAIN_CHANGED);
 
     // Empty roster with stray proof evidence refused.
-    let empty_bad_header: |identity_formations|::IdentityCatalogHeader = |identity_formations|::IdentityCatalogHeader {
+    let empty_invalid_header: |identity_formations|::IdentityCatalogHeader = |identity_formations|::IdentityCatalogHeader {
         proof_evidence_present: 1u64,
         level_arity: 0u64,
         context_len: 0u64,
@@ -189,14 +246,14 @@ public machine test_identity_formations_decode_and_source_bound_verify()
     let empty_rows: [|identity_formations|::FlatIdentityFormationRow; 0] = [];
     let empty_carriers: [u64; 0] = [];
     let empty_origins: [|identity_formations|::SubjectOrigin; 0] = [];
-    let empty_sig: [|identity_formations|::KernelDeclaration; 0] = [];
+    let empty_signature: [|identity_formations|::KernelDeclaration; 0] = [];
     let empty_terms: [|identity_formations|::TermNode; 0] = [];
     require_true(|identity_formations|::validate_identity_formations_flat(
-        @empty_bad_header,
+        @empty_invalid_header,
         @empty_rows[..],
         @empty_carriers[..],
         @empty_origins[..],
-        @empty_sig[..],
+        @empty_signature[..],
         @empty_terms[..]
     ) == |identity_formations|::ERR_EMPTY_ROSTER_WITH_PROOF);
 }
@@ -207,195 +264,88 @@ public machine test_mathematical_application_prepare()
     reaches none
 {
     // Pi(dom=term 1 [key 201], cod=Pi(dom=term 2 [key 202], cod=term 3 [key 303]))
-    mutable app_header: |identity_formations|::MathApplicationHeader = |identity_formations|::MathApplicationHeader {
+    mutable application_header: |identity_formations|::MathApplicationHeader = |identity_formations|::MathApplicationHeader {
         level_arity: 0u64,
         context_len: 0u64,
         expected_root_term: 0u64,
         expected_result_key: 303u64
     };
     let terms: [|identity_formations|::TermNode; 5] = [
-        |identity_formations|::TermNode {
-            kind: |identity_formations|::TERM_PI,
-            domain_term: 1,
-            body_or_codomain: 4,
-            structural_hash: 1,
-            sort_valid: 1,
-            carrier_key: 0
-        },
-        |identity_formations|::TermNode {
-            kind: |identity_formations|::TERM_SORT,
-            domain_term: 0,
-            body_or_codomain: 0,
-            structural_hash: 2,
-            sort_valid: 1,
-            carrier_key: 201
-        },
-        |identity_formations|::TermNode {
-            kind: |identity_formations|::TERM_SORT,
-            domain_term: 0,
-            body_or_codomain: 0,
-            structural_hash: 3,
-            sort_valid: 1,
-            carrier_key: 202
-        },
-        |identity_formations|::TermNode {
-            kind: |identity_formations|::TERM_SORT,
-            domain_term: 0,
-            body_or_codomain: 0,
-            structural_hash: 4,
-            sort_valid: 1,
-            carrier_key: 303
-        },
-        |identity_formations|::TermNode {
-            kind: |identity_formations|::TERM_PI,
-            domain_term: 2,
-            body_or_codomain: 3,
-            structural_hash: 5,
-            sort_valid: 1,
-            carrier_key: 0
-        }
+        term_node(|identity_formations|::TERM_PI, 1u64, 4u64, 1u64, 0u64),
+        term_node(|identity_formations|::TERM_SORT, 0u64, 0u64, 2u64, 201u64),
+        term_node(|identity_formations|::TERM_SORT, 0u64, 0u64, 3u64, 202u64),
+        term_node(|identity_formations|::TERM_SORT, 0u64, 0u64, 4u64, 303u64),
+        term_node(|identity_formations|::TERM_PI, 2u64, 3u64, 5u64, 0u64)
     ];
-    let caller: [|identity_formations|::ErasedFormal; 1] = [|identity_formations|::ErasedFormal { type_identity: 40 }];
-    let trusted_caller: [|identity_formations|::ErasedFormal; 1] = [|identity_formations|::ErasedFormal { type_identity: 40 }];
-    let slot_parameters: [|identity_formations|::ScalarParam; 1] = [|identity_formations|::ScalarParam { value_id: 9, scalar_type: 64 }];
-    let trusted_slot_parameters: [|identity_formations|::ScalarParam; 1] = [|identity_formations|::ScalarParam { value_id: 9, scalar_type: 64 }];
-    let actual_carriers: [|identity_formations|::CarrierRow; 2] = [
-        |identity_formations|::CarrierRow { type_identity: 40, carrier_key: 201 },
-        |identity_formations|::CarrierRow { type_identity: 41, carrier_key: 202 }
-    ];
-    let expected_carriers: [|identity_formations|::CarrierRow; 2] = [
-        |identity_formations|::CarrierRow { type_identity: 40, carrier_key: 201 },
-        |identity_formations|::CarrierRow { type_identity: 41, carrier_key: 202 }
+    let caller_formals: [|identity_formations|::ErasedFormal; 1] = [|identity_formations|::ErasedFormal { type_identity: 40u64 }];
+    let slot_parameters: [|identity_formations|::ScalarParam; 1] = [|identity_formations|::ScalarParam { value_id: 9u64, scalar_type: 64u64 }];
+    let carriers: [|identity_formations|::CarrierRow; 2] = [
+        |identity_formations|::CarrierRow { type_identity: 40u64, carrier_key: 201u64 },
+        |identity_formations|::CarrierRow { type_identity: 41u64, carrier_key: 202u64 }
     ];
     let arguments: [|identity_formations|::MathArg; 2] = [
-        |identity_formations|::MathArg {
-            kind: |identity_formations|::ARG_FORMAL,
-            formal_position: 0,
-            scalar_type_identity: 0,
-            scalar_value_id: 0,
-            scalar_type: 0
-        },
-        |identity_formations|::MathArg {
-            kind: |identity_formations|::ARG_SCALAR,
-            formal_position: 0,
-            scalar_type_identity: 41,
-            scalar_value_id: 9,
-            scalar_type: 64
-        }
+        math_argument(|identity_formations|::ARG_FORMAL, 0u64, 0u64, 0u64, 0u64),
+        math_argument(|identity_formations|::ARG_SCALAR, 0u64, 41u64, 9u64, 64u64)
     ];
 
-    require_true(|identity_formations|::prepare_mathematical_application_slice(
-        @app_header,
-        @arguments[..],
-        @caller[..],
-        @trusted_caller[..],
-        @slot_parameters[..],
-        @trusted_slot_parameters[..],
-        @actual_carriers[..],
-        @expected_carriers[..],
-        @terms[..]
-    ) == |identity_formations|::APP_OK);
+    require_true(prepare_application_matching_tables(@application_header, @arguments[..], @caller_formals[..], @slot_parameters[..], @carriers[..], @terms[..]) == |identity_formations|::APP_OK);
 
     // Mismatched final result carrier key refused.
-    app_header.expected_result_key = 999;
-    require_true(|identity_formations|::prepare_mathematical_application_slice(
-        @app_header,
-        @arguments[..],
-        @caller[..],
-        @trusted_caller[..],
-        @slot_parameters[..],
-        @trusted_slot_parameters[..],
-        @actual_carriers[..],
-        @expected_carriers[..],
-        @terms[..]
-    ) == |identity_formations|::ERR_APP_KERNEL_CARRIER_MISMATCH);
+    application_header.expected_result_key = 999u64;
+    require_true(prepare_application_matching_tables(@application_header, @arguments[..], @caller_formals[..], @slot_parameters[..], @carriers[..], @terms[..]) == |identity_formations|::ERR_APP_KERNEL_CARRIER_MISMATCH);
 
     // Open context refused.
-    app_header.expected_result_key = 303;
-    app_header.context_len = 1;
-    require_true(|identity_formations|::prepare_mathematical_application_slice(
-        @app_header,
-        @arguments[..],
-        @caller[..],
-        @trusted_caller[..],
-        @slot_parameters[..],
-        @trusted_slot_parameters[..],
-        @actual_carriers[..],
-        @expected_carriers[..],
-        @terms[..]
-    ) == |identity_formations|::ERR_APP_OPEN_CONTEXT);
+    application_header.expected_result_key = 303u64;
+    application_header.context_len = 1u64;
+    require_true(prepare_application_matching_tables(@application_header, @arguments[..], @caller_formals[..], @slot_parameters[..], @carriers[..], @terms[..]) == |identity_formations|::ERR_APP_OPEN_CONTEXT);
 }
 
 machine init_unbounded_catalog_prefix(
-    sig: @mutable [|identity_formations|::KernelDeclaration],
+    signature: @mutable [|identity_formations|::KernelDeclaration],
     index: u64
 )
-    requires sig.length == 24u64 && index <= 8u64
+    requires signature.length == 24u64 && index <= 8u64
+    reaches none
     terminates by 8u64 - index
 {
     match index < 8u64 {
         true -> {
-            sig[index] = |identity_formations|::KernelDeclaration {
-                level_arity: 0u64,
-                ty_term: 2u64,
-                has_body: 1u64,
-                body_term: 0u64,
-                decl_hash: 1000u64 + index
-            };
-            init_unbounded_catalog_prefix(sig, index + 1u64)
+            signature[index] = kernel_declaration(2u64, 0u64, 1000u64 + index);
+            init_unbounded_catalog_prefix(signature, index + 1u64)
         },
-        _ -> {}
+        false -> {}
     };
 }
 
 machine init_unbounded_catalog_rows(
     rows: @mutable [|identity_formations|::FlatIdentityFormationRow],
-    exp_rows: @mutable [|identity_formations|::FlatExpectedFormationRow],
-    subj_carriers: @mutable [u64],
-    subj_origins: @mutable [|identity_formations|::SubjectOrigin],
-    sig: @mutable [|identity_formations|::KernelDeclaration],
+    expected_rows: @mutable [|identity_formations|::FlatExpectedFormationRow],
+    subject_carriers: @mutable [u64],
+    subject_origins: @mutable [|identity_formations|::SubjectOrigin],
+    signature: @mutable [|identity_formations|::KernelDeclaration],
     terms: @mutable [|identity_formations|::TermNode],
     index: u64
 )
     requires rows.length == 16u64
-        && exp_rows.length == 16u64
-        && subj_carriers.length == 16u64
-        && subj_origins.length == 16u64
-        && sig.length == 24u64
+        && expected_rows.length == 16u64
+        && subject_carriers.length == 16u64
+        && subject_origins.length == 16u64
+        && signature.length == 24u64
         && terms.length == 40u64
         && index <= 16u64
+    reaches none
     terminates by 16u64 - index
 {
     match index < 16u64 {
         true -> {
-            let lam_index: u64 = 4u64 + index;
-            let pi_idx: u64 = 20u64 + index;
+            let lambda_index: u64 = 4u64 + index;
+            let pi_index: u64 = 20u64 + index;
             let declaration_index: u64 = 8u64 + index;
-            terms[lam_index] = |identity_formations|::TermNode {
-                kind: |identity_formations|::TERM_LAMBDA,
-                domain_term: 0u64,
-                body_or_codomain: 3u64,
-                structural_hash: 200u64 + index,
-                sort_valid: 1u64,
-                carrier_key: 15u64
-            };
-            terms[pi_idx] = |identity_formations|::TermNode {
-                kind: |identity_formations|::TERM_PI,
-                domain_term: 0u64,
-                body_or_codomain: 2u64,
-                structural_hash: 300u64 + index,
-                sort_valid: 1u64,
-                carrier_key: 16u64
-            };
-            sig[declaration_index] = |identity_formations|::KernelDeclaration {
-                level_arity: 0u64,
-                ty_term: pi_idx,
-                has_body: 1u64,
-                body_term: lam_index,
-                decl_hash: 2000u64 + index
-            };
-            subj_carriers[index] = 700u64 + index;
-            subj_origins[index] = |identity_formations|::SubjectOrigin { start: 10u64 + index, end: 20u64 + index };
+            terms[lambda_index] = term_node(|identity_formations|::TERM_LAMBDA, 0u64, 3u64, 200u64 + index, 15u64);
+            terms[pi_index] = term_node(|identity_formations|::TERM_PI, 0u64, 2u64, 300u64 + index, 16u64);
+            signature[declaration_index] = kernel_declaration(pi_index, lambda_index, 2000u64 + index);
+            subject_carriers[index] = 700u64 + index;
+            subject_origins[index] = |identity_formations|::SubjectOrigin { start: 10u64 + index, end: 20u64 + index };
             rows[index] = |identity_formations|::FlatIdentityFormationRow {
                 declaration: declaration_index,
                 source_owner: 500u64 + index,
@@ -405,95 +355,51 @@ machine init_unbounded_catalog_rows(
                 origin_start: index as u32,
                 origin_count: 1u32
             };
-            exp_rows[index] = |identity_formations|::FlatExpectedFormationRow {
+            expected_rows[index] = |identity_formations|::FlatExpectedFormationRow {
                 source_owner: 500u64 + index,
                 source_carrier: 600u64 + index,
                 judgment_hash: 101u64 ^ 104u64 ^ 103u64,
                 subject_start: index as u32,
                 subject_count: 1u32
             };
-            init_unbounded_catalog_rows(rows, exp_rows, subj_carriers, subj_origins, sig, terms, index + 1u64)
+            init_unbounded_catalog_rows(rows, expected_rows, subject_carriers, subject_origins, signature, terms, index + 1u64)
         },
-        _ -> {}
+        false -> {}
     };
 }
 
-machine init_unbounded_app_tables(
+machine init_unbounded_application_tables(
     arguments: @mutable [|identity_formations|::MathArg],
-    caller: @mutable [|identity_formations|::ErasedFormal],
-    trusted_caller: @mutable [|identity_formations|::ErasedFormal],
+    caller_formals: @mutable [|identity_formations|::ErasedFormal],
     slot_parameters: @mutable [|identity_formations|::ScalarParam],
-    trusted_slot_parameters: @mutable [|identity_formations|::ScalarParam],
-    actual_carriers: @mutable [|identity_formations|::CarrierRow],
-    expected_carriers: @mutable [|identity_formations|::CarrierRow],
+    carriers: @mutable [|identity_formations|::CarrierRow],
     terms: @mutable [|identity_formations|::TermNode],
     index: u64
 )
-    requires arguments.length == 16u64 && caller.length == 16u64 && trusted_caller.length == 16u64
-    requires slot_parameters.length == 16u64 && trusted_slot_parameters.length == 16u64
-    requires actual_carriers.length == 16u64 && expected_carriers.length == 16u64
+    requires arguments.length == 16u64 && caller_formals.length == 16u64
+    requires slot_parameters.length == 16u64 && carriers.length == 16u64
     requires terms.length == 36u64 && index <= 16u64
+    reaches none
     terminates by 16u64 - index
 {
     match index < 16u64 {
         true -> {
-            let cod_term: u64 = match index + 1u64 < 16u64 {
+            let codomain_term: u64 = match index + 1u64 < 16u64 {
                 true -> index + 1u64,
-                _ -> 32u64
+                false -> 32u64
             };
-            terms[index] = |identity_formations|::TermNode {
-                kind: |identity_formations|::TERM_PI,
-                domain_term: 16u64 + index,
-                body_or_codomain: cod_term,
-                structural_hash: 10u64 + index,
-                sort_valid: 1u64,
-                carrier_key: 0u64
-            };
-            terms[16u64 + index] = |identity_formations|::TermNode {
-                kind: |identity_formations|::TERM_SORT,
-                domain_term: 0u64,
-                body_or_codomain: 0u64,
-                structural_hash: 50u64 + index,
-                sort_valid: 1u64,
-                carrier_key: 500u64 + index
-            };
-            caller[index] = |identity_formations|::ErasedFormal { type_identity: 100u64 + index };
-            trusted_caller[index] = |identity_formations|::ErasedFormal { type_identity: 100u64 + index };
+            terms[index] = term_node(|identity_formations|::TERM_PI, 16u64 + index, codomain_term, 10u64 + index, 0u64);
+            terms[16u64 + index] = term_node(|identity_formations|::TERM_SORT, 0u64, 0u64, 50u64 + index, 500u64 + index);
+            caller_formals[index] = |identity_formations|::ErasedFormal { type_identity: 100u64 + index };
             slot_parameters[index] = |identity_formations|::ScalarParam { value_id: 200u64 + index, scalar_type: 64u64 };
-            trusted_slot_parameters[index] = |identity_formations|::ScalarParam { value_id: 200u64 + index, scalar_type: 64u64 };
-            actual_carriers[index] = |identity_formations|::CarrierRow { type_identity: 100u64 + index, carrier_key: 500u64 + index };
-            expected_carriers[index] = |identity_formations|::CarrierRow { type_identity: 100u64 + index, carrier_key: 500u64 + index };
+            carriers[index] = |identity_formations|::CarrierRow { type_identity: 100u64 + index, carrier_key: 500u64 + index };
             arguments[index] = match index < 8u64 {
-                true ->
-                    |identity_formations|::MathArg {
-                        kind: |identity_formations|::ARG_FORMAL,
-                        formal_position: index,
-                        scalar_type_identity: 0u64,
-                        scalar_value_id: 0u64,
-                        scalar_type: 0u64
-                    },
-                _ ->
-                    |identity_formations|::MathArg {
-                        kind: |identity_formations|::ARG_SCALAR,
-                        formal_position: 0u64,
-                        scalar_type_identity: 100u64 + index,
-                        scalar_value_id: 200u64 + index,
-                        scalar_type: 64u64
-                    }
+                true -> math_argument(|identity_formations|::ARG_FORMAL, index, 0u64, 0u64, 0u64),
+                false -> math_argument(|identity_formations|::ARG_SCALAR, 0u64, 100u64 + index, 200u64 + index, 64u64)
             };
-            init_unbounded_app_tables(
-                arguments,
-                caller,
-                trusted_caller,
-                slot_parameters,
-                trusted_slot_parameters,
-                actual_carriers,
-                expected_carriers,
-                terms,
-                index + 1u64
-            )
+            init_unbounded_application_tables(arguments, caller_formals, slot_parameters, carriers, terms, index + 1u64)
         },
-        _ -> {}
+        false -> {}
     };
 }
 
@@ -502,61 +408,23 @@ public machine test_unbounded_identity_formations_slices()
     crashes? Trap
     reaches none
 {
-    // Part 1: 16 rows, 24 decls, 40 terms over canonical flat-CSR slices.
-    let header: |identity_formations|::IdentityCatalogHeader = |identity_formations|::IdentityCatalogHeader {
-        proof_evidence_present: 1u64,
-        level_arity: 0u64,
-        context_len: 0u64,
-        root_term: 1u64,
-        root_expected: 0u64,
-        kernel_check_ok: 1u64
-    };
+    // Part 1: 16 rows, 24 declarations, 40 terms over canonical flat-CSR slices.
+    let header: |identity_formations|::IdentityCatalogHeader = valid_catalog_header();
     mutable terms: [|identity_formations|::TermNode; 40];
-    terms[0u64] = |identity_formations|::TermNode {
-        kind: |identity_formations|::TERM_TWO,
-        domain_term: 0u64,
-        body_or_codomain: 0u64,
-        structural_hash: 101u64,
-        sort_valid: 1u64,
-        carrier_key: 11u64
-    };
-    terms[1u64] = |identity_formations|::TermNode {
-        kind: |identity_formations|::TERM_TWO_ZERO,
-        domain_term: 0u64,
-        body_or_codomain: 0u64,
-        structural_hash: 102u64,
-        sort_valid: 1u64,
-        carrier_key: 12u64
-    };
-    terms[2u64] = |identity_formations|::TermNode {
-        kind: |identity_formations|::TERM_SORT,
-        domain_term: 0u64,
-        body_or_codomain: 0u64,
-        structural_hash: 103u64,
-        sort_valid: 1u64,
-        carrier_key: 13u64
-    };
-    terms[3u64] = |identity_formations|::TermNode {
-        kind: |identity_formations|::TERM_ID,
-        domain_term: 0u64,
-        body_or_codomain: 0u64,
-        structural_hash: 104u64,
-        sort_valid: 1u64,
-        carrier_key: 14u64
-    };
+    init_base_four_terms(@mutable terms[..]);
 
     mutable signature: [|identity_formations|::KernelDeclaration; 24];
     init_unbounded_catalog_prefix(@mutable signature[0u64..24u64], 0u64);
 
     mutable rows: [|identity_formations|::FlatIdentityFormationRow; 16];
     mutable expected_rows: [|identity_formations|::FlatExpectedFormationRow; 16];
-    mutable subj_carriers: [u64; 16];
-    mutable subj_origins: [|identity_formations|::SubjectOrigin; 16];
+    mutable subject_carriers: [u64; 16];
+    mutable subject_origins: [|identity_formations|::SubjectOrigin; 16];
     init_unbounded_catalog_rows(
         @mutable rows[0u64..16u64],
         @mutable expected_rows[0u64..16u64],
-        @mutable subj_carriers[0u64..16u64],
-        @mutable subj_origins[0u64..16u64],
+        @mutable subject_carriers[0u64..16u64],
+        @mutable subject_origins[0u64..16u64],
         @mutable signature[0u64..24u64],
         @mutable terms[0u64..40u64],
         0u64
@@ -565,181 +433,191 @@ public machine test_unbounded_identity_formations_slices()
 
     require_true(|identity_formations|::validate_identity_formations_flat(
         @header,
-        @rows[0u64..16u64],
-        @subj_carriers[0u64..16u64],
-        @subj_origins[0u64..16u64],
-        @signature[0u64..24u64],
-        @terms[0u64..40u64]
+        @rows[..],
+        @subject_carriers[..],
+        @subject_origins[..],
+        @signature[..],
+        @terms[..]
     ) == |identity_formations|::ID_OK);
-    require_true(|identity_formations|::verify_identity_formations_flat(
+    require_true(verify_flat_with_matching_subjects(
         @header,
-        @rows[0u64..16u64],
-        @subj_carriers[0u64..16u64],
-        @subj_origins[0u64..16u64],
-        @signature[0u64..24u64],
-        @terms[0u64..40u64],
+        @rows[..],
+        @subject_carriers[..],
+        @subject_origins[..],
+        @signature[..],
+        @terms[..],
         prefix_hash,
-        @expected_rows[0u64..16u64],
-        @subj_carriers[0u64..16u64],
-        @subj_origins[0u64..16u64]
+        @expected_rows[..]
     ) == |identity_formations|::ID_OK);
 
     // Negative twin 1: non-Id body passes decode-time structural check but fails source-bound verification.
     terms[3u64].kind = |identity_formations|::TERM_TWO_ZERO;
     require_true(|identity_formations|::validate_identity_formations_flat(
         @header,
-        @rows[0u64..16u64],
-        @subj_carriers[0u64..16u64],
-        @subj_origins[0u64..16u64],
-        @signature[0u64..24u64],
-        @terms[0u64..40u64]
+        @rows[..],
+        @subject_carriers[..],
+        @subject_origins[..],
+        @signature[..],
+        @terms[..]
     ) == |identity_formations|::ID_OK);
-    require_true(|identity_formations|::verify_identity_formations_flat(
+    require_true(verify_flat_with_matching_subjects(
         @header,
-        @rows[0u64..16u64],
-        @subj_carriers[0u64..16u64],
-        @subj_origins[0u64..16u64],
-        @signature[0u64..24u64],
-        @terms[0u64..40u64],
+        @rows[..],
+        @subject_carriers[..],
+        @subject_origins[..],
+        @signature[..],
+        @terms[..],
         prefix_hash,
-        @expected_rows[0u64..16u64],
-        @subj_carriers[0u64..16u64],
-        @subj_origins[0u64..16u64]
+        @expected_rows[..]
     ) == |identity_formations|::ERR_NOT_KERNEL_ID);
     terms[3u64].kind = |identity_formations|::TERM_ID;
 
     // Negative twin 2: domain tampering on row 15 is refused.
     terms[35u64].domain_term = 1u64;
-    require_true(|identity_formations|::verify_identity_formations_flat(
+    require_true(verify_flat_with_matching_subjects(
         @header,
-        @rows[0u64..16u64],
-        @subj_carriers[0u64..16u64],
-        @subj_origins[0u64..16u64],
-        @signature[0u64..24u64],
-        @terms[0u64..40u64],
+        @rows[..],
+        @subject_carriers[..],
+        @subject_origins[..],
+        @signature[..],
+        @terms[..],
         prefix_hash,
-        @expected_rows[0u64..16u64],
-        @subj_carriers[0u64..16u64],
-        @subj_origins[0u64..16u64]
+        @expected_rows[..]
     ) == |identity_formations|::ERR_SUBJECT_DOMAIN_CHANGED);
     terms[35u64].domain_term = 0u64;
 
     // Negative twin 3: mismatched shared signature prefix hash and roster length mismatch.
-    require_true(|identity_formations|::verify_identity_formations_flat(
+    require_true(verify_flat_with_matching_subjects(
         @header,
-        @rows[0u64..16u64],
-        @subj_carriers[0u64..16u64],
-        @subj_origins[0u64..16u64],
-        @signature[0u64..24u64],
-        @terms[0u64..40u64],
+        @rows[..],
+        @subject_carriers[..],
+        @subject_origins[..],
+        @signature[..],
+        @terms[..],
         prefix_hash ^ 1u64,
-        @expected_rows[0u64..16u64],
-        @subj_carriers[0u64..16u64],
-        @subj_origins[0u64..16u64]
+        @expected_rows[..]
     ) == |identity_formations|::ERR_SHARED_SIGNATURE_MISMATCH);
-    require_true(|identity_formations|::verify_identity_formations_flat(
+    require_true(verify_flat_with_matching_subjects(
         @header,
-        @rows[0u64..16u64],
-        @subj_carriers[0u64..16u64],
-        @subj_origins[0u64..16u64],
-        @signature[0u64..24u64],
-        @terms[0u64..40u64],
+        @rows[..],
+        @subject_carriers[..],
+        @subject_origins[..],
+        @signature[..],
+        @terms[..],
         prefix_hash,
-        @expected_rows[0u64..15u64],
-        @subj_carriers[0u64..16u64],
-        @subj_origins[0u64..16u64]
+        @expected_rows[0u64..15u64]
     ) == |identity_formations|::ERR_ROSTER_LEN_MISMATCH);
 
-    // Part 2: 16 args/formals/scalars/carriers (> 8) and 36 terms (> MAX_TERMS=32).
-    mutable app_header: |identity_formations|::MathApplicationHeader = |identity_formations|::MathApplicationHeader {
+    // Part 2: 16 arguments/formals/scalars/carriers and 36 terms.
+    mutable application_header: |identity_formations|::MathApplicationHeader = |identity_formations|::MathApplicationHeader {
         level_arity: 0u64,
         context_len: 0u64,
         expected_root_term: 0u64,
         expected_result_key: 900u64
     };
-    mutable args: [|identity_formations|::MathArg; 16];
-    mutable caller: [|identity_formations|::ErasedFormal; 16];
-    mutable trusted_caller: [|identity_formations|::ErasedFormal; 16];
-    mutable slot_params: [|identity_formations|::ScalarParam; 16];
-    mutable trusted_slot_params: [|identity_formations|::ScalarParam; 16];
-    mutable actual_carriers: [|identity_formations|::CarrierRow; 16];
-    mutable expected_carriers: [|identity_formations|::CarrierRow; 16];
-    mutable app_terms: [|identity_formations|::TermNode; 36];
-    init_unbounded_app_tables(
-        @mutable args[0u64..16u64],
-        @mutable caller[0u64..16u64],
-        @mutable trusted_caller[0u64..16u64],
-        @mutable slot_params[0u64..16u64],
-        @mutable trusted_slot_params[0u64..16u64],
-        @mutable actual_carriers[0u64..16u64],
-        @mutable expected_carriers[0u64..16u64],
-        @mutable app_terms[0u64..36u64],
+    mutable arguments: [|identity_formations|::MathArg; 16];
+    mutable caller_formals: [|identity_formations|::ErasedFormal; 16];
+    mutable slot_parameters: [|identity_formations|::ScalarParam; 16];
+    mutable carriers: [|identity_formations|::CarrierRow; 16];
+    mutable application_terms: [|identity_formations|::TermNode; 36];
+    init_unbounded_application_tables(
+        @mutable arguments[..],
+        @mutable caller_formals[..],
+        @mutable slot_parameters[..],
+        @mutable carriers[..],
+        @mutable application_terms[..],
         0u64
     );
-    app_terms[32u64] = |identity_formations|::TermNode {
-        kind: |identity_formations|::TERM_SORT,
-        domain_term: 0u64,
-        body_or_codomain: 0u64,
-        structural_hash: 99u64,
-        sort_valid: 1u64,
-        carrier_key: 900u64
-    };
+    application_terms[32u64] = term_node(|identity_formations|::TERM_SORT, 0u64, 0u64, 99u64, 900u64);
 
-    require_true(|identity_formations|::prepare_mathematical_application_slice(
-        @app_header,
-        @args[0u64..16u64],
-        @caller[0u64..16u64],
-        @trusted_caller[0u64..16u64],
-        @slot_params[0u64..16u64],
-        @trusted_slot_params[0u64..16u64],
-        @actual_carriers[0u64..16u64],
-        @expected_carriers[0u64..16u64],
-        @app_terms[0u64..36u64]
+    require_true(prepare_application_matching_tables(
+        @application_header,
+        @arguments[..],
+        @caller_formals[..],
+        @slot_parameters[..],
+        @carriers[..],
+        @application_terms[..]
     ) == |identity_formations|::APP_OK);
 
-    // Negative twin 4: carrier mismatch on 16th arg (index 15 > MAX_ARGS=8).
-    app_terms[31u64].carrier_key = 999u64;
-    require_true(|identity_formations|::prepare_mathematical_application_slice(
-        @app_header,
-        @args[0u64..16u64],
-        @caller[0u64..16u64],
-        @trusted_caller[0u64..16u64],
-        @slot_params[0u64..16u64],
-        @trusted_slot_params[0u64..16u64],
-        @actual_carriers[0u64..16u64],
-        @expected_carriers[0u64..16u64],
-        @app_terms[0u64..36u64]
+    // Negative twin 4: carrier mismatch on 16th argument (index 15).
+    application_terms[31u64].carrier_key = 999u64;
+    require_true(prepare_application_matching_tables(
+        @application_header,
+        @arguments[..],
+        @caller_formals[..],
+        @slot_parameters[..],
+        @carriers[..],
+        @application_terms[..]
     ) == |identity_formations|::ERR_APP_KERNEL_CARRIER_MISMATCH);
-    app_terms[31u64].carrier_key = 515u64;
+    application_terms[31u64].carrier_key = 515u64;
 
     // Negative twin 5: invalid sort on final result term.
-    app_terms[32u64].sort_valid = 0u64;
-    require_true(|identity_formations|::prepare_mathematical_application_slice(
-        @app_header,
-        @args[0u64..16u64],
-        @caller[0u64..16u64],
-        @trusted_caller[0u64..16u64],
-        @slot_params[0u64..16u64],
-        @trusted_slot_params[0u64..16u64],
-        @actual_carriers[0u64..16u64],
-        @expected_carriers[0u64..16u64],
-        @app_terms[0u64..36u64]
+    application_terms[32u64].sort_valid = 0u64;
+    require_true(prepare_application_matching_tables(
+        @application_header,
+        @arguments[..],
+        @caller_formals[..],
+        @slot_parameters[..],
+        @carriers[..],
+        @application_terms[..]
     ) == |identity_formations|::ERR_APP_KERNEL_SORT_FAILED);
-    app_terms[32u64].sort_valid = 1u64;
+    application_terms[32u64].sort_valid = 1u64;
 
     // Negative twin 6: open context refused.
-    app_header.context_len = 1u64;
-    require_true(|identity_formations|::prepare_mathematical_application_slice(
-        @app_header,
-        @args[0u64..16u64],
-        @caller[0u64..16u64],
-        @trusted_caller[0u64..16u64],
-        @slot_params[0u64..16u64],
-        @trusted_slot_params[0u64..16u64],
-        @actual_carriers[0u64..16u64],
-        @expected_carriers[0u64..16u64],
-        @app_terms[0u64..36u64]
+    application_header.context_len = 1u64;
+    require_true(prepare_application_matching_tables(
+        @application_header,
+        @arguments[..],
+        @caller_formals[..],
+        @slot_parameters[..],
+        @carriers[..],
+        @application_terms[..]
     ) == |identity_formations|::ERR_APP_OPEN_CONTEXT);
+}
+
+machine init_eight_binders(
+    terms: @mutable [|identity_formations|::TermNode],
+    index: u64
+)
+    requires terms.length == 20u64 && index <= 8u64
+    reaches none
+    terminates by 8u64 - index
+{
+    match index < 8u64 {
+        true -> {
+            let next_lambda: u64 = match index == 7u64 {
+                true -> 3u64,
+                false -> 4u64 + index + 1u64
+            };
+            let next_pi: u64 = match index == 7u64 {
+                true -> 2u64,
+                false -> 12u64 + index + 1u64
+            };
+            terms[4u64 + index] = term_node(|identity_formations|::TERM_LAMBDA, 0u64, next_lambda, 200u64 + index, 0u64);
+            terms[12u64 + index] = term_node(|identity_formations|::TERM_PI, 0u64, next_pi, 300u64 + index, 0u64);
+            init_eight_binders(terms, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine init_eight_subjects(
+    carriers: @mutable [u64],
+    origins: @mutable [|identity_formations|::SubjectOrigin],
+    index: u64
+)
+    requires carriers.length == 8u64 && origins.length == 8u64 && index <= 8u64
+    reaches none
+    terminates by 8u64 - index
+{
+    match index < 8u64 {
+        true -> {
+            carriers[index] = 600u64 + index;
+            origins[index] = |identity_formations|::SubjectOrigin { start: index * 10u64, end: index * 10u64 + 5u64 };
+            init_eight_subjects(carriers, origins, index + 1u64)
+        },
+        false -> {}
+    };
 }
 
 public machine test_flat_csr_subjects_over_4_and_sorted_carriers()
@@ -747,115 +625,65 @@ public machine test_flat_csr_subjects_over_4_and_sorted_carriers()
     crashes? Trap
     reaches none
 {
-    // Build a single Id formation row with 8 subjects (> MAX_SUBJECTS = 4):
-    // Terms:
-    //   0: Two (hash 101)
-    //   1: TwoZero (hash 102)
-    //   2: Sort (hash 103)
-    //   3: Id (hash 104)
-    //   4..11: 8 nested Lambdas (dom=0, body=5..11, 3) -> chain starts at term 4
-    //   12..19: 8 nested Pis (dom=0, cod=13..19, 2) -> chain starts at term 12
-    let header: |identity_formations|::IdentityCatalogHeader = |identity_formations|::IdentityCatalogHeader {
-        proof_evidence_present: 1u64,
-        level_arity: 0u64,
-        context_len: 0u64,
-        root_term: 1u64,
-        root_expected: 0u64,
-        kernel_check_ok: 1u64
-    };
+    let header: |identity_formations|::IdentityCatalogHeader = valid_catalog_header();
     mutable terms: [|identity_formations|::TermNode; 20];
-    terms[0u64] = |identity_formations|::TermNode {
-        kind: |identity_formations|::TERM_TWO,
-        domain_term: 0u64,
-        body_or_codomain: 0u64,
-        structural_hash: 101u64,
-        sort_valid: 1u64,
-        carrier_key: 11u64
-    };
-    terms[1u64] = |identity_formations|::TermNode {
-        kind: |identity_formations|::TERM_TWO_ZERO,
-        domain_term: 0u64,
-        body_or_codomain: 0u64,
-        structural_hash: 102u64,
-        sort_valid: 1u64,
-        carrier_key: 12u64
-    };
-    terms[2u64] = |identity_formations|::TermNode {
-        kind: |identity_formations|::TERM_SORT,
-        domain_term: 0u64,
-        body_or_codomain: 0u64,
-        structural_hash: 103u64,
-        sort_valid: 1u64,
-        carrier_key: 13u64
-    };
-    terms[3u64] = |identity_formations|::TermNode {
-        kind: |identity_formations|::TERM_ID,
-        domain_term: 0u64,
-        body_or_codomain: 0u64,
-        structural_hash: 104u64,
-        sort_valid: 1u64,
-        carrier_key: 14u64
-    };
-    init_8_binders(@mutable terms[..], 0u64);
+    init_base_four_terms(@mutable terms[..]);
+    init_eight_binders(@mutable terms[..], 0u64);
 
     let signature: [|identity_formations|::KernelDeclaration; 2] = [
-        |identity_formations|::KernelDeclaration {
-            level_arity: 0u64,
-            ty_term: 2u64,
-            has_body: 1u64,
-            body_term: 0u64,
-            decl_hash: 777u64
-        },
-        |identity_formations|::KernelDeclaration {
-            level_arity: 0u64,
-            ty_term: 12u64,
-            has_body: 1u64,
-            body_term: 4u64,
-            decl_hash: 888u64
-        }
+        kernel_declaration(2u64, 0u64, 777u64),
+        kernel_declaration(12u64, 4u64, 888u64)
     ];
-
     let rows: [|identity_formations|::FlatIdentityFormationRow; 1] = [|identity_formations|::FlatIdentityFormationRow { declaration: 1u64, source_owner: 500u64, source_carrier: 501u64, subject_start: 0u32, subject_count: 8u32, origin_start: 0u32, origin_count: 8u32 }];
-    mutable subj_carriers: [u64; 8];
-    mutable subj_origins: [|identity_formations|::SubjectOrigin; 8];
-    init_8_subjects(@mutable subj_carriers[..], @mutable subj_origins[..], 0u64);
+    mutable subject_carriers: [u64; 8];
+    mutable subject_origins: [|identity_formations|::SubjectOrigin; 8];
+    init_eight_subjects(@mutable subject_carriers[..], @mutable subject_origins[..], 0u64);
 
     // 8 XORs of domain hash 101 cancel to 0, so judgment_hash = 0 ^ 104 ^ 103.
-    let exp_judgment: u64 = 104u64 ^ 103u64;
-    let exp_rows: [|identity_formations|::FlatExpectedFormationRow; 1] = [|identity_formations|::FlatExpectedFormationRow { source_owner: 500u64, source_carrier: 501u64, judgment_hash: exp_judgment, subject_start: 0u32, subject_count: 8u32 }];
+    let expected_rows: [|identity_formations|::FlatExpectedFormationRow; 1] = [|identity_formations|::FlatExpectedFormationRow { source_owner: 500u64, source_carrier: 501u64, judgment_hash: 104u64 ^ 103u64, subject_start: 0u32, subject_count: 8u32 }];
 
-    require_true(|identity_formations|::validate_identity_formations_flat(@header, @rows[..], @subj_carriers[..], @subj_origins[..], @signature[..], @terms[..]) == |identity_formations|::ID_OK);
-    require_true(|identity_formations|::verify_identity_formations_flat(
+    require_true(|identity_formations|::validate_identity_formations_flat(
         @header,
         @rows[..],
-        @subj_carriers[..],
-        @subj_origins[..],
+        @subject_carriers[..],
+        @subject_origins[..],
+        @signature[..],
+        @terms[..]
+    ) == |identity_formations|::ID_OK);
+    require_true(verify_flat_with_matching_subjects(
+        @header,
+        @rows[..],
+        @subject_carriers[..],
+        @subject_origins[..],
         @signature[..],
         @terms[..],
         777u64,
-        @exp_rows[..],
-        @subj_carriers[..],
-        @subj_origins[..]
+        @expected_rows[..]
     ) == |identity_formations|::ID_OK);
 
-    // Negative twin 1: invalid subject origin at index 7 (> MAX_SUBJECTS=4) fails closed.
-    subj_origins[7u64] = |identity_formations|::SubjectOrigin { start: 90u64, end: 80u64 };
-    require_true(|identity_formations|::validate_identity_formations_flat(@header, @rows[..], @subj_carriers[..], @subj_origins[..], @signature[..], @terms[..]) == |identity_formations|::ERR_SUBJECT_ORIGINS_INVALID);
-    subj_origins[7u64] = |identity_formations|::SubjectOrigin { start: 70u64, end: 75u64 };
+    // Negative twin 1: invalid subject origin at index 7 fails closed.
+    subject_origins[7u64] = |identity_formations|::SubjectOrigin { start: 90u64, end: 80u64 };
+    require_true(|identity_formations|::validate_identity_formations_flat(
+        @header,
+        @rows[..],
+        @subject_carriers[..],
+        @subject_origins[..],
+        @signature[..],
+        @terms[..]
+    ) == |identity_formations|::ERR_SUBJECT_ORIGINS_INVALID);
+    subject_origins[7u64] = |identity_formations|::SubjectOrigin { start: 70u64, end: 75u64 };
 
     // Negative twin 2: domain tampering on 8th Pi binder (term 19) fails closed.
     terms[19u64].domain_term = 1u64;
-    require_true(|identity_formations|::verify_identity_formations_flat(
+    require_true(verify_flat_with_matching_subjects(
         @header,
         @rows[..],
-        @subj_carriers[..],
-        @subj_origins[..],
+        @subject_carriers[..],
+        @subject_origins[..],
         @signature[..],
         @terms[..],
         777u64,
-        @exp_rows[..],
-        @subj_carriers[..],
-        @subj_origins[..]
+        @expected_rows[..]
     ) == |identity_formations|::ERR_SUBJECT_DOMAIN_CHANGED);
     terms[19u64].domain_term = 0u64;
 
@@ -863,68 +691,9 @@ public machine test_flat_csr_subjects_over_4_and_sorted_carriers()
     require_true(|identity_formations|::validate_identity_formations_flat(
         @header,
         @rows[..],
-        @subj_carriers[0u64..4u64],
-        @subj_origins[..],
+        @subject_carriers[0u64..4u64],
+        @subject_origins[..],
         @signature[..],
         @terms[..]
     ) == |identity_formations|::ERR_CAPACITY_EXCEEDED);
-
-    machine init_8_binders(
-        terms: @mutable [|identity_formations|::TermNode],
-        index: u64
-    )
-        requires terms.length == 20u64 && index <= 8u64
-        terminates by 8u64 - index
-        reaches none
-    {
-        match index < 8u64 {
-            true -> {
-                let next_lam: u64 = match index == 7u64 {
-                    true -> 3u64,
-                    false -> 4u64 + index + 1u64
-                };
-                let next_pi: u64 = match index == 7u64 {
-                    true -> 2u64,
-                    false -> 12u64 + index + 1u64
-                };
-                terms[4u64 + index] = |identity_formations|::TermNode {
-                    kind: |identity_formations|::TERM_LAMBDA,
-                    domain_term: 0u64,
-                    body_or_codomain: next_lam,
-                    structural_hash: 200u64 + index,
-                    sort_valid: 1u64,
-                    carrier_key: 0u64
-                };
-                terms[12u64 + index] = |identity_formations|::TermNode {
-                    kind: |identity_formations|::TERM_PI,
-                    domain_term: 0u64,
-                    body_or_codomain: next_pi,
-                    structural_hash: 300u64 + index,
-                    sort_valid: 1u64,
-                    carrier_key: 0u64
-                };
-                init_8_binders(terms, index + 1u64)
-            },
-            false -> {}
-        };
-    }
-
-    machine init_8_subjects(
-        carriers: @mutable [u64],
-        origins: @mutable [|identity_formations|::SubjectOrigin],
-        index: u64
-    )
-        requires carriers.length == 8u64 && origins.length == 8u64 && index <= 8u64
-        terminates by 8u64 - index
-        reaches none
-    {
-        match index < 8u64 {
-            true -> {
-                carriers[index] = 600u64 + index;
-                origins[index] = |identity_formations|::SubjectOrigin { start: index * 10u64, end: index * 10u64 + 5u64 };
-                init_8_subjects(carriers, origins, index + 1u64)
-            },
-            false -> {}
-        };
-    }
 }
