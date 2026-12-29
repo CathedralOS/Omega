@@ -1251,7 +1251,7 @@ impl<'a> Prover<'a> {
         };
         let mut goal_closure: Option<SubjectBits> = None;
         let mut disj_subjects = self.new_subject_bits();
-        let mut best_branch: Option<(u8, usize, Option<Vec<Option<ProofNode>>>)> = None;
+        let mut best_branch: Option<(u8, usize, usize, Option<Vec<Option<ProofNode>>>)> = None;
         let mut cut_subjects: Option<SubjectBits> = None;
         let mut unrelated_refutable = Vec::new();
         let base_scoped_depth = self.assumptions.scoped_depth;
@@ -1267,6 +1267,19 @@ impl<'a> Prover<'a> {
                 continue;
             };
             if local_only && !self.is_local_fact(fact) {
+                continue;
+            }
+            // An exact duplicate of an earlier disjunction already in scope
+            // (for example, when normalizing a parent `Conjunction` re-flattens
+            // a transported `Disjunction` that was already emitted directly from
+            // its conjunct, dropping `disjunction_origin`) supplies no new split
+            // and must not bypass `active_cuts` or `unit_batch` deduplication.
+            if let Some(earlier) =
+                self.exact_facts
+                    .find(&self.facts, fact.proposition(), self.activity)
+                && earlier < index
+                && (!local_only || self.is_local_fact(&self.facts[earlier]))
+            {
                 continue;
             }
             let origin = fact.disjunction_origin(&self.facts);
@@ -1411,10 +1424,15 @@ impl<'a> Prover<'a> {
                     + 1
                     >= parts_len;
             let mut partial_refuted: Option<Vec<Option<ProofNode>>> = None;
+            let mut surviving_arms = parts_len;
             if can_unit {
                 let mut improves_best = true;
-                if let Some((best_rel, _, _)) = best_branch {
-                    improves_best = relevance < best_rel;
+                if let Some((best_rel, best_arms, _, _)) = best_branch {
+                    // Any non-unit disjunction retains at least 2 arms, so partial
+                    // refutations can only beat `best_branch` when `relevance`
+                    // improves or `best_arms > 2` at the same relevance tier.
+                    improves_best =
+                        relevance < best_rel || (relevance == best_rel && best_arms > 2);
                 }
                 let want_partial = unit_batch.is_empty() && improves_best;
                 let (is_unit, probed) = self.probe_disjunction_refutations(index, want_partial);
@@ -1432,15 +1450,19 @@ impl<'a> Prover<'a> {
                     }
                     continue;
                 }
+                if let Some(refuted) = &probed {
+                    let refuted_count = refuted.iter().filter(|slot| slot.is_some()).count();
+                    surviving_arms = parts_len.saturating_sub(refuted_count);
+                }
                 partial_refuted = probed;
             }
             if unit_batch.is_empty() {
-                if let Some((best_relevance, _, _)) = best_branch {
-                    if relevance < best_relevance {
-                        best_branch = Some((relevance, index, partial_refuted));
+                if let Some((best_relevance, best_arms, _, _)) = best_branch {
+                    if (relevance, surviving_arms) < (best_relevance, best_arms) {
+                        best_branch = Some((relevance, surviving_arms, index, partial_refuted));
                     }
                 } else {
-                    best_branch = Some((relevance, index, partial_refuted));
+                    best_branch = Some((relevance, surviving_arms, index, partial_refuted));
                 }
             }
         }
@@ -1489,7 +1511,8 @@ impl<'a> Prover<'a> {
         if !unit_batch.is_empty() {
             return Some(SplitSelection::UnitBatch(unit_batch));
         }
-        best_branch.map(|(_, branch_index, partial)| SplitSelection::Branch(branch_index, partial))
+        best_branch
+            .map(|(_, _, branch_index, partial)| SplitSelection::Branch(branch_index, partial))
     }
 
     /// Probes disjunction `index` for arm refutations. When `keep_partial` is

@@ -746,7 +746,9 @@ impl<'source> Known<'source> {
         const EMPTY_NODE: u32 = u32::MAX;
         let mut heads = definitions.like(EMPTY_NODE);
         let mut nodes: Vec<(u32, u32)> = Vec::with_capacity(facts.len() * 2);
-        for (fact_index, fact) in facts.iter().enumerate() {
+        // Iterate in reverse so the prepended singly-linked lists visit facts in
+        // ascending `fact_index` order (children before enclosing `Conjunction`).
+        for (fact_index, fact) in facts.iter().enumerate().rev() {
             if fact.axiom.is_some() {
                 continue;
             }
