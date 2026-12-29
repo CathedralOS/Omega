@@ -227,8 +227,6 @@ public machine leaf_arity(
     outcome
 }
 
-public const MAX_CALL_SITES: u64 = |names|::PROGRAM_ROWS;
-
 // A sealed operation is selected by the target, independently of the
 // host's import table. Preserve this choice through graph and body decoding.
 public data ExternalCall [copy] {
@@ -812,7 +810,6 @@ public data ScalarBlock [copy] {
 
 public const NO_BLOCK_SLOT: u64 = 18446744073709551615u64;
 public const MAX_BLOCKS: u64 = |names|::PROGRAM_ROWS;
-public const MAX_BLOCKS_PER_MACHINE: u64 = 512;
 public const MAX_BLOCK_PARAMS: u64 = 16384;
 
 // Native scalar guards retain PSI value identities. Zero denotes an absent
@@ -2531,9 +2528,11 @@ machine read_body_large_formations(
     definitions: @mutable |value_checks|::BlockDefinitions,
     body: @mutable ScalarBodyResult
 ) {
-    mutable tail_edges: [u64; MAX_BLOCKS];
-    mutable tail_callees: [u64; MAX_BLOCKS];
-    mutable runtime_ids: [u64; MAX_CALL_SITES];
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = machine_id;
+    mutable tail_edges: [u64; 4096];
+    mutable tail_callees: [u64; 4096];
+    mutable runtime_ids: [u64; 4096];
     read_body_after_formations(
         entry_rows,
         bytes,
@@ -2665,7 +2664,7 @@ machine read_body_after_formations(
                         runtime_count,
                         body
                     ),
-                block_count_peek.ok && (block_count_peek.value as u64) <= MAX_BLOCKS_PER_MACHINE ->
+                block_count_peek.ok && (block_count_peek.value as u64) <= 512u64 ->
                     read_body_blocks_small(
                         bytes,
                         qualifications,
@@ -2878,7 +2877,7 @@ machine read_body_blocks_small(
 ) {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = machine_id;
-    mutable block_transfers: [|inputs|::BlockInputs; MAX_BLOCKS_PER_MACHINE];
+    mutable block_transfers: [|inputs|::BlockInputs; 512];
     read_body_blocks_core(
         bytes,
         qualifications,
@@ -3205,7 +3204,7 @@ machine read_with_arrival_facts(
     mutable runtime_count: u64 = 0u64;
     match {
         !read_machine_header_and_layout(bytes, qualifications, @mutable cursor_position, start, machine_id, declaration_start, declaration_end, argument_start, arguments.length, table, record_rows, native_admission, records, contract, locals, body) -> {},
-        !|formations|::read_formations_with_exits_slices(bytes, @mutable cursor_position, sites, exit_edges, machine_id, tail_edges, tail_callees, @mutable tail_count, @mutable tail_owner_edge, @mutable body.has_blocking_tail, @mutable body.has_suspending_tail, runtime_ids, @mutable runtime_count, native_admission) -> {},
+        !|formations|::read_formations_with_exits_and_scratch(bytes, @mutable cursor_position, sites, exit_edges, machine_id, flow_order, flow_marks, flow_cursors, tail_edges, tail_callees, @mutable tail_count, @mutable tail_owner_edge, @mutable body.has_blocking_tail, @mutable body.has_suspending_tail, runtime_ids, @mutable runtime_count, native_admission) -> {},
         !|row_fields|::empty_lists(bytes, @mutable cursor_position, 3) -> {},
         !|contracts|::entry_requirements(entry_rows, bytes, contract.requirements, locals, body) || !|array_guarantees|::bind_entry(@entry_rows[..], body, record_rows) -> {},
         _ ->

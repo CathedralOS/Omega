@@ -336,7 +336,9 @@ const STACK_LARGE_BLOCKS: u64 = 2048u64;
 const STACK_LARGE_BLOCK_PARAMS: u64 = 2048u64;
 const STACK_LARGE_META_BYTES: u64 = 131072u64;
 const STACK_LARGE_MACHINES: u64 = 2048u64;
+const STACK_LARGE_CALL_SITES: u64 = 8192u64;
 const STACK_LARGE_COLD_ROWS: u64 = 1024u64;
+const STACK_LARGE_LINK_COLD_ROWS: u64 = 2048u64;
 const STACK_LARGE_GOALS: u64 = 2048u64;
 const STACK_LARGE_RL_PLACES: u64 = 1024u64;
 const STACK_LARGE_RL_FIELDS: u64 = 2048u64;
@@ -2711,8 +2713,8 @@ machine close_scalar_sites_large(
 {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
-    mutable graph_sites: [|scalar|::CallSite; |scalar|::MAX_CALL_SITES];
-    mutable graph_progress: [bool8; |scalar|::MAX_CALL_SITES];
+    mutable graph_sites: [|scalar|::CallSite; STACK_LARGE_CALL_SITES];
+    mutable graph_progress: [bool8; STACK_LARGE_CALL_SITES];
     close_scalar_with_sites(
         artifact,
 
@@ -3521,17 +3523,17 @@ machine close_scalar_large_links(
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
     mutable loans: [|inputs|::Loan; |inputs|::MAX_INPUTS];
-    mutable heads: [u64; |scalar|::MAX_BLOCKS];
-    mutable folded_by: [u64; |catalog|::MAX_MACHINES];
-    mutable formals: [|callbacks|::Formal; |catalog|::MAX_MACHINES];
-    mutable wrappers: [PureWrapper; |catalog|::MAX_MACHINES];
+    mutable heads: [u64; STACK_LARGE_BLOCKS];
+    mutable folded_by: [u64; STACK_LARGE_MACHINES];
+    mutable formals: [|callbacks|::Formal; STACK_LARGE_MACHINES];
+    mutable wrappers: [PureWrapper; STACK_LARGE_MACHINES];
     mutable saved: SavedWrappers;
-    mutable visits: [|components|::Visit; |catalog|::MAX_MACHINES];
-    mutable open: [u64; |catalog|::MAX_MACHINES];
-    mutable expr_rows: [|conditions|::Term; |conditions|::MAX_COLD_EXPRESSIONS];
-    mutable domain_rows: [|obligations|::Obligation; |obligations|::MAX_COLD_DOMAINS];
-    mutable selection_rows: [|closed_cb|::Selection; |closed_cb|::MAX_COLD_SELECTIONS];
-    mutable route_rows: [|crash_routes|::RoutePredicates; |crash_routes|::MAX_COLD_ROUTES];
+    mutable visits: [|components|::Visit; STACK_LARGE_MACHINES];
+    mutable open: [u64; STACK_LARGE_MACHINES];
+    mutable expr_rows: [|conditions|::Term; STACK_LARGE_LINK_COLD_ROWS];
+    mutable domain_rows: [|obligations|::Obligation; STACK_LARGE_LINK_COLD_ROWS];
+    mutable selection_rows: [|closed_cb|::Selection; STACK_LARGE_LINK_COLD_ROWS];
+    mutable route_rows: [|crash_routes|::RoutePredicates; STACK_LARGE_LINK_COLD_ROWS];
     close_scalar_in_slices(
         artifact,
 

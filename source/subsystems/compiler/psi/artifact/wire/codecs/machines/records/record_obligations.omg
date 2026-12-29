@@ -16,8 +16,6 @@ use codecs/machines/scalar/calls/scalar_range_evidence.omg as range_evidence;
 use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
 use codecs/structural/structural_operation_encode.omg as structural;
 
-public const MAX_COLD_DOMAINS: u64 = 4096u64;
-
 public data DomainPool [copy] {
     count: u64;
 }

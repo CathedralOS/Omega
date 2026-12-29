@@ -1,3 +1,5 @@
+use codecs/machines/scalar/rows/scalar_formations.omg as formations_codec;
+use {psi_wire_machine_wire}/machine_wire.omg as formation_wire;
 use codecs/machines/scalar/calls/transfer_bounds.omg as transfers;
 use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
 use codecs/machines/scalar/rows/scalar_block_rows.omg as block_rows;
@@ -2697,4 +2699,116 @@ public machine test_nested_record_array_runtime_borrow_twins()
         1u64,
         |inputs|::Uses { .. }
     ));
+}
+
+// Positive + negative twins: `distinct_call_sites` handles > 256 sites in O(1)
+// stack space without `MAX_CALL_SITES`, `distinct_call_sites_with_scratch`
+// fails closed on undersized caller scratch, and
+// `read_formations_with_exits_and_scratch` accepts caller-owned slices.
+public machine test_unbounded_call_site_distinctness_and_formations_scratch_twins()
+    satisfies ScalarCallsTests::run
+    crashes? Trap
+{
+    mutable sites: [|body|::CallSite; 300];
+    fill_distinct_sites(@mutable sites[..], 0u64);
+    |fixtures|::require_true(|formations_codec|::distinct_call_sites(@sites[..]));
+
+    mutable scratch_ids: [u64; 300];
+    |fixtures|::require_true(|formations_codec|::distinct_call_sites_with_scratch(@sites[..], @mutable scratch_ids[..]));
+
+    // Negative twin 1: undersized scratch slice fails closed.
+    |fixtures|::require_true(!|formations_codec|::distinct_call_sites_with_scratch(@sites[..], @mutable scratch_ids[..100u64]));
+
+    // Negative twin 2: duplicate call site at tail of > 256 slice fails closed.
+    sites[299u64].location.tag = |formation_wire|::TAG_CALL_SITE_OPERATION;
+    sites[299u64].location.id = 1u64;
+    |fixtures|::require_true(!|formations_codec|::distinct_call_sites(@sites[..]));
+    |fixtures|::require_true(!|formations_codec|::distinct_call_sites_with_scratch(@sites[..], @mutable scratch_ids[..]));
+
+    // Positive + negative twins for `read_formations_with_exits_and_scratch` on empty formations list.
+    let zero_formations: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let empty_sites: [|body|::CallSite; 0] = [];
+    let empty_exits: [u64; 0] = [];
+    mutable scratch_mods: [u8; 4];
+    mutable scratch_exits: [u64; 4];
+    mutable tail_edges: [u64; 4];
+    mutable tail_callees: [u64; 4];
+    mutable runtime_ids: [u64; 4];
+    mutable tail_count: u64 = 0u64;
+    mutable tail_owner: u64 = 0u64;
+    mutable has_block_tail: bool8 = false;
+    mutable has_susp_tail: bool8 = false;
+    mutable runtime_count: u64 = 0u64;
+    mutable cur: |cursor|::Cursor = |cursor|::Cursor { offset: 0u64 };
+    |fixtures|::require_true(|formations_codec|::read_formations_with_exits_and_scratch(
+        @zero_formations[..],
+        @mutable cur,
+        @empty_sites[..],
+        @empty_exits[..],
+        1u64,
+        @mutable scratch_ids[..4u64],
+        @mutable scratch_mods[..],
+        @mutable scratch_exits[..],
+        @mutable tail_edges[..],
+        @mutable tail_callees[..],
+        @mutable tail_count,
+        @mutable tail_owner,
+        @mutable has_block_tail,
+        @mutable has_susp_tail,
+        @mutable runtime_ids[..],
+        @mutable runtime_count,
+        true
+    ));
+    |fixtures|::require_true(cur.offset == 4u64 && tail_count == 0u64 && runtime_count == 0u64);
+
+    // Negative twin 3: truncated wire payload fails closed.
+    cur.offset = 2u64;
+    |fixtures|::require_true(!|formations_codec|::read_formations_with_exits_and_scratch(
+        @zero_formations[..],
+        @mutable cur,
+        @empty_sites[..],
+        @empty_exits[..],
+        1u64,
+        @mutable scratch_ids[..4u64],
+        @mutable scratch_mods[..],
+        @mutable scratch_exits[..],
+        @mutable tail_edges[..],
+        @mutable tail_callees[..],
+        @mutable tail_count,
+        @mutable tail_owner,
+        @mutable has_block_tail,
+        @mutable has_susp_tail,
+        @mutable runtime_ids[..],
+        @mutable runtime_count,
+        true
+    ));
+
+    machine fill_distinct_sites(
+        rows: @mutable [|body|::CallSite],
+        index: u64
+    )
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        match index < rows.length {
+            false -> {},
+            true -> {
+                let is_edge: bool8 = index >= 150u64;
+                rows[index] = |body|::CallSite {
+                    location: |formation_wire|::CallSiteRecord {
+                        tag: match is_edge {
+                            true -> |formation_wire|::TAG_CALL_SITE_EDGE,
+                            false -> |formation_wire|::TAG_CALL_SITE_OPERATION
+                        },
+                        id: match is_edge {
+                            true -> (index - 150u64) + 1u64,
+                            false -> index + 1u64
+                        }
+                    },
+                    ..
+                };
+                fill_distinct_sites(rows, index + 1u64)
+            }
+        };
+    }
 }

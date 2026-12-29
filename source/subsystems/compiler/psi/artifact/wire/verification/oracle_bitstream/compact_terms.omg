@@ -25,9 +25,9 @@ public const COMPACT_PROP_CAP: u64 = 8192u64;
 public const COMPACT_PROP_LIST_CAP: u64 = 8192u64;
 public const COMPACT_FALLBACK_CAP: u64 = 65536u64;
 
-const MAX_FIXED_INTEGER_WIDTH: u16 = 4096u16;
-const MAX_ADDRESS_INTEGER_WIDTH: u16 = 128u16;
-const MAX_BOOLEAN_WIDTH: u64 = 4096u64;
+const FIXED_INTEGER_WIDTH_SPEC_LIMIT: u16 = 4096u16;
+const ADDRESS_INTEGER_WIDTH_SPEC_LIMIT: u16 = 128u16;
+const BOOLEAN_WIDTH_SPEC_LIMIT: u64 = 4096u64;
 const PARAMETERIZED_WIDTH_SENTINEL: u16 = 65535u16;
 const MAX_U64: u64 = 18446744073709551615u64;
 
@@ -290,8 +290,8 @@ public machine int_type_valid(
 ) -> bool8 {
     transition {
         int_type.carrier == CARRIER_FIXED ->
-            (int_type.sign == SIGN_SIGNED || int_type.sign == SIGN_UNSIGNED) && int_type.bits >= 1u16 && int_type.bits <= MAX_FIXED_INTEGER_WIDTH,
-        int_type.carrier == CARRIER_ADDRESS -> int_type.sign == SIGN_UNSIGNED && int_type.bits >= 1u16 && int_type.bits <= MAX_ADDRESS_INTEGER_WIDTH,
+            (int_type.sign == SIGN_SIGNED || int_type.sign == SIGN_UNSIGNED) && int_type.bits >= 1u16 && int_type.bits <= FIXED_INTEGER_WIDTH_SPEC_LIMIT,
+        int_type.carrier == CARRIER_ADDRESS -> int_type.sign == SIGN_UNSIGNED && int_type.bits >= 1u16 && int_type.bits <= ADDRESS_INTEGER_WIDTH_SPEC_LIMIT,
         int_type.carrier == CARRIER_UNBOUNDED -> (int_type.sign == SIGN_SIGNED || int_type.sign == SIGN_UNSIGNED) && int_type.bits == 0u16,
         _ -> false
     }
@@ -542,7 +542,7 @@ public machine read_compact_integer_type(
         let empty: CompactIntType = CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
         let width_num: |varint|::Number = |bits|::read_uleb128(bytes, cursor);
         let outcome: IntTypeReadResult = match {
-            !width_num.ok || width_num.value == 0u64 || width_num.value >(MAX_FIXED_INTEGER_WIDTH as u64) ->
+            !width_num.ok || width_num.value == 0u64 || width_num.value >(FIXED_INTEGER_WIDTH_SPEC_LIMIT as u64) ->
                 IntTypeReadResult { ok: false, int_type: empty, next: fail_offset },
             is_standard_fixed_width(width_num.value as u16) -> IntTypeReadResult { ok: false, int_type: empty, next: fail_offset },
             _ -> IntTypeReadResult {
@@ -562,7 +562,7 @@ public machine read_compact_integer_type(
         let empty: CompactIntType = CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
         let width_num: |varint|::Number = |bits|::read_uleb128(bytes, cursor);
         let outcome: IntTypeReadResult = match {
-            !width_num.ok || width_num.value == 0u64 || width_num.value >(MAX_ADDRESS_INTEGER_WIDTH as u64) ->
+            !width_num.ok || width_num.value == 0u64 || width_num.value >(ADDRESS_INTEGER_WIDTH_SPEC_LIMIT as u64) ->
                 IntTypeReadResult { ok: false, int_type: empty, next: fail_offset },
             width_num.value == 32u64 || width_num.value == 64u64 -> IntTypeReadResult { ok: false, int_type: empty, next: fail_offset },
             _ -> IntTypeReadResult {
@@ -1637,7 +1637,7 @@ public machine write_compact_scalar_term(
 ) -> |bits|::UlebWriteResult
     ensures !result.ok || result.next <= output.length
 {
-    write_compact_scalar_with_depth(arena, handle, output, offset, |bits|::MAX_COMPACT_TERM_DEPTH + 1u64)
+    write_compact_scalar_with_depth(arena, handle, output, offset, |bits|::COMPACT_TERM_DEPTH_LIMIT + 1u64)
 }
 
 machine write_compact_scalar_with_depth(
@@ -1748,7 +1748,7 @@ machine write_compact_scalar_with_depth(
                             },
                             node.kind == SCALAR_VALUE_BOOL -> {
                                 output[cursor] = 5u8;
-                                match node.bool_width == 0u16 || (node.bool_width as u64) > MAX_BOOLEAN_WIDTH || node.value_u64 == 0u64 {
+                                match node.bool_width == 0u16 || (node.bool_width as u64) > BOOLEAN_WIDTH_SPEC_LIMIT || node.value_u64 == 0u64 {
                                     true -> fail,
                                     false -> {
                                         let after_w: |bits|::UlebWriteResult = |bits|::write_uleb128(output, cursor + 1u64, node.bool_width as u64);
@@ -1845,7 +1845,7 @@ public machine write_compact_math_term(
 ) -> |bits|::UlebWriteResult
     ensures !result.ok || result.next <= output.length
 {
-    write_compact_math_with_depth(arena, handle, output, offset, |bits|::MAX_COMPACT_TERM_DEPTH + 1u64)
+    write_compact_math_with_depth(arena, handle, output, offset, |bits|::COMPACT_TERM_DEPTH_LIMIT + 1u64)
 }
 
 machine write_compact_math_with_depth(
@@ -1990,7 +1990,7 @@ public machine write_compact_proposition(
             mutable stack: [WriteWorkItem; 512];
             stack[0u64] = WriteWorkItem {
                 handle: handle,
-                remaining_depth: |bits|::MAX_COMPACT_TERM_DEPTH + 1u64
+                remaining_depth: |bits|::COMPACT_TERM_DEPTH_LIMIT + 1u64
             };
             write_loop(arena, @mutable stack, 1u64, output, offset, 8192u64)
         }
@@ -2183,17 +2183,17 @@ machine scalar_type_wire_to_compact(
     let empty: CompactIntType = CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
     let outcome: OptIntType = match {
         wire_type.tag != |places|::SCALAR_INTEGER -> OptIntType { present: false, value: empty },
-        wire_type.sub_tag == |places|::INT_WIRE_SIGNED && wire_type.width_bits >= 1u16 && wire_type.width_bits <= MAX_FIXED_INTEGER_WIDTH ->
+        wire_type.sub_tag == |places|::INT_WIRE_SIGNED && wire_type.width_bits >= 1u16 && wire_type.width_bits <= FIXED_INTEGER_WIDTH_SPEC_LIMIT ->
             OptIntType {
                 present: true,
                 value: int_type_fixed(SIGN_SIGNED, wire_type.width_bits)
             },
-        wire_type.sub_tag == |places|::INT_WIRE_UNSIGNED && wire_type.width_bits >= 1u16 && wire_type.width_bits <= MAX_FIXED_INTEGER_WIDTH ->
+        wire_type.sub_tag == |places|::INT_WIRE_UNSIGNED && wire_type.width_bits >= 1u16 && wire_type.width_bits <= FIXED_INTEGER_WIDTH_SPEC_LIMIT ->
             OptIntType {
                 present: true,
                 value: int_type_fixed(SIGN_UNSIGNED, wire_type.width_bits)
             },
-        wire_type.sub_tag == |places|::INT_WIRE_ADDRESS && wire_type.width_bits >= 1u16 && wire_type.width_bits <= MAX_ADDRESS_INTEGER_WIDTH ->
+        wire_type.sub_tag == |places|::INT_WIRE_ADDRESS && wire_type.width_bits >= 1u16 && wire_type.width_bits <= ADDRESS_INTEGER_WIDTH_SPEC_LIMIT ->
             OptIntType { present: true, value: int_type_address(wire_type.width_bits) },
         wire_type.sub_tag == |places|::INT_WIRE_UNBOUNDED_SIGNED -> OptIntType { present: true, value: int_type_unbounded(SIGN_SIGNED) },
         wire_type.sub_tag == |places|::INT_WIRE_UNBOUNDED_UNSIGNED -> OptIntType { present: true, value: int_type_unbounded(SIGN_UNSIGNED) },
@@ -2276,7 +2276,7 @@ public machine read_compact_scalar_term(
     offset: u64,
     scratch: @mutable |prop_reader|::PropositionScratch
 ) -> HandleReadResult {
-    read_compact_scalar_with_depth(arena, bytes, offset, scratch, |bits|::MAX_COMPACT_TERM_DEPTH + 1u64)
+    read_compact_scalar_with_depth(arena, bytes, offset, scratch, |bits|::COMPACT_TERM_DEPTH_LIMIT + 1u64)
 }
 
 machine read_compact_scalar_with_depth(
@@ -2503,8 +2503,8 @@ machine read_compact_scalar_with_depth(
                                     tag == 5u8 -> {
                                         let width_num: |varint|::Number = |bits|::read_uleb128(bytes, after_tag);
                                         let id_num: |varint|::Number = |bits|::read_uleb128(bytes, width_num.next);
-                                        match !width_num.ok || width_num.value == 0u64 || width_num.value > MAX_BOOLEAN_WIDTH || !id_num.ok || id_num.value == 0u64
-                                                || id_num.next > bytes.length {
+                                        match !width_num.ok || width_num.value == 0u64 || width_num.value > BOOLEAN_WIDTH_SPEC_LIMIT || !id_num.ok
+                                                || id_num.value == 0u64 || id_num.next > bytes.length {
                                             true -> fail,
                                             false -> {
                                                 let built: u32 = arena_push_scalar(
@@ -2683,7 +2683,7 @@ public machine read_compact_math_term(
     offset: u64,
     scratch: @mutable |prop_reader|::PropositionScratch
 ) -> HandleReadResult {
-    read_compact_math_with_depth(arena, bytes, offset, scratch, |bits|::MAX_COMPACT_TERM_DEPTH + 1u64)
+    read_compact_math_with_depth(arena, bytes, offset, scratch, |bits|::COMPACT_TERM_DEPTH_LIMIT + 1u64)
 }
 
 machine read_compact_math_with_depth(
@@ -3004,7 +3004,7 @@ public machine read_compact_proposition(
         terminates by remaining_steps
     {
         let fail: HandleReadResult = HandleReadResult { ok: false, handle: INVALID_HANDLE, next: cursor };
-        let max_depth: u64 = |bits|::MAX_COMPACT_TERM_DEPTH + 1u64;
+        let max_depth: u64 = |bits|::COMPACT_TERM_DEPTH_LIMIT + 1u64;
         let outcome: HandleReadResult = match remaining_steps == 0u64 {
             true -> fail,
             false ->

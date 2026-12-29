@@ -53,7 +53,7 @@ public const OP_STORE_STRUCTURAL_FIELD_STREAMING: u8 = 157u8;
 public const OP_BORROW_AT_BOUNDED_SLICE: u8 = 158u8;
 public const OP_CPU_SUPPORTS: u8 = 159u8;
 
-public const MAX_ASSIGNED_OP_TAG: u8 = OP_CPU_SUPPORTS;
+public const LAST_ASSIGNED_OP_TAG: u8 = OP_CPU_SUPPORTS;
 
 public data WireCursor [copy] {
     code: u32;
@@ -212,7 +212,7 @@ public machine read_u64_le(
 public machine is_assigned_operation_tag(
     tag: u8
 ) -> bool8 {
-    let outcome: bool8 = match tag == 0u8 || tag > MAX_ASSIGNED_OP_TAG {
+    let outcome: bool8 = match tag == 0u8 || tag > LAST_ASSIGNED_OP_TAG {
         true -> false,
         false ->
             match tag == 48u8 || tag == 49u8 || (tag >= 51u8 && tag <= 57u8) || tag == 61u8 || tag == 63u8 || tag == 67u8 || (tag >= 71u8 && tag <= 74u8)

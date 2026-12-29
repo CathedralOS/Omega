@@ -21,7 +21,7 @@ public const ERR_STRING_TOO_LONG: u32 = 10u32;
 public const ERR_COLLECTION_TOO_LONG: u32 = 11u32;
 public const ERR_INVALID_UTF8: u32 = 12u32;
 
-public const MAX_WIRE_STRING_BYTES: u64 = 1048576u64;
+public const WIRE_STRING_BYTE_LIMIT: u64 = 1048576u64;
 public const MIN_ARGUMENT_WIRE_BYTES: u64 = 9u64;
 
 public const TAG_ARG_TYPE: u8 = 1u8;
@@ -234,7 +234,7 @@ public machine write_wire_string(
     bytes: @[u8]
 ) -> WireCursor {
     let outcome: WireCursor = match {
-        bytes.length > MAX_WIRE_STRING_BYTES -> WireCursor { code: ERR_STRING_TOO_LONG, offset: offset },
+        bytes.length > WIRE_STRING_BYTE_LIMIT -> WireCursor { code: ERR_STRING_TOO_LONG, offset: offset },
         !|observation|::valid_utf8(bytes) -> WireCursor { code: ERR_INVALID_UTF8, offset: offset },
         _ -> {
             let length_u32: u32 = bytes.length as u32;
@@ -265,7 +265,7 @@ public machine skip_wire_string(
     let end: u64 = start +% size;
     let outcome: SkipStringResult = match {
         length.code != OK -> rejected_string(length.code, offset, offset),
-        size > MAX_WIRE_STRING_BYTES -> rejected_string(ERR_STRING_TOO_LONG, offset, start),
+        size > WIRE_STRING_BYTE_LIMIT -> rejected_string(ERR_STRING_TOO_LONG, offset, start),
         end < start || end > buffer.length -> rejected_string(ERR_UNEXPECTED_END, offset, start),
         !|observation|::valid_utf8(@buffer[start..end]) -> rejected_string(ERR_INVALID_UTF8, offset, start),
         _ -> SkipStringResult { code: OK, offset: end, body_start: start, len: length.value }

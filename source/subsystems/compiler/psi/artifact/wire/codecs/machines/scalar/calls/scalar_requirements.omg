@@ -141,8 +141,6 @@ public data Term [copy] {
     case Indexed(place: u64, first: u64, count: u64, id: u64, width: u16);
 }
 
-public const MAX_COLD_EXPRESSIONS: u64 = 4096u64;
-
 public data ExpressionPool [copy] {
     count: u64;
 }
