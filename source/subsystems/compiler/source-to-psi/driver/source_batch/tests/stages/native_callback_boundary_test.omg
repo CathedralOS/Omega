@@ -1,0 +1,51 @@
+use driver/source_batch/tests/test_helpers.omg;
+use source-syntax/source_syntax.omg as syntax;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+
+public trait NativeCallbackBoundaryTests {
+    machine run()
+        crashes? Trap;
+}
+
+// Mirrors Linux/Darwin `pthread_create<const Entry: ThreadEntry::run>(..., native callback start_routine from Entry, ...)`:
+// Stage 03 records `boundary_owner` for a boundary requirement with a valid `native callback ... from <ConstBinder>`
+// and refuses to record `boundary_owner` (failing closed) when the callback binder is undeclared.
+public machine test_native_callback_requirement_boundary_owner_and_refusal()
+    satisfies NativeCallbackBoundaryTests::run
+    crashes? Trap
+{
+    let positive_source: @[u8] = "data Pool [copy] { tag: u64; } public boundary trait WorkerEntry { machine run(pool: @Pool) reaches none; } public boundary trait ThreadIo { machine spawn<const Entry: WorkerEntry::run>(thread_out: @mutable u64, attrs: u64, native callback start_routine from Entry, pool: @Pool) -> i32 reaches none; }";
+    let negative_source: @[u8] = "data Pool [copy] { tag: u64; } public boundary trait WorkerEntry { machine run(pool: @Pool) reaches none; } public boundary trait ThreadIo { machine spawn<const Entry: WorkerEntry::run>(thread_out: @mutable u64, attrs: u64, native callback start_routine from MissingBinder, pool: @Pool) -> i32 reaches none; }";
+    check_boundary_owner(positive_source, true);
+    check_boundary_owner(negative_source, false);
+}
+
+machine check_boundary_owner(
+    bytes: @[u8],
+    expect_owned: bool8
+)
+    crashes? Trap
+{
+    mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    |test_helpers|::parse_resolve_and_type_single(bytes, @mutable page, @mutable symbols, @mutable typed);
+    let trait_name: u32 = |resolved_table|::lookup_name_id(@symbols.names, "ThreadIo");
+    let thread_io: u32 = |resolved_table|::find_child_by_name_and_kind(@symbols, |resolved_table|::ROOT_SYMBOL, trait_name, |resolved_table|::KIND_TRAIT);
+    let spawn_name: u32 = |resolved_table|::lookup_name_id(@symbols.names, "spawn");
+    let spawn_sym: u32 = |resolved_table|::find_child_by_name_and_kind(@symbols, thread_io, spawn_name, |resolved_table|::KIND_STATE);
+    |test_helpers|::require_true(thread_io != 0u32 && spawn_sym != 0u32);
+    let slot: u64 = (spawn_sym - 1u32) as u64;
+    let owner: u32 = match slot < typed.boundary_owner.length {
+        true -> |types|::boundary_owner_get(@typed, slot),
+        false -> 0u32
+    };
+    match expect_owned {
+        true -> |test_helpers|::require_true(owner == thread_io),
+        false -> |test_helpers|::require_true(owner == 0u32)
+    };
+    |types|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+    |syntax|::parsed_text_release(move page);
+}

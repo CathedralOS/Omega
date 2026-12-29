@@ -19,6 +19,7 @@ use publication/sections/tables/publication_lists.omg as lists;
 
 public data Method [copy] {
     boundary: u64;
+    name: |commitment|::TextSpan;
     requirement: |commitment|::TextSpan;
     first: u64;
     count: u64;
@@ -135,7 +136,8 @@ public machine publish_native_with_package(
     spans: @[TextSpan],
     roster: @mutable [NativeMethod]
 ) -> NativePublication {
-    let result: |commitment|::DeclaredTypeSignatureResult = |service|::closed_declaration(owner, roster, spans, text);
+    let has_package: bool8 = |wire|::package_has_identity(@package_key);
+    let result: |commitment|::DeclaredTypeSignatureResult = |service|::closed_declaration_with_package(owner, has_package, package_key, roster, spans, text);
     let published: bool8 = result.ok && write_native_schema(input, surface_scratch, boundary, service, view(text, owner), package_key, text, spans, @roster[..]);
     transition published {
         true -> NativePublication::Published { commitment: result.digest },
@@ -602,10 +604,21 @@ machine write_method(
     let start: u64 = row.first;
     let count: u64 = row.count;
     let requirement: @[u8] = view(text, row.requirement);
+    let root_owner: @[u8] = identity(starts, lens, pool, cursors, root.trait_name);
+    let explicit_name: @[u8] = view(text, row.name);
     let split: |service|::OwnerNameSplit = |service|::split_nominated_entry_requirement(requirement);
+    let use_explicit: bool8 = row.name.len != 0;
+    let names_ok: bool8 = match use_explicit {
+        true -> explicit_name.length != 0 && explicit_name.length == row.name.len && root_owner.length != 0,
+        false ->
+            split.ok && split.owner_end <= requirement.length && split.name_start < requirement.length && |lists|::bytes_equal(
+                @requirement[..split.owner_end],
+                root_owner,
+                0
+            )
+    };
     let outcome: u64 = match {
-        !split.ok || split.owner_end > requirement.length || split.name_start >= requirement.length -> 0,
-        !|lists|::bytes_equal(@requirement[..split.owner_end], identity(starts, lens, pool, cursors, root.trait_name), 0) -> 0,
+        !names_ok -> 0,
         start > parameters.length || count > parameters.length - start || count > 4294967295 -> 0,
         start > parameter_ids.length || count > parameter_ids.length - start -> 0,
         row.first_reach > parameters.length || row.reach_count > parameters.length - row.first_reach -> 0,
@@ -624,14 +637,22 @@ machine write_method(
                 parameter_count: count as u32,
                 declared_type_signature: signature.digest
             };
-            let head: |wire|::WireCursor = |method|::encode_header(
-                output,
-                offset,
-                @header,
-                @requirement[split.name_start..],
-                @requirement[..split.owner_end],
-                @parameter_ids[start..start + count]
-            );
+            let head: |wire|::WireCursor = match use_explicit {
+                true -> |method|::encode_header(output, offset, @header, explicit_name, root_owner, @parameter_ids[start..start + count]),
+                false ->
+                    match split.ok && split.owner_end <= requirement.length && split.name_start < requirement.length {
+                        true ->
+                            |method|::encode_header(
+                                output,
+                                offset,
+                                @header,
+                                @requirement[split.name_start..],
+                                @requirement[..split.owner_end],
+                                @parameter_ids[start..start + count]
+                            ),
+                        false -> |wire|::WireCursor { code: 1u32, offset: offset }
+                    }
+            };
             match {
                 !signature.ok || head.code != |wire|::OK -> 0,
                 _ -> {
@@ -870,6 +891,7 @@ machine native_method(
 ) -> Method {
     Method {
         boundary: boundary,
+        name: row.name,
         requirement: row.requirement,
         first: row.first_parameter,
         count: row.parameter_count,

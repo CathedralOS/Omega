@@ -14,6 +14,12 @@ use {wire}/codec_bytes.omg as bytes;
 use production/storage_types.omg as storage;
 use production/providers/selected_providers.omg as selected;
 
+data MemberArgumentMode [copy] {
+    case Invalid;
+    case ConstIntegers;
+    case HasImplementation;
+}
+
 data Roster [linear] {
     methods: |dyn|::DynamicBuffer<|surface|::NativeMethod>;
     spans: |dyn|::DynamicBuffer<|surface|::TextSpan>;
@@ -448,7 +454,7 @@ machine retain(
             let slot: u64 = id -| 1;
             match {
                 id == 0 || id > applications.length || id > input.boundary_machine_count || id > input.boundary_machines.length -> false,
-                !(binding.provider in |native|::Provider::Intrinsic) && input.boundary_machines[slot].owning_service == service_id && !join(typed, member, applications[slot] as u64, canonical_service, package_key, owner_span, raw_path_span, input, text, spans, row, slot) ->
+                !(binding.provider in |native|::Provider::Intrinsic) && input.boundary_machines[slot].owning_service == service_id && !join(typed, member, applications, applications[slot] as u64, canonical_service, package_key, owner_span, raw_path_span, input, text, spans, row, slot) ->
                     false,
                 _ ->
                     retain(
@@ -475,6 +481,7 @@ machine retain(
     machine join(
         typed: @|types|::LoweredTypes,
         member: u32,
+        applications: @[u32],
         app: u64,
         canonical_service: bool8,
         package_key: @[u8; 32],
@@ -486,7 +493,7 @@ machine retain(
         row: |surface|::NativeMethod,
         slot: u64
     ) -> bool8
-        requires slot < input.boundary_machines.length
+        requires slot < input.boundary_machines.length && slot < applications.length
     {
         let outcome: bool8 = match app > 0 && app <= typed.boundary_count && app <= typed.boundary_applications.length {
             false -> false,
@@ -500,20 +507,190 @@ machine retain(
                     !canonical_service -> false,
                     owner_span.len == 0u64 || owner_span.start > text.length || owner_span.len > text.length - owner_span.start -> false,
                     raw_path_span.len == 0u64 || raw_path_span.start > text.length || raw_path_span.len > text.length - raw_path_span.start -> false,
-                    _ ->
-                        |boundary_identity|::attach_native_specialization(
-                            typed,
-                            call.member_arguments,
-                            package_key,
-                            @text[owner_span.start..owner_span.start + owner_span.len],
-                            @text[raw_path_span.start..raw_path_span.start + raw_path_span.len],
-                            slot,
-                            input
-                        )
+                    _ -> {
+                        match member_argument_mode(typed, call.member_arguments) {
+                            MemberArgumentMode::ConstIntegers ->
+                                |boundary_identity|::attach_native_specialization(
+                                    typed,
+                                    call.member_arguments,
+                                    package_key,
+                                    @text[owner_span.start..owner_span.start + owner_span.len],
+                                    @text[raw_path_span.start..raw_path_span.start + raw_path_span.len],
+                                    slot,
+                                    input
+                                ),
+                            MemberArgumentMode::HasImplementation -> {
+                                let prior_count: u64 = prior_member_slot_count(typed, applications, member, slot, 0u64, 0u64);
+                                match prior_count == 0u64 {
+                                    true -> true,
+                                    false -> append_ordinal_callable(input, slot, prior_count +| 1u64)
+                                }
+                            },
+                            MemberArgumentMode::Invalid -> false
+                        }
+                    }
                 }
             }
         };
         outcome
+    }
+
+    machine member_argument_mode(
+        typed: @|types|::LoweredTypes,
+        member_arguments: u32
+    ) -> MemberArgumentMode {
+        let first: u64 = |types|::type_data_b(@typed.pool, member_arguments) as u64;
+        let count: u64 = |types|::type_data_c(@typed.pool, member_arguments) as u64;
+        let outcome: MemberArgumentMode = match member_arguments == |types|::TYPE_NONE || |types|::type_kind(@typed.pool, member_arguments) != |types|::TY_KIND_GENERIC_INSTANCE
+                || count == 0u64 || first >(typed.pool.args_count as u64) || count >(typed.pool.args_count as u64) - first {
+            true -> MemberArgumentMode::Invalid,
+            false -> scan_member_argument_mode(typed, first, count, 0u64, false)
+        };
+        outcome
+
+        machine scan_member_argument_mode(
+            typed: @|types|::LoweredTypes,
+            first: u64,
+            count: u64,
+            index: u64,
+            saw_implementation: bool8
+        ) -> MemberArgumentMode
+            requires index <= count
+            terminates by count - index
+        {
+            let outcome: MemberArgumentMode = match index == count {
+                true ->
+                    match saw_implementation {
+                        true -> MemberArgumentMode::HasImplementation,
+                        false -> MemberArgumentMode::ConstIntegers
+                    },
+                false -> {
+                    let arg_ty: u32 = |types|::pool_arg_at(@typed.pool, first +| index);
+                    let arg_kind: u8 = |types|::type_kind(@typed.pool, arg_ty);
+                    match arg_kind == |types|::TY_KIND_CONST_INTEGER {
+                        true -> scan_member_argument_mode(typed, first, count, index + 1u64, saw_implementation),
+                        false ->
+                            match arg_kind == |types|::TY_KIND_CONST_IMPLEMENTATION {
+                                true -> scan_member_argument_mode(typed, first, count, index + 1u64, true),
+                                false -> MemberArgumentMode::Invalid
+                            }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine prior_member_slot_count(
+        typed: @|types|::LoweredTypes,
+        applications: @[u32],
+        member: u32,
+        limit: u64,
+        index: u64,
+        found: u64
+    ) -> u64
+        requires limit <= applications.length && index <= limit
+        terminates by limit - index
+    {
+        let outcome: u64 = match index == limit {
+            true -> found,
+            false -> {
+                let app_id: u64 = applications[index] as u64;
+                let matches_member: bool8 = app_id > 0u64 && app_id <= typed.boundary_count && app_id <= typed.boundary_applications.length && |types|::boundary_application_at(
+                    typed,
+                    app_id - 1u64
+                ).symbol == member;
+                let next_found: u64 = match matches_member {
+                    true -> found +| 1u64,
+                    false -> found
+                };
+                prior_member_slot_count(typed, applications, member, limit, index + 1u64, next_found)
+            }
+        };
+        outcome
+    }
+
+    // Mirrors `native_services.rs:1780-1796`: disambiguates repeated callback-specialized
+    // native applications of the same requirement via `#<ordinal>` on the boundary callable.
+    machine append_ordinal_callable(
+        input: @mutable |codec|::CanonicalPublishInput,
+        slot: u64,
+        ordinal: u64
+    ) -> bool8
+        requires slot < input.boundary_machines.length
+    {
+        let req_start: u64 = input.boundary_machines[slot].source.requirement.start;
+        let req_len: u64 = input.boundary_machines[slot].source.requirement.len;
+        let dest_start: u64 = input.name_len;
+        mutable digits: [u8; 20];
+        let digits_start: u64 = format_decimal(ordinal, @mutable digits[..], 20u64);
+        let suffix_len: u64 = 1u64 +| (20u64 -| digits_start);
+        let outcome: bool8 = match {
+            req_len == 0u64 || dest_start > input.name_pool.length || req_start > dest_start || req_len > dest_start - req_start -> false,
+            req_len > input.name_pool.length - dest_start || suffix_len >(input.name_pool.length - dest_start) - req_len -> {
+                input.exhausted = true;
+                false
+            },
+            _ -> {
+                copy_pool_range(input.name_pool, req_start, dest_start, req_len, 0u64);
+                input.name_len = dest_start + req_len;
+                let hash_start: u64 = |codec|::push_name_bytes(input, "#");
+                let digits_pos: u64 = |codec|::push_name_bytes(input, @digits[digits_start..20u64]);
+                match !input.exhausted && hash_start < input.name_pool.length && digits_pos < input.name_pool.length && input.name_len > dest_start {
+                    false -> false,
+                    true -> {
+                        let full_len: u64 = input.name_len - dest_start;
+                        input.boundary_machines[slot].name_start = dest_start;
+                        input.boundary_machines[slot].name_len = full_len;
+                        input.boundary_machines[slot].source.path.start = dest_start;
+                        input.boundary_machines[slot].source.path.len = full_len;
+                        true
+                    }
+                }
+            }
+        };
+        outcome
+
+        machine format_decimal(
+            value: u64,
+            buffer: @mutable [u8],
+            cursor: u64
+        ) -> u64
+            requires buffer.length == 20u64 && cursor > 0u64 && cursor <= 20u64
+            ensures result < 20u64
+            terminates by cursor
+        {
+            let next: u64 = cursor - 1u64;
+            buffer[next] = (48u64 + (value % 10u64)) as u8;
+            let rest: u64 = value / 10u64;
+            transition rest == 0u64 || next == 0u64 {
+                true -> next,
+                false -> format_decimal(rest, buffer, next)
+            }
+        }
+
+        machine copy_pool_range(
+            pool: @mutable [u8],
+            source_start: u64,
+            destination_start: u64,
+            count: u64,
+            index: u64
+        )
+            requires source_start <= destination_start
+                && destination_start <= pool.length
+                && count <= pool.length - destination_start
+                && count <= destination_start - source_start
+                && index <= count
+            terminates by count - index
+        {
+            match index < count {
+                true -> {
+                    pool[destination_start + index] = pool[source_start + index];
+                    copy_pool_range(pool, source_start, destination_start, count, index + 1u64)
+                },
+                false -> {}
+            };
+        }
     }
 }
 

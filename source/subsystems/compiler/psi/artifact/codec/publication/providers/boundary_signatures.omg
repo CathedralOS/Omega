@@ -65,7 +65,7 @@ machine declare(
             let application: |text|::ByteSpan = |text|::ByteSpan { start: service.name_start, len: service.name_len };
             let requirement_span: |text|::ByteSpan = match row.source.has_specialization {
                 true -> row.source.template_callable,
-                false -> row.source.requirement
+                false -> |text|::ByteSpan { start: row.name_start, len: row.name_len }
             };
             let op_range: |policies|::Range = row.source.operands;
             let ops_valid: bool8 = input.interfaces.calling.operand_count <= input.interfaces.calling.operands.length && op_range.first <= input.interfaces.calling.operand_count

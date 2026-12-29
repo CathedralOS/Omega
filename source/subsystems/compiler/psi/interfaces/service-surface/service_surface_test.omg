@@ -703,3 +703,45 @@ public machine test_service_reach_is_a_set_after_positional_parameters(
     require_true(|closed|::canonical_reach("", @mutable spans[..], 6) == 6);
     require_true(|closed|::canonical_reach("", @mutable spans[..], 5) > 6);
 }
+
+public machine test_closed_declaration_with_package_commits_package_identity(
+    bufs: @mutable ServiceSurfaceTestBufs
+)
+    satisfies ServiceSurfaceTests::run
+    crashes? Trap
+{
+    let pool: @[u8] = "trait-application(declaration=x,arguments(),lifetimes())pthread_createnamed-callable(path(x),parameters(),result-dispatch())i32";
+    let owner: |commitment|::TextSpan = |commitment|::TextSpan { start: 0u64, len: 56u64 };
+    let method_name: |commitment|::TextSpan = |commitment|::TextSpan { start: 56u64, len: 14u64 };
+    let req: |commitment|::TextSpan = |commitment|::TextSpan { start: 70u64, len: 54u64 };
+    let res: |commitment|::TextSpan = |commitment|::TextSpan { start: 124u64, len: 3u64 };
+    let empty_spans: [|commitment|::TextSpan; 1] = [|commitment|::TextSpan { .. }];
+    let sig: |commitment|::DeclaredTypeSignatureResult = |commitment|::declared_type_signature(@mutable bufs.dde, @empty_spans[..0], pool, "i32");
+    require_true(sig.ok);
+    mutable row_a: [|service_surface|::NativeMethod; 1] = [|closed|::Method { name: method_name, requirement: req, result: res, signature: sig,.. }];
+    mutable row_b: [|service_surface|::NativeMethod; 1] = [row_a[0]];
+    mutable row_c: [|service_surface|::NativeMethod; 1] = [row_a[0]];
+    mutable zero_pkg: [u8; 32];
+    mutable real_pkg: [u8; 32];
+    real_pkg[0] = 42u8;
+    let plain: |commitment|::DeclaredTypeSignatureResult = |service_surface|::closed_declaration(owner, @mutable row_a[..], @empty_spans[..0], pool);
+    let no_pkg: |commitment|::DeclaredTypeSignatureResult = |service_surface|::closed_declaration_with_package(
+        owner,
+        false,
+        zero_pkg,
+        @mutable row_b[..],
+        @empty_spans[..0],
+        pool
+    );
+    let with_pkg: |commitment|::DeclaredTypeSignatureResult = |service_surface|::closed_declaration_with_package(
+        owner,
+        true,
+        real_pkg,
+        @mutable row_c[..],
+        @empty_spans[..0],
+        pool
+    );
+    require_true(plain.ok && no_pkg.ok && with_pkg.ok);
+    require_true(digest_eq(plain.digest, no_pkg.digest));
+    require_true(!digest_eq(plain.digest, with_pkg.digest));
+}

@@ -3813,6 +3813,265 @@ public machine test_stage07_wave2_raw_requires_alternative_and_param_field_bound
     };
 }
 
+public trait Stage07NativeCallbackTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+// Exercises Stage 07 `valid_member_arguments` and `native_services::attach`
+// on callback-specialized native boundary requirements (mirrors Linux/Darwin `pthread_create<Entry>`):
+// - positive: `TY_KIND_CONST_IMPLEMENTATION` passes `valid_member_arguments`, canonical native schema
+//   publishes with explicit `NativeMethod.name` and package-committed digest, and two distinct
+//   callback specializations on the same requirement publish distinct `#2`-suffixed callables
+//   and distinct calling ABI signature IDs;
+// - negative: non-machine subject fails `valid_member_arguments` closed, and unsupported
+//   member-argument kind fails `native_services::attach` closed.
+public machine test_stage07_native_callback_member_args_and_disambiguation()
+    satisfies Stage07NativeCallbackTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable typed: |facts|::LoweredTypes = s07_make_types();
+    mutable resolved: |declarations|::Publication = s07_make_publication();
+    mutable arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    run_checks(@mutable resolved, @mutable typed, @mutable arena);
+    |declarations|::publication_release(move resolved);
+    |facts|::lowered_types_release(move typed);
+    |publisher|::release_arena(move arena);
+
+    machine run_checks(
+        resolved: @mutable |declarations|::Publication,
+        typed: @mutable |facts|::LoweredTypes,
+        arena: @mutable |publisher|::CanonicalPublishArena
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        // Symbols (1-based):
+        // 1: module `thread_io.omg`
+        // 2: boundary trait `ThreadIo` (parent 1)
+        // 3: requirement `pthread_create` (parent 2, param_count = 1)
+        // 4: boundary trait `WorkerEntry` (parent 1)
+        // 5: machine `worker_a` (parent 1)
+        // 6: machine `worker_b` (parent 1)
+        // 7: data `NotAMachine` (parent 1)
+        resolved.symbol_count = 7u32;
+        s07_set_pub_kind(resolved, 0u64, |declarations|::KIND_MODULE);
+        s07_set_pub_kind(resolved, 1u64, |declarations|::KIND_TRAIT);
+        s07_set_pub_kind(resolved, 2u64, |declarations|::KIND_STATE);
+        s07_set_pub_kind(resolved, 3u64, |declarations|::KIND_TRAIT);
+        s07_set_pub_kind(resolved, 4u64, |declarations|::KIND_MACHINE);
+        s07_set_pub_kind(resolved, 5u64, |declarations|::KIND_MACHINE);
+        s07_set_pub_kind(resolved, 6u64, |declarations|::KIND_DATA);
+        s07_set_pub_parent(resolved, 1u64, 1u32);
+        s07_set_pub_parent(resolved, 2u64, 2u32);
+        s07_set_pub_parent(resolved, 3u64, 1u32);
+        s07_set_pub_parent(resolved, 4u64, 1u32);
+        s07_set_pub_parent(resolved, 5u64, 1u32);
+        s07_set_pub_parent(resolved, 6u64, 1u32);
+        |declarations|::set_symbol_flag(resolved, 1u64, |declarations|::PUB_FLAG_IS_BOUNDARY_TRAIT, true);
+        |declarations|::set_symbol_flag(resolved, 3u64, |declarations|::PUB_FLAG_IS_BOUNDARY_TRAIT, true);
+        require_ok(|declarations|::set_first_member(resolved, 1u64, 3u32));
+        let f_name: u32 = |declarations|::intern_name(@mutable resolved.names, "thread_io.omg");
+        let t_name: u32 = |declarations|::intern_name(@mutable resolved.names, "ThreadIo");
+        let m_name: u32 = |declarations|::intern_name(@mutable resolved.names, "pthread_create");
+        let files: @mutable [u32] = |declarations|::module_filename_mut_slice(resolved);
+        match files.length > 0u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                files[0] = f_name;
+            }
+        };
+        let sym_names: @mutable [u32] = |declarations|::symbol_name_mut_slice(resolved);
+        match sym_names.length > 6u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                sym_names[1] = t_name;
+                sym_names[2] = m_name;
+            }
+        };
+        let pcounts: @mutable [u32] = |declarations|::parameter_count_mut_slice(resolved);
+        match pcounts.length > 6u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                pcounts[2] = 1u32;
+            }
+        };
+        require_ok(|facts|::set_boundary_owner(typed, 2u64, 2u32));
+
+        // Pool types (1-based IDs = slot + 1):
+        // 18 (slot 17): TY_KIND_MACHINE () -> unit (callback signature)
+        // 19 (slot 18): TY_KIND_CONST_IMPLEMENTATION(5, 4, 18) -> worker_a
+        // 20 (slot 19): TY_KIND_CONST_IMPLEMENTATION(6, 4, 18) -> worker_b
+        // 21 (slot 20): TY_KIND_CONST_IMPLEMENTATION(7, 4, 18) -> NotAMachine (invalid)
+        // 22 (slot 21): TY_KIND_GENERIC_INSTANCE(3, arg 0, 1) -> [19]
+        // 23 (slot 22): TY_KIND_GENERIC_INSTANCE(3, arg 1, 1) -> [20]
+        // 24 (slot 23): TY_KIND_GENERIC_INSTANCE(3, arg 2, 1) -> [21]
+        // 25 (slot 24): TY_KIND_GENERIC_INSTANCE(3, arg 3, 1) -> [TYPE_U64]
+        // 26 (slot 25): TY_KIND_MACHINE () -> TYPE_I32 (pthread_create sig)
+        typed.pool.count = 26u32;
+        typed.pool.args_count = 4u32;
+        s07_set_pool_kind(@mutable typed.pool, 17u64, |facts|::TY_KIND_MACHINE);
+        s07_set_pool_c(@mutable typed.pool, 17u64, |facts|::TYPE_UNIT);
+        s07_set_pool_kind(@mutable typed.pool, 18u64, |facts|::TY_KIND_CONST_IMPLEMENTATION);
+        s07_set_pool_a(@mutable typed.pool, 18u64, 5u32);
+        s07_set_pool_b(@mutable typed.pool, 18u64, 4u32);
+        s07_set_pool_c(@mutable typed.pool, 18u64, 18u32);
+        s07_set_pool_kind(@mutable typed.pool, 19u64, |facts|::TY_KIND_CONST_IMPLEMENTATION);
+        s07_set_pool_a(@mutable typed.pool, 19u64, 6u32);
+        s07_set_pool_b(@mutable typed.pool, 19u64, 4u32);
+        s07_set_pool_c(@mutable typed.pool, 19u64, 18u32);
+        s07_set_pool_kind(@mutable typed.pool, 20u64, |facts|::TY_KIND_CONST_IMPLEMENTATION);
+        s07_set_pool_a(@mutable typed.pool, 20u64, 7u32);
+        s07_set_pool_b(@mutable typed.pool, 20u64, 4u32);
+        s07_set_pool_c(@mutable typed.pool, 20u64, 18u32);
+        s07_set_pool_arg(@mutable typed.pool, 0u64, 19u32);
+        s07_set_pool_arg(@mutable typed.pool, 1u64, 20u32);
+        s07_set_pool_arg(@mutable typed.pool, 2u64, 21u32);
+        s07_set_pool_arg(@mutable typed.pool, 3u64, |facts|::TYPE_U64);
+        s07_set_pool_kind(@mutable typed.pool, 21u64, |facts|::TY_KIND_GENERIC_INSTANCE);
+        s07_set_pool_a(@mutable typed.pool, 21u64, 3u32);
+        s07_set_pool_b(@mutable typed.pool, 21u64, 0u32);
+        s07_set_pool_c(@mutable typed.pool, 21u64, 1u32);
+        s07_set_pool_kind(@mutable typed.pool, 22u64, |facts|::TY_KIND_GENERIC_INSTANCE);
+        s07_set_pool_a(@mutable typed.pool, 22u64, 3u32);
+        s07_set_pool_b(@mutable typed.pool, 22u64, 1u32);
+        s07_set_pool_c(@mutable typed.pool, 22u64, 1u32);
+        s07_set_pool_kind(@mutable typed.pool, 23u64, |facts|::TY_KIND_GENERIC_INSTANCE);
+        s07_set_pool_a(@mutable typed.pool, 23u64, 3u32);
+        s07_set_pool_b(@mutable typed.pool, 23u64, 2u32);
+        s07_set_pool_c(@mutable typed.pool, 23u64, 1u32);
+        s07_set_pool_kind(@mutable typed.pool, 24u64, |facts|::TY_KIND_GENERIC_INSTANCE);
+        s07_set_pool_a(@mutable typed.pool, 24u64, 3u32);
+        s07_set_pool_b(@mutable typed.pool, 24u64, 3u32);
+        s07_set_pool_c(@mutable typed.pool, 24u64, 1u32);
+        s07_set_pool_kind(@mutable typed.pool, 25u64, |facts|::TY_KIND_MACHINE);
+        s07_set_pool_c(@mutable typed.pool, 25u64, |facts|::TYPE_I32);
+
+        // 1. valid_member_arguments positive + fail-closed negative twins:
+        require_ok(|boundary_calls|::valid_member_arguments(resolved, typed, 3u32, 22u32, 1u32));
+        require_ok(|boundary_calls|::valid_member_arguments(resolved, typed, 3u32, 23u32, 1u32));
+        require_ok(!|boundary_calls|::valid_member_arguments(resolved, typed, 3u32, 24u32, 1u32));
+        require_ok(!|boundary_calls|::valid_member_arguments(resolved, typed, 3u32, 25u32, 1u32));
+
+        // 2. native_services::attach disambiguates two callback-specialized applications of `pthread_create`:
+        require_ok(|facts|::set_boundary_application_at(
+            typed,
+            0u64,
+            |facts|::BoundaryApplication { symbol: 3u32, member_arguments: 22u32, signature: 26u32, .. }
+        ));
+        require_ok(|facts|::set_boundary_application_at(
+            typed,
+            1u64,
+            |facts|::BoundaryApplication { symbol: 3u32, member_arguments: 23u32, signature: 26u32, .. }
+        ));
+        require_ok(|facts|::set_boundary_application_at(
+            typed,
+            2u64,
+            |facts|::BoundaryApplication { symbol: 3u32, member_arguments: 25u32, signature: 26u32, .. }
+        ));
+        typed.boundary_count = 3u64;
+        let res_span: |declarations|::Range = |facts|::append_boundary_bytes(@mutable typed.boundary_types, "i32");
+        require_ok(|facts|::set_boundary_method(
+            @mutable typed.boundary_types,
+            2u64,
+            |facts|::DeclaredBoundary::Method {
+                first: 0u32,
+                count: 0u32,
+                reach_count: 0u32,
+                admitted_same_stack_bytes: 0u64,
+                terminates_guarantee: false,
+                result: res_span
+            }
+        ));
+
+        mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(arena);
+        let calls: [u32; 2] = [1u32, 2u32];
+        let bindings: [|native|::Published; 2] = [
+            |native|::Published {
+                boundary_id: 1u64,
+                provider: |native|::Provider::Native { locator: |native|::Locator::Syscall { number: 1 } },
+                ..
+            },
+            |native|::Published {
+                boundary_id: 2u64,
+                provider: |native|::Provider::Native { locator: |native|::Locator::Syscall { number: 1 } },
+                ..
+            }
+        ];
+        seed_two_boundaries(@mutable ws.input);
+        require_ok(|native_services|::attach(
+            resolved,
+            typed,
+            @calls[..],
+            @bindings[..],
+            @mutable ws.input,
+            @mutable ws.providers.encoded[..],
+            @mutable ws.providers.surface_scratch
+        ));
+        |publisher|::require_test_input(@ws.input);
+        require_ok(ws.input.interfaces.schema_count == 1u64 && ws.input.interfaces.schemas[0].surface.len > 0u64);
+        require_ok(ws.input.boundary_machines[0].source.service in |codec|::ServiceDeclaration::Native);
+        require_ok(ws.input.boundary_machines[1].source.service in |codec|::ServiceDeclaration::Native);
+        require_ok(ws.input.interfaces.calling.binding_count == 2u64 && ws.input.interfaces.calling.abi_count == 2u64);
+        require_ok(ws.input.interfaces.calling.bindings[0].application_id != ws.input.interfaces.calling.bindings[1].application_id);
+        require_ok(ws.input.boundary_machines[1].name_len == ws.input.boundary_machines[0].name_len +| 2u64);
+        require_ok(ws.input.boundary_machines[1].source.path.start == ws.input.boundary_machines[1].name_start && ws.input.boundary_machines[1].source.path.len == ws.input.boundary_machines[1].name_len);
+
+        // Negative twin: unsupported plain-type member argument fails native_services::attach closed.
+        let bad_calls: [u32; 2] = [1u32, 3u32];
+        seed_two_boundaries(@mutable ws.input);
+        require_ok(!|native_services|::attach(
+            resolved,
+            typed,
+            @bad_calls[..],
+            @bindings[..],
+            @mutable ws.input,
+            @mutable ws.providers.encoded[..],
+            @mutable ws.providers.surface_scratch
+        ));
+    }
+
+    machine seed_two_boundaries(
+        input: @mutable |codec|::CanonicalPublishInput
+    )
+        crashes? Trap
+    {
+        |publisher|::require_test_input(input);
+        |codec|::reset_publish_input(input);
+        let i32_t: |scalar|::ScalarType = |scalar|::signed_type(32u16);
+        let i32_storage: u64 = |codec|::scalar_storage_type(input, i32_t, false, 0u64);
+        require_ok(i32_storage != 0u64);
+        let owner: @[u8] = "thread_io.omg::ThreadIo";
+        let owner_start: u64 = |codec|::push_name_bytes(input, owner);
+        input.service_count = 1u64;
+        input.services[0].id = 1u64;
+        input.boundary_machine_count = 2u64;
+        input.boundary_machines[0] = |codec|::PublishedBoundaryMachineSpec {
+            id: 1u64,
+            owner_start: owner_start,
+            owner_len: owner.length,
+            has_owning_service: true,
+            owning_service: 1u64,
+            role: |calling|::BOUNDARY_ROLE_CALLABLE,
+            kind: |calling|::BOUNDARY_REQUIREMENT_TRAIT,
+            completion: |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+            result: |codec|::boundary_call_result_scalar(i32_t),
+            ..
+        };
+        input.boundary_machines[0].source.package_key = |publication_checks|::default_package_key();
+        input.boundary_machines[1] = input.boundary_machines[0];
+        input.boundary_machines[1].id = 2u64;
+    }
+}
+
 public trait Stage07WriteCapacityTests {
     machine run()
         reaches |virtual_memory|::OsPageMemory
