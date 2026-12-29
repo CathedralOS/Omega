@@ -2,14 +2,6 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/component-description/records.rs` 1:1.
 
 public const COMPONENT_DESCRIPTION_SCHEMA: u32 = 4u32;
-public const MAX_COMPONENT_DESCRIPTION_BYTES: u64 = 67108864u64;
-public const MAX_DESCRIPTION_ROSTER: u64 = 4096u64;
-
-public const CAP_ROSTER: u64 = 16u64;
-public const CAP_TEXT_POOL: u64 = 2048u64;
-public const CAP_ARTIFACT_BYTES: u64 = 512u64;
-public const CAP_SERVICE_IDS: u64 = 64u64;
-public const CAP_REQ_SPANS: u64 = 64u64;
 
 // DescriptionFrontier wire tags.
 public const FRONTIER_AUTHORED_DECLARATION: u8 = 1u8;
@@ -159,8 +151,7 @@ public data ComponentDescription [copy] {
     realization_identity: [u8; 32];
 }
 
-// Scalar/count header for caller-slice-backed component descriptions without
-// fixed CAP_ROSTER / CAP_TEXT_POOL / CAP_ARTIFACT_BYTES / CAP_SERVICE_IDS / CAP_REQ_SPANS caps.
+// Scalar/count header for caller-slice-backed component descriptions.
 public data ComponentDescriptionHeader [copy] {
     schema: u32;
     frontier: u8;

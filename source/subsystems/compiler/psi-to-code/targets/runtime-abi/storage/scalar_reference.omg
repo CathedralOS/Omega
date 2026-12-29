@@ -14,7 +14,7 @@ const SCALAR_BYTES_INVALID: u8 = 0u8;
 
 // Maximum CallableContractId that fits in `(contract * 4096) | 3080` without u64 overflow:
 // floor(u64::MAX / 4096) = 4503599627370495.
-const MAX_CALLABLE_CONTRACT_ID: u64 = 4503599627370495u64;
+const CALLABLE_CONTRACT_ID_MASK: u64 = 4503599627370495u64;
 
 public data ScalarReferenceLayout [copy] {
     address_byte_offset: u32;
@@ -224,7 +224,7 @@ public machine scalar_storage_codec_byte_size(
                     }
             },
         5u8 ->
-            match codec.callable_contract >= 1u64 && codec.callable_contract <= MAX_CALLABLE_CONTRACT_ID {
+            match codec.callable_contract >= 1u64 && codec.callable_contract <= CALLABLE_CONTRACT_ID_MASK {
                 true -> 8u8,
                 false -> SCALAR_BYTES_INVALID
             },
@@ -274,7 +274,7 @@ public machine scalar_storage_codec_encode(
             },
         5u8 -> {
             let cid: u64 = codec.callable_contract;
-            match cid >= 1u64 && cid <= MAX_CALLABLE_CONTRACT_ID {
+            match cid >= 1u64 && cid <= CALLABLE_CONTRACT_ID_MASK {
                 true -> OptU64 { some: true, value: (cid * 4096u64) | 3080u64 },
                 false -> none
             }

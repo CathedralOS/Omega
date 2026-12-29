@@ -202,7 +202,7 @@ machine init_valid_effect_declarations(
 )
     requires declarations.length >= 1u64
 {
-    let clobbers: |isa_conformance|::RegisterViewList = |system_call|::canonical_linux_syscall_clobbers(architecture);
+    let clobbers: |isa_conformance|::RegisterViews = |system_call|::canonical_linux_syscall_clobbers(architecture);
     declarations[0u64] = |system_call|::MachineEffectDeclaration {
         constraint_family: |isa_conformance|::CONSTRAINT_FAMILY_SYSTEM_CALL,
         constraint_variant: 0u16,
@@ -303,47 +303,20 @@ machine make_valid_isa_input_linux_x64(
         family: |isa_conformance|::ALTERNATIVE_FAMILY_LOAD8,
         variant: 0u16
     };
-    let narrow_operands: |isa_conformance|::RegisterViewList = |isa_conformance|::register_view_list_two(0u16, 1u16);
-    let narrow_encoded: |narrow_load|::NarrowLoadFootprint = |narrow_load|::encode_narrow_load(
-        |isa_conformance|::ARCH_X86_64,
-        narrow_kind,
-        narrow_alt,
-        narrow_operands,
-        8i64
-    );
+    let narrow_operands: |isa_conformance|::RegisterViews = |isa_conformance|::register_view_list_two(0u16, 1u16);
     let float_form: |float_policy|::FloatResultPolicyForm = |float_policy|::form_by_index(0u64);
     let float_roster: |float_policy|::FloatPolicyRegisterRoster = |float_policy|::default_roster_for_form(float_form);
-    let float_stream: |isa_conformance|::ByteStream = |float_policy|::encode_reference_float_policy_stream(
-        |isa_conformance|::ARCH_X86_64,
-        float_form,
-        float_roster
-    );
-    let syscall_row: |system_call|::SystemCallConstraintRow = |system_call|::build_linux_syscall_row(|isa_conformance|::ARCH_X86_64, 1u64);
-    let syscall_views: |isa_conformance|::RegisterViewList = |isa_conformance|::RegisterViewList {
-        views: syscall_row.fixed_views,
-        count: syscall_row.operand_count
-    };
-    let syscall_encoded: |system_call|::SystemCallEncoding = |system_call|::encode_system_call(
-        |isa_conformance|::TARGET_PROFILE_LINUX_X86_64,
-        syscall_views,
-        @syscall_row.accesses[0u64..2u64],
-        60i64
-    );
     |published_verifier|::IsaConformanceInput {
         target_profile: |isa_conformance|::TARGET_PROFILE_LINUX_X86_64,
         narrow_load_kind: narrow_kind,
         narrow_load_alternative: narrow_alt,
         narrow_load_operands: narrow_operands,
         narrow_load_displacement: 8i64,
-        narrow_load_stream: narrow_encoded.stream,
         float_form: float_form,
         float_roster: float_roster,
-        float_stream: float_stream,
         check_float_mutations: true,
         check_linux_syscall: true,
-        syscall_views: syscall_views,
-        syscall_number: 60i64,
-        syscall_stream: syscall_encoded.stream
+        syscall_number: 60i64
     }
 }
 
@@ -629,6 +602,8 @@ public machine test_published_container_object_and_runtime_custody(
     let lowered_abis: [|published_objects|::LoweredFunctionAbi; 1] = [|published_objects|::LoweredFunctionAbi { machine: 0u32, has_scalar_abi: true, scalar_abi_hash: 101u64, has_mixed_abi: false, mixed_abi_hash: 0u64, publishes_parameter_abi: true, call_plan_hash: 202u64, scalar_params_hash: 303u64 }];
     let resident_plans: [|backing_geometry|::ResidentPlanRow; 1] = [|backing_geometry|::ResidentPlanRow { carrier: 10u32, schema_id: 20u32, placement_commitment: 300u64 }];
     let local_slots: [|backing_geometry|::LocalAllocationSlot; 1] = [|backing_geometry|::LocalAllocationSlot { has_structural_place: true, structural_place: 1u32, alignment: 16u32, byte_size: 64u32 }];
+    mutable origin_frames: [|backing_geometry|::OriginWalkFrame; 3];
+    mutable completed_origins: [u8; 2];
     let origin_edges: [|backing_geometry|::IncomingOriginEdge; 1] = [|backing_geometry|::IncomingOriginEdge { callee: 2u32, callee_origin_id: 1u32, caller: 1u32, caller_origin_id: 0u32, caller_is_backing_local: true }];
     let token_fact: [u8; 32] = make_digest32(9u8);
     let token_row: |fact_transport|::ExactOperationTokenRecord = |fact_transport|::ExactOperationTokenRecord {
@@ -646,6 +621,13 @@ public machine test_published_container_object_and_runtime_custody(
     mutable retained_flags: [bool8; 1] = [false];
     mutable upstream_invalid: [bool8; 1] = [false];
 
+    // Independent x86-64 reference encodings for MOVZX, trapping f32, and exit.
+    let load_bytes: [u8; 7] = [15u8, 182u8, 136u8, 8u8, 0u8, 0u8, 0u8];
+    let policy_bytes: [u8; 5] = [102u8, 231u8, 0u8, 0u8, 1u8];
+    let syscall_views: [u16; 2] = [0u16, 7u16];
+    let syscall_bytes: [u8; 12] = [
+        72u8, 184u8, 60u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 15u8, 5u8
+    ];
     let syscall_accesses: [u8; 2] = [
         |isa_conformance|::OPERAND_ACCESS_WRITE,
         |isa_conformance|::OPERAND_ACCESS_READ
@@ -691,6 +673,8 @@ public machine test_published_container_object_and_runtime_custody(
         @resident_plans[..],
         @local_slots[..],
         @origin_edges[..],
+        @mutable origin_frames[..],
+        @mutable completed_origins[..],
         @mutable upstream_tokens[..],
         1u64,
         @downstream_tokens[..],
@@ -698,6 +682,10 @@ public machine test_published_container_object_and_runtime_custody(
         @mutable retained_flags[..],
         @mutable upstream_invalid[..],
         make_valid_isa_input_linux_x64(),
+        @load_bytes[..],
+        @policy_bytes[..],
+        @syscall_views[..],
+        @syscall_bytes[..],
         @syscall_accesses[..],
         @bufs.effect_declarations[..],
         make_valid_runtime_input(),
@@ -725,6 +713,8 @@ public machine test_published_container_object_and_runtime_custody(
         @resident_plans[..],
         @local_slots[..],
         @origin_edges[..],
+        @mutable origin_frames[..],
+        @mutable completed_origins[..],
         @mutable upstream_tokens[..],
         1u64,
         @empty_downstream[..],
@@ -732,6 +722,10 @@ public machine test_published_container_object_and_runtime_custody(
         @mutable retained_flags[..],
         @mutable upstream_invalid[..],
         make_valid_isa_input_linux_x64(),
+        @load_bytes[..],
+        @policy_bytes[..],
+        @syscall_views[..],
+        @syscall_bytes[..],
         @syscall_accesses[..],
         @bufs.effect_declarations[..],
         make_valid_runtime_input(),
@@ -760,6 +754,8 @@ public machine test_published_container_object_and_runtime_custody(
         @resident_plans[..],
         @local_slots[..],
         @origin_edges[..],
+        @mutable origin_frames[..],
+        @mutable completed_origins[..],
         @mutable upstream_tokens[..],
         1u64,
         @downstream_tokens[..],
@@ -767,6 +763,10 @@ public machine test_published_container_object_and_runtime_custody(
         @mutable retained_flags[..],
         @mutable upstream_invalid[..],
         make_valid_isa_input_linux_x64(),
+        @load_bytes[..],
+        @policy_bytes[..],
+        @syscall_views[..],
+        @syscall_bytes[..],
         @syscall_accesses[..],
         @bufs.effect_declarations[..],
         tampered_runtime,
@@ -792,28 +792,51 @@ public machine test_isa_conformance_positive_and_negative(
     crashes? Trap
 {
     init_valid_effect_declarations(@mutable bufs.effect_declarations[..], |isa_conformance|::ARCH_X86_64);
+    // Independent x86-64 reference encodings for MOVZX, trapping f32, and exit.
+    let load_bytes: [u8; 7] = [15u8, 182u8, 136u8, 8u8, 0u8, 0u8, 0u8];
+    let policy_bytes: [u8; 5] = [102u8, 231u8, 0u8, 0u8, 1u8];
+    let syscall_views: [u16; 2] = [0u16, 7u16];
+    let syscall_bytes: [u8; 12] = [
+        72u8, 184u8, 60u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 15u8, 5u8
+    ];
     let syscall_accesses: [u8; 2] = [
         |isa_conformance|::OPERAND_ACCESS_WRITE,
         |isa_conformance|::OPERAND_ACCESS_READ
     ];
     let valid_x64: |published_verifier|::IsaConformanceInput = make_valid_isa_input_linux_x64();
-    require_true(|published_verifier|::verify_isa_conformance_descriptors(valid_x64, @syscall_accesses[..], @bufs.effect_declarations[..]).passed);
+    require_true(|published_verifier|::verify_isa_conformance_descriptors(
+        valid_x64,
+        @load_bytes[..],
+        @policy_bytes[..],
+        @syscall_views[..],
+        @syscall_bytes[..],
+        @syscall_accesses[..],
+        @bufs.effect_declarations[..]
+    ).passed);
 
     // Negative twin 1: bit-flipped narrow_load instruction stream refused.
-    mutable bad_narrow_x64: |published_verifier|::IsaConformanceInput = valid_x64;
-    bad_narrow_x64.narrow_load_stream = |isa_conformance|::byte_stream_flip_bit(valid_x64.narrow_load_stream, 0u64, 0u8);
+    mutable bad_load: [u8; 7] = load_bytes;
+    require_true(|isa_conformance|::flip_stream_bit(@mutable bad_load[..], 0u64, 0u8));
     let bad_narrow_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_isa_conformance_descriptors(
-        bad_narrow_x64,
+        valid_x64,
+        @bad_load[..],
+        @policy_bytes[..],
+        @syscall_views[..],
+        @syscall_bytes[..],
         @syscall_accesses[..],
         @bufs.effect_declarations[..]
     );
     require_true(!bad_narrow_result.passed && bad_narrow_result.status_code == |published_verifier|::ISA_ERR_NARROW_LOAD_INVALID);
 
     // Negative twin 2: bit-flipped float policy stream refused.
-    mutable bad_float_x64: |published_verifier|::IsaConformanceInput = valid_x64;
-    bad_float_x64.float_stream = |isa_conformance|::byte_stream_flip_bit(valid_x64.float_stream, 1u64, 3u8);
+    mutable bad_policy: [u8; 5] = policy_bytes;
+    require_true(|isa_conformance|::flip_stream_bit(@mutable bad_policy[..], 1u64, 3u8));
     let bad_float_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_isa_conformance_descriptors(
-        bad_float_x64,
+        valid_x64,
+        @load_bytes[..],
+        @bad_policy[..],
+        @syscall_views[..],
+        @syscall_bytes[..],
         @syscall_accesses[..],
         @bufs.effect_declarations[..]
     );
@@ -824,6 +847,10 @@ public machine test_isa_conformance_positive_and_negative(
     wrong_os_syscall.target_profile = |isa_conformance|::TARGET_PROFILE_WINDOWS_X86_64;
     let wrong_os_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_isa_conformance_descriptors(
         wrong_os_syscall,
+        @load_bytes[..],
+        @policy_bytes[..],
+        @syscall_views[..],
+        @syscall_bytes[..],
         @syscall_accesses[..],
         @bufs.effect_declarations[..]
     );
@@ -833,6 +860,10 @@ public machine test_isa_conformance_positive_and_negative(
     bufs.effect_declarations[0u64].encoded.control = |isa_conformance|::CONTROL_EFFECT_FALLTHROUGH_V1;
     let bad_catalog_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_isa_conformance_descriptors(
         valid_x64,
+        @load_bytes[..],
+        @policy_bytes[..],
+        @syscall_views[..],
+        @syscall_bytes[..],
         @syscall_accesses[..],
         @bufs.effect_declarations[..]
     );

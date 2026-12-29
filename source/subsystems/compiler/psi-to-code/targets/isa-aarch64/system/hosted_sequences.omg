@@ -55,7 +55,7 @@ public machine encode_linux_write_line_literal(
                 _ -> 1u64
             };
             let after_data: u64 = data_end + pad;
-            match out.length >= after_data {
+            match out.length >= after_data && data_offset + literal.length < out.length {
                 true -> {
                     let skip_offset: u64 = data_offset - 8u64;
                     let skip_words: u32 = ((after_data - skip_offset) / 4u64) as u32;

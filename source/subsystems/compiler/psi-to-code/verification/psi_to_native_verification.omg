@@ -130,6 +130,8 @@ public machine verify_published_object_and_runtime_boundary(
     resident_plans: @[|backing_geometry|::ResidentPlanRow],
     local_slots: @[|backing_geometry|::LocalAllocationSlot],
     origin_edges: @[|backing_geometry|::IncomingOriginEdge],
+    origin_frames: @mutable [|backing_geometry|::OriginWalkFrame],
+    completed_origins: @mutable [u8],
     upstream_tokens: @mutable [|fact_transport|::ExactOperationTokenRecord],
     upstream_count: u64,
     downstream_tokens: @[|fact_transport|::ExactOperationTokenRecord],
@@ -137,6 +139,10 @@ public machine verify_published_object_and_runtime_boundary(
     retained_flags: @mutable [bool8],
     upstream_invalid: @mutable [bool8],
     isa_input: |published_verifier|::IsaConformanceInput,
+    narrow_load_stream: @[u8],
+    float_stream: @[u8],
+    syscall_views: @[u16],
+    syscall_stream: @[u8],
     syscall_accesses: @[u8],
     effect_declarations: @[|system_call|::MachineEffectDeclaration],
     runtime_input: |published_verifier|::RuntimePublicationCustodyInput,
@@ -172,6 +178,8 @@ public machine verify_published_object_and_runtime_boundary(
                 resident_plans,
                 local_slots,
                 origin_edges,
+                origin_frames,
+                completed_origins,
                 upstream_tokens,
                 upstream_count,
                 downstream_tokens,
@@ -184,6 +192,10 @@ public machine verify_published_object_and_runtime_boundary(
                 false -> {
                     let isa_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_isa_conformance_descriptors(
                         isa_input,
+                        narrow_load_stream,
+                        float_stream,
+                        syscall_views,
+                        syscall_stream,
                         syscall_accesses,
                         effect_declarations
                     );

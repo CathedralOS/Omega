@@ -33,7 +33,15 @@ public machine verify_selected_installation(
     operands: @[|expressions|::InstrOperand],
     operand_count: u64,
     operand_index: u64,
-    arena: @|expressions|::ExprArena,
+    expr_nodes: @[|expressions|::ExprNode],
+    expr_count: u64,
+    positions_out: @mutable [|control|::InstrPos],
+    spill_entries: @mutable [|control|::SpillWriter],
+    max_eq_depth: u64,
+    max_eq_steps: u64,
+    stack_a: @mutable [u64],
+    stack_b: @mutable [u64],
+    stack_d: @mutable [u64],
     left: u64,
     right: u64
 ) -> |selected|::SelectedSpillExpressionOutcome {
@@ -51,7 +59,15 @@ public machine verify_selected_installation(
         operands,
         operand_count,
         operand_index,
-        arena,
+        expr_nodes,
+        expr_count,
+        positions_out,
+        spill_entries,
+        max_eq_depth,
+        max_eq_steps,
+        stack_a,
+        stack_b,
+        stack_d,
         left,
         right
     )

@@ -10,8 +10,6 @@ checked-adapter row coordinates without minting execution authority.
 All loops are structurally total (`terminates by`, zero `terminates?`).
 */
 
-public const MAX_BYTES: u64 = 67108864;
-
 public const PROVIDER_PLAN_DOMAIN_TAG: u64 = 8;
 
 public const SUBJECT_NORMAL_RESULT: u64 = 0;
@@ -1295,7 +1293,7 @@ public machine read_provider_plan_input_unbounded(
         && row_count <= raw_rows.length
 {
     let outcome: ProviderPlanSummary = match {
-        header.bytes_len > MAX_BYTES || header.actual_commitment != header.expected_commitment -> fail_plan_summary(ERR_COMMITMENT_OR_BOUNDS),
+        header.actual_commitment != header.expected_commitment -> fail_plan_summary(ERR_COMMITMENT_OR_BOUNDS),
         header.domain_tag != PROVIDER_PLAN_DOMAIN_TAG || header.has_provider_package > 1 || header.has_origin_package > 1 ->
             fail_plan_summary(ERR_UNKNOWN_SCHEMA),
         row_count > out_rows.length || method_count > covered_scratch.length || method_count >= 4611686018427387903 || row_count >= 4611686018427387903 ->

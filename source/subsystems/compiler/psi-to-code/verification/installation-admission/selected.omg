@@ -864,16 +864,24 @@ public machine verify_selected_control_spill_and_expression_equivalence(
     operands: @[|sel_exprs|::InstrOperand],
     operand_count: u64,
     target_operand_index: u64,
-    expr_arena: @|sel_exprs|::ExprArena,
+    expr_nodes: @[|sel_exprs|::ExprNode],
+    expr_count: u64,
+    positions_out: @mutable [|ctrl_spills|::InstrPos],
+    spill_entries: @mutable [|ctrl_spills|::SpillWriter],
+    max_eq_depth: u64,
+    max_eq_steps: u64,
+    stack_a: @mutable [u64],
+    stack_b: @mutable [u64],
+    stack_d: @mutable [u64],
     lhs_expr_id: u64,
     rhs_expr_id: u64
 ) -> SelectedSpillExpressionOutcome {
-    let graph: |ctrl_spills|::ControlGraph = |ctrl_spills|::build_control_graph(blocks, block_count, entry_block, raw_positions, pos_count);
-    let outcome: SelectedSpillExpressionOutcome = match graph.status != |ctrl_spills|::SCS_OK {
+    let graph_status: u64 = |ctrl_spills|::index_control_graph(blocks, block_count, entry_block, raw_positions, pos_count, positions_out);
+    let outcome: SelectedSpillExpressionOutcome = match graph_status != |ctrl_spills|::SCS_OK {
         true ->
             SelectedSpillExpressionOutcome {
                 status: SEL_ERR_INVALID_BLOCK_ARENA,
-                control_status: graph.status,
+                control_status: graph_status,
                 spill_writer_status: 0u64,
                 resolved_store_id: 0u64,
                 operand_status: 0u64,
@@ -881,16 +889,12 @@ public machine verify_selected_control_spill_and_expression_equivalence(
                 expressions_equivalent: false
             },
         false -> {
-            mutable spill_entries: [|ctrl_spills|::SpillWriter; 16];
-            mutable stack_a: [u64; 17];
-            mutable stack_b: [u64; 17];
-            mutable stack_d: [u64; 17];
             let inner: SelectedSpillExpressionOutcome = verify_selected_spill_and_expression_slice(
                 blocks,
                 block_count,
                 entry_block,
                 last_stores,
-                @mutable spill_entries[..],
+                spill_entries,
                 reload_block,
                 stores_in_reload_block,
                 store_count,
@@ -898,19 +902,19 @@ public machine verify_selected_control_spill_and_expression_equivalence(
                 operands,
                 operand_count,
                 target_operand_index,
-                @expr_arena.nodes[..],
-                expr_arena.count,
+                expr_nodes,
+                expr_count,
                 lhs_expr_id,
                 rhs_expr_id,
-                |sel_exprs|::MAX_EQ_DEPTH,
-                131071u64,
-                @mutable stack_a[..],
-                @mutable stack_b[..],
-                @mutable stack_d[..]
+                max_eq_depth,
+                max_eq_steps,
+                stack_a,
+                stack_b,
+                stack_d
             );
             SelectedSpillExpressionOutcome {
                 status: inner.status,
-                control_status: graph.status,
+                control_status: graph_status,
                 spill_writer_status: inner.spill_writer_status,
                 resolved_store_id: inner.resolved_store_id,
                 operand_status: inner.operand_status,

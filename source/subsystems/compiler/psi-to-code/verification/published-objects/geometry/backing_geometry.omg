@@ -2,12 +2,6 @@
 // and stage 04 target operations.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/backing_geometry.rs` 1:1.
 
-public const MAX_BG_BLOCKS: u64 = 16u64;
-public const MAX_BG_OPS: u64 = 32u64;
-public const MAX_BG_CLAIMS: u64 = 8u64;
-public const MAX_BG_OBLIGATIONS: u64 = 8u64;
-public const MAX_BG_WORK: u64 = 32u64;
-
 public const ACCESS_OWNED: u8 = 0u8;
 public const ACCESS_SHARED_BORROW: u8 = 1u8;
 public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
@@ -477,110 +471,109 @@ public machine verify_ram_backing_geometry(
     }
 }
 
-machine bg_small_on_stack(
-    stack_m: @[u32],
-    stack_o: @[u32],
-    top: u64,
-    mask: u32,
-    offset: u32,
-    frame_index: u64
-) -> bool8
-    requires top <= stack_m.length && top <= stack_o.length && frame_index <= top
-    terminates by top - frame_index
-{
-    let outcome: bool8 = match frame_index < top {
-        true ->
-            match stack_m[frame_index] == mask && stack_o[frame_index] == offset {
-                true -> true,
-                false -> bg_small_on_stack(stack_m, stack_o, top, mask, offset, frame_index + 1u64)
-            },
-        false -> false
-    };
-    outcome
+public data OriginWalkFrame [copy] {
+    machine_id: u32;
+    origin_id: u32;
+    cursor: u64;
+    had_incoming: bool8;
 }
 
-machine bg_small_dfs(
-    entry_machine: u32,
-    edges: @[IncomingOriginEdge],
-    stack_m: @mutable [u32],
-    stack_o: @mutable [u32],
-    stack_edge: @mutable [u64],
-    stack_had_in: @mutable [bool8],
+machine origin_on_path(
+    frames: @[OriginWalkFrame],
     top: u64,
-    steps: u64
+    machine_id: u32,
+    origin_id: u32,
+    index: u64
+) -> bool8
+    requires index <= top && top <= frames.length
+    terminates by top - index
+{
+    transition {
+        index >= top -> false,
+        frames[index].machine_id == machine_id && frames[index].origin_id == origin_id -> true,
+        _ -> origin_on_path(frames, top, machine_id, origin_id, index + 1u64)
+    }
+}
+
+// Only completed substitutions may be reused. A back edge to an active
+// substitution still rejects the whole proof, even after a local witness.
+public machine verify_incoming_origin_closure(
+    entry_machine: u32,
+    start_machine: u32,
+    start_origin_id: u32,
+    edges: @[IncomingOriginEdge],
+    frames: @mutable [OriginWalkFrame],
+    completed: @mutable [u8]
 ) -> u8
-    requires stack_m.length >= MAX_BG_WORK
-        && stack_o.length >= MAX_BG_WORK
-        && stack_edge.length >= MAX_BG_WORK
-        && stack_had_in.length >= MAX_BG_WORK
-        && top <= MAX_BG_WORK
-        && steps <= 256u64
-    terminates by 256u64 - steps
+    reaches none
 {
     let outcome: u8 = match {
-        top == 0u64 -> BG_OK,
-        steps >= 256u64 -> BG_ERR_CYCLIC_ORIGIN,
+        start_machine == entry_machine -> BG_ERR_ENTRY_UNCLOSED,
+        frames.length == 0u64 || completed.length < edges.length -> BG_ERR_CAPACITY,
         _ -> {
-            let field_value: u64 = top - 1u64;
-            let current_m: u32 = stack_m[field_value];
-            let current_o: u32 = stack_o[field_value];
-            let e_idx: u64 = stack_edge[field_value];
-            match {
-                current_m == entry_machine -> BG_ERR_ENTRY_UNCLOSED,
-                e_idx >= edges.length && !stack_had_in[field_value] -> BG_ERR_NO_INCOMING_CALLERS,
-                e_idx >= edges.length -> bg_small_dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, field_value, steps + 1u64),
-                _ -> {
-                    stack_edge[field_value] = e_idx + 1u64;
-                    let edge: IncomingOriginEdge = edges[e_idx];
-                    match edge.callee == current_m && edge.callee_origin_id == current_o {
-                        false -> bg_small_dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, top, steps + 1u64),
-                        true -> {
-                            stack_had_in[field_value] = true;
-                            match {
-                                edge.caller_is_backing_local ->
-                                    bg_small_dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, top, steps + 1u64),
-                                bg_small_on_stack(@stack_m[..], @stack_o[..], top, edge.caller, edge.caller_origin_id, 0u64) -> BG_ERR_CYCLIC_ORIGIN,
-                                top >= MAX_BG_WORK -> BG_ERR_CYCLIC_ORIGIN,
-                                _ -> {
-                                    stack_m[top] = edge.caller;
-                                    stack_o[top] = edge.caller_origin_id;
-                                    stack_edge[top] = 0u64;
-                                    stack_had_in[top] = false;
-                                    bg_small_dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, top + 1u64, steps + 1u64)
-                                }
+            bg_zero_u8_step(completed, edges.length, 0u64);
+            frames[0u64] = OriginWalkFrame { machine_id: start_machine, origin_id: start_origin_id, .. };
+            walk(entry_machine, edges, frames, completed, 1u64, 0u64)
+        }
+    };
+    outcome
+
+    machine walk(
+        entry_machine: u32,
+        edges: @[IncomingOriginEdge],
+        frames: @mutable [OriginWalkFrame],
+        completed: @mutable [u8],
+        top: u64,
+        steps: u64
+    ) -> u8
+        requires top > 0u64 && top <= frames.length && edges.length <= completed.length
+        terminates by 18446744073709551615u64 - steps
+    {
+        let index: u64 = top - 1u64;
+        let frame: OriginWalkFrame = frames[index];
+        let next: u64 = frame.cursor;
+        let result_code: u8 = match {
+            frame.machine_id == entry_machine -> BG_ERR_ENTRY_UNCLOSED,
+            next >= edges.length && !frame.had_incoming -> BG_ERR_NO_INCOMING_CALLERS,
+            next >= edges.length && index == 0u64 -> BG_OK,
+            steps == 18446744073709551615u64 -> BG_ERR_CAPACITY,
+            next >= edges.length -> {
+                match index > 0u64 {
+                    false -> BG_ERR_CAPACITY,
+                    true -> {
+                        let resume: u64 = frames[index - 1u64].cursor;
+                        match resume > 0u64 && resume <= completed.length {
+                            false -> BG_ERR_CAPACITY,
+                            true -> {
+                                completed[resume - 1u64] = 1u8;
+                                walk(entry_machine, edges, frames, completed, index, steps + 1u64)
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> {
+                frames[index].cursor = next + 1u64;
+                let edge: IncomingOriginEdge = edges[next];
+                match edge.callee == frame.machine_id && edge.callee_origin_id == frame.origin_id {
+                    false -> walk(entry_machine, edges, frames, completed, top, steps + 1u64),
+                    true -> {
+                        frames[index].had_incoming = true;
+                        match {
+                            edge.caller_is_backing_local || completed[next] != 0u8 -> walk(entry_machine, edges, frames, completed, top, steps + 1u64),
+                            origin_on_path(@frames[..], top, edge.caller, edge.caller_origin_id, 0u64) -> BG_ERR_CYCLIC_ORIGIN,
+                            top >= frames.length -> BG_ERR_CAPACITY,
+                            _ -> {
+                                frames[top] = OriginWalkFrame { machine_id: edge.caller, origin_id: edge.caller_origin_id, .. };
+                                walk(entry_machine, edges, frames, completed, top + 1u64, steps + 1u64)
                             }
                         }
                     }
                 }
             }
-        }
-    };
-    outcome
-}
-
-// Mirrors `BackingGeometry::check_origin` caller-substitution closure over incoming calls:
-// rejects cycles, unclosed entry inputs, and borrowed formals with no incoming callers.
-public machine verify_incoming_origin_closure(
-    entry_machine: u32,
-    start_machine: u32,
-    start_origin_id: u32,
-    edges: @[IncomingOriginEdge]
-) -> u8 {
-    let outcome: u8 = match start_machine == entry_machine {
-        true -> BG_ERR_ENTRY_UNCLOSED,
-        false -> {
-            mutable stack_m: [u32; 32];
-            mutable stack_o: [u32; 32];
-            mutable stack_edge: [u64; 32];
-            mutable stack_had_in: [bool8; 32];
-            stack_m[0u64] = start_machine;
-            stack_o[0u64] = start_origin_id;
-            stack_edge[0u64] = 0u64;
-            stack_had_in[0u64] = false;
-            bg_small_dfs(entry_machine, edges, @mutable stack_m[..], @mutable stack_o[..], @mutable stack_edge[..], @mutable stack_had_in[..], 1u64, 0u64)
-        }
-    };
-    outcome
+        };
+        result_code
+    }
 }
 
 public const BG_ERR_CAPACITY: u8 = 10u8;
@@ -798,11 +791,11 @@ machine bg_origin_csr_step_edge(
                         edge.caller_is_backing_local != 0u32 -> bg_csr_continue(top),
                         !(caller_u < node_count) -> bg_csr_stop(BG_ERR_NO_INCOMING_CALLERS),
                         nodes[caller_u].machine_id == entry_machine -> bg_csr_stop(BG_ERR_ENTRY_UNCLOSED),
-                        state [caller_u] == 1u8 -> bg_csr_stop(BG_ERR_CYCLIC_ORIGIN),
-                        state [caller_u] == 2u8 -> bg_csr_continue(top),
+                        state[caller_u] == 1u8 -> bg_csr_stop(BG_ERR_CYCLIC_ORIGIN),
+                        state[caller_u] == 2u8 -> bg_csr_continue(top),
                         !(top < node_count) -> bg_csr_stop(BG_ERR_CYCLIC_ORIGIN),
                         _ -> {
-                            state [caller_u] = 1u8;
+                            state[caller_u] = 1u8;
                             stack[top] = OriginDfsFrame {
                                 node_idx: edge.caller_node,
                                 edge_cursor: offsets[caller_u],
@@ -850,7 +843,7 @@ machine bg_origin_dfs_csr_step(
                     let step: BgCsrStepOut = match {
                         frame.edge_cursor >= end_edge && frame.had_incoming == 0u32 -> bg_csr_stop(BG_ERR_NO_INCOMING_CALLERS),
                         frame.edge_cursor >= end_edge -> {
-                            state [unit_value] = 2u8;
+                            state[unit_value] = 2u8;
                             bg_csr_continue(field_value)
                         },
                         _ -> bg_origin_csr_step_edge(entry_machine, node_count, nodes, edges, offsets, edge_order, state, stack, field_value, frame, top)

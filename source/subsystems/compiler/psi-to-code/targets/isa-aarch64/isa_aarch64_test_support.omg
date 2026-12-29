@@ -237,7 +237,7 @@ public machine check_address_round_trip(
     crashes? Trap
 {
     let range_value: |offsets|::AppendBytesResult = |offsets|::append_address_bytes(buffer, 0u64, destination, base, offset);
-    assert_true(range_value.ok && range_value.next_len == |offsets|::address_word_count_for(destination, base, offset) * 4u64 && range_value.next_len <= (|offsets|::MAX_ADDRESS_BYTES as u64));
+    assert_true(range_value.ok && range_value.next_len == |offsets|::address_word_count_for(destination, base, offset) * 4u64 && range_value.next_len <= (|offsets|::ADDRESS_SEQUENCE_BYTE_BOUND as u64));
     let decoded: |inspection|::OptU64 = |inspection|::decode_address_bytes(@buffer[0u64..range_value.next_len], destination, base);
     assert_true(decoded.some && decoded.value == offset);
 }

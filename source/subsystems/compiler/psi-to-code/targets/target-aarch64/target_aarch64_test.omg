@@ -436,10 +436,10 @@ public machine test_form_effects(
     assert_true(|form_effects|::address_word_count(4096u64) == 1u64);
     assert_true(|form_effects|::address_word_count(4097u64) == 2u64);
     assert_true(|form_effects|::address_word_count(16773120u64) == 1u64);
-    assert_true(|form_effects|::address_word_count(4294967295u64) * 4u64 == |form_effects|::MAX_ADDRESS_BYTES as u64);
-    assert_true((|form_effects|::non_aliasing_page_step_word_count(4294967295u64 >> 12u64) + 5u64) * 4u64 == |form_effects|::MAX_FPCR_SEQUENCE_BYTES as u64);
-    assert_true((|form_effects|::non_aliasing_page_step_word_count(4294967295u64 >> 12u64) + 1u64) * 4u64 == |form_effects|::MAX_STORE64_BYTES as u64);
-    assert_true(|form_effects|::MAX_FPCR_SEQUENCE_BYTES == 32u16 && |form_effects|::MAX_STORE64_BYTES == 16u16);
+    assert_true(|form_effects|::address_word_count(4294967295u64) * 4u64 == |form_effects|::ADDRESS_SEQUENCE_BYTE_BOUND as u64);
+    assert_true((|form_effects|::non_aliasing_page_step_word_count(4294967295u64 >> 12u64) + 5u64) * 4u64 == |form_effects|::FPCR_SEQUENCE_BYTE_BOUND as u64);
+    assert_true((|form_effects|::non_aliasing_page_step_word_count(4294967295u64 >> 12u64) + 1u64) * 4u64 == |form_effects|::STORE64_SEQUENCE_BYTE_BOUND as u64);
+    assert_true(|form_effects|::FPCR_SEQUENCE_BYTE_BOUND == 32u16 && |form_effects|::STORE64_SEQUENCE_BYTE_BOUND == 16u16);
     assert_true(|form_effects|::non_aliasing_address_word_count(0u64) == 1u64);
     assert_true(|form_effects|::non_aliasing_address_word_count(0x00ff_ffffu64) == 2u64);
     assert_true(|form_effects|::non_aliasing_address_word_count(0x0100_0000u64) == 2u64);
@@ -543,7 +543,7 @@ public machine test_form_effects(
     assert_true(fsave.memory_effect == |form_effects|::MEM_WRITE_FRAME_STORAGE && fsave.effects.defs.len == 0u8);
     assert_true(frest.memory_effect == |form_effects|::MEM_READ_FRAME_STORAGE && frest.effects.defs.len == 1u8 && frest.effects.defs.units[0u64] == |form_effects|::UNIT_FPCR);
     assert_true(frest.effects.memory_sp_or_ptr == |form_effects|::VIEW_SP && frest.effects.memory_bytes == 8u16);
-    assert_true(frest.size.minimum_bytes == 8u16 && frest.size.maximum_bytes == |form_effects|::MAX_FPCR_SEQUENCE_BYTES);
+    assert_true(frest.size.minimum_bytes == 8u16 && frest.size.maximum_bytes == |form_effects|::FPCR_SEQUENCE_BYTE_BOUND);
 
     // Float result policy and IEEE float arithmetic.
     let fpt: |form_effects|::FormEffectDeclaration = |form_effects|::float_result_policy_declaration(|float_sizes|::FLOAT_POLICY_TRAPPING, 1u8, 32u32);

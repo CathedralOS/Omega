@@ -312,6 +312,8 @@ public machine test_backing_geometry_and_cleanup_sites()
     require_true(|backing_geometry|::verify_ram_backing_geometry(valid_geometry, @zero_align_slots[..]) == |backing_geometry|::BG_ERR_GEOMETRY_MISMATCH);
 
     // 5. Incoming-call closure: entry fast-path, valid chain, and cycle rejection.
+    mutable origin_frames: [|backing_geometry|::OriginWalkFrame; 3];
+    mutable completed_origins: [u8; 2];
     let valid_origin_edges: [|backing_geometry|::IncomingOriginEdge; 2] = [
         |backing_geometry|::IncomingOriginEdge {
             callee: 3u32,
@@ -328,8 +330,22 @@ public machine test_backing_geometry_and_cleanup_sites()
             caller_is_backing_local: true
         }
     ];
-    require_true(|backing_geometry|::verify_incoming_origin_closure(1u32, 1u32, 1u32, @valid_origin_edges[..]) == |backing_geometry|::BG_ERR_ENTRY_UNCLOSED);
-    require_true(|backing_geometry|::verify_incoming_origin_closure(1u32, 3u32, 1u32, @valid_origin_edges[..]) == |backing_geometry|::BG_OK);
+    require_true(|backing_geometry|::verify_incoming_origin_closure(
+        1u32,
+        1u32,
+        1u32,
+        @valid_origin_edges[..],
+        @mutable origin_frames[..],
+        @mutable completed_origins[..]
+    ) == |backing_geometry|::BG_ERR_ENTRY_UNCLOSED);
+    require_true(|backing_geometry|::verify_incoming_origin_closure(
+        1u32,
+        3u32,
+        1u32,
+        @valid_origin_edges[..],
+        @mutable origin_frames[..],
+        @mutable completed_origins[..]
+    ) == |backing_geometry|::BG_OK);
     let cyclic_origin_edges: [|backing_geometry|::IncomingOriginEdge; 2] = [
         |backing_geometry|::IncomingOriginEdge {
             callee: 3u32,
@@ -346,7 +362,14 @@ public machine test_backing_geometry_and_cleanup_sites()
             ..
         }
     ];
-    require_true(|backing_geometry|::verify_incoming_origin_closure(1u32, 3u32, 1u32, @cyclic_origin_edges[..]) == |backing_geometry|::BG_ERR_CYCLIC_ORIGIN);
+    require_true(|backing_geometry|::verify_incoming_origin_closure(
+        1u32,
+        3u32,
+        1u32,
+        @cyclic_origin_edges[..],
+        @mutable origin_frames[..],
+        @mutable completed_origins[..]
+    ) == |backing_geometry|::BG_ERR_CYCLIC_ORIGIN);
 }
 
 public machine test_verify_published_objects_abis_and_gates()

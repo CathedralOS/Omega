@@ -22,7 +22,7 @@ public const RET_STRUCTURAL: u8 = 2u8;
 public const CORO_DONE_AND_RETURNED_PACKED_U64: u64 = 0x00000000FFFFFFFFu64;
 
 // Upper bound leaving headroom for checked offset accumulation without u64 wraparound.
-const MAX_SAFE_OFFSET_ACC: u64 = 0x7FFFFFFFFFFFFFFFu64;
+const I64_OFFSET_LIMIT: u64 = 0x7FFFFFFFFFFFFFFFu64;
 
 public data ProjectionStep [copy] {
     kind: u8;
@@ -102,10 +102,6 @@ machine wasm_op_addr_load(
     }
 }
 
-// Upper bound on fixed index and stride operands so `fixed_index * stride`
-// fits provably within `MAX_SAFE_OFFSET_ACC` under interval arithmetic.
-const MAX_FIXED_INDEX_FACTOR: u64 = 0x7FFFFFFFu64;
-
 machine emit_runtime_index_base(
     output_operations: @mutable [|atomics_and_memory64|::WasmOp],
     cursor: u64,
@@ -114,13 +110,13 @@ machine emit_runtime_index_base(
     is_indirect_view: bool8,
     inline_data_offset: u64
 ) -> |atomics_and_memory64|::EmitStreamResult
-    requires cursor <= output_operations.length && offset_acc <= MAX_SAFE_OFFSET_ACC
+    requires cursor <= output_operations.length && offset_acc <= I64_OFFSET_LIMIT
     ensures result.count <= output_operations.length
 {
     let outcome: |atomics_and_memory64|::EmitStreamResult = match is_indirect_view {
         true -> push_op(output_operations, cursor, wasm_op_addr_load(offset_acc, is_memory64)),
         _ ->
-            match inline_data_offset <= MAX_SAFE_OFFSET_ACC - offset_acc {
+            match inline_data_offset <= I64_OFFSET_LIMIT - offset_acc {
                 false -> |atomics_and_memory64|::EmitStreamResult { ok: false, count: cursor },
                 _ -> {
                     let total_offset: u64 = offset_acc + inline_data_offset;
@@ -147,12 +143,12 @@ machine emit_single_projection_step(
     is_memory64: bool8,
     step: ProjectionStep
 ) -> ProjectionEmitResult
-    requires cursor <= output_operations.length && offset_acc <= MAX_SAFE_OFFSET_ACC
-    ensures result.count <= output_operations.length && result.final_offset <= MAX_SAFE_OFFSET_ACC
+    requires cursor <= output_operations.length && offset_acc <= I64_OFFSET_LIMIT
+    ensures result.count <= output_operations.length && result.final_offset <= I64_OFFSET_LIMIT
 {
     let outcome: ProjectionEmitResult = match step.kind == PROJ_FIELD {
         true -> {
-            match step.field_offset <= MAX_SAFE_OFFSET_ACC - offset_acc {
+            match step.field_offset <= I64_OFFSET_LIMIT - offset_acc {
                 false -> ProjectionEmitResult { ok: false, count: cursor, final_offset: offset_acc },
                 _ -> ProjectionEmitResult {
                         ok: true,
@@ -164,12 +160,13 @@ machine emit_single_projection_step(
         _ -> {
             match step.kind == PROJ_FIXED_INDEX {
                 true -> {
-                    match step.fixed_index <= MAX_FIXED_INDEX_FACTOR && step.stride <= MAX_FIXED_INDEX_FACTOR {
+                    match step.stride == 0u64 || step.fixed_index <= I64_OFFSET_LIMIT / step.stride {
                         false -> ProjectionEmitResult { ok: false, count: cursor, final_offset: offset_acc },
                         _ -> {
-                            let element_offset: u64 = step.fixed_index * step.stride;
-                            match step.is_indirect_view {
-                                true -> {
+                            let element_offset: u64 = step.fixed_index *% step.stride;
+                            match {
+                                element_offset > I64_OFFSET_LIMIT -> ProjectionEmitResult { ok: false, count: cursor, final_offset: offset_acc },
+                                step.is_indirect_view -> {
                                     // Fold accumulated offset directly into the indirect view pointer load.
                                     let r_ld: |atomics_and_memory64|::EmitStreamResult = push_op(
                                         output_operations,
@@ -182,11 +179,11 @@ machine emit_single_projection_step(
                                     }
                                 },
                                 _ -> {
-                                    match step.inline_data_offset <= MAX_SAFE_OFFSET_ACC - offset_acc {
+                                    match step.inline_data_offset <= I64_OFFSET_LIMIT - offset_acc {
                                         false -> ProjectionEmitResult { ok: false, count: cursor, final_offset: offset_acc },
                                         _ -> {
                                             let base_offset: u64 = offset_acc + step.inline_data_offset;
-                                            match element_offset <= MAX_SAFE_OFFSET_ACC - base_offset {
+                                            match element_offset <= I64_OFFSET_LIMIT - base_offset {
                                                 false -> ProjectionEmitResult { ok: false, count: cursor, final_offset: offset_acc },
                                                 _ -> ProjectionEmitResult {
                                                         ok: true,
@@ -248,7 +245,7 @@ machine emit_single_projection_step(
                         _ -> {
                             match step.kind == PROJ_REFERENT {
                                 true -> {
-                                    match step.ref_addr_offset <= MAX_SAFE_OFFSET_ACC - offset_acc {
+                                    match step.ref_addr_offset <= I64_OFFSET_LIMIT - offset_acc {
                                         false -> ProjectionEmitResult { ok: false, count: cursor, final_offset: offset_acc },
                                         _ -> {
                                             // Fold accumulated offset + reference_layout.address_byte_offset directly into one load.
@@ -280,7 +277,7 @@ machine emit_projection_steps_loop(
     steps: @[ProjectionStep],
     step_index: u64
 ) -> ProjectionEmitResult
-    requires cursor <= output_operations.length && offset_acc <= MAX_SAFE_OFFSET_ACC && step_index <= steps.length
+    requires cursor <= output_operations.length && offset_acc <= I64_OFFSET_LIMIT && step_index <= steps.length
     ensures result.count <= output_operations.length
     terminates by steps.length - step_index
 {

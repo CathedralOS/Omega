@@ -2,9 +2,6 @@
 // matrices, byte-stream mutation helpers, and shared machine-effect vocabulary
 // from `source-rust/subsystems/compiler/psi-to-code/tests/isa-conformance/src/lib.rs`.
 
-public const MAX_STREAM_BYTES: u64 = 32u64;
-public const MAX_REGISTER_VIEWS: u64 = 8u64;
-
 public const ARCH_X86_64: u8 = 1u8;
 public const ARCH_AARCH64: u8 = 2u8;
 
@@ -54,13 +51,11 @@ public const CONSTRAINT_FAMILY_SYSTEM_CALL: u8 = 1u8;
 
 public const CONFORMANCE_OK: u32 = 0u32;
 
-public data ByteStream [copy] {
-    bytes: [u8; 32];
-    length: u64;
-}
-
-public data RegisterViewList [copy] {
-    views: [u16; 8];
+// Each supported instruction has either no implicit register effect,
+// one register, or an ordered pair. Syscall operands use a separate slice.
+public data RegisterViews [copy] {
+    first: u16;
+    second: u16;
     count: u64;
 }
 
@@ -86,7 +81,7 @@ public data MachineEncodedEffects [copy] {
     memory: MachineEncodedMemoryEffect;
     stack: MachineEncodedStackEffect;
     trap: u8;
-    implicit_unit_clobbers: RegisterViewList;
+    implicit_unit_clobbers: RegisterViews;
 }
 
 public data ConformanceVerdict [copy] {
@@ -166,84 +161,60 @@ public machine saturating_add_u64(
     }
 }
 
-public machine byte_stream_empty(
-) -> ByteStream
+public machine copy_stream(
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8
     reaches none
 {
-    ByteStream {
-        bytes: [
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8
-        ],
-        length: 0u64
+    transition input.length <= output.length {
+        false -> false,
+        true -> copy(input, output, 0u64)
     }
-}
 
-public machine byte_stream_from_slice(
-    input: @[u8]
-) -> ByteStream
-    reaches none
-{
-    mutable output: ByteStream = byte_stream_empty();
-    let copy_length: u64 = match input.length <= MAX_STREAM_BYTES {
-        true -> input.length,
-        false -> MAX_STREAM_BYTES
-    };
-    copy_bytes(input, 0u64, copy_length, @mutable output);
-    output
-
-    machine copy_bytes(
+    machine copy(
         source: @[u8],
-        byte_index: u64,
-        total_bytes: u64,
-        destination: @mutable ByteStream
-    )
-        reaches none
-        requires byte_index <= total_bytes && total_bytes <= source.length && total_bytes <= MAX_STREAM_BYTES
-        terminates by total_bytes - byte_index
+        destination: @mutable [u8],
+        index: u64
+    ) -> bool8
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index
     {
-        match byte_index < total_bytes {
-            false -> {
-                destination.length = total_bytes;
-            },
+        let done: bool8 = match index < source.length {
+            false -> true,
             true -> {
-                destination.bytes[byte_index] = source[byte_index];
-                copy_bytes(source, byte_index + 1u64, total_bytes, destination)
+                destination[index] = source[index];
+                copy(source, destination, index + 1u64)
             }
         };
+        done
     }
 }
 
 public machine byte_streams_equal(
-    left: ByteStream,
-    right: ByteStream
+    left: @[u8],
+    right: @[u8]
 ) -> bool8
     reaches none
 {
-    transition left.length == right.length && left.length <= MAX_STREAM_BYTES {
+    transition left.length == right.length {
         false -> false,
-        true -> compare_bytes(left, right, 0u64, left.length)
+        true -> compare(left, right, 0u64)
     }
 
-    machine compare_bytes(
-        first: ByteStream,
-        second: ByteStream,
-        byte_index: u64,
-        total_bytes: u64
+    machine compare(
+        first: @[u8],
+        second: @[u8],
+        index: u64
     ) -> bool8
-        reaches none
-        requires byte_index <= total_bytes && total_bytes <= MAX_STREAM_BYTES
-        terminates by total_bytes - byte_index
+        requires index <= first.length && first.length == second.length
+        terminates by first.length - index
     {
-        let outcome: bool8 = match byte_index < total_bytes {
-            false -> true,
-            true ->
-                match first.bytes[byte_index] == second.bytes[byte_index] {
-                    false -> false,
-                    true -> compare_bytes(first, second, byte_index + 1u64, total_bytes)
-                }
-        };
-        outcome
+        transition {
+            index == first.length -> true,
+            first[index] != second[index] -> false,
+            _ -> compare(first, second, index + 1u64)
+        }
     }
 }
 
@@ -287,159 +258,54 @@ public machine single_bit_mask_u8(
     outcome
 }
 
-public machine byte_stream_flip_bit(
-    stream: ByteStream,
+public machine flip_stream_bit(
+    stream: @mutable [u8],
     byte_index: u64,
     bit_index: u8
-) -> ByteStream
+) -> bool8
     reaches none
 {
-    mutable mutated: ByteStream = stream;
-    match byte_index < mutated.length && byte_index < MAX_STREAM_BYTES {
+    let changed: bool8 = match byte_index < stream.length && bit_index < 8u8 {
+        false -> false,
         true -> {
-            mutated.bytes[byte_index] = mutated.bytes[byte_index] ^ single_bit_mask_u8(bit_index);
-        },
-        false -> {}
-    };
-    mutated
-}
-
-public machine byte_stream_truncate(
-    stream: ByteStream,
-    new_length: u64
-) -> ByteStream
-    reaches none
-{
-    mutable truncated: ByteStream = stream;
-    match new_length <= truncated.length && new_length <= MAX_STREAM_BYTES {
-        true -> {
-            truncated.length = new_length;
-        },
-        false -> {}
-    };
-    truncated
-}
-
-public machine byte_stream_strip_first(
-    stream: ByteStream
-) -> ByteStream
-    reaches none
-{
-    mutable stripped: ByteStream = byte_stream_empty();
-    let outcome: ByteStream = match stream.length > 0u64 && stream.length <= MAX_STREAM_BYTES {
-        false -> stripped,
-        true -> {
-            let remaining: u64 = stream.length - 1u64;
-            shift_left(stream, 0u64, remaining, @mutable stripped);
-            stripped
+            stream[byte_index] = stream[byte_index] ^ single_bit_mask_u8(bit_index);
+            true
         }
     };
-    outcome
-
-    machine shift_left(
-        source: ByteStream,
-        write_index: u64,
-        total_bytes: u64,
-        destination: @mutable ByteStream
-    )
-        reaches none
-        requires write_index <= total_bytes && total_bytes < MAX_STREAM_BYTES
-        terminates by total_bytes - write_index
-    {
-        match write_index < total_bytes {
-            false -> {
-                destination.length = total_bytes;
-            },
-            true -> {
-                destination.bytes[write_index] = source.bytes[write_index + 1u64];
-                shift_left(source, write_index + 1u64, total_bytes, destination)
-            }
-        };
-    }
-}
-
-public machine byte_stream_append(
-    stream: ByteStream,
-    appended_byte: u8
-) -> ByteStream
-    reaches none
-{
-    mutable extended: ByteStream = stream;
-    match extended.length < MAX_STREAM_BYTES {
-        true -> {
-            let write_slot: u64 = extended.length;
-            extended.bytes[write_slot] = appended_byte;
-            extended.length = write_slot + 1u64;
-        },
-        false -> {}
-    };
-    extended
+    changed
 }
 
 public machine register_view_list_empty(
-) -> RegisterViewList
+) -> RegisterViews
     reaches none
 {
-    RegisterViewList {
-        views: [0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16],
-        count: 0u64
-    }
+    RegisterViews { .. }
 }
 
 public machine register_view_list_one(
     first_view: u16
-) -> RegisterViewList
+) -> RegisterViews
     reaches none
 {
-    RegisterViewList {
-        views: [first_view, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16],
-        count: 1u64
-    }
+    RegisterViews { first: first_view, count: 1u64, .. }
 }
 
 public machine register_view_list_two(
     first_view: u16,
     second_view: u16
-) -> RegisterViewList
+) -> RegisterViews
     reaches none
 {
-    RegisterViewList {
-        views: [first_view, second_view, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16],
-        count: 2u64
-    }
+    RegisterViews { first: first_view, second: second_view, count: 2u64 }
 }
 
 public machine register_view_lists_equal(
-    left: RegisterViewList,
-    right: RegisterViewList
+    left: RegisterViews,
+    right: RegisterViews
 ) -> bool8
     reaches none
 {
-    transition left.count == right.count && left.count <= MAX_REGISTER_VIEWS {
-        false -> false,
-        true -> compare_views(left, right, 0u64, left.count)
-    }
-
-    machine compare_views(
-        first: RegisterViewList,
-        second: RegisterViewList,
-        view_index: u64,
-        total_views: u64
-    ) -> bool8
-        reaches none
-        requires view_index <= total_views && total_views <= MAX_REGISTER_VIEWS
-        terminates by total_views - view_index
-    {
-        let outcome: bool8 = match view_index < total_views {
-            false -> true,
-            true ->
-                match first.views[view_index] == second.views[view_index] {
-                    false -> false,
-                    true -> compare_views(first, second, view_index + 1u64, total_views)
-                }
-        };
-        outcome
-    }
+    left.count == right.count && left.count <= 2u64 && left.first == right.first && left.second == right.second
 }
 
 public machine memory_effect_none(

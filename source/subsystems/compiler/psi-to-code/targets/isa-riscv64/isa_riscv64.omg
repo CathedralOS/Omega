@@ -760,12 +760,13 @@ public machine riscv64_resolve_place_alias(
 
 public machine riscv64_fuse_map_vmacc(
     exprs: @mutable [|vsel|::RvVecExpr],
-    expr_count: u64
+    expr_count: u64,
+    use_counts: @mutable [u64]
 ) -> u64
-    requires expr_count <= exprs.length && expr_count <= |vsel|::MAX_RVV_VREGS
+    requires expr_count <= exprs.length && expr_count <= use_counts.length
     ensures result <= expr_count
 {
-    |vsel|::rv_fuse_map_vmacc(exprs, expr_count)
+    |vsel|::rv_fuse_map_vmacc(exprs, expr_count, use_counts)
 }
 
 public machine riscv64_select_rvv_loop_into(
@@ -777,18 +778,21 @@ public machine riscv64_select_rvv_loop_into(
     broadcasts: @[|vsel|::RvBroadcastSource],
     broadcast_count: u64,
     exprs: @[|vsel|::RvVecExpr],
-    expr_count: u64
+    expr_count: u64,
+    live: @mutable [bool8],
+    expression_virtual_registers: @mutable [u8]
 ) -> u64
     requires count <= out.length
         && place_count <= places.length
-        && place_count <= |vsel|::MAX_RVV_PLACES
+        && place_count <= |vsel|::RVV_POINTER_ARGUMENT_REGISTERS
         && broadcast_count <= broadcasts.length
         && broadcast_count <= 31u64
         && expr_count <= exprs.length
-        && expr_count <= |vsel|::MAX_RVV_VREGS
+        && expr_count <= live.length
+        && expr_count <= expression_virtual_registers.length
     ensures result <= out.length
 {
-    |vsel|::rv_select_rvv_loop_into(out, count, plan, places, place_count, broadcasts, broadcast_count, exprs, expr_count)
+    |vsel|::rv_select_rvv_loop_into(out, count, plan, places, place_count, broadcasts, broadcast_count, exprs, expr_count, live, expression_virtual_registers)
 }
 
 public machine riscv64_select_add_scaled_index_into(
@@ -1080,7 +1084,7 @@ public machine riscv64_select_call_site_into(
     has_sret: bool8,
     sret_local_slot: u64
 ) -> u64
-    requires count <= out.length && stack_bytes >= 0i64 && stack_bytes <= |csel|::MAX_CALL_STACK_BYTES
+    requires count <= out.length && stack_bytes >= 0i64
     ensures result <= out.length
 {
     |csel|::rv_select_call_site_into(out, count, callee_machine_id, stack_bytes, has_sret, sret_local_slot)
@@ -1118,7 +1122,7 @@ public machine riscv64_select_syscall_into(
     result_is_signed: bool8,
     bounds_label_id: u64
 ) -> u64
-    requires count <= out.length && buf_source_offset >= 0i64 && buf_source_offset <= |csel|::MAX_CALL_STACK_BYTES
+    requires count <= out.length && buf_source_offset >= 0i64
     ensures result <= out.length
 {
     |csel|::rv_select_syscall_into(

@@ -8,8 +8,7 @@
 use lowering/atomics_and_memory64.omg;
 use lowering/lower_activation.omg as lact;
 
-const MAX_SPILL_LOCALS: u64 = 0x0FFFFFFFu64;
-const MAX_SPILL_BASE_OFFSET: u64 = 0x7FFFFFFFFFFFFFFFu64;
+const I64_OFFSET_LIMIT: u64 = 0x7FFFFFFFFFFFFFFFu64;
 
 public data CoroParkHeaderSpec [copy] {
     ctrl_ptr_local: u32;
@@ -608,8 +607,8 @@ machine emit_local_spill_loop(
     index: u64
 ) -> |atomics_and_memory64|::EmitStreamResult
     requires cursor <= output_operations.length
-        && locals_offset <= MAX_SPILL_BASE_OFFSET
-        && extra_local_types.length <= MAX_SPILL_LOCALS
+        && locals_offset <= I64_OFFSET_LIMIT
+        && extra_local_types.length <= 0xFFFFFFFFu64
         && index <= extra_local_types.length
     ensures result.count <= output_operations.length
     terminates by extra_local_types.length - index
@@ -671,7 +670,7 @@ public machine emit_local_spill_insns(
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length
 {
-    transition locals_offset <= MAX_SPILL_BASE_OFFSET && extra_local_types.length <= MAX_SPILL_LOCALS {
+    transition locals_offset <= I64_OFFSET_LIMIT && extra_local_types.length <= 0xFFFFFFFFu64 {
         false -> |atomics_and_memory64|::EmitStreamResult { ok: false, count: start_cursor },
         _ -> emit_local_spill_loop(out_ops, start_cursor, ctrl_ptr_local, locals_offset, extra_local_types, 0u64)
     }
@@ -686,8 +685,8 @@ machine emit_local_restore_loop(
     index: u64
 ) -> |atomics_and_memory64|::EmitStreamResult
     requires cursor <= output_operations.length
-        && locals_offset <= MAX_SPILL_BASE_OFFSET
-        && extra_local_types.length <= MAX_SPILL_LOCALS
+        && locals_offset <= I64_OFFSET_LIMIT
+        && extra_local_types.length <= 0xFFFFFFFFu64
         && index <= extra_local_types.length
     ensures result.count <= output_operations.length
     terminates by extra_local_types.length - index
@@ -749,7 +748,7 @@ public machine emit_local_restore_insns(
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length
 {
-    transition locals_offset <= MAX_SPILL_BASE_OFFSET && extra_local_types.length <= MAX_SPILL_LOCALS {
+    transition locals_offset <= I64_OFFSET_LIMIT && extra_local_types.length <= 0xFFFFFFFFu64 {
         false -> |atomics_and_memory64|::EmitStreamResult { ok: false, count: start_cursor },
         _ -> emit_local_restore_loop(out_ops, start_cursor, ctrl_ptr_local, locals_offset, extra_local_types, 0u64)
     }

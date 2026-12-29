@@ -998,6 +998,9 @@ public machine test_wasm_structural_memory_layout_32_and_64(
     |wasm_test_support|::require_true(bufs.layout_fields[2u64].byte_offset == 4u64);
     |wasm_test_support|::require_true(bufs.layout_fields[3u64].byte_offset == 8u64);
 
+    let wide_array: |mlay|::FixedArrayLayout = |mlay|::fixed_array_layout(16777217u64, 131072u64, 65537u64);
+    |wasm_test_support|::require_true(wide_array.element_stride == 16908288u64 && wide_array.total_size == 16908288u64 * 65537u64);
+    |wasm_test_support|::require_true(|mlay|::fixed_array_layout(18446744073709551615u64, 2u64, 1u64).element_align == 0u64);
     let arr_lay: |mlay|::FixedArrayLayout = |mlay|::fixed_array_layout(16u64, 8u64, 3u64);
     |wasm_test_support|::require_true(arr_lay.total_size == 48u64 && arr_lay.element_stride == 16u64 && arr_lay.element_align == 8u64);
 
@@ -6345,6 +6348,16 @@ public machine test_zero_fixed_caps_vreg_export_large_module_and_arith_twins(
     mutable summary_output: [|atomics_and_memory64|::WasmOp; 6];
     let summary_ok: |arith|::ArithmeticSummaryOutcome = summarize_260_ops(@arithmetic_operations[..], @ranges[..], @pool[..], @mutable summary_output[..]);
     |wasm_test_support|::require_true(summary_ok.ok && summary_ok.len == 1u64 && summary_output[0u64].kind == |atomics_and_memory64|::OP_I64_ADD);
+    // A five-op suffix exceeds the former four-op limit. Reject short output.
+    arithmetic_operations[252u64] = arithmetic_operations[256u64];
+    arithmetic_operations[253u64] = arithmetic_operations[257u64];
+    arithmetic_operations[254u64] = arithmetic_operations[258u64];
+    arithmetic_operations[255u64] = |atomics_and_memory64|::wasm_op_i64(|atomics_and_memory64|::OP_I64_CONST, 7u64);
+    arithmetic_operations[256u64] = arithmetic_operations[258u64];
+    arithmetic_operations[257u64] = arithmetic_operations[255u64];
+    let long_summary: |arith|::ArithmeticSummaryOutcome = summarize_260_ops(@arithmetic_operations[..], @ranges[..], @pool[..], @mutable summary_output[..]);
+    |wasm_test_support|::require_true(long_summary.ok && long_summary.len == 5u64);
+    |wasm_test_support|::require_true(!summarize_260_ops(@arithmetic_operations[..], @ranges[..], @pool[..], @mutable summary_output[..4u64]).ok);
     // Negative twin: replace OP_RETURN with OP_UNREACHABLE -> rejected.
     arithmetic_operations[259u64] = |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_UNREACHABLE);
     |wasm_test_support|::require_true(!summarize_260_ops(@arithmetic_operations[..], @ranges[..], @pool[..], @mutable summary_output[..]).ok);

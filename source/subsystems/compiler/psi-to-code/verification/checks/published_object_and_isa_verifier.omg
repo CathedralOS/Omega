@@ -102,17 +102,13 @@ public data IsaConformanceInput [copy] {
     target_profile: u8;
     narrow_load_kind: |narrow_load|::SelectedLoadKind;
     narrow_load_alternative: |isa_conformance|::MachineAlternativeKey;
-    narrow_load_operands: |isa_conformance|::RegisterViewList;
+    narrow_load_operands: |isa_conformance|::RegisterViews;
     narrow_load_displacement: i64;
-    narrow_load_stream: |isa_conformance|::ByteStream;
     float_form: |float_policy|::FloatResultPolicyForm;
     float_roster: |float_policy|::FloatPolicyRegisterRoster;
-    float_stream: |isa_conformance|::ByteStream;
     check_float_mutations: bool8;
     check_linux_syscall: bool8;
-    syscall_views: |isa_conformance|::RegisterViewList;
     syscall_number: i64;
-    syscall_stream: |isa_conformance|::ByteStream;
 }
 
 public data RuntimePublicationCustodyInput [copy] {
@@ -416,7 +412,9 @@ machine verify_published_object_backing_geometry(
     input: PublishedObjectCustodyInput,
     resident_plans: @[|backing_geometry|::ResidentPlanRow],
     local_slots: @[|backing_geometry|::LocalAllocationSlot],
-    origin_edges: @[|backing_geometry|::IncomingOriginEdge]
+    origin_edges: @[|backing_geometry|::IncomingOriginEdge],
+    origin_frames: @mutable [|backing_geometry|::OriginWalkFrame],
+    completed_origins: @mutable [u8]
 ) -> DomainCheckResult {
     let resident_status: u8 = |backing_geometry|::verify_resident_backing_sorted(
         resident_plans,
@@ -435,7 +433,9 @@ machine verify_published_object_backing_geometry(
                         input.entry_machine,
                         input.origin_start_machine,
                         input.origin_start_id,
-                        origin_edges
+                        origin_edges,
+                        origin_frames,
+                        completed_origins
                     );
                     match closure_status != |backing_geometry|::BG_OK {
                         true -> domain_fail(PUB_OBJ_ERR_ORIGIN_CLOSURE, closure_status as u32),
@@ -456,6 +456,8 @@ public machine verify_published_object_custody(
     resident_plans: @[|backing_geometry|::ResidentPlanRow],
     local_slots: @[|backing_geometry|::LocalAllocationSlot],
     origin_edges: @[|backing_geometry|::IncomingOriginEdge],
+    origin_frames: @mutable [|backing_geometry|::OriginWalkFrame],
+    completed_origins: @mutable [u8],
     upstream_tokens: @mutable [|fact_transport|::ExactOperationTokenRecord],
     upstream_count: u64,
     downstream_tokens: @[|fact_transport|::ExactOperationTokenRecord],
@@ -472,7 +474,14 @@ public machine verify_published_object_custody(
     let outcome: DomainCheckResult = match !metadata_verdict.passed {
         true -> metadata_verdict,
         false -> {
-            let geometry_verdict: DomainCheckResult = verify_published_object_backing_geometry(input, resident_plans, local_slots, origin_edges);
+            let geometry_verdict: DomainCheckResult = verify_published_object_backing_geometry(
+                input,
+                resident_plans,
+                local_slots,
+                origin_edges,
+                origin_frames,
+                completed_origins
+            );
             match !geometry_verdict.passed {
                 true -> geometry_verdict,
                 false -> {
@@ -501,6 +510,8 @@ public machine verify_published_object_custody(
 machine verify_isa_effects_and_syscall(
     input: IsaConformanceInput,
     architecture: u8,
+    syscall_views: @[u16],
+    syscall_stream: @[u8],
     syscall_accesses: @[u8],
     effect_declarations: @[|system_call|::MachineEffectDeclaration]
 ) -> DomainCheckResult {
@@ -515,10 +526,10 @@ machine verify_isa_effects_and_syscall(
         true -> {
             let syscall_encoding: |system_call|::SystemCallEncoding = |system_call|::validate_system_call(
                 input.target_profile,
-                input.syscall_views,
+                syscall_views,
                 syscall_accesses,
                 input.syscall_number,
-                input.syscall_stream
+                syscall_stream
             );
             match !syscall_encoding.ok {
                 true -> domain_fail(ISA_ERR_SYSCALL_INVALID, input.target_profile as u32),
@@ -532,6 +543,10 @@ machine verify_isa_effects_and_syscall(
 // Fail-closed ISA conformance verification composing `psi_to_native_isa_conformance`.
 public machine verify_isa_conformance_descriptors(
     input: IsaConformanceInput,
+    narrow_load_stream: @[u8],
+    float_stream: @[u8],
+    syscall_views: @[u16],
+    syscall_stream: @[u8],
     syscall_accesses: @[u8],
     effect_declarations: @[|system_call|::MachineEffectDeclaration]
 ) -> DomainCheckResult {
@@ -545,7 +560,7 @@ public machine verify_isa_conformance_descriptors(
                 input.narrow_load_alternative,
                 input.narrow_load_operands,
                 input.narrow_load_displacement,
-                input.narrow_load_stream
+                narrow_load_stream
             );
             match !narrow_footprint.ok {
                 true -> domain_fail(ISA_ERR_NARROW_LOAD_INVALID, architecture as u32),
@@ -554,11 +569,11 @@ public machine verify_isa_conformance_descriptors(
                         architecture,
                         input.float_form,
                         input.float_roster,
-                        input.float_stream
+                        float_stream
                     );
                     match !float_exact.passed {
                         true -> domain_fail(ISA_ERR_FLOAT_POLICY_STREAM, float_exact.failure_code),
-                        false -> verify_isa_effects_and_syscall(input, architecture, syscall_accesses, effect_declarations)
+                        false -> verify_isa_effects_and_syscall(input, architecture, syscall_views, syscall_stream, syscall_accesses, effect_declarations)
                     }
                 }
             }

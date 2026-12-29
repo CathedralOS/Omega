@@ -199,7 +199,7 @@ machine encode_function(
 {
     scratch[0] = 1;
     scratch[1] = |validator|::COMP_TYPE_TAG_FUNC;
-    let outcome: |leb128|::EncodeResult = match signature.count <= sig_parameters.length && signature.count <= |iface|::MAX_FLAT_PARAMS {
+    let outcome: |leb128|::EncodeResult = match signature.count <= sig_parameters.length && signature.count <= |iface|::CANONICAL_DIRECT_PARAMETER_LIMIT {
         false -> |leb128|::EncodeResult { status: |codec|::CODEC_ERR_INVALID_ENCODING, .. },
         true -> {
             let count: |leb128|::EncodeResult = |leb128|::encode_u32(@mutable scratch[..], 2, signature.count as u32);

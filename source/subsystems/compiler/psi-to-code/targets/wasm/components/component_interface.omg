@@ -8,7 +8,7 @@ use components/wit_kebab_and_render.omg;
 use lowering/memory_layout.omg as layout;
 
 // Canonical ABI flat signatures have at most sixteen parameters.
-const MAX_FLAT_PARAMS: u64 = 16;
+const CANONICAL_DIRECT_PARAMETER_LIMIT: u64 = 16;
 
 data Scalar [copy] {
     primitive: u8;

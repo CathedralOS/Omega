@@ -3,13 +3,11 @@
 selected-instruction expression algebra and operand extraction:
 - `source-rust/subsystems/compiler/psi-to-code/verification/installation-admission/src/selected/expressions.rs`
 
-Uses a flat arena of `ExprNode` records (`[ExprNode; 32]`) with zero dynamic
+Uses caller-owned slices of `ExprNode` records with zero dynamic
 allocation, zero throwaway constant nodes during identity checks, and
 structurally total recursion (`terminates by`, zero `terminates?`).
 */
 
-public const MAX_NODES: u64 = 32;
-public const MAX_EQ_DEPTH: u64 = 16;
 public const U32_MAX: u64 = 4294967295;
 public const U64_MAX_VAL: u64 = 18446744073709551615;
 
@@ -58,11 +56,6 @@ public data ExprNode [copy] {
     provenance_instr: u64;
     left: u64;
     right: u64;
-}
-
-public data ExprArena [copy] {
-    count: u64;
-    nodes: [ExprNode; 32];
 }
 
 public data ExprRef [copy] {
