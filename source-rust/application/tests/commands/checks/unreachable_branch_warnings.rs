@@ -63,10 +63,13 @@ fn a_relational_contradiction_names_both_values() {
 }
 
 #[test]
-fn a_match_arm_contradicting_the_entry_requirement_warns() {
+fn a_saved_boolean_transition_arm_contradicting_the_entry_requirement_warns() {
     assert_one_warning(
         "source-rust/application/tests/fixtures/contracts/pass/contradictory_boolean_match_arm_exit",
-        &["the `false` arm of a match", "count >= 10"],
+        &[
+            "the `false` arm of a transition in machine `pick`",
+            "count >= 10",
+        ],
     );
 }
 
