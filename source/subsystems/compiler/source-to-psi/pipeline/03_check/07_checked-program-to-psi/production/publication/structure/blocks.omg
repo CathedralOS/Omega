@@ -357,11 +357,12 @@ machine translate_block(
                                     program,
                                     lowered_block.term_target_true,
                                     jump_type
-                                ))) || (!structural && source_first_struct < workspace.input.struct_op_count && !|cleanup|::jump_discards(
+                                ))) || (source_first_struct < workspace.input.struct_op_count && !|cleanup|::jump_discards_for_edge(
                                     @mutable workspace.input,
                                     @mutable arenas.ownership,
                                     source_first_operation,
-                                    output_block_slot
+                                    output_block_slot,
+                                    structural
                                 )) || !|cleanup|::carry(@mutable workspace.input, @roots, @mutable arenas.ownership, output_block_slot, target_block) {
                                 true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                                 false ->

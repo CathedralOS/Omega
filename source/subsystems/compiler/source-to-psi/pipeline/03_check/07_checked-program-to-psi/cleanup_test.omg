@@ -4,6 +4,8 @@ use production/values/structural_joins.omg as joins;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use cleanup.omg;
+use production/type_requirements.omg;
+use production/publication/structure/crash_routes.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
@@ -432,8 +434,9 @@ public machine projected_move_settles_residuals()
     mutable flow: |cleanup|::ParameterFlow = make_flow();
     let return_discards_succeeded: bool8 = |cleanup|::return_discards(@mutable input, @roots, @mutable flow, 0, 0, 0, false);
     |cleanup|::release(move flow);
-    check(return_discards_succeeded && input.cleanup_action_count == 2 && input.path_seg_count == 3);
+    check(return_discards_succeeded && input.cleanup_action_count == 3 && input.path_seg_count == 3);
     check(input.cleanup_actions[0].first_seg == 1 && input.cleanup_actions[1].first_seg == 2);
+    check(input.cleanup_actions[2].tag == 4 && input.cleanup_actions[2].place_id == 1);
     check(input.path_segs[1].u64_a == 3 && input.path_segs[2].u64_a == 1);
 }
 
@@ -469,7 +472,8 @@ public machine projected_move_through_join()
         }
     };
     check(|cleanup|::return_discards(@mutable input, @successor, @mutable flow, 1, 2, 1, false));
-    check(input.cleanup_action_count == 2 && input.path_seg_count == 4);
+    check(input.cleanup_action_count == 3 && input.path_seg_count == 4);
+    check(input.cleanup_actions[2].tag == 4 && input.cleanup_actions[2].place_id == 1);
     check(input.path_segs[2].u64_a == 3 && input.path_segs[3].u64_a == 1);
     input.struct_args[2] = |codec|::PublishedStructArg { place_id: 1, access: |tags|::ACCESS_OWNED, .. };
     input.struct_arg_count = 3;
@@ -1540,6 +1544,517 @@ public machine linear_crash_and_released_view_twins()
 
             |cleanup|::release(move view_flow);
             |cleanup|::release(move flow);
+            |ir|::lowered_program_release(move program);
+        }
+    };
+}
+
+// Projected affine custody twins (`match_projected_product_custody`):
+// - Positive twin 1: inherited affine pair partially moved on a jump arm settles
+//   with `[DiscardResidual, RetireHome]` via `carry` (`settle_projected_inherited`).
+// - Positive twin 2: block-local affine pair partially moved before a structural
+//   jump settles with `[DiscardResidual, RetireHome]` attached to the jump
+//   `PublishedBlockExt` via `jump_discards_for_edge(..., true)`.
+// - Negative twins: double-projected move (`previous != 0`) and returning a
+//   partially-moved place both fail closed.
+public machine projected_product_custody_cleanup_twins()
+    satisfies CleanupTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Shared Pair { first: Payload (affine), second: Payload (affine) }.
+    mutable input: |codec|::CanonicalPublishInput;
+    input.structural_type_count = 2u64;
+    input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        ..
+    };
+    input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        first_field: 0u64,
+        field_count: 2u64,
+        ..
+    };
+    input.structural_field_count = 2u64;
+    input.structural_fields[0] = child(1u64, 1u64);
+    input.structural_fields[1] = child(2u64, 1u64);
+
+    // Block-local Pair (place 1) -> MoveStructuralValue(place 1.first) -> place 2 (Payload)
+    // -> structural jump argument passing whole place 2 on block 0.
+    input.structural_place_count = 2u64;
+    input.struct_op_result_count = 2u64;
+    input.struct_op_results[0] = |codec|::PublishedStructOpResult {
+        place_id: 1u64,
+        structural_type: 2u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    input.struct_op_results[1] = |codec|::PublishedStructOpResult {
+        place_id: 2u64,
+        structural_type: 1u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    input.path_seg_count = 1u64;
+    input.path_segs[0] = |codec|::PublishedPathSeg { tag: 1u8, u64_a: 1u64, .. };
+    input.struct_arg_count = 2u64;
+    input.struct_args[0] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 1u32
+    };
+    input.struct_args[1] = |codec|::PublishedStructArg {
+        place_id: 2u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 0u32
+    };
+    input.struct_op_count = 2u64;
+    input.struct_ops[0] = |codec|::PublishedStructOp {
+        op_tag: |structural|::OP_ESTABLISH_RECORD,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 0u32,
+        ..
+    };
+    input.struct_ops[1] = |codec|::PublishedStructOp {
+        op_tag: |structural|::OP_MOVE_STRUCTURAL_VALUE,
+        first_a: 0u32,
+        count_a: 1u32,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 1u32,
+        ..
+    };
+    input.ops[0] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 0u64, .. };
+    input.ops[1] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 1u64, .. };
+    input.op_count = 2u64;
+    input.block_ext_count = 1u64;
+    input.block_exts[0] = |codec|::PublishedBlockExt {
+        block_slot: 0u32,
+        has_cleanup_override: true,
+        first_struct_arg: 1u32,
+        struct_arg_count: 1u32,
+        ..
+    };
+    input.blocks.count = 2u64;
+    input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1u64, .. };
+    input.blocks.rows[1] = |scalar|::ScalarBlock { id: 2u64, .. };
+
+    mutable flow: |cleanup|::ParameterFlow = make_flow();
+    check(|cleanup|::reset(@mutable flow, 2u64, 0u64));
+    check(|cleanup|::jump_discards_for_edge(@mutable input, @mutable flow, 0u64, 0u64, true));
+    check(input.cleanup_action_count == 2u64);
+    check(input.cleanup_actions[0].tag == 2u8 && input.cleanup_actions[0].place_id == 1u64);
+    let residual_seg: u64 = input.cleanup_actions[0].first_seg as u64;
+    match residual_seg < input.path_segs.length {
+        true -> check(input.path_segs[residual_seg].u64_a == 2u64),
+        false -> {
+            crash Trap;
+        }
+    };
+    check(input.cleanup_actions[1].tag == 4u8 && input.cleanup_actions[1].place_id == 1u64);
+    check(input.block_exts[0].first_cleanup == 0u32 && input.block_exts[0].cleanup_count == 2u32);
+
+    // Negative twin 1: returning a partially-moved block-local place MUST fail closed.
+    input.block_exts[0] = |codec|::PublishedBlockExt { block_slot: 0u32, term_source_place: 1u64, .. };
+    input.cleanup_action_count = 0u64;
+    check(|cleanup|::reset(@mutable flow, 2u64, 0u64));
+    let neg_roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { .. };
+    check(!|cleanup|::return_discards(@mutable input, @neg_roots, @mutable flow, 0u64, 0u64, 0u64, true));
+
+    // Negative twin 2: double-projected move from the same affine local MUST fail closed.
+    input.struct_args[2] = |codec|::PublishedStructArg {
+        place_id: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 1u32
+    };
+    input.struct_arg_count = 3u64;
+    input.block_exts[0] = |codec|::PublishedBlockExt {
+        block_slot: 0u32,
+        has_cleanup_override: true,
+        first_struct_arg: 1u32,
+        struct_arg_count: 1u32,
+        ..
+    };
+    input.cleanup_action_count = 0u64;
+    check(|cleanup|::reset(@mutable flow, 2u64, 0u64));
+    check(!|cleanup|::jump_discards_for_edge(@mutable input, @mutable flow, 0u64, 0u64, true));
+    |cleanup|::release(move flow);
+}
+
+// Structural type `requires` twins (`case_where_equality` sum equal_field +
+// record constant bound & `ScalarGuard::Alternative`):
+// - Positive twin 1: sum `Interval { Empty; Point(lo: u64, hi: u64) where lo == hi }`
+//   publishes canonical `List<Proposition>` passing `framed_requirements`.
+// - Positive twin 2: record `Choice` (`left <= 60 || right <= 60`) and `Counter`
+//   (`value <= 60`) publish canonical `List<Proposition>` clauses.
+// - Negative twins: mismatched field scalar types, self-equality (`lo == lo`),
+//   and out-of-bounds `alternative` guard ID fail closed (0 lists published).
+public machine type_requirements_case_where_and_record_twins()
+    satisfies CleanupTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let u64_type: |fields|::FieldType = |fields|::FieldType::Scalar {
+        value: |codec|::publication_type(|scalar|::unsigned_type(64u16))
+    };
+    let u32_type: |fields|::FieldType = |fields|::FieldType::Scalar {
+        value: |codec|::publication_type(|scalar|::unsigned_type(32u16))
+    };
+
+    match |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |ir|::LoweredProgramCreateOutcome::Ok { program as created_program } -> {
+            mutable program: |ir|::LoweredProgram = move created_program;
+            check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|ir|::FieldBound>(@mutable program.field_bounds, 5u64));
+            check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|ir|::EntryGuard>(@mutable program.guards, 1u64));
+
+            // Sum Interval (owner 10): Empty (case sym 11, bare) + Point (case sym 12, lo == hi).
+            mutable sum_cases: [|ir|::SourceCase; 2];
+            sum_cases[0] = |ir|::SourceCase { symbol: 11u32, .. };
+            sum_cases[1] = |ir|::SourceCase { symbol: 12u32, count: 2u32, .. };
+            match program.field_bounds.length >= 5u64 && program.guards.length >= 1u64 {
+                true -> {
+                    let fb_mut: @mutable [|ir|::FieldBound] = |dynamic_buffer|::as_mut_slice::<|ir|::FieldBound>(@mutable program.field_bounds);
+                    let guards_mut: @mutable [|ir|::EntryGuard] = |dynamic_buffer|::as_mut_slice::<|ir|::EntryGuard>(@mutable program.guards);
+                    fb_mut[0] = |ir|::FieldBound {
+                        owner: 10u32,
+                        sufficient_case: 11u32,
+                        case_group_count: 2u64,
+                        ..
+                    };
+                    fb_mut[1] = |ir|::FieldBound {
+                        owner: 10u32,
+                        sufficient_case: 12u32,
+                        depth: 1u64,
+                        equal_field: 2u64,
+                        ..
+                    };
+                    // Record Choice (owner 20): self.left <= 60 || self.right <= 60 (guard 1).
+                    guards_mut[0] = |ir|::EntryGuard {
+                        predicate: |ir|::ScalarGuard::Alternative {
+                            first: |ir|::GuardSubject { field: 1u32, .. },
+                            first_max: 60u64,
+                            second: |ir|::GuardSubject { field: 2u32, .. },
+                            second_max: 60u64
+                        },
+                        ..
+                    };
+                    fb_mut[2] = |ir|::FieldBound { owner: 20u32, alternative: 1u32, .. };
+                    // Record Counter (owner 21): self.value <= 60.
+                    fb_mut[3] = |ir|::FieldBound { owner: 21u32, depth: 1u64, upper: true, endpoint: 60u64, .. };
+                    // Invalid record (owner 22): out-of-bounds alternative guard ID 99.
+                    fb_mut[4] = |ir|::FieldBound { owner: 22u32, alternative: 99u32, .. };
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+            program.guard_count = 1u64;
+            program.field_bound_count = 5u64;
+
+            mutable input: |codec|::CanonicalPublishInput;
+            input.structural_case_count = 2u64;
+            input.structural_cases[0] = |codec|::PublishedStructuralCase { id: 1u64, .. };
+            input.structural_cases[1] = |codec|::PublishedStructuralCase { id: 2u64, first_field: 0u64, field_count: 2u64, .. };
+            input.structural_field_count = 5u64;
+            input.structural_fields[0] = |codec|::PublishedStructuralField { id: 1u64, field_type: u64_type, .. };
+            input.structural_fields[1] = |codec|::PublishedStructuralField { id: 2u64, field_type: u64_type, .. };
+            input.structural_fields[2] = |codec|::PublishedStructuralField { id: 1u64, field_type: u64_type, .. };
+            input.structural_fields[3] = |codec|::PublishedStructuralField { id: 2u64, field_type: u64_type, .. };
+            input.structural_fields[4] = |codec|::PublishedStructuralField { id: 1u64, field_type: u64_type, .. };
+
+            let sum_spec: |codec|::PublishedStructuralTypeSpec = |codec|::PublishedStructuralTypeSpec {
+                id: 1u64,
+                shape_tag: |types|::TAG_SUM,
+                first_case: 0u64,
+                case_count: 2u64,
+                ..
+            };
+            let u64_fixed: |type_requirements|::FixedScalar = |type_requirements|::fixed_scalar_from_scalar_type(|scalar|::unsigned_type(64u16));
+            let u32_fixed: |type_requirements|::FixedScalar = |type_requirements|::fixed_scalar_from_scalar_type(|scalar|::unsigned_type(32u16));
+            let pos_scalars: [|type_requirements|::FixedScalar; 5] = [u64_fixed, u64_fixed, u64_fixed, u64_fixed, u64_fixed];
+            let sum_status: |type_requirements|::PublishStatus = |type_requirements|::publish_sum_group(
+                @program,
+                10u32,
+                @sum_cases[..],
+                @mutable input,
+                @sum_spec,
+                0u64,
+                @pos_scalars[..],
+                0u64,
+                2u64
+            );
+            check(sum_status in |type_requirements|::PublishStatus::Ready && input.requirement_list_count == 1u64);
+            check(input.requirement_lists[0].owner == 1u64 && input.requirement_lists[0].end > 0u64);
+
+            let choice_spec: |codec|::PublishedStructuralTypeSpec = |codec|::PublishedStructuralTypeSpec {
+                id: 2u64,
+                shape_tag: |types|::TAG_RECORD_PACKED,
+                first_field: 2u64,
+                field_count: 2u64,
+                ..
+            };
+            let choice_status: |type_requirements|::PublishStatus = |type_requirements|::publish_record_requirements(
+                @program,
+                20u32,
+                @mutable input,
+                @choice_spec,
+                0u64,
+                @pos_scalars[..]
+            );
+            check(choice_status in |type_requirements|::PublishStatus::Ready && input.requirement_list_count == 2u64);
+            check(input.requirement_lists[1].owner == 2u64 && input.requirement_lists[1].end > input.requirement_lists[0].end);
+
+            let counter_spec: |codec|::PublishedStructuralTypeSpec = |codec|::PublishedStructuralTypeSpec {
+                id: 3u64,
+                shape_tag: |types|::TAG_RECORD_PACKED,
+                first_field: 4u64,
+                field_count: 1u64,
+                ..
+            };
+            let counter_status: |type_requirements|::PublishStatus = |type_requirements|::publish_record_requirements(
+                @program,
+                21u32,
+                @mutable input,
+                @counter_spec,
+                0u64,
+                @pos_scalars[..]
+            );
+            check(counter_status in |type_requirements|::PublishStatus::Ready && input.requirement_list_count == 3u64);
+
+            // Negative twin 1: out-of-bounds alternative guard ID fails closed (no list pushed).
+            let bad_alt_spec: |codec|::PublishedStructuralTypeSpec = |codec|::PublishedStructuralTypeSpec {
+                id: 4u64,
+                shape_tag: |types|::TAG_RECORD_PACKED,
+                first_field: 2u64,
+                field_count: 2u64,
+                ..
+            };
+            _ = |type_requirements|::publish_record_requirements(@program, 22u32, @mutable input, @bad_alt_spec, 0u64, @pos_scalars[..]);
+            check(input.requirement_list_count == 3u64);
+
+            // Negative twin 2: mismatched scalar field types on `equal_field` fails closed.
+            mutable neg_input: |codec|::CanonicalPublishInput;
+            neg_input.structural_case_count = 2u64;
+            neg_input.structural_cases[0] = |codec|::PublishedStructuralCase { id: 1u64, .. };
+            neg_input.structural_cases[1] = |codec|::PublishedStructuralCase { id: 2u64, first_field: 0u64, field_count: 2u64, .. };
+            neg_input.structural_field_count = 2u64;
+            neg_input.structural_fields[0] = |codec|::PublishedStructuralField { id: 1u64, field_type: u64_type, .. };
+            neg_input.structural_fields[1] = |codec|::PublishedStructuralField { id: 2u64, field_type: u32_type, .. };
+            let mismatch_scalars: [|type_requirements|::FixedScalar; 2] = [u64_fixed, u32_fixed];
+            _ = |type_requirements|::publish_sum_group(@program, 10u32, @sum_cases[..], @mutable neg_input, @sum_spec, 0u64, @mismatch_scalars[..], 0u64, 2u64);
+            check(neg_input.requirement_list_count == 0u64);
+
+            // Negative twin 3: self-equality (`offsets[0] == 0`, `equal_field == 1`) fails closed.
+            let fb_mut2: @mutable [|ir|::FieldBound] = |dynamic_buffer|::as_mut_slice::<|ir|::FieldBound>(@mutable program.field_bounds);
+            match fb_mut2.length >= 2u64 {
+                true -> {
+                    fb_mut2[1].equal_field = 1u64;
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+            neg_input.structural_fields[1] = |codec|::PublishedStructuralField { id: 2u64, field_type: u64_type, .. };
+            let equal_scalars: [|type_requirements|::FixedScalar; 2] = [u64_fixed, u64_fixed];
+            _ = |type_requirements|::publish_sum_group(@program, 10u32, @sum_cases[..], @mutable neg_input, @sum_spec, 0u64, @equal_scalars[..], 0u64, 2u64);
+            check(neg_input.requirement_list_count == 0u64);
+
+            |ir|::lowered_program_release(move program);
+        }
+    };
+}
+
+// Forwarded callback crash narrowing twins (`crashes_abort_generic_callback`):
+// - Positive twin 1: `apply::<safe_step>` narrows `crashes? Abort` to crash-free (`mask == 0`).
+// - Positive twin 2: `apply::<aborting_step>` retains `CRASH_MASK_ABORT`.
+// - Negative twin 1: non-forwarding body keeps its full `CRASH_MASK_ABORT`.
+// - Negative twin 2: callback declaring `Trap` beyond template's `Abort` ceiling fails closed (`invalid == true`).
+public machine forwarded_callback_crash_narrowing_twins()
+    satisfies CleanupTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |ir|::LoweredProgramCreateOutcome::Ok { program as created_program } -> {
+            mutable program: |ir|::LoweredProgram = move created_program;
+            check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|ir|::LoweredMachine>(@mutable program.machines, 6u64));
+            check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|ir|::MachineContractRow>(@mutable program.machine_meta, 6u64));
+            check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|ir|::LoweredBlock>(@mutable program.blocks, 6u64));
+            check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|ir|::LoweredInst>(@mutable program.insts, 12u64));
+            check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|ir|::LoweredCrashRoute>(@mutable program.crash_routes, 6u64));
+
+            let machines: @mutable [|ir|::LoweredMachine] = |dynamic_buffer|::as_mut_slice::<|ir|::LoweredMachine>(@mutable program.machines);
+            let meta: @mutable [|ir|::MachineContractRow] = |dynamic_buffer|::as_mut_slice::<|ir|::MachineContractRow>(@mutable program.machine_meta);
+            let blocks: @mutable [|ir|::LoweredBlock] = |dynamic_buffer|::as_mut_slice::<|ir|::LoweredBlock>(@mutable program.blocks);
+            let insts: @mutable [|ir|::LoweredInst] = |dynamic_buffer|::as_mut_slice::<|ir|::LoweredInst>(@mutable program.insts);
+            let routes: @mutable [|ir|::LoweredCrashRoute] = |dynamic_buffer|::as_mut_slice::<|ir|::LoweredCrashRoute>(@mutable program.crash_routes);
+            match machines.length >= 6u64 && meta.length >= 6u64 && blocks.length >= 6u64 && insts.length >= 12u64 && routes.length >= 6u64 {
+                true -> {
+                    // Machine 1 (spec 101, sym 11): safe_step (crash-free).
+                    machines[0] = |ir|::LoweredMachine {
+                        sym_id: 11u32,
+                        spec_id: 101u32,
+                        entry_block: 1u32,
+                        block_start: 0u32,
+                        block_count: 1u32,
+                        ..
+                    };
+                    blocks[0] = |ir|::LoweredBlock { terminator_kind: |ir|::TERM_RETURN, .. };
+                    // Machine 2 (spec 102, sym 12): aborting_step (`crashes? Abort`).
+                    machines[1] = |ir|::LoweredMachine {
+                        sym_id: 12u32,
+                        spec_id: 102u32,
+                        entry_block: 2u32,
+                        block_start: 1u32,
+                        block_count: 1u32,
+                        ..
+                    };
+                    blocks[1] = |ir|::LoweredBlock { terminator_kind: |ir|::TERM_RETURN, .. };
+                    // Machine 3 (spec 103, sym 13): apply::<safe_step> (straight-line forwarding wrapper, declares `crashes? Abort`).
+                    machines[2] = |ir|::LoweredMachine {
+                        sym_id: 13u32,
+                        spec_id: 103u32,
+                        entry_block: 3u32,
+                        block_start: 2u32,
+                        block_count: 1u32,
+                        ..
+                    };
+                    meta[2].callback_symbol = 11u32;
+                    blocks[2] = |ir|::LoweredBlock {
+                        inst_start: 0u32,
+                        inst_count: 1u32,
+                        terminator_kind: |ir|::TERM_RETURN,
+                        term_val_a: 1u32,
+                        ..
+                    };
+                    insts[0] = |ir|::LoweredInst { op: |ir|::OP_CALL, arg_a: 101u32, .. };
+                    // Machine 4 (spec 104, sym 14): apply::<aborting_step> (straight-line forwarding wrapper, declares `crashes? Abort`).
+                    machines[3] = |ir|::LoweredMachine {
+                        sym_id: 14u32,
+                        spec_id: 104u32,
+                        entry_block: 4u32,
+                        block_start: 3u32,
+                        block_count: 1u32,
+                        ..
+                    };
+                    meta[3].callback_symbol = 12u32;
+                    blocks[3] = |ir|::LoweredBlock {
+                        inst_start: 1u32,
+                        inst_count: 1u32,
+                        terminator_kind: |ir|::TERM_RETURN,
+                        term_val_a: 2u32,
+                        ..
+                    };
+                    insts[1] = |ir|::LoweredInst { op: |ir|::OP_CALL, arg_a: 102u32, .. };
+                    // Machine 5 (spec 105, sym 15): trapping_step (`crashes? Trap`, exceeds template Abort ceiling).
+                    machines[4] = |ir|::LoweredMachine {
+                        sym_id: 15u32,
+                        spec_id: 105u32,
+                        entry_block: 5u32,
+                        block_start: 4u32,
+                        block_count: 1u32,
+                        ..
+                    };
+                    blocks[4] = |ir|::LoweredBlock { terminator_kind: |ir|::TERM_RETURN, .. };
+                    // Machine 6 (spec 106, sym 16): apply::<trapping_step> (declares only `crashes? Abort`).
+                    machines[5] = |ir|::LoweredMachine {
+                        sym_id: 16u32,
+                        spec_id: 106u32,
+                        entry_block: 6u32,
+                        block_start: 5u32,
+                        block_count: 1u32,
+                        ..
+                    };
+                    meta[5].callback_symbol = 15u32;
+                    blocks[5] = |ir|::LoweredBlock {
+                        inst_start: 2u32,
+                        inst_count: 1u32,
+                        terminator_kind: |ir|::TERM_RETURN,
+                        term_val_a: 3u32,
+                        ..
+                    };
+                    insts[2] = |ir|::LoweredInst { op: |ir|::OP_CALL, arg_a: 105u32, .. };
+                    routes[0] = |ir|::LoweredCrashRoute {
+                        machine_id: 2u32,
+                        cause: |ir|::CRASH_ABORT,
+                        unconditional: true,
+                        ..
+                    };
+                    routes[1] = |ir|::LoweredCrashRoute {
+                        machine_id: 3u32,
+                        cause: |ir|::CRASH_ABORT,
+                        unconditional: true,
+                        ..
+                    };
+                    routes[2] = |ir|::LoweredCrashRoute {
+                        machine_id: 4u32,
+                        cause: |ir|::CRASH_ABORT,
+                        unconditional: true,
+                        ..
+                    };
+                    routes[3] = |ir|::LoweredCrashRoute {
+                        machine_id: 5u32,
+                        cause: |ir|::CRASH_TRAP,
+                        unconditional: true,
+                        ..
+                    };
+                    routes[4] = |ir|::LoweredCrashRoute {
+                        machine_id: 6u32,
+                        cause: |ir|::CRASH_ABORT,
+                        unconditional: true,
+                        ..
+                    };
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+            program.machine_count = 6u32;
+            program.block_count = 6u32;
+            program.inst_count = 3u32;
+            program.crash_route_count = 5u64;
+
+            // Positive twin 1: apply::<safe_step> narrows to Abort-free (`mask == 0`).
+            let safe_routes: |crash_routes|::DeclaredCrashes = |crash_routes|::effective_declared_crashes(@program, 3u64);
+            check(!safe_routes.invalid && safe_routes.mask == 0u8 && !safe_routes.guaranteed);
+
+            // Positive twin 2: apply::<aborting_step> retains `CRASH_MASK_ABORT`.
+            let abort_routes: |crash_routes|::DeclaredCrashes = |crash_routes|::effective_declared_crashes(@program, 4u64);
+            check(!abort_routes.invalid && abort_routes.mask == |scalar|::CRASH_MASK_ABORT);
+
+            // Negative twin 1: non-forwarding body (extra instruction / non-matching return) keeps full `CRASH_MASK_ABORT`.
+            let blocks_mut: @mutable [|ir|::LoweredBlock] = |dynamic_buffer|::as_mut_slice::<|ir|::LoweredBlock>(@mutable program.blocks);
+            match blocks_mut.length >= 3u64 {
+                true -> {
+                    blocks_mut[2].term_val_a = 0u32;
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+            let non_forward_routes: |crash_routes|::DeclaredCrashes = |crash_routes|::effective_declared_crashes(@program, 3u64);
+            check(!non_forward_routes.invalid && non_forward_routes.mask == |scalar|::CRASH_MASK_ABORT);
+
+            // Negative twin 2: callback crashing Trap when template only permits Abort fails closed (`invalid == true`).
+            let exceeded_routes: |crash_routes|::DeclaredCrashes = |crash_routes|::effective_declared_crashes(@program, 6u64);
+            check(exceeded_routes.invalid);
+
             |ir|::lowered_program_release(move program);
         }
     };

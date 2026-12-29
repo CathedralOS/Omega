@@ -553,22 +553,33 @@ machine remember_projection(
     }
 }
 
-// A non-structural jump block can establish its own affine locals that go
-// out of scope on the jump edge. Settle them in reverse establishment order.
+// A jump block can establish its own affine locals (including homes partially
+// moved by a projected MoveStructuralValue) that go out of scope on the jump
+// edge. Settle them in reverse establishment order.
 public machine jump_discards(
     input: @mutable |codec|::CanonicalPublishInput,
     flow: @mutable ParameterFlow,
     first: u64,
     block_index: u64
 ) -> bool8 {
+    jump_discards_for_edge(input, flow, first, block_index, false)
+}
+
+public machine jump_discards_for_edge(
+    input: @mutable |codec|::CanonicalPublishInput,
+    flow: @mutable ParameterFlow,
+    first: u64,
+    block_index: u64,
+    structural_result: bool8
+) -> bool8 {
     let start: u64 = input.cleanup_action_count;
     let end: u64 = input.op_count;
     let outcome: bool8 = match {
         first > end || end > input.ops.length -> false,
         !index_transfers(input, flow) -> false,
-        !collect(input, flow, first, end, 0, false) -> false,
+        !collect(input, flow, first, end, 0, false, true) -> false,
         start == input.cleanup_action_count -> true,
-        _ -> write_discards(input, block_index, start, false, true, false)
+        _ -> write_discards(input, block_index, start, structural_result, true, false)
     };
     outcome
 }
@@ -881,7 +892,6 @@ machine append_projected_edge_cleanup(
     block_index: u64,
     place: u64,
     structural_type: u64,
-    linear_retirable: bool8,
     moved: |codec|::PublishedStructArg
 ) -> bool8 {
     let outcome: bool8 = match {
@@ -915,19 +925,7 @@ machine append_projected_edge_cleanup(
                 true -> false,
                 false -> {
                     let before: u64 = input.cleanup_action_count;
-                    let comp_ok: bool8 = complement_place(input, structural_type, moved);
-                    let retire_home: bool8 = linear_retirable || is_composite_linear_sum(input, structural_type);
-                    let retired_ok: bool8 = match {
-                        !comp_ok -> false,
-                        !retire_home -> true,
-                        input.cleanup_action_count < input.cleanup_actions.length && input.cleanup_action_count < |codec|::CANONICAL_MAX_CLEANUP_ACTIONS -> {
-                            let rslot: u64 = input.cleanup_action_count;
-                            input.cleanup_actions[rslot] = |codec|::PublishedCleanupAction { tag: 4u8, place_id: place, .. };
-                            input.cleanup_action_count = rslot + 1u64;
-                            true
-                        },
-                        _ -> false
-                    };
+                    let retired_ok: bool8 = complement_and_retire_place(input, place, structural_type, moved);
                     let added: u64 = input.cleanup_action_count -| before;
                     match {
                         !retired_ok -> false,
@@ -1409,16 +1407,7 @@ machine settle_projected_inherited(
                                     let moved: |codec|::PublishedStructArg = input.struct_args[mark.owned - 1u64];
                                     match moved.seg_count == 0u32 {
                                         true -> true,
-                                        false ->
-                                            append_projected_edge_cleanup(
-                                                input,
-                                                first_extension,
-                                                block_index,
-                                                place,
-                                                mark.structural_type,
-                                                mark.linear_retirable,
-                                                moved
-                                            )
+                                        false -> append_projected_edge_cleanup(input, first_extension, block_index, place, mark.structural_type, moved)
                                     }
                                 }
                             }
@@ -2208,7 +2197,7 @@ public machine branch_discards(
     let settle_no: bool8 = return_no || crash_no;
     let allow_deferred_linear: bool8 = !return_yes && !return_no;
     let outcome: bool8 = match {
-        first > end || end > input.ops.length || !outgoing(input, roots, flow, @mutable next) || (first_struct < input.struct_op_count && !collect(input, flow, first, end, 0, allow_deferred_linear)) || !settle_inherited(input, roots, flow, 0, true, allow_deferred_linear) ->
+        first > end || end > input.ops.length || !outgoing(input, roots, flow, @mutable next) || (first_struct < input.struct_op_count && !collect(input, flow, first, end, 0, allow_deferred_linear, false)) || !settle_inherited(input, roots, flow, 0, true, allow_deferred_linear) ->
             false,
         _ -> {
             let live: bool8 = start != input.cleanup_action_count;
@@ -2463,7 +2452,7 @@ public machine return_discards(
         structural_result && returned == 0 -> false,
         first > end || end > input.ops.length -> false,
         !outgoing(input, roots, flow, @mutable next) -> false,
-        first_struct < input.struct_op_count && !collect(input, flow, first, end, returned, false) -> false,
+        first_struct < input.struct_op_count && !collect(input, flow, first, end, returned, false, true) -> false,
         !settle_inherited(input, roots, flow, returned, false, false) -> false,
         !parameters(input, flow, roots.first_param, next, parameter_count, returned) -> false,
         start == input.cleanup_action_count -> true,
@@ -2626,15 +2615,7 @@ machine settle_inherited_places(
                                             let comp_ok: bool8 = complement_place(input, mark.structural_type, moved);
                                             comp_ok && input.cleanup_action_count == before_comp
                                         },
-                                        !complement_place(input, mark.structural_type, moved) -> false,
-                                        !mark.linear_retirable && !is_composite_linear_sum(input, mark.structural_type) -> true,
-                                        input.cleanup_action_count >= input.cleanup_actions.length -> false,
-                                        _ -> {
-                                            let rslot: u64 = input.cleanup_action_count;
-                                            input.cleanup_actions[rslot] = |codec|::PublishedCleanupAction { tag: 4u8, place_id: place, .. };
-                                            input.cleanup_action_count = rslot + 1u64;
-                                            true
-                                        }
+                                        _ -> complement_and_retire_place(input, place, mark.structural_type, moved)
                                     }
                                 }
                             }
@@ -2737,7 +2718,8 @@ machine collect(
     first: u64,
     end: u64,
     returned: u64,
-    allow_deferred_linear: bool8
+    allow_deferred_linear: bool8,
+    settle_projected: bool8
 ) -> bool8
     terminates by end
 {
@@ -2747,10 +2729,10 @@ machine collect(
         _ -> {
             let operation: |scalar|::ScalarOperation = input.ops[end - 1];
             match {
-                operation.kind != |codec|::OP_STRUCTURAL_DISPATCH -> collect(input, flow, first, end - 1, returned, allow_deferred_linear),
+                operation.kind != |codec|::OP_STRUCTURAL_DISPATCH -> collect(input, flow, first, end - 1, returned, allow_deferred_linear, settle_projected),
                 operation.constant >= input.struct_op_count || operation.constant >= input.struct_ops.length -> false,
-                !discard_result(input, flow, operation.constant, returned, allow_deferred_linear) -> false,
-                _ -> collect(input, flow, first, end - 1, returned, allow_deferred_linear)
+                !discard_result(input, flow, operation.constant, returned, allow_deferred_linear, settle_projected) -> false,
+                _ -> collect(input, flow, first, end - 1, returned, allow_deferred_linear, settle_projected)
             }
         }
     };
@@ -2762,7 +2744,8 @@ machine discard_result(
     flow: @mutable ParameterFlow,
     index: u64,
     returned: u64,
-    allow_deferred_linear: bool8
+    allow_deferred_linear: bool8,
+    settle_projected: bool8
 ) -> bool8 {
     let outcome: bool8 = match {
         index >= input.struct_op_count || index >= input.struct_ops.length -> false,
@@ -2780,16 +2763,37 @@ machine discard_result(
                     let key: u64 = home.place_id -| 1;
                     let place_len: u64 = flow.places.length;
                     let place_snapshot: @[PlaceUse] = |dynamic_buffer|::as_slice::<PlaceUse>(@flow.places);
-                    let already_settled: bool8 = key < place_len && (returned == home.place_id || place_snapshot[key].released != 0u64 || transferred(
-                        place_snapshot,
-                        home.place_id,
-                        0
-                    ) || place_snapshot[key].array > index +| 1);
+                    let owned_slot: u64 = match key < place_len {
+                        true -> place_snapshot[key].owned,
+                        false -> 0u64
+                    };
+                    let previous_owned: u64 = match key < place_len {
+                        true -> place_snapshot[key].previous,
+                        false -> 0u64
+                    };
+                    let valid_owned_arg: bool8 = owned_slot > 0u64 && owned_slot <= input.struct_arg_count && owned_slot <= input.struct_args.length;
+                    let projected_move: bool8 = valid_owned_arg && input.struct_args[owned_slot - 1u64].seg_count != 0u32;
+                    let whole_transferred: bool8 = valid_owned_arg && input.struct_args[owned_slot - 1u64].seg_count == 0u32;
+                    let already_settled: bool8 = key < place_len && (returned == home.place_id || place_snapshot[key].released != 0u64 || whole_transferred
+                        || place_snapshot[key].array > index +| 1);
                     match {
                         home.multiplicity != |tags|::MULTIPLICITY_AFFINE && home.multiplicity != |tags|::MULTIPLICITY_LINEAR -> true,
                         entry_id == 0 || entry_id > input.structural_type_count || entry_id > input.structural_types.length || home.place_id == 0 -> false,
                         key >= place_len -> false,
-                        returned == home.place_id && place_snapshot[key].released != 0u64 -> false,
+                        owned_slot != 0u64 && !valid_owned_arg -> false,
+                        returned == home.place_id && (place_snapshot[key].released != 0u64 || projected_move) -> false,
+                        projected_move && owned_slot > 0u64 && owned_slot <= input.struct_args.length -> {
+                            let moved: |codec|::PublishedStructArg = input.struct_args[owned_slot - 1u64];
+                            match {
+                                previous_owned != 0u64 -> false,
+                                !settle_projected -> {
+                                    let before_comp: u64 = input.cleanup_action_count;
+                                    let comp_ok: bool8 = complement_place(input, entry_id, moved);
+                                    comp_ok && input.cleanup_action_count == before_comp
+                                },
+                                _ -> complement_and_retire_place(input, home.place_id, entry_id, moved)
+                            }
+                        },
                         already_settled -> true,
                         _ -> {
                             let before_cleanup: u64 = input.cleanup_action_count;
@@ -3178,6 +3182,34 @@ machine parameters(
     outcome
 }
 
+machine append_retire_home(
+    input: @mutable |codec|::CanonicalPublishInput,
+    place: u64
+) -> bool8 {
+    let slot: u64 = input.cleanup_action_count;
+    let outcome: bool8 = match place == 0u64 || slot >= input.cleanup_actions.length || slot >= |codec|::CANONICAL_MAX_CLEANUP_ACTIONS {
+        true -> false,
+        false -> {
+            input.cleanup_actions[slot] = |codec|::PublishedCleanupAction { tag: 4u8, place_id: place, .. };
+            input.cleanup_action_count = slot + 1u64;
+            true
+        }
+    };
+    outcome
+}
+
+// Per Psi plain_affine partial disposal (`operations.rs:1528-1536`), every
+// partially moved affine or linear home settles its residual sibling fields
+// via `DiscardResidual` and then retires the emptied home via `RetireHome`.
+machine complement_and_retire_place(
+    input: @mutable |codec|::CanonicalPublishInput,
+    place: u64,
+    entry_id: u64,
+    moved: |codec|::PublishedStructArg
+) -> bool8 {
+    complement_place(input, entry_id, moved) && append_retire_home(input, place)
+}
+
 // partial_affine.rs::fields_residuals. Stage 06 admits a single immediate
 // child and retires the entire parameter for subsequent uses.
 machine complement(
@@ -3185,7 +3217,7 @@ machine complement(
     param: |codec|::PublishedStructuralParam,
     moved: |codec|::PublishedStructArg
 ) -> bool8 {
-    complement_place(input, param.structural_type, moved)
+    complement_and_retire_place(input, param.place_id, param.structural_type, moved)
 }
 
 machine complement_place(

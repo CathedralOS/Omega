@@ -49,7 +49,7 @@ machine is_erased_call_inst(
         false -> false,
         true -> {
             let callee: u64 = |lowered_ir|::find_machine_by_spec(program, instruction.arg_a) as u64;
-            let effects: |crash_routes|::DeclaredCrashes = |crash_routes|::declared_crashes(program, callee, 0u64, |crash_routes|::DeclaredCrashes { .. });
+            let effects: |crash_routes|::DeclaredCrashes = |crash_routes|::effective_declared_crashes(program, callee);
             callee > 0u64 && callee <= program.machines.length && !effects.invalid && effects.mask == 0u8 && |lowered_ir|::service_row_count(
                 @program.reach,
                 callee - 1u64
@@ -1619,8 +1619,8 @@ machine emit_indirect_call(
     mutable call: |lowered_ir|::LoweredInst = original;
     let callee: u64 = |lowered_ir|::find_machine_by_spec(program, target) as u64;
     let owner: u64 = |machine_order|::original(state.numbering, state.machine_id);
-    let effects: |crash_routes|::DeclaredCrashes = |crash_routes|::declared_crashes(program, callee, 0u64, |crash_routes|::DeclaredCrashes { .. });
-    let allowed: |crash_routes|::DeclaredCrashes = |crash_routes|::declared_crashes(program, owner, 0u64, |crash_routes|::DeclaredCrashes { .. });
+    let effects: |crash_routes|::DeclaredCrashes = |crash_routes|::effective_declared_crashes(program, callee);
+    let allowed: |crash_routes|::DeclaredCrashes = |crash_routes|::effective_declared_crashes(program, owner);
     match target != |lowered_ir|::MACHINE_NONE && callee > 0u64 && callee <= program.machines.length && callee != owner && !effects.invalid && !allowed.invalid
             && (effects.mask & allowed.mask) == effects.mask && |lowered_ir|::service_row_count(@program.reach, callee - 1u64) == 0u64 && !|lowered_ir|::progress_at(
             program,
