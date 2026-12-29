@@ -1606,3 +1606,95 @@ fn ordered_difference_exact_subtract_if_converts_only_for_compared_pair_own_obli
         "ExactSubtractI64 with an extra unrelated obligation must stay un-hoisted"
     );
 }
+
+#[test]
+fn ordered_difference_exact_subtract_if_converts_narrow_u8_pair_and_rejects_mismatched_types() {
+    let fixture = SelectedIrFixture::macos_arm64();
+    let obligation_then = ObligationId::new(20).unwrap();
+    let obligation_else = ObligationId::new(21).unwrap();
+    let fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([0u8; 32]);
+    let u8_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let u16_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 16).unwrap());
+
+    let build = |output_type: ScalarType| {
+        let mut then_provenance = SelectedInstructionProvenance::default();
+        then_provenance.obligations.push(obligation_then);
+        let mut else_provenance = SelectedInstructionProvenance::default();
+        else_provenance.obligations.push(obligation_else);
+
+        let mut registers = fixture.i64_registers(&[
+            (0, entry_origin(0, 1)),
+            (1, entry_origin(1, 2)),
+            (2, result_origin(2, 3)),
+            (3, result_origin(4, 4)),
+        ]);
+        registers[0].scalar_type = u8_type;
+        registers[1].scalar_type = u8_type;
+        registers[2].scalar_type = output_type;
+        registers[3].scalar_type = output_type;
+
+        fixture.function(
+            registers,
+            vec![
+                block_from_raw_ids(
+                    0,
+                    1,
+                    vec![fixture.compare_i64(0, 0, 1)],
+                    fixture.branch_u64_greater_or_equal(
+                        1,
+                        successor_from_raw_ids(1, 2, 1),
+                        successor_from_raw_ids(2, 3, 2),
+                    ),
+                ),
+                block_from_raw_ids(
+                    1,
+                    2,
+                    vec![fixture.instruction_with_provenance(
+                        2,
+                        Kind::ExactSubtractI64 {
+                            obligation: obligation_then,
+                            accepted_fact: fact,
+                        },
+                        fixture.keys.subtract_i64,
+                        &[0, 1, 2],
+                        then_provenance,
+                    )],
+                    fixture.return_scalar(3, 2, 3),
+                ),
+                block_from_raw_ids(
+                    2,
+                    3,
+                    vec![fixture.instruction_with_provenance(
+                        4,
+                        Kind::ExactSubtractI64 {
+                            obligation: obligation_else,
+                            accepted_fact: fact,
+                        },
+                        fixture.keys.subtract_i64,
+                        &[1, 0, 3],
+                        else_provenance,
+                    )],
+                    fixture.return_scalar(5, 3, 4),
+                ),
+            ],
+        )
+    };
+
+    let mut narrow_u8 = build(u8_type);
+    assert!(
+        run_if_convert(&fixture, &mut narrow_u8),
+        "narrow u8 ordered difference ExactSubtractI64 should if-convert"
+    );
+    assert!(
+        narrow_u8.blocks[0]
+            .instructions
+            .iter()
+            .any(|instruction| matches!(instruction.kind, Kind::SelectI64 { .. }))
+    );
+
+    let mut mismatched = build(u16_type);
+    assert!(
+        !run_if_convert(&fixture, &mut mismatched),
+        "mismatched output scalar type must stay un-hoisted"
+    );
+}
