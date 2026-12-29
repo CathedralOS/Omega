@@ -138,20 +138,20 @@ impl LivenessScratch {
 /// Instruction IDs survive layout changes. Keep oversized spans exact without
 /// imposing a u16 limit on assembly or a u32 limit on aggregate offsets.
 #[derive(Default)]
-pub(crate) struct EmitScratch {
+pub struct EmitScratch {
     post_pgo_bytes: Vec<u8>,
     post_pgo_span_ranges: Vec<(u32, u16)>,
     wide: Vec<(usize, usize, usize)>,
 }
 
 impl EmitScratch {
-    fn retained_bytes(&self) -> usize {
+    pub fn retained_bytes(&self) -> usize {
         self.post_pgo_bytes.capacity()
             + self.post_pgo_span_ranges.capacity() * size_of::<(u32, u16)>()
             + self.wide.capacity() * size_of::<(usize, usize, usize)>()
     }
 
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.post_pgo_bytes.clear();
         self.post_pgo_span_ranges.clear();
         self.wide.clear();

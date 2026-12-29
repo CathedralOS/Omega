@@ -484,20 +484,43 @@ fn compute_critical_path_weights(
 
 const RETAINED_MAT_BYTES: usize = 256 * 1024;
 
-/// The allocation worker owns the selected slab and liveness columns, and
-/// the emission worker owns the post-layout byte snapshot.
+/// Only the selected instruction columns, flow, tree coloring, and PCC
+/// snapshot live in the mat. Session encoders and rewrite state stay outside.
+#[derive(Default)]
 struct FunctionL2Mat {
-    allocation: allocation::streaming::AllocationWorkerScratch,
-    emission: placement::streaming::EmissionWorkerScratch,
+    selected: selected_instructions::SelSlab,
+    allocation: allocation::streaming::AllocScratch,
+    emission: placement::streaming::EmitScratch,
+}
+
+fn column_bytes<T>(column: &Vec<T>) -> usize {
+    column.capacity() * size_of::<T>()
 }
 
 impl FunctionL2Mat {
+    fn retained_bytes(&self) -> usize {
+        let slab = &self.selected;
+        size_of::<Self>()
+            + self.allocation.retained_bytes()
+            + self.emission.retained_bytes()
+            + column_bytes(&slab.instructions)
+            + column_bytes(&slab.operands)
+            + column_bytes(&slab.provenances)
+            + column_bytes(&slab.unit_triples)
+            + column_bytes(&slab.operand_overflow)
+            + column_bytes(&slab.wide_lengths)
+            + column_bytes(&slab.cold_exact)
+            + column_bytes(&slab.cold_accessors)
+            + column_bytes(&slab.cold_symbols)
+            + column_bytes(&slab.cold_bytes)
+            + column_bytes(&slab.cold_forms)
+    }
     fn clear(&mut self) {
-        self.allocation.clear_function();
-        self.emission.clear_function();
-        if self.allocation.buffer_bytes() + self.emission.buffer_bytes() > RETAINED_MAT_BYTES {
-            self.allocation.release_buffers();
-            self.emission = Default::default();
+        self.selected.clear_retain_capacity();
+        self.allocation.clear();
+        self.emission.clear();
+        if self.retained_bytes() > RETAINED_MAT_BYTES {
+            *self = Self::default();
         }
     }
 }
@@ -507,6 +530,8 @@ struct WaveScratch<'session> {
     selection: instruction_selection::streaming::SelectionWorkerScratch<'session>,
     optimization: selected_rewrites::streaming::SelectedOptWorkerScratch<'session>,
     mat: FunctionL2Mat,
+    allocation: allocation::streaming::AllocationWorkerScratch,
+    emission: placement::streaming::EmissionWorkerScratch,
     timings: NativeTimings,
 }
 
@@ -926,10 +951,9 @@ pub(crate) fn stream_physical_body(
                     .new_worker_scratch()
                     .map_err(map_selection_error)?,
                 optimization: opt_session.new_worker_scratch(),
-                mat: FunctionL2Mat {
-                    allocation: alloc_session.new_worker_scratch(),
-                    emission: emit_session.new_worker_scratch(),
-                },
+                mat: FunctionL2Mat::default(),
+                allocation: alloc_session.new_worker_scratch(),
+                emission: emit_session.new_worker_scratch(),
                 timings: observation.timings.child(),
             };
             Ok((
@@ -1108,7 +1132,9 @@ pub(crate) fn stream_physical_body(
                                     sched.has_direct_internal_nontail_caller,
                                     semantic_program,
                                     semantic_strictly_sorted,
+                                    &mut scratch.allocation,
                                     &mut scratch.mat.allocation,
+                                    &mut scratch.mat.selected,
                                 )
                             },
                             |result| match result {
@@ -1180,6 +1206,7 @@ pub(crate) fn stream_physical_body(
                                     &handoff.facts.layout,
                                     handoff.protocol.recipe(),
                                     handoff.facts.is_private_windows_x64(),
+                                    &mut scratch.emission,
                                     &mut scratch.mat.emission,
                                     |fragment, _applied| {
                                         image_emission::project_streamed_function(
@@ -1246,6 +1273,14 @@ pub(crate) fn stream_physical_body(
                 })();
 
                 scratch.mat.clear();
+                scratch.allocation.clear_function();
+                scratch.emission.clear_function();
+                if scratch.allocation.buffer_bytes() + scratch.emission.buffer_bytes()
+                    > RETAINED_MAT_BYTES
+                {
+                    scratch.allocation.release_buffers();
+                    scratch.emission = Default::default();
+                }
                 match step_result {
                     Ok(item) => {
                         results.push(item);
@@ -1268,11 +1303,13 @@ pub(crate) fn stream_physical_body(
                 selection,
                 optimization,
                 mat,
+                allocation,
+                emission,
                 timings,
             } = scratch;
             drop(selection);
             drop(optimization);
-            drop(mat);
+            drop((mat, allocation, emission));
             (timings, results, worker_error)
         })
         .collect();
@@ -1625,6 +1662,20 @@ impl From<FunctionRelativeOptimizationRealizationError> for BodyEmissionError {
     fn from(error: FunctionRelativeOptimizationRealizationError) -> Self {
         Self::Physical(OptimizedVerifiedPhysicalPipelineError::FunctionRelativeRealization(error))
     }
+}
+
+#[test]
+fn worker_mat_recycles_small_functions_and_releases_outliers() {
+    let mut mat = FunctionL2Mat::default();
+    mat.selected.cold_bytes.reserve(64);
+    let retained = mat.retained_bytes();
+    mat.clear();
+    assert_eq!(mat.retained_bytes(), retained);
+    mat.selected.cold_bytes.reserve(RETAINED_MAT_BYTES / 8 + 1);
+    assert!(mat.retained_bytes() > RETAINED_MAT_BYTES);
+    mat.clear();
+    assert!(mat.retained_bytes() <= RETAINED_MAT_BYTES);
+    assert_eq!(mat.selected.cold_bytes.capacity(), 0);
 }
 
 #[cfg(test)]

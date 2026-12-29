@@ -279,7 +279,26 @@ fn adjacent_sibling_falls_through_and_retains_checked_stack_edge() {
     let control = fragment.blocks[0].instructions[1].control.clone();
     let mut snapshot = crate::post_alloc_opt::EmitScratch::default();
     snapshot.snapshot(&fragment);
-    elide_adjacent_tail(&mut fragment, Architecture::Aarch64, Some(callee));
+    let mut controls = crate::pgo_layout::ResolvedControls::unchanged_owned(
+        machine_code::EncodedControlIndex::new(&[]).unwrap(),
+    );
+    let changed = crate::post_alloc_opt::PostAllocScratch::default()
+        .optimize_function_fragment_tracked(
+            &mut fragment,
+            &mut [],
+            Architecture::Aarch64,
+            Some(crate::post_alloc_opt::PlacementContext {
+                controls: &mut controls,
+                contracts: None,
+                value_ranges: None,
+                next_machine: Some(callee),
+                preserve_unwritten_volatiles: false,
+                ipra_enabled: false,
+            }),
+            None,
+        )
+        .unwrap();
+    assert!(changed);
     let mut changes = Vec::new();
     snapshot.compare(&fragment, &mut changes);
     assert_eq!(changes, [false, true]);

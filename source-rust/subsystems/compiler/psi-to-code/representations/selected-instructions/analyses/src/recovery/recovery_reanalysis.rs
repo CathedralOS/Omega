@@ -343,23 +343,36 @@ impl ReanalysisScratch {
         abi: Option<&target_vocabulary::LegalizedFunctionAbi>,
         unit_filter: Option<register_model::RegisterMask>,
     ) -> Result<selected_instructions::FunctionLiveRanges, RecoveryReanalysisError> {
-        let mut flow = self.flow.take_flow();
+        Self::ranges_with_flow(
+            &mut self.flow,
+            &mut self.from_flow,
+            index,
+            function,
+            abi,
+            unit_filter,
+        )
+    }
+
+    fn ranges_with_flow(
+        flow_scratch: &mut liveness::compute::FlowScratch,
+        from_flow: &mut live_ranges::compute::FromFlowScratch,
+        index: usize,
+        function: &selected_instructions::SelectedFunction,
+        abi: Option<&target_vocabulary::LegalizedFunctionAbi>,
+        unit_filter: Option<register_model::RegisterMask>,
+    ) -> Result<selected_instructions::FunctionLiveRanges, RecoveryReanalysisError> {
+        let mut flow = flow_scratch.take_flow();
         liveness::compute::compute_function_flow_compact_into(
             &mut flow,
             index,
             function,
             unit_filter,
-            &mut self.flow,
+            flow_scratch,
         )
         .map_err(RecoveryReanalysisError::Liveness)?;
-        let ranges = self.from_flow.compute_function_with_unit_filter(
-            index,
-            function,
-            &flow,
-            abi,
-            unit_filter,
-        );
-        liveness::compute::recycle_function_flow(&mut self.flow, flow);
+        let ranges =
+            from_flow.compute_function_with_unit_filter(index, function, &flow, abi, unit_filter);
+        liveness::compute::recycle_function_flow(flow_scratch, flow);
         ranges.map_err(RecoveryReanalysisError::Ranges)
     }
 }
@@ -370,7 +383,7 @@ pub fn reanalyze_single_function_legality(
     availability: &ValidatedAllocatorAvailability,
     physical: &register_model::ValidatedPhysicalRegisterModel,
     reservations: &register_model::ValidatedRegisterReservationProfile,
-) -> Result<Result<UnsealedRecoveryFacts, NoCandidateViewsSite>, RecoveryReanalysisError> {
+) -> Result<Result<FunctionFacts, NoCandidateViewsSite>, RecoveryReanalysisError> {
     let plan = selected.selected_plan();
     if plan.functions.len() != 1
         || availability.receipt().physical() != physical.identity()
@@ -381,15 +394,15 @@ pub fn reanalyze_single_function_legality(
             AllocationLegalityError::RootMismatch,
         ));
     }
-    Ok(analyze_function_legality(
+    analyze_function_legality(
         scratch,
+        None,
         &plan.functions[0],
         &plan.contracts,
         availability,
         physical,
         reservations,
-    )?
-    .map(|facts| facts.into_recovery(selected, availability)))
+    )
 }
 
 pub struct FunctionFacts {
@@ -398,24 +411,40 @@ pub struct FunctionFacts {
 }
 
 impl FunctionFacts {
+    /// Only a rewrite shared across competing spill searches or merged back
+    /// into the program needs shared ownership of these rows.
+    pub fn into_shared_rows(
+        self,
+    ) -> (
+        Arc<selected_instructions::FunctionLiveness>,
+        Arc<selected_instructions::FunctionLiveRanges>,
+        Arc<register_homes::FunctionAllocationLegality>,
+    ) {
+        let liveness = selected_instructions::FunctionLiveness {
+            machine: self.ranges.machine,
+            entry_definitions: Vec::new(),
+            operand_positions: arena::Arena::new(),
+            blocks: Vec::new(),
+        };
+        (
+            Arc::new(liveness),
+            Arc::new(self.ranges),
+            Arc::new(self.legality),
+        )
+    }
+
     pub fn into_recovery(
         self,
         selected: &impl SelectedProgramView,
         availability: &ValidatedAllocatorAvailability,
     ) -> UnsealedRecoveryFacts {
-        let Self { ranges, legality } = self;
-        let placeholder = selected_instructions::FunctionLiveness {
-            machine: ranges.machine,
-            entry_definitions: Vec::new(),
-            operand_positions: arena::Arena::new(),
-            blocks: Vec::new(),
-        };
+        let (liveness, ranges, legality) = self.into_shared_rows();
         UnsealedRecoveryFacts {
             selected: selected.shared_selected_plan(),
             availability: availability.receipt().identity(),
-            liveness_functions: Vec::from([Arc::new(placeholder)]),
-            range_functions: Vec::from([Arc::new(ranges)]),
-            legality_functions: Vec::from([Arc::new(legality)]),
+            liveness_functions: vec![liveness],
+            range_functions: vec![ranges],
+            legality_functions: vec![legality],
             function_flags: vec![0],
             arch_unit_filter_active: true,
         }
@@ -424,6 +453,7 @@ impl FunctionFacts {
 
 pub fn analyze_function_legality(
     scratch: &mut ReanalysisScratch,
+    flow: Option<&mut liveness::compute::FlowScratch>,
     function: &selected_instructions::SelectedFunction,
     contracts: &selected_instructions::SelectedProgramContracts,
     availability: &ValidatedAllocatorAvailability,
@@ -439,7 +469,14 @@ pub fn analyze_function_legality(
     }
     let abi = contracts.function_abi(function.machine);
     let unit_filter = availability.function_used_unit_mask(function);
-    let ranges = scratch.function_ranges(0, function, abi, unit_filter)?;
+    let ranges = ReanalysisScratch::ranges_with_flow(
+        flow.unwrap_or(&mut scratch.flow),
+        &mut scratch.from_flow,
+        0,
+        function,
+        abi,
+        unit_filter,
+    )?;
     allocation_legality::compute::EvexVl::single(
         function,
         contracts,

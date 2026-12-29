@@ -27,7 +27,6 @@ mod next_use;
 mod selection;
 mod single_function;
 
-pub(crate) use batch_loop::probe_placement;
 fn pressure_function(error: &crate::allocation::RegisterHomeError) -> Option<usize> {
     match error {
         crate::allocation::RegisterHomeError::NoCompatibleHome { function, .. }

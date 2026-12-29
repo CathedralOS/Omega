@@ -161,6 +161,8 @@ pub struct PreparedEmissionSession {
     check_installed_branches: bool,
 }
 
+pub use crate::post_alloc_opt::EmitScratch;
+
 /// Recycled thread-local scratch owned by one streaming worker across functions.
 pub struct EmissionWorkerScratch {
     batch_encoder: WorkerBatchState,
@@ -403,6 +405,7 @@ impl PreparedEmissionSession {
         protocol_recipe: &FrameRecipe,
         private_windows_x64: bool,
         scratch: &mut EmissionWorkerScratch,
+        emit: &mut EmitScratch,
         project_fragment: impl FnOnce(
             &FunctionFragment,
             &FunctionAppliedFrameProtocol,
@@ -691,7 +694,7 @@ impl PreparedEmissionSession {
             .filter(|_| self.allows_adjacent_tails);
         scratch.peephole_rewritten.clear();
         if self.run_post_alloc_peephole && !is_checked_assembly {
-            scratch.post_alloc_scratch.emit.snapshot(&fragment);
+            emit.snapshot(&fragment);
             let peephole_changed = scratch
                 .post_alloc_scratch
                 .optimize_function_fragment_tracked(
@@ -713,10 +716,7 @@ impl PreparedEmissionSession {
                 )
                 .map_err(|error| Ok(StreamedEmissionError::Layout(error.into())))?;
             if peephole_changed {
-                scratch
-                    .post_alloc_scratch
-                    .emit
-                    .compare(&fragment, &mut scratch.peephole_rewritten);
+                emit.compare(&fragment, &mut scratch.peephole_rewritten);
             }
         }
 

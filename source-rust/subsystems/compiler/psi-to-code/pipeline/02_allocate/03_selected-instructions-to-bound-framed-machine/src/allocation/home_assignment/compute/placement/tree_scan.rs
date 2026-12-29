@@ -5,8 +5,7 @@ use register_model::{RegisterClassId, RegisterOperandAccess};
 use selected_instructions::SelSlab;
 
 #[derive(Default)]
-pub(super) struct TreeScan {
-    slab: SelSlab,
+pub(crate) struct TreeScan {
     nodes: Vec<Node>,
     predecessors: Vec<(usize, usize)>,
     stack: Vec<(usize, bool)>,
@@ -14,6 +13,9 @@ pub(super) struct TreeScan {
     definitions: Vec<(usize, u32, usize)>,
     pools: Vec<(RegisterClassId, u64)>,
     calls: Vec<u32>,
+    call_ids: Vec<u32>,
+    def_bits: Vec<u64>,
+    pressure_events: Vec<(u16, u32, bool)>,
     homes: register_homes::HomeTable,
 }
 
@@ -43,38 +45,37 @@ fn uniform_pool(
     true
 }
 
-fn independent(fixed: bool, tied: bool, directional: bool, edge: bool) -> bool {
-    !fixed && !tied && !directional && !edge
-}
-
 impl TreeScan {
-    pub(super) fn clear(&mut self) {
-        self.slab.clear_retain_capacity();
+    pub(crate) fn clear(&mut self) {
         self.nodes.clear();
         self.order.clear();
         self.definitions.clear();
         self.stack.clear();
         self.predecessors.clear();
+        self.pressure_events.clear();
         self.calls.clear();
+        self.call_ids.clear();
         self.pools.clear();
+        self.def_bits.clear();
         self.homes.reset(0);
     }
-    pub(super) fn retained_bytes(&self) -> usize {
+    pub(crate) fn retained_bytes(&self) -> usize {
         self.homes.retained_bytes()
             + self.nodes.capacity() * size_of::<Node>()
             + (self.order.capacity() + 2 * self.predecessors.capacity()) * size_of::<usize>()
             + self.stack.capacity() * size_of::<(usize, bool)>()
             + self.definitions.capacity() * size_of::<(usize, u32, usize)>()
-            + self.calls.capacity() * 4
+            + (self.calls.capacity() + self.call_ids.capacity()) * size_of::<u32>()
+            + self.def_bits.capacity() * size_of::<u64>()
+            + self.pressure_events.capacity() * size_of::<(u16, u32, bool)>()
             + self.pools.capacity() * size_of::<(RegisterClassId, u64)>()
-            + self.slab.blocks.capacity() * size_of::<selected_instructions::SelBlock>()
-            + self.slab.instructions.capacity() * size_of::<selected_instructions::SelInst>()
-            + self.slab.successors.capacity() * size_of::<selected_instructions::SelSucc>()
-            + self.slab.operands.capacity() * size_of::<selected_instructions::SelOperand>()
     }
 
-    fn dominators(&mut self, entry: usize) -> Option<()> {
-        let count = self.slab.blocks.len();
+    fn dominators(&mut self, selected: &SelectedFunction, entry: usize) -> Option<()> {
+        let count = selected.blocks.len();
+        if count == 0 {
+            return None;
+        }
         self.nodes.clear();
         self.nodes.resize(count, Node::default());
         self.predecessors.clear();
@@ -92,17 +93,12 @@ impl TreeScan {
             }
             node.seen = true;
             self.stack.push((block, true));
-            let row = self.slab.blocks.get(block)?;
-            if row.id as usize != block {
+            let row = selected.blocks.get(block)?;
+            if row.id.0 as usize != block {
                 return None;
             }
-            let start = row.succ_start as usize;
-            for edge in self
-                .slab
-                .successors
-                .get(start..start + usize::from(row.succ_len))?
-            {
-                let target = edge.target_block as usize;
+            for edge in &*selected_instructions::terminator_successors(&row.terminator) {
+                let target = edge.block.0 as usize;
                 self.predecessors.push((target, block));
                 self.stack.push((target, false));
             }
@@ -182,22 +178,24 @@ impl TreeScan {
         domains: &[AllocationDomain],
         conflicts: &PreparedConflicts,
         register_count: usize,
+        slab: &mut SelSlab,
     ) -> Option<FunctionRegisterHomes> {
         let selected = inputs.selected?;
         let ranges = inputs.ranges;
         if !conflicts.uses_bitmasks()
             || !ranges.early_clobbers.is_empty()
             || !ranges.consecutive_tuples.is_empty()
-            || !independent(
-                !ranges.virtual_fixed_constraints.is_empty()
-                    || selected
-                        .virtual_registers
-                        .iter()
-                        .any(|reg| reg.entry_fixed_view.is_some()),
-                !ranges.tied_pairs.is_empty(),
-                false,
-                !ranges.edge_transfers.is_empty(),
-            )
+            || !ranges.virtual_fixed_constraints.is_empty()
+            || selected.virtual_registers.iter().any(|reg| {
+                reg.entry_fixed_view.is_some()
+                    || selected.is_entry_register(reg)
+                    || matches!(
+                        reg.origin,
+                        selected_instructions::VirtualRegisterOrigin::BlockParameter { .. }
+                    )
+            })
+            || !ranges.tied_pairs.is_empty()
+            || !ranges.edge_transfers.is_empty()
         {
             return None;
         }
@@ -212,11 +210,11 @@ impl TreeScan {
             for view in domain.candidates_mask.iter_ones() {
                 let bit = 1u64.checked_shl(u32::from(view))?;
                 mask |= bit;
+                let row = inputs.physical.model().view(RegisterViewId(view))?;
+                if !row.allocatable || row.class != domain.class {
+                    return None;
+                }
                 if all & bit == 0 {
-                    let row = inputs.physical.model().view(RegisterViewId(view))?;
-                    if row.class != domain.class {
-                        return None;
-                    }
                     if let Some(units) = inputs.callee_saved
                         && row.write_units.iter().any(|unit| units.contains(unit))
                     {
@@ -245,22 +243,39 @@ impl TreeScan {
                 }
             }
         }
-        self.slab.fill(selected);
-        self.dominators(selected.entry_block.0 as usize)?;
-        if ranges.block_domains.len() != self.nodes.len() {
+        self.dominators(selected, selected.entry_block.0 as usize)?;
+        // The CFG already owns the successor lists. Only pack the instruction
+        // columns here so the mat retains no cold block or edge metadata.
+        slab.clear_retain_capacity();
+        for instruction in selected.instructions_and_terminators() {
+            slab.push_instruction(instruction);
+        }
+        if ranges.block_domains.len() != self.nodes.len()
+            || ranges
+                .block_domains
+                .iter()
+                .enumerate()
+                .any(|(index, row)| row.block.0 as usize != index || row.start >= row.end)
+        {
             return None;
         }
+        self.pressure_events.clear();
         self.calls.clear();
-        for (position, instruction) in self.slab.instructions.iter().enumerate() {
-            if selected
-                .calls
+        self.call_ids.clear();
+        self.def_bits.clear();
+        self.def_bits.resize(register_count.div_ceil(64), 0);
+        self.call_ids
+            .extend(selected.calls.iter().map(|call| call.instruction.0));
+        self.call_ids.extend(
+            selected
+                .normalized_foreign_calls
                 .iter()
-                .any(|call| call.instruction.0 == instruction.id)
-                || selected
-                    .normalized_foreign_calls
-                    .iter()
-                    .any(|call| call.instruction.0 == instruction.id)
-            {
+                .map(|call| call.instruction.0),
+        );
+        self.call_ids.sort_unstable();
+        let mut multi_def_bits = 0u64;
+        for (position, instruction) in slab.instructions.iter().enumerate() {
+            if self.call_ids.binary_search(&instruction.id).is_ok() {
                 self.calls.push(
                     u32::try_from(position)
                         .ok()?
@@ -268,8 +283,23 @@ impl TreeScan {
                         .checked_add(1)?,
                 );
             }
-            for &encoded in self.slab.operands_of(instruction) {
-                let operand = self.slab.operand(encoded);
+            for &encoded in slab.operands_of(instruction) {
+                let operand = slab.operand(encoded);
+                let register = operand.virtual_register.0 as usize;
+                match operand.access {
+                    RegisterOperandAccess::Def => {
+                        let word = self.def_bits.get_mut(register / 64)?;
+                        let bit = 1u64 << (register % 64);
+                        multi_def_bits |= *word & bit;
+                        *word |= bit;
+                    }
+                    RegisterOperandAccess::Use => {
+                        if register >= register_count {
+                            return None;
+                        }
+                    }
+                    RegisterOperandAccess::UseDef => return None,
+                }
                 if operand.fixed_view.is_some()
                     || operand.tied_to.is_some()
                     || operand.early_clobber
@@ -278,17 +308,66 @@ impl TreeScan {
                 }
             }
         }
+        if multi_def_bits != 0 {
+            return None;
+        }
         self.definitions.clear();
         for (index, domain) in domains.iter().enumerate() {
             let range = ranges.virtual_registers.get(domain.leader.0 as usize)?;
-            if range.virtual_register != domain.leader {
+            let register = domain.leader.0 as usize;
+            if self.def_bits.get(register / 64)? & (1u64 << (register % 64)) == 0
+                || range.virtual_register != domain.leader
+            {
                 return None;
+            }
+            if ranges.fragments(range).is_empty() {
+                return None;
+            }
+            for fragment in ranges.fragments(range) {
+                if fragment.start >= fragment.end {
+                    return None;
+                }
+                self.pressure_events
+                    .push((domain.class.0, fragment.start.0, true));
+                self.pressure_events
+                    .push((domain.class.0, fragment.end.0, false));
+            }
+            let legality = inputs
+                .legality
+                .virtual_registers
+                .get(domain.leader.0 as usize)?;
+            if legality.virtual_register != domain.leader
+                || !legality.early_clobber_points.is_empty()
+            {
+                return None;
+            }
+            for span in inputs.legality.spans(legality) {
+                let candidates = inputs.legality.span_candidates(span);
+                if candidates.len() != domain.candidates_mask.count_ones() as usize
+                    || candidates.iter().any(|view| {
+                        usize::from(view.0) >= RegisterMask::CAPACITY
+                            || !domain.candidates_mask.contains(usize::from(view.0))
+                    })
+                {
+                    return None;
+                }
             }
             let occurrences = ranges.occurrences(range);
             let mut defs = occurrences
                 .iter()
                 .filter(|row| row.access == RegisterOperandAccess::Def);
-            let point = defs.next()?.point;
+            let definition = defs.next()?;
+            let point = definition.point;
+            let instruction = slab.instructions.get(definition.position.0 as usize)?;
+            if instruction.id != definition.instruction.0
+                || !slab.operands_of(instruction).iter().any(|&encoded| {
+                    let operand = slab.operand(encoded);
+                    operand.virtual_register == domain.leader
+                        && operand.access == RegisterOperandAccess::Def
+                })
+            {
+                return None;
+            }
             if defs.next().is_some() {
                 return None;
             }
@@ -309,23 +388,49 @@ impl TreeScan {
             }
             self.definitions.push((node.enter, point.0, index));
         }
+        // Half-open fragments close before new definitions at the same point.
+        // Count live values even when copy equivalence removed a graph edge.
+        self.pressure_events.sort_unstable();
+        for group in self
+            .pressure_events
+            .chunk_by(|left, right| left.0 == right.0)
+        {
+            let capacity = self
+                .pools
+                .iter()
+                .find(|row| row.0.0 == group[0].0)?
+                .1
+                .count_ones();
+            let mut live = 0u32;
+            for &(_, _, opening) in group {
+                live = if opening {
+                    live.checked_add(1)?
+                } else {
+                    live.checked_sub(1)?
+                };
+                if live > capacity {
+                    return None;
+                }
+            }
+            if live != 0 {
+                return None;
+            }
+        }
         self.definitions.sort_unstable();
         self.homes.reset(register_count);
         for &(_, _, index) in &self.definitions {
             let domain = &domains[index];
             let mut free = self.pools.iter().find(|row| row.0 == domain.class)?.1;
-            let mut pressure = 1;
-            let capacity = free.count_ones();
+
             for neighbor in conflicts.get_constrained_neighbors(index) {
                 let other = &domains[neighbor];
                 if other.class == domain.class
                     && let Some(view) = self.homes.assigned(other.leader)
                 {
-                    pressure += 1;
                     free &= !(1u64 << view.0);
                 }
             }
-            if pressure > capacity || free == 0 {
+            if free == 0 {
                 return None;
             }
             let range = &ranges.virtual_registers[domain.leader.0 as usize];
@@ -362,18 +467,57 @@ impl TreeScan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use selected_instructions::{
+        SelectedBlockId, SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
+    };
+
     #[test]
-    fn candidate_subset_requires_mrv() {
-        let mut pools = Vec::new();
-        assert!(uniform_pool(&mut pools, RegisterClassId(0), 3));
-        assert!(!uniform_pool(&mut pools, RegisterClassId(0), 1));
-    }
-    #[test]
-    fn fixed_tied_directional_or_edge_requires_mrv() {
-        assert!(independent(false, false, false, false));
-        assert!(!independent(true, false, false, false));
-        assert!(!independent(false, true, false, false));
-        assert!(!independent(false, false, true, false));
-        assert!(!independent(false, false, false, true));
+    fn dominance_handles_a_diamond_with_backedge_and_rejects_unreachable_blocks() {
+        let mut function = super::super::tests::synthetic_selected_function(Vec::new());
+        let template = &function.blocks[0];
+        let mut blocks = vec![template.clone(); 5];
+        let successor = |target| SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: semantic_vocabulary::EdgeId::new(1),
+            block: SelectedBlockId(target),
+            source_target: template.source_block(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        };
+        for (index, block) in blocks.iter_mut().enumerate() {
+            block.id = SelectedBlockId(index as u32);
+        }
+        let instruction = selected_instructions::terminator_instruction(&template.terminator);
+        blocks[0].terminator = SelectedTerminator::ConditionalBranch {
+            instruction: instruction.clone(),
+            when_nonzero: successor(1),
+            when_zero: successor(2),
+        };
+        for block in &mut blocks[1..3] {
+            block.terminator = SelectedTerminator::Jump {
+                instruction: instruction.clone(),
+                successor: successor(3),
+            };
+        }
+        blocks[3].terminator = SelectedTerminator::ConditionalBranch {
+            instruction: instruction.clone(),
+            when_nonzero: successor(1),
+            when_zero: successor(4),
+        };
+        function.blocks = blocks.clone().into();
+        let mut tree = TreeScan::default();
+        tree.dominators(&function, 0).unwrap();
+        assert_eq!(
+            tree.nodes
+                .iter()
+                .map(|node| node.parent)
+                .collect::<Vec<_>>(),
+            [Some(0), Some(0), Some(0), Some(0), Some(3)]
+        );
+        blocks[3].terminator = blocks[4].terminator.clone();
+        function.blocks = blocks.into();
+        assert!(tree.dominators(&function, 0).is_none());
     }
 }

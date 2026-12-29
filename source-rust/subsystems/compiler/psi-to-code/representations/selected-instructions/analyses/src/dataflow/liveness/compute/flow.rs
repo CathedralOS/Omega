@@ -298,7 +298,7 @@ pub struct FlowScratch {
     work_ring: Vec<u32>,
 }
 impl FlowScratch {
-    pub(crate) fn buffer_bytes(&self) -> usize {
+    pub fn buffer_bytes(&self) -> usize {
         self.parameters_buf.capacity()
             * size_of::<(selected_instructions::SelectedBlockId, usize)>()
             + self.operations_buf.capacity() * size_of::<semantic_vocabulary::OperationId>()
@@ -321,6 +321,14 @@ impl FlowScratch {
 }
 
 impl FlowScratch {
+    pub fn clear(&mut self) {
+        self.uses.clear();
+        self.kills.clear();
+        if let Some(flow) = &mut self.recycled_flow {
+            flow.virtual_entry_bits.clear();
+            flow.virtual_exit_bits.clear();
+        }
+    }
     pub(crate) fn take_flow(&mut self) -> FunctionFlow {
         self.recycled_flow.take().unwrap_or_default()
     }

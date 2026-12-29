@@ -94,7 +94,7 @@ use terminal_psi::TerminalPsiIdentity;
 
 use crate::allocation::assignment::runtime_spill::RuntimeSpillAllocationError;
 use crate::allocation::assignment::runtime_spill::recovery::{
-    SingleFunctionRecoveryInput, SingleFunctionRecoveryScratch, probe_placement,
+    SingleFunctionRecoveryInput, SingleFunctionRecoveryScratch,
     recover_single_function_no_candidate_views, recover_with_callees, remap_home_error_function,
 };
 use crate::allocation::home_assignment::compute::ipra::{
@@ -214,6 +214,21 @@ impl StreamedIpraDag {
 }
 
 /// Recycled thread-local scratch buffers owned by one worker across functions in a wave.
+#[derive(Default)]
+pub struct AllocScratch {
+    flow: selected_instruction_analyses::liveness::compute::FlowScratch,
+    tree: crate::allocation::home_assignment::compute::placement::tree_scan::TreeScan,
+}
+impl AllocScratch {
+    pub fn clear(&mut self) {
+        self.flow.clear();
+        self.tree.clear();
+    }
+    pub fn retained_bytes(&self) -> usize {
+        self.flow.buffer_bytes() + self.tree.retained_bytes()
+    }
+}
+
 #[derive(Default)]
 pub struct AllocationWorkerScratch {
     fixed_occurrences: crate::allocation::fixed_occurrences::FixedOccurrenceScratch,
@@ -715,6 +730,8 @@ impl PreparedAllocationSession {
         semantic: &EmissionProgramFacts,
         semantic_strictly_sorted: bool,
         scratch: &mut AllocationWorkerScratch,
+        alloc: &mut AllocScratch,
+        slab: &mut selected_instructions::SelSlab,
     ) -> Result<AllocatedFunctionHandoff, RegisterAllocationError> {
         let machine = selected_fn.machine;
         let private_windows_x64 = self.uses_private_windows_x64(machine);
@@ -740,6 +757,8 @@ impl PreparedAllocationSession {
                 has_direct_internal_nontail_caller,
                 private_windows_x64,
                 scratch,
+                alloc,
+                slab,
             )?
         };
         let SingleFunctionAllocated {
@@ -858,9 +877,7 @@ impl PreparedAllocationSession {
         drop(homes);
 
         // 7. Per-function frame demands, frame layout, and frame protocol.
-        let fast_demands = !self.retain_readback
-            && self.demands_inline_units_ready
-            && final_fn.local_storage_slots.len() < 2;
+        let fast_demands = !self.retain_readback && self.demands_inline_units_ready;
         let (one_fn_manifest_opt, one_fn_machine_plan_opt, direct_rows_opt, demands) =
             if fast_demands {
                 let machine_fn = machine_rows.functions().at(0);
@@ -960,7 +977,12 @@ impl PreparedAllocationSession {
                     writes_link_register,
                     uses_uncommitted_stack: uncommitted_stack,
                     stable_address_loans: loans,
-                    local_overlays: Vec::new(),
+                    local_overlays:
+                        frame_admission::frame_layout::local_storage_overlays_with_scratch(
+                            &machine_fn,
+                            Some(&final_fn),
+                            &mut scratch.overlays,
+                        ),
                     local_storage_slots: machine_fn.local_storage_slots.to_vec(),
                     outgoing_arguments: machine_fn.outgoing_arguments.to_vec(),
                 };
@@ -2165,7 +2187,7 @@ impl PreparedAllocationSession {
     }
 
     /// Multi-function allocation member (default / O2 / O3 / IPRA) using
-    /// `probe_placement` + `materialize_selected_fixed_occurrences` +
+    /// borrowed function placement + fixed occurrence materialization +
     /// `recover_with_callees` matching `batch_loop.rs` identically.
     #[allow(clippy::too_many_arguments)]
     fn allocate_multi_function_member(
@@ -2177,6 +2199,8 @@ impl PreparedAllocationSession {
         has_direct_internal_nontail_caller: bool,
         private_windows_x64: bool,
         scratch: &mut AllocationWorkerScratch,
+        alloc: &mut AllocScratch,
+        slab: &mut selected_instructions::SelSlab,
     ) -> Result<SingleFunctionAllocated, RegisterAllocationError> {
         let physical = self.environment.physical();
         let reservations = self.environment.reservations();
@@ -2205,6 +2229,7 @@ impl PreparedAllocationSession {
 
         let facts = match analyze_function_legality(
             &mut scratch.recovery.reanalysis_scratch,
+            Some(&mut alloc.flow),
             &function,
             &self.contracts,
             &self.availability,
@@ -2226,11 +2251,7 @@ impl PreparedAllocationSession {
                 had_runtime_spill = true;
                 recorded_transformations.extend(recovered.recorded);
                 function = recovered.program.plan.functions[0].clone();
-                let (_, _, ranges, legality) = recovered.facts.into_single_function();
-                selected_instruction_analyses::FunctionFacts {
-                    ranges: Arc::unwrap_or_clone(ranges),
-                    legality: Arc::unwrap_or_clone(legality),
-                }
+                recovered.facts
             }
             Err(error) => {
                 return Err(RegisterAllocationError::RuntimeSpill(
@@ -2241,7 +2262,7 @@ impl PreparedAllocationSession {
             }
         };
 
-        let probe_once = |placement_scratch: &mut PlacementScratch| {
+        let mut probe_once = |placement_scratch: &mut PlacementScratch| {
             let legality = &facts.legality;
             let ranges = &facts.ranges;
             let selected = Some(&function);
@@ -2278,19 +2299,25 @@ impl PreparedAllocationSession {
                     &self.environment,
                     private_windows_x64,
                 );
-            probe_placement(
-                placement_scratch,
-                PlacementInputs {
-                    function: 0,
-                    legality: refined.as_ref().unwrap_or(legality),
-                    ranges,
-                    selected,
-                    physical,
-                    callee_saved,
-                    avoid_mask,
-                    avoid_views,
-                },
-            )
+            let mut pressure = Vec::new();
+            let result =
+                crate::allocation::home_assignment::compute::placement::assign_with_scratch(
+                    PlacementInputs {
+                        function: 0,
+                        legality: refined.as_ref().unwrap_or(legality),
+                        ranges,
+                        selected,
+                        physical,
+                        callee_saved,
+                        avoid_mask,
+                        avoid_views,
+                    },
+                    Some(&mut pressure),
+                    placement_scratch,
+                    &mut alloc.tree,
+                    slab,
+                );
+            (result, pressure)
         };
 
         let (result, mut pressure) = probe_once(&mut scratch.placement);

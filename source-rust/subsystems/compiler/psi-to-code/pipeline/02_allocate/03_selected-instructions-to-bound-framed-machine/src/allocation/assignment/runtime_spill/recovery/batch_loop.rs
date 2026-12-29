@@ -189,8 +189,8 @@ fn recover_from_partial_legality(
             .functions
             .replace_shared(item.func_idx, function);
         recorded.extend(item.recorded);
-        let (liveness, materialized, ranges, legality) = item.facts.into_single_function();
-        fact_updates.push((item.func_idx, liveness, materialized, ranges, legality));
+        let (liveness, ranges, legality) = item.facts.into_shared_rows();
+        fact_updates.push((item.func_idx, liveness, false, ranges, legality));
     }
     let merged_plan_arc = std::sync::Arc::new(merged_plan);
     let merged_facts = partial
