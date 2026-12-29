@@ -2,7 +2,7 @@
 
 use crate::declarations::PackageKey;
 use crate::resolution::graph::{
-    CanonicalDependencySourceRequest, CanonicalRootSourceRequest, CanonicalSourceClosureSubject,
+    CanonicalRootSourceRequest, CanonicalSourceClosureSubject, DependencySourceRequest,
     ResolvedSourceIdentity,
 };
 use crate::resolution::source::ResolvePackageSourceError;
@@ -146,7 +146,7 @@ impl<'a> GitDependencyPins<'a> {
                 retained = Some(resolution);
             }
             for edge in graph.dependency_requests() {
-                if let CanonicalDependencySourceRequest::Git {
+                if let DependencySourceRequest::Git {
                     repository,
                     revision,
                     ..

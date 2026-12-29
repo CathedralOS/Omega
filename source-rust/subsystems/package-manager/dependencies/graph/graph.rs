@@ -33,9 +33,9 @@ pub(crate) use reconcile::{
 };
 pub(crate) use root_request::PackageRootSourceRequest;
 pub(crate) use subject::{
-    CanonicalDependencySourceRequest, CanonicalDependencySourceSelection,
-    CanonicalRootSourceRequest, CanonicalSourceClosureSubject, CanonicalSourceClosureSubjectError,
-    CanonicalSourceClosureSubjectFingerprint, CanonicalSourceClosureSubjectLimits,
+    CanonicalDependencySourceSelection, CanonicalRootSourceRequest, CanonicalSourceClosureSubject,
+    CanonicalSourceClosureSubjectError, CanonicalSourceClosureSubjectFingerprint,
+    CanonicalSourceClosureSubjectLimits, DependencySourceRequest,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

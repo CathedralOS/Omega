@@ -2,7 +2,7 @@
 // selections, and package navigation in canonical source-closure text records.
 
 use super::super::{
-    CanonicalDependencySourceRequest, CanonicalRootSourceRequest, CanonicalRootSourceSelection,
+    CanonicalRootSourceRequest, CanonicalRootSourceSelection, DependencySourceRequest,
 };
 use super::framing::{Reader, Writer, encode_hex32};
 use super::source::{read_lineage, read_source, write_lineage, write_source};
@@ -114,16 +114,16 @@ pub(super) fn read_root(
 
 pub(super) fn write_request(
     writer: &mut Writer,
-    request: &CanonicalDependencySourceRequest,
+    request: &DependencySourceRequest,
 ) -> Result<(), Error> {
     match request {
-        CanonicalDependencySourceRequest::Bundled { name, .. } => {
+        DependencySourceRequest::Bundled { name, .. } => {
             writer.row("request bundled", &[name.as_str().as_bytes()])?
         }
-        CanonicalDependencySourceRequest::Path { location, .. } => {
+        DependencySourceRequest::Path { location, .. } => {
             writer.row("request path", &[location.as_bytes()])?
         }
-        CanonicalDependencySourceRequest::Git {
+        DependencySourceRequest::Git {
             repository,
             revision,
             selection,
@@ -142,18 +142,18 @@ pub(super) fn write_request(
 pub(super) fn read_request(
     reader: &mut Reader<'_>,
     limits: Limits,
-) -> Result<CanonicalDependencySourceRequest, Error> {
+) -> Result<DependencySourceRequest, Error> {
     reader.expect("request")?;
     let request = match reader.atom()? {
-        "bundled" => CanonicalDependencySourceRequest::Bundled {
+        "bundled" => DependencySourceRequest::Bundled {
             explicit_alias: None,
             name: reader.package_name(limits.maximum_identity_bytes)?,
         },
-        "path" => CanonicalDependencySourceRequest::Path {
+        "path" => DependencySourceRequest::Path {
             explicit_alias: None,
             location: reader.string(limits.maximum_request_bytes)?,
         },
-        "git" => CanonicalDependencySourceRequest::Git {
+        "git" => DependencySourceRequest::Git {
             explicit_alias: None,
             repository: reader.string(limits.maximum_request_bytes)?,
             revision: reader.string(limits.maximum_request_bytes)?,
@@ -169,9 +169,9 @@ pub(super) fn read_request(
     };
     let mut request = request;
     match &mut request {
-        CanonicalDependencySourceRequest::Bundled { explicit_alias, .. }
-        | CanonicalDependencySourceRequest::Path { explicit_alias, .. }
-        | CanonicalDependencySourceRequest::Git { explicit_alias, .. } => *explicit_alias = alias,
+        DependencySourceRequest::Bundled { explicit_alias, .. }
+        | DependencySourceRequest::Path { explicit_alias, .. }
+        | DependencySourceRequest::Git { explicit_alias, .. } => *explicit_alias = alias,
     }
     Ok(request)
 }

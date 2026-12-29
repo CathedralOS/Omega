@@ -2,7 +2,7 @@
 
 use crate::declarations::BuildDeclarationKind;
 use crate::resolution::graph::{
-    CanonicalDependencySourceRequest, CanonicalSourceClosureSubject, ResolvedPackageSourceClosure,
+    CanonicalSourceClosureSubject, DependencySourceRequest, ResolvedPackageSourceClosure,
     ResolvedSourceIdentity,
 };
 use crate::resolution::source::{
@@ -59,7 +59,7 @@ pub(super) fn recover(
                 if edge.selected().key().source_lineage() != expected.key().source_lineage() {
                     return None;
                 }
-                if let CanonicalDependencySourceRequest::Git {
+                if let DependencySourceRequest::Git {
                     repository,
                     revision,
                     ..

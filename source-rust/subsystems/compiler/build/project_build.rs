@@ -66,10 +66,10 @@ pub use planning::native_entry::NativeEntryLimits;
 pub use planning::observations;
 pub use planning::package_review::{
     CheckedPackagePolicy, RetainedPackageSourceReview, ReviewedNativeExecution,
-    ReviewedNativeExecutionOperation, ReviewedPreparation, ReviewedUnsafeAdmission,
-    ReviewedUnsafeAuthority, ReviewedUnsafeDependency, ReviewedUnsafeOrigin, ReviewedUnsafePath,
-    ReviewedUnsafeUse, SourceFreePackageReviewInputs, SourceFreePackageReviewReport,
-    SourceFreeServiceDeclaration, review_package_from_accepted_summary,
+    ReviewedNativeExecutionOperation, ReviewedPreparation, ReviewedServiceDeclaration,
+    ReviewedUnsafeAdmission, ReviewedUnsafeAuthority, ReviewedUnsafeDependency,
+    ReviewedUnsafeOrigin, ReviewedUnsafePath, ReviewedUnsafeUse, SourceFreePackageReviewInputs,
+    SourceFreePackageReviewReport, review_package_from_accepted_summary,
 };
 pub use planning::product::{
     CheckedEntry, CheckedEntryOutgoingOperations, CheckedProduct, CoverageGap,

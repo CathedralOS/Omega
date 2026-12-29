@@ -544,7 +544,7 @@ pub(super) fn validate(
 #[cfg(test)]
 mod tests {
     use super::super::{
-        CanonicalDependencySourceRequest, CanonicalRootSourceRequest, CanonicalRootSourceSelection,
+        CanonicalRootSourceRequest, CanonicalRootSourceSelection, DependencySourceRequest,
     };
     use super::*;
     use crate::declarations::dependencies::read::{DependencyProjections, PackageSelection};
@@ -611,7 +611,7 @@ mod tests {
                 semantic_vocabulary::dependency_reach::DependencyReach::from_checked_services([
                     "example::Telemetry".to_owned(),
                 ]),
-            request: CanonicalDependencySourceRequest::Git {
+            request: DependencySourceRequest::Git {
                 explicit_alias: None,
                 repository: "https://catalog.invalid/helper.git".into(),
                 revision: "main".into(),
@@ -877,7 +877,7 @@ mod tests {
                 purpose: DependencyPurpose::Build,
                 ordinal,
                 max_reach: Default::default(),
-                request: CanonicalDependencySourceRequest::Git {
+                request: DependencySourceRequest::Git {
                     explicit_alias: None,
                     repository: repo.into(),
                     revision: "main".into(),

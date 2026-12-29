@@ -346,7 +346,7 @@ mod tests {
     use crate::declarations::dependencies::read::{DependencyProjections, PackageSelection};
     use crate::declarations::{AliasName, BuildDeclarationKind, PackageName};
     use crate::resolution::graph::subject::{
-        CanonicalCatalogDependency, CanonicalDependencySourceRequest, CanonicalRootSourceSelection,
+        CanonicalCatalogDependency, CanonicalRootSourceSelection,
         CanonicalSourceClosureSubjectFingerprint, CatalogObserver,
     };
     use crate::resolution::source::{PackageSourceNavigation, SourceAcquisitionOrigin};
@@ -404,13 +404,13 @@ mod tests {
     #[test]
     fn catalog_observer_requires_matching_purpose_and_finds_build_entry_past_product() {
         let root_resolution = git_resolution('1', '2');
-        let helper_a = CanonicalDependencySourceRequest::Git {
+        let helper_a = DependencySourceRequest::Git {
             explicit_alias: None,
             repository: "https://catalog.invalid/helper-a.git".into(),
             revision: "main".into(),
             selection: PackageSelection::Root,
         };
-        let helper_b = CanonicalDependencySourceRequest::Git {
+        let helper_b = DependencySourceRequest::Git {
             explicit_alias: None,
             repository: "https://catalog.invalid/helper-b.git".into(),
             revision: "main".into(),

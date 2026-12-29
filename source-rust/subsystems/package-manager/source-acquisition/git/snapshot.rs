@@ -16,7 +16,7 @@ use crate::source_acquisition::limits::{
     CANONICAL_DIRECTORY_MODE, GIT_SNAPSHOT_METADATA, GIT_SNAPSHOT_SOURCE, LocalSourceLimits,
 };
 use crate::source_acquisition::storage::RetainedStorageLane;
-use crate::source_acquisition::tree::ResolvedLocalSource;
+use crate::source_acquisition::tree::ResolvedSourceTree;
 use crate::source_acquisition::tree::capture::{
     CapturedLocalEntry, CapturedLocalEntryKind, SourceTreePolicy, capture_exact_materialized,
     capture_local_source_from_open_root,
@@ -46,7 +46,7 @@ pub(crate) fn resolve_git_snapshot(
     tree: &str,
     entries: Vec<GitTreeEntry>,
     limits: LocalSourceLimits,
-) -> Result<(PathBuf, ResolvedLocalSource), SourceResolveError> {
+) -> Result<(PathBuf, ResolvedSourceTree), SourceResolveError> {
     let expected = preflight_git_snapshot(tree, &entries)?;
     let snapshots = repository.open_or_create_snapshots()?;
     let publication_name = tree_publication_name(tree);
@@ -74,7 +74,7 @@ pub(crate) fn publish_git_member_snapshot(
     tree: &str,
     entries: Vec<GitTreeEntry>,
     limits: LocalSourceLimits,
-) -> Result<(PathBuf, ResolvedLocalSource), SourceResolveError> {
+) -> Result<(PathBuf, ResolvedSourceTree), SourceResolveError> {
     let expected = preflight_git_snapshot(tree, &entries)?;
     lane.verify_path_identity()?;
 
@@ -134,7 +134,7 @@ fn resolve_git_snapshot_in_collection(
     expected: &GitSnapshotMetadata,
     limits: LocalSourceLimits,
     known_publication_exists: Option<bool>,
-) -> Result<(PathBuf, ResolvedLocalSource), SourceResolveError> {
+) -> Result<(PathBuf, ResolvedSourceTree), SourceResolveError> {
     let publication_exists = match known_publication_exists {
         Some(exists) => exists,
         None => snapshot_publication_exists(kind, collection, publication_name, &publication)?,
@@ -338,7 +338,7 @@ fn verify_git_snapshot(
     expected: &GitSnapshotMetadata,
     entries: &[GitTreeEntry],
     limits: LocalSourceLimits,
-) -> Result<(PathBuf, ResolvedLocalSource), SourceResolveError> {
+) -> Result<(PathBuf, ResolvedSourceTree), SourceResolveError> {
     let source = publication.join(GIT_SNAPSHOT_SOURCE);
     let metadata_path = publication.join(GIT_SNAPSHOT_METADATA);
     let metadata =

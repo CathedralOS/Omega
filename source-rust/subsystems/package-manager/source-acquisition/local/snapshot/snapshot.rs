@@ -8,7 +8,7 @@
 // already exists from an earlier run, we verify it with `verify_local_snapshot`;
 // otherwise we materialize and verify a fresh one. Because both branches hash
 // the published tree once, `finalize_local_tree` compares the resulting
-// `ResolvedLocalSource` identity directly against the proposed tree and
+// `ResolvedSourceTree` identity directly against the proposed tree and
 // re-verifies outer custody and the requested live root without hashing the
 // snapshot bytes a second time.
 //
@@ -34,7 +34,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use super::observation::issue_local_source_resolution_observation;
-use super::resolution_observations::{ResolvedLocalSnapshot, ResolvedLocalSource};
+use super::resolution_observations::{ResolvedLocalSnapshot, ResolvedSourceTree};
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::custody::lock::StorageEntryLock;
 use crate::source_acquisition::custody::tree::verify_local_cache_custody;
@@ -134,10 +134,10 @@ pub(crate) fn publish_local_snapshot_in_lane(
 pub(super) fn publish_local_tree_in_lane(
     requested_root: &Path,
     captured: &CapturedLocalTree,
-    expected_live: &ResolvedLocalSource,
+    expected_live: &ResolvedSourceTree,
     lane: &RetainedStorageLane,
     limits: LocalSourceLimits,
-) -> Result<ResolvedLocalSource, SourceResolveError> {
+) -> Result<ResolvedSourceTree, SourceResolveError> {
     lane.verify_path_identity()?;
     let result = (|| {
         validate_retained_local_snapshot_topology(&captured.normalized.root, lane.path())?;
@@ -159,10 +159,10 @@ pub(super) fn publish_local_tree_in_lane(
 fn publish_local_snapshot_in_retained_collection(
     requested_root: &Path,
     captured: &CapturedLocalTree,
-    expected_live: &ResolvedLocalSource,
+    expected_live: &ResolvedSourceTree,
     snapshots: &RetainedStorageLane,
     limits: LocalSourceLimits,
-) -> Result<ResolvedLocalSource, SourceResolveError> {
+) -> Result<ResolvedSourceTree, SourceResolveError> {
     snapshots.verify_path_identity()?;
     let identity = captured.normalized.content_identity.as_str();
     let content = SourceContentDigest::derive(identity.as_bytes());
@@ -224,13 +224,13 @@ fn publish_local_snapshot_in_retained_collection(
 
 fn finalize_local_tree(
     requested_root: &Path,
-    captured_live_source: &ResolvedLocalSource,
-    proposed_source: &ResolvedLocalSource,
+    captured_live_source: &ResolvedSourceTree,
+    proposed_source: &ResolvedSourceTree,
     publication: &Path,
-    expected_snapshot: ResolvedLocalSource,
+    expected_snapshot: ResolvedSourceTree,
     limits: LocalSourceLimits,
     verify_outer_custody: impl Fn() -> Result<(), SourceResolveError>,
-) -> Result<ResolvedLocalSource, SourceResolveError> {
+) -> Result<ResolvedSourceTree, SourceResolveError> {
     let limits = limits.compiler_bounded();
     verify_outer_custody()?;
     verify_requested_local_root(requested_root, &captured_live_source.root)?;
@@ -248,9 +248,9 @@ fn finalize_local_tree(
 
 fn issue_local_snapshot(
     requested_root: PathBuf,
-    captured_live_source: &ResolvedLocalSource,
+    captured_live_source: &ResolvedSourceTree,
     publication: &Path,
-    final_snapshot: ResolvedLocalSource,
+    final_snapshot: ResolvedSourceTree,
     limits: LocalSourceLimits,
 ) -> ResolvedLocalSnapshot {
     let observation = issue_local_source_resolution_observation(
@@ -355,7 +355,7 @@ fn canonicalize_prospective_path(path: &Path) -> Result<PathBuf, SourceResolveEr
 }
 
 pub(super) fn verify_selected_live_source_unchanged(
-    captured: &ResolvedLocalSource,
+    captured: &ResolvedSourceTree,
     limits: LocalSourceLimits,
     selected: &SourceCaptureRequest,
 ) -> Result<(), SourceResolveError> {
@@ -373,7 +373,7 @@ pub(super) fn verify_selected_live_source_unchanged(
     Ok(())
 }
 
-fn same_source_identity(left: &ResolvedLocalSource, right: &ResolvedLocalSource) -> bool {
+fn same_source_identity(left: &ResolvedSourceTree, right: &ResolvedSourceTree) -> bool {
     left.file_count == right.file_count
         && left.byte_count == right.byte_count
         && left.content_identity == right.content_identity

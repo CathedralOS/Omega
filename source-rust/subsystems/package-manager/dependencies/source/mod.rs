@@ -51,7 +51,7 @@ pub use workspace_acquisition::{
 pub(crate) use workspace_acquisition::{CatalogInput, CatalogPreparation};
 
 use build_consent::source_acquisition::{
-    ResolvedLocalSource, SourceContentDigest, SourceRelativePath, SourceResolveError,
+    ResolvedSourceTree, SourceContentDigest, SourceRelativePath, SourceResolveError,
 };
 use std::fmt;
 
@@ -97,7 +97,7 @@ pub(crate) struct PackageSourceMaterialization {
 }
 
 impl PackageSourceMaterialization {
-    pub(crate) fn from_local(source: &ResolvedLocalSource) -> Self {
+    pub(crate) fn from_local(source: &ResolvedSourceTree) -> Self {
         Self {
             content: SourceContentDigest::derive(source.content_identity.as_bytes()),
             file_count: source.file_count,

@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::resolution_observations::{LocalSourceResolutionObservation, ResolvedLocalSource};
+use super::resolution_observations::{LocalSourceResolutionObservation, ResolvedSourceTree};
 use super::snapshot::LocalSnapshotAddress;
 use crate::source_acquisition::identity::SourceContentDigest;
 use crate::source_acquisition::identity::digest::format_sha256;
@@ -16,7 +16,7 @@ pub(super) fn issue_local_source_resolution_observation(
     requested_root: &Path,
     canonical_live_root: &Path,
     publication_root: &Path,
-    final_snapshot: &ResolvedLocalSource,
+    final_snapshot: &ResolvedSourceTree,
     limits: LocalSourceLimits,
 ) -> LocalSourceResolutionObservation {
     let content = SourceContentDigest::derive(final_snapshot.content_identity.as_bytes());

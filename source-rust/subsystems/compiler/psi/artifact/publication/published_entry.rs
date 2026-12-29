@@ -277,23 +277,6 @@ impl PublishedEntryMetadata {
         Some(self.exported_machines[index].machine)
     }
 
-    /// Older publications may carry an explicit machine selection without the
-    /// export table. Verify the entire provenance name before using that ID.
-    pub fn selected_export_machine(
-        &self,
-        target: &str,
-        path: &str,
-        explicit: Option<u64>,
-    ) -> Option<semantic_vocabulary::MachineId> {
-        if !self.exported_machines.is_empty() {
-            let selected = self.exported_machine(target, path)?;
-            return (!explicit.is_some_and(|machine| selected.get() != machine))
-                .then_some(selected);
-        }
-        let machine = semantic_vocabulary::MachineId::new(explicit?)?;
-        (self.provenance.exact_name(machine) == Some(path)).then_some(machine)
-    }
-
     pub fn exported_object(&self, target: &str, path: &str) -> Option<&ExportedDataObject> {
         let index = self
             .exported_data
