@@ -16,6 +16,7 @@ use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use {syntax_trees_text}/statements/control_flow.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/float_spelling.omg as fspell;
 use {syntax_trees_text}/types/types.omg as type_nodes;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
@@ -7439,4 +7440,160 @@ public machine test_access_policy_issuance_and_conformance_requires_refinement()
     |prepared_table|::prepared_syntax_side_table_release(move prepared);
     |resolved_table|::resolved_syntax_side_table_release(move resolved);
     |trees|::syntax_tree_tables_release(move tables);
+}
+
+public trait NamedFloatConstPrepareTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_named_float_and_int_to_float_const_evaluation_twins()
+    satisfies NamedFloatConstPrepareTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    tables.text.sources[0].generation = 1u32;
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_test_typed();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+
+    let sym_one: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_CONSTANT, "One", true, 0u32, 0u64, 3u64);
+    let sym_neg_f32: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_CONSTANT, "NegZeroF32", true, 1u32, 4u64, 14u64);
+    let sym_neg_f64: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_CONSTANT, "NegZeroF64", true, 2u32, 15u64, 25u64);
+    let sym_paren: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_CONSTANT, "ParenNegZero", true, 3u32, 26u64, 38u64);
+    let sym_int_zero: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_CONSTANT, "AnonIntZero", true, 4u32, 39u64, 50u64);
+    let sym_int_42: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_CONSTANT, "AnonInt42", true, 5u32, 51u64, 60u64);
+    let sym_bad_width: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_CONSTANT, "WrongWidth", true, 6u32, 61u64, 71u64);
+    require_ok(sym_one != 0u32 && sym_neg_f32 != 0u32 && sym_neg_f64 != 0u32 && sym_paren != 0u32 && sym_int_zero != 0u32 && sym_int_42 != 0u32
+        && sym_bad_width != 0u32);
+
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(sym_one), |typed_table|::TYPE_F32);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(sym_neg_f32), |typed_table|::TYPE_F32);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(sym_neg_f64), |typed_table|::TYPE_F64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(sym_paren), |typed_table|::TYPE_F32);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(sym_int_zero), |typed_table|::TYPE_F32);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(sym_int_42), |typed_table|::TYPE_F64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(sym_bad_width), |typed_table|::TYPE_F32);
+
+    // Expr 0: 1.0f32 (owned spelling -> 0x3f800000)
+    let f_one: u32 = |expressions|::store_float(@mutable tables.expressions, make_owned_float("1.0f32"));
+    // Expr 1: -0.0f32 (owned spelling -> 0x80000000)
+    let f_neg_f32: u32 = |expressions|::store_float(@mutable tables.expressions, make_owned_float("-0.0f32"));
+    // Expr 2: -0.0f64 (owned spelling -> 0x8000000000000000)
+    let f_neg_f64: u32 = |expressions|::store_float(@mutable tables.expressions, make_owned_float("-0.0f64"));
+    // Expr 3: 0.0f32 (owned spelling -> 0x00000000), Expr 4: -(0.0f32) unary negation
+    let f_pos_zero: u32 = |expressions|::store_float(@mutable tables.expressions, make_owned_float("0.0f32"));
+    // Expr 5: 0 (dummy left operand for unary negation), Expr 6: -0 (signed integer literal), Expr 7: 42 (unsigned integer literal)
+    // Expr 8: 1.0f64 (owned spelling, mismatched against f32 destination)
+    let f_bad_width: u32 = |expressions|::store_float(@mutable tables.expressions, make_owned_float("1.0f64"));
+
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 0u64, |expressions|::ExpressionNode::Float { slot: f_one });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 1u64, |expressions|::ExpressionNode::Float { slot: f_neg_f32 });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 2u64, |expressions|::ExpressionNode::Float { slot: f_neg_f64 });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 3u64, |expressions|::ExpressionNode::Float { slot: f_pos_zero });
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        4u64,
+        |expressions|::ExpressionNode::Binary {
+            expression: |expressions|::TableBinaryExpression {
+                left: make_handle(5u64),
+                operator: |expressions|::BinaryOperator::Subtract,
+                right: make_handle(3u64),
+                policy: |numeric|::ARITH_EXACT,
+                negation: true
+            }
+        }
+    );
+    let zero_node: |expressions|::ExpressionNode = make_uint_node(@mutable tables.expressions, 0u64);
+    let neg_zero_int: |expressions|::ExpressionNode = make_sint_node(@mutable tables.expressions, 0i64);
+    let int_42: |expressions|::ExpressionNode = make_uint_node(@mutable tables.expressions, 42u64);
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 5u64, zero_node);
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 6u64, neg_zero_int);
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 7u64, int_42);
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 8u64, |expressions|::ExpressionNode::Float { slot: f_bad_width });
+    tables.expressions.count = 9u64;
+
+    |typed_table|::expr_types_set(@mutable typed, 0u64, |typed_table|::TYPE_F32);
+    |typed_table|::expr_types_set(@mutable typed, 1u64, |typed_table|::TYPE_F32);
+    |typed_table|::expr_types_set(@mutable typed, 2u64, |typed_table|::TYPE_F64);
+    |typed_table|::expr_types_set(@mutable typed, 3u64, |typed_table|::TYPE_F32);
+    |typed_table|::expr_types_set(@mutable typed, 4u64, |typed_table|::TYPE_F32);
+    |typed_table|::expr_types_set(@mutable typed, 5u64, |typed_table|::TYPE_UNTYPED_INT);
+    |typed_table|::expr_types_set(@mutable typed, 6u64, |typed_table|::TYPE_F32);
+    |typed_table|::expr_types_set(@mutable typed, 7u64, |typed_table|::TYPE_F64);
+    |typed_table|::expr_types_set(@mutable typed, 8u64, |typed_table|::TYPE_F64);
+
+    // Positive twins: all 6 named float / int-to-float constants evaluate to exact IEEE-754 bit patterns.
+    mutable ok_decls: [|prepare_syntax|::ConstDeclEntry; 6] = [
+        |prepare_syntax|::ConstDeclEntry { const_symbol: sym_one, initializer: make_handle(0u64) },
+        |prepare_syntax|::ConstDeclEntry { const_symbol: sym_neg_f32, initializer: make_handle(1u64) },
+        |prepare_syntax|::ConstDeclEntry { const_symbol: sym_neg_f64, initializer: make_handle(2u64) },
+        |prepare_syntax|::ConstDeclEntry { const_symbol: sym_paren, initializer: make_handle(4u64) },
+        |prepare_syntax|::ConstDeclEntry { const_symbol: sym_int_zero, initializer: make_handle(6u64) },
+        |prepare_syntax|::ConstDeclEntry { const_symbol: sym_int_42, initializer: make_handle(7u64) }
+    ];
+    let pass_ok: |prepare_syntax|::ConstPassOutcome = |prepare_syntax|::prepare_constants_pass(
+        @tables,
+        @resolved,
+        @typed,
+        @mutable ok_decls[..],
+        @mutable prepared,
+        false
+    );
+    require_ok(|prepare_syntax|::is_ok(@prepared) && pass_ok.advanced == 6u64 && !pass_ok.waiting);
+
+    let v_one: |prepared_table|::ConstValue = |prepared_table|::get_sym_const(@prepared, sym_one);
+    let v_neg_f32: |prepared_table|::ConstValue = |prepared_table|::get_sym_const(@prepared, sym_neg_f32);
+    let v_neg_f64: |prepared_table|::ConstValue = |prepared_table|::get_sym_const(@prepared, sym_neg_f64);
+    let v_paren: |prepared_table|::ConstValue = |prepared_table|::get_sym_const(@prepared, sym_paren);
+    let v_int_zero: |prepared_table|::ConstValue = |prepared_table|::get_sym_const(@prepared, sym_int_zero);
+    let v_int_42: |prepared_table|::ConstValue = |prepared_table|::get_sym_const(@prepared, sym_int_42);
+
+    require_ok(v_one.kind == |prepared_table|::CONST_FLOAT && v_one.u64_val == 1065353216u64 && !v_one.bool_val);
+    require_ok(v_neg_f32.kind == |prepared_table|::CONST_FLOAT && v_neg_f32.u64_val == 2147483648u64 && !v_neg_f32.bool_val);
+    require_ok(v_neg_f64.kind == |prepared_table|::CONST_FLOAT && v_neg_f64.u64_val == 9223372036854775808u64 && v_neg_f64.bool_val);
+    require_ok(v_paren.kind == |prepared_table|::CONST_FLOAT && v_paren.u64_val == 2147483648u64 && !v_paren.bool_val);
+    require_ok(v_int_zero.kind == |prepared_table|::CONST_FLOAT && v_int_zero.u64_val == 0u64 && !v_int_zero.bool_val);
+    require_ok(v_int_42.kind == |prepared_table|::CONST_FLOAT && v_int_42.u64_val == 4631107791820423168u64 && v_int_42.bool_val);
+
+    // Negative twin: `const WrongWidth: f32 = 1.0f64` refuses fail-closed with PREP_REFUSAL_NON_CONST_EXPR.
+    init_test_prepared(@mutable prepared);
+    mutable bad_decls: [|prepare_syntax|::ConstDeclEntry; 1] = [|prepare_syntax|::ConstDeclEntry { const_symbol: sym_bad_width, initializer: make_handle(8u64) }];
+    _ = |prepare_syntax|::prepare_constants_pass(@tables, @resolved, @typed, @mutable bad_decls[..], @mutable prepared, false);
+    require_ok(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_NON_CONST_EXPR);
+
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+    |trees|::syntax_tree_tables_release(move tables);
+
+    machine make_owned_float(
+        text: @[u8]
+    ) -> |fspell|::FloatSpelling {
+        mutable buf: [u8; 32];
+        let limit: u64 = match text.length <= 32u64 {
+            true -> text.length,
+            false -> 32u64
+        };
+        copy_bytes(text, @mutable buf[..], 0u64, limit);
+        |fspell|::float_spelling_owned(@buf, limit, 0u32, 0u32, limit as u32)
+
+        machine copy_bytes(
+            src: @[u8],
+            dst: @mutable [u8],
+            index: u64,
+            limit: u64
+        )
+            requires index <= limit && limit <= src.length && limit <= dst.length
+            terminates by limit - index
+        {
+            match index < limit {
+                true -> {
+                    dst[index] = src[index];
+                    copy_bytes(src, dst, index + 1u64, limit)
+                },
+                false -> {}
+            };
+        }
+    }
 }

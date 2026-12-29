@@ -887,7 +887,7 @@ machine expand_expr_node_work(
                 false -> push_finish(work, prepared)
             },
         |exprs|::ExpressionNode::Float { .. } ->
-            match work.destination_symbol == 0u32 {
+            match work.destination_symbol == 0u32 && !work.require_const {
                 true -> {
                     |prepared_syntax_side_table|::expr_const_set(prepared, expr_slot, |prepared_syntax_side_table|::const_float());
                 },

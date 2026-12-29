@@ -9,7 +9,8 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 
 // The parser consumes the reference access before parsing the target.
-// For a shared scalar view, every bit pattern is valid on both sides.
+// Scalar views require matching non-zero bit width, exact arithmetic,
+// no domain qualification, and non-widening reference access.
 // Leave layout-dependent and domain-qualified storage to their own checks.
 machine view_recast_admitted(
     pool: @|typed_syntax_side_table|::TypePool,
@@ -22,13 +23,15 @@ machine view_recast_admitted(
     let target_kind: u8 = |typed_syntax_side_table|::type_kind(pool, target);
     let access_ok: bool8 = match {
         cast.form.recast_access == |semantics|::REF_MUTABLE -> source_access == |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
+        cast.form.recast_access == |semantics|::REF_WRITE_ONLY ->
+            source_access == |typed_syntax_side_table|::REF_ACCESS_WRITE_ONLY || source_access == |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
         cast.form.recast_access == |semantics|::REF_SHARED ->
             source_access == |typed_syntax_side_table|::REF_ACCESS_SHARED || source_access == |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
         _ -> false
     };
     let structural_view: bool8 = target_kind == |typed_syntax_side_table|::TY_KIND_DATA || target_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
         || target_kind == |typed_syntax_side_table|::TY_KIND_ARRAY || target_kind == |typed_syntax_side_table|::TY_KIND_SLICE;
-    shared_scalar_view(pool, cast, source, target) || (is_reference && access_ok && structural_view)
+    scalar_view_recast(pool, cast, source, target, access_ok) || (is_reference && access_ok && structural_view)
 }
 
 data ArgumentPair [copy] {
@@ -450,27 +453,29 @@ machine types_compatible_with_layout_landing(
     outcome
 }
 
-machine shared_scalar_view(
+machine scalar_view_recast(
     pool: @|typed_syntax_side_table|::TypePool,
     cast: |exprs|::TableCastExpression,
     source: u32,
-    target: u32
+    target: u32,
+    access_ok: bool8
 ) -> bool8 {
     let original: u32 = |typed_syntax_side_table|::type_data_a(pool, source);
-    let bits: u32 = width(pool, original);
-    |typed_syntax_side_table|::type_kind(pool, source) == |typed_syntax_side_table|::TY_KIND_REFERENCE && |typed_syntax_side_table|::type_data_b(pool, source) == |typed_syntax_side_table|::REF_ACCESS_SHARED
-        && cast.form.recast_access == |semantics|::REF_SHARED && cast.domain == |numeric|::ARITH_EXACT && cast.semantic_domain.name.path.count == 0
-        && cast.semantic_domain.arguments.count == 0 && bits != 0 && bits == width(pool, target)
+    let bits: u64 = width(pool, original);
+    |typed_syntax_side_table|::type_kind(pool, source) == |typed_syntax_side_table|::TY_KIND_REFERENCE && access_ok && cast.domain == |numeric|::ARITH_EXACT
+        && cast.semantic_domain.name.path.count == 0 && cast.semantic_domain.arguments.count == 0 && bits != 0u64 && bits == width(pool, target)
 
     machine width(
         pool: @|typed_syntax_side_table|::TypePool,
         scalar: u32
-    ) -> u32 {
+    ) -> u64 {
         let kind: u8 = |typed_syntax_side_table|::type_kind(pool, scalar);
-        transition {
-            kind == |typed_syntax_side_table|::TY_KIND_INT -> |typed_syntax_side_table|::type_data_b(pool, scalar),
-            kind == |typed_syntax_side_table|::TY_KIND_FLOAT -> |typed_syntax_side_table|::type_data_a(pool, scalar),
-            _ -> 0
-        }
+        let outcome: u64 = match {
+            kind == |typed_syntax_side_table|::TY_KIND_INT -> |typed_syntax_side_table|::type_data_b(pool, scalar) as u64,
+            kind == |typed_syntax_side_table|::TY_KIND_FLOAT -> |typed_syntax_side_table|::type_data_a(pool, scalar) as u64,
+            kind == |typed_syntax_side_table|::TY_KIND_BOOL -> |typed_syntax_side_table|::boolean_width(pool, scalar),
+            _ -> 0u64
+        };
+        outcome
     }
 }
