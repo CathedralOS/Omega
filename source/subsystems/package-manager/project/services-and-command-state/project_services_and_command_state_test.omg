@@ -1,12 +1,12 @@
 // Functional tests for `pm_project_services_and_command_state`.
 
 use {omega_arena}/direct_probe.omg;
-use project_services_and_command_state.omg;
+use project_services_and_command_state.omg as command_state;
 
 public data Bufs {
-    reqs: [|project_services_and_command_state|::RequestEntry; 4];
-    completed: [|project_services_and_command_state|::CompletedDependencyEntry; 4];
-    slots: [|project_services_and_command_state|::StoredHandoffSlot; 2];
+    reqs: [|command_state|::RequestEntry; 4];
+    completed: [|command_state|::CompletedDependencyEntry; 4];
+    slots: [|command_state|::StoredHandoffSlot; 2];
     frame: [u64; 6];
     trans_keys: [u64; 3];
     aliases: [u64; 3];
@@ -42,16 +42,132 @@ public machine with_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
+    ensures condition
 {
-    transition cond {
+    transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
+}
+
+machine make_request_entry(
+    purpose: u8,
+    ordinal: u64,
+    settled_index: u64
+) -> |command_state|::RequestEntry {
+    |command_state|::RequestEntry {
+        purpose: purpose,
+        ordinal: ordinal,
+        settled_idx: settled_index
+    }
+}
+
+machine upsert_request_in_buffers(
+    buffers: @mutable Bufs,
+    current_count: u64,
+    purpose: u8,
+    ordinal: u64,
+    settled_index: u64
+) -> |command_state|::UpsertCountResult
+    requires current_count <= 4u64
+    ensures result.count <= 4u64
+{
+    |command_state|::upsert_prepared_request(@mutable buffers.reqs[..], current_count, make_request_entry(purpose, ordinal, settled_index))
+}
+
+machine make_completed_entry(
+    package_id: u64,
+    purpose: u8,
+    target: u64,
+    completed_index: u64
+) -> |command_state|::CompletedDependencyEntry {
+    |command_state|::CompletedDependencyEntry {
+        package_id: package_id,
+        purpose: purpose,
+        target: target,
+        completed_index: completed_index
+    }
+}
+
+machine record_completed_in_buffers(
+    buffers: @mutable Bufs,
+    current_count: u64,
+    package_id: u64,
+    purpose: u8,
+    target: u64,
+    completed_index: u64
+) -> |command_state|::UpsertCountResult
+    requires current_count <= 4u64
+    ensures result.count <= 4u64
+{
+    |command_state|::record_completed_dependency(
+        @mutable buffers.completed[..],
+        current_count,
+        make_completed_entry(package_id, purpose, target, completed_index)
+    )
+}
+
+machine make_handoff_slot(
+    purpose: u8,
+    target: u64,
+    digest: u64
+) -> |command_state|::StoredHandoffSlot {
+    |command_state|::StoredHandoffSlot { purpose: purpose, target: target, digest: digest }
+}
+
+machine assert_library_handoff(
+    slots: @[|command_state|::StoredHandoffSlot],
+    purpose: u8,
+    target: u64,
+    digest: u64,
+    is_live: bool8,
+    settled_index: u64,
+    expected_action: u8,
+    expected_index: u64
+)
+    crashes? Trap
+{
+    let decision: |command_state|::HandoffDecision = |command_state|::decide_library_handoff_action(slots, purpose, target, digest, is_live, settled_index);
+    require_true(decision.action == expected_action && decision.slot_or_settled_index == expected_index);
+}
+
+machine assert_child_handoff(
+    slots: @[|command_state|::StoredHandoffSlot],
+    purpose: u8,
+    target: u64,
+    digest: u64,
+    keep_supplier: bool8,
+    is_live: bool8,
+    settled_index: u64,
+    expected_action: u8,
+    expected_index: u64
+)
+    crashes? Trap
+{
+    let decision: |command_state|::HandoffDecision = |command_state|::decide_dependency_child_handoff_action(
+        slots,
+        purpose,
+        target,
+        digest,
+        keep_supplier,
+        is_live,
+        settled_index
+    );
+    require_true(decision.action == expected_action && decision.slot_or_settled_index == expected_index);
+}
+
+machine validate_completion_in_buffers(
+    buffers: @Bufs,
+    target_count: u64
+) -> u8
+    requires target_count <= 6u64
+{
+    |command_state|::validate_command_completion(@buffers.out_targets[0..target_count], @buffers.rev_ids[..], 777, @buffers.rev_targets[..])
 }
 
 public machine test_services_requests_handoffs_and_frames(
@@ -61,343 +177,189 @@ public machine test_services_requests_handoffs_and_frames(
     crashes? Trap
 {
     // Ascending append fast path: (Product, 0), (Product, 1), (Build, 0)
-    let upsert_count_result: |project_services_and_command_state|::UpsertCountResult = |project_services_and_command_state|::upsert_prepared_request(
-        @mutable buffers.reqs[..],
-        0,
-        |project_services_and_command_state|::RequestEntry {
-            purpose: |project_services_and_command_state|::PURPOSE_PRODUCT,
-            ordinal: 0,
-            settled_idx: 10
-        }
-    );
-    require_true(upsert_count_result.ok);
-    let upsert_count_result_2: |project_services_and_command_state|::UpsertCountResult = |project_services_and_command_state|::upsert_prepared_request(
-        @mutable buffers.reqs[..],
-        upsert_count_result.count,
-        |project_services_and_command_state|::RequestEntry {
-            purpose: |project_services_and_command_state|::PURPOSE_PRODUCT,
-            ordinal: 1,
-            settled_idx: 11
-        }
-    );
-    require_true(upsert_count_result_2.ok);
-    let upsert_count_result_3: |project_services_and_command_state|::UpsertCountResult = |project_services_and_command_state|::upsert_prepared_request(
-        @mutable buffers.reqs[..],
-        upsert_count_result_2.count,
-        |project_services_and_command_state|::RequestEntry {
-            purpose: |project_services_and_command_state|::PURPOSE_BUILD,
-            ordinal: 0,
-            settled_idx: 20
-        }
-    );
-    require_true(upsert_count_result_3.ok && upsert_count_result_3.count == 3);
+    let first_upsert: |command_state|::UpsertCountResult = upsert_request_in_buffers(buffers, 0, |command_state|::PURPOSE_PRODUCT, 0, 10);
+    require_true(first_upsert.ok);
+    let second_upsert: |command_state|::UpsertCountResult = upsert_request_in_buffers(buffers, first_upsert.count, |command_state|::PURPOSE_PRODUCT, 1, 11);
+    require_true(second_upsert.ok);
+    let third_upsert: |command_state|::UpsertCountResult = upsert_request_in_buffers(buffers, second_upsert.count, |command_state|::PURPOSE_BUILD, 0, 20);
+    require_true(third_upsert.ok && third_upsert.count == 3);
 
     // Out-of-order replacement of (Product, 1) -> settled_idx 99 and out-of-order insert of (Product, 2)
-    let upsert_count_result_4: |project_services_and_command_state|::UpsertCountResult = |project_services_and_command_state|::upsert_prepared_request(
-        @mutable buffers.reqs[..],
-        upsert_count_result_3.count,
-        |project_services_and_command_state|::RequestEntry {
-            purpose: |project_services_and_command_state|::PURPOSE_PRODUCT,
-            ordinal: 1,
-            settled_idx: 99
-        }
-    );
-    require_true(upsert_count_result_4.ok && upsert_count_result_4.count == 3);
-    let upsert_count_result_5: |project_services_and_command_state|::UpsertCountResult = |project_services_and_command_state|::upsert_prepared_request(
-        @mutable buffers.reqs[..],
-        upsert_count_result_4.count,
-        |project_services_and_command_state|::RequestEntry {
-            purpose: |project_services_and_command_state|::PURPOSE_PRODUCT,
-            ordinal: 2,
-            settled_idx: 12
-        }
-    );
-    require_true(upsert_count_result_5.ok && upsert_count_result_5.count == 4);
+    let replace_upsert: |command_state|::UpsertCountResult = upsert_request_in_buffers(buffers, third_upsert.count, |command_state|::PURPOSE_PRODUCT, 1, 99);
+    require_true(replace_upsert.ok && replace_upsert.count == 3);
+    let insert_upsert: |command_state|::UpsertCountResult = upsert_request_in_buffers(buffers, replace_upsert.count, |command_state|::PURPOSE_PRODUCT, 2, 12);
+    require_true(insert_upsert.ok && insert_upsert.count == 4);
 
     // Negative twins: inserting a 5th distinct request into 4-slot buffer fails closed (both append and sorted insert), while overwriting succeeds.
-    let c_ov_append: |project_services_and_command_state|::UpsertCountResult = |project_services_and_command_state|::upsert_prepared_request(
-        @mutable buffers.reqs[..],
-        upsert_count_result_5.count,
-        |project_services_and_command_state|::RequestEntry {
-            purpose: |project_services_and_command_state|::PURPOSE_BUILD,
-            ordinal: 9,
-            settled_idx: 50
-        }
-    );
-    require_true(!c_ov_append.ok && c_ov_append.count == 4);
-    let c_ov_shift: |project_services_and_command_state|::UpsertCountResult = |project_services_and_command_state|::upsert_prepared_request(
-        @mutable buffers.reqs[..],
-        upsert_count_result_5.count,
-        |project_services_and_command_state|::RequestEntry {
-            purpose: |project_services_and_command_state|::PURPOSE_PRODUCT,
-            ordinal: 3,
-            settled_idx: 51
-        }
-    );
-    require_true(!c_ov_shift.ok && c_ov_shift.count == 4);
+    let overflow_append: |command_state|::UpsertCountResult = upsert_request_in_buffers(buffers, insert_upsert.count, |command_state|::PURPOSE_BUILD, 9, 50);
+    require_true(!overflow_append.ok && overflow_append.count == 4);
+    let overflow_shift: |command_state|::UpsertCountResult = upsert_request_in_buffers(buffers, insert_upsert.count, |command_state|::PURPOSE_PRODUCT, 3, 51);
+    require_true(!overflow_shift.ok && overflow_shift.count == 4);
 
-    let lookup_result: |project_services_and_command_state|::LookupResult = |project_services_and_command_state|::find_prepared_request(
+    let replaced_lookup: |command_state|::LookupResult = |command_state|::find_prepared_request(
         @buffers.reqs[..],
-        upsert_count_result_5.count,
-        |project_services_and_command_state|::PURPOSE_PRODUCT,
+        insert_upsert.count,
+        |command_state|::PURPOSE_PRODUCT,
         1
     );
-    require_true(lookup_result.found && lookup_result.value == 99);
-    let lk_ins: |project_services_and_command_state|::LookupResult = |project_services_and_command_state|::find_prepared_request(
+    require_true(replaced_lookup.found && replaced_lookup.value == 99);
+    let inserted_lookup: |command_state|::LookupResult = |command_state|::find_prepared_request(
         @buffers.reqs[..],
-        upsert_count_result_5.count,
-        |project_services_and_command_state|::PURPOSE_PRODUCT,
+        insert_upsert.count,
+        |command_state|::PURPOSE_PRODUCT,
         2
     );
-    require_true(lk_ins.found && lk_ins.value == 12);
-    let miss: |project_services_and_command_state|::LookupResult = |project_services_and_command_state|::find_prepared_request(
+    require_true(inserted_lookup.found && inserted_lookup.value == 12);
+    let missing_lookup: |command_state|::LookupResult = |command_state|::find_prepared_request(
         @buffers.reqs[..],
-        upsert_count_result_5.count,
-        |project_services_and_command_state|::PURPOSE_BUILD,
+        insert_upsert.count,
+        |command_state|::PURPOSE_BUILD,
         5
     );
-    require_true(!miss.found);
+    require_true(!missing_lookup.found);
 
     // Completed dependency sorted index: ascending append, out-of-order insert, in-place overwrite
-    let completed_dependency_write_result: |project_services_and_command_state|::UpsertCountResult = |project_services_and_command_state|::record_completed_dependency(
-        @mutable buffers.completed[..],
-        0,
-        |project_services_and_command_state|::CompletedDependencyEntry {
-            package_id: 10,
-            purpose: |project_services_and_command_state|::PURPOSE_PRODUCT,
-            target: 1,
-            completed_index: 0
-        }
+    let first_completed: |command_state|::UpsertCountResult = record_completed_in_buffers(buffers, 0, 10, |command_state|::PURPOSE_PRODUCT, 1, 0);
+    require_true(first_completed.ok);
+    let second_completed: |command_state|::UpsertCountResult = record_completed_in_buffers(
+        buffers,
+        first_completed.count,
+        20,
+        |command_state|::PURPOSE_BUILD,
+        1,
+        1
     );
-    require_true(completed_dependency_write_result.ok);
-    let completed_dependency_write_result_2: |project_services_and_command_state|::UpsertCountResult = |project_services_and_command_state|::record_completed_dependency(
-        @mutable buffers.completed[..],
-        completed_dependency_write_result.count,
-        |project_services_and_command_state|::CompletedDependencyEntry {
-            package_id: 20,
-            purpose: |project_services_and_command_state|::PURPOSE_BUILD,
-            target: 1,
-            completed_index: 1
-        }
+    require_true(second_completed.ok);
+    let third_completed: |command_state|::UpsertCountResult = record_completed_in_buffers(
+        buffers,
+        second_completed.count,
+        10,
+        |command_state|::PURPOSE_BUILD,
+        2,
+        2
     );
-    require_true(completed_dependency_write_result_2.ok);
-    let completed_dependency_write_result_3: |project_services_and_command_state|::UpsertCountResult = |project_services_and_command_state|::record_completed_dependency(
-        @mutable buffers.completed[..],
-        completed_dependency_write_result_2.count,
-        |project_services_and_command_state|::CompletedDependencyEntry {
-            package_id: 10,
-            purpose: |project_services_and_command_state|::PURPOSE_BUILD,
-            target: 2,
-            completed_index: 2
-        }
+    require_true(third_completed.ok);
+    let overwrite_completed: |command_state|::UpsertCountResult = record_completed_in_buffers(
+        buffers,
+        third_completed.count,
+        10,
+        |command_state|::PURPOSE_PRODUCT,
+        1,
+        7
     );
-    require_true(completed_dependency_write_result_3.ok);
-    let completed_dependency_write_result_4: |project_services_and_command_state|::UpsertCountResult = |project_services_and_command_state|::record_completed_dependency(
-        @mutable buffers.completed[..],
-        completed_dependency_write_result_3.count,
-        |project_services_and_command_state|::CompletedDependencyEntry {
-            package_id: 10,
-            purpose: |project_services_and_command_state|::PURPOSE_PRODUCT,
-            target: 1,
-            completed_index: 7
-        }
-    );
-    require_true(completed_dependency_write_result_4.ok && completed_dependency_write_result_4.count == 3);
+    require_true(overwrite_completed.ok && overwrite_completed.count == 3);
     // Negative twin: recording a new completed dependency into a full slice fails closed.
-    let d_ov: |project_services_and_command_state|::UpsertCountResult = |project_services_and_command_state|::record_completed_dependency(
+    let overflow_dependency: |command_state|::UpsertCountResult = |command_state|::record_completed_dependency(
         @mutable buffers.completed[0..3],
         3,
-        |project_services_and_command_state|::CompletedDependencyEntry {
-            package_id: 99,
-            purpose: |project_services_and_command_state|::PURPOSE_PRODUCT,
-            target: 1,
-            completed_index: 8
-        }
+        make_completed_entry(99, |command_state|::PURPOSE_PRODUCT, 1, 8)
     );
-    require_true(!d_ov.ok && d_ov.count == 3);
-    let hit_overwritten: |project_services_and_command_state|::LookupResult = |project_services_and_command_state|::find_completed_dependency(
+    require_true(!overflow_dependency.ok && overflow_dependency.count == 3);
+    let hit_overwritten: |command_state|::LookupResult = |command_state|::find_completed_dependency(
         @buffers.completed[..],
-        completed_dependency_write_result_4.count,
+        overwrite_completed.count,
         10,
-        |project_services_and_command_state|::PURPOSE_PRODUCT,
+        |command_state|::PURPOSE_PRODUCT,
         1
     );
     require_true(hit_overwritten.found && hit_overwritten.value == 7);
-    let hit_inserted: |project_services_and_command_state|::LookupResult = |project_services_and_command_state|::find_completed_dependency(
+    let hit_inserted: |command_state|::LookupResult = |command_state|::find_completed_dependency(
         @buffers.completed[..],
-        completed_dependency_write_result_4.count,
+        overwrite_completed.count,
         10,
-        |project_services_and_command_state|::PURPOSE_BUILD,
+        |command_state|::PURPOSE_BUILD,
         2
     );
     require_true(hit_inserted.found && hit_inserted.value == 2);
-    let hit_tail: |project_services_and_command_state|::LookupResult = |project_services_and_command_state|::find_completed_dependency(
+    let hit_tail: |command_state|::LookupResult = |command_state|::find_completed_dependency(
         @buffers.completed[..],
-        completed_dependency_write_result_4.count,
+        overwrite_completed.count,
         20,
-        |project_services_and_command_state|::PURPOSE_BUILD,
+        |command_state|::PURPOSE_BUILD,
         1
     );
     require_true(hit_tail.found && hit_tail.value == 1);
-    let completed_miss: |project_services_and_command_state|::LookupResult = |project_services_and_command_state|::find_completed_dependency(
+    let completed_miss: |command_state|::LookupResult = |command_state|::find_completed_dependency(
         @buffers.completed[..],
-        completed_dependency_write_result_4.count,
+        overwrite_completed.count,
         10,
-        |project_services_and_command_state|::PURPOSE_PRODUCT,
+        |command_state|::PURPOSE_PRODUCT,
         2
     );
     require_true(!completed_miss.found);
 
     // Stored handoff slot prefilter, digest matching, and bundled reopen decisions
-    buffers.slots[0] = |project_services_and_command_state|::StoredHandoffSlot {
-        purpose: |project_services_and_command_state|::PURPOSE_PRODUCT,
-        target: 1,
-        digest: 111
-    };
-    buffers.slots[1] = |project_services_and_command_state|::StoredHandoffSlot {
-        purpose: |project_services_and_command_state|::PURPOSE_BUILD,
-        target: 1,
-        digest: 222
-    };
-    require_true(|project_services_and_command_state|::has_stored_handoff_slot(@buffers.slots[..], |project_services_and_command_state|::PURPOSE_PRODUCT, 1));
-    require_true(!|project_services_and_command_state|::has_stored_handoff_slot(@buffers.slots[..], |project_services_and_command_state|::PURPOSE_PRODUCT, 2));
+    buffers.slots[0] = make_handoff_slot(|command_state|::PURPOSE_PRODUCT, 1, 111);
+    buffers.slots[1] = make_handoff_slot(|command_state|::PURPOSE_BUILD, 1, 222);
+    require_true(|command_state|::has_stored_handoff_slot(@buffers.slots[..], |command_state|::PURPOSE_PRODUCT, 1));
+    require_true(!|command_state|::has_stored_handoff_slot(@buffers.slots[..], |command_state|::PURPOSE_PRODUCT, 2));
 
     // Product-only bundled record requested for Build-scope activation triggers NeedsLiveBuild.
-    let product_only_reopen: |project_services_and_command_state|::HandoffDecision = |project_services_and_command_state|::decide_library_handoff_action(
-        @buffers.slots[0..1],
-        |project_services_and_command_state|::PURPOSE_BUILD,
-        1,
-        222,
-        false,
-        4
-    );
-    require_true(product_only_reopen.action == |project_services_and_command_state|::HANDOFF_NEEDS_LIVE_BUILD && product_only_reopen.slot_or_settled_index == 4);
-
+    assert_library_handoff(@buffers.slots[0..1], |command_state|::PURPOSE_BUILD, 1, 222, false, 4, |command_state|::HANDOFF_NEEDS_LIVE_BUILD, 4);
     // Matching (purpose, target, digest) reuses the exact stored slot.
-    let build_hit: |project_services_and_command_state|::HandoffDecision = |project_services_and_command_state|::decide_library_handoff_action(
-        @buffers.slots[..],
-        |project_services_and_command_state|::PURPOSE_BUILD,
-        1,
-        222,
-        false,
-        4
-    );
-    require_true(build_hit.action == |project_services_and_command_state|::HANDOFF_USE_STORED && build_hit.slot_or_settled_index == 1);
-
+    assert_library_handoff(@buffers.slots[..], |command_state|::PURPOSE_BUILD, 1, 222, false, 4, |command_state|::HANDOFF_USE_STORED, 1);
     // Digest mismatch on non-live record requests reopen; on live record reuses already-computed inputs.
-    let mismatch_non_live: |project_services_and_command_state|::HandoffDecision = |project_services_and_command_state|::decide_library_handoff_action(
-        @buffers.slots[..],
-        |project_services_and_command_state|::PURPOSE_BUILD,
-        1,
-        999,
-        false,
-        4
-    );
-    require_true(mismatch_non_live.action == |project_services_and_command_state|::HANDOFF_NEEDS_LIVE_BUILD && mismatch_non_live.slot_or_settled_index == 4);
-    let mismatch_live: |project_services_and_command_state|::HandoffDecision = |project_services_and_command_state|::decide_library_handoff_action(
-        @buffers.slots[..],
-        |project_services_and_command_state|::PURPOSE_BUILD,
-        1,
-        999,
-        true,
-        4
-    );
-    require_true(mismatch_live.action == |project_services_and_command_state|::HANDOFF_BUILD_FROM_COMPUTED_INPUTS && mismatch_live.slot_or_settled_index == 4);
-
+    assert_library_handoff(@buffers.slots[..], |command_state|::PURPOSE_BUILD, 1, 999, false, 4, |command_state|::HANDOFF_NEEDS_LIVE_BUILD, 4);
+    assert_library_handoff(@buffers.slots[..], |command_state|::PURPOSE_BUILD, 1, 999, true, 4, |command_state|::HANDOFF_BUILD_FROM_COMPUTED_INPUTS, 4);
     // Missing slot on live record builds fresh.
-    let fresh_live: |project_services_and_command_state|::HandoffDecision = |project_services_and_command_state|::decide_library_handoff_action(
-        @buffers.slots[..],
-        |project_services_and_command_state|::PURPOSE_BUILD,
-        2,
-        222,
-        true,
-        4
-    );
-    require_true(fresh_live.action == |project_services_and_command_state|::HANDOFF_BUILD_LIVE_FRESH && fresh_live.slot_or_settled_index == 4);
+    assert_library_handoff(@buffers.slots[..], |command_state|::PURPOSE_BUILD, 2, 222, true, 4, |command_state|::HANDOFF_BUILD_LIVE_FRESH, 4);
 
     // Child dependency handoff: keep_supplier bypasses stored slot and demands a live Build.
-    let child_keep_non_live: |project_services_and_command_state|::HandoffDecision = |project_services_and_command_state|::decide_dependency_child_handoff_action(
-        @buffers.slots[..],
-        |project_services_and_command_state|::PURPOSE_PRODUCT,
-        1,
-        111,
-        true,
-        false,
-        7
-    );
-    require_true(child_keep_non_live.action == |project_services_and_command_state|::HANDOFF_NEEDS_LIVE_BUILD && child_keep_non_live.slot_or_settled_index == 7);
-    let child_keep_live: |project_services_and_command_state|::HandoffDecision = |project_services_and_command_state|::decide_dependency_child_handoff_action(
-        @buffers.slots[..],
-        |project_services_and_command_state|::PURPOSE_PRODUCT,
-        1,
-        111,
-        true,
-        true,
-        7
-    );
-    require_true(child_keep_live.action == |project_services_and_command_state|::HANDOFF_BUILD_LIVE_FRESH && child_keep_live.slot_or_settled_index == 7);
-    let child_stored_hit: |project_services_and_command_state|::HandoffDecision = |project_services_and_command_state|::decide_dependency_child_handoff_action(
-        @buffers.slots[..],
-        |project_services_and_command_state|::PURPOSE_PRODUCT,
-        1,
-        111,
-        false,
-        false,
-        7
-    );
-    require_true(child_stored_hit.action == |project_services_and_command_state|::HANDOFF_USE_STORED && child_stored_hit.slot_or_settled_index == 0);
+    assert_child_handoff(@buffers.slots[..], |command_state|::PURPOSE_PRODUCT, 1, 111, true, false, 7, |command_state|::HANDOFF_NEEDS_LIVE_BUILD, 7);
+    assert_child_handoff(@buffers.slots[..], |command_state|::PURPOSE_PRODUCT, 1, 111, true, true, 7, |command_state|::HANDOFF_BUILD_LIVE_FRESH, 7);
+    assert_child_handoff(@buffers.slots[..], |command_state|::PURPOSE_PRODUCT, 1, 111, false, false, 7, |command_state|::HANDOFF_USE_STORED, 0);
 
     buffers.profiles[0] = 1;
     buffers.profiles[1] = 2;
-    require_true(|project_services_and_command_state|::settled_needs_live_hydration(false, @buffers.profiles[..], @buffers.slots[..]));
-    require_true(!|project_services_and_command_state|::settled_needs_live_hydration(false, @buffers.profiles[0..1], @buffers.slots[..]));
-    require_true(!|project_services_and_command_state|::settled_needs_live_hydration(true, @buffers.profiles[..], @buffers.slots[..]));
-    require_true(|project_services_and_command_state|::needs_all_settled_live(false, false, false, true));
-    require_true(!|project_services_and_command_state|::needs_all_settled_live(false, false, false, false));
-    require_true(|project_services_and_command_state|::can_run_rechecks_alongside(true, true, true, true));
-    require_true(!|project_services_and_command_state|::can_run_rechecks_alongside(true, true, true, false));
+    require_true(|command_state|::settled_needs_live_hydration(false, @buffers.profiles[..], @buffers.slots[..]));
+    require_true(!|command_state|::settled_needs_live_hydration(false, @buffers.profiles[0..1], @buffers.slots[..]));
+    require_true(!|command_state|::settled_needs_live_hydration(true, @buffers.profiles[..], @buffers.slots[..]));
+    require_true(|command_state|::needs_all_settled_live(false, false, false, true));
+    require_true(!|command_state|::needs_all_settled_live(false, false, false, false));
+    require_true(|command_state|::can_run_rechecks_alongside(true, true, true, true));
+    require_true(!|command_state|::can_run_rechecks_alongside(true, true, true, false));
 
     // Bundled child frame deduplicating union
     buffers.frame[0] = 100;
     buffers.trans_keys[0] = 100;
     buffers.trans_keys[1] = 200;
     buffers.trans_keys[2] = 300;
-    let flen: u64 = |project_services_and_command_state|::merge_bundled_child_frame(@mutable buffers.frame[..], 1, @buffers.trans_keys[..], 400);
-    require_true(flen == 4);
+    let merged_frame_length: u64 = |command_state|::merge_bundled_child_frame(@mutable buffers.frame[..], 1, @buffers.trans_keys[..], 400);
+    require_true(merged_frame_length == 4);
     require_true(buffers.frame[0] == 100 && buffers.frame[1] == 200 && buffers.frame[2] == 300 && buffers.frame[3] == 400);
 
     // Unique supplied library aliases: sorted fast path, unsorted unique fallback, and unsorted duplicate
     buffers.aliases[0] = 1;
     buffers.aliases[1] = 2;
     buffers.aliases[2] = 3;
-    require_true(|project_services_and_command_state|::check_unique_supplied_aliases(@buffers.aliases[..]));
+    require_true(|command_state|::check_unique_supplied_aliases(@buffers.aliases[..]));
     buffers.aliases[2] = 1;
-    require_true(!|project_services_and_command_state|::check_unique_supplied_aliases(@buffers.aliases[..]));
+    require_true(!|command_state|::check_unique_supplied_aliases(@buffers.aliases[..]));
     buffers.aliases[0] = 3;
     buffers.aliases[1] = 1;
     buffers.aliases[2] = 2;
-    require_true(|project_services_and_command_state|::check_unique_supplied_aliases(@buffers.aliases[..]));
+    require_true(|command_state|::check_unique_supplied_aliases(@buffers.aliases[..]));
     buffers.aliases[2] = 3;
-    require_true(!|project_services_and_command_state|::check_unique_supplied_aliases(@buffers.aliases[..]));
+    require_true(!|command_state|::check_unique_supplied_aliases(@buffers.aliases[..]));
 
     // Flat sorted scratch alias validation: sorted, unsorted unique, adjacent dup, out-of-order dup
     buffers.aliases4[0] = 10u64;
     buffers.aliases4[1] = 20u64;
     buffers.aliases4[2] = 30u64;
     buffers.aliases4[3] = 40u64;
-    require_true(|project_services_and_command_state|::check_unique_supplied_aliases_indexed(@buffers.aliases4[..], @mutable buffers.alias_scratch[..]));
+    require_true(|command_state|::check_unique_supplied_aliases_indexed(@buffers.aliases4[..], @mutable buffers.alias_scratch[..]));
     buffers.aliases4[0] = 30u64;
     buffers.aliases4[1] = 10u64;
     buffers.aliases4[2] = 20u64;
     buffers.aliases4[3] = 40u64;
-    require_true(|project_services_and_command_state|::check_unique_supplied_aliases_indexed(@buffers.aliases4[..], @mutable buffers.alias_scratch[..]));
+    require_true(|command_state|::check_unique_supplied_aliases_indexed(@buffers.aliases4[..], @mutable buffers.alias_scratch[..]));
     buffers.aliases4[3] = 10u64;
-    require_true(!|project_services_and_command_state|::check_unique_supplied_aliases_indexed(@buffers.aliases4[..], @mutable buffers.alias_scratch[..]));
+    require_true(!|command_state|::check_unique_supplied_aliases_indexed(@buffers.aliases4[..], @mutable buffers.alias_scratch[..]));
     buffers.aliases4[0] = 10u64;
     buffers.aliases4[1] = 30u64;
     buffers.aliases4[2] = 10u64;
     buffers.aliases4[3] = 40u64;
-    require_true(!|project_services_and_command_state|::check_unique_supplied_aliases_indexed(@buffers.aliases4[..], @mutable buffers.alias_scratch[..]));
+    require_true(!|command_state|::check_unique_supplied_aliases_indexed(@buffers.aliases4[..], @mutable buffers.alias_scratch[..]));
 
     // Large-frame indexed deduplication preserves arrival order and drops duplicate transitive/self keys
     buffers.large_frame[0] = 9u64;
@@ -411,24 +373,24 @@ public machine test_services_requests_handoffs_and_frames(
     buffers.large_trans[3] = 8u64;
     buffers.large_trans[4] = 2u64;
     buffers.large_trans[5] = 4u64;
-    let merge_bundled_child_frame_indexed_result: u64 = |project_services_and_command_state|::merge_bundled_child_frame_indexed(
+    let indexed_frame_length: u64 = |command_state|::merge_bundled_child_frame_indexed(
         @mutable buffers.large_frame[..],
         5u64,
         @buffers.large_trans[..],
         6u64,
         @mutable buffers.seen_scratch[..]
     );
-    require_true(merge_bundled_child_frame_indexed_result == 9u64 && buffers.large_frame[0] == 9u64 && buffers.large_frame[1] == 3u64 && buffers.large_frame[2] == 7u64
+    require_true(indexed_frame_length == 9u64 && buffers.large_frame[0] == 9u64 && buffers.large_frame[1] == 3u64 && buffers.large_frame[2] == 7u64
         && buffers.large_frame[3] == 1u64 && buffers.large_frame[4] == 5u64 && buffers.large_frame[5] == 2u64 && buffers.large_frame[6] == 8u64
         && buffers.large_frame[7] == 4u64 && buffers.large_frame[8] == 6u64);
-    let merge_bundled_child_frame_indexed_result_2: u64 = |project_services_and_command_state|::merge_bundled_child_frame_indexed(
+    let repeated_indexed_length: u64 = |command_state|::merge_bundled_child_frame_indexed(
         @mutable buffers.large_frame[..],
-        merge_bundled_child_frame_indexed_result,
+        indexed_frame_length,
         @buffers.large_trans[0..1],
         3u64,
         @mutable buffers.seen_scratch[..]
     );
-    require_true(merge_bundled_child_frame_indexed_result_2 == 9u64);
+    require_true(repeated_indexed_length == 9u64);
 
     // O(1) flat open-addressed hashed deduplication matches arrival order and handles collisions (keys mod 32 colliding at slot 1)
     buffers.hashed_frame[0] = 9u64;
@@ -442,24 +404,24 @@ public machine test_services_requests_handoffs_and_frames(
     buffers.large_trans[3] = 33u64;
     buffers.large_trans[4] = 65u64;
     buffers.large_trans[5] = 4u64;
-    let merge_bundled_child_frame_hashed_result: u64 = |project_services_and_command_state|::merge_bundled_child_frame_hashed(
+    let hashed_frame_length: u64 = |command_state|::merge_bundled_child_frame_hashed(
         @mutable buffers.hashed_frame[..],
         5u64,
         @buffers.large_trans[..],
         97u64,
         @mutable buffers.hash_buckets[..]
     );
-    require_true(merge_bundled_child_frame_hashed_result == 8u64 && buffers.hashed_frame[0] == 9u64 && buffers.hashed_frame[1] == 3u64 && buffers.hashed_frame[2] == 7u64
+    require_true(hashed_frame_length == 8u64 && buffers.hashed_frame[0] == 9u64 && buffers.hashed_frame[1] == 3u64 && buffers.hashed_frame[2] == 7u64
         && buffers.hashed_frame[3] == 1u64 && buffers.hashed_frame[4] == 33u64 && buffers.hashed_frame[5] == 65u64 && buffers.hashed_frame[6] == 4u64
         && buffers.hashed_frame[7] == 97u64);
-    let merge_bundled_child_frame_hashed_result_2: u64 = |project_services_and_command_state|::merge_bundled_child_frame_hashed(
+    let repeated_hashed_length: u64 = |command_state|::merge_bundled_child_frame_hashed(
         @mutable buffers.hashed_frame[..],
-        merge_bundled_child_frame_hashed_result,
+        hashed_frame_length,
         @buffers.large_trans[0..2],
         33u64,
         @mutable buffers.hash_buckets[..]
     );
-    require_true(merge_bundled_child_frame_hashed_result_2 == 8u64);
+    require_true(repeated_hashed_length == 8u64);
 }
 
 public machine test_command_admission_targets_and_completion(
@@ -469,69 +431,20 @@ public machine test_command_admission_targets_and_completion(
     crashes? Trap
 {
     // Command admission guards
-    require_true(|project_services_and_command_state|::validate_command_admission(
-        |project_services_and_command_state|::CMD_RESUME_INSTALL,
-        true,
-        false,
-        false,
-        false,
-        false
-    ) == |project_services_and_command_state|::ADMIT_ERR_INPUTS_OVERRIDE);
-    require_true(|project_services_and_command_state|::validate_command_admission(
-        |project_services_and_command_state|::CMD_RESUME_INSTALL,
-        false,
-        true,
-        false,
-        false,
-        false
-    ) == |project_services_and_command_state|::ADMIT_ERR_RESUME_TARGETS);
-    require_true(|project_services_and_command_state|::validate_command_admission(
-        |project_services_and_command_state|::CMD_RESUME_INSTALL,
-        false,
-        false,
-        true,
-        true,
-        false
-    ) == |project_services_and_command_state|::ADMIT_RECOVERED_PUBLISHED);
-    require_true(|project_services_and_command_state|::validate_command_admission(
-        |project_services_and_command_state|::CMD_RESUME_UPDATE,
-        false,
-        false,
-        true,
-        true,
-        false
-    ) == |project_services_and_command_state|::ADMIT_ERR_RECOVERED_WRONG_KIND);
-    require_true(|project_services_and_command_state|::validate_command_admission(
-        |project_services_and_command_state|::CMD_DISCARD_REVIEW,
-        false,
-        false,
-        false,
-        false,
-        false
-    ) == |project_services_and_command_state|::ADMIT_ERR_DISCARD_NO_REVIEW);
-    require_true(|project_services_and_command_state|::validate_command_admission(
-        |project_services_and_command_state|::CMD_INSTALL,
-        false,
-        false,
-        false,
-        false,
-        true
-    ) == |project_services_and_command_state|::ADMIT_ERR_PENDING_PROPOSAL_EXISTS);
-    require_true(|project_services_and_command_state|::validate_command_admission(
-        |project_services_and_command_state|::CMD_UPDATE,
-        false,
-        false,
-        false,
-        false,
-        false
-    ) == |project_services_and_command_state|::ADMIT_PROCEED);
+    require_true(|command_state|::validate_command_admission(|command_state|::CMD_RESUME_INSTALL, true, false, false, false, false) == |command_state|::ADMIT_ERR_INPUTS_OVERRIDE);
+    require_true(|command_state|::validate_command_admission(|command_state|::CMD_RESUME_INSTALL, false, true, false, false, false) == |command_state|::ADMIT_ERR_RESUME_TARGETS);
+    require_true(|command_state|::validate_command_admission(|command_state|::CMD_RESUME_INSTALL, false, false, true, true, false) == |command_state|::ADMIT_RECOVERED_PUBLISHED);
+    require_true(|command_state|::validate_command_admission(|command_state|::CMD_RESUME_UPDATE, false, false, true, true, false) == |command_state|::ADMIT_ERR_RECOVERED_WRONG_KIND);
+    require_true(|command_state|::validate_command_admission(|command_state|::CMD_DISCARD_REVIEW, false, false, false, false, false) == |command_state|::ADMIT_ERR_DISCARD_NO_REVIEW);
+    require_true(|command_state|::validate_command_admission(|command_state|::CMD_INSTALL, false, false, false, false, true) == |command_state|::ADMIT_ERR_PENDING_PROPOSAL_EXISTS);
+    require_true(|command_state|::validate_command_admission(|command_state|::CMD_UPDATE, false, false, false, false, false) == |command_state|::ADMIT_PROCEED);
 
     // Target augmentation: requested [30, 10] + accepted [20, 10] -> sorted [10, 20, 30]
     buffers.requested[0] = 30;
     buffers.requested[1] = 10;
     buffers.accepted[0] = 20;
     buffers.accepted[1] = 10;
-    let augment_command_targets_result: |project_services_and_command_state|::AugmentResult = |project_services_and_command_state|::augment_command_targets(
+    let merged_targets: |command_state|::AugmentResult = |command_state|::augment_command_targets(
         @buffers.requested[0..2],
         32,
         @buffers.accepted[0..2],
@@ -539,13 +452,13 @@ public machine test_command_admission_targets_and_completion(
         0,
         @mutable buffers.out_targets[..]
     );
-    require_true(augment_command_targets_result.status == |project_services_and_command_state|::AUGMENT_OK && augment_command_targets_result.len == 3);
+    require_true(merged_targets.status == |command_state|::AUGMENT_OK && merged_targets.len == 3);
     require_true(buffers.out_targets[0] == 10 && buffers.out_targets[1] == 20 && buffers.out_targets[2] == 30);
 
     // Duplicate requested rejected
     buffers.requested[0] = 10;
     buffers.requested[1] = 10;
-    let r_dup: |project_services_and_command_state|::AugmentResult = |project_services_and_command_state|::augment_command_targets(
+    let duplicate_augment: |command_state|::AugmentResult = |command_state|::augment_command_targets(
         @buffers.requested[0..2],
         32,
         @buffers.accepted[0..0],
@@ -553,10 +466,10 @@ public machine test_command_admission_targets_and_completion(
         5,
         @mutable buffers.out_targets[..]
     );
-    require_true(r_dup.status == |project_services_and_command_state|::AUGMENT_ERR_DUPLICATE);
+    require_true(duplicate_augment.status == |command_state|::AUGMENT_ERR_DUPLICATE);
 
     // Empty requested + empty accepted falls back to host target
-    let r_host: |project_services_and_command_state|::AugmentResult = |project_services_and_command_state|::augment_command_targets(
+    let host_fallback_augment: |command_state|::AugmentResult = |command_state|::augment_command_targets(
         @buffers.requested[0..0],
         32,
         @buffers.accepted[0..0],
@@ -564,7 +477,7 @@ public machine test_command_admission_targets_and_completion(
         55,
         @mutable buffers.out_targets[..]
     );
-    require_true(r_host.status == |project_services_and_command_state|::AUGMENT_OK && r_host.len == 1 && buffers.out_targets[0] == 55);
+    require_true(host_fallback_augment.status == |command_state|::AUGMENT_OK && host_fallback_augment.len == 1 && buffers.out_targets[0] == 55);
 
     // Completion verification
     buffers.out_targets[0] = 10;
@@ -576,33 +489,13 @@ public machine test_command_admission_targets_and_completion(
     buffers.rev_targets[0] = 10;
     buffers.rev_targets[1] = 20;
     buffers.rev_targets[2] = 30;
-    require_true(|project_services_and_command_state|::validate_command_completion(
-        @buffers.out_targets[0..3],
-        @buffers.rev_ids[..],
-        777,
-        @buffers.rev_targets[..]
-    ) == |project_services_and_command_state|::COMPLETE_OK);
+    require_true(validate_completion_in_buffers(buffers, 3) == |command_state|::COMPLETE_OK);
     buffers.rev_ids[1] = 888;
-    require_true(|project_services_and_command_state|::validate_command_completion(
-        @buffers.out_targets[0..3],
-        @buffers.rev_ids[..],
-        777,
-        @buffers.rev_targets[..]
-    ) == |project_services_and_command_state|::COMPLETE_ERR_IDENTITY_MISMATCH);
+    require_true(validate_completion_in_buffers(buffers, 3) == |command_state|::COMPLETE_ERR_IDENTITY_MISMATCH);
     buffers.rev_ids[1] = 777;
     buffers.rev_targets[2] = 99;
-    require_true(|project_services_and_command_state|::validate_command_completion(
-        @buffers.out_targets[0..3],
-        @buffers.rev_ids[..],
-        777,
-        @buffers.rev_targets[..]
-    ) == |project_services_and_command_state|::COMPLETE_ERR_TARGET_MISMATCH);
-    require_true(|project_services_and_command_state|::validate_command_completion(
-        @buffers.out_targets[0..2],
-        @buffers.rev_ids[..],
-        777,
-        @buffers.rev_targets[..]
-    ) == |project_services_and_command_state|::COMPLETE_ERR_COUNT_MISMATCH);
+    require_true(validate_completion_in_buffers(buffers, 3) == |command_state|::COMPLETE_ERR_TARGET_MISMATCH);
+    require_true(validate_completion_in_buffers(buffers, 2) == |command_state|::COMPLETE_ERR_COUNT_MISMATCH);
 }
 
 public machine test_capture_batch_policy(
@@ -612,68 +505,48 @@ public machine test_capture_batch_policy(
     crashes? Trap
 {
     // Capture batch width clamping (1..=12, `#19965`) & disposable Product open/release policy (#17018 & #19965).
-    require_true(|project_services_and_command_state|::select_capture_batch_width(true, 16u64) == 1u64);
-    require_true(|project_services_and_command_state|::select_capture_batch_width(false, 0u64) == 1u64);
-    require_true(|project_services_and_command_state|::select_capture_batch_width(false, 3u64) == 3u64);
-    require_true(|project_services_and_command_state|::select_capture_batch_width(false, 8u64) == 8u64);
-    require_true(|project_services_and_command_state|::select_capture_batch_width(false, 12u64) == 12u64);
-    require_true(|project_services_and_command_state|::select_capture_batch_width(false, 16u64) == 12u64);
+    require_true(|command_state|::select_capture_batch_width(true, 16u64) == 1u64);
+    require_true(|command_state|::select_capture_batch_width(false, 0u64) == 1u64);
+    require_true(|command_state|::select_capture_batch_width(false, 3u64) == 3u64);
+    require_true(|command_state|::select_capture_batch_width(false, 8u64) == 8u64);
+    require_true(|command_state|::select_capture_batch_width(false, 12u64) == 12u64);
+    require_true(|command_state|::select_capture_batch_width(false, 16u64) == 12u64);
 
-    require_true(|project_services_and_command_state|::select_dependency_open_mode(false) == |project_services_and_command_state|::DEP_OPEN_MODE_ISOLATED_HANDOFF);
-    require_true(|project_services_and_command_state|::select_dependency_open_mode(true) == |project_services_and_command_state|::DEP_OPEN_MODE_SHARED_DEMANDED_CLOSURE);
+    require_true(|command_state|::select_dependency_open_mode(false) == |command_state|::DEP_OPEN_MODE_ISOLATED_HANDOFF);
+    require_true(|command_state|::select_dependency_open_mode(true) == |command_state|::DEP_OPEN_MODE_SHARED_DEMANDED_CLOSURE);
 
-    require_true(|project_services_and_command_state|::should_keep_dependency_product_live(
-        |project_services_and_command_state|::PURPOSE_PRODUCT,
-        true,
-        100u64,
-        100u64
-    ));
-    require_true(!|project_services_and_command_state|::should_keep_dependency_product_live(
-        |project_services_and_command_state|::PURPOSE_PRODUCT,
-        true,
-        100u64,
-        200u64
-    ));
-    require_true(!|project_services_and_command_state|::should_keep_dependency_product_live(
-        |project_services_and_command_state|::PURPOSE_BUILD,
-        true,
-        100u64,
-        100u64
-    ));
-    require_true(!|project_services_and_command_state|::should_keep_dependency_product_live(
-        |project_services_and_command_state|::PURPOSE_PRODUCT,
-        false,
-        100u64,
-        100u64
-    ));
+    require_true(|command_state|::should_keep_dependency_product_live(|command_state|::PURPOSE_PRODUCT, true, 100u64, 100u64));
+    require_true(!|command_state|::should_keep_dependency_product_live(|command_state|::PURPOSE_PRODUCT, true, 100u64, 200u64));
+    require_true(!|command_state|::should_keep_dependency_product_live(|command_state|::PURPOSE_BUILD, true, 100u64, 100u64));
+    require_true(!|command_state|::should_keep_dependency_product_live(|command_state|::PURPOSE_PRODUCT, false, 100u64, 100u64));
 
     buffers.requested[0u64] = 1u64;
     require_true(buffers.requested[0u64] == 1u64);
 }
 
 machine init_256_command_targets_loop(
-    req: @mutable [u64],
-    accumulator: @mutable [u64],
+    requested_targets: @mutable [u64],
+    accepted_targets: @mutable [u64],
     index: u64
 )
-    requires req.length == 256u64 && accumulator.length == 128u64 && index <= 256u64
+    requires requested_targets.length == 256u64 && accepted_targets.length == 128u64 && index <= 256u64
     terminates by 256u64 - index
 {
     match index < 256u64 {
         false -> {},
         true -> {
-            req[index] = (255u64 - index) * 2u64 + 10u64;
+            requested_targets[index] = (255u64 - index) * 2u64 + 10u64;
             match index < 128u64 {
                 true -> {
                     // Half overlap with requested, half new odd targets.
-                    accumulator[index] = match (index % 2u64) == 0u64 {
+                    accepted_targets[index] = match (index % 2u64) == 0u64 {
                         true -> index * 2u64 + 10u64,
                         false -> index * 2u64 + 11u64
                     };
                 },
                 false -> {}
             };
-            init_256_command_targets_loop(req, accumulator, index + 1u64)
+            init_256_command_targets_loop(requested_targets, accepted_targets, index + 1u64)
         }
     };
 }
@@ -684,33 +557,33 @@ public machine test_augment_command_targets_heapsort_256_reverse_and_dedup(
     satisfies ProjectServicesAndCommandStateTests::run
     crashes? Trap
 {
-    mutable req256: [u64; 256];
-    mutable acc128: [u64; 128];
-    mutable out320: [u64; 320];
-    init_256_command_targets_loop(@mutable req256[..], @mutable acc128[..], 0u64);
+    mutable requested_targets: [u64; 256];
+    mutable accepted_targets: [u64; 128];
+    mutable output_targets: [u64; 320];
+    init_256_command_targets_loop(@mutable requested_targets[..], @mutable accepted_targets[..], 0u64);
 
     // 256 reverse-ordered requested + 128 accepted (64 overlap + 64 new) -> 320 sorted unique targets.
-    let outcome: |project_services_and_command_state|::AugmentResult = |project_services_and_command_state|::augment_command_targets(
-        @req256[..],
+    let outcome: |command_state|::AugmentResult = |command_state|::augment_command_targets(
+        @requested_targets[..],
         256u64,
-        @acc128[..],
+        @accepted_targets[..],
         false,
         0u64,
-        @mutable out320[..]
+        @mutable output_targets[..]
     );
-    require_true(outcome.status == |project_services_and_command_state|::AUGMENT_OK && outcome.len == 320u64);
-    require_true(out320[0u64] == 10u64 && out320[1u64] == 12u64 && out320[2u64] == 13u64 && out320[319u64] == 520u64);
+    require_true(outcome.status == |command_state|::AUGMENT_OK && outcome.len == 320u64);
+    require_true(output_targets[0u64] == 10u64 && output_targets[1u64] == 12u64 && output_targets[2u64] == 13u64 && output_targets[319u64] == 520u64);
 
     // Duplicate in reverse-ordered requested rejected cleanly.
-    req256[255u64] = req256[0u64];
-    let duplicate_result: |project_services_and_command_state|::AugmentResult = |project_services_and_command_state|::augment_command_targets(
-        @req256[..],
+    requested_targets[255u64] = requested_targets[0u64];
+    let duplicate_result: |command_state|::AugmentResult = |command_state|::augment_command_targets(
+        @requested_targets[..],
         256u64,
-        @acc128[..],
+        @accepted_targets[..],
         false,
         0u64,
-        @mutable out320[..]
+        @mutable output_targets[..]
     );
-    require_true(duplicate_result.status == |project_services_and_command_state|::AUGMENT_ERR_DUPLICATE && duplicate_result.len == 0u64);
+    require_true(duplicate_result.status == |command_state|::AUGMENT_ERR_DUPLICATE && duplicate_result.len == 0u64);
     require_true(buffers.requested.length == 3u64);
 }

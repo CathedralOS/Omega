@@ -4,10 +4,10 @@
 // publication directory custody, and source-acquisition facade modules.
 
 use facade.omg as entry;
-use package_manager_facade.omg;
-use graph_subject_facade.omg;
-use git_recorded_and_workspace.omg;
-use source_acquisition_facade.omg;
+use package_manager_facade.omg as facade_core;
+use graph_subject_facade.omg as graph_subject;
+use git_recorded_and_workspace.omg as workspace;
+use source_acquisition_facade.omg as acquisition;
 
 public trait PackageManagerFacadeTests {
     machine run()
@@ -60,184 +60,222 @@ machine bytes_equal(
     }
 }
 
+machine make_source_request(
+    request_kind: u8,
+    has_explicit_alias: bool8,
+    explicit_alias_id: u64,
+    package_or_location_id: u64,
+    revision_id: u64,
+    selection_kind: u8,
+    selected_package_id: u64
+) -> |facade_core|::DependencySourceRequestRecord {
+    |facade_core|::DependencySourceRequestRecord {
+        request_kind: request_kind,
+        has_explicit_alias: has_explicit_alias,
+        explicit_alias_id: explicit_alias_id,
+        package_or_location_id: package_or_location_id,
+        revision_id: revision_id,
+        selection_kind: selection_kind,
+        selected_package_id: selected_package_id
+    }
+}
+
+machine make_executed_request(
+    is_dependency_request: bool8,
+    purpose: u8,
+    alias_is_valid: bool8,
+    source_request: |facade_core|::DependencySourceRequestRecord,
+    max_reach_service_count: u64
+) -> |facade_core|::ExecutedBuildRequestRecord {
+    |facade_core|::ExecutedBuildRequestRecord {
+        is_dependency_request: is_dependency_request,
+        purpose: purpose,
+        alias_is_valid: alias_is_valid,
+        dependency_use: |facade_core|::DependencyUseRecord {
+            source_request: source_request,
+            max_reach_service_count: max_reach_service_count
+        }
+    }
+}
+
+machine make_workspace_member(
+    member_path_id: u64,
+    package_name_id: u64,
+    declaration_kind: u8,
+    declaration_byte_length: u64,
+    declaration_commitment: [u8; 32]
+) -> |workspace|::WorkspaceMemberObservationSummary {
+    |workspace|::WorkspaceMemberObservationSummary {
+        member_path_id: member_path_id,
+        package_name_id: package_name_id,
+        declaration_kind: declaration_kind,
+        inventory_matches_root_subtree: true,
+        declaration_byte_length: declaration_byte_length,
+        declaration_commitment: declaration_commitment
+    }
+}
+
+machine make_directory_token(
+    inode_id: u64
+) -> |workspace|::DirectoryIdentityToken {
+    |workspace|::DirectoryIdentityToken {
+        device_id: 1u64,
+        inode_id: inode_id,
+        is_symlink: false,
+        is_directory: true
+    }
+}
+
+machine make_custody_state(
+    git_lane_parent_ok: bool8,
+    has_primary_git: bool8
+) -> |acquisition|::SourceResolverCustodyState {
+    |acquisition|::SourceResolverCustodyState {
+        root_identity_ok: true,
+        git_lane_ok: true,
+        git_lane_parent_ok: git_lane_parent_ok,
+        workspace_lane_ok: true,
+        workspace_lane_parent_ok: true,
+        external_local_lane_ok: true,
+        external_local_lane_parent_ok: true,
+        has_primary_git: has_primary_git
+    }
+}
+
 public machine test_facade_limits_reservations_and_dependency_projections()
     satisfies PackageManagerFacadeTests::run
     crashes? Trap
 {
-    let requested: |package_manager_facade|::BoundedResourceLimits = |package_manager_facade|::BoundedResourceLimits {
-        max_entries: 999999u64,
-        max_bytes: 512u64,
-        max_depth: 500u64
-    };
-    let ceiling: |package_manager_facade|::BoundedResourceLimits = |package_manager_facade|::BoundedResourceLimits {
-        max_entries: 1024u64,
-        max_bytes: 4096u64,
-        max_depth: 128u64
-    };
-    let clamped: |package_manager_facade|::BoundedResourceLimits = |package_manager_facade|::clamp_bounded_limits(requested, ceiling);
+    let requested: |facade_core|::BoundedResourceLimits = |facade_core|::BoundedResourceLimits { max_entries: 999999u64, max_bytes: 512u64, max_depth: 500u64 };
+    let ceiling: |facade_core|::BoundedResourceLimits = |facade_core|::BoundedResourceLimits { max_entries: 1024u64, max_bytes: 4096u64, max_depth: 128u64 };
+    let clamped: |facade_core|::BoundedResourceLimits = |facade_core|::clamp_bounded_limits(requested, ceiling);
     assert_true(clamped.max_entries == 1024u64 && clamped.max_bytes == 512u64 && clamped.max_depth == 128u64);
 
-    mutable budget: |package_manager_facade|::ReservationBudget = |package_manager_facade|::ReservationBudget { remaining_bytes: 100u64 };
-    assert_true(|package_manager_facade|::try_reserve_exact_bytes(@mutable budget, 60u64) == |package_manager_facade|::FACADE_OK && budget.remaining_bytes == 40u64);
-    assert_true(|package_manager_facade|::try_reserve_exact_bytes(@mutable budget, 41u64) == |package_manager_facade|::FACADE_ERR_ALLOCATION_FAILED
-        && budget.remaining_bytes == 40u64);
+    mutable budget: |facade_core|::ReservationBudget = |facade_core|::ReservationBudget { remaining_bytes: 100u64 };
+    assert_true(|facade_core|::try_reserve_exact_bytes(@mutable budget, 60u64) == |facade_core|::FACADE_OK && budget.remaining_bytes == 40u64);
+    assert_true(|facade_core|::try_reserve_exact_bytes(@mutable budget, 41u64) == |facade_core|::FACADE_ERR_ALLOCATION_FAILED && budget.remaining_bytes == 40u64);
 
-    mutable txn: |package_manager_facade|::PackageCommandTransactionState = |package_manager_facade|::PackageCommandTransactionState {
-        command_kind: |package_manager_facade|::COMMAND_KIND_UPDATE,
-        status: |package_manager_facade|::COMMAND_STATUS_PREPARED,
+    mutable transaction_state: |facade_core|::PackageCommandTransactionState = |facade_core|::PackageCommandTransactionState {
+        command_kind: |facade_core|::COMMAND_KIND_UPDATE,
+        status: |facade_core|::COMMAND_STATUS_PREPARED,
         has_review_pending: false
     };
-    assert_true(|package_manager_facade|::advance_command_transaction(@mutable txn, |package_manager_facade|::COMMAND_ADMISSION_ACCEPT_ALL) == |package_manager_facade|::FACADE_OK
-        && txn.status == |package_manager_facade|::COMMAND_STATUS_AWAITING_REVIEW && txn.has_review_pending);
-    assert_true(|package_manager_facade|::advance_command_transaction(@mutable txn, |package_manager_facade|::COMMAND_ADMISSION_ACCEPT_ALL) == |package_manager_facade|::FACADE_OK
-        && txn.status == |package_manager_facade|::COMMAND_STATUS_COMMITTED && !txn.has_review_pending);
-    assert_true(|package_manager_facade|::advance_command_transaction(@mutable txn, |package_manager_facade|::COMMAND_ADMISSION_REJECT) == |package_manager_facade|::FACADE_ERR_INVALID_TRANSITION);
+    assert_true(|facade_core|::advance_command_transaction(@mutable transaction_state, |facade_core|::COMMAND_ADMISSION_ACCEPT_ALL) == |facade_core|::FACADE_OK
+        && transaction_state.status == |facade_core|::COMMAND_STATUS_AWAITING_REVIEW && transaction_state.has_review_pending);
+    assert_true(|facade_core|::advance_command_transaction(@mutable transaction_state, |facade_core|::COMMAND_ADMISSION_ACCEPT_ALL) == |facade_core|::FACADE_OK
+        && transaction_state.status == |facade_core|::COMMAND_STATUS_COMMITTED && !transaction_state.has_review_pending);
+    assert_true(|facade_core|::advance_command_transaction(@mutable transaction_state, |facade_core|::COMMAND_ADMISSION_REJECT) == |facade_core|::FACADE_ERR_INVALID_TRANSITION);
 
     // Split Product vs Build scopes from executed requests and validate aliases.
-    let request_product_one: |package_manager_facade|::DependencySourceRequestRecord = |package_manager_facade|::DependencySourceRequestRecord {
-        request_kind: |package_manager_facade|::SOURCE_REQUEST_BUNDLED,
-        has_explicit_alias: false,
-        explicit_alias_id: 0u64,
-        package_or_location_id: 10u64,
-        revision_id: 0u64,
-        selection_kind: |package_manager_facade|::PACKAGE_SELECTION_ROOT,
-        selected_package_id: 0u64
-    };
-    let request_product_two: |package_manager_facade|::DependencySourceRequestRecord = |package_manager_facade|::DependencySourceRequestRecord {
-        request_kind: |package_manager_facade|::SOURCE_REQUEST_GIT,
-        has_explicit_alias: true,
-        explicit_alias_id: 20u64,
-        package_or_location_id: 99u64,
-        revision_id: 55u64,
-        selection_kind: |package_manager_facade|::PACKAGE_SELECTION_NAMED,
-        selected_package_id: 10u64
-    };
-    let request_build_one: |package_manager_facade|::DependencySourceRequestRecord = |package_manager_facade|::DependencySourceRequestRecord {
-        request_kind: |package_manager_facade|::SOURCE_REQUEST_PATH,
-        has_explicit_alias: false,
-        explicit_alias_id: 0u64,
-        package_or_location_id: 30u64,
-        revision_id: 0u64,
-        selection_kind: |package_manager_facade|::PACKAGE_SELECTION_ROOT,
-        selected_package_id: 0u64
-    };
-    let executed: [|package_manager_facade|::ExecutedBuildRequestRecord; 4] = [
-        |package_manager_facade|::ExecutedBuildRequestRecord {
-            is_dependency_request: false,
-            purpose: 0u8,
-            alias_is_valid: true,
-            dependency_use: |package_manager_facade|::DependencyUseRecord {
-                source_request: request_product_one,
-                max_reach_service_count: 0u64
-            }
-        },
-        |package_manager_facade|::ExecutedBuildRequestRecord {
-            is_dependency_request: true,
-            purpose: |package_manager_facade|::DEPENDENCY_PURPOSE_PRODUCT,
-            alias_is_valid: true,
-            dependency_use: |package_manager_facade|::DependencyUseRecord {
-                source_request: request_product_one,
-                max_reach_service_count: 0u64
-            }
-        },
-        |package_manager_facade|::ExecutedBuildRequestRecord {
-            is_dependency_request: true,
-            purpose: |package_manager_facade|::DEPENDENCY_PURPOSE_PRODUCT,
-            alias_is_valid: true,
-            dependency_use: |package_manager_facade|::DependencyUseRecord {
-                source_request: request_product_two,
-                max_reach_service_count: 1u64
-            }
-        },
-        |package_manager_facade|::ExecutedBuildRequestRecord {
-            is_dependency_request: true,
-            purpose: |package_manager_facade|::DEPENDENCY_PURPOSE_BUILD,
-            alias_is_valid: true,
-            dependency_use: |package_manager_facade|::DependencyUseRecord {
-                source_request: request_build_one,
-                max_reach_service_count: 0u64
-            }
-        }
+    let request_product_one: |facade_core|::DependencySourceRequestRecord = make_source_request(
+        |facade_core|::SOURCE_REQUEST_BUNDLED,
+        false,
+        0u64,
+        10u64,
+        0u64,
+        |facade_core|::PACKAGE_SELECTION_ROOT,
+        0u64
+    );
+    let request_product_two: |facade_core|::DependencySourceRequestRecord = make_source_request(
+        |facade_core|::SOURCE_REQUEST_GIT,
+        true,
+        20u64,
+        99u64,
+        55u64,
+        |facade_core|::PACKAGE_SELECTION_NAMED,
+        10u64
+    );
+    let request_build_one: |facade_core|::DependencySourceRequestRecord = make_source_request(
+        |facade_core|::SOURCE_REQUEST_PATH,
+        false,
+        0u64,
+        30u64,
+        0u64,
+        |facade_core|::PACKAGE_SELECTION_ROOT,
+        0u64
+    );
+    let executed: [|facade_core|::ExecutedBuildRequestRecord; 4] = [
+        make_executed_request(false, 0u8, true, request_product_one, 0u64),
+        make_executed_request(true, |facade_core|::DEPENDENCY_PURPOSE_PRODUCT, true, request_product_one, 0u64),
+        make_executed_request(true, |facade_core|::DEPENDENCY_PURPOSE_PRODUCT, true, request_product_two, 1u64),
+        make_executed_request(true, |facade_core|::DEPENDENCY_PURPOSE_BUILD, true, request_build_one, 0u64)
     ];
-    mutable product_uses: [|package_manager_facade|::DependencyUseRecord; 4];
-    mutable build_uses: [|package_manager_facade|::DependencyUseRecord; 4];
-    let projected: |package_manager_facade|::DependencyProjectionsSliceResult = |package_manager_facade|::project_executed_requests_into(
+    mutable product_uses: [|facade_core|::DependencyUseRecord; 4];
+    mutable build_uses: [|facade_core|::DependencyUseRecord; 4];
+    let projected: |facade_core|::DependencyProjectionsSliceResult = |facade_core|::project_executed_requests_into(
         @executed[0u64..4u64],
         @mutable product_uses[..],
         @mutable build_uses[..]
     );
-    assert_true(projected.status == |package_manager_facade|::PROJ_ERR_NONE && projected.product_count == 2u64 && projected.build_count == 1u64
-        && |package_manager_facade|::authored_request_count(@projected) == 3u64);
+    assert_true(projected.status == |facade_core|::PROJ_ERR_NONE && projected.product_count == 2u64 && projected.build_count == 1u64 && |facade_core|::authored_request_count(@projected) == 3u64);
 
     let product_names_ok: [u64; 2] = [10u64, 10u64];
-    assert_true(|package_manager_facade|::validate_scope_alias_uniqueness(@product_uses[0u64..2u64], @product_names_ok[0u64..2u64]) == |package_manager_facade|::PROJ_ERR_NONE);
-    let product_names_dup: [u64; 2] = [20u64, 10u64];
-    assert_true(|package_manager_facade|::validate_scope_alias_uniqueness(@product_uses[0u64..2u64], @product_names_dup[0u64..2u64]) == |package_manager_facade|::PROJ_ERR_DUPLICATE_ALIAS);
+    let product_names_duplicate: [u64; 2] = [20u64, 10u64];
+    assert_true(|facade_core|::validate_scope_alias_uniqueness(@product_uses[0u64..2u64], @product_names_ok[0u64..2u64]) == |facade_core|::PROJ_ERR_NONE);
+    assert_true(|facade_core|::validate_scope_alias_uniqueness(@product_uses[0u64..2u64], @product_names_duplicate[0u64..2u64]) == |facade_core|::PROJ_ERR_DUPLICATE_ALIAS);
 
-    assert_true(|package_manager_facade|::map_dependency_row_error(|package_manager_facade|::ROW_ERROR_WRONG_RECEIVER) == |package_manager_facade|::PROJ_ERR_WRONG_DEPENDENCY_RECEIVER);
-    assert_true(|package_manager_facade|::map_dependency_row_error(|package_manager_facade|::ROW_ERROR_WRONG_ARGUMENTS) == |package_manager_facade|::PROJ_ERR_WRONG_DEPENDENCY_ARGUMENTS);
-    assert_true(bytes_equal(|package_manager_facade|::dependency_purpose_name(|package_manager_facade|::DEPENDENCY_PURPOSE_PRODUCT), "product"));
-    assert_true(bytes_equal(|package_manager_facade|::dependency_purpose_name(|package_manager_facade|::DEPENDENCY_PURPOSE_BUILD), "build"));
+    assert_true(|facade_core|::map_dependency_row_error(|facade_core|::ROW_ERROR_WRONG_RECEIVER) == |facade_core|::PROJ_ERR_WRONG_DEPENDENCY_RECEIVER);
+    assert_true(|facade_core|::map_dependency_row_error(|facade_core|::ROW_ERROR_WRONG_ARGUMENTS) == |facade_core|::PROJ_ERR_WRONG_DEPENDENCY_ARGUMENTS);
+    assert_true(bytes_equal(|facade_core|::dependency_purpose_name(|facade_core|::DEPENDENCY_PURPOSE_PRODUCT), "product"));
+    assert_true(bytes_equal(|facade_core|::dependency_purpose_name(|facade_core|::DEPENDENCY_PURPOSE_BUILD), "build"));
 }
 
 public machine test_graph_subject_limits_text_and_value_recovery()
     satisfies PackageManagerFacadeTests::run
     crashes? Trap
 {
-    assert_true(|graph_subject_facade|::subject_limits_default().maximum_packages == 2048u64);
-    let unbounded: |graph_subject_facade|::CanonicalSourceClosureSubjectLimits = |graph_subject_facade|::CanonicalSourceClosureSubjectLimits {
+    assert_true(|graph_subject|::subject_limits_default().maximum_packages == 2048u64);
+    let unbounded: |graph_subject|::CanonicalSourceClosureSubjectLimits = |graph_subject|::CanonicalSourceClosureSubjectLimits {
         maximum_record_bytes: 999999999u64,
         maximum_packages: 999999u64,
         maximum_dependency_requests: 999999u64,
         maximum_identity_bytes: 9999999u64,
         maximum_request_bytes: 9999999u64
     };
-    let bounded: |graph_subject_facade|::CanonicalSourceClosureSubjectLimits = |graph_subject_facade|::subject_limits_compiler_bounded(unbounded);
-    assert_true(bounded.maximum_record_bytes == |graph_subject_facade|::ABSOLUTE_RECORD_BYTE_LIMIT);
-    assert_true(bounded.maximum_packages == |graph_subject_facade|::ABSOLUTE_PACKAGE_LIMIT);
-    assert_true(bounded.maximum_dependency_requests == |graph_subject_facade|::ABSOLUTE_DEPENDENCY_REQUEST_LIMIT);
-    assert_true(|graph_subject_facade|::git_oid_hex_length(|graph_subject_facade|::GIT_OID_SHA1) == 40u64);
-    assert_true(|graph_subject_facade|::git_oid_hex_length(|graph_subject_facade|::GIT_OID_SHA256) == 64u64);
+    let bounded: |graph_subject|::CanonicalSourceClosureSubjectLimits = |graph_subject|::subject_limits_compiler_bounded(unbounded);
+    assert_true(bounded.maximum_record_bytes == |graph_subject|::ABSOLUTE_RECORD_BYTE_LIMIT && bounded.maximum_packages == |graph_subject|::ABSOLUTE_PACKAGE_LIMIT
+        && bounded.maximum_dependency_requests == |graph_subject|::ABSOLUTE_DEPENDENCY_REQUEST_LIMIT);
+    assert_true(|graph_subject|::git_oid_hex_length(|graph_subject|::GIT_OID_SHA1) == 40u64 && |graph_subject|::git_oid_hex_length(|graph_subject|::GIT_OID_SHA256) == 64u64);
 
-    let ws_observer: |graph_subject_facade|::CatalogObserverRecord = |graph_subject_facade|::CatalogObserverRecord {
-        observer_kind: |graph_subject_facade|::CATALOG_OBSERVER_WORKSPACE,
+    let workspace_observer: |graph_subject|::CatalogObserverRecord = |graph_subject|::CatalogObserverRecord {
+        observer_kind: |graph_subject|::CATALOG_OBSERVER_WORKSPACE,
         lineage_id: 1u64,
         resolution_id: 2u64,
-        member_navigation_kind: |graph_subject_facade|::NAV_KIND_MEMBER,
+        member_navigation_kind: |graph_subject|::NAV_KIND_MEMBER,
         member_navigation_path_id: 99u64
     };
-    assert_true(|graph_subject_facade|::catalog_observer_navigation_kind(ws_observer) == |graph_subject_facade|::NAV_KIND_ROOT && !|graph_subject_facade|::catalog_observer_is_member(ws_observer));
+    assert_true(|graph_subject|::catalog_observer_navigation_kind(workspace_observer) == |graph_subject|::NAV_KIND_ROOT && !|graph_subject|::catalog_observer_is_member(workspace_observer));
 
-    assert_true(|graph_subject_facade|::validate_text_subject_version(8u64) == |graph_subject_facade|::SUBJECT_OK);
-    assert_true(|graph_subject_facade|::validate_text_subject_version(7u64) == |graph_subject_facade|::SUBJECT_ERR_UNSUPPORTED_VERSION);
-    assert_true(|graph_subject_facade|::parse_text_dependency_purpose("product").status == |graph_subject_facade|::SUBJECT_OK);
-    assert_true(|graph_subject_facade|::parse_text_dependency_purpose("build").purpose == 1u8);
-    assert_true(|graph_subject_facade|::parse_text_dependency_purpose("test").status == |graph_subject_facade|::SUBJECT_ERR_UNKNOWN_PURPOSE);
+    assert_true(|graph_subject|::validate_text_subject_version(8u64) == |graph_subject|::SUBJECT_OK);
+    assert_true(|graph_subject|::validate_text_subject_version(7u64) == |graph_subject|::SUBJECT_ERR_UNSUPPORTED_VERSION);
+    assert_true(|graph_subject|::parse_text_dependency_purpose("product").status == |graph_subject|::SUBJECT_OK);
+    assert_true(|graph_subject|::parse_text_dependency_purpose("build").purpose == 1u8);
+    assert_true(|graph_subject|::parse_text_dependency_purpose("test").status == |graph_subject|::SUBJECT_ERR_UNKNOWN_PURPOSE);
 
     // Strictly ordered ceiling services in `max-reach`.
     let services_pool: @[u8] = "alpha_svcbeta_svcalpha_svc";
-    let ordered_ranges: [|graph_subject_facade|::TextValueRange; 2] = [
-        |graph_subject_facade|::TextValueRange { start_offset: 0u64, byte_length: 9u64 },
-        |graph_subject_facade|::TextValueRange { start_offset: 9u64, byte_length: 8u64 }
+    let ordered_ranges: [|graph_subject|::TextValueRange; 2] = [
+        |graph_subject|::TextValueRange { start_offset: 0u64, byte_length: 9u64 },
+        |graph_subject|::TextValueRange { start_offset: 9u64, byte_length: 8u64 }
     ];
-    let duplicate_ranges: [|graph_subject_facade|::TextValueRange; 2] = [
-        |graph_subject_facade|::TextValueRange { start_offset: 0u64, byte_length: 9u64 },
-        |graph_subject_facade|::TextValueRange { start_offset: 17u64, byte_length: 9u64 }
+    let duplicate_ranges: [|graph_subject|::TextValueRange; 2] = [
+        |graph_subject|::TextValueRange { start_offset: 0u64, byte_length: 9u64 },
+        |graph_subject|::TextValueRange { start_offset: 17u64, byte_length: 9u64 }
     ];
-    mutable text_budget: |graph_subject_facade|::SubjectRecoveryBudget = |graph_subject_facade|::subject_budget_new(512u64);
-    assert_true(|graph_subject_facade|::validate_ordered_ceiling_services(services_pool, @ordered_ranges[0u64..2u64], @mutable text_budget, 64u64) == |graph_subject_facade|::SUBJECT_OK);
-    assert_true(|graph_subject_facade|::validate_ordered_ceiling_services(services_pool, @duplicate_ranges[0u64..2u64], @mutable text_budget, 64u64) == |graph_subject_facade|::SUBJECT_ERR_UNORDERED_CEILING_SERVICE);
+    mutable text_budget: |graph_subject|::SubjectRecoveryBudget = |graph_subject|::subject_budget_new(512u64);
+    assert_true(|graph_subject|::validate_ordered_ceiling_services(services_pool, @ordered_ranges[0u64..2u64], @mutable text_budget, 64u64) == |graph_subject|::SUBJECT_OK);
+    assert_true(|graph_subject|::validate_ordered_ceiling_services(services_pool, @duplicate_ranges[0u64..2u64], @mutable text_budget, 64u64) == |graph_subject|::SUBJECT_ERR_UNORDERED_CEILING_SERVICE);
 
     // Budget-charged typed value validators (`values.rs`).
-    assert_true(|graph_subject_facade|::validate_text_package_name("omega_core", 64u64, @mutable text_budget) == |graph_subject_facade|::SUBJECT_OK);
-    assert_true(|graph_subject_facade|::validate_text_package_name("9bad", 64u64, @mutable text_budget) == |graph_subject_facade|::SUBJECT_ERR_INVALID_PACKAGE_NAME);
-    assert_true(|graph_subject_facade|::validate_text_alias_name("my_dep", 64u64, @mutable text_budget) == |graph_subject_facade|::SUBJECT_OK);
-    assert_true(|graph_subject_facade|::validate_text_alias_name("bad-alias", 64u64, @mutable text_budget) == |graph_subject_facade|::SUBJECT_ERR_INVALID_ALIAS);
-    assert_true(|graph_subject_facade|::validate_text_relative_path("crates/alpha", 64u64, @mutable text_budget) == |graph_subject_facade|::SUBJECT_OK);
-    assert_true(|graph_subject_facade|::validate_text_relative_path("../escape", 64u64, @mutable text_budget) == |graph_subject_facade|::SUBJECT_ERR_INVALID_RELATIVE_PATH);
-    assert_true(|graph_subject_facade|::validate_text_relative_path("/abs", 64u64, @mutable text_budget) == |graph_subject_facade|::SUBJECT_ERR_INVALID_RELATIVE_PATH);
-    assert_true(|graph_subject_facade|::validate_text_hex_string("deadbeef01", 64u64, @mutable text_budget) == |graph_subject_facade|::SUBJECT_OK);
-    assert_true(|graph_subject_facade|::validate_text_hex_string("DEADBEEF", 64u64, @mutable text_budget) == |graph_subject_facade|::SUBJECT_ERR_INVALID_HEX);
+    assert_true(|graph_subject|::validate_text_package_name("omega_core", 64u64, @mutable text_budget) == |graph_subject|::SUBJECT_OK);
+    assert_true(|graph_subject|::validate_text_package_name("9bad", 64u64, @mutable text_budget) == |graph_subject|::SUBJECT_ERR_INVALID_PACKAGE_NAME);
+    assert_true(|graph_subject|::validate_text_alias_name("my_dep", 64u64, @mutable text_budget) == |graph_subject|::SUBJECT_OK);
+    assert_true(|graph_subject|::validate_text_alias_name("bad-alias", 64u64, @mutable text_budget) == |graph_subject|::SUBJECT_ERR_INVALID_ALIAS);
+    assert_true(|graph_subject|::validate_text_relative_path("crates/alpha", 64u64, @mutable text_budget) == |graph_subject|::SUBJECT_OK);
+    assert_true(|graph_subject|::validate_text_relative_path("../escape", 64u64, @mutable text_budget) == |graph_subject|::SUBJECT_ERR_INVALID_RELATIVE_PATH);
+    assert_true(|graph_subject|::validate_text_relative_path("/abs", 64u64, @mutable text_budget) == |graph_subject|::SUBJECT_ERR_INVALID_RELATIVE_PATH);
+    assert_true(|graph_subject|::validate_text_hex_string("deadbeef01", 64u64, @mutable text_budget) == |graph_subject|::SUBJECT_OK);
+    assert_true(|graph_subject|::validate_text_hex_string("DEADBEEF", 64u64, @mutable text_budget) == |graph_subject|::SUBJECT_ERR_INVALID_HEX);
 }
 
 public machine test_git_workspace_commitments_recorded_pin_and_directory_custody()
@@ -245,82 +283,60 @@ public machine test_git_workspace_commitments_recorded_pin_and_directory_custody
     crashes? Trap
 {
     // Domain-separated BLAKE3 BuildDeclarationCommitment determinism & sensitivity.
-    let commit_one: [u8; 32] = |git_recorded_and_workspace|::derive_build_declaration_commitment("machine build() {}");
-    let commit_two: [u8; 32] = |git_recorded_and_workspace|::derive_build_declaration_commitment("machine build() {}");
-    let commit_diff: [u8; 32] = |git_recorded_and_workspace|::derive_build_declaration_commitment("machine build() { }");
-    assert_true(|git_recorded_and_workspace|::commitments_equal(commit_one, commit_two));
-    assert_true(!|git_recorded_and_workspace|::commitments_equal(commit_one, commit_diff));
+    let commitment_one: [u8; 32] = |workspace|::derive_build_declaration_commitment("machine build() {}");
+    let commitment_two: [u8; 32] = |workspace|::derive_build_declaration_commitment("machine build() {}");
+    let commitment_different: [u8; 32] = |workspace|::derive_build_declaration_commitment("machine build() { }");
+    assert_true(|workspace|::commitments_equal(commitment_one, commitment_two));
+    assert_true(!|workspace|::commitments_equal(commitment_one, commitment_different));
 
     // Per-declaration and aggregate byte ceilings.
-    let per_file_over: |git_recorded_and_workspace|::DeclarationByteAccountingResult = |git_recorded_and_workspace|::account_declaration_bytes(
-        0u64,
-        |git_recorded_and_workspace|::BUILD_DECLARATION_BYTE_LIMIT + 1u64
-    );
-    assert_true(per_file_over.status == |git_recorded_and_workspace|::WORKSPACE_ERR_DECLARATION_BYTES_LIMIT);
-    let agg_over: |git_recorded_and_workspace|::DeclarationByteAccountingResult = |git_recorded_and_workspace|::account_declaration_bytes(
-        |git_recorded_and_workspace|::TOTAL_BUILD_DECLARATION_BYTE_LIMIT,
-        1u64
-    );
-    assert_true(agg_over.status == |git_recorded_and_workspace|::WORKSPACE_ERR_TOTAL_BYTES_LIMIT);
+    assert_true(|workspace|::account_declaration_bytes(0u64, |workspace|::BUILD_DECLARATION_BYTE_LIMIT + 1u64).status == |workspace|::WORKSPACE_ERR_DECLARATION_BYTES_LIMIT);
+    assert_true(|workspace|::account_declaration_bytes(|workspace|::TOTAL_BUILD_DECLARATION_BYTE_LIMIT, 1u64).status == |workspace|::WORKSPACE_ERR_TOTAL_BYTES_LIMIT);
 
     // Executed workspace selection plan validation & revalidation.
-    let members_ok: [|git_recorded_and_workspace|::WorkspaceMemberObservationSummary; 2] = [
-        |git_recorded_and_workspace|::WorkspaceMemberObservationSummary {
-            member_path_id: 101u64,
-            package_name_id: 1u64,
-            declaration_kind: |git_recorded_and_workspace|::BUILD_DECL_PACKAGE,
-            inventory_matches_root_subtree: true,
-            declaration_byte_length: 64u64,
-            declaration_commitment: commit_one
-        },
-        |git_recorded_and_workspace|::WorkspaceMemberObservationSummary {
-            member_path_id: 102u64,
-            package_name_id: 2u64,
-            declaration_kind: |git_recorded_and_workspace|::BUILD_DECL_APPLICATION,
-            inventory_matches_root_subtree: true,
-            declaration_byte_length: 80u64,
-            declaration_commitment: commit_diff
-        }
+    let members_ok: [|workspace|::WorkspaceMemberObservationSummary; 2] = [
+        make_workspace_member(101u64, 1u64, |workspace|::BUILD_DECL_PACKAGE, 64u64, commitment_one),
+        make_workspace_member(102u64, 2u64, |workspace|::BUILD_DECL_APPLICATION, 80u64, commitment_different)
     ];
-    let plan_ok: |git_recorded_and_workspace|::WorkspaceSelectionPlanResult = |git_recorded_and_workspace|::validate_executed_workspace_selection_plan(
+    let plan_ok: |workspace|::WorkspaceSelectionPlanResult = |workspace|::validate_executed_workspace_selection_plan(
         2u64,
         true,
-        |git_recorded_and_workspace|::BUILD_DECL_WORKSPACE,
+        |workspace|::BUILD_DECL_WORKSPACE,
         2u64,
         "workspace",
         @members_ok[0u64..2u64]
     );
-    assert_true(plan_ok.status == |git_recorded_and_workspace|::WORKSPACE_OK && plan_ok.selected_member_index == 1u64 && plan_ok.selected_member_path_id == 102u64
+    assert_true(plan_ok.status == |workspace|::WORKSPACE_OK && plan_ok.selected_member_index == 1u64 && plan_ok.selected_member_path_id == 102u64
         && plan_ok.total_declaration_bytes == 153u64);
-    assert_true(|git_recorded_and_workspace|::revalidate_workspace_selection_plan(plan_ok, plan_ok) == |git_recorded_and_workspace|::WORKSPACE_OK);
+    assert_true(|workspace|::revalidate_workspace_selection_plan(plan_ok, plan_ok) == |workspace|::WORKSPACE_OK);
 
-    let plan_changed: |git_recorded_and_workspace|::WorkspaceSelectionPlanResult = |git_recorded_and_workspace|::validate_executed_workspace_selection_plan(
+    let plan_changed: |workspace|::WorkspaceSelectionPlanResult = |workspace|::validate_executed_workspace_selection_plan(
         2u64,
         true,
-        |git_recorded_and_workspace|::BUILD_DECL_WORKSPACE,
+        |workspace|::BUILD_DECL_WORKSPACE,
         2u64,
         "workspace2",
         @members_ok[0u64..2u64]
     );
-    assert_true(|git_recorded_and_workspace|::revalidate_workspace_selection_plan(plan_ok, plan_changed) == |git_recorded_and_workspace|::WORKSPACE_ERR_EVIDENCE_CHANGED);
+    assert_true(|workspace|::revalidate_workspace_selection_plan(plan_ok, plan_changed) == |workspace|::WORKSPACE_ERR_EVIDENCE_CHANGED);
 
-    // Reject recursive workspace member and duplicate package names.
-    let members_recursive: [|git_recorded_and_workspace|::WorkspaceMemberObservationSummary; 1] = [|git_recorded_and_workspace|::WorkspaceMemberObservationSummary { member_path_id: 101u64, package_name_id: 1u64, declaration_kind: |git_recorded_and_workspace|::BUILD_DECL_WORKSPACE, inventory_matches_root_subtree: true, declaration_byte_length: 64u64, declaration_commitment: commit_one }];
-    assert_true(|git_recorded_and_workspace|::validate_executed_workspace_selection_plan(
+    // Reject recursive workspace member.
+    let members_recursive: [|workspace|::WorkspaceMemberObservationSummary; 1] = [make_workspace_member(101u64, 1u64, |workspace|::BUILD_DECL_WORKSPACE, 64u64, commitment_one)];
+    assert_true(|workspace|::validate_executed_workspace_selection_plan(
         1u64,
         true,
-        |git_recorded_and_workspace|::BUILD_DECL_WORKSPACE,
+        |workspace|::BUILD_DECL_WORKSPACE,
         1u64,
         "ws",
         @members_recursive[0u64..1u64]
-    ).status == |git_recorded_and_workspace|::WORKSPACE_ERR_RECURSIVE_WORKSPACE);
+    ).status == |workspace|::WORKSPACE_ERR_RECURSIVE_WORKSPACE);
 
     // Recorded Git recovery checks.
-    let good_recorded: |git_recorded_and_workspace|::RecordedGitVerificationInput = |git_recorded_and_workspace|::RecordedGitVerificationInput {
+    mutable recorded_input: |workspace|::RecordedGitVerificationInput = |workspace|::RecordedGitVerificationInput {
         request_lineage_id: 77u64,
         accepted_lineage_id: 77u64,
-        resolution_kind: |git_recorded_and_workspace|::RESOLUTION_KIND_GIT,
-        recorded_nav_kind: |git_recorded_and_workspace|::RECORDED_NAV_MEMBER,
+        resolution_kind: |workspace|::RESOLUTION_KIND_GIT,
+        recorded_nav_kind: |workspace|::RECORDED_NAV_MEMBER,
         recorded_member_path_id: 500u64,
         storage_identity_before_ok: true,
         storage_identity_after_ok: true,
@@ -330,247 +346,132 @@ public machine test_git_workspace_commitments_recorded_pin_and_directory_custody
         recovered_has_member: true,
         recovered_member_path_id: 500u64
     };
-    assert_true(|git_recorded_and_workspace|::verify_recorded_git_recovery(good_recorded) == |git_recorded_and_workspace|::RECORDED_GIT_OK);
-
-    let bad_nav_recorded: |git_recorded_and_workspace|::RecordedGitVerificationInput = |git_recorded_and_workspace|::RecordedGitVerificationInput {
-        request_lineage_id: 77u64,
-        accepted_lineage_id: 77u64,
-        resolution_kind: |git_recorded_and_workspace|::RESOLUTION_KIND_GIT,
-        recorded_nav_kind: |git_recorded_and_workspace|::RECORDED_NAV_MEMBER,
-        recorded_member_path_id: 500u64,
-        storage_identity_before_ok: true,
-        storage_identity_after_ok: true,
-        recovered_lineage_id: 77u64,
-        recovered_commit_matches: true,
-        recovered_tree_matches: true,
-        recovered_has_member: true,
-        recovered_member_path_id: 501u64
-    };
-    assert_true(|git_recorded_and_workspace|::verify_recorded_git_recovery(bad_nav_recorded) == |git_recorded_and_workspace|::RECORDED_GIT_ERR_CUSTODY_DRIFT);
+    assert_true(|workspace|::verify_recorded_git_recovery(recorded_input) == |workspace|::RECORDED_GIT_OK);
+    recorded_input.recovered_member_path_id = 501u64;
+    assert_true(|workspace|::verify_recorded_git_recovery(recorded_input) == |workspace|::RECORDED_GIT_ERR_CUSTODY_DRIFT);
 
     // Publication directory custody (`lockfile/publication/directory.rs`).
-    let root_token: |git_recorded_and_workspace|::DirectoryIdentityToken = |git_recorded_and_workspace|::DirectoryIdentityToken {
-        device_id: 1u64,
-        inode_id: 10u64,
-        is_symlink: false,
-        is_directory: true
-    };
-    let build_token: |git_recorded_and_workspace|::DirectoryIdentityToken = |git_recorded_and_workspace|::DirectoryIdentityToken {
-        device_id: 1u64,
-        inode_id: 20u64,
-        is_symlink: false,
-        is_directory: true
-    };
-    let state_token: |git_recorded_and_workspace|::DirectoryIdentityToken = |git_recorded_and_workspace|::DirectoryIdentityToken {
-        device_id: 1u64,
-        inode_id: 30u64,
-        is_symlink: false,
-        is_directory: true
-    };
-    let replaced_state_token: |git_recorded_and_workspace|::DirectoryIdentityToken = |git_recorded_and_workspace|::DirectoryIdentityToken {
-        device_id: 1u64,
-        inode_id: 99u64,
-        is_symlink: false,
-        is_directory: true
-    };
-    let dirs: |git_recorded_and_workspace|::ProjectDirectoriesState = |git_recorded_and_workspace|::ProjectDirectoriesState {
+    let root_token: |workspace|::DirectoryIdentityToken = make_directory_token(10u64);
+    let build_token: |workspace|::DirectoryIdentityToken = make_directory_token(20u64);
+    let state_token: |workspace|::DirectoryIdentityToken = make_directory_token(30u64);
+    let replaced_state_token: |workspace|::DirectoryIdentityToken = make_directory_token(99u64);
+    let directories: |workspace|::ProjectDirectoriesState = |workspace|::ProjectDirectoriesState {
         root_identity: root_token,
         build_identity: build_token,
         state_identity: state_token
     };
-    assert_true(|git_recorded_and_workspace|::verify_project_directories(dirs, root_token, build_token, state_token) == |git_recorded_and_workspace|::DIR_CUSTODY_OK);
-    assert_true(|git_recorded_and_workspace|::verify_project_directories(dirs, root_token, build_token, replaced_state_token) == |git_recorded_and_workspace|::DIR_CUSTODY_ERR_DIRECTORY_CHANGED);
-    assert_true(|git_recorded_and_workspace|::verify_project_directories(dirs, root_token, replaced_state_token, state_token) == |git_recorded_and_workspace|::DIR_CUSTODY_ERR_DIRECTORY_CHANGED);
+    assert_true(|workspace|::verify_project_directories(directories, root_token, build_token, state_token) == |workspace|::DIR_CUSTODY_OK);
+    assert_true(|workspace|::verify_project_directories(directories, root_token, build_token, replaced_state_token) == |workspace|::DIR_CUSTODY_ERR_DIRECTORY_CHANGED);
+    assert_true(|workspace|::verify_project_directories(directories, root_token, replaced_state_token, state_token) == |workspace|::DIR_CUSTODY_ERR_DIRECTORY_CHANGED);
 
     // Unknown member declaration_kind and duplicate member_path_id fail closed.
-    let bad_kind_members: [|git_recorded_and_workspace|::WorkspaceMemberObservationSummary; 1] = [|git_recorded_and_workspace|::WorkspaceMemberObservationSummary { member_path_id: 1u64, package_name_id: 10u64, declaration_kind: 99u8, inventory_matches_root_subtree: true, declaration_byte_length: 16u64, declaration_commitment: |git_recorded_and_workspace|::derive_build_declaration_commitment("m") }];
-    let bad_kind_plan: |git_recorded_and_workspace|::WorkspaceSelectionPlanResult = |git_recorded_and_workspace|::validate_executed_workspace_selection_plan(
-        10u64,
-        true,
-        |git_recorded_and_workspace|::BUILD_DECL_WORKSPACE,
-        1u64,
-        "w",
-        @bad_kind_members[..]
-    );
-    assert_true(bad_kind_plan.status == |git_recorded_and_workspace|::WORKSPACE_ERR_ROSTER_MISMATCH);
+    let bad_kind_members: [|workspace|::WorkspaceMemberObservationSummary; 1] = [make_workspace_member(1u64, 10u64, 99u8, 16u64, |workspace|::derive_build_declaration_commitment("m"))];
+    assert_true(|workspace|::validate_executed_workspace_selection_plan(10u64, true, |workspace|::BUILD_DECL_WORKSPACE, 1u64, "w", @bad_kind_members[..]).status == |workspace|::WORKSPACE_ERR_ROSTER_MISMATCH);
 
-    let dup_path_members: [|git_recorded_and_workspace|::WorkspaceMemberObservationSummary; 2] = [
-        |git_recorded_and_workspace|::WorkspaceMemberObservationSummary {
-            member_path_id: 7u64,
-            package_name_id: 10u64,
-            declaration_kind: |git_recorded_and_workspace|::BUILD_DECL_PACKAGE,
-            inventory_matches_root_subtree: true,
-            declaration_byte_length: 16u64,
-            declaration_commitment: |git_recorded_and_workspace|::derive_build_declaration_commitment("a")
-        },
-        |git_recorded_and_workspace|::WorkspaceMemberObservationSummary {
-            member_path_id: 7u64,
-            package_name_id: 20u64,
-            declaration_kind: |git_recorded_and_workspace|::BUILD_DECL_PACKAGE,
-            inventory_matches_root_subtree: true,
-            declaration_byte_length: 16u64,
-            declaration_commitment: |git_recorded_and_workspace|::derive_build_declaration_commitment("b")
-        }
+    let duplicate_path_members: [|workspace|::WorkspaceMemberObservationSummary; 2] = [
+        make_workspace_member(7u64, 10u64, |workspace|::BUILD_DECL_PACKAGE, 16u64, |workspace|::derive_build_declaration_commitment("a")),
+        make_workspace_member(7u64, 20u64, |workspace|::BUILD_DECL_PACKAGE, 16u64, |workspace|::derive_build_declaration_commitment("b"))
     ];
-    let dup_path_plan: |git_recorded_and_workspace|::WorkspaceSelectionPlanResult = |git_recorded_and_workspace|::validate_executed_workspace_selection_plan(
-        10u64,
-        true,
-        |git_recorded_and_workspace|::BUILD_DECL_WORKSPACE,
-        2u64,
-        "w",
-        @dup_path_members[..]
-    );
-    assert_true(dup_path_plan.status == |git_recorded_and_workspace|::WORKSPACE_ERR_ROSTER_MISMATCH);
+    assert_true(|workspace|::validate_executed_workspace_selection_plan(10u64, true, |workspace|::BUILD_DECL_WORKSPACE, 2u64, "w", @duplicate_path_members[..]).status == |workspace|::WORKSPACE_ERR_ROSTER_MISMATCH);
 
     // Unknown command_kind, unknown request_kind/selection_kind, and zeroed counts on projection error.
-    mutable bad_txn: |package_manager_facade|::PackageCommandTransactionState = |package_manager_facade|::PackageCommandTransactionState {
+    mutable bad_transaction: |facade_core|::PackageCommandTransactionState = |facade_core|::PackageCommandTransactionState {
         command_kind: 99u8,
-        status: |package_manager_facade|::COMMAND_STATUS_PREPARED,
+        status: |facade_core|::COMMAND_STATUS_PREPARED,
         has_review_pending: false
     };
-    assert_true(|package_manager_facade|::advance_command_transaction(@mutable bad_txn, |package_manager_facade|::COMMAND_ADMISSION_ACCEPT_ALL) == |package_manager_facade|::FACADE_ERR_INVALID_TRANSITION
-        && bad_txn.status == |package_manager_facade|::COMMAND_STATUS_PREPARED);
+    assert_true(|facade_core|::advance_command_transaction(@mutable bad_transaction, |facade_core|::COMMAND_ADMISSION_ACCEPT_ALL) == |facade_core|::FACADE_ERR_INVALID_TRANSITION
+        && bad_transaction.status == |facade_core|::COMMAND_STATUS_PREPARED);
 
-    let ok_source: |package_manager_facade|::DependencySourceRequestRecord = |package_manager_facade|::DependencySourceRequestRecord {
-        request_kind: |package_manager_facade|::SOURCE_REQUEST_BUNDLED,
-        has_explicit_alias: false,
-        explicit_alias_id: 0u64,
-        package_or_location_id: 1u64,
-        revision_id: 0u64,
-        selection_kind: |package_manager_facade|::PACKAGE_SELECTION_ROOT,
-        selected_package_id: 0u64
-    };
-    let bad_source: |package_manager_facade|::DependencySourceRequestRecord = |package_manager_facade|::DependencySourceRequestRecord {
-        request_kind: 99u8,
-        has_explicit_alias: false,
-        explicit_alias_id: 0u64,
-        package_or_location_id: 2u64,
-        revision_id: 0u64,
-        selection_kind: |package_manager_facade|::PACKAGE_SELECTION_ROOT,
-        selected_package_id: 0u64
-    };
-    let mixed_reqs: [|package_manager_facade|::ExecutedBuildRequestRecord; 2] = [
-        |package_manager_facade|::ExecutedBuildRequestRecord {
-            is_dependency_request: true,
-            purpose: |package_manager_facade|::DEPENDENCY_PURPOSE_PRODUCT,
-            alias_is_valid: true,
-            dependency_use: |package_manager_facade|::DependencyUseRecord { source_request: ok_source, max_reach_service_count: 0u64 }
-        },
-        |package_manager_facade|::ExecutedBuildRequestRecord {
-            is_dependency_request: true,
-            purpose: |package_manager_facade|::DEPENDENCY_PURPOSE_BUILD,
-            alias_is_valid: true,
-            dependency_use: |package_manager_facade|::DependencyUseRecord { source_request: bad_source, max_reach_service_count: 0u64 }
-        }
+    let ok_source: |facade_core|::DependencySourceRequestRecord = make_source_request(
+        |facade_core|::SOURCE_REQUEST_BUNDLED,
+        false,
+        0u64,
+        1u64,
+        0u64,
+        |facade_core|::PACKAGE_SELECTION_ROOT,
+        0u64
+    );
+    let bad_source: |facade_core|::DependencySourceRequestRecord = make_source_request(
+        99u8,
+        false,
+        0u64,
+        2u64,
+        0u64,
+        |facade_core|::PACKAGE_SELECTION_ROOT,
+        0u64
+    );
+    let mixed_requests: [|facade_core|::ExecutedBuildRequestRecord; 2] = [
+        make_executed_request(true, |facade_core|::DEPENDENCY_PURPOSE_PRODUCT, true, ok_source, 0u64),
+        make_executed_request(true, |facade_core|::DEPENDENCY_PURPOSE_BUILD, true, bad_source, 0u64)
     ];
-    mutable bad_product_uses: [|package_manager_facade|::DependencyUseRecord; 2];
-    mutable bad_build_uses: [|package_manager_facade|::DependencyUseRecord; 2];
-    let bad_proj: |package_manager_facade|::DependencyProjectionsSliceResult = |package_manager_facade|::project_executed_requests_into(
-        @mixed_reqs[..],
+    mutable bad_product_uses: [|facade_core|::DependencyUseRecord; 2];
+    mutable bad_build_uses: [|facade_core|::DependencyUseRecord; 2];
+    let bad_projection: |facade_core|::DependencyProjectionsSliceResult = |facade_core|::project_executed_requests_into(
+        @mixed_requests[..],
         @mutable bad_product_uses[..],
         @mutable bad_build_uses[..]
     );
-    assert_true(bad_proj.status == |package_manager_facade|::PROJ_ERR_WRONG_DEPENDENCY_ARGUMENTS && bad_proj.product_count == 0u64 && bad_proj.build_count == 0u64
-        && |package_manager_facade|::authored_request_count(@bad_proj) == 0u64);
+    assert_true(bad_projection.status == |facade_core|::PROJ_ERR_WRONG_DEPENDENCY_ARGUMENTS && bad_projection.product_count == 0u64 && bad_projection.build_count == 0u64
+        && |facade_core|::authored_request_count(@bad_projection) == 0u64);
 }
 
 public machine test_source_acquisition_custody_batch_check_and_digest_framing()
     satisfies PackageManagerFacadeTests::run
     crashes? Trap
 {
-    let custody_ok: |source_acquisition_facade|::SourceResolverCustodyState = |source_acquisition_facade|::SourceResolverCustodyState {
-        root_identity_ok: true,
-        git_lane_ok: true,
-        git_lane_parent_ok: true,
-        workspace_lane_ok: true,
-        workspace_lane_parent_ok: true,
-        external_local_lane_ok: true,
-        external_local_lane_parent_ok: true,
-        has_primary_git: false
-    };
-    assert_true(|source_acquisition_facade|::resolver_verify_path_identity(custody_ok, true) == |source_acquisition_facade|::ACQ_OK);
-    assert_true(|source_acquisition_facade|::resolver_require_primary_git(custody_ok) == |source_acquisition_facade|::ACQ_ERR_GIT_UNAVAILABLE);
+    let custody_ok: |acquisition|::SourceResolverCustodyState = make_custody_state(true, false);
+    assert_true(|acquisition|::resolver_verify_path_identity(custody_ok, true) == |acquisition|::ACQ_OK);
+    assert_true(|acquisition|::resolver_require_primary_git(custody_ok) == |acquisition|::ACQ_ERR_GIT_UNAVAILABLE);
 
-    let custody_foreign_parent: |source_acquisition_facade|::SourceResolverCustodyState = |source_acquisition_facade|::SourceResolverCustodyState {
-        root_identity_ok: true,
-        git_lane_ok: true,
-        git_lane_parent_ok: false,
-        workspace_lane_ok: true,
-        workspace_lane_parent_ok: true,
-        external_local_lane_ok: true,
-        external_local_lane_parent_ok: true,
-        has_primary_git: true
-    };
-    assert_true(|source_acquisition_facade|::resolver_verify_path_identity(custody_foreign_parent, true) == |source_acquisition_facade|::ACQ_ERR_OUTSIDE_RETAINED_PARENT);
+    let custody_foreign_parent: |acquisition|::SourceResolverCustodyState = make_custody_state(false, true);
+    assert_true(|acquisition|::resolver_verify_path_identity(custody_foreign_parent, true) == |acquisition|::ACQ_ERR_OUTSIDE_RETAINED_PARENT);
 
     // BoundedProcessRunError -> SourceResolveError projection.
-    assert_true(|source_acquisition_facade|::project_bounded_process_error(|source_acquisition_facade|::PROC_ERR_OUTPUT_OVERFLOW) == |source_acquisition_facade|::ACQ_ERR_GIT_OUTPUT_OVERFLOW);
-    assert_true(|source_acquisition_facade|::project_bounded_process_error(|source_acquisition_facade|::PROC_ERR_AGGREGATE_OUTPUT_OVERFLOW) == |source_acquisition_facade|::ACQ_ERR_GIT_AGGREGATE_OUTPUT_LIMIT);
-    assert_true(|source_acquisition_facade|::project_bounded_process_error(|source_acquisition_facade|::PROC_ERR_TIMED_OUT) == |source_acquisition_facade|::ACQ_ERR_GIT_TIMED_OUT);
-    assert_true(|source_acquisition_facade|::project_bounded_process_error(|source_acquisition_facade|::PROC_ERR_CLEANUP) == |source_acquisition_facade|::ACQ_ERR_GIT_CLEANUP_FAILED);
-    assert_true(|source_acquisition_facade|::project_bounded_process_error(|source_acquisition_facade|::PROC_ERR_INVALID_LIMITS) == |source_acquisition_facade|::ACQ_ERR_GIT_BOUNDARY_INVALID);
+    assert_true(|acquisition|::project_bounded_process_error(|acquisition|::PROC_ERR_OUTPUT_OVERFLOW) == |acquisition|::ACQ_ERR_GIT_OUTPUT_OVERFLOW);
+    assert_true(|acquisition|::project_bounded_process_error(|acquisition|::PROC_ERR_AGGREGATE_OUTPUT_OVERFLOW) == |acquisition|::ACQ_ERR_GIT_AGGREGATE_OUTPUT_LIMIT);
+    assert_true(|acquisition|::project_bounded_process_error(|acquisition|::PROC_ERR_TIMED_OUT) == |acquisition|::ACQ_ERR_GIT_TIMED_OUT);
+    assert_true(|acquisition|::project_bounded_process_error(|acquisition|::PROC_ERR_CLEANUP) == |acquisition|::ACQ_ERR_GIT_CLEANUP_FAILED);
+    assert_true(|acquisition|::project_bounded_process_error(|acquisition|::PROC_ERR_INVALID_LIMITS) == |acquisition|::ACQ_ERR_GIT_BOUNDARY_INVALID);
 
     // Retained Git snapshot publication checks.
-    assert_true(|source_acquisition_facade|::check_retained_snapshot_publication(true, true, false, true) == |source_acquisition_facade|::SNAPSHOT_PRESENT);
-    assert_true(|source_acquisition_facade|::check_retained_snapshot_publication(true, true, true, true) == |source_acquisition_facade|::SNAPSHOT_ERR_NOT_CONCRETE_DIR);
-    assert_true(|source_acquisition_facade|::check_retained_snapshot_publication(true, false, false, false) == |source_acquisition_facade|::SNAPSHOT_ABSENT);
-    assert_true(|source_acquisition_facade|::check_retained_snapshot_publication(false, true, false, true) == |source_acquisition_facade|::SNAPSHOT_ERR_IDENTITY_DRIFT);
+    assert_true(|acquisition|::check_retained_snapshot_publication(true, true, false, true) == |acquisition|::SNAPSHOT_PRESENT);
+    assert_true(|acquisition|::check_retained_snapshot_publication(true, true, true, true) == |acquisition|::SNAPSHOT_ERR_NOT_CONCRETE_DIR);
+    assert_true(|acquisition|::check_retained_snapshot_publication(true, false, false, false) == |acquisition|::SNAPSHOT_ABSENT);
+    assert_true(|acquisition|::check_retained_snapshot_publication(false, true, false, true) == |acquisition|::SNAPSHOT_ERR_IDENTITY_DRIFT);
 
     // Exact Git object OID & `cat-file --batch-check` protocol parsing.
     let sha1_oid: @[u8] = "0123456789abcdef0123456789abcdef01234567";
     let upper_oid: @[u8] = "0123456789ABCDEF0123456789abcdef01234567";
-    assert_true(|source_acquisition_facade|::validate_requested_git_oid(sha1_oid) == |source_acquisition_facade|::ACQ_OK);
-    assert_true(|source_acquisition_facade|::validate_requested_git_oid(upper_oid) == |source_acquisition_facade|::ACQ_ERR_OBJECT_INVALID);
+    assert_true(|acquisition|::validate_requested_git_oid(sha1_oid) == |acquisition|::ACQ_OK);
+    assert_true(|acquisition|::validate_requested_git_oid(upper_oid) == |acquisition|::ACQ_ERR_OBJECT_INVALID);
 
-    let missing_resp: @[u8] = "0123456789abcdef0123456789abcdef01234567 missing\n";
-    let parsed_missing: |source_acquisition_facade|::ExactObjectAvailabilityResult = |source_acquisition_facade|::parse_batch_check_response(
-        sha1_oid,
-        true,
-        missing_resp
-    );
-    assert_true(parsed_missing.status == |source_acquisition_facade|::ACQ_OK && parsed_missing.availability_kind == |source_acquisition_facade|::GIT_AVAIL_MISSING);
+    let missing_response: @[u8] = "0123456789abcdef0123456789abcdef01234567 missing\n";
+    let parsed_missing: |acquisition|::ExactObjectAvailabilityResult = |acquisition|::parse_batch_check_response(sha1_oid, true, missing_response);
+    assert_true(parsed_missing.status == |acquisition|::ACQ_OK && parsed_missing.availability_kind == |acquisition|::GIT_AVAIL_MISSING);
 
     // Non-zero exit must NEVER be interpreted as Missing!
-    let failed_missing: |source_acquisition_facade|::ExactObjectAvailabilityResult = |source_acquisition_facade|::parse_batch_check_response(
-        sha1_oid,
-        false,
-        missing_resp
-    );
-    assert_true(failed_missing.status == |source_acquisition_facade|::ACQ_ERR_GIT_COMMAND);
+    assert_true(|acquisition|::parse_batch_check_response(sha1_oid, false, missing_response).status == |acquisition|::ACQ_ERR_GIT_COMMAND);
 
-    let present_resp: @[u8] = "0123456789abcdef0123456789abcdef01234567 commit 248\n";
-    let parsed_present: |source_acquisition_facade|::ExactObjectAvailabilityResult = |source_acquisition_facade|::parse_batch_check_response(
-        sha1_oid,
-        true,
-        present_resp
-    );
-    assert_true(parsed_present.status == |source_acquisition_facade|::ACQ_OK && parsed_present.availability_kind == |source_acquisition_facade|::GIT_AVAIL_PRESENT
-        && parsed_present.object_kind == |source_acquisition_facade|::GIT_OBJ_COMMIT && parsed_present.object_size == 248u64);
+    let present_response: @[u8] = "0123456789abcdef0123456789abcdef01234567 commit 248\n";
+    let parsed_present: |acquisition|::ExactObjectAvailabilityResult = |acquisition|::parse_batch_check_response(sha1_oid, true, present_response);
+    assert_true(parsed_present.status == |acquisition|::ACQ_OK && parsed_present.availability_kind == |acquisition|::GIT_AVAIL_PRESENT && parsed_present.object_kind == |acquisition|::GIT_OBJ_COMMIT
+        && parsed_present.object_size == 248u64);
 
     // Exact revision acquisition mode + LE framed digest & lowercase hex encoding.
-    assert_true(!|source_acquisition_facade|::exact_revision_allows_network_fetch(|source_acquisition_facade|::EXACT_REV_OFFLINE));
-    assert_true(|source_acquisition_facade|::exact_revision_allows_network_fetch(|source_acquisition_facade|::EXACT_REV_ALLOW_FETCH));
+    assert_true(!|acquisition|::exact_revision_allows_network_fetch(|acquisition|::EXACT_REV_OFFLINE));
+    assert_true(|acquisition|::exact_revision_allows_network_fetch(|acquisition|::EXACT_REV_ALLOW_FETCH));
 
-    mutable frame_buf: [u8; 32];
-    let framed: |source_acquisition_facade|::DigestFrameWriteResult = |source_acquisition_facade|::append_framed_bytes_le(
-        @mutable frame_buf[0u64..32u64],
-        0u64,
-        "omega"
-    );
-    assert_true(framed.status == |source_acquisition_facade|::ACQ_OK && framed.written_length == 13u64);
-    let decoded_frame: |source_acquisition_facade|::FramedSliceDecodeResult = |source_acquisition_facade|::take_framed_bytes_le(
-        @frame_buf[0u64..framed.written_length],
-        0u64
-    );
-    assert_true(decoded_frame.status == |source_acquisition_facade|::ACQ_OK && decoded_frame.payload_length == 5u64 && decoded_frame.next_offset == 13u64);
+    mutable frame_buffer: [u8; 32];
+    let framed: |acquisition|::DigestFrameWriteResult = |acquisition|::append_framed_bytes_le(@mutable frame_buffer[0u64..32u64], 0u64, "omega");
+    assert_true(framed.status == |acquisition|::ACQ_OK && framed.written_length == 13u64);
+    let decoded_frame: |acquisition|::FramedSliceDecodeResult = |acquisition|::take_framed_bytes_le(@frame_buffer[0u64..framed.written_length], 0u64);
+    assert_true(decoded_frame.status == |acquisition|::ACQ_OK && decoded_frame.payload_length == 5u64 && decoded_frame.next_offset == 13u64);
 
     let sample_bytes: [u8; 4] = [0xdeu8, 0xadu8, 0xbeu8, 0xefu8];
-    mutable hex_buf: [u8; 8];
-    let hex_result: |source_acquisition_facade|::DigestFrameWriteResult = |source_acquisition_facade|::format_lowercase_hex(
-        @sample_bytes[0u64..4u64],
-        @mutable hex_buf[0u64..8u64]
-    );
-    assert_true(hex_result.status == |source_acquisition_facade|::ACQ_OK && hex_result.written_length == 8u64 && bytes_equal(@hex_buf[0u64..8u64], "deadbeef"));
+    mutable hex_buffer: [u8; 8];
+    let hex_result: |acquisition|::DigestFrameWriteResult = |acquisition|::format_lowercase_hex(@sample_bytes[0u64..4u64], @mutable hex_buffer[0u64..8u64]);
+    assert_true(hex_result.status == |acquisition|::ACQ_OK && hex_result.written_length == 8u64 && bytes_equal(@hex_buffer[0u64..8u64], "deadbeef"));
 }
 
 public machine test_unified_facade_entrypoints()
@@ -578,56 +479,36 @@ public machine test_unified_facade_entrypoints()
     crashes? Trap
 {
     // git_recorded_and_workspace: deterministic commitment equality + inequality on mutation.
-    let derive_build_declaration_commitment_result: [u8; 32] = |entry|::derive_build_declaration_commitment("build_a");
-    let derive_build_declaration_commitment_result_2: [u8; 32] = |entry|::derive_build_declaration_commitment("build_a");
-    let derive_build_declaration_commitment_result_3: [u8; 32] = |entry|::derive_build_declaration_commitment("build_b");
-    assert_true(|entry|::commitments_equal(derive_build_declaration_commitment_result, derive_build_declaration_commitment_result_2));
-    assert_true(!|entry|::commitments_equal(derive_build_declaration_commitment_result, derive_build_declaration_commitment_result_3));
+    let commitment_first: [u8; 32] = |entry|::derive_build_declaration_commitment("build_a");
+    let commitment_second: [u8; 32] = |entry|::derive_build_declaration_commitment("build_a");
+    let commitment_other: [u8; 32] = |entry|::derive_build_declaration_commitment("build_b");
+    assert_true(|entry|::commitments_equal(commitment_first, commitment_second));
+    assert_true(!|entry|::commitments_equal(commitment_first, commitment_other));
 
     // graph_subject_facade: compiler-bounded limits never exceed defaults.
-    let def_limit: |graph_subject_facade|::CanonicalSourceClosureSubjectLimits = |entry|::subject_limits_default();
-    let bnd_limit: |graph_subject_facade|::CanonicalSourceClosureSubjectLimits = |entry|::subject_limits_compiler_bounded(def_limit);
-    assert_true(bnd_limit.maximum_record_bytes <= def_limit.maximum_record_bytes);
+    let default_limit: |graph_subject|::CanonicalSourceClosureSubjectLimits = |entry|::subject_limits_default();
+    let bounded_limit: |graph_subject|::CanonicalSourceClosureSubjectLimits = |entry|::subject_limits_compiler_bounded(default_limit);
+    assert_true(bounded_limit.maximum_record_bytes <= default_limit.maximum_record_bytes);
 
     // package_manager_facade: purpose naming + reservation budget positive and fail-closed overflow.
-    assert_true(bytes_equal(|entry|::dependency_purpose_name(|package_manager_facade|::DEPENDENCY_PURPOSE_PRODUCT), "product"));
-    assert_true(bytes_equal(|entry|::dependency_purpose_name(|package_manager_facade|::DEPENDENCY_PURPOSE_BUILD), "build"));
-    mutable budget: |package_manager_facade|::ReservationBudget = |package_manager_facade|::ReservationBudget { remaining_bytes: 64u64 };
-    assert_true(|entry|::try_reserve_exact_bytes(@mutable budget, 32u64) == |package_manager_facade|::FACADE_OK);
-    assert_true(|entry|::try_reserve_exact_bytes(@mutable budget, 64u64) == |package_manager_facade|::FACADE_ERR_ALLOCATION_FAILED);
+    assert_true(bytes_equal(|entry|::dependency_purpose_name(|facade_core|::DEPENDENCY_PURPOSE_PRODUCT), "product"));
+    assert_true(bytes_equal(|entry|::dependency_purpose_name(|facade_core|::DEPENDENCY_PURPOSE_BUILD), "build"));
+    mutable budget: |facade_core|::ReservationBudget = |facade_core|::ReservationBudget { remaining_bytes: 64u64 };
+    assert_true(|entry|::try_reserve_exact_bytes(@mutable budget, 32u64) == |facade_core|::FACADE_OK);
+    assert_true(|entry|::try_reserve_exact_bytes(@mutable budget, 64u64) == |facade_core|::FACADE_ERR_ALLOCATION_FAILED);
 
     // source_acquisition_facade: lane name + primary git custody positive and fail-closed missing git.
     assert_true(bytes_equal(|entry|::git_sources_lane_name(), "git-sources"));
-    let ok_cust: |source_acquisition_facade|::SourceResolverCustodyState = |source_acquisition_facade|::SourceResolverCustodyState {
-        root_identity_ok: true,
-        git_lane_ok: true,
-        git_lane_parent_ok: true,
-        workspace_lane_ok: true,
-        workspace_lane_parent_ok: true,
-        external_local_lane_ok: true,
-        external_local_lane_parent_ok: true,
-        has_primary_git: true
-    };
-    let no_git: |source_acquisition_facade|::SourceResolverCustodyState = |source_acquisition_facade|::SourceResolverCustodyState {
-        root_identity_ok: true,
-        git_lane_ok: true,
-        git_lane_parent_ok: true,
-        workspace_lane_ok: true,
-        workspace_lane_parent_ok: true,
-        external_local_lane_ok: true,
-        external_local_lane_parent_ok: true,
-        has_primary_git: false
-    };
-    assert_true(|entry|::resolver_require_primary_git(ok_cust) == |source_acquisition_facade|::ACQ_OK);
-    assert_true(|entry|::resolver_require_primary_git(no_git) == |source_acquisition_facade|::ACQ_ERR_GIT_UNAVAILABLE);
+    assert_true(|entry|::resolver_require_primary_git(make_custody_state(true, true)) == |acquisition|::ACQ_OK);
+    assert_true(|entry|::resolver_require_primary_git(make_custody_state(true, false)) == |acquisition|::ACQ_ERR_GIT_UNAVAILABLE);
 }
 
 machine fill_unbounded_executed_requests(
-    reqs: @mutable [|package_manager_facade|::ExecutedBuildRequestRecord],
+    requests: @mutable [|facade_core|::ExecutedBuildRequestRecord],
     product_names: @mutable [u64],
     index: u64
 )
-    requires reqs.length == 56u64 && product_names.length == 24u64 && index <= 56u64
+    requires requests.length == 56u64 && product_names.length == 24u64 && index <= 56u64
     terminates by 56u64 - index
 {
     match index < 56u64 {
@@ -636,69 +517,40 @@ machine fill_unbounded_executed_requests(
             match index < 24u64 {
                 true -> {
                     product_names[index] = 2000u64 + index;
-                    reqs[index] = |package_manager_facade|::ExecutedBuildRequestRecord {
-                        is_dependency_request: true,
-                        purpose: |package_manager_facade|::DEPENDENCY_PURPOSE_PRODUCT,
-                        alias_is_valid: true,
-                        dependency_use: |package_manager_facade|::DependencyUseRecord {
-                            source_request: |package_manager_facade|::DependencySourceRequestRecord {
-                                request_kind: |package_manager_facade|::SOURCE_REQUEST_BUNDLED,
-                                has_explicit_alias: index % 2u64 == 0u64,
-                                explicit_alias_id: 5000u64 + index,
-                                package_or_location_id: 100u64 + index,
-                                revision_id: 1u64,
-                                selection_kind: |package_manager_facade|::PACKAGE_SELECTION_ROOT,
-                                selected_package_id: 100u64 + index
-                            },
-                            max_reach_service_count: 2u64
-                        }
-                    };
+                    let source_request: |facade_core|::DependencySourceRequestRecord = make_source_request(
+                        |facade_core|::SOURCE_REQUEST_BUNDLED,
+                        index % 2u64 == 0u64,
+                        5000u64 + index,
+                        100u64 + index,
+                        1u64,
+                        |facade_core|::PACKAGE_SELECTION_ROOT,
+                        100u64 + index
+                    );
+                    requests[index] = make_executed_request(true, |facade_core|::DEPENDENCY_PURPOSE_PRODUCT, true, source_request, 2u64);
                 },
                 false ->
                     match index < 48u64 {
                         true -> {
-                            reqs[index] = |package_manager_facade|::ExecutedBuildRequestRecord {
-                                is_dependency_request: true,
-                                purpose: |package_manager_facade|::DEPENDENCY_PURPOSE_BUILD,
-                                alias_is_valid: true,
-                                dependency_use: |package_manager_facade|::DependencyUseRecord {
-                                    source_request: |package_manager_facade|::DependencySourceRequestRecord {
-                                        request_kind: |package_manager_facade|::SOURCE_REQUEST_PATH,
-                                        has_explicit_alias: false,
-                                        explicit_alias_id: 0u64,
-                                        package_or_location_id: 300u64 + index,
-                                        revision_id: 2u64,
-                                        selection_kind: |package_manager_facade|::PACKAGE_SELECTION_NAMED,
-                                        selected_package_id: 300u64 + index
-                                    },
-                                    max_reach_service_count: 1u64
-                                }
-                            };
+                            let source_request: |facade_core|::DependencySourceRequestRecord = make_source_request(
+                                |facade_core|::SOURCE_REQUEST_PATH,
+                                false,
+                                0u64,
+                                300u64 + index,
+                                2u64,
+                                |facade_core|::PACKAGE_SELECTION_NAMED,
+                                300u64 + index
+                            );
+                            requests[index] = make_executed_request(true, |facade_core|::DEPENDENCY_PURPOSE_BUILD, true, source_request, 1u64);
                         },
                         false -> {
-                            reqs[index] = |package_manager_facade|::ExecutedBuildRequestRecord {
-                                is_dependency_request: false,
-                                purpose: 0u8,
-                                alias_is_valid: false,
-                                dependency_use: |package_manager_facade|::DependencyUseRecord {
-                                    source_request: |package_manager_facade|::DependencySourceRequestRecord {
-                                        request_kind: 0u8,
-                                        has_explicit_alias: false,
-                                        explicit_alias_id: 0u64,
-                                        package_or_location_id: 0u64,
-                                        revision_id: 0u64,
-                                        selection_kind: 0u8,
-                                        selected_package_id: 0u64
-                                    },
-                                    max_reach_service_count: 0u64
-                                }
-                            };
+                            let empty_source: |facade_core|::DependencySourceRequestRecord = make_source_request(0u8, false, 0u64, 0u64, 0u64, 0u8, 0u64);
+                            requests[index] = make_executed_request(false, 0u8, false, empty_source, 0u64);
                         }
                     }
             };
-            fill_unbounded_executed_requests(reqs, product_names, index + 1u64)
+            fill_unbounded_executed_requests(requests, product_names, index + 1u64)
         },
-        _ -> {}
+        false -> {}
     };
 }
 
@@ -707,50 +559,48 @@ public machine test_unbounded_facade_request_projection_slices()
     crashes? Trap
 {
     // 56 executed requests -> 24 Product + 24 Build (> MAX_SCOPE_DEPENDENCIES = 16) + 8 skipped non-dep rows.
-    mutable reqs56: [|package_manager_facade|::ExecutedBuildRequestRecord; 56];
-    mutable product_names24: [u64; 24];
-    fill_unbounded_executed_requests(@mutable reqs56[..], @mutable product_names24[..], 0u64);
+    mutable requests_56: [|facade_core|::ExecutedBuildRequestRecord; 56];
+    mutable product_names_24: [u64; 24];
+    fill_unbounded_executed_requests(@mutable requests_56[..], @mutable product_names_24[..], 0u64);
 
-    mutable prod24: [|package_manager_facade|::DependencyUseRecord; 24];
-    mutable bld24: [|package_manager_facade|::DependencyUseRecord; 24];
-    let success_dependency_projections_slice_result: |package_manager_facade|::DependencyProjectionsSliceResult = |entry|::project_executed_requests_into(
-        @reqs56[..],
-        @mutable prod24[..],
-        @mutable bld24[..]
+    mutable product_24: [|facade_core|::DependencyUseRecord; 24];
+    mutable build_24: [|facade_core|::DependencyUseRecord; 24];
+    let ok_projection: |facade_core|::DependencyProjectionsSliceResult = |entry|::project_executed_requests_into(
+        @requests_56[..],
+        @mutable product_24[..],
+        @mutable build_24[..]
     );
-    assert_true(success_dependency_projections_slice_result.status == |package_manager_facade|::PROJ_ERR_NONE && success_dependency_projections_slice_result.product_count == 24u64
-        && success_dependency_projections_slice_result.build_count == 24u64);
-    assert_true(prod24[0u64].source_request.package_or_location_id == 100u64 && prod24[23u64].source_request.package_or_location_id == 123u64);
-    assert_true(bld24[0u64].source_request.package_or_location_id == 324u64 && bld24[23u64].source_request.package_or_location_id == 347u64);
-    assert_true(|entry|::validate_scope_alias_uniqueness(@prod24[..], @product_names24[..]) == |package_manager_facade|::PROJ_ERR_NONE);
+    assert_true(ok_projection.status == |facade_core|::PROJ_ERR_NONE && ok_projection.product_count == 24u64 && ok_projection.build_count == 24u64);
+    assert_true(product_24[0u64].source_request.package_or_location_id == 100u64 && product_24[23u64].source_request.package_or_location_id == 123u64);
+    assert_true(build_24[0u64].source_request.package_or_location_id == 324u64 && build_24[23u64].source_request.package_or_location_id == 347u64);
+    assert_true(|entry|::validate_scope_alias_uniqueness(@product_24[..], @product_names_24[..]) == |facade_core|::PROJ_ERR_NONE);
 
-    // Negative twin 1: undersized product slice (16 < 24) fails closed with PROJ_ERR_SCOPE_CAPACITY and zeroed counts.
-    mutable short16: [|package_manager_facade|::DependencyUseRecord; 16];
-    let over_prod: |package_manager_facade|::DependencyProjectionsSliceResult = |entry|::project_executed_requests_into(
-        @reqs56[..],
-        @mutable short16[..],
-        @mutable bld24[..]
+    // Negative twin 1 & 2: undersized product or build slice (16 < 24) fails closed with PROJ_ERR_SCOPE_CAPACITY and zeroed counts.
+    mutable short_16: [|facade_core|::DependencyUseRecord; 16];
+    let over_product: |facade_core|::DependencyProjectionsSliceResult = |entry|::project_executed_requests_into(
+        @requests_56[..],
+        @mutable short_16[..],
+        @mutable build_24[..]
     );
-    assert_true(over_prod.status == |package_manager_facade|::PROJ_ERR_SCOPE_CAPACITY && over_prod.product_count == 0u64 && over_prod.build_count == 0u64);
+    assert_true(over_product.status == |facade_core|::PROJ_ERR_SCOPE_CAPACITY && over_product.product_count == 0u64 && over_product.build_count == 0u64);
 
-    // Negative twin 2: undersized build slice (16 < 24) fails closed with PROJ_ERR_SCOPE_CAPACITY and zeroed counts.
-    let over_bld: |package_manager_facade|::DependencyProjectionsSliceResult = |entry|::project_executed_requests_into(
-        @reqs56[..],
-        @mutable prod24[..],
-        @mutable short16[..]
+    let over_build: |facade_core|::DependencyProjectionsSliceResult = |entry|::project_executed_requests_into(
+        @requests_56[..],
+        @mutable product_24[..],
+        @mutable short_16[..]
     );
-    assert_true(over_bld.status == |package_manager_facade|::PROJ_ERR_SCOPE_CAPACITY && over_bld.product_count == 0u64 && over_bld.build_count == 0u64);
+    assert_true(over_build.status == |facade_core|::PROJ_ERR_SCOPE_CAPACITY && over_build.product_count == 0u64 && over_build.build_count == 0u64);
 
     // Negative twin 3: invalid explicit alias on row 22 fails closed with PROJ_ERR_INVALID_ALIAS.
-    reqs56[22u64].alias_is_valid = false;
-    let bad_alias: |package_manager_facade|::DependencyProjectionsSliceResult = |entry|::project_executed_requests_into(
-        @reqs56[..],
-        @mutable prod24[..],
-        @mutable bld24[..]
+    requests_56[22u64].alias_is_valid = false;
+    let bad_alias: |facade_core|::DependencyProjectionsSliceResult = |entry|::project_executed_requests_into(
+        @requests_56[..],
+        @mutable product_24[..],
+        @mutable build_24[..]
     );
-    assert_true(bad_alias.status == |package_manager_facade|::PROJ_ERR_INVALID_ALIAS && bad_alias.product_count == 0u64 && bad_alias.build_count == 0u64);
+    assert_true(bad_alias.status == |facade_core|::PROJ_ERR_INVALID_ALIAS && bad_alias.product_count == 0u64 && bad_alias.build_count == 0u64);
 
     // Negative twin 4: duplicate alias at index 23 caught by validate_scope_alias_uniqueness.
-    product_names24[23u64] = prod24[0u64].source_request.explicit_alias_id;
-    assert_true(|entry|::validate_scope_alias_uniqueness(@prod24[..], @product_names24[..]) == |package_manager_facade|::PROJ_ERR_DUPLICATE_ALIAS);
+    product_names_24[23u64] = product_24[0u64].source_request.explicit_alias_id;
+    assert_true(|entry|::validate_scope_alias_uniqueness(@product_24[..], @product_names_24[..]) == |facade_core|::PROJ_ERR_DUPLICATE_ALIAS);
 }

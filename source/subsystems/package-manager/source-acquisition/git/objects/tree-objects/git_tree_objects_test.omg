@@ -1,6 +1,6 @@
-use git_tree_parser_and_paths.omg;
-use git_tree_projection.omg;
-use tree_objects.omg;
+use git_tree_parser_and_paths.omg as parser;
+use git_tree_projection.omg as projection;
+use tree_objects.omg as facade;
 
 public trait GitTreeObjectsTests {
     machine run()
@@ -8,11 +8,12 @@ public trait GitTreeObjectsTests {
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
+    ensures condition
 {
-    transition (cond) {
+    transition (condition) {
         true -> {},
         false -> {
             crash Trap;
@@ -20,29 +21,69 @@ machine assert_true(
     }
 }
 
+machine make_span_row(
+    path_offset: u64,
+    path_length: u64,
+    kind: u64,
+    size: u64,
+    oid_tag: u64
+) -> |parser|::GitEntrySpanRow {
+    |parser|::GitEntrySpanRow {
+        path_offset: path_offset,
+        path_len: path_length,
+        kind: kind,
+        size: size,
+        oid_tag: oid_tag
+    }
+}
+
+machine ingest_direct_entries(
+    path_pool: @[u8],
+    rows: @[|parser|::GitEntrySpanRow],
+    max_entries: u64,
+    whole_tree: bool8,
+    unique_entries: @mutable [|parser|::UniquePathSpanEntry],
+    unique_slots: @mutable [u64]
+) -> |parser|::TreeIngestResult {
+    |parser|::ingest_git_tree_entries_slice(path_pool, rows, max_entries, 1000u64, 4u64, whole_tree, unique_entries, unique_slots)
+}
+
+machine ingest_facade_entries(
+    path_pool: @[u8],
+    rows: @[|parser|::GitEntrySpanRow],
+    max_entries: u64,
+    max_bytes: u64,
+    max_depth: u64,
+    whole_tree: bool8,
+    unique_entries: @mutable [|parser|::UniquePathSpanEntry],
+    unique_slots: @mutable [u64]
+) -> |parser|::TreeIngestResult {
+    |facade|::tree_objects_ingest_git_tree_entries_slice(path_pool, rows, max_entries, max_bytes, max_depth, whole_tree, unique_entries, unique_slots)
+}
+
 public machine test_portable_git_path_and_symlink_containment()
     satisfies GitTreeObjectsTests::run
     crashes? Trap
 {
     // Valid path "src/a.om" (depth 1)
-    assert_true(|git_tree_parser_and_paths|::validate_git_path_slice("src/a.om", 4u64) == |git_tree_parser_and_paths|::GIT_OK);
-    assert_true(|git_tree_parser_and_paths|::validate_git_path_slice("src/a.om", 0u64) == |git_tree_parser_and_paths|::ERR_TOO_DEEP);
+    assert_true(|parser|::validate_git_path_slice("src/a.om", 4u64) == |parser|::GIT_OK);
+    assert_true(|parser|::validate_git_path_slice("src/a.om", 0u64) == |parser|::ERR_TOO_DEEP);
 
     // Reserved Windows device name "s/con.t" and space-padded "con .txt" -> ERR_RESERVED_DEVICE
-    assert_true(|git_tree_parser_and_paths|::validate_git_path_slice("s/con.t", 4u64) == |git_tree_parser_and_paths|::ERR_RESERVED_DEVICE);
-    assert_true(|git_tree_parser_and_paths|::validate_git_path_slice("con .txt", 4u64) == |git_tree_parser_and_paths|::ERR_RESERVED_DEVICE);
-    assert_true(|git_tree_parser_and_paths|::validate_git_path_slice("com0 .om", 4u64) == |git_tree_parser_and_paths|::GIT_OK);
+    assert_true(|parser|::validate_git_path_slice("s/con.t", 4u64) == |parser|::ERR_RESERVED_DEVICE);
+    assert_true(|parser|::validate_git_path_slice("con .txt", 4u64) == |parser|::ERR_RESERVED_DEVICE);
+    assert_true(|parser|::validate_git_path_slice("com0 .om", 4u64) == |parser|::GIT_OK);
 
     // Excluded ".GIT/c" -> ERR_GIT_METADATA
-    assert_true(|git_tree_parser_and_paths|::validate_git_path_slice(".GIT/c", 4u64) == |git_tree_parser_and_paths|::ERR_GIT_METADATA);
+    assert_true(|parser|::validate_git_path_slice(".GIT/c", 4u64) == |parser|::ERR_GIT_METADATA);
 
     // Trailing dot "s/a." -> ERR_TRAILING_DOT_SPACE
-    assert_true(|git_tree_parser_and_paths|::validate_git_path_slice("s/a.", 4u64) == |git_tree_parser_and_paths|::ERR_TRAILING_DOT_SPACE);
+    assert_true(|parser|::validate_git_path_slice("s/a.", 4u64) == |parser|::ERR_TRAILING_DOT_SPACE);
 
     // Symlink containment: link "s/l" (depth 1) -> "../ok" OK, "../../x" escapes!
-    assert_true(|git_tree_parser_and_paths|::validate_git_symlink_target_slice("s/l", "../ok") == |git_tree_parser_and_paths|::GIT_OK);
-    assert_true(|git_tree_parser_and_paths|::validate_git_symlink_target_slice("s/l", "../../x") == |git_tree_parser_and_paths|::ERR_SYMLINK_ESCAPE);
-    assert_true(|git_tree_parser_and_paths|::validate_git_symlink_target_slice("", "a") == |git_tree_parser_and_paths|::ERR_EMPTY_OR_EDGE_SLASH);
+    assert_true(|parser|::validate_git_symlink_target_slice("s/l", "../ok") == |parser|::GIT_OK);
+    assert_true(|parser|::validate_git_symlink_target_slice("s/l", "../../x") == |parser|::ERR_SYMLINK_ESCAPE);
+    assert_true(|parser|::validate_git_symlink_target_slice("", "a") == |parser|::ERR_EMPTY_OR_EDGE_SLASH);
 }
 
 public machine test_sorted_tree_ingest_skips_resort_and_rejects_gitlinks()
@@ -51,41 +92,23 @@ public machine test_sorted_tree_ingest_skips_resort_and_rejects_gitlinks()
 {
     // Pool: "a" (0..1), "a/m" (1..4), "b/x" (4..7), "sub" (7..10)
     let pool: [u8; 10] = "aa/mb/xsub";
-    let git_entry_span_row: |git_tree_parser_and_paths|::GitEntrySpanRow = |git_tree_parser_and_paths|::GitEntrySpanRow {
-        path_offset: 0u64,
-        path_len: 1u64,
-        kind: |git_tree_parser_and_paths|::KIND_TREE,
-        size: 0u64,
-        oid_tag: 1u64
-    };
-    let git_entry_span_row_2: |git_tree_parser_and_paths|::GitEntrySpanRow = |git_tree_parser_and_paths|::GitEntrySpanRow {
-        path_offset: 1u64,
-        path_len: 3u64,
-        kind: |git_tree_parser_and_paths|::KIND_FILE,
-        size: 120u64,
-        oid_tag: 2u64
-    };
-    let git_entry_span_row_3: |git_tree_parser_and_paths|::GitEntrySpanRow = |git_tree_parser_and_paths|::GitEntrySpanRow {
-        path_offset: 4u64,
-        path_len: 3u64,
-        kind: |git_tree_parser_and_paths|::KIND_EXEC_FILE,
-        size: 80u64,
-        oid_tag: 3u64
-    };
-    let sorted_rows: [|git_tree_parser_and_paths|::GitEntrySpanRow; 3] = [git_entry_span_row, git_entry_span_row_2, git_entry_span_row_3];
-    mutable uentries: [|git_tree_parser_and_paths|::UniquePathSpanEntry; 8];
-    mutable uslots: [u64; 32];
-    let outcome: |git_tree_parser_and_paths|::TreeIngestResult = |git_tree_parser_and_paths|::ingest_git_tree_entries_slice(
+    let tree_row: |parser|::GitEntrySpanRow = make_span_row(0u64, 1u64, |parser|::KIND_TREE, 0u64, 1u64);
+    let sorted_rows: [|parser|::GitEntrySpanRow; 3] = [
+        tree_row,
+        make_span_row(1u64, 3u64, |parser|::KIND_FILE, 120u64, 2u64),
+        make_span_row(4u64, 3u64, |parser|::KIND_EXEC_FILE, 80u64, 3u64)
+    ];
+    mutable unique_entries: [|parser|::UniquePathSpanEntry; 8];
+    mutable unique_slots: [u64; 32];
+    let outcome: |parser|::TreeIngestResult = ingest_direct_entries(
         @pool[..],
         @sorted_rows[..],
         16u64,
-        1000u64,
-        4u64,
         true,
-        @mutable uentries[..],
-        @mutable uslots[..]
+        @mutable unique_entries[..],
+        @mutable unique_slots[..]
     );
-    assert_true(outcome.err == |git_tree_parser_and_paths|::GIT_OK);
+    assert_true(outcome.err == |parser|::GIT_OK);
     assert_true(outcome.already_sorted);
     assert_true(outcome.sort_calls == 0u64);
     assert_true(outcome.header_vec_allocs == 0u64);
@@ -93,36 +116,28 @@ public machine test_sorted_tree_ingest_skips_resort_and_rejects_gitlinks()
     assert_true(outcome.total_blob_bytes == 200u64);
 
     // Gitlink rejected in WholeTree mode, allowed in SelectedOnly graph mode!
-    let gl_row: |git_tree_parser_and_paths|::GitEntrySpanRow = |git_tree_parser_and_paths|::GitEntrySpanRow {
-        path_offset: 7u64,
-        path_len: 3u64,
-        kind: |git_tree_parser_and_paths|::KIND_GITLINK,
-        size: 0u64,
-        oid_tag: 9u64
-    };
-    let gl_rows: [|git_tree_parser_and_paths|::GitEntrySpanRow; 2] = [git_entry_span_row, gl_row];
-    let whole_err: |git_tree_parser_and_paths|::TreeIngestResult = |git_tree_parser_and_paths|::ingest_git_tree_entries_slice(
+    let gitlink_rows: [|parser|::GitEntrySpanRow; 2] = [
+        tree_row,
+        make_span_row(7u64, 3u64, |parser|::KIND_GITLINK, 0u64, 9u64)
+    ];
+    let whole_error: |parser|::TreeIngestResult = ingest_direct_entries(
         @pool[..],
-        @gl_rows[..],
+        @gitlink_rows[..],
         16u64,
-        1000u64,
-        4u64,
         true,
-        @mutable uentries[..],
-        @mutable uslots[..]
+        @mutable unique_entries[..],
+        @mutable unique_slots[..]
     );
-    assert_true(whole_err.err == |git_tree_parser_and_paths|::ERR_SUBMODULE_UNSUPPORTED);
-    let sel_ok: |git_tree_parser_and_paths|::TreeIngestResult = |git_tree_parser_and_paths|::ingest_git_tree_entries_slice(
+    assert_true(whole_error.err == |parser|::ERR_SUBMODULE_UNSUPPORTED);
+    let selected_ok: |parser|::TreeIngestResult = ingest_direct_entries(
         @pool[..],
-        @gl_rows[..],
+        @gitlink_rows[..],
         16u64,
-        1000u64,
-        4u64,
         false,
-        @mutable uentries[..],
-        @mutable uslots[..]
+        @mutable unique_entries[..],
+        @mutable unique_slots[..]
     );
-    assert_true(sel_ok.err == |git_tree_parser_and_paths|::GIT_OK);
+    assert_true(selected_ok.err == |parser|::GIT_OK);
 }
 
 public machine test_member_projection_uses_partition_point_and_prefix_break()
@@ -132,138 +147,66 @@ public machine test_member_projection_uses_partition_point_and_prefix_break()
     // Sorted repository graph with 6 entries across 3 subtrees: a/*, m/*, z/*
     // Pool: "a/1" (0..3), "a/2" (3..6), "m/a" (6..9), "m/s/b" (9..14), "z/1" (14..17), "z/2" (17..20)
     let pool: [u8; 20] = "a/1a/2m/am/s/bz/1z/2";
-    let git_entry_span_row: |git_tree_parser_and_paths|::GitEntrySpanRow = |git_tree_parser_and_paths|::GitEntrySpanRow {
-        path_offset: 0u64,
-        path_len: 3u64,
-        kind: |git_tree_parser_and_paths|::KIND_FILE,
-        size: 10u64,
-        oid_tag: 1u64
-    };
-    let git_entry_span_row_2: |git_tree_parser_and_paths|::GitEntrySpanRow = |git_tree_parser_and_paths|::GitEntrySpanRow {
-        path_offset: 3u64,
-        path_len: 3u64,
-        kind: |git_tree_parser_and_paths|::KIND_FILE,
-        size: 10u64,
-        oid_tag: 2u64
-    };
-    let git_entry_span_row_3: |git_tree_parser_and_paths|::GitEntrySpanRow = |git_tree_parser_and_paths|::GitEntrySpanRow {
-        path_offset: 6u64,
-        path_len: 3u64,
-        kind: |git_tree_parser_and_paths|::KIND_FILE,
-        size: 20u64,
-        oid_tag: 3u64
-    };
-    let git_entry_span_row_4: |git_tree_parser_and_paths|::GitEntrySpanRow = |git_tree_parser_and_paths|::GitEntrySpanRow {
-        path_offset: 9u64,
-        path_len: 5u64,
-        kind: |git_tree_parser_and_paths|::KIND_FILE,
-        size: 30u64,
-        oid_tag: 4u64
-    };
-    let git_entry_span_row_5: |git_tree_parser_and_paths|::GitEntrySpanRow = |git_tree_parser_and_paths|::GitEntrySpanRow {
-        path_offset: 14u64,
-        path_len: 3u64,
-        kind: |git_tree_parser_and_paths|::KIND_FILE,
-        size: 10u64,
-        oid_tag: 5u64
-    };
-    let git_entry_span_row_6: |git_tree_parser_and_paths|::GitEntrySpanRow = |git_tree_parser_and_paths|::GitEntrySpanRow {
-        path_offset: 17u64,
-        path_len: 3u64,
-        kind: |git_tree_parser_and_paths|::KIND_FILE,
-        size: 10u64,
-        oid_tag: 6u64
-    };
-    let repo: [|git_tree_parser_and_paths|::GitEntrySpanRow; 6] = [
-        git_entry_span_row,
-        git_entry_span_row_2,
-        git_entry_span_row_3,
-        git_entry_span_row_4,
-        git_entry_span_row_5,
-        git_entry_span_row_6
+    let first_row: |parser|::GitEntrySpanRow = make_span_row(0u64, 3u64, |parser|::KIND_FILE, 10u64, 1u64);
+    let middle_row: |parser|::GitEntrySpanRow = make_span_row(6u64, 3u64, |parser|::KIND_FILE, 20u64, 3u64);
+    let tail_row: |parser|::GitEntrySpanRow = make_span_row(14u64, 3u64, |parser|::KIND_FILE, 10u64, 5u64);
+    let repo: [|parser|::GitEntrySpanRow; 6] = [
+        first_row,
+        make_span_row(3u64, 3u64, |parser|::KIND_FILE, 10u64, 2u64),
+        middle_row,
+        make_span_row(9u64, 5u64, |parser|::KIND_FILE, 30u64, 4u64),
+        tail_row,
+        make_span_row(17u64, 3u64, |parser|::KIND_FILE, 10u64, 6u64)
     ];
 
     // Project member prefix "m/" -> jumps directly to index 2, visits e2, e3, breaks on e4!
-    let proj: |git_tree_projection|::ProjectionResult = |git_tree_projection|::project_member_subtree_slice(@pool[..], @repo[..], "m/", 16u64, 4u64);
-    assert_true(proj.err == |git_tree_parser_and_paths|::GIT_OK);
-    assert_true(proj.projected_count == 2u64);
+    let member_projection: |projection|::ProjectionResult = |projection|::project_member_subtree_slice(@pool[..], @repo[..], "m/", 16u64, 4u64);
+    assert_true(member_projection.err == |parser|::GIT_OK);
+    assert_true(member_projection.projected_count == 2u64);
     // Scanned ONLY 3 entries (e2, e3, and break on e4), skipping e0, e1, and e5!
-    assert_true(proj.entries_scanned == 3u64);
-    assert_true(proj.first_projected_depth == 0u64);
+    assert_true(member_projection.entries_scanned == 3u64);
+    assert_true(member_projection.first_projected_depth == 0u64);
 
     // Edge cases: empty repo, empty prefix, first subtree, last subtree, past-last, and 2-entry repo.
-    let empty_proj: |git_tree_projection|::ProjectionResult = |git_tree_projection|::project_member_subtree_slice(
-        @pool[..],
-        @repo[0u64..0u64],
-        "m/",
-        16u64,
-        4u64
-    );
-    assert_true(empty_proj.err == |git_tree_parser_and_paths|::GIT_OK && empty_proj.projected_count == 0u64 && empty_proj.entries_scanned == 0u64);
+    let empty_projection: |projection|::ProjectionResult = |projection|::project_member_subtree_slice(@pool[..], @repo[0u64..0u64], "m/", 16u64, 4u64);
+    assert_true(empty_projection.err == |parser|::GIT_OK && empty_projection.projected_count == 0u64 && empty_projection.entries_scanned == 0u64);
 
-    let all_proj: |git_tree_projection|::ProjectionResult = |git_tree_projection|::project_member_subtree_slice(@pool[..], @repo[..], "", 16u64, 4u64);
-    assert_true(all_proj.err == |git_tree_parser_and_paths|::GIT_OK && all_proj.projected_count == 6u64);
+    let all_projection: |projection|::ProjectionResult = |projection|::project_member_subtree_slice(@pool[..], @repo[..], "", 16u64, 4u64);
+    assert_true(all_projection.err == |parser|::GIT_OK && all_projection.projected_count == 6u64);
 
-    let first_proj: |git_tree_projection|::ProjectionResult = |git_tree_projection|::project_member_subtree_slice(@pool[..], @repo[..], "a/", 16u64, 4u64);
-    assert_true(first_proj.err == |git_tree_parser_and_paths|::GIT_OK && first_proj.projected_count == 2u64 && first_proj.entries_scanned == 3u64);
+    let first_projection: |projection|::ProjectionResult = |projection|::project_member_subtree_slice(@pool[..], @repo[..], "a/", 16u64, 4u64);
+    assert_true(first_projection.err == |parser|::GIT_OK && first_projection.projected_count == 2u64 && first_projection.entries_scanned == 3u64);
 
-    let last_proj: |git_tree_projection|::ProjectionResult = |git_tree_projection|::project_member_subtree_slice(@pool[..], @repo[..], "z/", 16u64, 4u64);
-    assert_true(last_proj.err == |git_tree_parser_and_paths|::GIT_OK && last_proj.projected_count == 2u64 && last_proj.entries_scanned == 2u64);
+    let last_projection: |projection|::ProjectionResult = |projection|::project_member_subtree_slice(@pool[..], @repo[..], "z/", 16u64, 4u64);
+    assert_true(last_projection.err == |parser|::GIT_OK && last_projection.projected_count == 2u64 && last_projection.entries_scanned == 2u64);
 
-    let past_proj: |git_tree_projection|::ProjectionResult = |git_tree_projection|::project_member_subtree_slice(@pool[..], @repo[..], "zz/", 16u64, 4u64);
-    assert_true(past_proj.err == |git_tree_parser_and_paths|::GIT_OK && past_proj.projected_count == 0u64 && past_proj.entries_scanned == 0u64);
+    let past_projection: |projection|::ProjectionResult = |projection|::project_member_subtree_slice(@pool[..], @repo[..], "zz/", 16u64, 4u64);
+    assert_true(past_projection.err == |parser|::GIT_OK && past_projection.projected_count == 0u64 && past_projection.entries_scanned == 0u64);
 
-    let two_repo: [|git_tree_parser_and_paths|::GitEntrySpanRow; 2] = [git_entry_span_row, git_entry_span_row_5];
-    let two_z: |git_tree_projection|::ProjectionResult = |git_tree_projection|::project_member_subtree_slice(@pool[..], @two_repo[..], "z/", 16u64, 4u64);
-    assert_true(two_z.err == |git_tree_parser_and_paths|::GIT_OK && two_z.projected_count == 1u64 && two_z.entries_scanned == 1u64);
+    let two_entry_repo: [|parser|::GitEntrySpanRow; 2] = [first_row, tail_row];
+    let two_entry_z: |projection|::ProjectionResult = |projection|::project_member_subtree_slice(@pool[..], @two_entry_repo[..], "z/", 16u64, 4u64);
+    assert_true(two_entry_z.err == |parser|::GIT_OK && two_entry_z.projected_count == 1u64 && two_entry_z.entries_scanned == 1u64);
 
     // Negative twins: max_entries overflow, unsorted/duplicate entries, unknown entry kind.
-    assert_true(|git_tree_projection|::project_member_subtree_slice(@pool[..], @repo[..], "m/", 1u64, 4u64).err == |git_tree_parser_and_paths|::ERR_TOO_MANY_FILES);
-    let unsorted_repo: [|git_tree_parser_and_paths|::GitEntrySpanRow; 2] = [git_entry_span_row_5, git_entry_span_row];
-    assert_true(|git_tree_projection|::project_member_subtree_slice(@pool[..], @unsorted_repo[..], "z/", 16u64, 4u64).err == |git_tree_parser_and_paths|::ERR_DUPLICATE_PATH);
-    mutable bad_kind_row: |git_tree_parser_and_paths|::GitEntrySpanRow = git_entry_span_row_3;
+    assert_true(|projection|::project_member_subtree_slice(@pool[..], @repo[..], "m/", 1u64, 4u64).err == |parser|::ERR_TOO_MANY_FILES);
+    let unsorted_repo: [|parser|::GitEntrySpanRow; 2] = [tail_row, first_row];
+    assert_true(|projection|::project_member_subtree_slice(@pool[..], @unsorted_repo[..], "z/", 16u64, 4u64).err == |parser|::ERR_DUPLICATE_PATH);
+    mutable bad_kind_row: |parser|::GitEntrySpanRow = middle_row;
     bad_kind_row.kind = 99u64;
-    let bad_kind_repo: [|git_tree_parser_and_paths|::GitEntrySpanRow; 1] = [bad_kind_row];
-    assert_true(|git_tree_projection|::project_member_subtree_slice(@pool[..], @bad_kind_repo[..], "m/", 16u64, 4u64).err == |git_tree_parser_and_paths|::ERR_UNSUPPORTED_ENTRY);
+    let bad_kind_repo: [|parser|::GitEntrySpanRow; 1] = [bad_kind_row];
+    assert_true(|projection|::project_member_subtree_slice(@pool[..], @bad_kind_repo[..], "m/", 16u64, 4u64).err == |parser|::ERR_UNSUPPORTED_ENTRY);
 
-    mutable uentries: [|git_tree_parser_and_paths|::UniquePathSpanEntry; 8];
-    mutable uslots: [u64; 32];
-    assert_true(|git_tree_parser_and_paths|::ingest_git_tree_entries_slice(
-        @pool[..],
-        @repo[..],
-        5u64,
-        1000u64,
-        4u64,
-        true,
-        @mutable uentries[..],
-        @mutable uslots[..]
-    ).err == |git_tree_parser_and_paths|::ERR_TOO_MANY_FILES);
-    assert_true(|git_tree_parser_and_paths|::ingest_git_tree_entries_slice(
-        @pool[..],
-        @bad_kind_repo[..],
-        16u64,
-        1000u64,
-        4u64,
-        true,
-        @mutable uentries[..],
-        @mutable uslots[..]
-    ).err == |git_tree_parser_and_paths|::ERR_UNSUPPORTED_ENTRY);
-    let dup_ingest_rows: [|git_tree_parser_and_paths|::GitEntrySpanRow; 3] = [git_entry_span_row, git_entry_span_row_3, git_entry_span_row];
-    assert_true(|git_tree_parser_and_paths|::ingest_git_tree_entries_slice(
-        @pool[..],
-        @dup_ingest_rows[..],
-        16u64,
-        1000u64,
-        4u64,
-        true,
-        @mutable uentries[..],
-        @mutable uslots[..]
-    ).err == |git_tree_parser_and_paths|::ERR_DUPLICATE_PATH);
+    mutable unique_entries: [|parser|::UniquePathSpanEntry; 8];
+    mutable unique_slots: [u64; 32];
+    assert_true(ingest_direct_entries(@pool[..], @repo[..], 5u64, true, @mutable unique_entries[..], @mutable unique_slots[..]).err == |parser|::ERR_TOO_MANY_FILES);
+    assert_true(ingest_direct_entries(@pool[..], @bad_kind_repo[..], 16u64, true, @mutable unique_entries[..], @mutable unique_slots[..]).err == |parser|::ERR_UNSUPPORTED_ENTRY);
+    let duplicate_rows: [|parser|::GitEntrySpanRow; 3] = [first_row, middle_row, first_row];
+    assert_true(ingest_direct_entries(@pool[..], @duplicate_rows[..], 16u64, true, @mutable unique_entries[..], @mutable unique_slots[..]).err == |parser|::ERR_DUPLICATE_PATH);
 }
 
 machine fill_unique_paths_slice_loop(
-    header: @mutable |git_tree_parser_and_paths|::UniquePathSliceHeader,
-    entries: @mutable [|git_tree_parser_and_paths|::UniquePathSpanEntry],
+    header: @mutable |parser|::UniquePathSliceHeader,
+    entries: @mutable [|parser|::UniquePathSpanEntry],
     slots: @mutable [u64],
     pool: @mutable [u8],
     step: u64,
@@ -276,24 +219,24 @@ machine fill_unique_paths_slice_loop(
     match step == limit {
         true -> {},
         false -> {
-            let rev_step: u64 = 48u64 - step;
-            let hi: u8 = (65u64 + (rev_step / 10u64)) as u8;
-            let lo: u8 = (48u64 + (rev_step % 10u64)) as u8;
+            let reverse_step: u64 = 48u64 - step;
+            let high_byte: u8 = (65u64 + (reverse_step / 10u64)) as u8;
+            let low_byte: u8 = (48u64 + (reverse_step % 10u64)) as u8;
             let base: u64 = step * 4u64;
             pool[base] = 100u8;
             pool[base + 1u64] = 47u8;
-            pool[base + 2u64] = hi;
-            pool[base + 3u64] = lo;
-            assert_true(|git_tree_parser_and_paths|::unique_path_slice_insert(header, entries, slots, @pool[..], base, 4u64));
-            assert_true(!|git_tree_parser_and_paths|::unique_path_slice_insert(header, entries, slots, @pool[..], base, 4u64));
+            pool[base + 2u64] = high_byte;
+            pool[base + 3u64] = low_byte;
+            assert_true(|parser|::unique_path_slice_insert(header, entries, slots, @pool[..], base, 4u64));
+            assert_true(!|parser|::unique_path_slice_insert(header, entries, slots, @pool[..], base, 4u64));
             fill_unique_paths_slice_loop(header, entries, slots, pool, step + 1u64, limit)
         }
     };
 }
 
-machine verify_unique_paths_slice_dup_loop(
-    header: @mutable |git_tree_parser_and_paths|::UniquePathSliceHeader,
-    entries: @mutable [|git_tree_parser_and_paths|::UniquePathSpanEntry],
+machine verify_unique_paths_slice_duplicate_loop(
+    header: @mutable |parser|::UniquePathSliceHeader,
+    entries: @mutable [|parser|::UniquePathSpanEntry],
     slots: @mutable [u64],
     pool: @[u8],
     step: u64,
@@ -307,8 +250,8 @@ machine verify_unique_paths_slice_dup_loop(
         true -> {},
         false -> {
             let base: u64 = step * 4u64;
-            assert_true(!|git_tree_parser_and_paths|::unique_path_slice_insert(header, entries, slots, pool, base, 4u64));
-            verify_unique_paths_slice_dup_loop(header, entries, slots, pool, step + 1u64, limit)
+            assert_true(!|parser|::unique_path_slice_insert(header, entries, slots, pool, base, 4u64));
+            verify_unique_paths_slice_duplicate_loop(header, entries, slots, pool, step + 1u64, limit)
         }
     };
 }
@@ -317,17 +260,17 @@ public machine test_unique_path_set_rehash_and_duplicate_rejection()
     satisfies GitTreeObjectsTests::run
     crashes? Trap
 {
-    mutable header: |git_tree_parser_and_paths|::UniquePathSliceHeader = |git_tree_parser_and_paths|::unique_path_slice_header_empty();
-    mutable entries: [|git_tree_parser_and_paths|::UniquePathSpanEntry; 48];
+    mutable header: |parser|::UniquePathSliceHeader = |parser|::unique_path_slice_header_empty();
+    mutable entries: [|parser|::UniquePathSpanEntry; 48];
     mutable slots: [u64; 128];
     mutable pool: [u8; 200];
     fill_unique_paths_slice_loop(@mutable header, @mutable entries[..], @mutable slots[..], @mutable pool[..], 0u64, 30u64);
     assert_true(header.use_slots && header.entry_count == 30u64);
-    verify_unique_paths_slice_dup_loop(@mutable header, @mutable entries[..], @mutable slots[..], @pool[..], 0u64, 30u64);
+    verify_unique_paths_slice_duplicate_loop(@mutable header, @mutable entries[..], @mutable slots[..], @pool[..], 0u64, 30u64);
     pool[192u64] = 122u8;
     pool[193u64] = 47u8;
     pool[194u64] = 99u8;
-    assert_true(|git_tree_parser_and_paths|::unique_path_slice_insert(@mutable header, @mutable entries[..], @mutable slots[..], @pool[..], 192u64, 3u64));
+    assert_true(|parser|::unique_path_slice_insert(@mutable header, @mutable entries[..], @mutable slots[..], @pool[..], 192u64, 3u64));
     assert_true(header.entry_count == 31u64);
 }
 
@@ -335,15 +278,15 @@ public machine test_wired_tree_objects_entrypoints()
     satisfies GitTreeObjectsTests::run
     crashes? Trap
 {
-    assert_true(|tree_objects|::tree_objects_validate_git_path_slice("a/b", 8u64) == |git_tree_parser_and_paths|::GIT_OK);
-    assert_true(|tree_objects|::tree_objects_validate_git_path_slice("", 8u64) != |git_tree_parser_and_paths|::GIT_OK);
+    assert_true(|facade|::tree_objects_validate_git_path_slice("a/b", 8u64) == |parser|::GIT_OK);
+    assert_true(|facade|::tree_objects_validate_git_path_slice("", 8u64) != |parser|::GIT_OK);
 
     let pool: [u8; 3] = "a/b";
-    let entries: [|git_tree_parser_and_paths|::GitEntrySpanRow; 1] = [|git_tree_parser_and_paths|::GitEntrySpanRow { path_offset: 0u64, path_len: 3u64, kind: |git_tree_parser_and_paths|::KIND_FILE, size: 16u64, oid_tag: 1u64 }];
-    let proj: |git_tree_projection|::ProjectionResult = |tree_objects|::tree_objects_project_member_subtree_slice(@pool[..], @entries[..], "a", 16u64, 8u64);
-    assert_true(proj.err == |git_tree_parser_and_paths|::GIT_OK && proj.projected_count == 1u64);
-    let bad_proj: |git_tree_projection|::ProjectionResult = |tree_objects|::tree_objects_project_member_subtree_slice(@pool[..], @entries[..], "a", 0u64, 8u64);
-    assert_true(bad_proj.err == |git_tree_parser_and_paths|::ERR_TOO_MANY_FILES);
+    let entries: [|parser|::GitEntrySpanRow; 1] = [make_span_row(0u64, 3u64, |parser|::KIND_FILE, 16u64, 1u64)];
+    let member_projection: |projection|::ProjectionResult = |facade|::tree_objects_project_member_subtree_slice(@pool[..], @entries[..], "a", 16u64, 8u64);
+    assert_true(member_projection.err == |parser|::GIT_OK && member_projection.projected_count == 1u64);
+    let overflow_projection: |projection|::ProjectionResult = |facade|::tree_objects_project_member_subtree_slice(@pool[..], @entries[..], "a", 0u64, 8u64);
+    assert_true(overflow_projection.err == |parser|::ERR_TOO_MANY_FILES);
 }
 
 machine fill_long_path_48_loop(
@@ -368,7 +311,7 @@ machine fill_long_path_48_loop(
 
 machine fill_80_span_rows_loop(
     pool: @mutable [u8],
-    rows: @mutable [|git_tree_parser_and_paths|::GitEntrySpanRow],
+    rows: @mutable [|parser|::GitEntrySpanRow],
     index: u64
 )
     requires pool.length == 640u64 && rows.length == 80u64 && index <= 80u64
@@ -387,61 +330,59 @@ machine fill_80_span_rows_loop(
                         false -> 122u8
                     }
             };
-            let hi: u8 = (48u64 + (index / 10u64)) as u8;
-            let lo: u8 = (48u64 + (index % 10u64)) as u8;
-            // Path: "<bucket>/p<hi><lo>.o" (7 bytes, strictly ascending by idx)
+            let high_digit: u8 = (48u64 + (index / 10u64)) as u8;
+            let low_digit: u8 = (48u64 + (index % 10u64)) as u8;
+            // Path: "<bucket>/p<high_digit><low_digit>.o" (7 bytes, strictly ascending by index)
             pool[base] = bucket;
             pool[base + 1u64] = 47u8;
             pool[base + 2u64] = 112u8;
-            pool[base + 3u64] = hi;
-            pool[base + 4u64] = lo;
+            pool[base + 3u64] = high_digit;
+            pool[base + 4u64] = low_digit;
             pool[base + 5u64] = 46u8;
             pool[base + 6u64] = 111u8;
             pool[base + 7u64] = 0u8;
-            rows[index] = |git_tree_parser_and_paths|::GitEntrySpanRow {
-                path_offset: base,
-                path_len: 7u64,
-                kind: |git_tree_parser_and_paths|::KIND_FILE,
-                size: 10u64,
-                oid_tag: index + 1u64
-            };
+            rows[index] = make_span_row(base, 7u64, |parser|::KIND_FILE, 10u64, index + 1u64);
             fill_80_span_rows_loop(pool, rows, index + 1u64)
         }
     };
 }
 
-machine insert_80_unique_spans_loop(
-    header: @mutable |git_tree_parser_and_paths|::UniquePathSliceHeader,
-    entries: @mutable [|git_tree_parser_and_paths|::UniquePathSpanEntry],
+machine insert_unique_spans_loop(
+    header: @mutable |parser|::UniquePathSliceHeader,
+    entries: @mutable [|parser|::UniquePathSpanEntry],
     slots: @mutable [u64],
     pool: @[u8],
-    rows: @[|git_tree_parser_and_paths|::GitEntrySpanRow],
-    index: u64
+    rows: @[|parser|::GitEntrySpanRow],
+    index: u64,
+    count: u64,
+    check_duplicate: bool8
 )
-    requires rows.length == 80u64 && index <= 80u64
+    requires count <= rows.length && index <= count
     crashes? Trap
-    terminates by 80u64 - index
+    terminates by count - index
 {
-    match index >= 80u64 {
+    match index >= count {
         true -> {},
         false -> {
-            let row: |git_tree_parser_and_paths|::GitEntrySpanRow = rows[index];
-            assert_true(|tree_objects|::tree_objects_unique_path_slice_insert(header, entries, slots, pool, row.path_offset, row.path_len));
-            assert_true(!|tree_objects|::tree_objects_unique_path_slice_insert(header, entries, slots, pool, row.path_offset, row.path_len));
-            insert_80_unique_spans_loop(header, entries, slots, pool, rows, index + 1u64)
+            let row: |parser|::GitEntrySpanRow = rows[index];
+            assert_true(|facade|::tree_objects_unique_path_slice_insert(header, entries, slots, pool, row.path_offset, row.path_len));
+            match check_duplicate {
+                true -> assert_true(!|facade|::tree_objects_unique_path_slice_insert(header, entries, slots, pool, row.path_offset, row.path_len)),
+                false -> {}
+            };
+            insert_unique_spans_loop(header, entries, slots, pool, rows, index + 1u64, count, check_duplicate)
         }
     };
 }
 
 machine verify_80_unique_spans_present_loop(
-    header: @|git_tree_parser_and_paths|::UniquePathSliceHeader,
-    entries: @[|git_tree_parser_and_paths|::UniquePathSpanEntry],
+    header: @|parser|::UniquePathSliceHeader,
+    entries: @[|parser|::UniquePathSpanEntry],
     slots: @[u64],
     pool: @[u8],
-    rows: @[|git_tree_parser_and_paths|::GitEntrySpanRow],
     index: u64
 )
-    requires pool.length == 640u64 && rows.length == 80u64 && index <= 80u64
+    requires pool.length == 640u64 && index <= 80u64
     crashes? Trap
     terminates by 80u64 - index
 {
@@ -449,8 +390,25 @@ machine verify_80_unique_spans_present_loop(
         true -> {},
         false -> {
             let base: u64 = index * 8u64;
-            assert_true(|tree_objects|::tree_objects_unique_path_slice_contains(header, entries, slots, pool, @pool[base..base + 7u64]));
-            verify_80_unique_spans_present_loop(header, entries, slots, pool, rows, index + 1u64)
+            assert_true(|facade|::tree_objects_unique_path_slice_contains(header, entries, slots, pool, @pool[base..base + 7u64]));
+            verify_80_unique_spans_present_loop(header, entries, slots, pool, index + 1u64)
+        }
+    };
+}
+
+machine fill_u64_slice_loop(
+    buffer: @mutable [u64],
+    index: u64,
+    value: u64
+)
+    requires index <= buffer.length
+    terminates by buffer.length - index
+{
+    match index >= buffer.length {
+        true -> {},
+        false -> {
+            buffer[index] = value;
+            fill_u64_slice_loop(buffer, index + 1u64, value)
         }
     };
 }
@@ -462,165 +420,147 @@ public machine test_unbounded_slice_paths_unique_set_ingest_and_projection_80()
     // 48-byte portable path (>32 byte GitPath32 cap): 11 slashes -> depth 11.
     mutable long_path: [u8; 48];
     fill_long_path_48_loop(@mutable long_path[..], 0u64);
-    assert_true(|tree_objects|::tree_objects_count_slashes_slice(@long_path[..]) == 11u64);
-    assert_true(|tree_objects|::tree_objects_validate_portable_component_slice(@long_path[0u64..3u64]) == |git_tree_parser_and_paths|::GIT_OK);
-    let gitmod: [u8; 11] = ".gitmodules";
-    assert_true(|tree_objects|::tree_objects_is_dot_gitmodules_slice(@gitmod[..]));
-    assert_true(!|tree_objects|::tree_objects_is_dot_gitmodules_slice(@long_path[0u64..3u64]));
-    assert_true(|tree_objects|::tree_objects_cmp_git_path_slice(@long_path[..], @long_path[..]) == 1u64);
-    assert_true(|tree_objects|::tree_objects_hash_git_path_slice(@long_path[..]) == |tree_objects|::tree_objects_hash_git_path_slice(@long_path[..]));
-    assert_true(|tree_objects|::tree_objects_validate_git_path_slice(@long_path[..], 11u64) == |git_tree_parser_and_paths|::GIT_OK);
-    assert_true(|tree_objects|::tree_objects_validate_git_path_slice(@long_path[..], 10u64) == |git_tree_parser_and_paths|::ERR_TOO_DEEP);
+    assert_true(|facade|::tree_objects_count_slashes_slice(@long_path[..]) == 11u64);
+    assert_true(|facade|::tree_objects_validate_portable_component_slice(@long_path[0u64..3u64]) == |parser|::GIT_OK);
+    let gitmodules_name: [u8; 11] = ".gitmodules";
+    assert_true(|facade|::tree_objects_is_dot_gitmodules_slice(@gitmodules_name[..]));
+    assert_true(!|facade|::tree_objects_is_dot_gitmodules_slice(@long_path[0u64..3u64]));
+    assert_true(|facade|::tree_objects_cmp_git_path_slice(@long_path[..], @long_path[..]) == 1u64);
+    assert_true(|facade|::tree_objects_hash_git_path_slice(@long_path[..]) == |facade|::tree_objects_hash_git_path_slice(@long_path[..]));
+    assert_true(|facade|::tree_objects_validate_git_path_slice(@long_path[..], 11u64) == |parser|::GIT_OK);
+    assert_true(|facade|::tree_objects_validate_git_path_slice(@long_path[..], 10u64) == |parser|::ERR_TOO_DEEP);
 
     // Trailing dot at byte 47 fails closed with ERR_TRAILING_DOT_SPACE.
     long_path[47u64] = 46u8;
-    assert_true(|tree_objects|::tree_objects_validate_git_path_slice(@long_path[..], 16u64) == |git_tree_parser_and_paths|::ERR_TRAILING_DOT_SPACE);
+    assert_true(|facade|::tree_objects_validate_git_path_slice(@long_path[..], 16u64) == |parser|::ERR_TRAILING_DOT_SPACE);
     long_path[47u64] = 97u8;
 
     // Reserved Windows device name "con" in the final 4-byte component (bytes 44..47).
     long_path[44u64] = 99u8;
     long_path[45u64] = 111u8;
     long_path[46u64] = 110u8;
-    assert_true(|tree_objects|::tree_objects_validate_git_path_slice(@long_path[0u64..47u64], 16u64) == |git_tree_parser_and_paths|::ERR_RESERVED_DEVICE);
+    assert_true(|facade|::tree_objects_validate_git_path_slice(@long_path[0u64..47u64], 16u64) == |parser|::ERR_RESERVED_DEVICE);
     long_path[44u64] = 97u8;
     long_path[45u64] = 97u8;
     long_path[46u64] = 97u8;
 
     // Symlink target validation over 48-byte link (depth 11) with relative traversal.
-    let ok_rel: [u8; 5] = [46u8, 46u8, 47u8, 111u8, 107u8];
-    assert_true(|tree_objects|::tree_objects_validate_git_symlink_target_slice(@long_path[..], @ok_rel[..]) == |git_tree_parser_and_paths|::GIT_OK);
+    assert_true(|facade|::tree_objects_validate_git_symlink_target_slice(@long_path[..], "../ok") == |parser|::GIT_OK);
 
     // Build 80 sorted span rows (>16 legacy ingest/projection cap and >64 UniquePathSet cap).
     mutable pool: [u8; 640];
-    mutable rows: [|git_tree_parser_and_paths|::GitEntrySpanRow; 80];
+    mutable rows: [|parser|::GitEntrySpanRow; 80];
     fill_80_span_rows_loop(@mutable pool[..], @mutable rows[..], 0u64);
 
     // Unbounded unique path set: insert 80 unique paths, verify rehash + membership + reset/reuse.
-    mutable uheader: |git_tree_parser_and_paths|::UniquePathSliceHeader = |tree_objects|::tree_objects_unique_path_slice_header_empty();
-    mutable uentries: [|git_tree_parser_and_paths|::UniquePathSpanEntry; 80];
-    mutable uslots: [u64; 256];
-    |tree_objects|::tree_objects_unique_path_slice_reset(@mutable uheader, @mutable uslots[..]);
-    insert_80_unique_spans_loop(@mutable uheader, @mutable uentries[..], @mutable uslots[..], @pool[..], @rows[..], 0u64);
-    assert_true(uheader.use_slots && uheader.entry_count == 80u64);
-    verify_80_unique_spans_present_loop(@uheader, @uentries[..], @uslots[..], @pool[..], @rows[..], 0u64);
+    mutable unique_header: |parser|::UniquePathSliceHeader = |facade|::tree_objects_unique_path_slice_header_empty();
+    mutable unique_entries: [|parser|::UniquePathSpanEntry; 80];
+    mutable unique_slots: [u64; 256];
+    |facade|::tree_objects_unique_path_slice_reset(@mutable unique_header, @mutable unique_slots[..]);
+    insert_unique_spans_loop(@mutable unique_header, @mutable unique_entries[..], @mutable unique_slots[..], @pool[..], @rows[..], 0u64, 80u64, true);
+    assert_true(unique_header.use_slots && unique_header.entry_count == 80u64);
+    verify_80_unique_spans_present_loop(@unique_header, @unique_entries[..], @unique_slots[..], @pool[..], 0u64);
 
     // Unbounded ingest: 80 sorted entries -> already_sorted=true, sort_calls=0, 800 bytes.
-    let ing_ok: |git_tree_parser_and_paths|::TreeIngestResult = |tree_objects|::tree_objects_ingest_git_tree_entries_slice(
+    let sorted_ingest: |parser|::TreeIngestResult = ingest_facade_entries(
         @pool[..],
         @rows[..],
         100u64,
         10000u64,
         8u64,
         true,
-        @mutable uentries[..],
-        @mutable uslots[..]
+        @mutable unique_entries[..],
+        @mutable unique_slots[..]
     );
-    assert_true(ing_ok.err == |git_tree_parser_and_paths|::GIT_OK);
-    assert_true(ing_ok.entry_count == 80u64);
-    assert_true(ing_ok.total_blob_bytes == 800u64);
-    assert_true(ing_ok.already_sorted && ing_ok.sort_calls == 0u64);
+    assert_true(sorted_ingest.err == |parser|::GIT_OK);
+    assert_true(sorted_ingest.entry_count == 80u64);
+    assert_true(sorted_ingest.total_blob_bytes == 800u64);
+    assert_true(sorted_ingest.already_sorted && sorted_ingest.sort_calls == 0u64);
 
     // Swap entries 0 and 79 -> unsorted (sort_calls=1); duplicate entry 0 at 79 -> ERR_DUPLICATE_PATH.
-    let git_entry_span_row: |git_tree_parser_and_paths|::GitEntrySpanRow = rows[0u64];
-    let git_entry_span_row_2: |git_tree_parser_and_paths|::GitEntrySpanRow = rows[79u64];
-    rows[0u64] = git_entry_span_row_2;
-    rows[79u64] = git_entry_span_row;
-    let ing_unsorted: |git_tree_parser_and_paths|::TreeIngestResult = |tree_objects|::tree_objects_ingest_git_tree_entries_slice(
+    let first_row: |parser|::GitEntrySpanRow = rows[0u64];
+    let last_row: |parser|::GitEntrySpanRow = rows[79u64];
+    rows[0u64] = last_row;
+    rows[79u64] = first_row;
+    let unsorted_ingest: |parser|::TreeIngestResult = ingest_facade_entries(
         @pool[..],
         @rows[..],
         100u64,
         10000u64,
         8u64,
         true,
-        @mutable uentries[..],
-        @mutable uslots[..]
+        @mutable unique_entries[..],
+        @mutable unique_slots[..]
     );
-    assert_true(ing_unsorted.err == |git_tree_parser_and_paths|::GIT_OK && !ing_unsorted.already_sorted && ing_unsorted.sort_calls == 1u64);
-    rows[0u64] = git_entry_span_row;
-    rows[79u64] = git_entry_span_row;
-    let ing_dup: |git_tree_parser_and_paths|::TreeIngestResult = |tree_objects|::tree_objects_ingest_git_tree_entries_slice(
+    assert_true(unsorted_ingest.err == |parser|::GIT_OK && !unsorted_ingest.already_sorted && unsorted_ingest.sort_calls == 1u64);
+    rows[0u64] = first_row;
+    rows[79u64] = first_row;
+    let duplicate_ingest: |parser|::TreeIngestResult = ingest_facade_entries(
         @pool[..],
         @rows[..],
         100u64,
         10000u64,
         8u64,
         true,
-        @mutable uentries[..],
-        @mutable uslots[..]
+        @mutable unique_entries[..],
+        @mutable unique_slots[..]
     );
-    assert_true(ing_dup.err == |git_tree_parser_and_paths|::ERR_DUPLICATE_PATH && ing_dup.entry_count == 79u64);
-    rows[79u64] = git_entry_span_row_2;
+    assert_true(duplicate_ingest.err == |parser|::ERR_DUPLICATE_PATH && duplicate_ingest.entry_count == 79u64);
+    rows[79u64] = last_row;
 
     // Unbounded subtree projection over 80 sorted rows: prefix "m/" projects 20 entries in 21 scans!
-    let prefix_m: [u8; 2] = [109u8, 47u8];
-    let proj_m: |git_tree_projection|::ProjectionResult = |tree_objects|::tree_objects_project_member_subtree_slice(
-        @pool[..],
-        @rows[..],
-        @prefix_m[..],
-        32u64,
-        4u64
-    );
-    assert_true(proj_m.err == |git_tree_parser_and_paths|::GIT_OK);
-    assert_true(proj_m.projected_count == 20u64);
-    assert_true(proj_m.entries_scanned == 21u64);
-    assert_true(proj_m.first_projected_depth == 0u64);
+    let middle_projection: |projection|::ProjectionResult = |facade|::tree_objects_project_member_subtree_slice(@pool[..], @rows[..], "m/", 32u64, 4u64);
+    assert_true(middle_projection.err == |parser|::GIT_OK);
+    assert_true(middle_projection.projected_count == 20u64);
+    assert_true(middle_projection.entries_scanned == 21u64);
+    assert_true(middle_projection.first_projected_depth == 0u64);
 
     // Prefix "z/" projects all 30 trailing entries in 30 scans (no extra break scan past end).
-    let prefix_z: [u8; 2] = [122u8, 47u8];
-    let proj_z: |git_tree_projection|::ProjectionResult = |tree_objects|::tree_objects_project_member_subtree_slice(
-        @pool[..],
-        @rows[..],
-        @prefix_z[..],
-        32u64,
-        4u64
-    );
-    assert_true(proj_z.err == |git_tree_parser_and_paths|::GIT_OK && proj_z.projected_count == 30u64 && proj_z.entries_scanned == 30u64);
+    let tail_projection: |projection|::ProjectionResult = |facade|::tree_objects_project_member_subtree_slice(@pool[..], @rows[..], "z/", 32u64, 4u64);
+    assert_true(tail_projection.err == |parser|::GIT_OK && tail_projection.projected_count == 30u64 && tail_projection.entries_scanned == 30u64);
 
     // Malformed symlink link paths ("///a", "a//b", "a/b/") cannot inflate depth to bypass escape checks.
-    let bad_slashes: [u8; 4] = [47u8, 47u8, 47u8, 97u8];
-    let double_slash: [u8; 4] = [97u8, 47u8, 47u8, 98u8];
-    let escape_two: [u8; 7] = [46u8, 46u8, 47u8, 46u8, 46u8, 47u8, 120u8];
-    assert_true(|tree_objects|::tree_objects_validate_git_symlink_target_slice(@bad_slashes[..], @escape_two[..]) == |git_tree_parser_and_paths|::ERR_EMPTY_OR_EDGE_SLASH);
-    assert_true(|tree_objects|::tree_objects_validate_git_symlink_target_slice(@double_slash[..], @escape_two[..]) == |git_tree_parser_and_paths|::ERR_TRAVERSAL_COMPONENT);
+    assert_true(|facade|::tree_objects_validate_git_symlink_target_slice("///a", "../../x") == |parser|::ERR_EMPTY_OR_EDGE_SLASH);
+    assert_true(|facade|::tree_objects_validate_git_symlink_target_slice("a//b", "../../x") == |parser|::ERR_TRAVERSAL_COMPONENT);
 
     // .gitmodules path component rejected in WholeTree ingest and member projection, allowed in SelectedOnly ingest.
-    let gm_path: [u8; 13] = "m/.GiTmOdUlEs";
-    let gm_rows: [|git_tree_parser_and_paths|::GitEntrySpanRow; 1] = [|git_tree_parser_and_paths|::GitEntrySpanRow { path_offset: 0u64, path_len: 13u64, kind: |git_tree_parser_and_paths|::KIND_FILE, size: 4u64, oid_tag: 1u64 }];
-    assert_true(|tree_objects|::tree_objects_ingest_git_tree_entries_slice(
-        @gm_path[..],
-        @gm_rows[..],
+    let gitmodules_path: [u8; 13] = "m/.GiTmOdUlEs";
+    let gitmodules_rows: [|parser|::GitEntrySpanRow; 1] = [make_span_row(0u64, 13u64, |parser|::KIND_FILE, 4u64, 1u64)];
+    assert_true(ingest_facade_entries(
+        @gitmodules_path[..],
+        @gitmodules_rows[..],
         16u64,
         1000u64,
         4u64,
         true,
-        @mutable uentries[..],
-        @mutable uslots[..]
-    ).err == |git_tree_parser_and_paths|::ERR_SUBMODULE_UNSUPPORTED);
-    assert_true(|tree_objects|::tree_objects_ingest_git_tree_entries_slice(
-        @gm_path[..],
-        @gm_rows[..],
+        @mutable unique_entries[..],
+        @mutable unique_slots[..]
+    ).err == |parser|::ERR_SUBMODULE_UNSUPPORTED);
+    assert_true(ingest_facade_entries(
+        @gitmodules_path[..],
+        @gitmodules_rows[..],
         16u64,
         1000u64,
         4u64,
         false,
-        @mutable uentries[..],
-        @mutable uslots[..]
-    ).err == |git_tree_parser_and_paths|::GIT_OK);
-    assert_true(|tree_objects|::tree_objects_project_member_subtree_slice(@gm_path[..], @gm_rows[..], @prefix_m[..], 16u64, 4u64).err == |git_tree_parser_and_paths|::ERR_SUBMODULE_UNSUPPORTED);
+        @mutable unique_entries[..],
+        @mutable unique_slots[..]
+    ).err == |parser|::GIT_OK);
+    assert_true(|facade|::tree_objects_project_member_subtree_slice(@gitmodules_path[..], @gitmodules_rows[..], "m/", 16u64, 4u64).err == |parser|::ERR_SUBMODULE_UNSUPPORTED);
 
     // UniquePathSliceHeader: dirty slots cleared on promotion, stale slots >= entry_count ignored, full slots fail atomically.
-    mutable dirty_header: |git_tree_parser_and_paths|::UniquePathSliceHeader = |tree_objects|::tree_objects_unique_path_slice_header_empty();
+    mutable dirty_header: |parser|::UniquePathSliceHeader = |facade|::tree_objects_unique_path_slice_header_empty();
     mutable dirty_slots: [u64; 256];
-    fill_dirty_u64_loop(@mutable dirty_slots[..], 0u64, 99u64);
+    fill_u64_slice_loop(@mutable dirty_slots[..], 0u64, 99u64);
     // Insert 18 entries without resetting dirty_slots; promotion at 17 must clear dirty_slots and retain all entries.
-    insert_18_spans_loop(@mutable dirty_header, @mutable uentries[..], @mutable dirty_slots[..], @pool[..], @rows[..], 0u64);
+    insert_unique_spans_loop(@mutable dirty_header, @mutable unique_entries[..], @mutable dirty_slots[..], @pool[..], @rows[..], 0u64, 18u64, false);
     assert_true(dirty_header.use_slots && dirty_header.entry_count == 18u64);
-    assert_true(|tree_objects|::tree_objects_unique_path_slice_contains(@dirty_header, @uentries[..], @dirty_slots[..], @pool[..], @pool[0u64..7u64]));
+    assert_true(|facade|::tree_objects_unique_path_slice_contains(@dirty_header, @unique_entries[..], @dirty_slots[..], @pool[..], @pool[0u64..7u64]));
     // Corrupt all slots to non-zero: next insert must fail atomically without bumping entry_count.
-    fill_dirty_u64_loop(@mutable dirty_slots[..], 0u64, 1u64);
-    assert_true(!|tree_objects|::tree_objects_unique_path_slice_insert(
+    fill_u64_slice_loop(@mutable dirty_slots[..], 0u64, 1u64);
+    assert_true(!|facade|::tree_objects_unique_path_slice_insert(
         @mutable dirty_header,
-        @mutable uentries[..],
+        @mutable unique_entries[..],
         @mutable dirty_slots[..],
         @pool[..],
         18u64 * 8u64,
@@ -629,45 +569,6 @@ public machine test_unbounded_slice_paths_unique_set_ingest_and_projection_80()
     assert_true(dirty_header.entry_count == 18u64);
     // Stale slot pointing to entry_index >= entry_count must not match.
     dirty_header.entry_count = 1u64;
-    fill_dirty_u64_loop(@mutable dirty_slots[..], 0u64, 2u64);
-    assert_true(!|tree_objects|::tree_objects_unique_path_slice_contains(@dirty_header, @uentries[..], @dirty_slots[..], @pool[..], @pool[8u64..15u64]));
-
-    machine fill_dirty_u64_loop(
-        buffer: @mutable [u64],
-        index: u64,
-        value: u64
-    )
-        requires index <= buffer.length
-        terminates by buffer.length - index
-    {
-        match index >= buffer.length {
-            true -> {},
-            false -> {
-                buffer[index] = value;
-                fill_dirty_u64_loop(buffer, index + 1u64, value)
-            }
-        };
-    }
-
-    machine insert_18_spans_loop(
-        header: @mutable |git_tree_parser_and_paths|::UniquePathSliceHeader,
-        entries: @mutable [|git_tree_parser_and_paths|::UniquePathSpanEntry],
-        slots: @mutable [u64],
-        pool: @[u8],
-        rows: @[|git_tree_parser_and_paths|::GitEntrySpanRow],
-        index: u64
-    )
-        requires rows.length >= 18u64 && index <= 18u64
-        crashes? Trap
-        terminates by 18u64 - index
-    {
-        match index >= 18u64 {
-            true -> {},
-            false -> {
-                let row: |git_tree_parser_and_paths|::GitEntrySpanRow = rows[index];
-                assert_true(|tree_objects|::tree_objects_unique_path_slice_insert(header, entries, slots, pool, row.path_offset, row.path_len));
-                insert_18_spans_loop(header, entries, slots, pool, rows, index + 1u64)
-            }
-        };
-    }
+    fill_u64_slice_loop(@mutable dirty_slots[..], 0u64, 2u64);
+    assert_true(!|facade|::tree_objects_unique_path_slice_contains(@dirty_header, @unique_entries[..], @dirty_slots[..], @pool[..], @pool[8u64..15u64]));
 }

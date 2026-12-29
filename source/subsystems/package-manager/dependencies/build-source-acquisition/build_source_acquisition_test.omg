@@ -1,4 +1,4 @@
-use build_source_acquisition.omg;
+use build_source_acquisition.omg as acquisition;
 
 public trait BuildSourceAcquisitionTests {
     machine run()
@@ -9,6 +9,7 @@ machine assert_true(
     condition: bool8
 )
     crashes? Trap
+    ensures condition
 {
     transition condition {
         true -> {},
@@ -18,347 +19,161 @@ machine assert_true(
     }
 }
 
+machine make_coordinate(
+    lineage_id: u64,
+    navigation_id: u64,
+    resolution_id: u64,
+    capture_id: u64
+) -> |acquisition|::SourceCoordinate {
+    |acquisition|::SourceCoordinate {
+        lineage_id: lineage_id,
+        navigation_id: navigation_id,
+        resolution_id: resolution_id,
+        capture_id: capture_id
+    }
+}
+
+machine make_root_request(
+    kind: u8,
+    locator_id: u64,
+    revision_id: u64,
+    selection_kind: |acquisition|::GitSelectionKind,
+    member_id: u64,
+    transport_id: u64
+) -> |acquisition|::PackageRootSourceRequest {
+    |acquisition|::PackageRootSourceRequest {
+        kind: kind,
+        locator_id: locator_id,
+        revision_id: revision_id,
+        selection_kind: selection_kind,
+        member_id: member_id,
+        transport_id: transport_id
+    }
+}
+
+machine make_git_root_request(
+    selection_kind: |acquisition|::GitSelectionKind,
+    member_id: u64,
+    transport_id: u64
+) -> |acquisition|::PackageRootSourceRequest {
+    make_root_request(|acquisition|::ROOT_REQUEST_GIT, 77u64, 99u64, selection_kind, member_id, transport_id)
+}
+
 public machine test_descent_retention_and_custody()
     satisfies BuildSourceAcquisitionTests::run
     crashes? Trap
 {
-    let root: |build_source_acquisition|::SourceCoordinate = |build_source_acquisition|::SourceCoordinate {
-        lineage_id: 1u64,
-        navigation_id: 0u64,
-        resolution_id: 10u64,
-        capture_id: 100u64
-    };
-    let dep_a: |build_source_acquisition|::SourceCoordinate = |build_source_acquisition|::SourceCoordinate {
-        lineage_id: 2u64,
-        navigation_id: 0u64,
-        resolution_id: 20u64,
-        capture_id: 200u64
-    };
-    let dep_a_conflict: |build_source_acquisition|::SourceCoordinate = |build_source_acquisition|::SourceCoordinate {
-        lineage_id: 2u64,
-        navigation_id: 0u64,
-        resolution_id: 20u64,
-        capture_id: 201u64
-    };
-    let dep_b: |build_source_acquisition|::SourceCoordinate = |build_source_acquisition|::SourceCoordinate {
-        lineage_id: 3u64,
-        navigation_id: 1u64,
-        resolution_id: 30u64,
-        capture_id: 300u64
-    };
-    let active: [|build_source_acquisition|::SourceCoordinate; 2] = [root, dep_a];
+    let root: |acquisition|::SourceCoordinate = make_coordinate(1u64, 0u64, 10u64, 100u64);
+    let dependency_alpha: |acquisition|::SourceCoordinate = make_coordinate(2u64, 0u64, 20u64, 200u64);
+    let dependency_alpha_conflict: |acquisition|::SourceCoordinate = make_coordinate(2u64, 0u64, 20u64, 201u64);
+    let dependency_beta: |acquisition|::SourceCoordinate = make_coordinate(3u64, 1u64, 30u64, 300u64);
+    let active: [|acquisition|::SourceCoordinate; 2] = [root, dependency_alpha];
 
-    match |build_source_acquisition|::admit_build_descent(@active[..], dep_a) {
-        |build_source_acquisition|::BuildDescentStatus::CyclicDependency -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |build_source_acquisition|::admit_build_descent(@active[..], dep_b) {
-        |build_source_acquisition|::BuildDescentStatus::Admitted -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    assert_true(|acquisition|::admit_build_descent(@active[..], dependency_alpha) in |acquisition|::BuildDescentStatus::CyclicDependency);
+    assert_true(|acquisition|::admit_build_descent(@active[..], dependency_beta) in |acquisition|::BuildDescentStatus::Admitted);
+    assert_true(|acquisition|::admit_successor(false));
+    assert_true(!|acquisition|::admit_successor(true));
 
-    assert_true(|build_source_acquisition|::admit_successor(false));
-    assert_true(!|build_source_acquisition|::admit_successor(true));
+    assert_true(|acquisition|::verify_reused_capture(dependency_alpha, dependency_alpha) in |acquisition|::ReusedCaptureStatus::Admitted);
+    assert_true(|acquisition|::verify_reused_capture(dependency_alpha, dependency_alpha_conflict) in |acquisition|::ReusedCaptureStatus::CaptureChanged);
+    assert_true(|acquisition|::verify_reused_capture(dependency_alpha, dependency_beta) in |acquisition|::ReusedCaptureStatus::DifferentSource);
 
-    match |build_source_acquisition|::verify_reused_capture(dep_a, dep_a) {
-        |build_source_acquisition|::ReusedCaptureStatus::Admitted -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |build_source_acquisition|::verify_reused_capture(dep_a, dep_a_conflict) {
-        |build_source_acquisition|::ReusedCaptureStatus::CaptureChanged -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |build_source_acquisition|::verify_reused_capture(dep_a, dep_b) {
-        |build_source_acquisition|::ReusedCaptureStatus::DifferentSource -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    mutable retained: [|acquisition|::SourceCoordinate; 2];
+    let foreign: |acquisition|::RetainedInsertOutcome = |acquisition|::retain_root(false, @mutable retained[..], 0u64, root);
+    assert_true(foreign.status in |acquisition|::RetentionStatus::ForeignProjectRoot && foreign.new_count == 0u64);
+    let admitted: |acquisition|::RetainedInsertOutcome = |acquisition|::retain_root(true, @mutable retained[..], 0u64, root);
+    assert_true(admitted.status in |acquisition|::RetentionStatus::RetainedNew && admitted.new_count == 1u64);
+    let inserted: |acquisition|::RetainedInsertOutcome = |acquisition|::retain_source(@mutable retained[..], admitted.new_count, dependency_alpha);
+    assert_true(inserted.status in |acquisition|::RetentionStatus::RetainedNew && inserted.new_count == 2u64);
 
-    mutable retained: [|build_source_acquisition|::SourceCoordinate; 2];
-    let foreign: |build_source_acquisition|::RetainedInsertOutcome = |build_source_acquisition|::retain_root(false, @mutable retained[..], 0, root);
-    assert_true(foreign.status in |build_source_acquisition|::RetentionStatus::ForeignProjectRoot && foreign.new_count == 0);
-    let admitted: |build_source_acquisition|::RetainedInsertOutcome = |build_source_acquisition|::retain_root(true, @mutable retained[..], 0, root);
-    assert_true(admitted.status in |build_source_acquisition|::RetentionStatus::RetainedNew && admitted.new_count == 1);
-    let inserted: |build_source_acquisition|::RetainedInsertOutcome = |build_source_acquisition|::retain_source(
-        @mutable retained[..],
-        admitted.new_count,
-        dep_a
-    );
-    assert_true(inserted.status in |build_source_acquisition|::RetentionStatus::RetainedNew && inserted.new_count == 2);
-    assert_true(|build_source_acquisition|::evaluate_issued_request(false, @retained[..], dep_a_conflict, 1, 1, 0) in |build_source_acquisition|::IssuedRequestStatus::RequesterLacksCustody);
-
-    match |build_source_acquisition|::evaluate_issued_request(true, @retained[..], root, 1u64, 1u64, 0u64) {
-        |build_source_acquisition|::IssuedRequestStatus::ForwardedBindingRequiresSettled -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |build_source_acquisition|::evaluate_issued_request(false, @retained[..], dep_b, 1u64, 1u64, 0u64) {
-        |build_source_acquisition|::IssuedRequestStatus::RequesterLacksCustody -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |build_source_acquisition|::evaluate_issued_request(
-            false,
-            @retained[..],
-            root,
-            |build_source_acquisition|::CLOSURE_DEPENDENCY_REQUEST_LIMIT + 1u64,
-            1u64,
-            0u64
-        ) {
-        |build_source_acquisition|::IssuedRequestStatus::RequestLimitExceeded -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |build_source_acquisition|::evaluate_issued_request(false, @retained[..], root, 1u64, 1u64, 1u64) {
-        |build_source_acquisition|::IssuedRequestStatus::OccurrenceNotIssued -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |build_source_acquisition|::evaluate_issued_request(false, @retained[..], root, 1u64, 1u64, 0u64) {
-        |build_source_acquisition|::IssuedRequestStatus::Admitted -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    assert_true(|acquisition|::evaluate_issued_request(false, @retained[..], dependency_alpha_conflict, 1u64, 1u64, 0u64) in |acquisition|::IssuedRequestStatus::RequesterLacksCustody);
+    assert_true(|acquisition|::evaluate_issued_request(true, @retained[..], root, 1u64, 1u64, 0u64) in |acquisition|::IssuedRequestStatus::ForwardedBindingRequiresSettled);
+    assert_true(|acquisition|::evaluate_issued_request(false, @retained[..], dependency_beta, 1u64, 1u64, 0u64) in |acquisition|::IssuedRequestStatus::RequesterLacksCustody);
+    assert_true(|acquisition|::evaluate_issued_request(false, @retained[..], root, |acquisition|::CLOSURE_DEPENDENCY_REQUEST_LIMIT + 1u64, 1u64, 0u64) in |acquisition|::IssuedRequestStatus::RequestLimitExceeded);
+    assert_true(|acquisition|::evaluate_issued_request(false, @retained[..], root, 1u64, 1u64, 1u64) in |acquisition|::IssuedRequestStatus::OccurrenceNotIssued);
+    assert_true(|acquisition|::evaluate_issued_request(false, @retained[..], root, 1u64, 1u64, 0u64) in |acquisition|::IssuedRequestStatus::Admitted);
 }
 
 public machine test_git_capture_declaration_and_entry_policies()
     satisfies BuildSourceAcquisitionTests::run
     crashes? Trap
 {
-    match |build_source_acquisition|::evaluate_capture_git(|build_source_acquisition|::GitSelectionKind::Root, true, true, true, true, true, true) {
-        |build_source_acquisition|::GitCaptureStatus::SelectionMismatch -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |build_source_acquisition|::evaluate_capture_git(|build_source_acquisition|::GitSelectionKind::NamedMember, true, true, false, true, true, true) {
-        |build_source_acquisition|::GitCaptureStatus::RootMetadataMismatch -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |build_source_acquisition|::evaluate_capture_git(|build_source_acquisition|::GitSelectionKind::NamedMember, true, true, true, true, true, false) {
-        |build_source_acquisition|::GitCaptureStatus::SnapshotContentDrift -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |build_source_acquisition|::evaluate_capture_git(|build_source_acquisition|::GitSelectionKind::NamedMember, true, true, true, true, true, true) {
-        |build_source_acquisition|::GitCaptureStatus::AdmittedMember -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |build_source_acquisition|::evaluate_capture_git(|build_source_acquisition|::GitSelectionKind::Root, false, true, true, true, true, true) {
-        |build_source_acquisition|::GitCaptureStatus::AdmittedRoot -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    assert_true(|acquisition|::evaluate_capture_git(|acquisition|::GitSelectionKind::Root, true, true, true, true, true, true) in |acquisition|::GitCaptureStatus::SelectionMismatch);
+    assert_true(|acquisition|::evaluate_capture_git(|acquisition|::GitSelectionKind::NamedMember, true, true, false, true, true, true) in |acquisition|::GitCaptureStatus::RootMetadataMismatch);
+    assert_true(|acquisition|::evaluate_capture_git(|acquisition|::GitSelectionKind::NamedMember, true, true, true, true, true, false) in |acquisition|::GitCaptureStatus::SnapshotContentDrift);
+    assert_true(|acquisition|::evaluate_capture_git(|acquisition|::GitSelectionKind::NamedMember, true, true, true, true, true, true) in |acquisition|::GitCaptureStatus::AdmittedMember);
+    assert_true(|acquisition|::evaluate_capture_git(|acquisition|::GitSelectionKind::Root, false, true, true, true, true, true) in |acquisition|::GitCaptureStatus::AdmittedRoot);
 
-    match |build_source_acquisition|::evaluate_declare_requests(|build_source_acquisition|::BuildDeclarationKind::Missing, false, false, false, false) {
-        |build_source_acquisition|::DeclareAdmissionStatus::MissingDeclaration -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |build_source_acquisition|::evaluate_declare_requests(|build_source_acquisition|::BuildDeclarationKind::Workspace, false, false, false, false) {
-        |build_source_acquisition|::DeclareAdmissionStatus::WorkspaceCannotOwnProduct -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |build_source_acquisition|::evaluate_declare_requests(|build_source_acquisition|::BuildDeclarationKind::Application, true, true, false, false) {
-        |build_source_acquisition|::DeclareAdmissionStatus::BundledNameOrRoleMismatch -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |build_source_acquisition|::evaluate_declare_requests(|build_source_acquisition|::BuildDeclarationKind::Package, false, false, true, false) {
-        |build_source_acquisition|::DeclareAdmissionStatus::WorkspaceSelectionNameMismatch -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |build_source_acquisition|::evaluate_declare_requests(|build_source_acquisition|::BuildDeclarationKind::Package, true, true, false, false) {
-        |build_source_acquisition|::DeclareAdmissionStatus::Admitted -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    assert_true(|acquisition|::evaluate_declare_requests(|acquisition|::BuildDeclarationKind::Missing, false, false, false, false) in |acquisition|::DeclareAdmissionStatus::MissingDeclaration);
+    assert_true(|acquisition|::evaluate_declare_requests(|acquisition|::BuildDeclarationKind::Workspace, false, false, false, false) in |acquisition|::DeclareAdmissionStatus::WorkspaceCannotOwnProduct);
+    assert_true(|acquisition|::evaluate_declare_requests(|acquisition|::BuildDeclarationKind::Application, true, true, false, false) in |acquisition|::DeclareAdmissionStatus::BundledNameOrRoleMismatch);
+    assert_true(|acquisition|::evaluate_declare_requests(|acquisition|::BuildDeclarationKind::Package, false, false, true, false) in |acquisition|::DeclareAdmissionStatus::WorkspaceSelectionNameMismatch);
+    assert_true(|acquisition|::evaluate_declare_requests(|acquisition|::BuildDeclarationKind::Package, true, true, false, false) in |acquisition|::DeclareAdmissionStatus::Admitted);
 
-    match |build_source_acquisition|::select_entry_file(true) {
-        |build_source_acquisition|::EntryFileKind::BuildOmg -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |build_source_acquisition|::select_entry_file(false) {
-        |build_source_acquisition|::EntryFileKind::MainOmg -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    assert_true(|acquisition|::select_entry_file(true) in |acquisition|::EntryFileKind::BuildOmg);
+    assert_true(|acquisition|::select_entry_file(false) in |acquisition|::EntryFileKind::MainOmg);
 
-    match |build_source_acquisition|::select_registration_name_origin(true, false, false, false) {
-        |build_source_acquisition|::RegistrationNameOrigin::ExplicitAlias -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |build_source_acquisition|::select_registration_name_origin(false, false, false, true) {
-        |build_source_acquisition|::RegistrationNameOrigin::GitLocatorRevisionMember -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |build_source_acquisition|::select_registration_name_origin(false, false, false, false) {
-        |build_source_acquisition|::RegistrationNameOrigin::GitLocatorRevision -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    assert_true(|acquisition|::select_registration_name_origin(true, false, false, false) in |acquisition|::RegistrationNameOrigin::ExplicitAlias);
+    assert_true(|acquisition|::select_registration_name_origin(false, false, false, true) in |acquisition|::RegistrationNameOrigin::GitLocatorRevisionMember);
+    assert_true(|acquisition|::select_registration_name_origin(false, false, false, false) in |acquisition|::RegistrationNameOrigin::GitLocatorRevision);
 }
 
 public machine test_sorted_retained_source_table_fast_path_and_custody()
     satisfies BuildSourceAcquisitionTests::run
     crashes? Trap
 {
-    mutable entries: [|build_source_acquisition|::SourceCoordinate; 16];
+    mutable entries: [|acquisition|::SourceCoordinate; 16];
     mutable count: u64 = 0u64;
 
-    let s_1_0: |build_source_acquisition|::SourceCoordinate = |build_source_acquisition|::SourceCoordinate {
-        lineage_id: 1u64,
-        navigation_id: 0u64,
-        resolution_id: 10u64,
-        capture_id: 100u64
-    };
-    let s_2_1: |build_source_acquisition|::SourceCoordinate = |build_source_acquisition|::SourceCoordinate {
-        lineage_id: 2u64,
-        navigation_id: 1u64,
-        resolution_id: 21u64,
-        capture_id: 201u64
-    };
-    let s_2_0: |build_source_acquisition|::SourceCoordinate = |build_source_acquisition|::SourceCoordinate {
-        lineage_id: 2u64,
-        navigation_id: 0u64,
-        resolution_id: 20u64,
-        capture_id: 200u64
-    };
-    let s_2_0_conflict: |build_source_acquisition|::SourceCoordinate = |build_source_acquisition|::SourceCoordinate {
-        lineage_id: 2u64,
-        navigation_id: 0u64,
-        resolution_id: 20u64,
-        capture_id: 999u64
-    };
-    let s_3_0: |build_source_acquisition|::SourceCoordinate = |build_source_acquisition|::SourceCoordinate {
-        lineage_id: 3u64,
-        navigation_id: 0u64,
-        resolution_id: 30u64,
-        capture_id: 300u64
-    };
+    let source_one_zero: |acquisition|::SourceCoordinate = make_coordinate(1u64, 0u64, 10u64, 100u64);
+    let source_two_one: |acquisition|::SourceCoordinate = make_coordinate(2u64, 1u64, 21u64, 201u64);
+    let source_two_zero: |acquisition|::SourceCoordinate = make_coordinate(2u64, 0u64, 20u64, 200u64);
+    let source_two_zero_conflict: |acquisition|::SourceCoordinate = make_coordinate(2u64, 0u64, 20u64, 999u64);
+    let source_three_zero: |acquisition|::SourceCoordinate = make_coordinate(3u64, 0u64, 30u64, 300u64);
 
     // Ascending inserts hit O(1) tail fast path.
-    let retain_source_result: |build_source_acquisition|::RetainedInsertOutcome = |build_source_acquisition|::retain_source(@mutable entries[..], count, s_1_0);
-    match retain_source_result.status {
-        |build_source_acquisition|::RetentionStatus::RetainedNew -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    assert_true(retain_source_result.slot_index == 0u64);
-    count = retain_source_result.new_count;
+    let first_insert: |acquisition|::RetainedInsertOutcome = |acquisition|::retain_source(@mutable entries[..], count, source_one_zero);
+    assert_true(first_insert.status in |acquisition|::RetentionStatus::RetainedNew && first_insert.slot_index == 0u64);
+    count = first_insert.new_count;
 
-    let retain_source_result_2: |build_source_acquisition|::RetainedInsertOutcome = |build_source_acquisition|::retain_source(
-        @mutable entries[..],
-        count,
-        s_2_1
-    );
-    match retain_source_result_2.status {
-        |build_source_acquisition|::RetentionStatus::RetainedNew -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    assert_true(retain_source_result_2.slot_index == 1u64);
-    count = retain_source_result_2.new_count;
+    let second_insert: |acquisition|::RetainedInsertOutcome = |acquisition|::retain_source(@mutable entries[..], count, source_two_one);
+    assert_true(second_insert.status in |acquisition|::RetentionStatus::RetainedNew && second_insert.slot_index == 1u64);
+    count = second_insert.new_count;
 
     // Out-of-order insert (lineage=2, nav=0) shifts (2, 1) right and lands at slot 1.
-    let retained_insert_outcome: |build_source_acquisition|::RetainedInsertOutcome = |build_source_acquisition|::retain_source(
-        @mutable entries[..],
-        count,
-        s_2_0
-    );
-    match retained_insert_outcome.status {
-        |build_source_acquisition|::RetentionStatus::RetainedNew -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    assert_true(retained_insert_outcome.slot_index == 1u64);
-    count = retained_insert_outcome.new_count;
+    let shifted_insert: |acquisition|::RetainedInsertOutcome = |acquisition|::retain_source(@mutable entries[..], count, source_two_zero);
+    assert_true(shifted_insert.status in |acquisition|::RetentionStatus::RetainedNew && shifted_insert.slot_index == 1u64);
+    count = shifted_insert.new_count;
 
-    // Matching reuse and conflicting content detection.
-    let reuse: |build_source_acquisition|::RetainedInsertOutcome = |build_source_acquisition|::retain_source(@mutable entries[..], count, s_2_0);
-    match reuse.status {
-        |build_source_acquisition|::RetentionStatus::ReusedMatching -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    assert_true(reuse.slot_index == 1u64 && reuse.new_count == 3u64);
+    // Matching reuse, conflicting content detection, and full-slice refusal.
+    let reuse: |acquisition|::RetainedInsertOutcome = |acquisition|::retain_source(@mutable entries[..], count, source_two_zero);
+    assert_true(reuse.status in |acquisition|::RetentionStatus::ReusedMatching && reuse.slot_index == 1u64 && reuse.new_count == 3u64);
 
-    let conflict: |build_source_acquisition|::RetainedInsertOutcome = |build_source_acquisition|::retain_source(@mutable entries[..], count, s_2_0_conflict);
-    match conflict.status {
-        |build_source_acquisition|::RetentionStatus::ConflictingContent -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    assert_true(conflict.slot_index == 1u64);
+    let conflict: |acquisition|::RetainedInsertOutcome = |acquisition|::retain_source(@mutable entries[..], count, source_two_zero_conflict);
+    assert_true(conflict.status in |acquisition|::RetentionStatus::ConflictingContent && conflict.slot_index == 1u64);
 
-    // A full slice refuses insertion even with spare package budget.
-    let limited: |build_source_acquisition|::RetainedInsertOutcome = |build_source_acquisition|::retain_source(@mutable entries[..3], 3, s_3_0);
-    match limited.status {
-        |build_source_acquisition|::RetentionStatus::PackageLimitExceeded -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    let limited: |acquisition|::RetainedInsertOutcome = |acquisition|::retain_source(@mutable entries[..3], 3u64, source_three_zero);
+    assert_true(limited.status in |acquisition|::RetentionStatus::PackageLimitExceeded);
 
     // Exact custody check matches resolution+capture via sorted lookup.
-    assert_true(|build_source_acquisition|::has_exact_custody(@entries[..], count, s_1_0));
-    assert_true(|build_source_acquisition|::has_exact_custody(@entries[..], count, s_2_0));
-    assert_true(|build_source_acquisition|::has_exact_custody(@entries[..], count, s_2_1));
-    assert_true(!|build_source_acquisition|::has_exact_custody(@entries[..], count, s_2_0_conflict));
-    assert_true(!|build_source_acquisition|::has_exact_custody(@entries[..], count, s_3_0));
+    assert_true(|acquisition|::has_exact_custody(@entries[..], count, source_one_zero));
+    assert_true(|acquisition|::has_exact_custody(@entries[..], count, source_two_zero));
+    assert_true(|acquisition|::has_exact_custody(@entries[..], count, source_two_one));
+    assert_true(!|acquisition|::has_exact_custody(@entries[..], count, source_two_zero_conflict));
+    assert_true(!|acquisition|::has_exact_custody(@entries[..], count, source_three_zero));
 }
 
 machine fill_sources(
-    entries: @mutable [|build_source_acquisition|::SourceCoordinate],
-    next: u64
+    entries: @mutable [|acquisition|::SourceCoordinate],
+    next_index: u64
 )
-    requires next <= entries.length
-    terminates by entries.length - next
+    requires next_index <= entries.length
+    terminates by entries.length - next_index
 {
-    match next < entries.length {
+    match next_index < entries.length {
         true -> {
-            entries[next] = |build_source_acquisition|::SourceCoordinate { lineage_id: next, .. };
-            fill_sources(entries, next + 1)
+            entries[next_index] = |acquisition|::SourceCoordinate { lineage_id: next_index, .. };
+            fill_sources(entries, next_index + 1u64)
         },
         false -> {}
     };
@@ -368,374 +183,317 @@ public machine test_retained_source_table_crosses_old_closure_limit()
     satisfies BuildSourceAcquisitionTests::run
     crashes? Trap
 {
-    mutable entries: [|build_source_acquisition|::SourceCoordinate; 2049];
-    fill_sources(@mutable entries[..], 0);
-    let extra: |build_source_acquisition|::SourceCoordinate = |build_source_acquisition|::SourceCoordinate { lineage_id: 3000, .. };
-    let short: |build_source_acquisition|::RetainedInsertOutcome = |build_source_acquisition|::retain_source(@mutable entries[..1024], 1024, extra);
-    assert_true(short.status in |build_source_acquisition|::RetentionStatus::PackageLimitExceeded && short.new_count == 1024);
-    let last: |build_source_acquisition|::RetainedInsertOutcome = |build_source_acquisition|::retain_source(@mutable entries[..], 2047, extra);
-    assert_true(last.status in |build_source_acquisition|::RetentionStatus::RetainedNew && last.new_count == 2048);
-    let middle: |build_source_acquisition|::SourceCoordinate = |build_source_acquisition|::SourceCoordinate { lineage_id: 1750, .. };
-    let reuse: |build_source_acquisition|::RetainedInsertOutcome = |build_source_acquisition|::retain_source(@mutable entries[..], 2048, middle);
-    assert_true(reuse.status in |build_source_acquisition|::RetentionStatus::ReusedMatching && reuse.slot_index == 1750);
-    let beyond: |build_source_acquisition|::SourceCoordinate = entries[2048];
-    let refused: |build_source_acquisition|::RetainedInsertOutcome = |build_source_acquisition|::retain_source(@mutable entries[..], 2048, beyond);
-    assert_true(refused.status in |build_source_acquisition|::RetentionStatus::PackageLimitExceeded && refused.new_count == 2048);
-    assert_true(|build_source_acquisition|::has_exact_custody(@entries[..], 2048, extra));
+    mutable entries: [|acquisition|::SourceCoordinate; 2049];
+    fill_sources(@mutable entries[..], 0u64);
+    let extra: |acquisition|::SourceCoordinate = |acquisition|::SourceCoordinate { lineage_id: 3000u64, .. };
+    let short_insert: |acquisition|::RetainedInsertOutcome = |acquisition|::retain_source(@mutable entries[..1024], 1024u64, extra);
+    assert_true(short_insert.status in |acquisition|::RetentionStatus::PackageLimitExceeded && short_insert.new_count == 1024u64);
+    let last_insert: |acquisition|::RetainedInsertOutcome = |acquisition|::retain_source(@mutable entries[..], 2047u64, extra);
+    assert_true(last_insert.status in |acquisition|::RetentionStatus::RetainedNew && last_insert.new_count == 2048u64);
+    let middle: |acquisition|::SourceCoordinate = |acquisition|::SourceCoordinate { lineage_id: 1750u64, .. };
+    let reuse: |acquisition|::RetainedInsertOutcome = |acquisition|::retain_source(@mutable entries[..], 2048u64, middle);
+    assert_true(reuse.status in |acquisition|::RetentionStatus::ReusedMatching && reuse.slot_index == 1750u64);
+    let beyond: |acquisition|::SourceCoordinate = entries[2048];
+    let refused: |acquisition|::RetainedInsertOutcome = |acquisition|::retain_source(@mutable entries[..], 2048u64, beyond);
+    assert_true(refused.status in |acquisition|::RetentionStatus::PackageLimitExceeded && refused.new_count == 2048u64);
+    assert_true(|acquisition|::has_exact_custody(@entries[..], 2048u64, extra));
 }
 
 public machine test_fail_closed_unsorted_table_and_resolution_drift()
     satisfies BuildSourceAcquisitionTests::run
     crashes? Trap
 {
-    let left: |build_source_acquisition|::SourceCoordinate = |build_source_acquisition|::SourceCoordinate {
-        lineage_id: 1u64,
-        navigation_id: 0u64,
-        resolution_id: 10u64,
-        capture_id: 100u64
-    };
-    let a_new_resolution: |build_source_acquisition|::SourceCoordinate = |build_source_acquisition|::SourceCoordinate {
-        lineage_id: 1u64,
-        navigation_id: 0u64,
-        resolution_id: 11u64,
-        capture_id: 100u64
-    };
-    let right: |build_source_acquisition|::SourceCoordinate = |build_source_acquisition|::SourceCoordinate {
-        lineage_id: 2u64,
-        navigation_id: 0u64,
-        resolution_id: 20u64,
-        capture_id: 200u64
-    };
-    let count: |build_source_acquisition|::SourceCoordinate = |build_source_acquisition|::SourceCoordinate {
-        lineage_id: 3u64,
-        navigation_id: 0u64,
-        resolution_id: 30u64,
-        capture_id: 300u64
-    };
+    let left: |acquisition|::SourceCoordinate = make_coordinate(1u64, 0u64, 10u64, 100u64);
+    let left_new_resolution: |acquisition|::SourceCoordinate = make_coordinate(1u64, 0u64, 11u64, 100u64);
+    let right: |acquisition|::SourceCoordinate = make_coordinate(2u64, 0u64, 20u64, 200u64);
+    let third: |acquisition|::SourceCoordinate = make_coordinate(3u64, 0u64, 30u64, 300u64);
 
     // Resolution drift with identical capture_id must be rejected as CaptureChanged.
-    assert_true(|build_source_acquisition|::verify_reused_capture(left, a_new_resolution) in |build_source_acquisition|::ReusedCaptureStatus::CaptureChanged);
+    assert_true(|acquisition|::verify_reused_capture(left, left_new_resolution) in |acquisition|::ReusedCaptureStatus::CaptureChanged);
 
     // Unsorted retained tables must fail closed on lookup, custody, issued requests, and retain_source without mutating entries.
-    mutable unsorted: [|build_source_acquisition|::SourceCoordinate; 3] = [right, left, count];
-    let lookup_unsorted: |build_source_acquisition|::RetainedSourceLookup = |build_source_acquisition|::lookup_source(@unsorted[..], 2u64, left);
+    mutable unsorted: [|acquisition|::SourceCoordinate; 3] = [right, left, third];
+    let lookup_unsorted: |acquisition|::RetainedSourceLookup = |acquisition|::lookup_source(@unsorted[..], 2u64, left);
     assert_true(!lookup_unsorted.found && lookup_unsorted.slot_index == 2u64);
-    assert_true(!|build_source_acquisition|::has_exact_custody(@unsorted[..], 2u64, left));
-    assert_true(|build_source_acquisition|::evaluate_issued_request(false, @unsorted[..2], left, 1u64, 1u64, 0u64) in |build_source_acquisition|::IssuedRequestStatus::RequesterLacksCustody);
+    assert_true(!|acquisition|::has_exact_custody(@unsorted[..], 2u64, left));
+    assert_true(|acquisition|::evaluate_issued_request(false, @unsorted[..2], left, 1u64, 1u64, 0u64) in |acquisition|::IssuedRequestStatus::RequesterLacksCustody);
 
-    let insert_unsorted: |build_source_acquisition|::RetainedInsertOutcome = |build_source_acquisition|::retain_source(@mutable unsorted[..], 2u64, count);
-    assert_true(insert_unsorted.status in |build_source_acquisition|::RetentionStatus::ConflictingContent);
-    assert_true(insert_unsorted.new_count == 2u64 && insert_unsorted.slot_index == 2u64);
-    assert_true(|build_source_acquisition|::exact_custody_match(unsorted[0u64], right) && |build_source_acquisition|::exact_custody_match(unsorted[1u64], left));
+    let insert_unsorted: |acquisition|::RetainedInsertOutcome = |acquisition|::retain_source(@mutable unsorted[..], 2u64, third);
+    assert_true(insert_unsorted.status in |acquisition|::RetentionStatus::ConflictingContent && insert_unsorted.new_count == 2u64 && insert_unsorted.slot_index == 2u64);
+    assert_true(|acquisition|::exact_custody_match(unsorted[0u64], right) && |acquisition|::exact_custody_match(unsorted[1u64], left));
 
     // Duplicate source keys violate strict ordering and must fail closed too.
-    mutable duplicate: [|build_source_acquisition|::SourceCoordinate; 3] = [left, left, count];
-    assert_true(!|build_source_acquisition|::has_exact_custody(@duplicate[..], 2u64, left));
-    let insert_dup: |build_source_acquisition|::RetainedInsertOutcome = |build_source_acquisition|::retain_source(@mutable duplicate[..], 2u64, count);
-    assert_true(insert_dup.status in |build_source_acquisition|::RetentionStatus::ConflictingContent && insert_dup.new_count == 2u64);
+    mutable duplicate: [|acquisition|::SourceCoordinate; 3] = [left, left, third];
+    assert_true(!|acquisition|::has_exact_custody(@duplicate[..], 2u64, left));
+    let insert_duplicate: |acquisition|::RetainedInsertOutcome = |acquisition|::retain_source(@mutable duplicate[..], 2u64, third);
+    assert_true(insert_duplicate.status in |acquisition|::RetentionStatus::ConflictingContent && insert_duplicate.new_count == 2u64);
 }
 
 public machine test_pre_captured_retention_and_parallel_wave_rules()
     satisfies BuildSourceAcquisitionTests::run
     crashes? Trap
 {
-    let dep_a: |build_source_acquisition|::SourceCoordinate = |build_source_acquisition|::SourceCoordinate {
-        lineage_id: 10u64,
-        navigation_id: 1u64,
-        resolution_id: 100u64,
-        capture_id: 1000u64
-    };
-    let dep_a_conflict: |build_source_acquisition|::SourceCoordinate = |build_source_acquisition|::SourceCoordinate {
-        lineage_id: 10u64,
-        navigation_id: 1u64,
-        resolution_id: 100u64,
-        capture_id: 1001u64
-    };
-    mutable entries: [|build_source_acquisition|::SourceCoordinate; 4];
+    let dependency_alpha: |acquisition|::SourceCoordinate = make_coordinate(10u64, 1u64, 100u64, 1000u64);
+    let dependency_alpha_conflict: |acquisition|::SourceCoordinate = make_coordinate(10u64, 1u64, 100u64, 1001u64);
+    mutable entries: [|acquisition|::SourceCoordinate; 4];
 
     // 1. Locked acquisition refuses pre-captured retention without mutating table.
-    let locked_refused: |build_source_acquisition|::RetainedInsertOutcome = |build_source_acquisition|::retain_pre_captured(
-        true,
-        @mutable entries[..],
-        0u64,
-        dep_a
-    );
-    assert_true(locked_refused.status in |build_source_acquisition|::RetentionStatus::LockedAcquisitionRefused && locked_refused.new_count == 0u64);
+    let locked_refused: |acquisition|::RetainedInsertOutcome = |acquisition|::retain_pre_captured(true, @mutable entries[..], 0u64, dependency_alpha);
+    assert_true(locked_refused.status in |acquisition|::RetentionStatus::LockedAcquisitionRefused && locked_refused.new_count == 0u64);
 
     // 2. Unlocked acquisition retains new capture, reuses exact diamond capture, and rejects conflicting content.
-    let unlocked_new: |build_source_acquisition|::RetainedInsertOutcome = |build_source_acquisition|::retain_pre_captured(
-        false,
-        @mutable entries[..],
-        0u64,
-        dep_a
-    );
-    assert_true(unlocked_new.status in |build_source_acquisition|::RetentionStatus::RetainedNew && unlocked_new.new_count == 1u64);
-    let diamond_reuse: |build_source_acquisition|::RetainedInsertOutcome = |build_source_acquisition|::retain_pre_captured(
+    let unlocked_new: |acquisition|::RetainedInsertOutcome = |acquisition|::retain_pre_captured(false, @mutable entries[..], 0u64, dependency_alpha);
+    assert_true(unlocked_new.status in |acquisition|::RetentionStatus::RetainedNew && unlocked_new.new_count == 1u64);
+    let diamond_reuse: |acquisition|::RetainedInsertOutcome = |acquisition|::retain_pre_captured(
         false,
         @mutable entries[..],
         unlocked_new.new_count,
-        dep_a
+        dependency_alpha
     );
-    assert_true(diamond_reuse.status in |build_source_acquisition|::RetentionStatus::ReusedMatching && diamond_reuse.new_count == 1u64);
-    let diamond_conflict: |build_source_acquisition|::RetainedInsertOutcome = |build_source_acquisition|::retain_pre_captured(
+    assert_true(diamond_reuse.status in |acquisition|::RetentionStatus::ReusedMatching && diamond_reuse.new_count == 1u64);
+    let diamond_conflict: |acquisition|::RetainedInsertOutcome = |acquisition|::retain_pre_captured(
         false,
         @mutable entries[..],
         unlocked_new.new_count,
-        dep_a_conflict
+        dependency_alpha_conflict
     );
-    assert_true(diamond_conflict.status in |build_source_acquisition|::RetentionStatus::ConflictingContent && diamond_conflict.new_count == 1u64);
+    assert_true(diamond_conflict.status in |acquisition|::RetentionStatus::ConflictingContent && diamond_conflict.new_count == 1u64);
 
     // 3. Wave enqueue eligibility positive & negative twins (#19902).
-    assert_true(|build_source_acquisition|::can_enqueue_pre_executed_wave_request(false, 4u64, true, true, 10u64, true, true, false));
-    assert_true(!|build_source_acquisition|::can_enqueue_pre_executed_wave_request(true, 4u64, true, true, 10u64, true, true, false));
-    assert_true(!|build_source_acquisition|::can_enqueue_pre_executed_wave_request(false, 1u64, true, true, 10u64, true, true, false));
-    assert_true(!|build_source_acquisition|::can_enqueue_pre_executed_wave_request(false, 4u64, false, true, 10u64, true, true, false));
-    assert_true(!|build_source_acquisition|::can_enqueue_pre_executed_wave_request(false, 4u64, true, false, 10u64, true, true, false));
-    assert_true(!|build_source_acquisition|::can_enqueue_pre_executed_wave_request(
-        false,
-        4u64,
-        true,
-        true,
-        |build_source_acquisition|::CLOSURE_PACKAGE_LIMIT,
-        true,
-        true,
-        false
-    ));
-    assert_true(!|build_source_acquisition|::can_enqueue_pre_executed_wave_request(false, 4u64, true, true, 10u64, false, true, false));
-    assert_true(!|build_source_acquisition|::can_enqueue_pre_executed_wave_request(false, 4u64, true, true, 10u64, true, false, false));
-    assert_true(!|build_source_acquisition|::can_enqueue_pre_executed_wave_request(false, 4u64, true, true, 10u64, true, true, true));
+    assert_true(|acquisition|::can_enqueue_pre_executed_wave_request(false, 4u64, true, true, 10u64, true, true, false));
+    assert_true(!|acquisition|::can_enqueue_pre_executed_wave_request(true, 4u64, true, true, 10u64, true, true, false));
+    assert_true(!|acquisition|::can_enqueue_pre_executed_wave_request(false, 1u64, true, true, 10u64, true, true, false));
+    assert_true(!|acquisition|::can_enqueue_pre_executed_wave_request(false, 4u64, false, true, 10u64, true, true, false));
+    assert_true(!|acquisition|::can_enqueue_pre_executed_wave_request(false, 4u64, true, false, 10u64, true, true, false));
+    assert_true(!|acquisition|::can_enqueue_pre_executed_wave_request(false, 4u64, true, true, |acquisition|::CLOSURE_PACKAGE_LIMIT, true, true, false));
+    assert_true(!|acquisition|::can_enqueue_pre_executed_wave_request(false, 4u64, true, true, 10u64, false, true, false));
+    assert_true(!|acquisition|::can_enqueue_pre_executed_wave_request(false, 4u64, true, true, 10u64, true, false, false));
+    assert_true(!|acquisition|::can_enqueue_pre_executed_wave_request(false, 4u64, true, true, 10u64, true, true, true));
 
     // 4. Pre-executed Build commit/discard gate positive & negative twins.
-    assert_true(|build_source_acquisition|::can_commit_pre_executed_build(true, false, true, false, true, true));
-    assert_true(|build_source_acquisition|::can_commit_pre_executed_build(true, false, false, true, true, true));
-    assert_true(!|build_source_acquisition|::can_commit_pre_executed_build(false, false, false, false, true, true));
-    assert_true(!|build_source_acquisition|::can_commit_pre_executed_build(true, true, false, false, true, true));
-    assert_true(!|build_source_acquisition|::can_commit_pre_executed_build(true, false, true, true, true, true));
-    assert_true(!|build_source_acquisition|::can_commit_pre_executed_build(true, false, false, false, false, true));
-    assert_true(!|build_source_acquisition|::can_commit_pre_executed_build(true, false, false, false, true, false));
+    assert_true(|acquisition|::can_commit_pre_executed_build(true, false, true, false, true, true));
+    assert_true(|acquisition|::can_commit_pre_executed_build(true, false, false, true, true, true));
+    assert_true(!|acquisition|::can_commit_pre_executed_build(false, false, false, false, true, true));
+    assert_true(!|acquisition|::can_commit_pre_executed_build(true, true, false, false, true, true));
+    assert_true(!|acquisition|::can_commit_pre_executed_build(true, false, true, true, true, true));
+    assert_true(!|acquisition|::can_commit_pre_executed_build(true, false, false, false, false, true));
+    assert_true(!|acquisition|::can_commit_pre_executed_build(true, false, false, false, true, false));
 }
 
 public machine test_sibling_git_root_selection_retention_and_refusals()
     satisfies BuildSourceAcquisitionTests::run
     crashes? Trap
 {
-    let shared_tree: |build_source_acquisition|::SourceCoordinate = |build_source_acquisition|::SourceCoordinate {
-        lineage_id: 50u64,
-        navigation_id: 1u64,
-        resolution_id: 500u64,
-        capture_id: 5000u64
-    };
-    let shared_tree_drift: |build_source_acquisition|::SourceCoordinate = |build_source_acquisition|::SourceCoordinate {
-        lineage_id: 50u64,
-        navigation_id: 1u64,
-        resolution_id: 500u64,
-        capture_id: 5001u64
-    };
-    let earlier_tree: |build_source_acquisition|::SourceCoordinate = |build_source_acquisition|::SourceCoordinate {
-        lineage_id: 10u64,
-        navigation_id: 0u64,
-        resolution_id: 100u64,
-        capture_id: 1000u64
-    };
-    let primary: |build_source_acquisition|::PackageRootSourceRequest = |build_source_acquisition|::PackageRootSourceRequest {
-        kind: |build_source_acquisition|::ROOT_REQUEST_EXTERNAL_LOCAL,
-        locator_id: 1u64,
-        revision_id: 1u64,
-        selection_kind: |build_source_acquisition|::GitSelectionKind::Root,
-        member_id: 0u64,
-        transport_id: 0u64
-    };
-    let sibling_a: |build_source_acquisition|::PackageRootSourceRequest = |build_source_acquisition|::PackageRootSourceRequest {
-        kind: |build_source_acquisition|::ROOT_REQUEST_GIT,
-        locator_id: 77u64,
-        revision_id: 99u64,
-        selection_kind: |build_source_acquisition|::GitSelectionKind::NamedMember,
-        member_id: 10u64,
-        transport_id: 1u64
-    };
-    let sibling_b: |build_source_acquisition|::PackageRootSourceRequest = |build_source_acquisition|::PackageRootSourceRequest {
-        kind: |build_source_acquisition|::ROOT_REQUEST_GIT,
-        locator_id: 77u64,
-        revision_id: 99u64,
-        selection_kind: |build_source_acquisition|::GitSelectionKind::NamedMember,
-        member_id: 20u64,
-        transport_id: 1u64
-    };
-    let git_root_sel: |build_source_acquisition|::PackageRootSourceRequest = |build_source_acquisition|::PackageRootSourceRequest {
-        kind: |build_source_acquisition|::ROOT_REQUEST_GIT,
-        locator_id: 77u64,
-        revision_id: 99u64,
-        selection_kind: |build_source_acquisition|::GitSelectionKind::Root,
-        member_id: 0u64,
-        transport_id: 1u64
-    };
-    let sibling_b_bad_transport: |build_source_acquisition|::PackageRootSourceRequest = |build_source_acquisition|::PackageRootSourceRequest {
-        kind: |build_source_acquisition|::ROOT_REQUEST_GIT,
-        locator_id: 77u64,
-        revision_id: 99u64,
-        selection_kind: |build_source_acquisition|::GitSelectionKind::NamedMember,
-        member_id: 20u64,
-        transport_id: 2u64
-    };
-    let unknown_member: |build_source_acquisition|::PackageRootSourceRequest = |build_source_acquisition|::PackageRootSourceRequest {
-        kind: |build_source_acquisition|::ROOT_REQUEST_GIT,
-        locator_id: 77u64,
-        revision_id: 99u64,
-        selection_kind: |build_source_acquisition|::GitSelectionKind::NamedMember,
-        member_id: 30u64,
-        transport_id: 1u64
-    };
-    let invalid_kind: |build_source_acquisition|::PackageRootSourceRequest = |build_source_acquisition|::PackageRootSourceRequest {
-        kind: 99u8,
-        locator_id: 77u64,
-        revision_id: 99u64,
-        selection_kind: |build_source_acquisition|::GitSelectionKind::Root,
-        member_id: 0u64,
-        transport_id: 1u64
-    };
-    let earlier_req: |build_source_acquisition|::PackageRootSourceRequest = |build_source_acquisition|::PackageRootSourceRequest {
-        kind: |build_source_acquisition|::ROOT_REQUEST_BUNDLED,
-        locator_id: 5u64,
-        revision_id: 0u64,
-        selection_kind: |build_source_acquisition|::GitSelectionKind::Root,
-        member_id: 0u64,
-        transport_id: 0u64
-    };
+    let shared_tree: |acquisition|::SourceCoordinate = make_coordinate(50u64, 1u64, 500u64, 5000u64);
+    let shared_tree_drift: |acquisition|::SourceCoordinate = make_coordinate(50u64, 1u64, 500u64, 5001u64);
+    let earlier_tree: |acquisition|::SourceCoordinate = make_coordinate(10u64, 0u64, 100u64, 1000u64);
+
+    let primary: |acquisition|::PackageRootSourceRequest = make_root_request(
+        |acquisition|::ROOT_REQUEST_EXTERNAL_LOCAL,
+        1u64,
+        1u64,
+        |acquisition|::GitSelectionKind::Root,
+        0u64,
+        0u64
+    );
+    let sibling_alpha: |acquisition|::PackageRootSourceRequest = make_git_root_request(|acquisition|::GitSelectionKind::NamedMember, 10u64, 1u64);
+    let sibling_beta: |acquisition|::PackageRootSourceRequest = make_git_root_request(|acquisition|::GitSelectionKind::NamedMember, 20u64, 1u64);
+    let git_root_selection: |acquisition|::PackageRootSourceRequest = make_git_root_request(|acquisition|::GitSelectionKind::Root, 0u64, 1u64);
+    let sibling_beta_bad_transport: |acquisition|::PackageRootSourceRequest = make_git_root_request(|acquisition|::GitSelectionKind::NamedMember, 20u64, 2u64);
+    let unknown_member: |acquisition|::PackageRootSourceRequest = make_git_root_request(|acquisition|::GitSelectionKind::NamedMember, 30u64, 1u64);
+    let invalid_kind: |acquisition|::PackageRootSourceRequest = make_root_request(99u8, 77u64, 99u64, |acquisition|::GitSelectionKind::Root, 0u64, 1u64);
+    let earlier_request: |acquisition|::PackageRootSourceRequest = make_root_request(
+        |acquisition|::ROOT_REQUEST_BUNDLED,
+        5u64,
+        0u64,
+        |acquisition|::GitSelectionKind::Root,
+        0u64,
+        0u64
+    );
 
     // Ordering: Bundled < ExternalLocal < Git, and Git Root < NamedMember(10) < NamedMember(20).
-    assert_true(|build_source_acquisition|::compare_root_request(earlier_req, primary) == |build_source_acquisition|::SOURCE_KEY_LESS);
-    assert_true(|build_source_acquisition|::compare_root_request(primary, git_root_sel) == |build_source_acquisition|::SOURCE_KEY_LESS);
-    assert_true(|build_source_acquisition|::compare_root_request(git_root_sel, sibling_a) == |build_source_acquisition|::SOURCE_KEY_LESS);
-    assert_true(|build_source_acquisition|::compare_root_request(sibling_a, sibling_b) == |build_source_acquisition|::SOURCE_KEY_LESS);
-    assert_true(|build_source_acquisition|::compare_root_request(sibling_b, sibling_b_bad_transport) == |build_source_acquisition|::SOURCE_KEY_EQUAL);
-    assert_true(!|build_source_acquisition|::root_request_equals(sibling_b, sibling_b_bad_transport));
+    assert_true(|acquisition|::compare_root_request(earlier_request, primary) == |acquisition|::SOURCE_KEY_LESS);
+    assert_true(|acquisition|::compare_root_request(primary, git_root_selection) == |acquisition|::SOURCE_KEY_LESS);
+    assert_true(|acquisition|::compare_root_request(git_root_selection, sibling_alpha) == |acquisition|::SOURCE_KEY_LESS);
+    assert_true(|acquisition|::compare_root_request(sibling_alpha, sibling_beta) == |acquisition|::SOURCE_KEY_LESS);
+    assert_true(|acquisition|::compare_root_request(sibling_beta, sibling_beta_bad_transport) == |acquisition|::SOURCE_KEY_EQUAL);
+    assert_true(!|acquisition|::root_request_equals(sibling_beta, sibling_beta_bad_transport));
 
     // Order 1: A then B sharing captured tree, plus earlier-source shift preserving Source(slot).
-    mutable entries: [|build_source_acquisition|::SourceCoordinate; 8];
-    mutable source_roots: [|build_source_acquisition|::PackageRootSourceRequest; 8];
-    mutable roots: [|build_source_acquisition|::RetainedRoot; 8];
-    let r1: |build_source_acquisition|::RetainedRootInsertOutcome = |build_source_acquisition|::retain_source_with_root(
+    mutable entries: [|acquisition|::SourceCoordinate; 8];
+    mutable source_roots: [|acquisition|::PackageRootSourceRequest; 8];
+    mutable roots: [|acquisition|::RetainedRoot; 8];
+    let retain_first: |acquisition|::RetainedRootInsertOutcome = |acquisition|::retain_source_with_root(
         @mutable entries[..],
         @mutable source_roots[..],
         0u64,
         @mutable roots[..],
         0u64,
         shared_tree,
-        sibling_a
+        sibling_alpha
     );
-    assert_true(r1.status in |build_source_acquisition|::RetentionStatus::RetainedNew && r1.new_source_count == 1u64 && r1.new_root_count == 1u64);
-    let r2: |build_source_acquisition|::RetainedRootInsertOutcome = |build_source_acquisition|::retain_source_with_root(
+    assert_true(retain_first.status in |acquisition|::RetentionStatus::RetainedNew && retain_first.new_source_count == 1u64 && retain_first.new_root_count == 1u64);
+    let retain_second: |acquisition|::RetainedRootInsertOutcome = |acquisition|::retain_source_with_root(
         @mutable entries[..],
         @mutable source_roots[..],
-        r1.new_source_count,
+        retain_first.new_source_count,
         @mutable roots[..],
-        r1.new_root_count,
+        retain_first.new_root_count,
         shared_tree,
-        sibling_b
+        sibling_beta
     );
-    assert_true(r2.status in |build_source_acquisition|::RetentionStatus::ReusedMatching && r2.new_source_count == 1u64 && r2.new_root_count == 2u64);
+    assert_true(retain_second.status in |acquisition|::RetentionStatus::ReusedMatching && retain_second.new_source_count == 1u64 && retain_second.new_root_count == 2u64);
     // Duplicate identical root deduplicates without incrementing root count.
-    let r2_dup: |build_source_acquisition|::RetainedRootInsertOutcome = |build_source_acquisition|::retain_source_with_root(
+    let retain_duplicate: |acquisition|::RetainedRootInsertOutcome = |acquisition|::retain_source_with_root(
         @mutable entries[..],
         @mutable source_roots[..],
-        r2.new_source_count,
+        retain_second.new_source_count,
         @mutable roots[..],
-        r2.new_root_count,
+        retain_second.new_root_count,
         shared_tree,
-        sibling_b
+        sibling_beta
     );
-    assert_true(r2_dup.status in |build_source_acquisition|::RetentionStatus::ReusedMatching && r2_dup.new_root_count == 2u64);
+    assert_true(retain_duplicate.status in |acquisition|::RetentionStatus::ReusedMatching && retain_duplicate.new_root_count == 2u64);
     // Inserting an earlier lineage shifts shared_tree from slot 0 -> 1 and updates RetainedRoot::Source.
-    let r3: |build_source_acquisition|::RetainedRootInsertOutcome = |build_source_acquisition|::retain_source_with_root(
+    let retain_third: |acquisition|::RetainedRootInsertOutcome = |acquisition|::retain_source_with_root(
         @mutable entries[..],
         @mutable source_roots[..],
-        r2_dup.new_source_count,
+        retain_duplicate.new_source_count,
         @mutable roots[..],
-        r2_dup.new_root_count,
+        retain_duplicate.new_root_count,
         earlier_tree,
-        earlier_req
+        earlier_request
     );
-    assert_true(r3.status in |build_source_acquisition|::RetentionStatus::RetainedNew && r3.new_source_count == 2u64 && r3.new_root_count == 3u64);
+    assert_true(retain_third.status in |acquisition|::RetentionStatus::RetainedNew && retain_third.new_source_count == 2u64 && retain_third.new_root_count == 3u64);
 
-    assert_true(|build_source_acquisition|::admit_pending_root(primary, @roots[..], r3.new_root_count, @source_roots[..], r3.new_source_count, primary));
-    assert_true(|build_source_acquisition|::admit_pending_root(primary, @roots[..], r3.new_root_count, @source_roots[..], r3.new_source_count, earlier_req));
-    assert_true(|build_source_acquisition|::admit_pending_root(primary, @roots[..], r3.new_root_count, @source_roots[..], r3.new_source_count, sibling_a));
-    assert_true(|build_source_acquisition|::admit_pending_root(primary, @roots[..], r3.new_root_count, @source_roots[..], r3.new_source_count, sibling_b));
-    assert_true(!|build_source_acquisition|::admit_pending_root(
+    assert_true(|acquisition|::admit_pending_root(primary, @roots[..], retain_third.new_root_count, @source_roots[..], retain_third.new_source_count, primary));
+    assert_true(|acquisition|::admit_pending_root(
         primary,
         @roots[..],
-        r3.new_root_count,
+        retain_third.new_root_count,
         @source_roots[..],
-        r3.new_source_count,
-        sibling_b_bad_transport
+        retain_third.new_source_count,
+        earlier_request
     ));
-    assert_true(!|build_source_acquisition|::admit_pending_root(primary, @roots[..], r3.new_root_count, @source_roots[..], r3.new_source_count, unknown_member));
-    assert_true(!|build_source_acquisition|::admit_pending_root(primary, @roots[..], r3.new_root_count, @source_roots[..], r3.new_source_count, invalid_kind));
+    assert_true(|acquisition|::admit_pending_root(
+        primary,
+        @roots[..],
+        retain_third.new_root_count,
+        @source_roots[..],
+        retain_third.new_source_count,
+        sibling_alpha
+    ));
+    assert_true(|acquisition|::admit_pending_root(
+        primary,
+        @roots[..],
+        retain_third.new_root_count,
+        @source_roots[..],
+        retain_third.new_source_count,
+        sibling_beta
+    ));
+    assert_true(!|acquisition|::admit_pending_root(
+        primary,
+        @roots[..],
+        retain_third.new_root_count,
+        @source_roots[..],
+        retain_third.new_source_count,
+        sibling_beta_bad_transport
+    ));
+    assert_true(!|acquisition|::admit_pending_root(
+        primary,
+        @roots[..],
+        retain_third.new_root_count,
+        @source_roots[..],
+        retain_third.new_source_count,
+        unknown_member
+    ));
+    assert_true(!|acquisition|::admit_pending_root(
+        primary,
+        @roots[..],
+        retain_third.new_root_count,
+        @source_roots[..],
+        retain_third.new_source_count,
+        invalid_kind
+    ));
 
     // Negative twins on reuse: transport mismatch, conflicting capture, and invalid kind fail closed.
-    let bad_tx: |build_source_acquisition|::RetainedRootInsertOutcome = |build_source_acquisition|::retain_source_with_root(
+    let bad_transport: |acquisition|::RetainedRootInsertOutcome = |acquisition|::retain_source_with_root(
         @mutable entries[..],
         @mutable source_roots[..],
-        r3.new_source_count,
+        retain_third.new_source_count,
         @mutable roots[..],
-        r3.new_root_count,
+        retain_third.new_root_count,
         shared_tree,
-        sibling_b_bad_transport
+        sibling_beta_bad_transport
     );
-    assert_true(bad_tx.status in |build_source_acquisition|::RetentionStatus::ConflictingContent && bad_tx.new_root_count == r3.new_root_count);
-    let bad_cap: |build_source_acquisition|::RetainedRootInsertOutcome = |build_source_acquisition|::retain_source_with_root(
+    assert_true(bad_transport.status in |acquisition|::RetentionStatus::ConflictingContent && bad_transport.new_root_count == retain_third.new_root_count);
+    let bad_capture: |acquisition|::RetainedRootInsertOutcome = |acquisition|::retain_source_with_root(
         @mutable entries[..],
         @mutable source_roots[..],
-        r3.new_source_count,
+        retain_third.new_source_count,
         @mutable roots[..],
-        r3.new_root_count,
+        retain_third.new_root_count,
         shared_tree_drift,
-        sibling_b
+        sibling_beta
     );
-    assert_true(bad_cap.status in |build_source_acquisition|::RetentionStatus::ConflictingContent && bad_cap.new_root_count == r3.new_root_count);
-    let bad_kind: |build_source_acquisition|::RetainedRootInsertOutcome = |build_source_acquisition|::retain_source_with_root(
+    assert_true(bad_capture.status in |acquisition|::RetentionStatus::ConflictingContent && bad_capture.new_root_count == retain_third.new_root_count);
+    let bad_kind: |acquisition|::RetainedRootInsertOutcome = |acquisition|::retain_source_with_root(
         @mutable entries[..],
         @mutable source_roots[..],
-        r3.new_source_count,
+        retain_third.new_source_count,
         @mutable roots[..],
-        r3.new_root_count,
+        retain_third.new_root_count,
         shared_tree,
         invalid_kind
     );
-    assert_true(bad_kind.status in |build_source_acquisition|::RetentionStatus::ForeignProjectRoot && bad_kind.new_root_count == r3.new_root_count);
+    assert_true(bad_kind.status in |acquisition|::RetentionStatus::ForeignProjectRoot && bad_kind.new_root_count == retain_third.new_root_count);
 
     // Order 2: B then A sharing captured tree also admits both siblings and refuses unknown member.
-    mutable entries_ba: [|build_source_acquisition|::SourceCoordinate; 4];
-    mutable source_roots_ba: [|build_source_acquisition|::PackageRootSourceRequest; 4];
-    mutable roots_ba: [|build_source_acquisition|::RetainedRoot; 4];
-    let b1: |build_source_acquisition|::RetainedRootInsertOutcome = |build_source_acquisition|::retain_source_with_root(
-        @mutable entries_ba[..],
-        @mutable source_roots_ba[..],
+    mutable entries_reverse: [|acquisition|::SourceCoordinate; 4];
+    mutable source_roots_reverse: [|acquisition|::PackageRootSourceRequest; 4];
+    mutable roots_reverse: [|acquisition|::RetainedRoot; 4];
+    let beta_first: |acquisition|::RetainedRootInsertOutcome = |acquisition|::retain_source_with_root(
+        @mutable entries_reverse[..],
+        @mutable source_roots_reverse[..],
         0u64,
-        @mutable roots_ba[..],
+        @mutable roots_reverse[..],
         0u64,
         shared_tree,
-        sibling_b
+        sibling_beta
     );
-    let a2: |build_source_acquisition|::RetainedRootInsertOutcome = |build_source_acquisition|::retain_source_with_root(
-        @mutable entries_ba[..],
-        @mutable source_roots_ba[..],
-        b1.new_source_count,
-        @mutable roots_ba[..],
-        b1.new_root_count,
+    let alpha_second: |acquisition|::RetainedRootInsertOutcome = |acquisition|::retain_source_with_root(
+        @mutable entries_reverse[..],
+        @mutable source_roots_reverse[..],
+        beta_first.new_source_count,
+        @mutable roots_reverse[..],
+        beta_first.new_root_count,
         shared_tree,
-        sibling_a
+        sibling_alpha
     );
-    assert_true(b1.status in |build_source_acquisition|::RetentionStatus::RetainedNew && a2.status in |build_source_acquisition|::RetentionStatus::ReusedMatching
-        && a2.new_root_count == 2u64);
-    assert_true(|build_source_acquisition|::admit_pending_root(primary, @roots_ba[..], a2.new_root_count, @source_roots_ba[..], a2.new_source_count, sibling_a));
-    assert_true(|build_source_acquisition|::admit_pending_root(primary, @roots_ba[..], a2.new_root_count, @source_roots_ba[..], a2.new_source_count, sibling_b));
-    assert_true(!|build_source_acquisition|::admit_pending_root(
+    assert_true(beta_first.status in |acquisition|::RetentionStatus::RetainedNew && alpha_second.status in |acquisition|::RetentionStatus::ReusedMatching
+        && alpha_second.new_root_count == 2u64);
+    assert_true(|acquisition|::admit_pending_root(
         primary,
-        @roots_ba[..],
-        a2.new_root_count,
-        @source_roots_ba[..],
-        a2.new_source_count,
+        @roots_reverse[..],
+        alpha_second.new_root_count,
+        @source_roots_reverse[..],
+        alpha_second.new_source_count,
+        sibling_alpha
+    ));
+    assert_true(|acquisition|::admit_pending_root(
+        primary,
+        @roots_reverse[..],
+        alpha_second.new_root_count,
+        @source_roots_reverse[..],
+        alpha_second.new_source_count,
+        sibling_beta
+    ));
+    assert_true(!|acquisition|::admit_pending_root(
+        primary,
+        @roots_reverse[..],
+        alpha_second.new_root_count,
+        @source_roots_reverse[..],
+        alpha_second.new_source_count,
         unknown_member
     ));
 }

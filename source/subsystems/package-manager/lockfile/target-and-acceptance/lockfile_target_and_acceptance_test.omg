@@ -1,6 +1,6 @@
-use occurrence_and_acceptance.omg;
-use lockfile_target_validation.omg;
-use target_and_acceptance.omg;
+use occurrence_and_acceptance.omg as acceptance;
+use lockfile_target_validation.omg as validation;
+use target_and_acceptance.omg as facade;
 
 public trait LockfileTargetAndAcceptanceTests {
     machine run()
@@ -8,11 +8,12 @@ public trait LockfileTargetAndAcceptanceTests {
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
+    ensures condition
 {
-    transition (cond) {
+    transition (condition) {
         true -> {},
         false -> {
             crash Trap;
@@ -20,12 +21,81 @@ machine assert_true(
     }
 }
 
-machine empty_nb(
-) -> |occurrence_and_acceptance|::NativeBindingRow {
-    |occurrence_and_acceptance|::NativeBindingRow {
-        target_name_id: 0u64,
-        supplier_package_id: 0u64,
-        eval_valid: 1u64
+machine make_native_binding(
+    target_name_id: u64,
+    supplier_package_id: u64,
+    eval_valid: u64
+) -> |acceptance|::NativeBindingRow {
+    |acceptance|::NativeBindingRow {
+        target_name_id: target_name_id,
+        supplier_package_id: supplier_package_id,
+        eval_valid: eval_valid
+    }
+}
+
+machine make_acceptance_row(
+    kind: u64,
+    key_id: u64,
+    text_hash: u64
+) -> |acceptance|::AcceptanceRow {
+    |acceptance|::AcceptanceRow { kind: kind, key_id: key_id, text_hash: text_hash }
+}
+
+machine make_policy_occurrence(
+    package_id: u64,
+    target_id: u64,
+    purpose: u64,
+    has_build_exec_profile: u64,
+    build_exec_profile_id: u64,
+    native_binding_offset: u64,
+    native_binding_count: u64,
+    semantic_binding_offset: u64,
+    semantic_binding_count: u64
+) -> |acceptance|::PolicyOccurrenceInfo {
+    |acceptance|::PolicyOccurrenceInfo {
+        acceptance_package_id: package_id,
+        acceptance_target_id: target_id,
+        context_purpose: purpose,
+        context_target_id: target_id,
+        has_build_exec_profile: has_build_exec_profile,
+        build_exec_profile_id: build_exec_profile_id,
+        native_binding_offset: native_binding_offset,
+        native_binding_count: native_binding_count,
+        semantic_binding_offset: semantic_binding_offset,
+        semantic_binding_count: semantic_binding_count
+    }
+}
+
+machine make_target_summary(
+    target_identity: u64,
+    source_graph_hash: u64,
+    package_count: u64,
+    dependency_request_count: u64,
+    authored_request_sum: u64,
+    decision_count: u64
+) -> |validation|::LockTargetSummary {
+    |validation|::LockTargetSummary {
+        target_identity: target_identity,
+        source_graph_hash: source_graph_hash,
+        pkg_count: package_count,
+        dep_request_count: dependency_request_count,
+        authored_request_sum: authored_request_sum,
+        decision_count: decision_count,
+        target_valid: 1u64
+    }
+}
+
+machine make_lock_limits(
+    maximum_targets: u64,
+    maximum_packages: u64,
+    maximum_dependency_requests: u64,
+    maximum_decisions: u64
+) -> |validation|::PackageLockLimits {
+    |validation|::PackageLockLimits {
+        maximum_targets: maximum_targets,
+        maximum_packages: maximum_packages,
+        maximum_dependency_requests: maximum_dependency_requests,
+        maximum_decisions: maximum_decisions
     }
 }
 
@@ -34,221 +104,151 @@ public machine test_policy_occurrence_and_acceptance_projection()
     crashes? Trap
 {
     // DomainIssuance requires no initial/update decision or present audit; change audit always true.
-    assert_true(|occurrence_and_acceptance|::row_initial_requires_decision(|occurrence_and_acceptance|::ROW_KIND_DOMAIN_ISSUANCE) == 0u64);
-    assert_true(|occurrence_and_acceptance|::row_update_requires_decision(|occurrence_and_acceptance|::ROW_KIND_DOMAIN_ISSUANCE) == 0u64);
-    assert_true(|occurrence_and_acceptance|::row_audit_recommended_when_present(|occurrence_and_acceptance|::ROW_KIND_DOMAIN_ISSUANCE) == 0u64);
-    assert_true(|occurrence_and_acceptance|::row_audit_recommended_on_change() == 1u64);
-    assert_true(|occurrence_and_acceptance|::row_initial_requires_decision(|occurrence_and_acceptance|::ROW_KIND_CAPABILITY) == 1u64);
-    assert_true(|occurrence_and_acceptance|::row_retained_in_acceptance(|occurrence_and_acceptance|::ROW_KIND_CAPABILITY, 1u64) == 1u64);
-    assert_true(|occurrence_and_acceptance|::row_retained_in_acceptance(|occurrence_and_acceptance|::ROW_KIND_DOMAIN_ISSUANCE, 0u64) == 1u64);
-    assert_true(|occurrence_and_acceptance|::row_retained_in_acceptance(|occurrence_and_acceptance|::ROW_KIND_CAPABILITY, 0u64) == 0u64);
-    assert_true(|occurrence_and_acceptance|::row_retained_in_acceptance(|occurrence_and_acceptance|::ROW_KIND_RUNTIME_CONSENT, 2u64) == 0u64);
+    assert_true(|acceptance|::row_initial_requires_decision(|acceptance|::ROW_KIND_DOMAIN_ISSUANCE) == 0u64);
+    assert_true(|acceptance|::row_update_requires_decision(|acceptance|::ROW_KIND_DOMAIN_ISSUANCE) == 0u64);
+    assert_true(|acceptance|::row_audit_recommended_when_present(|acceptance|::ROW_KIND_DOMAIN_ISSUANCE) == 0u64);
+    assert_true(|acceptance|::row_audit_recommended_on_change() == 1u64);
+    assert_true(|acceptance|::row_initial_requires_decision(|acceptance|::ROW_KIND_CAPABILITY) == 1u64);
+    assert_true(|acceptance|::row_retained_in_acceptance(|acceptance|::ROW_KIND_CAPABILITY, 1u64) == 1u64);
+    assert_true(|acceptance|::row_retained_in_acceptance(|acceptance|::ROW_KIND_DOMAIN_ISSUANCE, 0u64) == 1u64);
+    assert_true(|acceptance|::row_retained_in_acceptance(|acceptance|::ROW_KIND_CAPABILITY, 0u64) == 0u64);
+    assert_true(|acceptance|::row_retained_in_acceptance(|acceptance|::ROW_KIND_RUNTIME_CONSENT, 2u64) == 0u64);
 
-    mutable rows: [|occurrence_and_acceptance|::AcceptanceRow; 4] = [
-        |occurrence_and_acceptance|::AcceptanceRow {
-            kind: |occurrence_and_acceptance|::ROW_KIND_RUNTIME_CONSENT,
-            key_id: 20u64,
-            text_hash: 1u64
-        },
-        |occurrence_and_acceptance|::AcceptanceRow {
-            kind: |occurrence_and_acceptance|::ROW_KIND_DOMAIN_ISSUANCE,
-            key_id: 5u64,
-            text_hash: 2u64
-        },
-        |occurrence_and_acceptance|::AcceptanceRow {
-            kind: |occurrence_and_acceptance|::ROW_KIND_CAPABILITY,
-            key_id: 99u64,
-            text_hash: 3u64
-        },
-        |occurrence_and_acceptance|::AcceptanceRow {
-            kind: |occurrence_and_acceptance|::ROW_KIND_RUNTIME_CONSENT,
-            key_id: 10u64,
-            text_hash: 4u64
-        }
+    mutable rows: [|acceptance|::AcceptanceRow; 4] = [
+        make_acceptance_row(|acceptance|::ROW_KIND_RUNTIME_CONSENT, 20u64, 1u64),
+        make_acceptance_row(|acceptance|::ROW_KIND_DOMAIN_ISSUANCE, 5u64, 2u64),
+        make_acceptance_row(|acceptance|::ROW_KIND_CAPABILITY, 99u64, 3u64),
+        make_acceptance_row(|acceptance|::ROW_KIND_RUNTIME_CONSENT, 10u64, 4u64)
     ];
-    let proj: |occurrence_and_acceptance|::AcceptanceProjectSummary = |occurrence_and_acceptance|::project_acceptance_rows_in_slice(@mutable rows[..], 4u64);
-    assert_true(proj.sort_runs == 1u64);
-    assert_true(proj.runtime_consent_count == 3u64);
-    assert_true(rows[0].kind == |occurrence_and_acceptance|::ROW_KIND_DOMAIN_ISSUANCE);
-    assert_true(rows[1].kind == |occurrence_and_acceptance|::ROW_KIND_CAPABILITY);
-    assert_true(rows[2].kind == |occurrence_and_acceptance|::ROW_KIND_RUNTIME_CONSENT && rows[2].key_id == 10u64);
-    assert_true(rows[3].kind == |occurrence_and_acceptance|::ROW_KIND_RUNTIME_CONSENT && rows[3].key_id == 20u64);
+    let projection: |acceptance|::AcceptanceProjectSummary = |acceptance|::project_acceptance_rows_in_slice(@mutable rows[..], 4u64);
+    assert_true(projection.sort_runs == 1u64 && projection.runtime_consent_count == 3u64);
+    assert_true(rows[0].kind == |acceptance|::ROW_KIND_DOMAIN_ISSUANCE && rows[1].kind == |acceptance|::ROW_KIND_CAPABILITY);
+    assert_true(rows[2].kind == |acceptance|::ROW_KIND_RUNTIME_CONSENT && rows[2].key_id == 10u64);
+    assert_true(rows[3].kind == |acceptance|::ROW_KIND_RUNTIME_CONSENT && rows[3].key_id == 20u64);
 
     // Single-row projection skips sort.
-    let single_proj: |occurrence_and_acceptance|::AcceptanceProjectSummary = |occurrence_and_acceptance|::project_acceptance_rows_in_slice(
-        @mutable rows[..],
-        1u64
-    );
-    assert_true(single_proj.sort_runs == 0u64);
+    let single_projection: |acceptance|::AcceptanceProjectSummary = |acceptance|::project_acceptance_rows_in_slice(@mutable rows[..], 1u64);
+    assert_true(single_projection.sort_runs == 0u64);
 
-    let nbs: [|occurrence_and_acceptance|::NativeBindingRow; 2] = [
-        |occurrence_and_acceptance|::NativeBindingRow {
-            target_name_id: 7u64,
-            supplier_package_id: 100u64,
-            eval_valid: 1u64
-        },
-        |occurrence_and_acceptance|::NativeBindingRow {
-            target_name_id: 7u64,
-            supplier_package_id: 100u64,
-            eval_valid: 0u64
-        }
+    let native_bindings: [|acceptance|::NativeBindingRow; 2] = [
+        make_native_binding(7u64, 100u64, 1u64),
+        make_native_binding(7u64, 100u64, 0u64)
     ];
 
-    let good_prod: |occurrence_and_acceptance|::PolicyOccurrenceInfo = |occurrence_and_acceptance|::PolicyOccurrenceInfo {
-        acceptance_package_id: 100u64,
-        acceptance_target_id: 7u64,
-        context_purpose: |occurrence_and_acceptance|::PURPOSE_PRODUCT,
-        context_target_id: 7u64,
-        has_build_exec_profile: 0u64,
-        build_exec_profile_id: 0u64,
-        native_binding_offset: 0u64,
-        native_binding_count: 1u64,
-        semantic_binding_offset: 0u64,
-        semantic_binding_count: 0u64
-    };
-    assert_true(|occurrence_and_acceptance|::validate_policy_occurrence_in_slice(good_prod, @nbs[..]) == |occurrence_and_acceptance|::LOCK_OK);
+    let good_product: |acceptance|::PolicyOccurrenceInfo = make_policy_occurrence(
+        100u64,
+        7u64,
+        |acceptance|::PURPOSE_PRODUCT,
+        0u64,
+        0u64,
+        0u64,
+        1u64,
+        0u64,
+        0u64
+    );
+    assert_true(|acceptance|::validate_policy_occurrence_in_slice(good_product, @native_bindings[..]) == |acceptance|::LOCK_OK);
 
     // Build occurrence with native bindings rejected immediately in O(1).
-    let bad_build_nb: |occurrence_and_acceptance|::PolicyOccurrenceInfo = |occurrence_and_acceptance|::PolicyOccurrenceInfo {
-        acceptance_package_id: 100u64,
-        acceptance_target_id: 7u64,
-        context_purpose: |occurrence_and_acceptance|::PURPOSE_BUILD,
-        context_target_id: 7u64,
-        has_build_exec_profile: 1u64,
-        build_exec_profile_id: 7u64,
-        native_binding_offset: 0u64,
-        native_binding_count: 1u64,
-        semantic_binding_offset: 0u64,
-        semantic_binding_count: 0u64
-    };
-    assert_true(|occurrence_and_acceptance|::validate_policy_occurrence_in_slice(bad_build_nb, @nbs[..]) == |occurrence_and_acceptance|::ERR_OCCURRENCE_COVERAGE);
+    let bad_build_binding: |acceptance|::PolicyOccurrenceInfo = make_policy_occurrence(
+        100u64,
+        7u64,
+        |acceptance|::PURPOSE_BUILD,
+        1u64,
+        7u64,
+        0u64,
+        1u64,
+        0u64,
+        0u64
+    );
+    assert_true(|acceptance|::validate_policy_occurrence_in_slice(bad_build_binding, @native_bindings[..]) == |acceptance|::ERR_OCCURRENCE_COVERAGE);
 
     // Invalid native binding evaluation rejected.
-    let bad_eval_prod: |occurrence_and_acceptance|::PolicyOccurrenceInfo = |occurrence_and_acceptance|::PolicyOccurrenceInfo {
-        acceptance_package_id: 100u64,
-        acceptance_target_id: 7u64,
-        context_purpose: |occurrence_and_acceptance|::PURPOSE_PRODUCT,
-        context_target_id: 7u64,
-        has_build_exec_profile: 0u64,
-        build_exec_profile_id: 0u64,
-        native_binding_offset: 0u64,
-        native_binding_count: 2u64,
-        semantic_binding_offset: 0u64,
-        semantic_binding_count: 0u64
-    };
-    assert_true(|occurrence_and_acceptance|::validate_policy_occurrence_in_slice(bad_eval_prod, @nbs[..]) == |occurrence_and_acceptance|::ERR_OCCURRENCE_COVERAGE);
+    let bad_eval_product: |acceptance|::PolicyOccurrenceInfo = make_policy_occurrence(
+        100u64,
+        7u64,
+        |acceptance|::PURPOSE_PRODUCT,
+        0u64,
+        0u64,
+        0u64,
+        2u64,
+        0u64,
+        0u64
+    );
+    assert_true(|acceptance|::validate_policy_occurrence_in_slice(bad_eval_product, @native_bindings[..]) == |acceptance|::ERR_OCCURRENCE_COVERAGE);
 
     // Build occurrence with mismatched execution profile rejected with TargetMismatch.
-    let bad_build_exec: |occurrence_and_acceptance|::PolicyOccurrenceInfo = |occurrence_and_acceptance|::PolicyOccurrenceInfo {
-        acceptance_package_id: 100u64,
-        acceptance_target_id: 7u64,
-        context_purpose: |occurrence_and_acceptance|::PURPOSE_BUILD,
-        context_target_id: 7u64,
-        has_build_exec_profile: 1u64,
-        build_exec_profile_id: 8u64,
-        native_binding_offset: 0u64,
-        native_binding_count: 0u64,
-        semantic_binding_offset: 0u64,
-        semantic_binding_count: 0u64
-    };
-    assert_true(|occurrence_and_acceptance|::validate_policy_occurrence_in_slice(bad_build_exec, @nbs[..]) == |occurrence_and_acceptance|::ERR_TARGET_MISMATCH);
+    let bad_build_execution: |acceptance|::PolicyOccurrenceInfo = make_policy_occurrence(
+        100u64,
+        7u64,
+        |acceptance|::PURPOSE_BUILD,
+        1u64,
+        8u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    );
+    assert_true(|acceptance|::validate_policy_occurrence_in_slice(bad_build_execution, @native_bindings[..]) == |acceptance|::ERR_TARGET_MISMATCH);
 
     // Out-of-bounds native binding offset/count and unknown purpose fail closed.
-    let oob_nb_prod: |occurrence_and_acceptance|::PolicyOccurrenceInfo = |occurrence_and_acceptance|::PolicyOccurrenceInfo {
-        acceptance_package_id: 100u64,
-        acceptance_target_id: 7u64,
-        context_purpose: |occurrence_and_acceptance|::PURPOSE_PRODUCT,
-        context_target_id: 7u64,
-        has_build_exec_profile: 0u64,
-        build_exec_profile_id: 0u64,
-        native_binding_offset: 20u64,
-        native_binding_count: 1u64,
-        semantic_binding_offset: 0u64,
-        semantic_binding_count: 0u64
-    };
-    assert_true(|occurrence_and_acceptance|::validate_policy_occurrence_in_slice(oob_nb_prod, @nbs[..]) == |occurrence_and_acceptance|::ERR_OCCURRENCE_COVERAGE);
-    let bad_purpose: |occurrence_and_acceptance|::PolicyOccurrenceInfo = |occurrence_and_acceptance|::PolicyOccurrenceInfo {
-        acceptance_package_id: 100u64,
-        acceptance_target_id: 7u64,
-        context_purpose: 99u64,
-        context_target_id: 7u64,
-        has_build_exec_profile: 0u64,
-        build_exec_profile_id: 0u64,
-        native_binding_offset: 0u64,
-        native_binding_count: 0u64,
-        semantic_binding_offset: 0u64,
-        semantic_binding_count: 0u64
-    };
-    assert_true(|occurrence_and_acceptance|::validate_policy_occurrence_in_slice(bad_purpose, @nbs[..]) == |occurrence_and_acceptance|::ERR_OCCURRENCE_COVERAGE);
+    let out_of_bounds_product: |acceptance|::PolicyOccurrenceInfo = make_policy_occurrence(
+        100u64,
+        7u64,
+        |acceptance|::PURPOSE_PRODUCT,
+        0u64,
+        0u64,
+        20u64,
+        1u64,
+        0u64,
+        0u64
+    );
+    assert_true(|acceptance|::validate_policy_occurrence_in_slice(out_of_bounds_product, @native_bindings[..]) == |acceptance|::ERR_OCCURRENCE_COVERAGE);
+    let bad_purpose: |acceptance|::PolicyOccurrenceInfo = make_policy_occurrence(100u64, 7u64, 99u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    assert_true(|acceptance|::validate_policy_occurrence_in_slice(bad_purpose, @native_bindings[..]) == |acceptance|::ERR_OCCURRENCE_COVERAGE);
 }
 
 public machine test_lock_target_validation_and_lazy_identity_index()
     satisfies LockfileTargetAndAcceptanceTests::run
     crashes? Trap
 {
-    let catalog_input_row: |lockfile_target_validation|::CatalogInputRow = |lockfile_target_validation|::CatalogInputRow {
-        has_member: 1u64,
-        has_preparation: 0u64
-    };
+    let catalog_input_row: |validation|::CatalogInputRow = |validation|::CatalogInputRow { has_member: 1u64, has_preparation: 0u64 };
     // Precedence check: entry 0 has_preparation=1, entry 1 has_member=0 -> WorkspaceRootInput wins!
-    let bad_cats: [|lockfile_target_validation|::CatalogInputRow; 2] = [
-        |lockfile_target_validation|::CatalogInputRow { has_member: 1u64, has_preparation: 1u64 },
-        |lockfile_target_validation|::CatalogInputRow { has_member: 0u64, has_preparation: 0u64 }
+    let bad_catalogs: [|validation|::CatalogInputRow; 2] = [
+        |validation|::CatalogInputRow { has_member: 1u64, has_preparation: 1u64 },
+        |validation|::CatalogInputRow { has_member: 0u64, has_preparation: 0u64 }
     ];
-    let ok_cats: [|lockfile_target_validation|::CatalogInputRow; 1] = [catalog_input_row];
-    let roster: [|lockfile_target_validation|::RosterSlot; 2] = [
-        |lockfile_target_validation|::RosterSlot {
+    let valid_catalogs: [|validation|::CatalogInputRow; 1] = [catalog_input_row];
+    let roster: [|validation|::RosterSlot; 2] = [
+        |validation|::RosterSlot {
             package_identity: 300u64,
-            purpose: |occurrence_and_acceptance|::PURPOSE_PRODUCT
+            purpose: |acceptance|::PURPOSE_PRODUCT
         },
-        |lockfile_target_validation|::RosterSlot {
+        |validation|::RosterSlot {
             package_identity: 100u64,
-            purpose: |occurrence_and_acceptance|::PURPOSE_BUILD
+            purpose: |acceptance|::PURPOSE_BUILD
         }
     ];
-    let nbs: [|occurrence_and_acceptance|::NativeBindingRow; 1] = [empty_nb()];
+    let native_bindings: [|acceptance|::NativeBindingRow; 1] = [make_native_binding(0u64, 0u64, 1u64)];
     // Unsorted source package identities to prove lazy sort + binary search.
     let source_ids: [u64; 3] = [300u64, 100u64, 200u64];
-    let sbs: [u64; 3] = [200u64, 300u64, 999u64];
+    let semantic_bindings: [u64; 3] = [200u64, 300u64, 999u64];
     mutable scratch: [u64; 3] = [0u64, 0u64, 0u64];
 
     // 1. Occurrences with NO semantic bindings -> 0 identity index builds!
-    let occs_no_sb: [|occurrence_and_acceptance|::PolicyOccurrenceInfo; 2] = [
-        |occurrence_and_acceptance|::PolicyOccurrenceInfo {
-            acceptance_package_id: 300u64,
-            acceptance_target_id: 1u64,
-            context_purpose: |occurrence_and_acceptance|::PURPOSE_PRODUCT,
-            context_target_id: 1u64,
-            has_build_exec_profile: 1u64,
-            build_exec_profile_id: 2u64,
-            native_binding_offset: 0u64,
-            native_binding_count: 0u64,
-            semantic_binding_offset: 0u64,
-            semantic_binding_count: 0u64
-        },
-        |occurrence_and_acceptance|::PolicyOccurrenceInfo {
-            acceptance_package_id: 100u64,
-            acceptance_target_id: 2u64,
-            context_purpose: |occurrence_and_acceptance|::PURPOSE_BUILD,
-            context_target_id: 2u64,
-            has_build_exec_profile: 1u64,
-            build_exec_profile_id: 2u64,
-            native_binding_offset: 0u64,
-            native_binding_count: 0u64,
-            semantic_binding_offset: 0u64,
-            semantic_binding_count: 0u64
-        }
+    let occurrences_without_semantic: [|acceptance|::PolicyOccurrenceInfo; 2] = [
+        make_policy_occurrence(300u64, 1u64, |acceptance|::PURPOSE_PRODUCT, 1u64, 2u64, 0u64, 0u64, 0u64, 0u64),
+        make_policy_occurrence(100u64, 2u64, |acceptance|::PURPOSE_BUILD, 1u64, 2u64, 0u64, 0u64, 0u64, 0u64)
     ];
 
-    let r_cat_prec: |lockfile_target_validation|::LockTargetValidationResult = |lockfile_target_validation|::validate_lock_target_with_scratch(
-        @bad_cats[..],
+    let catalog_precedence_result: |validation|::LockTargetValidationResult = |validation|::validate_lock_target_with_scratch(
+        @bad_catalogs[..],
         2u64,
         @roster[..],
         2u64,
-        @occs_no_sb[..],
+        @occurrences_without_semantic[..],
         2u64,
-        @nbs[..],
-        @sbs[..],
+        @native_bindings[..],
+        @semantic_bindings[..],
         @source_ids[..],
         3u64,
         1u64,
@@ -256,17 +256,17 @@ public machine test_lock_target_validation_and_lazy_identity_index()
         77u64,
         @mutable scratch[..]
     );
-    assert_true(r_cat_prec.status == |occurrence_and_acceptance|::ERR_WORKSPACE_ROOT_INPUT);
+    assert_true(catalog_precedence_result.status == |acceptance|::ERR_WORKSPACE_ROOT_INPUT);
 
-    let r_no_sb: |lockfile_target_validation|::LockTargetValidationResult = |lockfile_target_validation|::validate_lock_target_with_scratch(
-        @ok_cats[..],
+    let no_semantic_result: |validation|::LockTargetValidationResult = |validation|::validate_lock_target_with_scratch(
+        @valid_catalogs[..],
         1u64,
         @roster[..],
         2u64,
-        @occs_no_sb[..],
+        @occurrences_without_semantic[..],
         2u64,
-        @nbs[..],
-        @sbs[..],
+        @native_bindings[..],
+        @semantic_bindings[..],
         @source_ids[..],
         3u64,
         1u64,
@@ -274,46 +274,22 @@ public machine test_lock_target_validation_and_lazy_identity_index()
         77u64,
         @mutable scratch[..]
     );
-    assert_true(r_no_sb.status == |occurrence_and_acceptance|::LOCK_OK);
-    assert_true(r_no_sb.identity_index_builds == 0u64);
-    assert_true(r_no_sb.binding_binary_searches == 0u64);
+    assert_true(no_semantic_result.status == |acceptance|::LOCK_OK && no_semantic_result.identity_index_builds == 0u64 && no_semantic_result.binding_binary_searches == 0u64);
 
     // 2. Occurrences WITH semantic bindings -> index built ONCE and reused across both occurrences!
-    let occs_with_sb: [|occurrence_and_acceptance|::PolicyOccurrenceInfo; 2] = [
-        |occurrence_and_acceptance|::PolicyOccurrenceInfo {
-            acceptance_package_id: 300u64,
-            acceptance_target_id: 1u64,
-            context_purpose: |occurrence_and_acceptance|::PURPOSE_PRODUCT,
-            context_target_id: 1u64,
-            has_build_exec_profile: 1u64,
-            build_exec_profile_id: 2u64,
-            native_binding_offset: 0u64,
-            native_binding_count: 0u64,
-            semantic_binding_offset: 0u64,
-            semantic_binding_count: 1u64
-        },
-        |occurrence_and_acceptance|::PolicyOccurrenceInfo {
-            acceptance_package_id: 100u64,
-            acceptance_target_id: 2u64,
-            context_purpose: |occurrence_and_acceptance|::PURPOSE_BUILD,
-            context_target_id: 2u64,
-            has_build_exec_profile: 1u64,
-            build_exec_profile_id: 2u64,
-            native_binding_offset: 0u64,
-            native_binding_count: 0u64,
-            semantic_binding_offset: 1u64,
-            semantic_binding_count: 1u64
-        }
+    let occurrences_with_semantic: [|acceptance|::PolicyOccurrenceInfo; 2] = [
+        make_policy_occurrence(300u64, 1u64, |acceptance|::PURPOSE_PRODUCT, 1u64, 2u64, 0u64, 0u64, 0u64, 1u64),
+        make_policy_occurrence(100u64, 2u64, |acceptance|::PURPOSE_BUILD, 1u64, 2u64, 0u64, 0u64, 1u64, 1u64)
     ];
-    let r_with_sb: |lockfile_target_validation|::LockTargetValidationResult = |lockfile_target_validation|::validate_lock_target_with_scratch(
-        @ok_cats[..],
+    let with_semantic_result: |validation|::LockTargetValidationResult = |validation|::validate_lock_target_with_scratch(
+        @valid_catalogs[..],
         1u64,
         @roster[..],
         2u64,
-        @occs_with_sb[..],
+        @occurrences_with_semantic[..],
         2u64,
-        @nbs[..],
-        @sbs[..],
+        @native_bindings[..],
+        @semantic_bindings[..],
         @source_ids[..],
         3u64,
         1u64,
@@ -321,35 +297,22 @@ public machine test_lock_target_validation_and_lazy_identity_index()
         77u64,
         @mutable scratch[..]
     );
-    assert_true(r_with_sb.status == |occurrence_and_acceptance|::LOCK_OK);
-    assert_true(r_with_sb.identity_index_builds == 1u64);
-    assert_true(r_with_sb.binding_binary_searches == 2u64);
+    assert_true(with_semantic_result.status == |acceptance|::LOCK_OK && with_semantic_result.identity_index_builds == 1u64 && with_semantic_result.binding_binary_searches == 2u64);
 
     // 3. Unknown semantic binding package -> ERR_SOURCE_COVERAGE.
-    let occs_bad_sb: [|occurrence_and_acceptance|::PolicyOccurrenceInfo; 2] = [
-        |occurrence_and_acceptance|::PolicyOccurrenceInfo {
-            acceptance_package_id: 300u64,
-            acceptance_target_id: 1u64,
-            context_purpose: |occurrence_and_acceptance|::PURPOSE_PRODUCT,
-            context_target_id: 1u64,
-            has_build_exec_profile: 1u64,
-            build_exec_profile_id: 2u64,
-            native_binding_offset: 0u64,
-            native_binding_count: 0u64,
-            semantic_binding_offset: 2u64,
-            semantic_binding_count: 1u64
-        },
-        occs_with_sb[1]
+    let occurrences_bad_semantic: [|acceptance|::PolicyOccurrenceInfo; 2] = [
+        make_policy_occurrence(300u64, 1u64, |acceptance|::PURPOSE_PRODUCT, 1u64, 2u64, 0u64, 0u64, 2u64, 1u64),
+        occurrences_with_semantic[1]
     ];
-    let r_bad_sb: |lockfile_target_validation|::LockTargetValidationResult = |lockfile_target_validation|::validate_lock_target_with_scratch(
-        @ok_cats[..],
+    let bad_semantic_result: |validation|::LockTargetValidationResult = |validation|::validate_lock_target_with_scratch(
+        @valid_catalogs[..],
         1u64,
         @roster[..],
         2u64,
-        @occs_bad_sb[..],
+        @occurrences_bad_semantic[..],
         2u64,
-        @nbs[..],
-        @sbs[..],
+        @native_bindings[..],
+        @semantic_bindings[..],
         @source_ids[..],
         3u64,
         1u64,
@@ -357,18 +320,18 @@ public machine test_lock_target_validation_and_lazy_identity_index()
         77u64,
         @mutable scratch[..]
     );
-    assert_true(r_bad_sb.status == |occurrence_and_acceptance|::ERR_SOURCE_COVERAGE);
+    assert_true(bad_semantic_result.status == |acceptance|::ERR_SOURCE_COVERAGE);
 
     // 4. Decision source subject mismatch -> ERR_DECISION_SOURCE_MISMATCH.
-    let r_bad_dec: |lockfile_target_validation|::LockTargetValidationResult = |lockfile_target_validation|::validate_lock_target_with_scratch(
-        @ok_cats[..],
+    let bad_decision_result: |validation|::LockTargetValidationResult = |validation|::validate_lock_target_with_scratch(
+        @valid_catalogs[..],
         1u64,
         @roster[..],
         2u64,
-        @occs_no_sb[..],
+        @occurrences_without_semantic[..],
         2u64,
-        @nbs[..],
-        @sbs[..],
+        @native_bindings[..],
+        @semantic_bindings[..],
         @source_ids[..],
         3u64,
         1u64,
@@ -376,221 +339,137 @@ public machine test_lock_target_validation_and_lazy_identity_index()
         88u64,
         @mutable scratch[..]
     );
-    assert_true(r_bad_dec.status == |occurrence_and_acceptance|::ERR_DECISION_SOURCE_MISMATCH);
+    assert_true(bad_decision_result.status == |acceptance|::ERR_DECISION_SOURCE_MISMATCH);
 }
 
 public machine test_package_lock_multi_target_validation_and_lookup()
     satisfies LockfileTargetAndAcceptanceTests::run
     crashes? Trap
 {
-    let limits: |lockfile_target_validation|::PackageLockLimits = |lockfile_target_validation|::PackageLockLimits {
-        maximum_targets: 8u64,
-        maximum_packages: 100u64,
-        maximum_dependency_requests: 100u64,
-        maximum_decisions: 100u64
-    };
-
-    let targets: [|lockfile_target_validation|::LockTargetSummary; 3] = [
-        |lockfile_target_validation|::LockTargetSummary {
-            target_identity: 10u64,
-            source_graph_hash: 555u64,
-            pkg_count: 4u64,
-            dep_request_count: 3u64,
-            authored_request_sum: 5u64,
-            decision_count: 2u64,
-            target_valid: 1u64
-        },
-        |lockfile_target_validation|::LockTargetSummary {
-            target_identity: 20u64,
-            source_graph_hash: 555u64,
-            pkg_count: 4u64,
-            dep_request_count: 3u64,
-            authored_request_sum: 5u64,
-            decision_count: 1u64,
-            target_valid: 1u64
-        },
-        |lockfile_target_validation|::LockTargetSummary {
-            target_identity: 30u64,
-            source_graph_hash: 555u64,
-            pkg_count: 4u64,
-            dep_request_count: 3u64,
-            authored_request_sum: 5u64,
-            decision_count: 3u64,
-            target_valid: 1u64
-        }
+    let limits: |validation|::PackageLockLimits = make_lock_limits(8u64, 100u64, 100u64, 100u64);
+    let targets: [|validation|::LockTargetSummary; 3] = [
+        make_target_summary(10u64, 555u64, 4u64, 3u64, 5u64, 2u64),
+        make_target_summary(20u64, 555u64, 4u64, 3u64, 5u64, 1u64),
+        make_target_summary(30u64, 555u64, 4u64, 3u64, 5u64, 3u64)
     ];
 
     // Empty targets rejected.
-    let r_empty: |lockfile_target_validation|::PackageLockValidationResult = |lockfile_target_validation|::validate_package_lock_in_slice(
-        @targets[..],
-        0u64,
-        limits
-    );
-    assert_true(r_empty.status == |occurrence_and_acceptance|::ERR_EMPTY_TARGETS);
+    assert_true(|validation|::validate_package_lock_in_slice(@targets[..], 0u64, limits).status == |acceptance|::ERR_EMPTY_TARGETS);
 
     // 3 matching targets: 2 same_graph checks (skipping index 0) and 4 projection lookups (only on index 0!).
-    let r_ok: |lockfile_target_validation|::PackageLockValidationResult = |lockfile_target_validation|::validate_package_lock_in_slice(
-        @targets[..],
-        3u64,
-        limits
-    );
-    assert_true(r_ok.status == |occurrence_and_acceptance|::LOCK_OK);
-    assert_true(r_ok.same_graph_checks == 2u64);
-    assert_true(r_ok.projection_lookups == 4u64);
-    assert_true(r_ok.total_packages == 12u64);
-    assert_true(r_ok.total_requests == 24u64);
-    assert_true(r_ok.total_decisions == 6u64);
+    let ok_result: |validation|::PackageLockValidationResult = |validation|::validate_package_lock_in_slice(@targets[..], 3u64, limits);
+    assert_true(ok_result.status == |acceptance|::LOCK_OK && ok_result.same_graph_checks == 2u64 && ok_result.projection_lookups == 4u64);
+    assert_true(ok_result.total_packages == 12u64 && ok_result.total_requests == 24u64 && ok_result.total_decisions == 6u64);
 
     // Binary search target lookup (empty, 1-element, 2-element gap, endpoints, interior, out-of-range).
-    assert_true(|lockfile_target_validation|::lookup_lock_target_in_slice(@targets[..], 0u64, 10u64) == |lockfile_target_validation|::LOCK_TARGET_NOT_FOUND);
-    assert_true(|lockfile_target_validation|::lookup_lock_target_in_slice(@targets[..], 1u64, 10u64) == 0u64);
-    assert_true(|lockfile_target_validation|::lookup_lock_target_in_slice(@targets[..], 1u64, 5u64) == |lockfile_target_validation|::LOCK_TARGET_NOT_FOUND);
-    assert_true(|lockfile_target_validation|::lookup_lock_target_in_slice(@targets[..], 1u64, 20u64) == |lockfile_target_validation|::LOCK_TARGET_NOT_FOUND);
-    assert_true(|lockfile_target_validation|::lookup_lock_target_in_slice(@targets[..], 2u64, 10u64) == 0u64);
-    assert_true(|lockfile_target_validation|::lookup_lock_target_in_slice(@targets[..], 2u64, 15u64) == |lockfile_target_validation|::LOCK_TARGET_NOT_FOUND);
-    assert_true(|lockfile_target_validation|::lookup_lock_target_in_slice(@targets[..], 2u64, 20u64) == 1u64);
-    assert_true(|lockfile_target_validation|::lookup_lock_target_in_slice(@targets[..], 3u64, 10u64) == 0u64);
-    assert_true(|lockfile_target_validation|::lookup_lock_target_in_slice(@targets[..], 3u64, 20u64) == 1u64);
-    assert_true(|lockfile_target_validation|::lookup_lock_target_in_slice(@targets[..], 3u64, 30u64) == 2u64);
-    assert_true(|lockfile_target_validation|::lookup_lock_target_in_slice(@targets[..], 3u64, 25u64) == |lockfile_target_validation|::LOCK_TARGET_NOT_FOUND);
-    assert_true(|lockfile_target_validation|::lookup_lock_target_in_slice(@targets[..], 3u64, 5u64) == |lockfile_target_validation|::LOCK_TARGET_NOT_FOUND);
-    assert_true(|lockfile_target_validation|::lookup_lock_target_in_slice(@targets[..], 3u64, 40u64) == |lockfile_target_validation|::LOCK_TARGET_NOT_FOUND);
+    assert_true(|validation|::lookup_lock_target_in_slice(@targets[..], 0u64, 10u64) == |validation|::LOCK_TARGET_NOT_FOUND);
+    assert_true(|validation|::lookup_lock_target_in_slice(@targets[..], 1u64, 10u64) == 0u64);
+    assert_true(|validation|::lookup_lock_target_in_slice(@targets[..], 1u64, 5u64) == |validation|::LOCK_TARGET_NOT_FOUND);
+    assert_true(|validation|::lookup_lock_target_in_slice(@targets[..], 1u64, 20u64) == |validation|::LOCK_TARGET_NOT_FOUND);
+    assert_true(|validation|::lookup_lock_target_in_slice(@targets[..], 2u64, 10u64) == 0u64);
+    assert_true(|validation|::lookup_lock_target_in_slice(@targets[..], 2u64, 15u64) == |validation|::LOCK_TARGET_NOT_FOUND);
+    assert_true(|validation|::lookup_lock_target_in_slice(@targets[..], 2u64, 20u64) == 1u64);
+    assert_true(|validation|::lookup_lock_target_in_slice(@targets[..], 3u64, 10u64) == 0u64);
+    assert_true(|validation|::lookup_lock_target_in_slice(@targets[..], 3u64, 20u64) == 1u64);
+    assert_true(|validation|::lookup_lock_target_in_slice(@targets[..], 3u64, 30u64) == 2u64);
+    assert_true(|validation|::lookup_lock_target_in_slice(@targets[..], 3u64, 25u64) == |validation|::LOCK_TARGET_NOT_FOUND);
+    assert_true(|validation|::lookup_lock_target_in_slice(@targets[..], 3u64, 5u64) == |validation|::LOCK_TARGET_NOT_FOUND);
+    assert_true(|validation|::lookup_lock_target_in_slice(@targets[..], 3u64, 40u64) == |validation|::LOCK_TARGET_NOT_FOUND);
 
-    // Unordered targets rejected.
-    let bad_order: [|lockfile_target_validation|::LockTargetSummary; 2] = [targets[1], targets[0]];
-    assert_true(|lockfile_target_validation|::validate_package_lock_in_slice(@bad_order[..], 2u64, limits).status == |occurrence_and_acceptance|::ERR_TARGET_ORDER);
+    // Unordered targets and source graph mismatch rejected.
+    let bad_order: [|validation|::LockTargetSummary; 2] = [targets[1], targets[0]];
+    assert_true(|validation|::validate_package_lock_in_slice(@bad_order[..], 2u64, limits).status == |acceptance|::ERR_TARGET_ORDER);
 
-    // Source graph mismatch on target 1 rejected.
-    let bad_graph: [|lockfile_target_validation|::LockTargetSummary; 2] = [
+    let bad_graph: [|validation|::LockTargetSummary; 2] = [
         targets[0],
-        |lockfile_target_validation|::LockTargetSummary {
-            target_identity: 20u64,
-            source_graph_hash: 999u64,
-            pkg_count: 4u64,
-            dep_request_count: 3u64,
-            authored_request_sum: 5u64,
-            decision_count: 1u64,
-            target_valid: 1u64
-        }
+        make_target_summary(20u64, 999u64, 4u64, 3u64, 5u64, 1u64)
     ];
-    assert_true(|lockfile_target_validation|::validate_package_lock_in_slice(@bad_graph[..], 2u64, limits).status == |occurrence_and_acceptance|::ERR_SOURCE_GRAPH_MISMATCH);
+    assert_true(|validation|::validate_package_lock_in_slice(@bad_graph[..], 2u64, limits).status == |acceptance|::ERR_SOURCE_GRAPH_MISMATCH);
 
     // Non-0/1 target_valid rejected instead of treated as true.
-    mutable bad_valid: [|lockfile_target_validation|::LockTargetSummary; 3] = targets;
+    mutable bad_valid: [|validation|::LockTargetSummary; 3] = targets;
     bad_valid[0].target_valid = 2u64;
-    assert_true(|lockfile_target_validation|::validate_package_lock_in_slice(@bad_valid[..], 1u64, limits).status == |occurrence_and_acceptance|::ERR_OCCURRENCE_COVERAGE);
+    assert_true(|validation|::validate_package_lock_in_slice(@bad_valid[..], 1u64, limits).status == |acceptance|::ERR_OCCURRENCE_COVERAGE);
 
     // dep_request_count exceeding maximum_dependency_requests=1000000 must NOT clamp down to 1000000 and pass!
-    let max_limits: |lockfile_target_validation|::PackageLockLimits = |lockfile_target_validation|::PackageLockLimits {
-        maximum_targets: 8u64,
-        maximum_packages: 1000000u64,
-        maximum_dependency_requests: 1000000u64,
-        maximum_decisions: 1000000u64
-    };
-    mutable over_reqs: [|lockfile_target_validation|::LockTargetSummary; 3] = targets;
-    over_reqs[0].dep_request_count = 1000001u64;
-    over_reqs[0].authored_request_sum = 0u64;
-    assert_true(|lockfile_target_validation|::validate_package_lock_in_slice(@over_reqs[..], 1u64, max_limits).status == |occurrence_and_acceptance|::ERR_COUNT_LIMIT_EXCEEDED);
+    let maximum_limits: |validation|::PackageLockLimits = make_lock_limits(8u64, 1000000u64, 1000000u64, 1000000u64);
+    mutable over_requests: [|validation|::LockTargetSummary; 3] = targets;
+    over_requests[0].dep_request_count = 1000001u64;
+    over_requests[0].authored_request_sum = 0u64;
+    assert_true(|validation|::validate_package_lock_in_slice(@over_requests[..], 1u64, maximum_limits).status == |acceptance|::ERR_COUNT_LIMIT_EXCEEDED);
 
     // Acceptance projection > slice length fails closed with ERR_COUNT_LIMIT_EXCEEDED.
-    let acceptance_row: |occurrence_and_acceptance|::AcceptanceRow = |occurrence_and_acceptance|::AcceptanceRow { kind: 0u64, key_id: 0u64, text_hash: 0u64 };
-    mutable rows: [|occurrence_and_acceptance|::AcceptanceRow; 4] = [acceptance_row, acceptance_row, acceptance_row, acceptance_row];
-    let over_proj: |occurrence_and_acceptance|::AcceptanceProjectSummary = |occurrence_and_acceptance|::project_acceptance_rows_in_slice(
-        @mutable rows[..],
-        5u64
-    );
-    assert_true(over_proj.status == |occurrence_and_acceptance|::ERR_COUNT_LIMIT_EXCEEDED && over_proj.row_count == 0u64);
+    let zero_row: |acceptance|::AcceptanceRow = make_acceptance_row(0u64, 0u64, 0u64);
+    mutable rows: [|acceptance|::AcceptanceRow; 4] = [zero_row, zero_row, zero_row, zero_row];
+    let over_projection: |acceptance|::AcceptanceProjectSummary = |acceptance|::project_acceptance_rows_in_slice(@mutable rows[..], 5u64);
+    assert_true(over_projection.status == |acceptance|::ERR_COUNT_LIMIT_EXCEEDED && over_projection.row_count == 0u64);
 
     // Non-0/1 has_build_exec_profile=2 on two occurrences with different profile IDs fails closed.
-    let ok_cats: [|lockfile_target_validation|::CatalogInputRow; 1] = [|lockfile_target_validation|::CatalogInputRow { has_member: 1u64, has_preparation: 0u64 }];
-    let roster: [|lockfile_target_validation|::RosterSlot; 2] = [
-        |lockfile_target_validation|::RosterSlot {
+    let valid_catalogs: [|validation|::CatalogInputRow; 1] = [|validation|::CatalogInputRow { has_member: 1u64, has_preparation: 0u64 }];
+    let roster: [|validation|::RosterSlot; 2] = [
+        |validation|::RosterSlot {
             package_identity: 300u64,
-            purpose: |occurrence_and_acceptance|::PURPOSE_PRODUCT
+            purpose: |acceptance|::PURPOSE_PRODUCT
         },
-        |lockfile_target_validation|::RosterSlot {
+        |validation|::RosterSlot {
             package_identity: 100u64,
-            purpose: |occurrence_and_acceptance|::PURPOSE_PRODUCT
+            purpose: |acceptance|::PURPOSE_PRODUCT
         }
     ];
-    let bad_exec_occs: [|occurrence_and_acceptance|::PolicyOccurrenceInfo; 2] = [
-        |occurrence_and_acceptance|::PolicyOccurrenceInfo {
-            acceptance_package_id: 300u64,
-            acceptance_target_id: 1u64,
-            context_purpose: |occurrence_and_acceptance|::PURPOSE_PRODUCT,
-            context_target_id: 1u64,
-            has_build_exec_profile: 2u64,
-            build_exec_profile_id: 10u64,
-            native_binding_offset: 0u64,
-            native_binding_count: 0u64,
-            semantic_binding_offset: 0u64,
-            semantic_binding_count: 0u64
-        },
-        |occurrence_and_acceptance|::PolicyOccurrenceInfo {
-            acceptance_package_id: 100u64,
-            acceptance_target_id: 1u64,
-            context_purpose: |occurrence_and_acceptance|::PURPOSE_PRODUCT,
-            context_target_id: 1u64,
-            has_build_exec_profile: 2u64,
-            build_exec_profile_id: 20u64,
-            native_binding_offset: 0u64,
-            native_binding_count: 0u64,
-            semantic_binding_offset: 0u64,
-            semantic_binding_count: 0u64
-        }
+    let bad_execution_occurrences: [|acceptance|::PolicyOccurrenceInfo; 2] = [
+        make_policy_occurrence(300u64, 1u64, |acceptance|::PURPOSE_PRODUCT, 2u64, 10u64, 0u64, 0u64, 0u64, 0u64),
+        make_policy_occurrence(100u64, 1u64, |acceptance|::PURPOSE_PRODUCT, 2u64, 20u64, 0u64, 0u64, 0u64, 0u64)
     ];
-    let nbs: [|occurrence_and_acceptance|::NativeBindingRow; 1] = [empty_nb()];
-    let sbs: [u64; 1] = [0u64];
+    let native_bindings: [|acceptance|::NativeBindingRow; 1] = [make_native_binding(0u64, 0u64, 1u64)];
+    let semantic_bindings: [u64; 1] = [0u64];
     mutable scratch: [u64; 1] = [0u64];
-    let r_bad_exec_flag: |lockfile_target_validation|::LockTargetValidationResult = |lockfile_target_validation|::validate_lock_target_with_scratch(
-        @ok_cats[..],
+    let bad_execution_flag_result: |validation|::LockTargetValidationResult = |validation|::validate_lock_target_with_scratch(
+        @valid_catalogs[..],
         1u64,
         @roster[..],
         2u64,
-        @bad_exec_occs[..],
+        @bad_execution_occurrences[..],
         2u64,
-        @nbs[..],
-        @sbs[..],
-        @sbs[..],
+        @native_bindings[..],
+        @semantic_bindings[..],
+        @semantic_bindings[..],
         0u64,
         1u64,
         77u64,
         77u64,
         @mutable scratch[..]
     );
-    assert_true(r_bad_exec_flag.status == |occurrence_and_acceptance|::ERR_EXECUTION_PROFILE_MISMATCH);
+    assert_true(bad_execution_flag_result.status == |acceptance|::ERR_EXECUTION_PROFILE_MISMATCH);
 
     // Non-0/1 eval_valid=2 fails closed in validate_policy_occurrence_in_slice.
-    let bad_nbs: [|occurrence_and_acceptance|::NativeBindingRow; 1] = [|occurrence_and_acceptance|::NativeBindingRow { target_name_id: 7u64, supplier_package_id: 100u64, eval_valid: 2u64 }];
-    let occ_nb: |occurrence_and_acceptance|::PolicyOccurrenceInfo = |occurrence_and_acceptance|::PolicyOccurrenceInfo {
-        acceptance_package_id: 100u64,
-        acceptance_target_id: 7u64,
-        context_purpose: |occurrence_and_acceptance|::PURPOSE_PRODUCT,
-        context_target_id: 7u64,
-        has_build_exec_profile: 0u64,
-        build_exec_profile_id: 0u64,
-        native_binding_offset: 0u64,
-        native_binding_count: 1u64,
-        semantic_binding_offset: 0u64,
-        semantic_binding_count: 0u64
-    };
-    assert_true(|occurrence_and_acceptance|::validate_policy_occurrence_in_slice(occ_nb, @bad_nbs[..]) == |occurrence_and_acceptance|::ERR_OCCURRENCE_COVERAGE);
+    let bad_native_bindings: [|acceptance|::NativeBindingRow; 1] = [make_native_binding(7u64, 100u64, 2u64)];
+    let occurrence_with_binding: |acceptance|::PolicyOccurrenceInfo = make_policy_occurrence(
+        100u64,
+        7u64,
+        |acceptance|::PURPOSE_PRODUCT,
+        0u64,
+        0u64,
+        0u64,
+        1u64,
+        0u64,
+        0u64
+    );
+    assert_true(|acceptance|::validate_policy_occurrence_in_slice(occurrence_with_binding, @bad_native_bindings[..]) == |acceptance|::ERR_OCCURRENCE_COVERAGE);
 }
 
 public machine test_wired_target_and_acceptance_entrypoints()
     satisfies LockfileTargetAndAcceptanceTests::run
     crashes? Trap
 {
-    let targets: [|lockfile_target_validation|::LockTargetSummary; 1] = [|lockfile_target_validation|::LockTargetSummary { target_identity: 7u64, source_graph_hash: 1u64, pkg_count: 1u64, dep_request_count: 0u64, authored_request_sum: 0u64, decision_count: 0u64, target_valid: 1u64 }];
-    assert_true(|target_and_acceptance|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 1u64, 7u64) == 0u64);
-    assert_true(|target_and_acceptance|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 1u64, 99u64) == |lockfile_target_validation|::LOCK_TARGET_NOT_FOUND);
-
-    assert_true(|target_and_acceptance|::target_and_acceptance_row_initial_requires_decision(|occurrence_and_acceptance|::ROW_KIND_CAPABILITY) == 1u64);
-    assert_true(|target_and_acceptance|::target_and_acceptance_row_initial_requires_decision(|occurrence_and_acceptance|::ROW_KIND_DOMAIN_ISSUANCE) == 0u64);
+    let targets: [|validation|::LockTargetSummary; 1] = [make_target_summary(7u64, 1u64, 1u64, 0u64, 0u64, 0u64)];
+    assert_true(|facade|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 1u64, 7u64) == 0u64);
+    assert_true(|facade|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 1u64, 99u64) == |validation|::LOCK_TARGET_NOT_FOUND);
+    assert_true(|facade|::target_and_acceptance_row_initial_requires_decision(|acceptance|::ROW_KIND_CAPABILITY) == 1u64);
+    assert_true(|facade|::target_and_acceptance_row_initial_requires_decision(|acceptance|::ROW_KIND_DOMAIN_ISSUANCE) == 0u64);
 }
 
 machine fill_unsorted_rows_loop(
-    rows: @mutable [|occurrence_and_acceptance|::AcceptanceRow],
+    rows: @mutable [|acceptance|::AcceptanceRow],
     count: u64,
     index: u64
 )
@@ -600,16 +479,14 @@ machine fill_unsorted_rows_loop(
     match (index >= count) {
         true -> {},
         false -> {
-            let kind: u64 = (count - 1u64 - index) % 4u64;
-            let key_id: u64 = (count - index) * 10u64;
-            rows[index] = |occurrence_and_acceptance|::AcceptanceRow { kind: kind, key_id: key_id, text_hash: index + 1u64 };
+            rows[index] = make_acceptance_row((count - 1u64 - index) % 4u64, (count - index) * 10u64, index + 1u64);
             fill_unsorted_rows_loop(rows, count, index + 1u64)
         }
     };
 }
 
 machine verify_rows_sorted_loop(
-    rows: @[|occurrence_and_acceptance|::AcceptanceRow],
+    rows: @[|acceptance|::AcceptanceRow],
     count: u64,
     index: u64
 ) -> bool8
@@ -622,10 +499,10 @@ machine verify_rows_sorted_loop(
             match (index == 0u64) {
                 true -> verify_rows_sorted_loop(rows, count, 1u64),
                 false -> {
-                    let previous_acceptance_row: |occurrence_and_acceptance|::AcceptanceRow = rows[index - 1u64];
-                    let current: |occurrence_and_acceptance|::AcceptanceRow = rows[index];
-                    let ok: bool8 = previous_acceptance_row.kind < current.kind || (previous_acceptance_row.kind == current.kind && previous_acceptance_row.key_id <= current.key_id);
-                    match (ok) {
+                    let previous_row: |acceptance|::AcceptanceRow = rows[index - 1u64];
+                    let current_row: |acceptance|::AcceptanceRow = rows[index];
+                    let ordered: bool8 = previous_row.kind < current_row.kind || (previous_row.kind == current_row.kind && previous_row.key_id <= current_row.key_id);
+                    match (ordered) {
                         true -> verify_rows_sorted_loop(rows, count, index + 1u64),
                         false -> false
                     }
@@ -637,22 +514,18 @@ machine verify_rows_sorted_loop(
 }
 
 machine fill_native_bindings_loop(
-    nbs: @mutable [|occurrence_and_acceptance|::NativeBindingRow],
+    native_bindings: @mutable [|acceptance|::NativeBindingRow],
     count: u64,
     index: u64
 )
-    requires count <= nbs.length && index <= count
+    requires count <= native_bindings.length && index <= count
     terminates by count - index
 {
     match (index >= count) {
         true -> {},
         false -> {
-            nbs[index] = |occurrence_and_acceptance|::NativeBindingRow {
-                target_name_id: 7u64,
-                supplier_package_id: 100u64,
-                eval_valid: 1u64
-            };
-            fill_native_bindings_loop(nbs, count, index + 1u64)
+            native_bindings[index] = make_native_binding(7u64, 100u64, 1u64);
+            fill_native_bindings_loop(native_bindings, count, index + 1u64)
         }
     };
 }
@@ -661,53 +534,46 @@ public machine test_project_acceptance_rows_in_slice_40_rows()
     satisfies LockfileTargetAndAcceptanceTests::run
     crashes? Trap
 {
-    mutable rows: [|occurrence_and_acceptance|::AcceptanceRow; 40];
+    mutable rows: [|acceptance|::AcceptanceRow; 40];
     fill_unsorted_rows_loop(@mutable rows[..], 40u64, 0u64);
 
-    let proj: |occurrence_and_acceptance|::AcceptanceProjectSummary = |target_and_acceptance|::target_and_acceptance_project_acceptance_rows_in_slice(
-        @mutable rows[..],
-        40u64
-    );
-    assert_true(proj.status == |occurrence_and_acceptance|::LOCK_OK);
-    assert_true(proj.row_count == 40u64);
-    assert_true(proj.sort_runs == 1u64);
+    let projection: |acceptance|::AcceptanceProjectSummary = |facade|::target_and_acceptance_project_acceptance_rows_in_slice(@mutable rows[..], 40u64);
     // 10 rows of each kind (0..=3); kinds 1 (CAPABILITY) and 3 (RUNTIME_CONSENT) -> 20 consents
-    assert_true(proj.runtime_consent_count == 20u64);
+    assert_true(projection.status == |acceptance|::LOCK_OK && projection.row_count == 40u64 && projection.sort_runs == 1u64 && projection.runtime_consent_count == 20u64);
     assert_true(verify_rows_sorted_loop(@rows[..], 40u64, 0u64));
 
     // Validate 24 native bindings beyond legacy 16-item cap
-    mutable nbs: [|occurrence_and_acceptance|::NativeBindingRow; 24];
-    fill_native_bindings_loop(@mutable nbs[..], 24u64, 0u64);
-    let occ: |occurrence_and_acceptance|::PolicyOccurrenceInfo = |occurrence_and_acceptance|::PolicyOccurrenceInfo {
-        acceptance_package_id: 100u64,
-        acceptance_target_id: 7u64,
-        context_purpose: |occurrence_and_acceptance|::PURPOSE_PRODUCT,
-        context_target_id: 7u64,
-        has_build_exec_profile: 0u64,
-        build_exec_profile_id: 0u64,
-        native_binding_offset: 0u64,
-        native_binding_count: 24u64,
-        semantic_binding_offset: 0u64,
-        semantic_binding_count: 0u64
-    };
-    assert_true(|target_and_acceptance|::target_and_acceptance_validate_policy_occurrence_in_slice(occ, @nbs[..]) == |occurrence_and_acceptance|::LOCK_OK);
+    mutable native_bindings: [|acceptance|::NativeBindingRow; 24];
+    fill_native_bindings_loop(@mutable native_bindings[..], 24u64, 0u64);
+    let occurrence: |acceptance|::PolicyOccurrenceInfo = make_policy_occurrence(
+        100u64,
+        7u64,
+        |acceptance|::PURPOSE_PRODUCT,
+        0u64,
+        0u64,
+        0u64,
+        24u64,
+        0u64,
+        0u64
+    );
+    assert_true(|facade|::target_and_acceptance_validate_policy_occurrence_in_slice(occurrence, @native_bindings[..]) == |acceptance|::LOCK_OK);
 }
 
 machine fill_lock_target_40_loop(
-    cats: @mutable [|lockfile_target_validation|::CatalogInputRow],
-    roster: @mutable [|lockfile_target_validation|::RosterSlot],
-    occs: @mutable [|occurrence_and_acceptance|::PolicyOccurrenceInfo],
-    sbs: @mutable [u64],
-    pkgs: @mutable [u64],
+    catalogs: @mutable [|validation|::CatalogInputRow],
+    roster: @mutable [|validation|::RosterSlot],
+    occurrences: @mutable [|acceptance|::PolicyOccurrenceInfo],
+    semantic_bindings: @mutable [u64],
+    packages: @mutable [u64],
     count: u64,
     index: u64
 )
     requires count <= 100u64
-        && count <= cats.length
+        && count <= catalogs.length
         && count <= roster.length
-        && count <= occs.length
-        && count <= sbs.length
-        && count <= pkgs.length
+        && count <= occurrences.length
+        && count <= semantic_bindings.length
+        && count <= packages.length
         && index <= count
     terminates by count - index
 {
@@ -716,27 +582,16 @@ machine fill_lock_target_40_loop(
         false -> {
             let package_id: u64 = 1000u64 + index;
             let reversed_package_id: u64 = 1000u64 + (count - 1u64 - index);
-            cats[index] = |lockfile_target_validation|::CatalogInputRow { has_member: 1u64, has_preparation: 0u64 };
-            roster[index] = |lockfile_target_validation|::RosterSlot {
+            catalogs[index] = |validation|::CatalogInputRow { has_member: 1u64, has_preparation: 0u64 };
+            roster[index] = |validation|::RosterSlot {
                 package_identity: package_id,
-                purpose: |occurrence_and_acceptance|::PURPOSE_PRODUCT
+                purpose: |acceptance|::PURPOSE_PRODUCT
             };
-            occs[index] = |occurrence_and_acceptance|::PolicyOccurrenceInfo {
-                acceptance_package_id: package_id,
-                acceptance_target_id: 42u64,
-                context_purpose: |occurrence_and_acceptance|::PURPOSE_PRODUCT,
-                context_target_id: 42u64,
-                has_build_exec_profile: 0u64,
-                build_exec_profile_id: 0u64,
-                native_binding_offset: 0u64,
-                native_binding_count: 0u64,
-                semantic_binding_offset: index,
-                semantic_binding_count: 1u64
-            };
-            sbs[index] = package_id;
+            occurrences[index] = make_policy_occurrence(package_id, 42u64, |acceptance|::PURPOSE_PRODUCT, 0u64, 0u64, 0u64, 0u64, index, 1u64);
+            semantic_bindings[index] = package_id;
             // Deliberately descending to exercise heapsort before O(log P) binary search
-            pkgs[index] = reversed_package_id;
-            fill_lock_target_40_loop(cats, roster, occs, sbs, pkgs, count, index + 1u64)
+            packages[index] = reversed_package_id;
+            fill_lock_target_40_loop(catalogs, roster, occurrences, semantic_bindings, packages, count, index + 1u64)
         }
     };
 }
@@ -745,78 +600,84 @@ public machine test_validate_lock_target_with_scratch_40_items()
     satisfies LockfileTargetAndAcceptanceTests::run
     crashes? Trap
 {
-    mutable cats: [|lockfile_target_validation|::CatalogInputRow; 40];
-    mutable roster: [|lockfile_target_validation|::RosterSlot; 40];
-    mutable occs: [|occurrence_and_acceptance|::PolicyOccurrenceInfo; 40];
-    mutable nbs: [|occurrence_and_acceptance|::NativeBindingRow; 1];
-    nbs[0u64] = empty_nb();
-    mutable sbs: [u64; 40];
-    mutable pkgs: [u64; 40];
+    mutable catalogs: [|validation|::CatalogInputRow; 40];
+    mutable roster: [|validation|::RosterSlot; 40];
+    mutable occurrences: [|acceptance|::PolicyOccurrenceInfo; 40];
+    mutable native_bindings: [|acceptance|::NativeBindingRow; 1];
+    native_bindings[0u64] = make_native_binding(0u64, 0u64, 1u64);
+    mutable semantic_bindings: [u64; 40];
+    mutable packages: [u64; 40];
     mutable scratch: [u64; 40];
-    fill_lock_target_40_loop(@mutable cats[..], @mutable roster[..], @mutable occs[..], @mutable sbs[..], @mutable pkgs[..], 40u64, 0u64);
+    fill_lock_target_40_loop(
+        @mutable catalogs[..],
+        @mutable roster[..],
+        @mutable occurrences[..],
+        @mutable semantic_bindings[..],
+        @mutable packages[..],
+        40u64,
+        0u64
+    );
 
-    let success_lock_target_validation_result: |lockfile_target_validation|::LockTargetValidationResult = |target_and_acceptance|::target_and_acceptance_validate_lock_target_with_scratch(
-        @cats[..],
+    let success_result: |validation|::LockTargetValidationResult = |facade|::target_and_acceptance_validate_lock_target_with_scratch(
+        @catalogs[..],
         40u64,
         @roster[..],
         40u64,
-        @occs[..],
+        @occurrences[..],
         40u64,
-        @nbs[..],
-        @sbs[..],
-        @pkgs[..],
+        @native_bindings[..],
+        @semantic_bindings[..],
+        @packages[..],
         40u64,
         42u64,
         9001u64,
         9001u64,
         @mutable scratch[..]
     );
-    assert_true(success_lock_target_validation_result.status == |occurrence_and_acceptance|::LOCK_OK);
-    assert_true(success_lock_target_validation_result.identity_index_builds == 1u64);
-    assert_true(success_lock_target_validation_result.binding_binary_searches == 40u64);
+    assert_true(success_result.status == |acceptance|::LOCK_OK && success_result.identity_index_builds == 1u64 && success_result.binding_binary_searches == 40u64);
 
     // Undersized scratch fails closed with ERR_COUNT_LIMIT_EXCEEDED
-    let capacity_result: |lockfile_target_validation|::LockTargetValidationResult = |target_and_acceptance|::target_and_acceptance_validate_lock_target_with_scratch(
-        @cats[..],
+    let capacity_result: |validation|::LockTargetValidationResult = |facade|::target_and_acceptance_validate_lock_target_with_scratch(
+        @catalogs[..],
         40u64,
         @roster[..],
         40u64,
-        @occs[..],
+        @occurrences[..],
         40u64,
-        @nbs[..],
-        @sbs[..],
-        @pkgs[..],
+        @native_bindings[..],
+        @semantic_bindings[..],
+        @packages[..],
         40u64,
         42u64,
         9001u64,
         9001u64,
         @mutable scratch[0u64..39u64]
     );
-    assert_true(capacity_result.status == |occurrence_and_acceptance|::ERR_COUNT_LIMIT_EXCEEDED);
+    assert_true(capacity_result.status == |acceptance|::ERR_COUNT_LIMIT_EXCEEDED);
 
     // Absent semantic binding fails closed with ERR_SOURCE_COVERAGE
-    sbs[27u64] = 999999u64;
-    let miss_result: |lockfile_target_validation|::LockTargetValidationResult = |target_and_acceptance|::target_and_acceptance_validate_lock_target_with_scratch(
-        @cats[..],
+    semantic_bindings[27u64] = 999999u64;
+    let miss_result: |validation|::LockTargetValidationResult = |facade|::target_and_acceptance_validate_lock_target_with_scratch(
+        @catalogs[..],
         40u64,
         @roster[..],
         40u64,
-        @occs[..],
+        @occurrences[..],
         40u64,
-        @nbs[..],
-        @sbs[..],
-        @pkgs[..],
+        @native_bindings[..],
+        @semantic_bindings[..],
+        @packages[..],
         40u64,
         42u64,
         9001u64,
         9001u64,
         @mutable scratch[..]
     );
-    assert_true(miss_result.status == |occurrence_and_acceptance|::ERR_SOURCE_COVERAGE);
+    assert_true(miss_result.status == |acceptance|::ERR_SOURCE_COVERAGE);
 }
 
 machine fill_sorted_targets_loop(
-    targets: @mutable [|lockfile_target_validation|::LockTargetSummary],
+    targets: @mutable [|validation|::LockTargetSummary],
     count: u64,
     index: u64
 )
@@ -826,15 +687,7 @@ machine fill_sorted_targets_loop(
     match (index >= count) {
         true -> {},
         false -> {
-            targets[index] = |lockfile_target_validation|::LockTargetSummary {
-                target_identity: (index + 1u64) * 100u64,
-                source_graph_hash: 555u64,
-                pkg_count: 2u64,
-                dep_request_count: 3u64,
-                authored_request_sum: 1u64,
-                decision_count: 1u64,
-                target_valid: 1u64
-            };
+            targets[index] = make_target_summary((index + 1u64) * 100u64, 555u64, 2u64, 3u64, 1u64, 1u64);
             fill_sorted_targets_loop(targets, count, index + 1u64)
         }
     };
@@ -844,28 +697,20 @@ public machine test_validate_and_lookup_package_lock_in_slice_40_targets()
     satisfies LockfileTargetAndAcceptanceTests::run
     crashes? Trap
 {
-    mutable targets: [|lockfile_target_validation|::LockTargetSummary; 40];
+    mutable targets: [|validation|::LockTargetSummary; 40];
     fill_sorted_targets_loop(@mutable targets[..], 40u64, 0u64);
 
-    let limits: |lockfile_target_validation|::PackageLockLimits = |lockfile_target_validation|::PackageLockLimits {
-        maximum_targets: 64u64,
-        maximum_packages: 1000u64,
-        maximum_dependency_requests: 1000u64,
-        maximum_decisions: 1000u64
-    };
-    let value: |lockfile_target_validation|::PackageLockValidationResult = |target_and_acceptance|::target_and_acceptance_validate_package_lock_in_slice(
+    let limits: |validation|::PackageLockLimits = make_lock_limits(64u64, 1000u64, 1000u64, 1000u64);
+    let validation_result: |validation|::PackageLockValidationResult = |facade|::target_and_acceptance_validate_package_lock_in_slice(
         @targets[..],
         40u64,
         limits
     );
-    assert_true(value.status == |occurrence_and_acceptance|::LOCK_OK);
-    assert_true(value.same_graph_checks == 39u64);
-    assert_true(value.total_packages == 80u64);
-    assert_true(value.total_requests == 160u64);
-    assert_true(value.total_decisions == 40u64);
+    assert_true(validation_result.status == |acceptance|::LOCK_OK && validation_result.same_graph_checks == 39u64 && validation_result.total_packages == 80u64
+        && validation_result.total_requests == 160u64 && validation_result.total_decisions == 40u64);
 
-    assert_true(|target_and_acceptance|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 40u64, 100u64) == 0u64);
-    assert_true(|target_and_acceptance|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 40u64, 2400u64) == 23u64);
-    assert_true(|target_and_acceptance|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 40u64, 4000u64) == 39u64);
-    assert_true(|target_and_acceptance|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 40u64, 2450u64) == |lockfile_target_validation|::LOCK_TARGET_NOT_FOUND);
+    assert_true(|facade|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 40u64, 100u64) == 0u64);
+    assert_true(|facade|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 40u64, 2400u64) == 23u64);
+    assert_true(|facade|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 40u64, 4000u64) == 39u64);
+    assert_true(|facade|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 40u64, 2450u64) == |validation|::LOCK_TARGET_NOT_FOUND);
 }

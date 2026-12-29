@@ -1,4 +1,4 @@
-use bfs_paths_and_role_change.omg;
+use bfs_paths_and_role_change.omg as paths;
 
 public trait ReviewComparePathsTests {
     machine run()
@@ -6,11 +6,12 @@ public trait ReviewComparePathsTests {
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
+    ensures condition
 {
-    transition (cond) {
+    transition (condition) {
         true -> {},
         false -> {
             crash Trap;
@@ -18,353 +19,296 @@ machine assert_true(
     }
 }
 
+machine make_edge(
+    requester_key: u64,
+    purpose: u64,
+    dep_index: u64,
+    alias_id: u64,
+    selected_key: u64
+) -> |paths|::EdgeRow {
+    |paths|::EdgeRow {
+        requester_key: requester_key,
+        purpose: purpose,
+        dep_index: dep_index,
+        alias_id: alias_id,
+        selected_key: selected_key
+    }
+}
+
+machine evaluate_role_diff(
+    baseline_root: u64,
+    candidate_root: u64,
+    baseline_role: u64,
+    candidate_role: u64,
+    baseline_fingerprint: u64,
+    candidate_fingerprint: u64
+) -> |paths|::RootAndSourceDiff {
+    |paths|::evaluate_root_and_source_diff(
+        true,
+        baseline_root,
+        candidate_root,
+        baseline_role,
+        candidate_role,
+        baseline_fingerprint,
+        candidate_fingerprint,
+        false
+    )
+}
+
 public machine test_bfs_shortest_canonical_path_and_diamond_tiebreak()
     satisfies ReviewComparePathsTests::run
     crashes? Trap
 {
-    let pkgs: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
-    let empty_edges: [|bfs_paths_and_role_change|::EdgeRow; 0] = [];
-    mutable parents: [|bfs_paths_and_role_change|::ParentLink; 4];
-    mutable ids: [u64; 4];
+    let packages: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let empty_edges: [|paths|::EdgeRow; 0] = [];
+    mutable parents: [|paths|::ParentLink; 4];
+    mutable identities: [u64; 4];
     mutable queue: [u64; 4];
-    mutable steps: [|bfs_paths_and_role_change|::PathStep; 4];
+    mutable steps: [|paths|::PathStep; 4];
 
     // 1. Empty-edges fast path skips BFS queue pops completely.
-    let t_empty: |bfs_paths_and_role_change|::BfsHeader = |bfs_paths_and_role_change|::build_bfs_parents_with_scratch(
-        @pkgs[..],
+    let empty_bfs: |paths|::BfsHeader = |paths|::build_bfs_parents_with_scratch(
+        @packages[..],
         1u64,
         @empty_edges[..],
         0u64,
         10u64,
         @mutable parents[..],
-        @mutable ids[..],
+        @mutable identities[..],
         @mutable queue[..]
     );
-    assert_true(t_empty.status == |bfs_paths_and_role_change|::PATH_OK && t_empty.bfs_pops == 0u64);
-    let p_root: |bfs_paths_and_role_change|::ReconstructedPathHeader = |bfs_paths_and_role_change|::reconstruct_shortest_path_into(
-        t_empty,
+    assert_true(empty_bfs.status == |paths|::PATH_OK && empty_bfs.bfs_pops == 0u64);
+    let root_path: |paths|::ReconstructedPathHeader = |paths|::reconstruct_shortest_path_into(
+        empty_bfs,
         @parents[..],
-        @pkgs[..],
+        @packages[..],
         @empty_edges[..],
         0u64,
         10u64,
         16u64,
         @mutable steps[..]
     );
-    assert_true(p_root.status == |bfs_paths_and_role_change|::PATH_OK && p_root.step_count == 0u64 && p_root.identity_hashes == 0u64);
+    assert_true(root_path.status == |paths|::PATH_OK && root_path.step_count == 0u64 && root_path.identity_hashes == 0u64);
 
     // 2. Diamond graph sorted by requester_key: 10->20 (alias 1), 10->30 (alias 2), 20->40 (alias 3), 30->40 (alias 4).
     // Canonical BFS selects 10 -> 20 -> 40 (aliases 1, 3) with only 2 identity hashes!
-    let diamond: [|bfs_paths_and_role_change|::EdgeRow; 4] = [
-        |bfs_paths_and_role_change|::EdgeRow {
-            requester_key: 10u64,
-            purpose: 0u64,
-            dep_index: 0u64,
-            alias_id: 1u64,
-            selected_key: 20u64
-        },
-        |bfs_paths_and_role_change|::EdgeRow {
-            requester_key: 10u64,
-            purpose: 0u64,
-            dep_index: 1u64,
-            alias_id: 2u64,
-            selected_key: 30u64
-        },
-        |bfs_paths_and_role_change|::EdgeRow {
-            requester_key: 20u64,
-            purpose: 0u64,
-            dep_index: 0u64,
-            alias_id: 3u64,
-            selected_key: 40u64
-        },
-        |bfs_paths_and_role_change|::EdgeRow {
-            requester_key: 30u64,
-            purpose: 0u64,
-            dep_index: 0u64,
-            alias_id: 4u64,
-            selected_key: 40u64
-        }
+    let diamond: [|paths|::EdgeRow; 4] = [
+        make_edge(10u64, 0u64, 0u64, 1u64, 20u64),
+        make_edge(10u64, 0u64, 1u64, 2u64, 30u64),
+        make_edge(20u64, 0u64, 0u64, 3u64, 40u64),
+        make_edge(30u64, 0u64, 0u64, 4u64, 40u64)
     ];
-    let td: |bfs_paths_and_role_change|::BfsHeader = |bfs_paths_and_role_change|::build_bfs_parents_with_scratch(
-        @pkgs[..],
+    let diamond_bfs: |paths|::BfsHeader = |paths|::build_bfs_parents_with_scratch(
+        @packages[..],
         4u64,
         @diamond[..],
         4u64,
         10u64,
         @mutable parents[..],
-        @mutable ids[..],
+        @mutable identities[..],
         @mutable queue[..]
     );
-    assert_true(td.status == |bfs_paths_and_role_change|::PATH_OK && td.bfs_pops == 4u64);
+    assert_true(diamond_bfs.status == |paths|::PATH_OK && diamond_bfs.bfs_pops == 4u64);
 
-    let reconstructed_path_header: |bfs_paths_and_role_change|::ReconstructedPathHeader = |bfs_paths_and_role_change|::reconstruct_shortest_path_into(
-        td,
+    let reconstructed_path: |paths|::ReconstructedPathHeader = |paths|::reconstruct_shortest_path_into(
+        diamond_bfs,
         @parents[..],
-        @pkgs[..],
+        @packages[..],
         @diamond[..],
         4u64,
         40u64,
         16u64,
         @mutable steps[..]
     );
-    assert_true(reconstructed_path_header.status == |bfs_paths_and_role_change|::PATH_OK);
-    assert_true(reconstructed_path_header.step_count == 2u64);
-    assert_true(reconstructed_path_header.identity_hashes == 2u64);
-    assert_true(steps[0].alias_id == 1u64 && steps[1].alias_id == 3u64);
-    assert_true(steps[0].requester_identity == td.root_identity);
-    assert_true(steps[0].target_identity == steps[1].requester_identity);
+    assert_true(reconstructed_path.status == |paths|::PATH_OK && reconstructed_path.step_count == 2u64 && reconstructed_path.identity_hashes == 2u64);
+    assert_true(steps[0].alias_id == 1u64 && steps[1].alias_id == 3u64 && steps[0].requester_identity == diamond_bfs.root_identity && steps[0].target_identity == steps[1].requester_identity);
 
     // Precomputed-identity reconstruction produces identical steps with 0 per-step hashes.
-    mutable steps_pre: [|bfs_paths_and_role_change|::PathStep; 4];
-    let p40_precomputed: |bfs_paths_and_role_change|::ReconstructedPathHeader = |bfs_paths_and_role_change|::reconstruct_shortest_path_precomputed_into(
-        td,
+    mutable precomputed_steps: [|paths|::PathStep; 4];
+    let precomputed_path: |paths|::ReconstructedPathHeader = |paths|::reconstruct_shortest_path_precomputed_into(
+        diamond_bfs,
         @parents[..],
-        @ids[..],
-        @pkgs[..],
+        @identities[..],
+        @packages[..],
         @diamond[..],
         4u64,
         40u64,
         16u64,
-        @mutable steps_pre[..]
+        @mutable precomputed_steps[..]
     );
-    assert_true(p40_precomputed.status == |bfs_paths_and_role_change|::PATH_OK && p40_precomputed.step_count == 2u64 && p40_precomputed.identity_hashes == 0u64);
-    assert_true(steps_pre[0].alias_id == steps[0].alias_id && steps_pre[1].alias_id == steps[1].alias_id);
-    assert_true(steps_pre[0].requester_identity == steps[0].requester_identity && steps_pre[0].target_identity == steps[0].target_identity);
-    assert_true(steps_pre[1].requester_identity == steps[1].requester_identity && steps_pre[1].target_identity == steps[1].target_identity);
+    assert_true(precomputed_path.status == |paths|::PATH_OK && precomputed_path.step_count == 2u64 && precomputed_path.identity_hashes == 0u64);
+    assert_true(precomputed_steps[0].alias_id == steps[0].alias_id && precomputed_steps[1].alias_id == steps[1].alias_id);
+    assert_true(precomputed_steps[0].requester_identity == steps[0].requester_identity && precomputed_steps[0].target_identity == steps[0].target_identity);
+    assert_true(precomputed_steps[1].requester_identity == steps[1].requester_identity && precomputed_steps[1].target_identity == steps[1].target_identity);
 }
 
 public machine test_path_limits_unreachable_and_step_reversal()
     satisfies ReviewComparePathsTests::run
     crashes? Trap
 {
-    let pkgs: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
+    let packages: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
     // 3-hop chain 10 -> 20 -> 30 -> 40; pkg 50 is unreachable.
-    let chain: [|bfs_paths_and_role_change|::EdgeRow; 3] = [
-        |bfs_paths_and_role_change|::EdgeRow {
-            requester_key: 10u64,
-            purpose: 0u64,
-            dep_index: 0u64,
-            alias_id: 11u64,
-            selected_key: 20u64
-        },
-        |bfs_paths_and_role_change|::EdgeRow {
-            requester_key: 20u64,
-            purpose: 0u64,
-            dep_index: 0u64,
-            alias_id: 22u64,
-            selected_key: 30u64
-        },
-        |bfs_paths_and_role_change|::EdgeRow {
-            requester_key: 30u64,
-            purpose: 1u64,
-            dep_index: 2u64,
-            alias_id: 33u64,
-            selected_key: 40u64
-        }
+    let chain: [|paths|::EdgeRow; 3] = [
+        make_edge(10u64, 0u64, 0u64, 11u64, 20u64),
+        make_edge(20u64, 0u64, 0u64, 22u64, 30u64),
+        make_edge(30u64, 1u64, 2u64, 33u64, 40u64)
     ];
-    mutable parents: [|bfs_paths_and_role_change|::ParentLink; 5];
-    mutable ids: [u64; 5];
+    mutable parents: [|paths|::ParentLink; 5];
+    mutable identities: [u64; 5];
     mutable queue: [u64; 5];
-    mutable steps: [|bfs_paths_and_role_change|::PathStep; 16];
-    let tc: |bfs_paths_and_role_change|::BfsHeader = |bfs_paths_and_role_change|::build_bfs_parents_with_scratch(
-        @pkgs[..],
+    mutable steps: [|paths|::PathStep; 16];
+    let chain_bfs: |paths|::BfsHeader = |paths|::build_bfs_parents_with_scratch(
+        @packages[..],
         5u64,
         @chain[..],
         3u64,
         10u64,
         @mutable parents[..],
-        @mutable ids[..],
+        @mutable identities[..],
         @mutable queue[..]
     );
-    assert_true(tc.status == |bfs_paths_and_role_change|::PATH_OK);
+    assert_true(chain_bfs.status == |paths|::PATH_OK);
 
     // 3-hop chain succeeds with max_steps=3 and reverses into exact order [11, 22, 33].
-    let reconstructed_path_header: |bfs_paths_and_role_change|::ReconstructedPathHeader = |bfs_paths_and_role_change|::reconstruct_shortest_path_into(
-        tc,
+    let reconstructed_chain: |paths|::ReconstructedPathHeader = |paths|::reconstruct_shortest_path_into(
+        chain_bfs,
         @parents[..],
-        @pkgs[..],
+        @packages[..],
         @chain[..],
         3u64,
         40u64,
         3u64,
         @mutable steps[..]
     );
-    assert_true(reconstructed_path_header.status == |bfs_paths_and_role_change|::PATH_OK && reconstructed_path_header.step_count == 3u64 && reconstructed_path_header.identity_hashes == 3u64);
+    assert_true(reconstructed_chain.status == |paths|::PATH_OK && reconstructed_chain.step_count == 3u64 && reconstructed_chain.identity_hashes == 3u64);
     assert_true(steps[0].alias_id == 11u64 && steps[1].alias_id == 22u64 && steps[2].alias_id == 33u64);
 
-    // Tight max_steps=2 rejected with ERR_STEP_LIMIT_EXCEEDED.
-    assert_true(|bfs_paths_and_role_change|::reconstruct_shortest_path_into(tc, @parents[..], @pkgs[..], @chain[..], 3u64, 40u64, 2u64, @mutable steps[..]).status == |bfs_paths_and_role_change|::ERR_STEP_LIMIT_EXCEEDED);
-    // Unreachable pkg 50 rejected with ERR_INVALID_SOURCE_PATH.
-    assert_true(|bfs_paths_and_role_change|::reconstruct_shortest_path_into(tc, @parents[..], @pkgs[..], @chain[..], 3u64, 50u64, 16u64, @mutable steps[..]).status == |bfs_paths_and_role_change|::ERR_INVALID_SOURCE_PATH);
-    // Unknown key 99 rejected with ERR_INVALID_SOURCE_PATH.
-    assert_true(|bfs_paths_and_role_change|::reconstruct_shortest_path_into(tc, @parents[..], @pkgs[..], @chain[..], 3u64, 99u64, 16u64, @mutable steps[..]).status == |bfs_paths_and_role_change|::ERR_INVALID_SOURCE_PATH);
+    // Tight max_steps=2, unreachable pkg 50, and unknown key 99 fail closed.
+    assert_true(|paths|::reconstruct_shortest_path_into(chain_bfs, @parents[..], @packages[..], @chain[..], 3u64, 40u64, 2u64, @mutable steps[..]).status == |paths|::ERR_STEP_LIMIT_EXCEEDED);
+    assert_true(|paths|::reconstruct_shortest_path_into(chain_bfs, @parents[..], @packages[..], @chain[..], 3u64, 50u64, 16u64, @mutable steps[..]).status == |paths|::ERR_INVALID_SOURCE_PATH);
+    assert_true(|paths|::reconstruct_shortest_path_into(chain_bfs, @parents[..], @packages[..], @chain[..], 3u64, 99u64, 16u64, @mutable steps[..]).status == |paths|::ERR_INVALID_SOURCE_PATH);
 
     // Failed BFS header status fails closed on both reconstructors.
-    mutable bad_status_header: |bfs_paths_and_role_change|::BfsHeader = tc;
-    bad_status_header.status = |bfs_paths_and_role_change|::ERR_INVALID_SOURCE_PATH;
-    assert_true(|bfs_paths_and_role_change|::reconstruct_shortest_path_into(
+    mutable bad_status_header: |paths|::BfsHeader = chain_bfs;
+    bad_status_header.status = |paths|::ERR_INVALID_SOURCE_PATH;
+    assert_true(|paths|::reconstruct_shortest_path_into(bad_status_header, @parents[..], @packages[..], @chain[..], 3u64, 10u64, 16u64, @mutable steps[..]).status == |paths|::ERR_INVALID_SOURCE_PATH);
+    assert_true(|paths|::reconstruct_shortest_path_precomputed_into(
         bad_status_header,
         @parents[..],
-        @pkgs[..],
+        @identities[..],
+        @packages[..],
         @chain[..],
         3u64,
         10u64,
         16u64,
         @mutable steps[..]
-    ).status == |bfs_paths_and_role_change|::ERR_INVALID_SOURCE_PATH);
-    assert_true(|bfs_paths_and_role_change|::reconstruct_shortest_path_precomputed_into(
-        bad_status_header,
-        @parents[..],
-        @ids[..],
-        @pkgs[..],
-        @chain[..],
-        3u64,
-        10u64,
-        16u64,
-        @mutable steps[..]
-    ).status == |bfs_paths_and_role_change|::ERR_INVALID_SOURCE_PATH);
+    ).status == |paths|::ERR_INVALID_SOURCE_PATH);
 
     // Parent link pointing outside pkg_count (index 6 >= pkg_count 5) fails closed.
-    mutable bad_link_parents: [|bfs_paths_and_role_change|::ParentLink; 5] = parents;
-    bad_link_parents[1u64] = |bfs_paths_and_role_change|::ParentLink { requester_idx: 6u64, edge_idx: 0u64 };
-    assert_true(|bfs_paths_and_role_change|::reconstruct_shortest_path_into(
-        tc,
-        @bad_link_parents[..],
-        @pkgs[..],
-        @chain[..],
-        3u64,
-        20u64,
-        16u64,
-        @mutable steps[..]
-    ).status == |bfs_paths_and_role_change|::ERR_INVALID_SOURCE_PATH);
+    mutable bad_link_parents: [|paths|::ParentLink; 5] = parents;
+    bad_link_parents[1u64] = |paths|::ParentLink { requester_idx: 6u64, edge_idx: 0u64 };
+    assert_true(|paths|::reconstruct_shortest_path_into(chain_bfs, @bad_link_parents[..], @packages[..], @chain[..], 3u64, 20u64, 16u64, @mutable steps[..]).status == |paths|::ERR_INVALID_SOURCE_PATH);
 
     // 16-node parent cycle without reaching root fails closed instead of exiting depth == 16 as PATH_OK.
-    let full_pkgs: [u64; 16] = [
+    let full_packages: [u64; 16] = [
         1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64
     ];
-    let cyc_link: |bfs_paths_and_role_change|::ParentLink = |bfs_paths_and_role_change|::ParentLink { requester_idx: 1u64, edge_idx: 0u64 };
-    let cyc_parents: [|bfs_paths_and_role_change|::ParentLink; 16] = [
-        cyc_link,
-        cyc_link,
-        cyc_link,
-        cyc_link,
-        cyc_link,
-        cyc_link,
-        cyc_link,
-        cyc_link,
-        cyc_link,
-        cyc_link,
-        cyc_link,
-        cyc_link,
-        cyc_link,
-        cyc_link,
-        cyc_link,
-        cyc_link
+    let cycle_link: |paths|::ParentLink = |paths|::ParentLink { requester_idx: 1u64, edge_idx: 0u64 };
+    let cycle_parents: [|paths|::ParentLink; 16] = [
+        cycle_link,
+        cycle_link,
+        cycle_link,
+        cycle_link,
+        cycle_link,
+        cycle_link,
+        cycle_link,
+        cycle_link,
+        cycle_link,
+        cycle_link,
+        cycle_link,
+        cycle_link,
+        cycle_link,
+        cycle_link,
+        cycle_link,
+        cycle_link
     ];
-    let cycle_header: |bfs_paths_and_role_change|::BfsHeader = |bfs_paths_and_role_change|::BfsHeader {
-        status: |bfs_paths_and_role_change|::PATH_OK,
+    let cycle_header: |paths|::BfsHeader = |paths|::BfsHeader {
+        status: |paths|::PATH_OK,
         root_idx: 0u64,
         root_identity: 1u64,
         pkg_count: 16u64,
         bfs_pops: 0u64
     };
-    assert_true(|bfs_paths_and_role_change|::reconstruct_shortest_path_into(
+    assert_true(|paths|::reconstruct_shortest_path_into(cycle_header, @cycle_parents[..], @full_packages[..], @chain[..], 3u64, 2u64, 16u64, @mutable steps[..]).status == |paths|::ERR_INVALID_SOURCE_PATH);
+    assert_true(|paths|::reconstruct_shortest_path_precomputed_into(
         cycle_header,
-        @cyc_parents[..],
-        @full_pkgs[..],
+        @cycle_parents[..],
+        @full_packages[..],
+        @full_packages[..],
         @chain[..],
         3u64,
         2u64,
         16u64,
         @mutable steps[..]
-    ).status == |bfs_paths_and_role_change|::ERR_INVALID_SOURCE_PATH);
-    assert_true(|bfs_paths_and_role_change|::reconstruct_shortest_path_precomputed_into(
-        cycle_header,
-        @cyc_parents[..],
-        @full_pkgs[..],
-        @full_pkgs[..],
-        @chain[..],
-        3u64,
-        2u64,
-        16u64,
-        @mutable steps[..]
-    ).status == |bfs_paths_and_role_change|::ERR_INVALID_SOURCE_PATH);
+    ).status == |paths|::ERR_INVALID_SOURCE_PATH);
 
     // Unsorted pkg_keys and unsorted edges fail closed in build_bfs_parents_with_scratch and reconstructors.
-    let unsorted_pkgs: [u64; 4] = [20u64, 10u64, 30u64, 40u64];
-    mutable scratch_parents: [|bfs_paths_and_role_change|::ParentLink; 5];
-    mutable scratch_ids: [u64; 5];
+    let unsorted_packages: [u64; 4] = [20u64, 10u64, 30u64, 40u64];
+    mutable scratch_parents: [|paths|::ParentLink; 5];
+    mutable scratch_identities: [u64; 5];
     mutable scratch_queue: [u64; 5];
-    assert_true(|bfs_paths_and_role_change|::build_bfs_parents_with_scratch(
-        @unsorted_pkgs[..],
+    assert_true(|paths|::build_bfs_parents_with_scratch(
+        @unsorted_packages[..],
         4u64,
         @chain[..],
         3u64,
         10u64,
         @mutable scratch_parents[..],
-        @mutable scratch_ids[..],
+        @mutable scratch_identities[..],
         @mutable scratch_queue[..]
-    ).status == |bfs_paths_and_role_change|::ERR_INVALID_SOURCE_PATH);
-    assert_true(|bfs_paths_and_role_change|::reconstruct_shortest_path_into(
-        tc,
+    ).status == |paths|::ERR_INVALID_SOURCE_PATH);
+    assert_true(|paths|::reconstruct_shortest_path_into(chain_bfs, @parents[..], @unsorted_packages[..], @chain[..], 3u64, 20u64, 16u64, @mutable steps[..]).status == |paths|::ERR_INVALID_SOURCE_PATH);
+    assert_true(|paths|::reconstruct_shortest_path_precomputed_into(
+        chain_bfs,
         @parents[..],
-        @unsorted_pkgs[..],
+        @identities[..],
+        @unsorted_packages[..],
         @chain[..],
         3u64,
         20u64,
         16u64,
         @mutable steps[..]
-    ).status == |bfs_paths_and_role_change|::ERR_INVALID_SOURCE_PATH);
-    assert_true(|bfs_paths_and_role_change|::reconstruct_shortest_path_precomputed_into(
-        tc,
-        @parents[..],
-        @ids[..],
-        @unsorted_pkgs[..],
-        @chain[..],
-        3u64,
-        20u64,
-        16u64,
-        @mutable steps[..]
-    ).status == |bfs_paths_and_role_change|::ERR_INVALID_SOURCE_PATH);
+    ).status == |paths|::ERR_INVALID_SOURCE_PATH);
 
-    mutable unsorted_edges: [|bfs_paths_and_role_change|::EdgeRow; 3] = chain;
+    mutable unsorted_edges: [|paths|::EdgeRow; 3] = chain;
     unsorted_edges[0u64] = chain[1u64];
     unsorted_edges[1u64] = chain[0u64];
-    assert_true(|bfs_paths_and_role_change|::build_bfs_parents_with_scratch(
-        @pkgs[..],
+    assert_true(|paths|::build_bfs_parents_with_scratch(
+        @packages[..],
         5u64,
         @unsorted_edges[..],
         3u64,
         10u64,
         @mutable scratch_parents[..],
-        @mutable scratch_ids[..],
+        @mutable scratch_identities[..],
         @mutable scratch_queue[..]
-    ).status == |bfs_paths_and_role_change|::ERR_INVALID_SOURCE_PATH);
+    ).status == |paths|::ERR_INVALID_SOURCE_PATH);
 
     // Forged parent edge pointing to an unrelated edge row fails closed.
-    mutable forged_parents: [|bfs_paths_and_role_change|::ParentLink; 5] = parents;
-    forged_parents[1u64] = |bfs_paths_and_role_change|::ParentLink { requester_idx: 0u64, edge_idx: 2u64 };
-    assert_true(|bfs_paths_and_role_change|::reconstruct_shortest_path_into(
-        tc,
+    mutable forged_parents: [|paths|::ParentLink; 5] = parents;
+    forged_parents[1u64] = |paths|::ParentLink { requester_idx: 0u64, edge_idx: 2u64 };
+    assert_true(|paths|::reconstruct_shortest_path_into(chain_bfs, @forged_parents[..], @packages[..], @chain[..], 3u64, 20u64, 16u64, @mutable steps[..]).status == |paths|::ERR_INVALID_SOURCE_PATH);
+    assert_true(|paths|::reconstruct_shortest_path_precomputed_into(
+        chain_bfs,
         @forged_parents[..],
-        @pkgs[..],
+        @identities[..],
+        @packages[..],
         @chain[..],
         3u64,
         20u64,
         16u64,
         @mutable steps[..]
-    ).status == |bfs_paths_and_role_change|::ERR_INVALID_SOURCE_PATH);
-    assert_true(|bfs_paths_and_role_change|::reconstruct_shortest_path_precomputed_into(
-        tc,
-        @forged_parents[..],
-        @ids[..],
-        @pkgs[..],
-        @chain[..],
-        3u64,
-        20u64,
-        16u64,
-        @mutable steps[..]
-    ).status == |bfs_paths_and_role_change|::ERR_INVALID_SOURCE_PATH);
+    ).status == |paths|::ERR_INVALID_SOURCE_PATH);
 }
 
 public machine test_root_role_contract_breaks_and_fingerprint_fast_path()
@@ -372,118 +316,26 @@ public machine test_root_role_contract_breaks_and_fingerprint_fast_path()
     crashes? Trap
 {
     // Same fingerprint -> O(1) fast path skips deep same_source_graph check!
-    let same: |bfs_paths_and_role_change|::RootAndSourceDiff = |bfs_paths_and_role_change|::evaluate_root_and_source_diff(
-        true,
-        10u64,
-        10u64,
-        |bfs_paths_and_role_change|::ROLE_PACKAGE,
-        |bfs_paths_and_role_change|::ROLE_PACKAGE,
-        777u64,
-        777u64,
-        false
-    );
-    assert_true(!same.root_changed && !same.source_subject_changed && same.deep_graph_checks == 0u64 && same.broken_contract == |bfs_paths_and_role_change|::CONTRACT_NONE);
+    let same: |paths|::RootAndSourceDiff = evaluate_role_diff(10u64, 10u64, |paths|::ROLE_PACKAGE, |paths|::ROLE_PACKAGE, 777u64, 777u64);
+    assert_true(!same.root_changed && !same.source_subject_changed && same.deep_graph_checks == 0u64 && same.broken_contract == |paths|::CONTRACT_NONE);
 
-    // Same root key, Package -> Application breaks DependencyCompatibility.
-    let package_to_application: |bfs_paths_and_role_change|::RootAndSourceDiff = |bfs_paths_and_role_change|::evaluate_root_and_source_diff(
-        true,
-        10u64,
-        10u64,
-        |bfs_paths_and_role_change|::ROLE_PACKAGE,
-        |bfs_paths_and_role_change|::ROLE_APPLICATION,
-        777u64,
-        888u64,
-        false
-    );
+    // Same root key role transitions break the baseline contract.
+    let package_to_application: |paths|::RootAndSourceDiff = evaluate_role_diff(10u64, 10u64, |paths|::ROLE_PACKAGE, |paths|::ROLE_APPLICATION, 777u64, 888u64);
     assert_true(!package_to_application.root_key_changed && package_to_application.root_changed && package_to_application.source_subject_changed);
-    assert_true(package_to_application.broken_contract == |bfs_paths_and_role_change|::CONTRACT_DEPENDENCY_COMPATIBILITY && package_to_application.deep_graph_checks == 1u64);
+    assert_true(package_to_application.broken_contract == |paths|::CONTRACT_DEPENDENCY_COMPATIBILITY && package_to_application.deep_graph_checks == 1u64);
 
-    // Same root key, Application -> Package breaks ApplicationActivation.
-    let application_to_package: |bfs_paths_and_role_change|::RootAndSourceDiff = |bfs_paths_and_role_change|::evaluate_root_and_source_diff(
-        true,
-        10u64,
-        10u64,
-        |bfs_paths_and_role_change|::ROLE_APPLICATION,
-        |bfs_paths_and_role_change|::ROLE_PACKAGE,
-        777u64,
-        888u64,
-        false
-    );
-    assert_true(application_to_package.broken_contract == |bfs_paths_and_role_change|::CONTRACT_APPLICATION_ACTIVATION);
+    assert_true(evaluate_role_diff(10u64, 10u64, |paths|::ROLE_APPLICATION, |paths|::ROLE_PACKAGE, 777u64, 888u64).broken_contract == |paths|::CONTRACT_APPLICATION_ACTIVATION);
+    assert_true(evaluate_role_diff(10u64, 10u64, |paths|::ROLE_PACKAGE, |paths|::ROLE_SHARED_LIBRARY, 777u64, 888u64).broken_contract == |paths|::CONTRACT_DEPENDENCY_COMPATIBILITY);
+    assert_true(evaluate_role_diff(10u64, 10u64, |paths|::ROLE_APPLICATION, |paths|::ROLE_SHARED_LIBRARY, 777u64, 888u64).broken_contract == |paths|::CONTRACT_APPLICATION_ACTIVATION);
+    assert_true(evaluate_role_diff(10u64, 10u64, |paths|::ROLE_SHARED_LIBRARY, |paths|::ROLE_PACKAGE, 777u64, 888u64).broken_contract == |paths|::CONTRACT_SHARED_LIBRARY_EXPORTS);
+    assert_true(evaluate_role_diff(10u64, 10u64, |paths|::ROLE_SHARED_LIBRARY, |paths|::ROLE_APPLICATION, 777u64, 888u64).broken_contract == |paths|::CONTRACT_SHARED_LIBRARY_EXPORTS);
 
-    // Same root key, SharedLibrary transitions break the baseline contract.
-    let package_to_shared: |bfs_paths_and_role_change|::RootAndSourceDiff = |bfs_paths_and_role_change|::evaluate_root_and_source_diff(
-        true,
-        10u64,
-        10u64,
-        |bfs_paths_and_role_change|::ROLE_PACKAGE,
-        |bfs_paths_and_role_change|::ROLE_SHARED_LIBRARY,
-        777u64,
-        888u64,
-        false
-    );
-    assert_true(package_to_shared.broken_contract == |bfs_paths_and_role_change|::CONTRACT_DEPENDENCY_COMPATIBILITY);
-
-    let app_to_shared: |bfs_paths_and_role_change|::RootAndSourceDiff = |bfs_paths_and_role_change|::evaluate_root_and_source_diff(
-        true,
-        10u64,
-        10u64,
-        |bfs_paths_and_role_change|::ROLE_APPLICATION,
-        |bfs_paths_and_role_change|::ROLE_SHARED_LIBRARY,
-        777u64,
-        888u64,
-        false
-    );
-    assert_true(app_to_shared.broken_contract == |bfs_paths_and_role_change|::CONTRACT_APPLICATION_ACTIVATION);
-
-    let shared_to_package: |bfs_paths_and_role_change|::RootAndSourceDiff = |bfs_paths_and_role_change|::evaluate_root_and_source_diff(
-        true,
-        10u64,
-        10u64,
-        |bfs_paths_and_role_change|::ROLE_SHARED_LIBRARY,
-        |bfs_paths_and_role_change|::ROLE_PACKAGE,
-        777u64,
-        888u64,
-        false
-    );
-    assert_true(shared_to_package.broken_contract == |bfs_paths_and_role_change|::CONTRACT_SHARED_LIBRARY_EXPORTS);
-
-    let shared_to_app: |bfs_paths_and_role_change|::RootAndSourceDiff = |bfs_paths_and_role_change|::evaluate_root_and_source_diff(
-        true,
-        10u64,
-        10u64,
-        |bfs_paths_and_role_change|::ROLE_SHARED_LIBRARY,
-        |bfs_paths_and_role_change|::ROLE_APPLICATION,
-        777u64,
-        888u64,
-        false
-    );
-    assert_true(shared_to_app.broken_contract == |bfs_paths_and_role_change|::CONTRACT_SHARED_LIBRARY_EXPORTS);
-
-    let same_shared: |bfs_paths_and_role_change|::RootAndSourceDiff = |bfs_paths_and_role_change|::evaluate_root_and_source_diff(
-        true,
-        10u64,
-        10u64,
-        |bfs_paths_and_role_change|::ROLE_SHARED_LIBRARY,
-        |bfs_paths_and_role_change|::ROLE_SHARED_LIBRARY,
-        777u64,
-        777u64,
-        false
-    );
-    assert_true(!same_shared.root_changed && same_shared.broken_contract == |bfs_paths_and_role_change|::CONTRACT_NONE);
+    let same_shared: |paths|::RootAndSourceDiff = evaluate_role_diff(10u64, 10u64, |paths|::ROLE_SHARED_LIBRARY, |paths|::ROLE_SHARED_LIBRARY, 777u64, 777u64);
+    assert_true(!same_shared.root_changed && same_shared.broken_contract == |paths|::CONTRACT_NONE);
 
     // Different root key -> NO role contract break even if roles differ.
-    let diff_root: |bfs_paths_and_role_change|::RootAndSourceDiff = |bfs_paths_and_role_change|::evaluate_root_and_source_diff(
-        true,
-        10u64,
-        20u64,
-        |bfs_paths_and_role_change|::ROLE_PACKAGE,
-        |bfs_paths_and_role_change|::ROLE_APPLICATION,
-        777u64,
-        888u64,
-        false
-    );
-    assert_true(diff_root.root_key_changed && diff_root.root_changed && diff_root.broken_contract == |bfs_paths_and_role_change|::CONTRACT_NONE);
+    let different_root: |paths|::RootAndSourceDiff = evaluate_role_diff(10u64, 20u64, |paths|::ROLE_PACKAGE, |paths|::ROLE_APPLICATION, 777u64, 888u64);
+    assert_true(different_root.root_key_changed && different_root.root_changed && different_root.broken_contract == |paths|::CONTRACT_NONE);
 }
 
 machine fill_large_keys(
@@ -491,9 +343,7 @@ machine fill_large_keys(
     count: u64,
     index: u64
 )
-    requires count <= keys.length
-    requires count <= 1000u64
-    requires index <= count
+    requires count <= keys.length && count <= 1000u64 && index <= count
     terminates by count - index
 {
     match index < count {
@@ -505,29 +355,18 @@ machine fill_large_keys(
     };
 }
 
-// Build 38 chain edges (10->20->...->390) across 40 packages (exceeding legacy
-// 16-package and 32-edge caps).
+// Build 38 chain edges (10->20->...->390) across 40 packages (exceeding legacy 16-package and 32-edge caps).
 machine fill_large_chain_edges(
-    edges: @mutable [|bfs_paths_and_role_change|::EdgeRow],
+    edges: @mutable [|paths|::EdgeRow],
     chain_length: u64,
     index: u64
 )
-    requires chain_length <= edges.length
-    requires chain_length <= 1000u64
-    requires index <= chain_length
+    requires chain_length <= edges.length && chain_length <= 1000u64 && index <= chain_length
     terminates by chain_length - index
 {
     match index < chain_length {
         true -> {
-            let requester_package_key: u64 = (index + 1u64) * 10u64;
-            let sel_k: u64 = (index + 2u64) * 10u64;
-            edges[index] = |bfs_paths_and_role_change|::EdgeRow {
-                requester_key: requester_package_key,
-                purpose: index % 2u64,
-                dep_index: 0u64,
-                alias_id: 1000u64 + index,
-                selected_key: sel_k
-            };
+            edges[index] = make_edge((index + 1u64) * 10u64, index % 2u64, 0u64, 1000u64 + index, (index + 2u64) * 10u64);
             fill_large_chain_edges(edges, chain_length, index + 1u64)
         },
         false -> {}
@@ -535,30 +374,27 @@ machine fill_large_chain_edges(
 }
 
 machine verify_chain_steps(
-    steps: @[|bfs_paths_and_role_change|::PathStep],
-    pre_steps: @[|bfs_paths_and_role_change|::PathStep],
+    steps: @[|paths|::PathStep],
+    precomputed_steps: @[|paths|::PathStep],
     count: u64,
     index: u64
 ) -> bool8
-    requires count <= steps.length
-    requires count <= pre_steps.length
-    requires count <= 1000u64
-    requires index <= count
+    requires count <= steps.length && count <= precomputed_steps.length && count <= 1000u64 && index <= count
     terminates by count - index
 {
     let outcome: bool8 = match index < count {
         true -> {
-            let left: |bfs_paths_and_role_change|::PathStep = steps[index];
-            let right: |bfs_paths_and_role_change|::PathStep = pre_steps[index];
+            let left: |paths|::PathStep = steps[index];
+            let right: |paths|::PathStep = precomputed_steps[index];
             let expected_alias: u64 = 1000u64 + index;
-            let ok_current: bool8 = left.alias_id == expected_alias && right.alias_id == expected_alias && left.requester_identity == right.requester_identity
+            let matches_current: bool8 = left.alias_id == expected_alias && right.alias_id == expected_alias && left.requester_identity == right.requester_identity
                 && left.target_identity == right.target_identity && left.purpose == right.purpose && left.dep_index == right.dep_index;
-            let ok_chain: bool8 = match index > 0u64 {
+            let matches_chain: bool8 = match index > 0u64 {
                 true -> steps[index - 1u64].target_identity == left.requester_identity,
                 false -> true
             };
-            match ok_current && ok_chain {
-                true -> verify_chain_steps(steps, pre_steps, count, index + 1u64),
+            match matches_current && matches_chain {
+                true -> verify_chain_steps(steps, precomputed_steps, count, index + 1u64),
                 false -> false
             }
         },
@@ -568,12 +404,11 @@ machine verify_chain_steps(
 }
 
 machine fill_cycle_parents(
-    parents: @mutable [|bfs_paths_and_role_change|::ParentLink],
+    parents: @mutable [|paths|::ParentLink],
     count: u64,
     index: u64
 )
-    requires count <= parents.length
-    requires index <= count
+    requires count <= parents.length && index <= count
     terminates by count - index
 {
     match index < count {
@@ -586,7 +421,7 @@ machine fill_cycle_parents(
                     },
                 false -> index - 1u64
             };
-            parents[index] = |bfs_paths_and_role_change|::ParentLink { requester_idx: next_requester_index, edge_idx: 0u64 };
+            parents[index] = |paths|::ParentLink { requester_idx: next_requester_index, edge_idx: 0u64 };
             fill_cycle_parents(parents, count, index + 1u64)
         },
         false -> {}
@@ -597,20 +432,19 @@ public machine test_unbounded_slice_bfs_beyond_16_pkgs_and_32_edges()
     satisfies ReviewComparePathsTests::run
     crashes? Trap
 {
-    // 40 packages (keys 10..400), 39 edges forming a 38-hop chain 10->20->...->390
-    // (package 400 is unreachable). Exceeds both legacy 16-package and 32-edge limits.
-    mutable pkg_keys: [u64; 40];
-    fill_large_keys(@mutable pkg_keys[..], 40u64, 0u64);
+    // 40 packages (keys 10..400), 38 chain edges 10->20->...->390 (package 400 is unreachable).
+    mutable package_keys: [u64; 40];
+    fill_large_keys(@mutable package_keys[..], 40u64, 0u64);
 
-    mutable edges: [|bfs_paths_and_role_change|::EdgeRow; 40];
+    mutable edges: [|paths|::EdgeRow; 40];
     fill_large_chain_edges(@mutable edges[..], 38u64, 0u64);
 
-    mutable parents: [|bfs_paths_and_role_change|::ParentLink; 40];
+    mutable parents: [|paths|::ParentLink; 40];
     mutable identities: [u64; 40];
     mutable queue: [u64; 40];
 
-    let bfs_header: |bfs_paths_and_role_change|::BfsHeader = |bfs_paths_and_role_change|::build_bfs_parents_with_scratch(
-        @pkg_keys[..],
+    let bfs_header: |paths|::BfsHeader = |paths|::build_bfs_parents_with_scratch(
+        @package_keys[..],
         40u64,
         @edges[..],
         38u64,
@@ -619,99 +453,71 @@ public machine test_unbounded_slice_bfs_beyond_16_pkgs_and_32_edges()
         @mutable identities[..],
         @mutable queue[..]
     );
-    assert_true(bfs_header.status == |bfs_paths_and_role_change|::PATH_OK);
-    assert_true(bfs_header.root_idx == 0u64);
-    assert_true(bfs_header.pkg_count == 40u64);
-    assert_true(bfs_header.bfs_pops == 39u64);
+    assert_true(bfs_header.status == |paths|::PATH_OK && bfs_header.root_idx == 0u64 && bfs_header.pkg_count == 40u64 && bfs_header.bfs_pops == 39u64);
 
     // Reconstruct the full 38-hop shortest path to key 390 via both standard and precomputed reconstructors.
-    mutable steps: [|bfs_paths_and_role_change|::PathStep; 40];
-    mutable pre_steps: [|bfs_paths_and_role_change|::PathStep; 40];
+    mutable steps: [|paths|::PathStep; 40];
+    mutable precomputed_steps: [|paths|::PathStep; 40];
 
-    let reconstructed_path_header: |bfs_paths_and_role_change|::ReconstructedPathHeader = |bfs_paths_and_role_change|::reconstruct_shortest_path_into(
+    let reconstructed_path: |paths|::ReconstructedPathHeader = |paths|::reconstruct_shortest_path_into(
         bfs_header,
         @parents[..],
-        @pkg_keys[..],
+        @package_keys[..],
         @edges[..],
         38u64,
         390u64,
         38u64,
         @mutable steps[..]
     );
-    assert_true(reconstructed_path_header.status == |bfs_paths_and_role_change|::PATH_OK && reconstructed_path_header.step_count == 38u64 && reconstructed_path_header.identity_hashes == 38u64);
-    assert_true(steps[0u64].requester_identity == bfs_header.root_identity);
+    assert_true(reconstructed_path.status == |paths|::PATH_OK && reconstructed_path.step_count == 38u64 && reconstructed_path.identity_hashes == 38u64
+        && steps[0u64].requester_identity == bfs_header.root_identity);
 
-    let p390_pre: |bfs_paths_and_role_change|::ReconstructedPathHeader = |bfs_paths_and_role_change|::reconstruct_shortest_path_precomputed_into(
+    let precomputed_path: |paths|::ReconstructedPathHeader = |paths|::reconstruct_shortest_path_precomputed_into(
         bfs_header,
         @parents[..],
         @identities[..],
-        @pkg_keys[..],
+        @package_keys[..],
         @edges[..],
         38u64,
         390u64,
         38u64,
-        @mutable pre_steps[..]
+        @mutable precomputed_steps[..]
     );
-    assert_true(p390_pre.status == |bfs_paths_and_role_change|::PATH_OK && p390_pre.step_count == 38u64 && p390_pre.identity_hashes == 0u64);
-    assert_true(verify_chain_steps(@steps[..], @pre_steps[..], 38u64, 0u64));
+    assert_true(precomputed_path.status == |paths|::PATH_OK && precomputed_path.step_count == 38u64 && precomputed_path.identity_hashes == 0u64);
+    assert_true(verify_chain_steps(@steps[..], @precomputed_steps[..], 38u64, 0u64));
 
-    // Step limit 37 fails closed with ERR_STEP_LIMIT_EXCEEDED.
-    let p_limit: |bfs_paths_and_role_change|::ReconstructedPathHeader = |bfs_paths_and_role_change|::reconstruct_shortest_path_into(
-        bfs_header,
-        @parents[..],
-        @pkg_keys[..],
-        @edges[..],
-        38u64,
-        390u64,
-        37u64,
-        @mutable steps[..]
-    );
-    assert_true(p_limit.status == |bfs_paths_and_role_change|::ERR_STEP_LIMIT_EXCEEDED);
-
-    // Unreachable 40th package (key 400) fails closed with ERR_INVALID_SOURCE_PATH.
-    let p_unreach: |bfs_paths_and_role_change|::ReconstructedPathHeader = |bfs_paths_and_role_change|::reconstruct_shortest_path_precomputed_into(
+    // Step limit 37 and unreachable 40th package (key 400) fail closed.
+    assert_true(|paths|::reconstruct_shortest_path_into(bfs_header, @parents[..], @package_keys[..], @edges[..], 38u64, 390u64, 37u64, @mutable steps[..]).status == |paths|::ERR_STEP_LIMIT_EXCEEDED);
+    assert_true(|paths|::reconstruct_shortest_path_precomputed_into(
         bfs_header,
         @parents[..],
         @identities[..],
-        @pkg_keys[..],
+        @package_keys[..],
         @edges[..],
         38u64,
         400u64,
         40u64,
-        @mutable pre_steps[..]
-    );
-    assert_true(p_unreach.status == |bfs_paths_and_role_change|::ERR_INVALID_SOURCE_PATH);
+        @mutable precomputed_steps[..]
+    ).status == |paths|::ERR_INVALID_SOURCE_PATH);
 
-    // Undersized steps_out scratch (len 20 < depth 38) fails closed with ERR_CAPACITY_EXCEEDED.
-    mutable small_steps: [|bfs_paths_and_role_change|::PathStep; 20];
-    let p_cap: |bfs_paths_and_role_change|::ReconstructedPathHeader = |bfs_paths_and_role_change|::reconstruct_shortest_path_into(
-        bfs_header,
-        @parents[..],
-        @pkg_keys[..],
-        @edges[..],
-        38u64,
-        390u64,
-        40u64,
-        @mutable small_steps[..]
-    );
-    assert_true(p_cap.status == |bfs_paths_and_role_change|::ERR_CAPACITY_EXCEEDED);
-    let p_cap_pre: |bfs_paths_and_role_change|::ReconstructedPathHeader = |bfs_paths_and_role_change|::reconstruct_shortest_path_precomputed_into(
+    // Undersized steps_out scratch (len 20 < depth 38) and BFS scratch slices fail closed.
+    mutable small_steps: [|paths|::PathStep; 20];
+    assert_true(|paths|::reconstruct_shortest_path_into(bfs_header, @parents[..], @package_keys[..], @edges[..], 38u64, 390u64, 40u64, @mutable small_steps[..]).status == |paths|::ERR_CAPACITY_EXCEEDED);
+    assert_true(|paths|::reconstruct_shortest_path_precomputed_into(
         bfs_header,
         @parents[..],
         @identities[..],
-        @pkg_keys[..],
+        @package_keys[..],
         @edges[..],
         38u64,
         390u64,
         40u64,
         @mutable small_steps[..]
-    );
-    assert_true(p_cap_pre.status == |bfs_paths_and_role_change|::ERR_CAPACITY_EXCEEDED);
+    ).status == |paths|::ERR_CAPACITY_EXCEEDED);
 
-    // Undersized BFS scratch slices fail closed with ERR_CAPACITY_EXCEEDED.
-    mutable small_parents: [|bfs_paths_and_role_change|::ParentLink; 16];
-    let bad_cap: |bfs_paths_and_role_change|::BfsHeader = |bfs_paths_and_role_change|::build_bfs_parents_with_scratch(
-        @pkg_keys[..],
+    mutable small_parents: [|paths|::ParentLink; 16];
+    assert_true(|paths|::build_bfs_parents_with_scratch(
+        @package_keys[..],
         40u64,
         @edges[..],
         38u64,
@@ -719,21 +525,10 @@ public machine test_unbounded_slice_bfs_beyond_16_pkgs_and_32_edges()
         @mutable small_parents[..],
         @mutable identities[..],
         @mutable queue[..]
-    );
-    assert_true(bad_cap.status == |bfs_paths_and_role_change|::ERR_CAPACITY_EXCEEDED);
+    ).status == |paths|::ERR_CAPACITY_EXCEEDED);
 
     // 40-node forged parent cycle fails closed with ERR_INVALID_SOURCE_PATH.
-    mutable cyc_parents: [|bfs_paths_and_role_change|::ParentLink; 40];
-    fill_cycle_parents(@mutable cyc_parents[..], 40u64, 0u64);
-    let p_cyc: |bfs_paths_and_role_change|::ReconstructedPathHeader = |bfs_paths_and_role_change|::reconstruct_shortest_path_into(
-        bfs_header,
-        @cyc_parents[..],
-        @pkg_keys[..],
-        @edges[..],
-        38u64,
-        20u64,
-        50u64,
-        @mutable steps[..]
-    );
-    assert_true(p_cyc.status == |bfs_paths_and_role_change|::ERR_INVALID_SOURCE_PATH);
+    mutable cycle_parents: [|paths|::ParentLink; 40];
+    fill_cycle_parents(@mutable cycle_parents[..], 40u64, 0u64);
+    assert_true(|paths|::reconstruct_shortest_path_into(bfs_header, @cycle_parents[..], @package_keys[..], @edges[..], 38u64, 20u64, 50u64, @mutable steps[..]).status == |paths|::ERR_INVALID_SOURCE_PATH);
 }
