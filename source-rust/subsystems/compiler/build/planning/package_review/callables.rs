@@ -230,20 +230,11 @@ impl Inventory<'_> {
             else {
                 return Err(incomplete());
             };
-            let mut owners = syntax
-                .root_item_handles()
-                .iter()
-                .copied()
-                .filter(|&handle| {
-                    self.declarations
-                        .syntax
-                        .resolved
-                        .item_symbol(&self.declarations.syntax.dense_index, handle)
-                        == Some(trait_symbol)
-                });
-            let (Some(handle), None) = (owners.next(), owners.next()) else {
-                return Err(incomplete());
-            };
+            let handle = super::declarations::unique_root_item_for_symbol(
+                self.declarations,
+                trait_symbol.raw(),
+            )
+            .ok_or_else(incomplete)?;
             let syntax_trees::item::Item::Trait(trait_def) = syntax.root_item(handle) else {
                 return Err(incomplete());
             };
@@ -256,11 +247,9 @@ impl Inventory<'_> {
             {
                 return Err(incomplete());
             }
-            let trait_file = self
-                .files
-                .file_at(trait_def.name.source_span())
-                .filter(|file| self.files.source_is_selected(file.source_id))
-                .ok_or_else(incomplete)?;
+            let trait_file =
+                super::declarations::selected_file_at(self.files, trait_def.name.source_span())
+                    .ok_or_else(incomplete)?;
             if machine.is_public && !trait_def.is_public && !trait_file.origin.is_toolchain() {
                 return Err(unavailable(format!(
                     "private declaration `{}` in the public contract of `{}`",
@@ -268,17 +257,10 @@ impl Inventory<'_> {
                     identity.path
                 )));
             }
-            let req_path = format!(
-                "{}::{}::{req_name}",
-                trait_file.logical_filename().map_err(unavailable)?,
-                trait_def.name.as_str(syntax)
-            );
-            let req_identity = super::declarations::nominal_identity_from_parts(
+            let req_identity = super::declarations::declaration_nominal_identity(
+                self.files,
                 trait_file,
-                &req_path,
-                self.files
-                    .toolchain_source_identities()
-                    .map_err(unavailable)?,
+                &format!("{}::{req_name}", trait_def.name.as_str(syntax)),
             )?;
             let alias = clause
                 .alias
@@ -382,39 +364,25 @@ impl Inventory<'_> {
         let ast = &syntax.ast;
         let mut signature_handle = None;
         for _ in 0..16 {
-            match ast.type_references.type_reference(reference) {
-                TypeReferenceNode::Callable { signature } => {
-                    signature_handle = Some(*signature);
-                    break;
-                }
-                TypeReferenceNode::Reference { .. }
-                | TypeReferenceNode::Constrained { .. }
-                | TypeReferenceNode::FixedArray { .. }
-                | TypeReferenceNode::Slice { .. }
-                | TypeReferenceNode::Generic { .. }
-                | TypeReferenceNode::StaticSelection(_)
-                | TypeReferenceNode::ConstructorCarrier(_)
-                | TypeReferenceNode::ConstExpression(_)
-                | TypeReferenceNode::Named(_)
-                | TypeReferenceNode::SomeOpening(_)
-                | TypeReferenceNode::Unit => {
-                    let Some(symbol) = syntax.resolved.type_symbol(&syntax.dense_index, reference)
-                    else {
-                        break;
-                    };
-                    let mut owners = ast.root_item_handles().iter().copied().filter(|&item| {
-                        syntax.resolved.item_symbol(&syntax.dense_index, item) == Some(symbol)
-                    });
-                    let (Some(item_handle), None) = (owners.next(), owners.next()) else {
-                        break;
-                    };
-                    if let syntax_trees::item::Item::TypeAlias(alias) = ast.root_item(item_handle) {
-                        reference = alias.expansion;
-                        continue;
-                    }
-                    break;
-                }
+            if let TypeReferenceNode::Callable { signature } =
+                ast.type_references.type_reference(reference)
+            {
+                signature_handle = Some(*signature);
+                break;
             }
+            let Some(symbol) = syntax.resolved.type_symbol(&syntax.dense_index, reference) else {
+                break;
+            };
+            let Some(item_handle) =
+                super::declarations::unique_root_item_for_symbol(self.declarations, symbol.raw())
+            else {
+                break;
+            };
+            if let syntax_trees::item::Item::TypeAlias(alias) = ast.root_item(item_handle) {
+                reference = alias.expansion;
+                continue;
+            }
+            break;
         }
         let Some(signature_handle) = signature_handle else {
             return Ok(None);
@@ -771,13 +739,9 @@ fn generic_body_service_reach(
     );
     let mut realized = Vec::new();
     for &trait_raw in &called_trait_symbols {
-        let Some(handle) = ast.root_item_handles().iter().copied().find(|&handle| {
-            syntax
-                .resolved
-                .item_symbol(&syntax.dense_index, handle)
-                .map(|sym| sym.raw())
-                == Some(trait_raw)
-        }) else {
+        let Some(handle) =
+            super::declarations::unique_root_item_for_symbol(declarations, trait_raw)
+        else {
             continue;
         };
         let syntax_trees::item::Item::Trait(trait_def) = ast.root_item(handle) else {
@@ -786,26 +750,18 @@ fn generic_body_service_reach(
         if !trait_def.is_boundary {
             continue;
         }
-        let Some(file) = files
-            .file_at(trait_def.name.source_span())
-            .filter(|file| files.source_is_selected(file.source_id))
+        let Some(file) = super::declarations::selected_file_at(files, trait_def.name.source_span())
         else {
-            continue;
-        };
-        let Ok(path) = (if file.origin.is_toolchain() {
-            Ok(trait_def.name.as_str(ast).to_owned())
-        } else {
-            file.logical_filename()
-                .map(|filename| format!("{filename}::{}", trait_def.name.as_str(ast)))
-        }) else {
             continue;
         };
         let Ok(toolchain) = files.toolchain_source_identities() else {
             continue;
         };
-        let Ok(declaration) =
-            super::declarations::nominal_identity_from_parts(file, &path, toolchain)
-        else {
+        let Ok(declaration) = super::declarations::service_trait_nominal_identity(
+            file,
+            trait_def.name.as_str(ast),
+            toolchain,
+        ) else {
             continue;
         };
         let service = PackageReviewServiceIdentity {
@@ -816,8 +772,7 @@ fn generic_body_service_reach(
             realized.push(service);
         }
     }
-    realized.sort();
-    realized.dedup();
+    build_consent::sorted_slice::sort_and_dedup(&mut realized);
     realized
 }
 
@@ -1071,6 +1026,525 @@ fn collect_traits_in_expression(
     }
 }
 
+struct SynthesizedContractContext<'a> {
+    declarations: &'a PackageDeclarations,
+    files: &'a SourceMap,
+    module: &'a TerminalModule,
+    state: &'a syntax_trees::item::State,
+    header: &'a MachineContract,
+}
+
+impl<'a> SynthesizedContractContext<'a> {
+    fn fold_propositions(
+        &self,
+        parts: &[semantic_vocabulary::Proposition],
+        operator: PackageReviewContractBinaryOperator,
+        depth: usize,
+    ) -> Option<PackageReviewContractExpression> {
+        let mut iter = parts.iter();
+        let mut current = self.project_proposition(iter.next()?, depth + 1)?;
+        for part in iter {
+            let right = self.project_proposition(part, depth + 1)?;
+            current = PackageReviewContractExpression::Binary {
+                meaning: PackageReviewContractOperatorMeaning::Builtin,
+                operator,
+                left: Box::new(current),
+                right: Box::new(right),
+            };
+        }
+        Some(current)
+    }
+
+    fn binary_scalars(
+        &self,
+        operator: PackageReviewContractBinaryOperator,
+        left: &semantic_vocabulary::ScalarTerm,
+        right: &semantic_vocabulary::ScalarTerm,
+        depth: usize,
+    ) -> Option<PackageReviewContractExpression> {
+        Some(PackageReviewContractExpression::Binary {
+            meaning: PackageReviewContractOperatorMeaning::Builtin,
+            operator,
+            left: Box::new(self.project_scalar(left, depth + 1)?),
+            right: Box::new(self.project_scalar(right, depth + 1)?),
+        })
+    }
+
+    fn resolve_sum_case(
+        &self,
+        structural_type: semantic_vocabulary::StructuralTypeId,
+        case_id: semantic_vocabulary::StructuralCaseId,
+        ast_ref: syntax_trees::types::TypeReferenceHandle,
+    ) -> Option<(
+        PackageReviewNominalIdentity,
+        &'a [terminal_psi::StructuralFieldDeclaration],
+        &'a syntax_trees::item::DataDefinition,
+        Vec<syntax_trees::types::TypeReferenceHandle>,
+        &'a str,
+    )> {
+        let declaration = self.module.structural_type(structural_type)?;
+        let cases = match &declaration.shape {
+            terminal_psi::StructuralTypeShape::Sum { cases }
+            | terminal_psi::StructuralTypeShape::Mixed { cases, .. }
+            | terminal_psi::StructuralTypeShape::TargetSum { cases, .. } => cases.as_slice(),
+            terminal_psi::StructuralTypeShape::Opaque
+            | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+            | terminal_psi::StructuralTypeShape::Reference { .. }
+            | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+            | terminal_psi::StructuralTypeShape::ByteSequence(_)
+            | terminal_psi::StructuralTypeShape::ElementView { .. }
+            | terminal_psi::StructuralTypeShape::Record { .. }
+            | terminal_psi::StructuralTypeShape::FixedArray { .. }
+            | terminal_psi::StructuralTypeShape::AtomicCell(_)
+            | terminal_psi::StructuralTypeShape::TypeParameter => return None,
+        };
+        let case_declaration = cases.iter().find(|candidate| candidate.id == case_id)?;
+        let case_name = self.module.identities.text(case_declaration.identity)?;
+        let (data, type_arguments) = resolve_synthesized_data(self.declarations, ast_ref)?;
+        let ast = &self.declarations.syntax.ast;
+        let data_file = super::declarations::selected_file_at(self.files, data.name.source_span())?;
+        let mut case_identity = super::declarations::declaration_nominal_identity(
+            self.files,
+            data_file,
+            data.name.as_str(ast),
+        )
+        .ok()?;
+        case_identity.path.push_str("::");
+        case_identity.path.push_str(case_name);
+        Some((
+            case_identity,
+            case_declaration.fields.as_slice(),
+            data,
+            type_arguments,
+            case_name,
+        ))
+    }
+
+    fn project_proposition(
+        &self,
+        proposition: &semantic_vocabulary::Proposition,
+        depth: usize,
+    ) -> Option<PackageReviewContractExpression> {
+        use review_evidence::record::PackageReviewContractUnaryOperator;
+        use semantic_vocabulary::Proposition;
+        if depth > 64 {
+            return None;
+        }
+        match proposition {
+            Proposition::Truth => Some(PackageReviewContractExpression::Boolean(true)),
+            Proposition::Falsehood => Some(PackageReviewContractExpression::Boolean(false)),
+            Proposition::Conjunction(parts) => {
+                self.fold_propositions(parts, PackageReviewContractBinaryOperator::And, depth)
+            }
+            Proposition::Disjunction(parts) => {
+                self.fold_propositions(parts, PackageReviewContractBinaryOperator::Or, depth)
+            }
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } => {
+                let negated = PackageReviewContractExpression::Unary {
+                    operator: PackageReviewContractUnaryOperator::LogicalNot,
+                    operand: Box::new(self.project_proposition(premise, depth + 1)?),
+                };
+                if matches!(conclusion.as_ref(), Proposition::Falsehood) {
+                    return Some(negated);
+                }
+                Some(PackageReviewContractExpression::Binary {
+                    meaning: PackageReviewContractOperatorMeaning::Builtin,
+                    operator: PackageReviewContractBinaryOperator::Or,
+                    left: Box::new(negated),
+                    right: Box::new(self.project_proposition(conclusion, depth + 1)?),
+                })
+            }
+            Proposition::Equal(left, right) => self.binary_scalars(
+                PackageReviewContractBinaryOperator::Equal,
+                left,
+                right,
+                depth,
+            ),
+            Proposition::LessThan(left, right) => self.binary_scalars(
+                PackageReviewContractBinaryOperator::Less,
+                left,
+                right,
+                depth,
+            ),
+            Proposition::LessOrEqual(left, right) => self.binary_scalars(
+                PackageReviewContractBinaryOperator::LessOrEqual,
+                left,
+                right,
+                depth,
+            ),
+            Proposition::StructuralCaseMembership { subject, case } => {
+                let (subject_expr, st_id, ast_ref) =
+                    self.project_place(subject.root(), subject.path())?;
+                let (case_identity, _, _, _, _) = self.resolve_sum_case(st_id, *case, ast_ref)?;
+                Some(PackageReviewContractExpression::CaseMembership {
+                    subject: Box::new(subject_expr),
+                    case: case_identity,
+                })
+            }
+            Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => None,
+        }
+    }
+
+    fn project_scalar(
+        &self,
+        term: &semantic_vocabulary::ScalarTerm,
+        depth: usize,
+    ) -> Option<PackageReviewContractExpression> {
+        use review_evidence::record::PackageReviewContractUnaryOperator;
+        use semantic_vocabulary::ScalarTerm;
+        if depth > 64 {
+            return None;
+        }
+        let ast = &self.declarations.syntax.ast;
+        match term {
+            ScalarTerm::Boolean(value) => Some(PackageReviewContractExpression::Boolean(*value)),
+            ScalarTerm::Integer { value, .. } => {
+                let text = match value {
+                    semantic_vocabulary::IntegerValue::Signed(number) => number.to_string(),
+                    semantic_vocabulary::IntegerValue::Unsigned(number) => number.to_string(),
+                };
+                Some(PackageReviewContractExpression::Integer(text))
+            }
+            ScalarTerm::Value { id, .. } => {
+                if self
+                    .header
+                    .result
+                    .scalar()
+                    .is_some_and(|result| result.id == *id)
+                {
+                    return Some(PackageReviewContractExpression::Result);
+                }
+                let scalar_index = self
+                    .header
+                    .parameters
+                    .iter()
+                    .position(|param| param.id == *id)?;
+                let mut seen_scalar = 0usize;
+                for (runtime_ordinal, kind) in self.header.parameter_order.iter().enumerate() {
+                    if *kind == terminal_psi::BoundaryParameterKind::Scalar {
+                        if seen_scalar == scalar_index {
+                            let source_index = runtime_to_source_parameter_index(
+                                ast,
+                                self.state,
+                                runtime_ordinal,
+                            )?;
+                            return Some(PackageReviewContractExpression::Parameter(source_index));
+                        }
+                        seen_scalar += 1;
+                    }
+                }
+                None
+            }
+            ScalarTerm::BooleanField { root, path, .. }
+            | ScalarTerm::IntegerField { root, path, .. }
+            | ScalarTerm::IeeeFloatField { root, path, .. } => {
+                let (expr, _, _) = self.project_place(*root, path)?;
+                Some(expr)
+            }
+            ScalarTerm::BooleanNot { operand } => Some(PackageReviewContractExpression::Unary {
+                operator: PackageReviewContractUnaryOperator::LogicalNot,
+                operand: Box::new(self.project_scalar(operand, depth + 1)?),
+            }),
+            ScalarTerm::IntegerBitwiseNot { operand, .. } => {
+                Some(PackageReviewContractExpression::Unary {
+                    operator: PackageReviewContractUnaryOperator::BitwiseNot,
+                    operand: Box::new(self.project_scalar(operand, depth + 1)?),
+                })
+            }
+            ScalarTerm::BooleanEqual { left, right }
+            | ScalarTerm::IntegerEqual { left, right, .. } => self.binary_scalars(
+                PackageReviewContractBinaryOperator::Equal,
+                left,
+                right,
+                depth,
+            ),
+            ScalarTerm::IntegerLessThan { left, right, .. } => self.binary_scalars(
+                PackageReviewContractBinaryOperator::Less,
+                left,
+                right,
+                depth,
+            ),
+            ScalarTerm::IntegerLessOrEqual { left, right, .. } => self.binary_scalars(
+                PackageReviewContractBinaryOperator::LessOrEqual,
+                left,
+                right,
+                depth,
+            ),
+            ScalarTerm::IntegerBitwiseAnd { left, right, .. } => self.binary_scalars(
+                PackageReviewContractBinaryOperator::BitwiseAnd,
+                left,
+                right,
+                depth,
+            ),
+            ScalarTerm::IntegerBitwiseOr { left, right, .. } => self.binary_scalars(
+                PackageReviewContractBinaryOperator::BitwiseOr,
+                left,
+                right,
+                depth,
+            ),
+            ScalarTerm::IntegerBitwiseXor { left, right, .. } => self.binary_scalars(
+                PackageReviewContractBinaryOperator::BitwiseXor,
+                left,
+                right,
+                depth,
+            ),
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::IntegerWiden { .. }
+            | ScalarTerm::IntegerExactCast { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerAdd { .. }
+            | ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => None,
+        }
+    }
+
+    fn project_place(
+        &self,
+        root: semantic_vocabulary::PlaceId,
+        path: &[semantic_vocabulary::CanonicalStructuralPathSegment],
+    ) -> Option<(
+        PackageReviewContractExpression,
+        semantic_vocabulary::StructuralTypeId,
+        syntax_trees::types::TypeReferenceHandle,
+    )> {
+        use semantic_vocabulary::CanonicalStructuralPathSegment;
+        use syntax_trees::item::DataMember;
+        let ast = &self.declarations.syntax.ast;
+        let (mut current_expr, mut current_st_id, mut current_ast_ref) = if let Some(result) =
+            self.header.result.structural()
+            && result.place == root
+        {
+            (
+                PackageReviewContractExpression::Result,
+                result.structural_type,
+                self.state.return_type,
+            )
+        } else {
+            let struct_index = self
+                .header
+                .structural_parameters
+                .iter()
+                .position(|param| param.place == root)?;
+            let mut seen_structural = 0usize;
+            let mut found = None;
+            for (runtime_ordinal, kind) in self.header.parameter_order.iter().enumerate() {
+                if *kind == terminal_psi::BoundaryParameterKind::Structural {
+                    if seen_structural == struct_index {
+                        let source_index =
+                            runtime_to_source_parameter_index(ast, self.state, runtime_ordinal)?;
+                        let parameter_handle = *ast
+                            .items
+                            .state_parameters(self.state.parameters)
+                            .get(source_index as usize)?;
+                        let param = ast.items.state_parameter(parameter_handle);
+                        found = Some((
+                            PackageReviewContractExpression::Parameter(source_index),
+                            self.header.structural_parameters[struct_index].structural_type,
+                            param.type_reference,
+                        ));
+                        break;
+                    }
+                    seen_structural += 1;
+                }
+            }
+            found?
+        };
+        let mut pending_case: Option<(
+            PackageReviewNominalIdentity,
+            &[terminal_psi::StructuralFieldDeclaration],
+            &syntax_trees::item::DataVariant,
+            Vec<(String, syntax_trees::types::TypeReferenceHandle)>,
+        )> = None;
+        for segment in path {
+            match segment {
+                CanonicalStructuralPathSegment::Case(case_id) => {
+                    let (case_identity, case_fields, data, type_arguments, case_name) =
+                        self.resolve_sum_case(current_st_id, *case_id, current_ast_ref)?;
+                    let variant = ast.items.data_members(data.members).iter().find_map(
+                        |member| match member {
+                            DataMember::Variant(variant)
+                                if variant.name.as_str(ast) == case_name =>
+                            {
+                                Some(variant)
+                            }
+                            DataMember::Field(_)
+                            | DataMember::Variant(_)
+                            | DataMember::Retired(_) => None,
+                        },
+                    )?;
+                    let subst = ast
+                        .items
+                        .type_parameters(data.type_parameters)
+                        .iter()
+                        .zip(type_arguments.iter())
+                        .map(|(tp, &arg)| (tp.name.as_str(ast).to_owned(), arg))
+                        .collect();
+                    pending_case = Some((case_identity, case_fields, variant, subst));
+                }
+                CanonicalStructuralPathSegment::Field(field_id) => {
+                    if let Some((case_identity, case_fields, variant, subst)) = pending_case.take()
+                    {
+                        let field_declaration =
+                            case_fields.iter().find(|field| field.id == *field_id)?;
+                        let field_name = self.module.identities.text(field_declaration.identity)?;
+                        let ast_field = ast
+                            .items
+                            .data_payload_fields(variant.payload)
+                            .iter()
+                            .find(|field| field.name.as_str(ast) == field_name)?;
+                        let mut member = case_identity.clone();
+                        member.path.push_str("::");
+                        member.path.push_str(field_name);
+                        current_expr = PackageReviewContractExpression::Member {
+                            receiver: Box::new(current_expr),
+                            member,
+                            case_variant: Some(case_identity),
+                        };
+                        if let terminal_psi::StructuralFieldType::Structural(next_st) =
+                            field_declaration.field_type
+                        {
+                            current_st_id = next_st;
+                        }
+                        current_ast_ref =
+                            substitute_named_type_param(ast, ast_field.type_reference, &subst);
+                    } else {
+                        let decl = self.module.structural_type(current_st_id)?;
+                        let fields = match &decl.shape {
+                            terminal_psi::StructuralTypeShape::Record { fields, .. }
+                            | terminal_psi::StructuralTypeShape::Mixed { fields, .. }
+                            | terminal_psi::StructuralTypeShape::TargetSum { fields, .. } => {
+                                fields.as_slice()
+                            }
+                            terminal_psi::StructuralTypeShape::Opaque
+                            | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+                            | terminal_psi::StructuralTypeShape::Reference { .. }
+                            | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+                            | terminal_psi::StructuralTypeShape::ByteSequence(_)
+                            | terminal_psi::StructuralTypeShape::ElementView { .. }
+                            | terminal_psi::StructuralTypeShape::FixedArray { .. }
+                            | terminal_psi::StructuralTypeShape::Sum { .. }
+                            | terminal_psi::StructuralTypeShape::AtomicCell(_)
+                            | terminal_psi::StructuralTypeShape::TypeParameter => return None,
+                        };
+                        let field_declaration =
+                            fields.iter().find(|field| field.id == *field_id)?;
+                        let field_name = self.module.identities.text(field_declaration.identity)?;
+                        let (data, type_arguments) =
+                            resolve_synthesized_data(self.declarations, current_ast_ref)?;
+                        let data_file = super::declarations::selected_file_at(
+                            self.files,
+                            data.name.source_span(),
+                        )?;
+                        let mut member = super::declarations::declaration_nominal_identity(
+                            self.files,
+                            data_file,
+                            data.name.as_str(ast),
+                        )
+                        .ok()?;
+                        member.path.push_str("::");
+                        member.path.push_str(field_name);
+                        let ast_field =
+                            ast.items
+                                .data_members(data.members)
+                                .iter()
+                                .find_map(|member| match member {
+                                    DataMember::Field(field)
+                                        if field.name.as_str(ast) == field_name =>
+                                    {
+                                        Some(field)
+                                    }
+                                    DataMember::Field(_)
+                                    | DataMember::Variant(_)
+                                    | DataMember::Retired(_) => None,
+                                })?;
+                        current_expr = PackageReviewContractExpression::Member {
+                            receiver: Box::new(current_expr),
+                            member,
+                            case_variant: None,
+                        };
+                        if let terminal_psi::StructuralFieldType::Structural(next_st) =
+                            field_declaration.field_type
+                        {
+                            current_st_id = next_st;
+                        }
+                        let subst: Vec<(String, syntax_trees::types::TypeReferenceHandle)> = ast
+                            .items
+                            .type_parameters(data.type_parameters)
+                            .iter()
+                            .zip(type_arguments.iter())
+                            .map(|(tp, &arg)| (tp.name.as_str(ast).to_owned(), arg))
+                            .collect();
+                        current_ast_ref =
+                            substitute_named_type_param(ast, ast_field.type_reference, &subst);
+                    }
+                }
+                CanonicalStructuralPathSegment::FixedIndex(_)
+                | CanonicalStructuralPathSegment::Referent => return None,
+            }
+        }
+        if pending_case.is_some() {
+            return None;
+        }
+        Some((current_expr, current_st_id, current_ast_ref))
+    }
+}
+
+fn substitute_named_type_param(
+    ast: &syntax_trees::SyntaxTrees,
+    reference: syntax_trees::types::TypeReferenceHandle,
+    subst: &[(String, syntax_trees::types::TypeReferenceHandle)],
+) -> syntax_trees::types::TypeReferenceHandle {
+    if let syntax_trees::types::TypeReferenceNode::Named(ident) =
+        ast.type_references.type_reference(reference)
+        && let Some((_, substituted)) = subst.iter().find(|(name, _)| name == ident.as_str(ast))
+    {
+        return *substituted;
+    }
+    reference
+}
+
 fn synthesized_private_result(
     role: PackagePolicyCallableRole,
     declarations: &PackageDeclarations,
@@ -1082,261 +1556,18 @@ fn synthesized_private_result(
     if role != PackagePolicyCallableRole::PrivateChecked || header.ensures.is_empty() {
         return None;
     }
+    let context = SynthesizedContractContext {
+        declarations,
+        files,
+        module,
+        state,
+        header,
+    };
     let mut expressions = Vec::with_capacity(header.ensures.len());
     for clause in &header.ensures {
-        expressions.push(project_synthesized_proposition(
-            declarations,
-            files,
-            module,
-            state,
-            header,
-            &clause.proposition,
-            0,
-        )?);
+        expressions.push(context.project_proposition(&clause.proposition, 0)?);
     }
     Some(expressions)
-}
-
-fn project_synthesized_proposition(
-    declarations: &PackageDeclarations,
-    files: &SourceMap,
-    module: &TerminalModule,
-    state: &syntax_trees::item::State,
-    header: &MachineContract,
-    proposition: &semantic_vocabulary::Proposition,
-    depth: usize,
-) -> Option<PackageReviewContractExpression> {
-    use review_evidence::record::PackageReviewContractUnaryOperator;
-    use semantic_vocabulary::Proposition;
-    if depth > 64 {
-        return None;
-    }
-    match proposition {
-        Proposition::Truth => Some(PackageReviewContractExpression::Boolean(true)),
-        Proposition::Falsehood => Some(PackageReviewContractExpression::Boolean(false)),
-        Proposition::Conjunction(parts) => {
-            let mut iter = parts.iter();
-            let mut current = project_synthesized_proposition(
-                declarations,
-                files,
-                module,
-                state,
-                header,
-                iter.next()?,
-                depth + 1,
-            )?;
-            for part in iter {
-                let right = project_synthesized_proposition(
-                    declarations,
-                    files,
-                    module,
-                    state,
-                    header,
-                    part,
-                    depth + 1,
-                )?;
-                current = PackageReviewContractExpression::Binary {
-                    meaning: PackageReviewContractOperatorMeaning::Builtin,
-                    operator: PackageReviewContractBinaryOperator::And,
-                    left: Box::new(current),
-                    right: Box::new(right),
-                };
-            }
-            Some(current)
-        }
-        Proposition::Disjunction(parts) => {
-            let mut iter = parts.iter();
-            let mut current = project_synthesized_proposition(
-                declarations,
-                files,
-                module,
-                state,
-                header,
-                iter.next()?,
-                depth + 1,
-            )?;
-            for part in iter {
-                let right = project_synthesized_proposition(
-                    declarations,
-                    files,
-                    module,
-                    state,
-                    header,
-                    part,
-                    depth + 1,
-                )?;
-                current = PackageReviewContractExpression::Binary {
-                    meaning: PackageReviewContractOperatorMeaning::Builtin,
-                    operator: PackageReviewContractBinaryOperator::Or,
-                    left: Box::new(current),
-                    right: Box::new(right),
-                };
-            }
-            Some(current)
-        }
-        Proposition::Implication {
-            premise,
-            conclusion,
-        } => {
-            let premise_expression = project_synthesized_proposition(
-                declarations,
-                files,
-                module,
-                state,
-                header,
-                premise,
-                depth + 1,
-            )?;
-            let negated = PackageReviewContractExpression::Unary {
-                operator: PackageReviewContractUnaryOperator::LogicalNot,
-                operand: Box::new(premise_expression),
-            };
-            if matches!(conclusion.as_ref(), Proposition::Falsehood) {
-                return Some(negated);
-            }
-            let conclusion_expression = project_synthesized_proposition(
-                declarations,
-                files,
-                module,
-                state,
-                header,
-                conclusion,
-                depth + 1,
-            )?;
-            Some(PackageReviewContractExpression::Binary {
-                meaning: PackageReviewContractOperatorMeaning::Builtin,
-                operator: PackageReviewContractBinaryOperator::Or,
-                left: Box::new(negated),
-                right: Box::new(conclusion_expression),
-            })
-        }
-        Proposition::Equal(left, right)
-        | Proposition::LessThan(left, right)
-        | Proposition::LessOrEqual(left, right) => {
-            let operator = match proposition {
-                Proposition::Equal(..) => PackageReviewContractBinaryOperator::Equal,
-                Proposition::LessThan(..) => PackageReviewContractBinaryOperator::Less,
-                Proposition::LessOrEqual(..) => PackageReviewContractBinaryOperator::LessOrEqual,
-                Proposition::Truth
-                | Proposition::Falsehood
-                | Proposition::Atom(_)
-                | Proposition::CpuSupports(_)
-                | Proposition::IntegerMathEqual(..)
-                | Proposition::IntegerMathLessThan(..)
-                | Proposition::IntegerMathLessOrEqual(..)
-                | Proposition::IeeeFloatComparison { .. }
-                | Proposition::ScalarIeeeFloatComparison { .. }
-                | Proposition::StructuralCaseMembership { .. }
-                | Proposition::Conjunction(_)
-                | Proposition::Disjunction(_)
-                | Proposition::Implication { .. }
-                | Proposition::ContentConservation(_)
-                | Proposition::FloatIntegerConversion(_)
-                | Proposition::IeeeFloatIntegerExact { .. }
-                | Proposition::IntegerIeeeFloatExact { .. }
-                | Proposition::DeclarationIdentity(_)
-                | Proposition::IsMere(_)
-                | Proposition::Squash(_)
-                | Proposition::Boxed(_)
-                | Proposition::Universal { .. }
-                | Proposition::PortWritten { .. }
-                | Proposition::ModelSpecificWritten { .. } => unreachable!(),
-            };
-            let left_expression = project_synthesized_scalar(
-                declarations,
-                files,
-                module,
-                state,
-                header,
-                left,
-                depth + 1,
-            )?;
-            let right_expression = project_synthesized_scalar(
-                declarations,
-                files,
-                module,
-                state,
-                header,
-                right,
-                depth + 1,
-            )?;
-            Some(PackageReviewContractExpression::Binary {
-                meaning: PackageReviewContractOperatorMeaning::Builtin,
-                operator,
-                left: Box::new(left_expression),
-                right: Box::new(right_expression),
-            })
-        }
-        Proposition::StructuralCaseMembership { subject, case } => {
-            let (subject_expr, st_id, ast_ref) = project_synthesized_place(
-                declarations,
-                files,
-                module,
-                state,
-                header,
-                subject.root(),
-                subject.path(),
-            )?;
-            let declaration = module.structural_type(st_id)?;
-            let cases = match &declaration.shape {
-                terminal_psi::StructuralTypeShape::Sum { cases }
-                | terminal_psi::StructuralTypeShape::Mixed { cases, .. }
-                | terminal_psi::StructuralTypeShape::TargetSum { cases, .. } => cases.as_slice(),
-                terminal_psi::StructuralTypeShape::Opaque
-                | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
-                | terminal_psi::StructuralTypeShape::Reference { .. }
-                | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
-                | terminal_psi::StructuralTypeShape::ByteSequence(_)
-                | terminal_psi::StructuralTypeShape::ElementView { .. }
-                | terminal_psi::StructuralTypeShape::Record { .. }
-                | terminal_psi::StructuralTypeShape::FixedArray { .. }
-                | terminal_psi::StructuralTypeShape::AtomicCell(_)
-                | terminal_psi::StructuralTypeShape::TypeParameter => return None,
-            };
-            let case_declaration = cases.iter().find(|candidate| candidate.id == *case)?;
-            let case_name = module.identities.text(case_declaration.identity)?;
-            let (data, _) = resolve_synthesized_data(declarations, ast_ref)?;
-            let ast = &declarations.syntax.ast;
-            let data_file = files
-                .file_at(data.name.source_span())
-                .filter(|file| files.source_is_selected(file.source_id))?;
-            let data_path = format!(
-                "{}::{}",
-                data_file.logical_filename().ok()?,
-                data.name.as_str(ast)
-            );
-            let mut case_identity = super::declarations::nominal_identity_from_parts(
-                data_file,
-                &data_path,
-                files.toolchain_source_identities().ok()?,
-            )
-            .ok()?;
-            case_identity.path.push_str("::");
-            case_identity.path.push_str(case_name);
-            Some(PackageReviewContractExpression::CaseMembership {
-                subject: Box::new(subject_expr),
-                case: case_identity,
-            })
-        }
-        Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::IntegerMathEqual(..)
-        | Proposition::IntegerMathLessThan(..)
-        | Proposition::IntegerMathLessOrEqual(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => None,
-    }
 }
 
 fn runtime_to_source_parameter_index(
@@ -1362,202 +1593,6 @@ fn runtime_to_source_parameter_index(
     None
 }
 
-fn project_synthesized_scalar(
-    declarations: &PackageDeclarations,
-    files: &SourceMap,
-    module: &TerminalModule,
-    state: &syntax_trees::item::State,
-    header: &MachineContract,
-    term: &semantic_vocabulary::ScalarTerm,
-    depth: usize,
-) -> Option<PackageReviewContractExpression> {
-    use review_evidence::record::PackageReviewContractUnaryOperator;
-    use semantic_vocabulary::ScalarTerm;
-    if depth > 64 {
-        return None;
-    }
-    let ast = &declarations.syntax.ast;
-    match term {
-        ScalarTerm::Boolean(value) => Some(PackageReviewContractExpression::Boolean(*value)),
-        ScalarTerm::Integer { value, .. } => {
-            let text = match value {
-                semantic_vocabulary::IntegerValue::Signed(number) => number.to_string(),
-                semantic_vocabulary::IntegerValue::Unsigned(number) => number.to_string(),
-            };
-            Some(PackageReviewContractExpression::Integer(text))
-        }
-        ScalarTerm::Value { id, .. } => {
-            if header
-                .result
-                .scalar()
-                .is_some_and(|result| result.id == *id)
-            {
-                return Some(PackageReviewContractExpression::Result);
-            }
-            let scalar_index = header.parameters.iter().position(|param| param.id == *id)?;
-            let mut seen_scalar = 0usize;
-            for (runtime_ordinal, kind) in header.parameter_order.iter().enumerate() {
-                if *kind == terminal_psi::BoundaryParameterKind::Scalar {
-                    if seen_scalar == scalar_index {
-                        let source_index =
-                            runtime_to_source_parameter_index(ast, state, runtime_ordinal)?;
-                        return Some(PackageReviewContractExpression::Parameter(source_index));
-                    }
-                    seen_scalar += 1;
-                }
-            }
-            None
-        }
-        ScalarTerm::BooleanField { root, path, .. }
-        | ScalarTerm::IntegerField { root, path, .. }
-        | ScalarTerm::IeeeFloatField { root, path, .. } => {
-            let (expr, _, _) =
-                project_synthesized_place(declarations, files, module, state, header, *root, path)?;
-            Some(expr)
-        }
-        ScalarTerm::BooleanNot { operand } => Some(PackageReviewContractExpression::Unary {
-            operator: PackageReviewContractUnaryOperator::LogicalNot,
-            operand: Box::new(project_synthesized_scalar(
-                declarations,
-                files,
-                module,
-                state,
-                header,
-                operand,
-                depth + 1,
-            )?),
-        }),
-        ScalarTerm::IntegerBitwiseNot { operand, .. } => {
-            Some(PackageReviewContractExpression::Unary {
-                operator: PackageReviewContractUnaryOperator::BitwiseNot,
-                operand: Box::new(project_synthesized_scalar(
-                    declarations,
-                    files,
-                    module,
-                    state,
-                    header,
-                    operand,
-                    depth + 1,
-                )?),
-            })
-        }
-        ScalarTerm::BooleanEqual { left, right }
-        | ScalarTerm::IntegerEqual { left, right, .. }
-        | ScalarTerm::IntegerLessThan { left, right, .. }
-        | ScalarTerm::IntegerLessOrEqual { left, right, .. }
-        | ScalarTerm::IntegerBitwiseAnd { left, right, .. }
-        | ScalarTerm::IntegerBitwiseOr { left, right, .. }
-        | ScalarTerm::IntegerBitwiseXor { left, right, .. } => {
-            let operator = match term {
-                ScalarTerm::BooleanEqual { .. } | ScalarTerm::IntegerEqual { .. } => {
-                    PackageReviewContractBinaryOperator::Equal
-                }
-                ScalarTerm::IntegerLessThan { .. } => PackageReviewContractBinaryOperator::Less,
-                ScalarTerm::IntegerLessOrEqual { .. } => {
-                    PackageReviewContractBinaryOperator::LessOrEqual
-                }
-                ScalarTerm::IntegerBitwiseAnd { .. } => {
-                    PackageReviewContractBinaryOperator::BitwiseAnd
-                }
-                ScalarTerm::IntegerBitwiseOr { .. } => {
-                    PackageReviewContractBinaryOperator::BitwiseOr
-                }
-                ScalarTerm::IntegerBitwiseXor { .. } => {
-                    PackageReviewContractBinaryOperator::BitwiseXor
-                }
-                ScalarTerm::DeclarationApplication { .. }
-                | ScalarTerm::Application { .. }
-                | ScalarTerm::StructuralRead { .. }
-                | ScalarTerm::IeeeFloatLiteral(_)
-                | ScalarTerm::Value { .. }
-                | ScalarTerm::BooleanField { .. }
-                | ScalarTerm::IntegerField { .. }
-                | ScalarTerm::IeeeFloatField { .. }
-                | ScalarTerm::ViewExtent { .. }
-                | ScalarTerm::Boolean(_)
-                | ScalarTerm::BooleanNot { .. }
-                | ScalarTerm::IntegerBitwiseNot { .. }
-                | ScalarTerm::IntegerWiden { .. }
-                | ScalarTerm::IntegerExactCast { .. }
-                | ScalarTerm::WrappingIntegerShiftLeft { .. }
-                | ScalarTerm::WrappingIntegerShiftRight { .. }
-                | ScalarTerm::ExactIntegerShiftLeft { .. }
-                | ScalarTerm::ExactIntegerShiftRight { .. }
-                | ScalarTerm::ExactIntegerAdd { .. }
-                | ScalarTerm::ExactIntegerSubtract { .. }
-                | ScalarTerm::ExactIntegerMultiply { .. }
-                | ScalarTerm::ExactIntegerDivide { .. }
-                | ScalarTerm::ExactIntegerRemainder { .. }
-                | ScalarTerm::WrappingIntegerDivide { .. }
-                | ScalarTerm::WrappingIntegerRemainder { .. }
-                | ScalarTerm::SaturatingIntegerDivide { .. }
-                | ScalarTerm::SaturatingIntegerRemainder { .. }
-                | ScalarTerm::Integer { .. }
-                | ScalarTerm::WrappingIntegerAdd { .. }
-                | ScalarTerm::SaturatingIntegerAdd { .. }
-                | ScalarTerm::WrappingIntegerSubtract { .. }
-                | ScalarTerm::SaturatingIntegerSubtract { .. }
-                | ScalarTerm::WrappingIntegerMultiply { .. }
-                | ScalarTerm::SaturatingIntegerMultiply { .. }
-                | ScalarTerm::ByteSequencePredicate { .. }
-                | ScalarTerm::WideInteger { .. }
-                | ScalarTerm::IeeeFloatBits { .. } => unreachable!(),
-            };
-            Some(PackageReviewContractExpression::Binary {
-                meaning: PackageReviewContractOperatorMeaning::Builtin,
-                operator,
-                left: Box::new(project_synthesized_scalar(
-                    declarations,
-                    files,
-                    module,
-                    state,
-                    header,
-                    left,
-                    depth + 1,
-                )?),
-                right: Box::new(project_synthesized_scalar(
-                    declarations,
-                    files,
-                    module,
-                    state,
-                    header,
-                    right,
-                    depth + 1,
-                )?),
-            })
-        }
-        ScalarTerm::DeclarationApplication { .. }
-        | ScalarTerm::Application { .. }
-        | ScalarTerm::StructuralRead { .. }
-        | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::IntegerWiden { .. }
-        | ScalarTerm::IntegerExactCast { .. }
-        | ScalarTerm::WrappingIntegerShiftLeft { .. }
-        | ScalarTerm::WrappingIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerShiftLeft { .. }
-        | ScalarTerm::ExactIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerAdd { .. }
-        | ScalarTerm::ExactIntegerSubtract { .. }
-        | ScalarTerm::ExactIntegerMultiply { .. }
-        | ScalarTerm::ExactIntegerDivide { .. }
-        | ScalarTerm::ExactIntegerRemainder { .. }
-        | ScalarTerm::WrappingIntegerDivide { .. }
-        | ScalarTerm::WrappingIntegerRemainder { .. }
-        | ScalarTerm::SaturatingIntegerDivide { .. }
-        | ScalarTerm::SaturatingIntegerRemainder { .. }
-        | ScalarTerm::WrappingIntegerAdd { .. }
-        | ScalarTerm::SaturatingIntegerAdd { .. }
-        | ScalarTerm::WrappingIntegerSubtract { .. }
-        | ScalarTerm::SaturatingIntegerSubtract { .. }
-        | ScalarTerm::WrappingIntegerMultiply { .. }
-        | ScalarTerm::SaturatingIntegerMultiply { .. }
-        | ScalarTerm::ByteSequencePredicate { .. }
-        | ScalarTerm::WideInteger { .. }
-        | ScalarTerm::IeeeFloatBits { .. } => None,
-    }
-}
-
 fn resolve_synthesized_data(
     declarations: &PackageDeclarations,
     mut reference: syntax_trees::types::TypeReferenceHandle,
@@ -1569,26 +1604,13 @@ fn resolve_synthesized_data(
     let syntax = &declarations.syntax;
     let ast = &syntax.ast;
     for _ in 0..16 {
-        match ast.type_references.type_reference(reference) {
-            TypeReferenceNode::Constrained { base_type, .. } => {
-                reference = *base_type;
-                continue;
-            }
-            TypeReferenceNode::Reference { referee, .. } => {
-                reference = *referee;
-                continue;
-            }
-            TypeReferenceNode::FixedArray { .. }
-            | TypeReferenceNode::Slice { .. }
-            | TypeReferenceNode::Generic { .. }
-            | TypeReferenceNode::StaticSelection(_)
-            | TypeReferenceNode::ConstructorCarrier(_)
-            | TypeReferenceNode::Callable { .. }
-            | TypeReferenceNode::ConstExpression(_)
-            | TypeReferenceNode::Named(_)
-            | TypeReferenceNode::SomeOpening(_)
-            | TypeReferenceNode::Unit => {}
-        }
+        reference = super::declarations::peel_constrained_and_reference_type(
+            ast,
+            reference,
+            Some(16),
+            super::declarations::WriteOnlyReferencePolicy::PeelThrough,
+        )
+        .ok()?;
         let type_arguments = match ast.type_references.type_reference(reference) {
             TypeReferenceNode::Generic { arguments, .. } => ast
                 .type_references
@@ -1609,13 +1631,8 @@ fn resolve_synthesized_data(
         let symbol = syntax
             .resolved
             .type_symbol(&syntax.dense_index, reference)?;
-        let mut owners =
-            ast.root_item_handles().iter().copied().filter(|&item| {
-                syntax.resolved.item_symbol(&syntax.dense_index, item) == Some(symbol)
-            });
-        let (Some(item_handle), None) = (owners.next(), owners.next()) else {
-            return None;
-        };
+        let item_handle =
+            super::declarations::unique_root_item_for_symbol(declarations, symbol.raw())?;
         match ast.root_item(item_handle) {
             syntax_trees::item::Item::TypeAlias(alias) => {
                 reference = alias.expansion;
@@ -1634,252 +1651,6 @@ fn resolve_synthesized_data(
         }
     }
     None
-}
-
-fn project_synthesized_place(
-    declarations: &PackageDeclarations,
-    files: &SourceMap,
-    module: &TerminalModule,
-    state: &syntax_trees::item::State,
-    header: &MachineContract,
-    root: semantic_vocabulary::PlaceId,
-    path: &[semantic_vocabulary::CanonicalStructuralPathSegment],
-) -> Option<(
-    PackageReviewContractExpression,
-    semantic_vocabulary::StructuralTypeId,
-    syntax_trees::types::TypeReferenceHandle,
-)> {
-    use semantic_vocabulary::CanonicalStructuralPathSegment;
-    use syntax_trees::item::DataMember;
-    use syntax_trees::types::TypeReferenceNode;
-    let ast = &declarations.syntax.ast;
-    let (mut current_expr, mut current_st_id, mut current_ast_ref) = if let Some(result) =
-        header.result.structural()
-        && result.place == root
-    {
-        (
-            PackageReviewContractExpression::Result,
-            result.structural_type,
-            state.return_type,
-        )
-    } else {
-        let struct_index = header
-            .structural_parameters
-            .iter()
-            .position(|param| param.place == root)?;
-        let mut seen_structural = 0usize;
-        let mut found = None;
-        for (runtime_ordinal, kind) in header.parameter_order.iter().enumerate() {
-            if *kind == terminal_psi::BoundaryParameterKind::Structural {
-                if seen_structural == struct_index {
-                    let source_index =
-                        runtime_to_source_parameter_index(ast, state, runtime_ordinal)?;
-                    let parameter_handle = *ast
-                        .items
-                        .state_parameters(state.parameters)
-                        .get(source_index as usize)?;
-                    let param = ast.items.state_parameter(parameter_handle);
-                    found = Some((
-                        PackageReviewContractExpression::Parameter(source_index),
-                        header.structural_parameters[struct_index].structural_type,
-                        param.type_reference,
-                    ));
-                    break;
-                }
-                seen_structural += 1;
-            }
-        }
-        found?
-    };
-    let mut pending_case: Option<(
-        PackageReviewNominalIdentity,
-        &[terminal_psi::StructuralFieldDeclaration],
-        &syntax_trees::item::DataVariant,
-        Vec<(String, syntax_trees::types::TypeReferenceHandle)>,
-    )> = None;
-    for segment in path {
-        match segment {
-            CanonicalStructuralPathSegment::Case(case_id) => {
-                let decl = module.structural_type(current_st_id)?;
-                let cases = match &decl.shape {
-                    terminal_psi::StructuralTypeShape::Sum { cases }
-                    | terminal_psi::StructuralTypeShape::Mixed { cases, .. }
-                    | terminal_psi::StructuralTypeShape::TargetSum { cases, .. } => {
-                        cases.as_slice()
-                    }
-                    terminal_psi::StructuralTypeShape::Opaque
-                    | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
-                    | terminal_psi::StructuralTypeShape::Reference { .. }
-                    | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
-                    | terminal_psi::StructuralTypeShape::ByteSequence(_)
-                    | terminal_psi::StructuralTypeShape::ElementView { .. }
-                    | terminal_psi::StructuralTypeShape::Record { .. }
-                    | terminal_psi::StructuralTypeShape::FixedArray { .. }
-                    | terminal_psi::StructuralTypeShape::AtomicCell(_)
-                    | terminal_psi::StructuralTypeShape::TypeParameter => return None,
-                };
-                let case_declaration = cases.iter().find(|candidate| candidate.id == *case_id)?;
-                let case_name = module.identities.text(case_declaration.identity)?;
-                let (data, type_arguments) =
-                    resolve_synthesized_data(declarations, current_ast_ref)?;
-                let data_file = files
-                    .file_at(data.name.source_span())
-                    .filter(|file| files.source_is_selected(file.source_id))?;
-                let data_path = format!(
-                    "{}::{}",
-                    data_file.logical_filename().ok()?,
-                    data.name.as_str(ast)
-                );
-                let mut case_identity = super::declarations::nominal_identity_from_parts(
-                    data_file,
-                    &data_path,
-                    files.toolchain_source_identities().ok()?,
-                )
-                .ok()?;
-                case_identity.path.push_str("::");
-                case_identity.path.push_str(case_name);
-                let variant = ast
-                    .items
-                    .data_members(data.members)
-                    .iter()
-                    .find_map(|member| match member {
-                        DataMember::Variant(variant) if variant.name.as_str(ast) == case_name => {
-                            Some(variant)
-                        }
-                        DataMember::Field(_) | DataMember::Variant(_) | DataMember::Retired(_) => {
-                            None
-                        }
-                    })?;
-                let subst = ast
-                    .items
-                    .type_parameters(data.type_parameters)
-                    .iter()
-                    .zip(type_arguments.iter())
-                    .map(|(tp, &arg)| (tp.name.as_str(ast).to_owned(), arg))
-                    .collect();
-                pending_case = Some((
-                    case_identity,
-                    case_declaration.fields.as_slice(),
-                    variant,
-                    subst,
-                ));
-            }
-            CanonicalStructuralPathSegment::Field(field_id) => {
-                if let Some((case_identity, case_fields, variant, subst)) = pending_case.take() {
-                    let field_declaration =
-                        case_fields.iter().find(|field| field.id == *field_id)?;
-                    let field_name = module.identities.text(field_declaration.identity)?;
-                    let ast_field = ast
-                        .items
-                        .data_payload_fields(variant.payload)
-                        .iter()
-                        .find(|field| field.name.as_str(ast) == field_name)?;
-                    let mut member = case_identity.clone();
-                    member.path.push_str("::");
-                    member.path.push_str(field_name);
-                    current_expr = PackageReviewContractExpression::Member {
-                        receiver: Box::new(current_expr),
-                        member,
-                        case_variant: Some(case_identity),
-                    };
-                    if let terminal_psi::StructuralFieldType::Structural(next_st) =
-                        field_declaration.field_type
-                    {
-                        current_st_id = next_st;
-                    }
-                    let mut next_ref = ast_field.type_reference;
-                    if let TypeReferenceNode::Named(ident) =
-                        ast.type_references.type_reference(next_ref)
-                        && let Some((_, substituted)) =
-                            subst.iter().find(|(name, _)| name == ident.as_str(ast))
-                    {
-                        next_ref = *substituted;
-                    }
-                    current_ast_ref = next_ref;
-                } else {
-                    let decl = module.structural_type(current_st_id)?;
-                    let fields = match &decl.shape {
-                        terminal_psi::StructuralTypeShape::Record { fields, .. }
-                        | terminal_psi::StructuralTypeShape::Mixed { fields, .. }
-                        | terminal_psi::StructuralTypeShape::TargetSum { fields, .. } => {
-                            fields.as_slice()
-                        }
-                        terminal_psi::StructuralTypeShape::Opaque
-                        | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
-                        | terminal_psi::StructuralTypeShape::Reference { .. }
-                        | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
-                        | terminal_psi::StructuralTypeShape::ByteSequence(_)
-                        | terminal_psi::StructuralTypeShape::ElementView { .. }
-                        | terminal_psi::StructuralTypeShape::FixedArray { .. }
-                        | terminal_psi::StructuralTypeShape::Sum { .. }
-                        | terminal_psi::StructuralTypeShape::AtomicCell(_)
-                        | terminal_psi::StructuralTypeShape::TypeParameter => return None,
-                    };
-                    let field_declaration = fields.iter().find(|field| field.id == *field_id)?;
-                    let field_name = module.identities.text(field_declaration.identity)?;
-                    let (data, type_arguments) =
-                        resolve_synthesized_data(declarations, current_ast_ref)?;
-                    let data_file = files
-                        .file_at(data.name.source_span())
-                        .filter(|file| files.source_is_selected(file.source_id))?;
-                    let member_path = format!(
-                        "{}::{}::{field_name}",
-                        data_file.logical_filename().ok()?,
-                        data.name.as_str(ast)
-                    );
-                    let member = super::declarations::nominal_identity_from_parts(
-                        data_file,
-                        &member_path,
-                        files.toolchain_source_identities().ok()?,
-                    )
-                    .ok()?;
-                    let ast_field = ast.items.data_members(data.members).iter().find_map(
-                        |member| match member {
-                            DataMember::Field(field) if field.name.as_str(ast) == field_name => {
-                                Some(field)
-                            }
-                            DataMember::Field(_)
-                            | DataMember::Variant(_)
-                            | DataMember::Retired(_) => None,
-                        },
-                    )?;
-                    current_expr = PackageReviewContractExpression::Member {
-                        receiver: Box::new(current_expr),
-                        member,
-                        case_variant: None,
-                    };
-                    if let terminal_psi::StructuralFieldType::Structural(next_st) =
-                        field_declaration.field_type
-                    {
-                        current_st_id = next_st;
-                    }
-                    let mut next_ref = ast_field.type_reference;
-                    if let TypeReferenceNode::Named(ident) =
-                        ast.type_references.type_reference(next_ref)
-                    {
-                        for (tp, &arg) in ast
-                            .items
-                            .type_parameters(data.type_parameters)
-                            .iter()
-                            .zip(type_arguments.iter())
-                        {
-                            if tp.name.as_str(ast) == ident.as_str(ast) {
-                                next_ref = arg;
-                                break;
-                            }
-                        }
-                    }
-                    current_ast_ref = next_ref;
-                }
-            }
-            CanonicalStructuralPathSegment::FixedIndex(_)
-            | CanonicalStructuralPathSegment::Referent => return None,
-        }
-    }
-    if pending_case.is_some() {
-        return None;
-    }
-    Some((current_expr, current_st_id, current_ast_ref))
 }
 
 fn instruction_services(
@@ -1983,18 +1754,8 @@ pub(in crate::planning::package_review) fn body_effects(
             .iter()
             .filter_map(|invocation| invocation.service().copied())
             .collect::<Vec<_>>();
-        if reach.len() > 1 {
-            if !reach.is_sorted() {
-                reach.sort_unstable();
-            }
-            reach.dedup();
-        }
-        if entries.len() > 1 {
-            if !entries.is_sorted() {
-                entries.sort_unstable();
-            }
-            entries.dedup();
-        }
+        build_consent::sorted_slice::sort_and_dedup(&mut reach);
+        build_consent::sorted_slice::sort_and_dedup(&mut entries);
         return Ok(([reach, entries], [envelope.suspends, envelope.blocks]));
     }
     let mut rows = [instruction_reach, Vec::new()];
@@ -2049,12 +1810,7 @@ pub(in crate::planning::package_review) fn body_effects(
         }
     }
     for row in &mut rows {
-        if row.len() > 1 {
-            if !row.is_sorted() {
-                row.sort_unstable();
-            }
-            row.dedup();
-        }
+        build_consent::sorted_slice::sort_and_dedup(row);
     }
     Ok((rows, operational))
 }
@@ -2409,17 +2165,11 @@ impl Inventory<'_> {
                     .resolved
                     .type_symbol(&syntax.dense_index, reference)
                     .ok_or_else(|| unavailable("a resolved signature constructor"))?;
-                let mut owners = syntax
-                    .ast
-                    .root_item_handles()
-                    .iter()
-                    .copied()
-                    .filter(|&handle| {
-                        syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
-                    });
-                let (Some(handle), None) = (owners.next(), owners.next()) else {
-                    return Err(unavailable("one signature constructor"));
-                };
+                let handle = super::declarations::unique_root_item_for_symbol(
+                    self.declarations,
+                    symbol.raw(),
+                )
+                .ok_or_else(|| unavailable("one signature constructor"))?;
                 if let Item::Data(data) = syntax.ast.root_item(handle)
                     && data.generic_instance.is_none()
                     && syntax
@@ -2577,17 +2327,9 @@ pub(super) fn declared_type(
         let decoded = if let Some((trait_symbol, ordinal)) =
             syntax.resolved.trait_method(target_symbol)
         {
-            let mut matches = syntax
-                .ast
-                .root_item_handles()
-                .iter()
-                .copied()
-                .filter(|&handle| {
-                    syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(trait_symbol)
-                });
-            let (Some(handle), None) = (matches.next(), matches.next()) else {
-                return Err(unavailable("one resolved callable requirement trait"));
-            };
+            let handle =
+                super::declarations::unique_root_item_for_symbol(declarations, trait_symbol.raw())
+                    .ok_or_else(|| unavailable("one resolved callable requirement trait"))?;
             let Item::Trait(trait_def) = syntax.ast.root_item(handle) else {
                 return Err(unavailable("a resolved callable requirement trait"));
             };
@@ -2620,30 +2362,9 @@ pub(super) fn declared_type(
                 requirement: Some(requirement),
             })
         } else {
-            let mut matches = syntax
-                .ast
-                .root_item_handles()
-                .iter()
-                .copied()
-                .filter(|&handle| {
-                    syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(target_symbol)
-                });
-            match (matches.next(), matches.next()) {
-                (Some(handle), None) => match syntax.ast.root_item(handle) {
-                    Item::Machine(machine) => {
-                        let nominal = signature_nominal(
-                            declarations,
-                            files,
-                            &machine.name,
-                            machine.is_public,
-                            public_owner,
-                        )?;
-                        Some(DecodedCanonicalConstValue::StaticCallable {
-                            declaration: nominal.into(),
-                            application: None,
-                            requirement: None,
-                        })
-                    }
+            super::declarations::unique_root_item_for_symbol(declarations, target_symbol.raw())
+                .and_then(|handle| match syntax.ast.root_item(handle) {
+                    Item::Machine(machine) => Some(machine),
                     Item::Capability(_)
                     | Item::Conformance(_)
                     | Item::Const(_)
@@ -2654,9 +2375,22 @@ pub(super) fn declared_type(
                     | Item::Use(_)
                     | Item::Trait(_)
                     | Item::TypeAlias(_) => None,
-                },
-                _ => None,
-            }
+                })
+                .map(|machine| {
+                    let nominal = signature_nominal(
+                        declarations,
+                        files,
+                        &machine.name,
+                        machine.is_public,
+                        public_owner,
+                    )?;
+                    Ok::<_, Vec<Diagnostic>>(DecodedCanonicalConstValue::StaticCallable {
+                        declaration: nominal.into(),
+                        application: None,
+                        requirement: None,
+                    })
+                })
+                .transpose()?
         };
         if let Some(decoded) = decoded {
             let encoded = CanonicalConstValue::from_decoded_in_type("CallableInfo", &decoded, "")
@@ -2826,23 +2560,13 @@ pub(super) fn declared_type(
                         }
                     }
                 };
-                let mut owners = syntax
-                    .ast
-                    .root_item_handles()
-                    .iter()
-                    .copied()
-                    .filter(|&handle| {
-                        syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
-                    });
-                let (Some(handle), None) = (owners.next(), owners.next()) else {
-                    return Err(unavailable("one resolved domain owner"));
-                };
+                let handle =
+                    super::declarations::unique_root_item_for_symbol(declarations, symbol.raw())
+                        .ok_or_else(|| unavailable("one resolved domain owner"))?;
                 let Item::Domain(domain) = syntax.ast.root_item(handle) else {
                     return Err(unavailable("a declared domain constraint"));
                 };
-                let file = files
-                    .file_at(domain.name.source_span())
-                    .filter(|file| files.source_is_selected(file.source_id))
+                let file = super::declarations::selected_file_at(files, domain.name.source_span())
                     .ok_or_else(|| unavailable("the selected domain source"))?;
                 if !domain.is_public && !file.origin.is_toolchain() {
                     return Err(unavailable(format!(
@@ -2858,57 +2582,30 @@ pub(super) fn declared_type(
         && let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
             syntax.ast.type_references.type_reference(reference)
         && let Some(symbol) = syntax.resolved.type_symbol(&syntax.dense_index, reference)
+        && let Some(handle) =
+            super::declarations::unique_root_item_for_symbol(declarations, symbol.raw())
     {
-        let mut matches = syntax
-            .ast
-            .root_item_handles()
-            .iter()
-            .copied()
-            .filter(|&handle| {
-                syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
-            });
-        if let (Some(handle), None) = (matches.next(), matches.next()) {
-            match syntax.ast.root_item(handle) {
-                Item::Conformance(conformance) => {
-                    let name = conformance
-                        .alias
-                        .as_ref()
-                        .unwrap_or(&conformance.trait_name);
-                    let _ = signature_nominal(
-                        declarations,
-                        files,
-                        name,
-                        conformance.is_public,
-                        Some(owner),
-                    )?;
-                }
-                Item::Data(data) => {
-                    let _ = signature_nominal(
-                        declarations,
-                        files,
-                        &data.name,
-                        data.is_public,
-                        Some(owner),
-                    )?;
-                }
-                Item::TypeAlias(alias) => {
-                    let _ = signature_nominal(
-                        declarations,
-                        files,
-                        &alias.name,
-                        alias.is_public,
-                        Some(owner),
-                    )?;
-                }
-                Item::Capability(_)
-                | Item::Const(_)
-                | Item::Domain(_)
-                | Item::Machine(_)
-                | Item::Measure(_)
-                | Item::Package(_)
-                | Item::Trait(_)
-                | Item::Use(_) => {}
-            }
+        let nominal_check = match syntax.ast.root_item(handle) {
+            Item::Conformance(conformance) => Some((
+                conformance
+                    .alias
+                    .as_ref()
+                    .unwrap_or(&conformance.trait_name),
+                conformance.is_public,
+            )),
+            Item::Data(data) => Some((&data.name, data.is_public)),
+            Item::TypeAlias(alias) => Some((&alias.name, alias.is_public)),
+            Item::Capability(_)
+            | Item::Const(_)
+            | Item::Domain(_)
+            | Item::Machine(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Trait(_)
+            | Item::Use(_) => None,
+        };
+        if let Some((name, is_public)) = nominal_check {
+            let _ = signature_nominal(declarations, files, name, is_public, Some(owner))?;
         }
         for &arg_handle in syntax
             .ast
@@ -2938,10 +2635,8 @@ fn check_variant_argument_visibility(
     if let Some(arg_symbol) = syntax.resolved.type_symbol(&syntax.dense_index, reference)
         && let Some((enum_owner, _)) = syntax.resolved.variant_owner(arg_symbol)
     {
-        let mut enum_matches = ast.root_item_handles().iter().copied().filter(|&handle| {
-            syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(enum_owner)
-        });
-        if let (Some(enum_handle), None) = (enum_matches.next(), enum_matches.next())
+        if let Some(enum_handle) =
+            super::declarations::unique_root_item_for_symbol(declarations, enum_owner.raw())
             && let syntax_trees::item::Item::Data(data) = ast.root_item(enum_handle)
         {
             let _ = signature_nominal(
@@ -3005,7 +2700,7 @@ fn check_variant_argument_visibility(
     Ok(())
 }
 
-fn signature_nominal(
+pub(super) fn signature_nominal(
     declarations: &PackageDeclarations,
     files: &SourceMap,
     name: &syntax_trees::identifier::Identifier,
@@ -3017,9 +2712,7 @@ fn signature_nominal(
         vocabulary::{Label, NameForm, OwnerForm},
     };
     let syntax = &declarations.syntax;
-    let file = files
-        .file_at(name.source_span())
-        .filter(|file| files.source_is_selected(file.source_id))
+    let file = super::declarations::selected_file_at(files, name.source_span())
         .ok_or_else(|| unavailable("the selected type source"))?;
     let local = name.as_str(&syntax.ast);
     if let Some(owner) = public_owner

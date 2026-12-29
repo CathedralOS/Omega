@@ -648,53 +648,69 @@ public data BuildPlan<'storage> {
 }
 "#;
 
-    fn add_mock_build_prelude(files: &mut SourceMap) -> source_text::SourceId {
-        files
-            .add_checked_instance(
-                source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
-                MOCK_BUILD_PRELUDE,
-                source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
-                None,
-                SourceOrigin::Toolchain,
-                SourceResolutionStratum::Base,
-                DependencyScope::Build,
-            )
-            .source_id
-    }
-
-    fn compile_build_fixture(source: &str) -> source_compiler::SideTableBuildJudgment {
+    fn compile_build_fixture_with_sources(
+        prelude: &str,
+        build_path: &str,
+        package_root: &str,
+        build_text: &str,
+        product_file: Option<(&str, &str)>,
+    ) -> (SourceSpan, source_compiler::SideTableBuildJudgment) {
         let mut files = SourceMap::default();
-        let prelude_id = add_mock_build_prelude(&mut files);
-        let source_id = files
+        let build_id = files
             .add_checked_instance(
-                "build.omg".into(),
-                source,
-                ".".into(),
+                build_path.into(),
+                build_text,
+                package_root.into(),
                 None,
                 SourceOrigin::User,
                 SourceResolutionStratum::Base,
                 DependencyScope::Build,
             )
             .source_id;
-        let parsed =
-            ParsedStageSources::parse(Arc::new(files), vec![prelude_id, source_id], Vec::new())
-                .expect("parse build.omg fixture");
-        let build_name_offset = source
+        let prelude_id = files
+            .add_checked_instance(
+                source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
+                prelude,
+                source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
+                None,
+                SourceOrigin::Toolchain,
+                SourceResolutionStratum::Base,
+                DependencyScope::Build,
+            )
+            .source_id;
+        let mut roots = vec![build_id, prelude_id];
+        if let Some((product_path, product_text)) = product_file {
+            let product_id = files
+                .add_checked_instance(
+                    product_path.into(),
+                    product_text,
+                    package_root.into(),
+                    None,
+                    SourceOrigin::User,
+                    SourceResolutionStratum::Base,
+                    DependencyScope::Product,
+                )
+                .source_id;
+            roots.push(product_id);
+        }
+        let parsed = ParsedStageSources::parse(Arc::new(files), roots, Vec::new())
+            .expect("parse build.omg fixture");
+        let build_name_offset = build_text
             .find("machine build")
             .expect("build machine declaration")
             + "machine ".len();
         let entry = SourceSpan::new(
-            source_id,
+            build_id,
             Span::new(build_name_offset, build_name_offset + "build".len()),
         );
         let stage = BuildStageSource {
             parsed,
-            build_sources: vec![source_id],
+            build_sources: vec![build_id],
             pending_imports: Vec::new(),
             entry,
         };
         let mut timings = CompileTimings::default();
-        stage
+        let judgment = stage
             .prepare_side_table(&Default::default(), &mut timings)
             .and_then(|interval| {
                 interval.judge_and_publish(
@@ -703,7 +719,12 @@ public data BuildPlan<'storage> {
                     &mut timings,
                 )
             })
-            .expect("compile BuildStageSource via side tables without TypedTrees")
+            .expect("compile BuildStageSource via side tables without TypedTrees");
+        (entry, judgment)
+    }
+
+    fn compile_build_fixture(source: &str) -> source_compiler::SideTableBuildJudgment {
+        compile_build_fixture_with_sources(MOCK_BUILD_PRELUDE, "build.omg", ".", source, None).1
     }
 
     #[test]
@@ -808,23 +829,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
 
     #[test]
     fn side_table_build_bind_sample_probes_stage_progress_and_executes_when_ready() {
-        let mut files = SourceMap::default();
-        let prelude = r#"
-public data Build {}
-public data BuildProduct<'storage> {
-    case Unselected;
-    case Application(name: @'storage [u8]);
-}
-public data BuildPackageRoot {
-    case Current;
-}
-public data BuildDirectories {}
-public data BuildPlan<'storage> {
-    product: BuildProduct<'storage>;
-    package_root: BuildPackageRoot;
-    directories: BuildDirectories;
-}
-"#;
+        let prelude = format!("public data Build {{}}\n{MOCK_BUILD_PRELUDE}");
         let build_text = r#"
 use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
@@ -832,70 +837,16 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
 }
 "#;
-        let main_text = "public machine main() -> u64 reaches none { 0 }\n";
-        let build_id = files
-            .add_checked_instance(
-                "package/build.omg".into(),
-                build_text,
-                "package".into(),
-                None,
-                SourceOrigin::User,
-                SourceResolutionStratum::Base,
-                DependencyScope::Build,
-            )
-            .source_id;
-        let prelude_id = files
-            .add_checked_instance(
-                source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
-                prelude,
-                source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
-                None,
-                SourceOrigin::Toolchain,
-                SourceResolutionStratum::Base,
-                DependencyScope::Build,
-            )
-            .source_id;
-        let main_id = files
-            .add_checked_instance(
-                "package/main.omg".into(),
-                main_text,
-                "package".into(),
-                None,
-                SourceOrigin::User,
-                SourceResolutionStratum::Base,
-                DependencyScope::Product,
-            )
-            .source_id;
-        let parsed = ParsedStageSources::parse(
-            Arc::new(files),
-            vec![build_id, prelude_id, main_id],
-            Vec::new(),
-        )
-        .expect("parse Build::bind sample");
-        let build_name_offset = build_text
-            .find("machine build")
-            .expect("build machine declaration")
-            + "machine ".len();
-        let stage = BuildStageSource {
-            parsed,
-            build_sources: vec![build_id],
-            pending_imports: Vec::new(),
-            entry: SourceSpan::new(
-                build_id,
-                Span::new(build_name_offset, build_name_offset + "build".len()),
-            ),
-        };
-        let mut timings = CompileTimings::default();
-        let judgment = stage
-            .prepare_side_table(&Default::default(), &mut timings)
-            .and_then(|interval| {
-                interval.judge_and_publish(
-                    source_compiler::BuildEntry::Selected,
-                    terminal_codec::TerminalPublication::Invocation,
-                    &mut timings,
-                )
-            })
-            .expect("compile Build::bind sample via additive side tables without TypedTrees");
+        let (_, judgment) = compile_build_fixture_with_sources(
+            &prelude,
+            "package/build.omg",
+            "package",
+            build_text,
+            Some((
+                "package/main.omg",
+                "public machine main() -> u64 reaches none { 0 }\n",
+            )),
+        );
         let evaluated =
             run_self_contained(judgment).expect("execute compiled Build::bind invocation");
         assert!(matches!(
@@ -906,30 +857,17 @@ machine build(builder: @mutable BuildPlan) {
 
     #[test]
     fn side_table_build_bind_emits_protocol_calls_and_records_root_binding_request() {
-        let mut files = SourceMap::default();
-        let prelude = r#"
-public data BuildTarget [copy] { case WindowsX86_64; }
-public const windows_x86_64: BuildTarget = BuildTarget::WindowsX86_64;
-public data Build {}
-public data BuildProduct<'storage> {
-    case Unselected;
-    case Application(name: @'storage [u8]);
-}
-public data BuildPackageRoot {
-    case Current;
-}
-public data BuildDirectories {}
-public data BuildPlan<'storage> {
-    product: BuildProduct<'storage>;
-    package_root: BuildPackageRoot;
-    directories: BuildDirectories;
-}
-public boundary trait BuildBindingOperations {
-    machine prepare(builder: @BuildPlan) -> u64 reaches none;
-    machine bind(activation: u64) reaches none;
-    machine select_provider<Value>(activation: u64, target: u64, option: Value) reaches none;
-}
-"#;
+        let prelude = format!(
+            "public data BuildTarget [copy] {{ case WindowsX86_64; }}\n\
+public const windows_x86_64: BuildTarget = BuildTarget::WindowsX86_64;\n\
+public data Build {{}}\n\
+{MOCK_BUILD_PRELUDE}\
+public boundary trait BuildBindingOperations {{\n\
+    machine prepare(builder: @BuildPlan) -> u64 reaches none;\n\
+    machine bind(activation: u64) reaches none;\n\
+    machine select_provider<Value>(activation: u64, target: u64, option: Value) reaches none;\n\
+}}\n"
+        );
         let build_text = r#"
 use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
@@ -938,71 +876,16 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::Output, |app|::Writer>(builder, windows_x86_64);
 }
 "#;
-        let main_text = "public machine main() -> u64 reaches none { 0 }
-";
-        let build_id = files
-            .add_checked_instance(
-                "package/build.omg".into(),
-                build_text,
-                "package".into(),
-                None,
-                SourceOrigin::User,
-                SourceResolutionStratum::Base,
-                DependencyScope::Build,
-            )
-            .source_id;
-        let prelude_id = files
-            .add_checked_instance(
-                source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
-                prelude,
-                source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
-                None,
-                SourceOrigin::Toolchain,
-                SourceResolutionStratum::Base,
-                DependencyScope::Build,
-            )
-            .source_id;
-        let main_id = files
-            .add_checked_instance(
-                "package/main.omg".into(),
-                main_text,
-                "package".into(),
-                None,
-                SourceOrigin::User,
-                SourceResolutionStratum::Base,
-                DependencyScope::Product,
-            )
-            .source_id;
-        let parsed = ParsedStageSources::parse(
-            Arc::new(files),
-            vec![build_id, prelude_id, main_id],
-            Vec::new(),
-        )
-        .expect("parse Build::bind sample");
-        let build_name_offset = build_text
-            .find("machine build")
-            .expect("build machine declaration")
-            + "machine ".len();
-        let stage = BuildStageSource {
-            parsed,
-            build_sources: vec![build_id],
-            pending_imports: Vec::new(),
-            entry: SourceSpan::new(
-                build_id,
-                Span::new(build_name_offset, build_name_offset + "build".len()),
-            ),
-        };
-        let mut timings = CompileTimings::default();
-        let judgment = stage
-            .prepare_side_table(&Default::default(), &mut timings)
-            .and_then(|interval| {
-                interval.judge_and_publish(
-                    source_compiler::BuildEntry::Selected,
-                    terminal_codec::TerminalPublication::Invocation,
-                    &mut timings,
-                )
-            })
-            .expect("compile Build::bind sample via additive side tables");
+        let (entry_span, judgment) = compile_build_fixture_with_sources(
+            &prelude,
+            "package/build.omg",
+            "package",
+            build_text,
+            Some((
+                "package/main.omg",
+                "public machine main() -> u64 reaches none { 0 }\n",
+            )),
+        );
         let evaluated =
             run_self_contained(judgment).expect("execute compiled Build::bind invocation");
         assert_eq!(evaluated.configuration.root_binding_requests.len(), 1);
@@ -1014,13 +897,7 @@ machine build(builder: @mutable BuildPlan) {
             panic!("expected one executed provider selection");
         };
         assert_eq!(selection.target.unwrap().canonical_name(), "windows_x86_64");
-        assert_eq!(
-            selection.selecting_machine,
-            Some(SourceSpan::new(
-                build_id,
-                Span::new(build_name_offset, build_name_offset + "build".len())
-            ))
-        );
+        assert_eq!(selection.selecting_machine, Some(entry_span));
         assert_eq!(selection.request.operands[0].path.as_ref(), "|app|::Output");
         assert_eq!(selection.request.operands[1].path.as_ref(), "|app|::Writer");
         let binding = &evaluated.configuration.root_binding_requests[0];

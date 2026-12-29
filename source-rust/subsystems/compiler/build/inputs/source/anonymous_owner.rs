@@ -268,12 +268,7 @@ fn derive<'a>(
         field(&mut digest, &edge.resolution);
     }
     let mut core = core.into_iter().collect::<Vec<_>>();
-    if core.len() > 1 && !core.windows(2).all(|pair| pair[0] < pair[1]) {
-        if !core.is_sorted() {
-            core.sort_unstable();
-        }
-        core.dedup();
-    }
+    build_consent::sorted_slice::sort_and_dedup(&mut core);
     digest.update(&(core.len() as u64).to_le_bytes());
     for identity in core {
         field(&mut digest, &identity);
@@ -338,6 +333,23 @@ mod tests {
         super::derive(capture, core, [])
     }
 
+    fn snapshot_files(files: &[(&str, &[u8])]) -> CapturedSourceTree {
+        CapturedSourceTree::new(files.iter().map(|&(path, bytes)| {
+            (
+                PathBuf::from(path),
+                CapturedSourceNode::File {
+                    bytes: build_consent::source_acquisition::capture::SlabBytes::from(bytes),
+                    executable: false,
+                },
+            )
+        }))
+        .expect("closed source snapshot")
+    }
+
+    fn snapshot(path: &str, bytes: &[u8]) -> CapturedSourceTree {
+        snapshot_files(&[(path, bytes)])
+    }
+
     #[test]
     fn anonymous_owners_bind_canonical_purposes_aliases_and_immutable_resolutions() {
         use build_consent::source_acquisition::{
@@ -386,17 +398,6 @@ mod tests {
             assert_ne!(owner, add(vec![changed, other.clone()]));
         }
         assert!(super::derive(&capture, [], [edge.clone(), edge]).is_err());
-    }
-
-    fn snapshot(path: &str, bytes: &[u8]) -> CapturedSourceTree {
-        CapturedSourceTree::new([(
-            PathBuf::from(path),
-            CapturedSourceNode::File {
-                bytes: build_consent::source_acquisition::capture::SlabBytes::from(bytes),
-                executable: false,
-            },
-        )])
-        .expect("closed source snapshot")
     }
 
     #[test]
@@ -552,27 +553,10 @@ mod tests {
             )
             .unwrap()
         );
-        let expanded = CapturedSourceTree::new([
-            (
-                PathBuf::from("library.omg"),
-                CapturedSourceNode::File {
-                    bytes: build_consent::source_acquisition::capture::SlabBytes::from(
-                        b"public data Token {}".as_slice(),
-                    ),
-                    executable: false,
-                },
-            ),
-            (
-                PathBuf::from("unused.omg"),
-                CapturedSourceNode::File {
-                    bytes: build_consent::source_acquisition::capture::SlabBytes::from(
-                        b"const SEMANTIC_INPUT: u8 = 1;".as_slice(),
-                    ),
-                    executable: false,
-                },
-            ),
-        ])
-        .unwrap();
+        let expanded = snapshot_files(&[
+            ("library.omg", b"public data Token {}"),
+            ("unused.omg", b"const SEMANTIC_INPUT: u8 = 1;"),
+        ]);
         assert_ne!(
             owner,
             derive(&expanded, [[1; 32], [2; 32]]).unwrap(),
@@ -584,27 +568,10 @@ mod tests {
     fn closed_core_commitment_includes_undemanded_semantic_inputs() {
         let source = snapshot("library.omg", b"public data Token {}");
         let core = snapshot("core.omg", b"public data Core {}");
-        let expanded = CapturedSourceTree::new([
-            (
-                PathBuf::from("core.omg"),
-                CapturedSourceNode::File {
-                    bytes: build_consent::source_acquisition::capture::SlabBytes::from(
-                        b"public data Core {}".as_slice(),
-                    ),
-                    executable: false,
-                },
-            ),
-            (
-                PathBuf::from("other.omg"),
-                CapturedSourceNode::File {
-                    bytes: build_consent::source_acquisition::capture::SlabBytes::from(
-                        b"public data Other {}".as_slice(),
-                    ),
-                    executable: false,
-                },
-            ),
-        ])
-        .unwrap();
+        let expanded = snapshot_files(&[
+            ("core.omg", b"public data Core {}"),
+            ("other.omg", b"public data Other {}"),
+        ]);
         let before = core_snapshot_identity(&core).unwrap();
         let after = core_snapshot_identity(&expanded).unwrap();
         assert_ne!(before, after);

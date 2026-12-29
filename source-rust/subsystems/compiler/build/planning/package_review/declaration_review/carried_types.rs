@@ -1,5 +1,7 @@
 // Binds carried nominal types to their supplier's unique checked Product source commitment on the reviewed target.
 use super::super::declarations::unavailable;
+#[cfg(test)]
+use build_consent::sorted_slice::{search_sorted_by_key, search_sorted_tail_first_by};
 use diagnostics::Diagnostic;
 #[cfg(test)]
 use review_evidence::record::{
@@ -71,13 +73,13 @@ impl CarriedTypes {
         let PackageReviewNominalOwner::Package(owner) = dependency.owner() else {
             return Err(unavailable("the package owner of a carried type"));
         };
-        let commitment = lookup_sorted_by_key(&self.suppliers, &owner, |&(key, _)| key)
+        let commitment = search_sorted_by_key(&self.suppliers, &owner, |&(key, _)| key)
             .map(|slot| self.suppliers[slot].1)
             .map_err(|_| {
                 unavailable("the checked Product source commitment of a carried type's supplier")
             })?;
         let mut uses = self.uses.borrow_mut();
-        match lookup_sorted_tail_first_by(&uses, |entry| entry.0.cmp(&dependency)) {
+        match search_sorted_tail_first_by(&uses, |entry| entry.0.cmp(&dependency)) {
             Ok(slot) => {
                 if exposure == Exposure::PublicInterface {
                     uses[slot].2 = exposure;
@@ -118,73 +120,6 @@ impl ArenaHandleVisitedSet {
         }
         self.generations[slot_index] = stamp;
         true
-    }
-}
-
-#[cfg(test)]
-fn lookup_sorted_by_key<T, K: Ord>(
-    slice: &[T],
-    target: &K,
-    mut key: impl FnMut(&T) -> K,
-) -> Result<usize, usize> {
-    let Some(first) = slice.first() else {
-        return Err(0);
-    };
-    match key(first).cmp(target) {
-        std::cmp::Ordering::Equal => return Ok(0),
-        std::cmp::Ordering::Greater => return Err(0),
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return Err(1);
-    }
-    match key(&slice[last_index]).cmp(target) {
-        std::cmp::Ordering::Equal => Ok(last_index),
-        std::cmp::Ordering::Less => Err(slice.len()),
-        std::cmp::Ordering::Greater => {
-            if last_index == 1 {
-                Err(1)
-            } else {
-                match slice[1..last_index].binary_search_by_key(target, key) {
-                    Ok(offset) => Ok(1 + offset),
-                    Err(offset) => Err(1 + offset),
-                }
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-fn lookup_sorted_tail_first_by<T>(
-    slice: &[T],
-    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
-) -> Result<usize, usize> {
-    let Some(last) = slice.last() else {
-        return Err(0);
-    };
-    let last_index = slice.len() - 1;
-    match compare(last) {
-        std::cmp::Ordering::Less => return Err(slice.len()),
-        std::cmp::Ordering::Equal => return Ok(last_index),
-        std::cmp::Ordering::Greater => {}
-    }
-    if last_index == 0 {
-        return Err(0);
-    }
-    match compare(&slice[0]) {
-        std::cmp::Ordering::Greater => Err(0),
-        std::cmp::Ordering::Equal => Ok(0),
-        std::cmp::Ordering::Less => {
-            if last_index == 1 {
-                Err(1)
-            } else {
-                match slice[1..last_index].binary_search_by(compare) {
-                    Ok(offset) => Ok(1 + offset),
-                    Err(offset) => Err(1 + offset),
-                }
-            }
-        }
     }
 }
 

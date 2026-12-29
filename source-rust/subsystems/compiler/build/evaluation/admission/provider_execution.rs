@@ -661,27 +661,7 @@ fn contains_sorted_boundary(
     sorted: &[semantic_vocabulary::BoundaryMachineId],
     target: semantic_vocabulary::BoundaryMachineId,
 ) -> bool {
-    let Some(&first) = sorted.first() else {
-        return false;
-    };
-    if target < first {
-        return false;
-    }
-    if target == first {
-        return true;
-    }
-    let last_index = sorted.len() - 1;
-    if last_index == 0 {
-        return false;
-    }
-    let last = sorted[last_index];
-    if target > last {
-        return false;
-    }
-    if target == last {
-        return true;
-    }
-    last_index > 1 && sorted[1..last_index].binary_search(&target).is_ok()
+    build_consent::sorted_slice::contains_sorted(sorted, &target)
 }
 
 #[inline]
@@ -689,31 +669,8 @@ fn lookup_sorted_host_binding(
     sorted: &[(semantic_vocabulary::BoundaryMachineId, BuildHostBinding)],
     target: semantic_vocabulary::BoundaryMachineId,
 ) -> Option<BuildHostBinding> {
-    let &(first, first_kind) = sorted.first()?;
-    if target < first {
-        return None;
-    }
-    if target == first {
-        return Some(first_kind);
-    }
-    let last_index = sorted.len() - 1;
-    if last_index == 0 {
-        return None;
-    }
-    let (last, last_kind) = sorted[last_index];
-    if target > last {
-        return None;
-    }
-    if target == last {
-        return Some(last_kind);
-    }
-    if last_index <= 1 {
-        return None;
-    }
-    let offset = sorted[1..last_index]
-        .binary_search_by_key(&target, |(boundary, _)| *boundary)
-        .ok()?;
-    Some(sorted[1 + offset].1)
+    build_consent::sorted_slice::lookup_sorted_by_key(sorted, &target, |(boundary, _)| *boundary)
+        .map(|slot_index| sorted[slot_index].1)
 }
 
 fn dedup_and_check_host_bindings(

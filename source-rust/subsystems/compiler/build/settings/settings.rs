@@ -261,6 +261,92 @@ fn validate_plain_field_type(
     Ok(())
 }
 
+fn with_walker_field<T>(
+    mut walker: Option<&mut TerminalStorageWalker<'_, '_>>,
+    field_identity: TerminalIdentityIndex,
+    read_field: impl FnOnce(Option<&mut TerminalStorageWalker<'_, '_>>) -> T,
+) -> T {
+    if let Some(walker) = walker.as_deref_mut() {
+        walker.push_field(field_identity);
+    }
+    let result = read_field(walker.as_deref_mut());
+    if let Some(walker) = walker {
+        walker.pop();
+    }
+    result
+}
+
+fn plain_record_fields<'a>(
+    instance: &'a TerminalInstance<'_, '_>,
+    field: &StructuralFieldDeclaration,
+    expected_error: &str,
+) -> Result<
+    (
+        StructuralTypeId,
+        &'a StructuralTypeDeclaration,
+        &'a [StructuralFieldDeclaration],
+    ),
+    String,
+> {
+    let StructuralFieldType::Structural(record_type) = field.field_type else {
+        return Err(expected_error.to_owned());
+    };
+    let declaration = structural_declaration(instance, record_type)?;
+    reject_non_plain_shape(&declaration.shape)?;
+    let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
+        return Err(expected_error.to_owned());
+    };
+    Ok((record_type, declaration, fields))
+}
+
+fn plain_sum_cases<'a>(
+    instance: &'a TerminalInstance<'_, '_>,
+    field: &StructuralFieldDeclaration,
+    expected_error: &str,
+) -> Result<(StructuralTypeId, &'a [StructuralCaseDeclaration]), String> {
+    let StructuralFieldType::Structural(sum_type) = field.field_type else {
+        return Err(expected_error.to_owned());
+    };
+    let declaration = structural_declaration(instance, sum_type)?;
+    reject_non_plain_shape(&declaration.shape)?;
+    let StructuralTypeShape::Sum { cases } = &declaration.shape else {
+        return Err(expected_error.to_owned());
+    };
+    Ok((sum_type, cases))
+}
+
+fn read_plain_bytes_field(
+    instance: &TerminalInstance<'_, '_>,
+    cursor: &TerminalStorageCursor<'_, '_>,
+    field: &StructuralFieldDeclaration,
+    path: &[Path],
+    expected_bytes_error: &str,
+) -> Result<Option<Vec<u8>>, String> {
+    if let StructuralFieldType::Structural(child_type) = field.field_type {
+        let child_declaration = structural_declaration(instance, child_type)?;
+        if !matches!(
+            child_declaration.shape,
+            StructuralTypeShape::ByteSequence(_)
+        ) {
+            return Err(expected_bytes_error.to_owned());
+        }
+    }
+    let observed = cursor
+        .observe(path)
+        .map_err(|error| format!("Build field readback: {error:?}"))?;
+    let TerminalStorageObservationValue::Bytes(bytes) = observed else {
+        return Err(expected_bytes_error.to_owned());
+    };
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    let mut copied = vec![0u8; bytes.len()];
+    bytes
+        .copy_to(&mut copied)
+        .map_err(|error| format!("Build byte readback: {error:?}"))?;
+    Ok(Some(copied))
+}
+
 fn observe_sum_case_at_field(
     cursor: &TerminalStorageCursor<'_, '_>,
     walker: Option<&mut TerminalStorageWalker<'_, '_>>,
@@ -268,12 +354,12 @@ fn observe_sum_case_at_field(
     sum_type: StructuralTypeId,
 ) -> Result<StructuralCaseId, String> {
     if let Some(walker) = walker {
-        walker.push_field(field.identity);
-        let selected = walker
-            .observe_sum_case(sum_type)
-            .map_err(|error| format!("Build case readback: {error:?}"));
-        walker.pop();
-        return selected;
+        return with_walker_field(Some(walker), field.identity, |walker| {
+            walker
+                .expect("walker is present")
+                .observe_sum_case(sum_type)
+                .map_err(|error| format!("Build case readback: {error:?}"))
+        });
     }
     observe_sum_case_by_path(cursor, &[Path::Field(field.id)])
 }
@@ -376,18 +462,11 @@ fn decode_x86_deployment_claim(
     walker: Option<&mut TerminalStorageWalker<'_, '_>>,
     field: &StructuralFieldDeclaration,
 ) -> Result<X86DeploymentClaim, String> {
-    let StructuralFieldType::Structural(sum_type) = field.field_type else {
-        return Err(
-            "Build.x86_deployment_features is not an X86DeploymentFeatures case".to_owned(),
-        );
-    };
-    let declaration = structural_declaration(instance, sum_type)?;
-    reject_non_plain_shape(&declaration.shape)?;
-    let StructuralTypeShape::Sum { cases } = &declaration.shape else {
-        return Err(
-            "Build.x86_deployment_features is not an X86DeploymentFeatures case".to_owned(),
-        );
-    };
+    let (sum_type, cases) = plain_sum_cases(
+        instance,
+        field,
+        "Build.x86_deployment_features is not an X86DeploymentFeatures case",
+    )?;
     let selected = observe_sum_case_at_field(cursor, walker, field, sum_type)?;
     let case = find_case(cases, selected)?;
     let variant = label(instance, case.identity)?;
@@ -422,14 +501,11 @@ fn decode_subsystem(
     mut walker: Option<&mut TerminalStorageWalker<'_, '_>>,
     field: &StructuralFieldDeclaration,
 ) -> Result<(Option<HostedApplicationIntent>, u16), String> {
-    let StructuralFieldType::Structural(sum_type) = field.field_type else {
-        return Err("Build.subsystem must be a Subsystem variant".to_owned());
-    };
-    let declaration = structural_declaration(instance, sum_type)?;
-    reject_non_plain_shape(&declaration.shape)?;
-    let StructuralTypeShape::Sum { cases } = &declaration.shape else {
-        return Err("Build.subsystem must be a Subsystem variant".to_owned());
-    };
+    let (sum_type, cases) = plain_sum_cases(
+        instance,
+        field,
+        "Build.subsystem must be a Subsystem variant",
+    )?;
     let selected = observe_sum_case_at_field(cursor, walker.as_deref_mut(), field, sum_type)?;
     let case = find_case(cases, selected)?;
     let variant = label(instance, case.identity)?;
@@ -460,17 +536,18 @@ fn decode_subsystem(
                 Path::Case(case.id),
                 Path::Field(value_field.id),
             ];
-            let contents = if let Some(walker) = walker {
-                // Scalar case payloads live at the sum's place under the
-                // `CasePayload` namespace, without pushing `Path::Case`.
-                walker.push_field(field.identity);
-                let result =
-                    read_scalar_field(cursor, Some(walker), &case.fields, value_field, true, &path);
-                walker.pop();
-                result?
-            } else {
-                read_scalar_field(cursor, None, &case.fields, value_field, true, &path)?
-            };
+            // Scalar case payloads live at the sum's place under the
+            // `CasePayload` namespace, without pushing `Path::Case`.
+            let contents = with_walker_field(walker, field.identity, |walker| {
+                read_scalar_field(
+                    cursor,
+                    walker.as_deref(),
+                    &case.fields,
+                    value_field,
+                    true,
+                    &path,
+                )
+            })?;
             let word = decode_scalar_int(contents).map_err(|_| {
                 "Subsystem::Unspecified requires exactly one integer field `value`".to_owned()
             })?;
@@ -489,25 +566,16 @@ fn decode_identifier(
     field: &StructuralFieldDeclaration,
 ) -> Result<Option<ApplicationIdentifier>, String> {
     validate_plain_field_type(instance, field)?;
-    if let StructuralFieldType::Structural(child_type) = field.field_type {
-        let declaration = structural_declaration(instance, child_type)?;
-        if !matches!(declaration.shape, StructuralTypeShape::ByteSequence(_)) {
-            return Err("Build.identifier must be bytes".to_owned());
-        }
-    }
-    let observed = cursor
-        .observe(&[Path::Field(field.id)])
-        .map_err(|error| format!("Build field readback: {error:?}"))?;
-    let TerminalStorageObservationValue::Bytes(bytes) = observed else {
-        return Err("Build.identifier must be bytes".to_owned());
-    };
-    if bytes.is_empty() {
+    let Some(copied) = read_plain_bytes_field(
+        instance,
+        cursor,
+        field,
+        &[Path::Field(field.id)],
+        "Build.identifier must be bytes",
+    )?
+    else {
         return Ok(None);
-    }
-    let mut copied = vec![0u8; bytes.len()];
-    bytes
-        .copy_to(&mut copied)
-        .map_err(|error| format!("Build byte readback: {error:?}"))?;
+    };
     let identifier = ApplicationIdentifier::new(&copied).map_err(|reason| {
         format!("Build.identifier is not a valid application identifier: {reason}")
     })?;
@@ -519,18 +587,11 @@ fn decode_elf_interpreters(
     cursor: &TerminalStorageCursor<'_, '_>,
     field: &StructuralFieldDeclaration,
 ) -> Result<ElfInterpreterSelections, String> {
-    let StructuralFieldType::Structural(record_type) = field.field_type else {
-        return Err("Build.elf_interpreter must be an ElfInterpreterSelection struct".to_owned());
-    };
-    let declaration = structural_declaration(instance, record_type)?;
-    reject_non_plain_shape(&declaration.shape)?;
-    let StructuralTypeShape::Record {
-        fields: sub_fields, ..
-    } = &declaration.shape
-    else {
-        return Err("Build.elf_interpreter must be an ElfInterpreterSelection struct".to_owned());
-    };
-
+    let (_, _, sub_fields) = plain_record_fields(
+        instance,
+        field,
+        "Build.elf_interpreter must be an ElfInterpreterSelection struct",
+    )?;
     let mut selections = ElfInterpreterSelections::default();
     for sub_field in sub_fields {
         validate_plain_field_type(instance, sub_field)?;
@@ -541,28 +602,16 @@ fn decode_elf_interpreters(
         else {
             continue;
         };
-        if let StructuralFieldType::Structural(child_type) = sub_field.field_type {
-            let child_declaration = structural_declaration(instance, child_type)?;
-            if !matches!(
-                child_declaration.shape,
-                StructuralTypeShape::ByteSequence(_)
-            ) {
-                return Err(format!("Build.elf_interpreter.{sub_name} must be bytes"));
-            }
-        }
-        let observed = cursor
-            .observe(&[Path::Field(field.id), Path::Field(sub_field.id)])
-            .map_err(|error| format!("Build field readback: {error:?}"))?;
-        let TerminalStorageObservationValue::Bytes(bytes) = observed else {
-            return Err(format!("Build.elf_interpreter.{sub_name} must be bytes"));
-        };
-        if bytes.is_empty() {
+        let Some(copied) = read_plain_bytes_field(
+            instance,
+            cursor,
+            sub_field,
+            &[Path::Field(field.id), Path::Field(sub_field.id)],
+            &format!("Build.elf_interpreter.{sub_name} must be bytes"),
+        )?
+        else {
             continue;
-        }
-        let mut copied = vec![0u8; bytes.len()];
-        bytes
-            .copy_to(&mut copied)
-            .map_err(|error| format!("Build byte readback: {error:?}"))?;
+        };
         let plan = target::normalize_elf_interpreter_plan(copied, target)
             .map_err(|error| format!("Build.elf_interpreter.{sub_name} is invalid: {error}"))?;
         selections.set_explicit(plan);
@@ -573,25 +622,12 @@ fn decode_elf_interpreters(
 fn decode_tests_disabled(
     instance: &TerminalInstance<'_, '_>,
     cursor: &TerminalStorageCursor<'_, '_>,
-    mut walker: Option<&mut TerminalStorageWalker<'_, '_>>,
+    walker: Option<&mut TerminalStorageWalker<'_, '_>>,
     field: &StructuralFieldDeclaration,
 ) -> Result<bool, String> {
-    let StructuralFieldType::Structural(record_type) = field.field_type else {
-        return Err("Build.tests must be a BuildTests struct".to_owned());
-    };
-    let declaration = structural_declaration(instance, record_type)?;
-    reject_non_plain_shape(&declaration.shape)?;
-    let StructuralTypeShape::Record {
-        fields: sub_fields, ..
-    } = &declaration.shape
-    else {
-        return Err("Build.tests must be a BuildTests struct".to_owned());
-    };
-
-    if let Some(walker) = walker.as_deref_mut() {
-        walker.push_field(field.identity);
-    }
-    let result = (|| {
+    let (_, _, sub_fields) =
+        plain_record_fields(instance, field, "Build.tests must be a BuildTests struct")?;
+    with_walker_field(walker, field.identity, |walker| {
         let mut disabled = false;
         let mut found_disabled = false;
         for sub_field in sub_fields {
@@ -612,35 +648,21 @@ fn decode_tests_disabled(
             }
         }
         Ok(disabled)
-    })();
-    if let Some(walker) = walker {
-        walker.pop();
-    }
-    result
+    })
 }
 
 fn decode_proof_terms(
     instance: &TerminalInstance<'_, '_>,
     cursor: &TerminalStorageCursor<'_, '_>,
-    mut walker: Option<&mut TerminalStorageWalker<'_, '_>>,
+    walker: Option<&mut TerminalStorageWalker<'_, '_>>,
     field: &StructuralFieldDeclaration,
 ) -> Result<u64, String> {
-    let StructuralFieldType::Structural(record_type) = field.field_type else {
-        return Err("Build.proof must be a ProofWorkPolicy struct".to_owned());
-    };
-    let declaration = structural_declaration(instance, record_type)?;
-    reject_non_plain_shape(&declaration.shape)?;
-    let StructuralTypeShape::Record {
-        fields: sub_fields, ..
-    } = &declaration.shape
-    else {
-        return Err("Build.proof must be a ProofWorkPolicy struct".to_owned());
-    };
-
-    if let Some(walker) = walker.as_deref_mut() {
-        walker.push_field(field.identity);
-    }
-    let result = (|| {
+    let (_, _, sub_fields) = plain_record_fields(
+        instance,
+        field,
+        "Build.proof must be a ProofWorkPolicy struct",
+    )?;
+    with_walker_field(walker, field.identity, |walker| {
         let mut terms = DEFAULT_PROOF_INDEX_EXPANSION_TERMS;
         let mut found_terms = false;
         for sub_field in sub_fields {
@@ -668,31 +690,21 @@ fn decode_proof_terms(
             }
         }
         Ok(terms)
-    })();
-    if let Some(walker) = walker {
-        walker.pop();
-    }
-    result
+    })
 }
 
 fn decode_optimizations(
     instance: &TerminalInstance<'_, '_>,
     record_names: &RecordNames,
     cursor: &TerminalStorageCursor<'_, '_>,
-    mut walker: Option<&mut TerminalStorageWalker<'_, '_>>,
+    walker: Option<&mut TerminalStorageWalker<'_, '_>>,
     field: &StructuralFieldDeclaration,
 ) -> Result<(OptimizationSelections, OptimizationReportRequest), String> {
-    let StructuralFieldType::Structural(record_type) = field.field_type else {
-        return Err("Build.optimizations is not an Optimizations value".to_owned());
-    };
-    let declaration = structural_declaration(instance, record_type)?;
-    reject_non_plain_shape(&declaration.shape)?;
-    let StructuralTypeShape::Record {
-        fields: sub_fields, ..
-    } = &declaration.shape
-    else {
-        return Err("Build.optimizations is not an Optimizations value".to_owned());
-    };
+    let (record_type, declaration, sub_fields) = plain_record_fields(
+        instance,
+        field,
+        "Build.optimizations is not an Optimizations value",
+    )?;
     let type_name = match record_names.binary_search_by_key(&record_type, |row| row.0) {
         Ok(index) => record_names[index].1.as_ref(),
         Err(_) => label(instance, declaration.identity)?,
@@ -703,10 +715,7 @@ fn decode_optimizations(
         ));
     }
 
-    if let Some(walker) = walker.as_deref_mut() {
-        walker.push_field(field.identity);
-    }
-    let result = (|| {
+    with_walker_field(walker, field.identity, |mut walker| {
         let mut report: Option<OptimizationReportRequest> = None;
         let mut selections: Option<OptimizationSelections> = None;
 
@@ -757,11 +766,7 @@ fn decode_optimizations(
         let selections = selections
             .ok_or_else(|| "Build.optimizations carries no `selected` slot array".to_owned())?;
         Ok((selections, report))
-    })();
-    if let Some(walker) = walker {
-        walker.pop();
-    }
-    result
+    })
 }
 
 fn decode_optimization_slots(

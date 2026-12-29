@@ -471,7 +471,6 @@ fn reviewed_clauses<'a>(
                     return Err(incomplete());
                 }
                 let syntax = &declarations.syntax;
-                let ast = &syntax.ast;
                 let case_idents = items.identifier_path_members(result_case);
                 let last_ident = case_idents.last().ok_or_else(incomplete)?;
                 let last_span = last_ident.source_span();
@@ -487,44 +486,18 @@ fn reviewed_clauses<'a>(
                     .resolved
                     .variant_owner(symbol)
                     .ok_or_else(incomplete)?;
-                let mut data_owners = ast.root_item_handles().iter().copied().filter(|&item| {
-                    syntax.resolved.item_symbol(&syntax.dense_index, item) == Some(parent)
-                });
-                let (Some(data_handle), None) = (data_owners.next(), data_owners.next()) else {
-                    return Err(incomplete());
-                };
-                let syntax_trees::item::Item::Data(data) = ast.root_item(data_handle) else {
-                    return Err(incomplete());
-                };
-                let data_file = files
-                    .file_at(data.name.source_span())
-                    .filter(|file| files.source_is_selected(file.source_id))
-                    .ok_or_else(incomplete)?;
-                if owner.is_some() && !data.is_public && !data_file.origin.is_toolchain() {
-                    return Err(incomplete());
-                }
-                let variant = items
-                    .data_members(data.members)
-                    .iter()
-                    .filter_map(|member| match member {
-                        DataMember::Variant(variant) => Some(variant),
-                        DataMember::Field(_) | DataMember::Retired(_) => None,
-                    })
-                    .nth(ordinal as usize)
-                    .ok_or_else(incomplete)?;
-                let data_path = format!(
-                    "{}::{}",
-                    data_file.logical_filename().map_err(unavailable)?,
-                    data.name.as_str(ast)
-                );
-                let result_data = super::declarations::nominal_identity_from_parts(
-                    data_file,
-                    &data_path,
-                    files.toolchain_source_identities().map_err(unavailable)?,
-                )?;
-                let mut case_identity = result_data.clone();
-                case_identity.path.push_str("::");
-                case_identity.path.push_str(variant.name.as_str(ast));
+                let visibility_error = |_name: &str| incomplete();
+                let (result_data, case_identity, _variant) =
+                    super::declarations::resolve_data_variant_identities(
+                        declarations,
+                        files,
+                        parent.raw(),
+                        ordinal as usize,
+                        owner
+                            .is_some()
+                            .then_some(&visibility_error as &dyn Fn(&str) -> Vec<Diagnostic>),
+                        &incomplete,
+                    )?;
                 (
                     PackageReviewContractKind::Ensures,
                     Some(review_evidence::record::PackageReviewResultCaseIdentity {

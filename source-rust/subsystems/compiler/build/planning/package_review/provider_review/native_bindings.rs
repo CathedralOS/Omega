@@ -7,7 +7,11 @@
 use super::{
     super::{
         callables,
-        declarations::{nominal_identity_from_parts, unavailable},
+        declarations::{
+            declaration_nominal_identity, declaration_nominal_identity_with_sources,
+            selected_file_at, service_trait_nominal_identity, unavailable,
+            unique_root_item_for_symbol,
+        },
     },
     calling,
 };
@@ -420,37 +424,20 @@ fn resolve_boundary_requirement<'a>(
         .copied()
         .flatten()
         .ok_or_else(incomplete)?;
-    let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
-        syntax
-            .resolved
-            .item_symbol(&syntax.dense_index, handle)
-            .map(|symbol| symbol.raw())
-            == Some(owner_raw)
-    });
-    let (Some(handle), None) = (matches.next(), matches.next()) else {
-        return Err(incomplete());
-    };
+    let handle = unique_root_item_for_symbol(declarations, owner_raw).ok_or_else(incomplete)?;
     let Item::Trait(trait_def) = ast.root_item(handle) else {
         return Err(incomplete());
     };
     if !trait_def.is_boundary || !trait_def.lifetime_parameters.is_empty() {
         return Err(incomplete());
     }
-    let trait_file = files
-        .file_at(trait_def.name.source_span())
-        .filter(|file| files.source_is_selected(file.source_id))
-        .ok_or_else(incomplete)?;
-    let trait_path = if trait_file.origin.is_toolchain() {
-        trait_def.name.as_str(ast).to_owned()
-    } else {
-        format!(
-            "{}::{}",
-            trait_file.logical_filename().map_err(unavailable)?,
-            trait_def.name.as_str(ast)
-        )
-    };
-    let schema_declaration =
-        nominal_identity_from_parts(trait_file, &trait_path, exact_toolchain_sources)?;
+    let trait_file =
+        selected_file_at(files, trait_def.name.source_span()).ok_or_else(incomplete)?;
+    let schema_declaration = service_trait_nominal_identity(
+        trait_file,
+        trait_def.name.as_str(ast),
+        exact_toolchain_sources,
+    )?;
 
     let boundary_name = module
         .identities
@@ -741,30 +728,15 @@ fn build_native_service_method_and_calling(
                 | TypeParameterKind::Proposition { .. }
                 | TypeParameterKind::SomeType => return Err(incomplete()),
             };
-            let mut cb_trait_matches = ast.root_item_handles().iter().copied().filter(|&handle| {
-                syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(owner_trait_sym)
-            });
-            let (Some(cb_trait_handle), None) = (cb_trait_matches.next(), cb_trait_matches.next())
-            else {
-                return Err(incomplete());
-            };
+            let cb_trait_handle = unique_root_item_for_symbol(declarations, owner_trait_sym.raw())
+                .ok_or_else(incomplete)?;
             let Item::Trait(cb_trait) = ast.root_item(cb_trait_handle) else {
                 return Err(incomplete());
             };
-            let cb_file = files
-                .file_at(cb_trait.name.source_span())
-                .filter(|file| files.source_is_selected(file.source_id))
-                .ok_or_else(incomplete)?;
-            let cb_trait_path = format!(
-                "{}::{}",
-                cb_file.logical_filename().map_err(unavailable)?,
-                cb_trait.name.as_str(ast)
-            );
-            let cb_trait_identity = nominal_identity_from_parts(
-                cb_file,
-                &cb_trait_path,
-                files.toolchain_source_identities().map_err(unavailable)?,
-            )?;
+            let cb_file =
+                selected_file_at(files, cb_trait.name.source_span()).ok_or_else(incomplete)?;
+            let cb_trait_identity =
+                declaration_nominal_identity(files, cb_file, cb_trait.name.as_str(ast))?;
             let cb_sig_handle = ast
                 .items
                 .state_signatures(cb_trait.machines)
@@ -1188,11 +1160,7 @@ fn resolve_direct_opaque_selection<'a>(
     let Some(symbol) = syntax.resolved.type_symbol(&syntax.dense_index, reference) else {
         return Ok(None);
     };
-    let mut matches =
-        ast.root_item_handles().iter().copied().filter(|&handle| {
-            syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
-        });
-    let (Some(handle), None) = (matches.next(), matches.next()) else {
+    let Some(handle) = unique_root_item_for_symbol(declarations, symbol.raw()) else {
         return Ok(None);
     };
     let Item::Data(data) = ast.root_item(handle) else {
@@ -1201,20 +1169,9 @@ fn resolve_direct_opaque_selection<'a>(
     if data.supply_mode != language_core::DataSupplyMode::BoundaryOpaque {
         return Ok(None);
     }
-    let file = files
-        .file_at(data.name.source_span())
-        .filter(|file| files.source_is_selected(file.source_id))
+    let file = selected_file_at(files, data.name.source_span())
         .ok_or_else(|| unavailable("the opaque parameter's checked declaration"))?;
-    let path = format!(
-        "{}::{}",
-        file.logical_filename().map_err(unavailable)?,
-        data.name.as_str(ast)
-    );
-    let nominal = nominal_identity_from_parts(
-        file,
-        &path,
-        files.toolchain_source_identities().map_err(unavailable)?,
-    )?;
+    let nominal = declaration_nominal_identity(files, file, data.name.as_str(ast))?;
     let selection = selected_representations
         .iter()
         .find(|selection| selection.opaque == nominal)
@@ -1416,30 +1373,18 @@ fn project_unused_generic_import(
                 .copied()
                 .flatten()
                 .ok_or_else(incomplete)?;
-            let mut trait_matches = ast.root_item_handles().iter().copied().filter(|&handle| {
-                syntax
-                    .resolved
-                    .item_symbol(&syntax.dense_index, handle)
-                    .map(|symbol| symbol.raw())
-                    == Some(owner_raw)
-            });
-            let (Some(trait_handle), None) = (trait_matches.next(), trait_matches.next()) else {
-                return Err(incomplete());
-            };
+            let trait_handle =
+                unique_root_item_for_symbol(declarations, owner_raw).ok_or_else(incomplete)?;
             let Item::Trait(trait_def) = ast.root_item(trait_handle) else {
                 return Err(incomplete());
             };
-            let trait_file = files
-                .file_at(trait_def.name.source_span())
-                .filter(|file| files.source_is_selected(file.source_id))
-                .ok_or_else(incomplete)?;
-            let trait_path = format!(
-                "{}::{}",
-                trait_file.logical_filename().map_err(unavailable)?,
-                trait_def.name.as_str(ast)
-            );
-            let schema_declaration =
-                nominal_identity_from_parts(trait_file, &trait_path, exact_toolchain_sources)?;
+            let trait_file =
+                selected_file_at(files, trait_def.name.source_span()).ok_or_else(incomplete)?;
+            let schema_declaration = declaration_nominal_identity_with_sources(
+                trait_file,
+                trait_def.name.as_str(ast),
+                exact_toolchain_sources,
+            )?;
             if schema_declaration != reviewed_service.identity.declaration {
                 return Err(incomplete());
             }
@@ -1458,9 +1403,7 @@ fn project_unused_generic_import(
                 if !trait_def.is_boundary {
                     return None;
                 }
-                let trait_file = files
-                    .file_at(trait_def.name.source_span())
-                    .filter(|file| files.source_is_selected(file.source_id))?;
+                let trait_file = selected_file_at(files, trait_def.name.source_span())?;
                 if trait_file.package_identity != schema.surface.trait_package_identity {
                     return None;
                 }
@@ -1525,13 +1468,11 @@ fn project_unused_generic_import(
             else {
                 return Err(incomplete());
             };
-            let trait_path = format!(
-                "{}::{}",
-                trait_file.logical_filename().map_err(unavailable)?,
-                trait_def.name.as_str(ast)
-            );
-            let schema_declaration =
-                nominal_identity_from_parts(trait_file, &trait_path, exact_toolchain_sources)?;
+            let schema_declaration = declaration_nominal_identity_with_sources(
+                trait_file,
+                trait_def.name.as_str(ast),
+                exact_toolchain_sources,
+            )?;
             (trait_def, trait_file, schema_declaration)
         }
         _ => return Err(incomplete()),
@@ -1811,15 +1752,13 @@ fn selected_unused_calling_policy(
                     "the generic import's checked calling policy declaration",
                 ));
             };
-            let file = files
-                .file_at(policy_span)
-                .filter(|file| files.source_is_selected(file.source_id))
+            let file = selected_file_at(files, policy_span)
                 .ok_or_else(|| unavailable("the generic import's calling policy source file"))?;
-            let path = format!(
-                "{}::{policy_suffix}",
-                file.logical_filename().map_err(unavailable)?
-            );
-            let nominal = nominal_identity_from_parts(file, &path, exact_toolchain_sources)?;
+            let nominal = declaration_nominal_identity_with_sources(
+                file,
+                &policy_suffix,
+                exact_toolchain_sources,
+            )?;
             if policy.replace(nominal).is_some() {
                 return Err(unavailable("one calling policy for the generic import"));
             }

@@ -34,6 +34,7 @@
 // - Request-to-scope preparation and private sponsor provisioning: `preparation.rs`.
 // - Terminal Psi runtime filesystem host (`BuildFilesystemRuntime`): `runtime/runtime.rs`.
 
+use build_consent::sorted_slice::lookup_sorted;
 use platform_custody::bound_directory;
 pub mod delegated;
 pub mod preparation;
@@ -175,6 +176,13 @@ fn resolved_write_fence(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| overlap_key(path))
 }
 
+pub(super) fn filesystem_scope_refusal(message: impl Into<String>) -> Vec<Diagnostic> {
+    vec![
+        Diagnostic::error(message.into())
+            .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
+    ]
+}
+
 impl BuildMachineFilesystemScope {
     #[cfg(test)]
     pub(crate) fn establish_filesystem_access(
@@ -185,16 +193,42 @@ impl BuildMachineFilesystemScope {
         if self.captured_source_input.is_none() && self.live_source.is_none() {
             self.live_source = Some(
                 bound_directory::BoundDirectory::bind(&self.source_root).map_err(|error| {
-                    vec![
-                        Diagnostic::error(format!(
-                            "could not bind Build source directory: {error}"
-                        ))
-                        .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
-                    ]
+                    filesystem_scope_refusal(format!(
+                        "could not bind Build source directory: {error}"
+                    ))
                 })?,
             );
         }
         Ok(self.filesystem_access())
+    }
+
+    fn new_scope(
+        source_root: Box<Path>,
+        build_dir: PathBuf,
+        admitted_build_dir_key: Box<Path>,
+        sponsor: Option<FilesystemSponsor>,
+        canonical_source_metadata: Option<
+            build_consent::filesystem_authority::CanonicalFilesystemMetadataIndex,
+        >,
+        canonical_source_metadata_required: bool,
+    ) -> Self {
+        Self {
+            source_root,
+            live_source: None,
+            canonical_source_metadata,
+            canonical_source_metadata_required,
+            admitted_build_dir_key,
+            build_dir: build_dir.into_boxed_path(),
+            sponsor,
+            root_package_identity: None,
+            root_role: None,
+            build_execution_profile: None,
+            captured_source_input: None,
+            required_outputs: Vec::new(),
+            product_source_directory: None,
+            directories: Default::default(),
+            delegated_filesystem: None,
+        }
     }
 
     pub(crate) fn for_root(
@@ -208,23 +242,14 @@ impl BuildMachineFilesystemScope {
             .map(Box::from)
             .unwrap_or_else(|| Box::from(Path::new(".")));
         let admitted_build_dir_key = overlap_key(&build_dir).into_boxed_path();
-        Self {
+        Self::new_scope(
             source_root,
-            live_source: None,
-            canonical_source_metadata: None,
-            canonical_source_metadata_required: false,
+            build_dir,
             admitted_build_dir_key,
-            build_dir: build_dir.into_boxed_path(),
             sponsor,
-            root_package_identity: None,
-            root_role: None,
-            build_execution_profile: None,
-            captured_source_input: None,
-            required_outputs: Vec::new(),
-            product_source_directory: None,
-            directories: Default::default(),
-            delegated_filesystem: None,
-        }
+            None,
+            false,
+        )
     }
 
     #[doc(hidden)]
@@ -235,23 +260,14 @@ impl BuildMachineFilesystemScope {
         metadata: Option<build_consent::filesystem_authority::CanonicalFilesystemMetadataIndex>,
     ) -> Self {
         let admitted_build_dir_key = admission_key(&build_dir, sponsor.as_ref()).into_boxed_path();
-        Self {
-            source_root: source_root.into_boxed_path(),
-            live_source: None,
-            canonical_source_metadata: metadata,
-            canonical_source_metadata_required: true,
+        Self::new_scope(
+            source_root.into_boxed_path(),
+            build_dir,
             admitted_build_dir_key,
-            build_dir: build_dir.into_boxed_path(),
             sponsor,
-            root_package_identity: None,
-            root_role: None,
-            build_execution_profile: None,
-            captured_source_input: None,
-            required_outputs: Vec::new(),
-            product_source_directory: None,
-            directories: Default::default(),
-            delegated_filesystem: None,
-        }
+            metadata,
+            true,
+        )
     }
 
     pub(crate) fn with_package_activation(
@@ -278,9 +294,9 @@ impl BuildMachineFilesystemScope {
     ) -> Result<Self, Vec<Diagnostic>> {
         if let Some(existing) = &self.canonical_source_metadata {
             if existing != input.canonical_source_metadata() {
-                return Err(vec![Diagnostic::error(
+                return Err(filesystem_scope_refusal(
                     "internal compiler error: captured build source metadata does not match the validated index",
-                ).with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid)]);
+                ));
             }
         } else {
             self.canonical_source_metadata = Some(input.canonical_source_metadata().clone());
@@ -296,11 +312,9 @@ impl BuildMachineFilesystemScope {
         if self.canonical_source_metadata.as_ref() != Some(complete.canonical_source_metadata())
             || !input.is_subset_of(complete)
         {
-            return Err(
-                vec![Diagnostic::error(
+            return Err(filesystem_scope_refusal(
                 "scoped build source input does not match the validated complete package capture",
-            ).with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid)],
-            );
+            ));
         }
         self.bind_captured_source_input(input)
     }
@@ -328,21 +342,16 @@ impl BuildMachineFilesystemScope {
         );
         for name in required_outputs {
             if roster.len() >= REQUIRED_BUILD_OUTPUT_LIMIT {
-                return Err(
-                    vec![Diagnostic::error(format!(
+                return Err(filesystem_scope_refusal(format!(
                     "required build outputs exceed the limit of {REQUIRED_BUILD_OUTPUT_LIMIT} entries"
-                )).with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid)],
-                );
+                )));
             }
             if !build_consent::filesystem_authority::canonical_filesystem_metadata_path_is_canonical(
                 &name, false,
             ) {
-                return Err(vec![
-                    Diagnostic::error(format!(
-                        "required build output name must be a normalized relative path: {name:?}"
-                    ))
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
-                ]);
+                return Err(filesystem_scope_refusal(format!(
+                    "required build output name must be a normalized relative path: {name:?}"
+                )));
             }
             roster.push(name);
         }
@@ -365,14 +374,11 @@ impl BuildMachineFilesystemScope {
             if let Some(existing) = ancestors.last().copied()
                 && (path.len() == existing.len() || path[existing.len()] == b'/')
             {
-                return Err(vec![
-                    Diagnostic::error(format!(
-                        "required build output `{}` duplicates or collides with `{}`",
-                        String::from_utf8_lossy(path),
-                        String::from_utf8_lossy(existing)
-                    ))
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
-                ]);
+                return Err(filesystem_scope_refusal(format!(
+                    "required build output `{}` duplicates or collides with `{}`",
+                    String::from_utf8_lossy(path),
+                    String::from_utf8_lossy(existing)
+                )));
             }
             ancestors.push(path);
         }
@@ -501,20 +507,17 @@ impl BuildMachineFilesystemScope {
 
     fn verify_materialized_write_root(&self) -> Result<(), Vec<Diagnostic>> {
         let write_root = std::fs::canonicalize(&self.build_dir).map_err(|error| {
-            vec![
-                Diagnostic::error(format!(
-                    "failed to resolve build output directory `{}`: {error}",
-                    self.build_dir.display()
-                ))
-                .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
-            ]
+            filesystem_scope_refusal(format!(
+                "failed to resolve build output directory `{}`: {error}",
+                self.build_dir.display()
+            ))
         })?;
         if resolved_write_fence(&self.source_root).starts_with(&write_root) {
-            return Err(vec![Diagnostic::error(format!(
+            return Err(filesystem_scope_refusal(format!(
                 "build output directory `{}` resolved to source root `{}` after setup; a parent directory changed",
                 self.build_dir.display(),
                 self.source_root.display()
-            )).with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid)]);
+            )));
         }
         Ok(())
     }
@@ -522,22 +525,17 @@ impl BuildMachineFilesystemScope {
     fn admit_write_roots(&self) -> Result<(), Vec<Diagnostic>> {
         let admitted_build_dir_key = &self.admitted_build_dir_key;
         if overlap_key(&self.source_root).starts_with(admitted_build_dir_key) {
-            return Err(vec![
-                Diagnostic::error(format!(
-                    "build write root `{}` must not cover the source root `{}`",
-                    self.build_dir.display(),
-                    self.source_root.display()
-                ))
-                .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
-            ]);
+            return Err(filesystem_scope_refusal(format!(
+                "build write root `{}` must not cover the source root `{}`",
+                self.build_dir.display(),
+                self.source_root.display()
+            )));
         }
         if overlap_key(&self.build_dir).as_path() != admitted_build_dir_key.as_ref() {
-            return Err(
-                vec![Diagnostic::error(format!(
+            return Err(filesystem_scope_refusal(format!(
                 "build write root `{}` resolves to a different directory than admission checked",
                 self.build_dir.display()
-            )).with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid)],
-            );
+            )));
         }
         if let Some(sponsor) = &self.sponsor {
             let path = sponsor
@@ -551,13 +549,10 @@ impl BuildMachineFilesystemScope {
                     return self.ensure_established_write_root(admitted_build_dir_key);
                 }
                 Some(_) => {
-                    return Err(vec![
-                        Diagnostic::error(format!(
-                            "sponsored build machine write root `{}` is not a directory",
-                            self.build_dir.display()
-                        ))
-                        .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
-                    ]);
+                    return Err(filesystem_scope_refusal(format!(
+                        "sponsored build machine write root `{}` is not a directory",
+                        self.build_dir.display()
+                    )));
                 }
                 None => {}
             }
@@ -566,12 +561,10 @@ impl BuildMachineFilesystemScope {
                 .map_err(|error| self.sponsor_diagnostic(error))?;
             if let Err(error) = std::fs::create_dir(&self.build_dir) {
                 prepared.abort();
-                return Err(
-                    vec![Diagnostic::error(format!(
+                return Err(filesystem_scope_refusal(format!(
                     "failed to create sponsored build machine filesystem write root `{}`: {error}",
                     self.build_dir.display()
-                )).with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid)],
-                );
+                )));
             }
             if let Err(error) = prepared.commit() {
                 let _ = std::fs::remove_dir(&self.build_dir);
@@ -584,13 +577,10 @@ impl BuildMachineFilesystemScope {
             return Ok(());
         }
         std::fs::create_dir_all(&self.build_dir).map_err(|error| {
-            vec![
-                Diagnostic::error(format!(
-                    "failed to create build machine filesystem write root `{}`: {error}",
-                    self.build_dir.display()
-                ))
-                .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
-            ]
+            filesystem_scope_refusal(format!(
+                "failed to create build machine filesystem write root `{}`: {error}",
+                self.build_dir.display()
+            ))
         })?;
         self.ensure_established_write_root(admitted_build_dir_key)
     }
@@ -602,30 +592,23 @@ impl BuildMachineFilesystemScope {
         match std::fs::symlink_metadata(&self.build_dir) {
             Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
             Ok(metadata) if metadata.file_type().is_symlink() => {
-                return Err(
-                    vec![Diagnostic::error(format!(
+                return Err(filesystem_scope_refusal(format!(
                     "build write root `{}` is a symbolic link, not the directory admission checked",
                     self.build_dir.display()
-                )).with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid)],
-                );
+                )));
             }
             _ => {
-                return Err(vec![
-                    Diagnostic::error(format!(
-                        "build write root `{}` is not a real directory",
-                        self.build_dir.display()
-                    ))
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
-                ]);
+                return Err(filesystem_scope_refusal(format!(
+                    "build write root `{}` is not a real directory",
+                    self.build_dir.display()
+                )));
             }
         }
         if overlap_key(&self.build_dir).as_path() != admitted_build_dir_key {
-            return Err(
-                vec![Diagnostic::error(format!(
+            return Err(filesystem_scope_refusal(format!(
                 "build write root `{}` resolves to a different directory than admission checked",
                 self.build_dir.display()
-            )).with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid)],
-            );
+            )));
         }
         Ok(())
     }
@@ -633,9 +616,9 @@ impl BuildMachineFilesystemScope {
     #[cfg(test)]
     pub(crate) fn ensure_canonical_source_metadata(&self) -> Result<(), Vec<Diagnostic>> {
         if self.canonical_source_metadata_required && self.canonical_source_metadata.is_none() {
-            return Err(vec![Diagnostic::error(
+            return Err(filesystem_scope_refusal(
                 "internal compiler error: package-aware build filesystem access is missing validated source metadata",
-            ).with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid)]);
+            ));
         }
         Ok(())
     }
@@ -673,13 +656,10 @@ impl BuildMachineFilesystemScope {
                 completed.iter().any(|file| file.relative_path() == name)
             };
             if !found {
-                return Err(vec![
-                    Diagnostic::error(format!(
-                        "required build output `{}` of `{machine_name}` was not produced",
-                        String::from_utf8_lossy(name)
-                    ))
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
-                ]);
+                return Err(filesystem_scope_refusal(format!(
+                    "required build output `{}` of `{machine_name}` was not produced",
+                    String::from_utf8_lossy(name)
+                )));
             }
         }
         Ok(())
@@ -701,13 +681,10 @@ impl BuildMachineFilesystemScope {
         &self,
         error: build_consent::filesystem_authority::FilesystemSponsorError,
     ) -> Vec<Diagnostic> {
-        vec![
-            Diagnostic::error(format!(
-                "build staging rejected `{}`: {error}",
-                self.build_dir.display()
-            ))
-            .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
-        ]
+        filesystem_scope_refusal(format!(
+            "build staging rejected `{}`: {error}",
+            self.build_dir.display()
+        ))
     }
 
     pub(crate) fn staged_output_tree(
@@ -721,31 +698,6 @@ impl BuildMachineFilesystemScope {
             return Ok(None);
         };
         capture(&self.build_dir, sponsor).map(Some)
-    }
-}
-
-fn lookup_sorted<T: Ord>(slice: &[T], target: &T) -> Option<usize> {
-    let first = slice.first()?;
-    match first.cmp(target) {
-        std::cmp::Ordering::Equal => return Some(0),
-        std::cmp::Ordering::Greater => return None,
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return None;
-    }
-    match slice[last_index].cmp(target) {
-        std::cmp::Ordering::Equal => Some(last_index),
-        std::cmp::Ordering::Less => None,
-        std::cmp::Ordering::Greater => (last_index > 1)
-            .then(|| {
-                slice[1..last_index]
-                    .binary_search(target)
-                    .ok()
-                    .map(|offset| 1 + offset)
-            })
-            .flatten(),
     }
 }
 

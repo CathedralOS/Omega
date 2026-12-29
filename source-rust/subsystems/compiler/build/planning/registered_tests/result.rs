@@ -82,31 +82,10 @@ fn check_expectations(run: &EngineRun, expected: &TestExpectations) -> Result<()
     Err(EngineError::Failed(mismatches.join("; ").into()))
 }
 
-// Fast-path endpoints before binary search because observed file rosters are
-// sorted by path and typically have 1-2 entries.
 fn lookup_observed_file_index<T>(files: &[(Vec<u8>, T)], path: &[u8]) -> Option<usize> {
-    let first = files.first()?;
-    match first.0.as_slice().cmp(path) {
-        std::cmp::Ordering::Equal => return Some(0),
-        std::cmp::Ordering::Greater => return None,
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = files.len() - 1;
-    if last_index == 0 {
-        return None;
-    }
-    match files[last_index].0.as_slice().cmp(path) {
-        std::cmp::Ordering::Equal => return Some(last_index),
-        std::cmp::Ordering::Less => return None,
-        std::cmp::Ordering::Greater => {}
-    }
-    if last_index == 1 {
-        return None;
-    }
-    files[1..last_index]
-        .binary_search_by(|(entry_path, _)| entry_path.as_slice().cmp(path))
-        .ok()
-        .map(|offset| offset + 1)
+    build_consent::sorted_slice::lookup_sorted_by(files, |(entry_path, _)| {
+        entry_path.as_slice().cmp(path)
+    })
 }
 
 fn format_byte(bytes: &[u8], offset: usize) -> String {
@@ -280,22 +259,28 @@ mod tests {
     use crate::observations::ProcessExitObservation;
     use std::sync::Arc;
 
+    fn sorted_file_observations(
+        files: impl IntoIterator<Item = (&'static [u8], FileObservation)>,
+    ) -> Vec<(Vec<u8>, FileObservation)> {
+        let mut sorted: Vec<_> = files
+            .into_iter()
+            .map(|(path, state)| (path.to_vec(), state))
+            .collect();
+        sorted.sort_by(|left, right| left.0.cmp(&right.0));
+        sorted
+    }
+
     fn psi_run(
         termination: PsiTermination,
         stdout: &[u8],
         stderr: &[u8],
         files: impl IntoIterator<Item = (&'static [u8], FileObservation)>,
     ) -> EngineRun {
-        let mut files: Vec<_> = files
-            .into_iter()
-            .map(|(path, state)| (path.to_vec(), state))
-            .collect();
-        files.sort_by(|left, right| left.0.cmp(&right.0));
         Ok(TestObservation {
             termination: TestTermination::Psi(termination),
             stdout: stdout.to_vec(),
             stderr: stderr.to_vec(),
-            files,
+            files: sorted_file_observations(files),
         })
     }
 
@@ -306,11 +291,6 @@ mod tests {
         stderr: &[u8],
         files: impl IntoIterator<Item = (&'static [u8], FileObservation)>,
     ) -> EngineRun {
-        let mut files: Vec<_> = files
-            .into_iter()
-            .map(|(path, state)| (path.to_vec(), state))
-            .collect();
-        files.sort_by(|left, right| left.0.cmp(&right.0));
         Ok(TestObservation {
             termination: TestTermination::Native(NativeTermination {
                 target: target::TargetProfile::LinuxX64,
@@ -319,8 +299,29 @@ mod tests {
             }),
             stdout: stdout.to_vec(),
             stderr: stderr.to_vec(),
-            files,
+            files: sorted_file_observations(files),
         })
+    }
+
+    fn compare_file_pair(
+        path: &'static [u8],
+        psi_state: FileObservation,
+        native_state: FileObservation,
+        expected: &TestExpectations,
+    ) -> String {
+        assess(
+            psi_run(PsiTermination::Returned, b"", b"", [(path, psi_state)]),
+            Some(native_run(
+                ProcessExitObservation::Exited(0),
+                false,
+                b"",
+                b"",
+                [(path, native_state)],
+            )),
+            TestExecution::Compare,
+            expected,
+        )
+        .unwrap_err()
     }
 
     #[test]
@@ -351,8 +352,7 @@ mod tests {
     fn identical_wrong_stdout_reports_agreement_and_fails_both_engines() {
         let expected = TestExpectations {
             stdout: Some(Arc::from(&b"42"[..])),
-            stderr: None,
-            files: Vec::new(),
+            ..Default::default()
         };
         let psi = psi_run(PsiTermination::Returned, b"99", b"", []);
         let native = native_run(ProcessExitObservation::Exited(0), false, b"99", b"", []);
@@ -376,30 +376,15 @@ mod tests {
     fn absent_and_empty_files_are_distinct_in_both_comparison_and_expectations() {
         let path = b"disk.img".as_slice();
         let observe = TestExpectations {
-            stdout: None,
-            stderr: None,
             files: vec![(path.to_vec(), TestFileExpectation::Observe)],
+            ..Default::default()
         };
-        let psi_missing = psi_run(
-            PsiTermination::Returned,
-            b"",
-            b"",
-            [(path, FileObservation::Absent)],
-        );
-        let native_empty = native_run(
-            ProcessExitObservation::Exited(0),
-            false,
-            b"",
-            b"",
-            [(path, FileObservation::Present(Vec::new()))],
-        );
-        let error = assess(
-            psi_missing,
-            Some(native_empty),
-            TestExecution::Compare,
+        let error = compare_file_pair(
+            path,
+            FileObservation::Absent,
+            FileObservation::Present(Vec::new()),
             &observe,
-        )
-        .unwrap_err();
+        );
         assert!(
             error.contains("passed on Psi interpreter, native"),
             "{error}"
@@ -411,26 +396,12 @@ mod tests {
             "{error}"
         );
 
-        let psi_empty = psi_run(
-            PsiTermination::Returned,
-            b"",
-            b"",
-            [(path, FileObservation::Present(Vec::new()))],
-        );
-        let native_missing = native_run(
-            ProcessExitObservation::Exited(0),
-            false,
-            b"",
-            b"",
-            [(path, FileObservation::Absent)],
-        );
-        let error = assess(
-            psi_empty.clone(),
-            Some(native_missing),
-            TestExecution::Compare,
+        let error = compare_file_pair(
+            path,
+            FileObservation::Present(Vec::new()),
+            FileObservation::Absent,
             &observe,
-        )
-        .unwrap_err();
+        );
         assert!(
             error.contains(
                 "native/Psi comparison for file `disk.img`: Psi observed empty file (0 bytes), native observed missing"
@@ -439,24 +410,15 @@ mod tests {
         );
 
         let expect_missing = TestExpectations {
-            stdout: None,
-            stderr: None,
             files: vec![(path.to_vec(), TestFileExpectation::Missing)],
+            ..Default::default()
         };
-        let native_empty = native_run(
-            ProcessExitObservation::Exited(0),
-            false,
-            b"",
-            b"",
-            [(path, FileObservation::Present(Vec::new()))],
-        );
-        let error = assess(
-            psi_empty,
-            Some(native_empty),
-            TestExecution::Compare,
+        let error = compare_file_pair(
+            path,
+            FileObservation::Present(Vec::new()),
+            FileObservation::Present(Vec::new()),
             &expect_missing,
-        )
-        .unwrap_err();
+        );
         assert!(
             error.contains("failed on the Psi interpreter engine: file `disk.img` expected missing, observed 0 bytes"),
             "{error}"
@@ -469,26 +431,12 @@ mod tests {
         );
         assert!(error.contains("native/Psi comparison agrees"), "{error}");
 
-        let psi_bytes = psi_run(
-            PsiTermination::Returned,
-            b"",
-            b"",
-            [(path, FileObservation::Present(b"abC".to_vec()))],
-        );
-        let native_bytes = native_run(
-            ProcessExitObservation::Exited(0),
-            false,
-            b"",
-            b"",
-            [(path, FileObservation::Present(b"abD".to_vec()))],
-        );
-        let error = assess(
-            psi_bytes,
-            Some(native_bytes),
-            TestExecution::Compare,
+        let error = compare_file_pair(
+            path,
+            FileObservation::Present(b"abC".to_vec()),
+            FileObservation::Present(b"abD".to_vec()),
             &observe,
-        )
-        .unwrap_err();
+        );
         assert!(
             error.contains("native/Psi comparison for file `disk.img`: differs at byte 2: Psi 0x43, native 0x44"),
             "{error}"

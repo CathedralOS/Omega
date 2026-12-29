@@ -12,7 +12,10 @@ mod structural_data;
 
 use super::super::{
     callables,
-    declarations::{nominal_identity_from_parts, unavailable},
+    declarations::{
+        declaration_nominal_identity_with_sources, selected_file_at,
+        service_trait_nominal_identity, unavailable, unique_root_item_for_symbol,
+    },
     services::ReviewedService,
 };
 use application_identity::type_identity::{
@@ -35,6 +38,33 @@ use syntax_trees::{
 use target::TargetProfile;
 use terminal_psi::TerminalModule;
 
+fn service_parents_are_published(module: &TerminalModule, parents: &[ServiceId]) -> bool {
+    parents.iter().all(|parent_id| {
+        module
+            .interfaces
+            .services
+            .iter()
+            .any(|candidate| candidate.id == *parent_id)
+    })
+}
+
+fn find_reviewed_service_by_name<'a>(
+    module: &TerminalModule,
+    reviewed_services: &'a [ReviewedService],
+    service_name: &str,
+) -> Option<&'a ReviewedService> {
+    module
+        .interfaces
+        .services
+        .iter()
+        .find(|service| module.identities.text(service.identity) == Some(service_name))
+        .and_then(|service| {
+            reviewed_services
+                .iter()
+                .find(|reviewed| reviewed.id == service.id)
+        })
+}
+
 /// Executed acceptances are inventory even when no public provider plan survives.
 pub(in crate::planning::package_review) fn boundary_grants(
     declarations: &PackageDeclarations,
@@ -44,17 +74,11 @@ pub(in crate::planning::package_review) fn boundary_grants(
     package: PackageKeyIdentity,
 ) -> Result<Vec<PackagePolicyBoundaryGrant>, Vec<Diagnostic>> {
     use source_compiler::compile_product::SideTableRootGrantSubject;
-    let syntax = &declarations.syntax;
-    let ast = &syntax.ast;
+    let ast = &declarations.syntax.ast;
     let mut inventory = Vec::with_capacity(grants.len());
     for grant in grants {
-        let mut authors = ast.root_item_handles().iter().copied().filter(|&handle| {
-            syntax.resolved.item_symbol(&syntax.dense_index, handle)
-                == Some(grant.selecting_machine)
-        });
-        let (Some(author), None) = (authors.next(), authors.next()) else {
-            return Err(unavailable("one boundary grant issuer"));
-        };
+        let author = unique_root_item_for_symbol(declarations, grant.selecting_machine.raw())
+            .ok_or_else(|| unavailable("one boundary grant issuer"))?;
         let Item::Machine(machine) = ast.root_item(author) else {
             return Err(unavailable("a boundary grant issued by a machine"));
         };
@@ -65,25 +89,15 @@ pub(in crate::planning::package_review) fn boundary_grants(
                     && file.dependency_scope == source_provenance::DependencyScope::Build
             })
             .ok_or_else(|| unavailable("a local Build grant issuer"))?;
-        let subject_file = files
-            .file_at(grant.declaration_span)
-            .filter(|file| {
-                files.source_is_selected(file.source_id)
-                    && file.dependency_scope == source_provenance::DependencyScope::Product
-            })
+        let subject_file = selected_file_at(files, grant.declaration_span)
+            .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Product)
             .ok_or_else(|| unavailable("a selected boundary grant subject"))?;
-        let issuer = format!(
-            "{}::{}",
-            issuer_file.logical_filename().map_err(unavailable)?,
-            machine.name.as_str(ast)
-        );
-        let subject = format!(
-            "{}::{}",
-            subject_file.logical_filename().map_err(unavailable)?,
-            grant.declaration_path
-        );
         inventory.push(PackagePolicyBoundaryGrant {
-            issuer: nominal_identity_from_parts(issuer_file, &issuer, exact_toolchain_sources)?,
+            issuer: declaration_nominal_identity_with_sources(
+                issuer_file,
+                machine.name.as_str(ast),
+                exact_toolchain_sources,
+            )?,
             kind: match grant.subject {
                 SideTableRootGrantSubject::Provider { .. } => {
                     PackagePolicyBoundaryGrantKind::Provider
@@ -95,7 +109,11 @@ pub(in crate::planning::package_review) fn boundary_grants(
                     PackagePolicyBoundaryGrantKind::AcceptedMachine
                 }
             },
-            subject: nominal_identity_from_parts(subject_file, &subject, exact_toolchain_sources)?,
+            subject: declaration_nominal_identity_with_sources(
+                subject_file,
+                &grant.declaration_path,
+                exact_toolchain_sources,
+            )?,
             application: grant.application.as_deref().map(str::to_owned),
         });
     }
@@ -126,18 +144,11 @@ pub(in crate::planning::package_review) fn reviewed_services(
     module: &TerminalModule,
     exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
 ) -> Result<Vec<ReviewedService>, Vec<Diagnostic>> {
-    let syntax = &declarations.syntax;
-    let ast = &syntax.ast;
+    let ast = &declarations.syntax.ast;
     let mut reviewed = Vec::with_capacity(module.interfaces.services.len());
     for service in &module.interfaces.services {
         let incomplete = || unavailable("the checked service declaration");
-        if service.parents.iter().any(|parent_id| {
-            !module
-                .interfaces
-                .services
-                .iter()
-                .any(|candidate| candidate.id == *parent_id)
-        }) {
+        if !service_parents_are_published(module, &service.parents) {
             return Err(incomplete());
         }
         // `ServiceId` is 1-based while `service_owners` is a dense 0-based table.
@@ -171,33 +182,19 @@ pub(in crate::planning::package_review) fn reviewed_services(
             }
             return Err(incomplete());
         };
-        let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
-            syntax
-                .resolved
-                .item_symbol(&syntax.dense_index, handle)
-                .map(|symbol| symbol.raw())
-                == Some(owner_raw)
-        });
-        let (Some(handle), None) = (matches.next(), matches.next()) else {
-            return Err(incomplete());
-        };
+        let handle = unique_root_item_for_symbol(declarations, owner_raw).ok_or_else(incomplete)?;
         let Item::Trait(definition) = ast.root_item(handle) else {
             return Err(incomplete());
         };
         if !definition.lifetime_parameters.is_empty() {
             return Err(incomplete());
         }
-        let file = files
-            .file_at(definition.name.source_span())
-            .filter(|file| files.source_is_selected(file.source_id))
-            .ok_or_else(incomplete)?;
-        let path = if file.origin.is_toolchain() {
-            definition.name.as_str(ast).to_owned()
-        } else {
-            let logical = file.logical_filename().map_err(unavailable)?;
-            format!("{logical}::{}", definition.name.as_str(ast))
-        };
-        let declaration = nominal_identity_from_parts(file, &path, exact_toolchain_sources)?;
+        let file = selected_file_at(files, definition.name.source_span()).ok_or_else(incomplete)?;
+        let declaration = service_trait_nominal_identity(
+            file,
+            definition.name.as_str(ast),
+            exact_toolchain_sources,
+        )?;
         let application = if !definition.type_parameters.is_empty() {
             let service_text = module
                 .identities
@@ -256,18 +253,11 @@ pub(in crate::planning::package_review) fn reviewed_build_services(
     build_module: &TerminalModule,
     exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
 ) -> Result<Vec<ReviewedService>, Vec<Diagnostic>> {
-    let syntax = &declarations.syntax;
-    let ast = &syntax.ast;
+    let ast = &declarations.syntax.ast;
     let mut reviewed = Vec::with_capacity(build_module.interfaces.services.len());
     for service in &build_module.interfaces.services {
         let incomplete = || unavailable("a checked Build service declaration");
-        if service.parents.iter().any(|parent_id| {
-            !build_module
-                .interfaces
-                .services
-                .iter()
-                .any(|candidate| candidate.id == *parent_id)
-        }) {
+        if !service_parents_are_published(build_module, &service.parents) {
             return Err(incomplete());
         }
         let raw_service_name = build_module
@@ -285,11 +275,8 @@ pub(in crate::planning::package_review) fn reviewed_build_services(
                 };
                 definition.is_boundary
                     && definition.name.as_str(ast) == service_name
-                    && files
-                        .file_at(definition.name.source_span())
-                        .is_some_and(|file| {
-                            files.source_is_selected(file.source_id) && file.origin.is_toolchain()
-                        })
+                    && selected_file_at(files, definition.name.source_span())
+                        .is_some_and(|file| file.origin.is_toolchain())
             })
             .collect();
         if matched_handles.len() > 1 {
@@ -307,24 +294,18 @@ pub(in crate::planning::package_review) fn reviewed_build_services(
         let [handle] = matched_handles.as_slice() else {
             return Err(incomplete());
         };
-        let handle = *handle;
-        let Item::Trait(definition) = ast.root_item(handle) else {
+        let Item::Trait(definition) = ast.root_item(*handle) else {
             return Err(incomplete());
         };
         if !definition.lifetime_parameters.is_empty() || !definition.type_parameters.is_empty() {
             return Err(incomplete());
         }
-        let file = files
-            .file_at(definition.name.source_span())
-            .filter(|file| files.source_is_selected(file.source_id))
-            .ok_or_else(incomplete)?;
-        let path = if file.origin.is_toolchain() {
-            definition.name.as_str(ast).to_owned()
-        } else {
-            let logical = file.logical_filename().map_err(unavailable)?;
-            format!("{logical}::{}", definition.name.as_str(ast))
-        };
-        let declaration = nominal_identity_from_parts(file, &path, exact_toolchain_sources)?;
+        let file = selected_file_at(files, definition.name.source_span()).ok_or_else(incomplete)?;
+        let declaration = service_trait_nominal_identity(
+            file,
+            definition.name.as_str(ast),
+            exact_toolchain_sources,
+        )?;
         reviewed.push(ReviewedService {
             id: service.id,
             identity: PackageReviewServiceIdentity {
@@ -498,29 +479,22 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                 if !schema_name.starts_with("trait-application(") {
                     return false;
                 }
-                let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
-                    syntax.resolved.item_symbol(&syntax.dense_index, handle)
-                        == Some(selection.subject.symbol)
-                });
-                let (Some(handle), None) = (matches.next(), matches.next()) else {
+                let Some(handle) =
+                    unique_root_item_for_symbol(declarations, selection.subject.symbol.raw())
+                else {
                     return false;
                 };
                 let Item::Trait(trait_def) = ast.root_item(handle) else {
                     return false;
                 };
-                let Some(trait_file) = files
-                    .file_at(trait_def.name.source_span())
-                    .filter(|file| files.source_is_selected(file.source_id))
-                else {
+                let Some(trait_file) = selected_file_at(files, trait_def.name.source_span()) else {
                     return false;
                 };
-                let Ok(logical) = trait_file.logical_filename() else {
-                    return false;
-                };
-                let trait_path = format!("{}::{}", logical, trait_def.name.as_str(ast));
-                let Ok(decl) =
-                    nominal_identity_from_parts(trait_file, &trait_path, exact_toolchain_sources)
-                else {
+                let Ok(decl) = declaration_nominal_identity_with_sources(
+                    trait_file,
+                    trait_def.name.as_str(ast),
+                    exact_toolchain_sources,
+                ) else {
                     return false;
                 };
                 super::native_bindings::canonical_unapplied_trait_key(&decl)
@@ -553,23 +527,15 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                 )));
             }
         };
-        let mut trait_matches = ast.root_item_handles().iter().copied().filter(|&handle| {
-            syntax.resolved.item_symbol(&syntax.dense_index, handle)
-                == Some(selection.subject.symbol)
-        });
-        let (Some(trait_handle), None) = (trait_matches.next(), trait_matches.next()) else {
-            return Err(incomplete());
-        };
+        let trait_handle =
+            unique_root_item_for_symbol(declarations, selection.subject.symbol.raw())
+                .ok_or_else(incomplete)?;
         let Item::Trait(trait_def) = ast.root_item(trait_handle) else {
             return Err(incomplete());
         };
-        let mut conf_matches = ast.root_item_handles().iter().copied().filter(|&handle| {
-            syntax.resolved.item_symbol(&syntax.dense_index, handle)
-                == Some(selection.provider.symbol)
-        });
-        let (Some(conf_handle), None) = (conf_matches.next(), conf_matches.next()) else {
-            return Err(incomplete());
-        };
+        let conf_handle =
+            unique_root_item_for_symbol(declarations, selection.provider.symbol.raw())
+                .ok_or_else(incomplete)?;
         let Item::Conformance(conformance_def) = ast.root_item(conf_handle) else {
             return Err(incomplete());
         };
@@ -587,30 +553,21 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
         {
             return Err(incomplete());
         }
-        let trait_file = files
-            .file_at(trait_def.name.source_span())
-            .filter(|file| files.source_is_selected(file.source_id))
-            .ok_or_else(incomplete)?;
-        let trait_path = format!(
-            "{}::{}",
-            trait_file.logical_filename().map_err(unavailable)?,
-            trait_def.name.as_str(ast)
-        );
-        let schema_declaration =
-            nominal_identity_from_parts(trait_file, &trait_path, exact_toolchain_sources)?;
+        let trait_file =
+            selected_file_at(files, trait_def.name.source_span()).ok_or_else(incomplete)?;
+        let schema_declaration = declaration_nominal_identity_with_sources(
+            trait_file,
+            trait_def.name.as_str(ast),
+            exact_toolchain_sources,
+        )?;
 
         let conf_alias = conformance_def.alias.as_ref().ok_or_else(incomplete)?;
-        let conf_file = files
-            .file_at(conf_alias.source_span())
-            .filter(|file| files.source_is_selected(file.source_id))
-            .ok_or_else(incomplete)?;
-        let conf_path = format!(
-            "{}::{}",
-            conf_file.logical_filename().map_err(unavailable)?,
-            conf_alias.as_str(ast)
-        );
-        let provider_declaration =
-            nominal_identity_from_parts(conf_file, &conf_path, exact_toolchain_sources)?;
+        let conf_file = selected_file_at(files, conf_alias.source_span()).ok_or_else(incomplete)?;
+        let provider_declaration = declaration_nominal_identity_with_sources(
+            conf_file,
+            conf_alias.as_str(ast),
+            exact_toolchain_sources,
+        )?;
         let realizing_package = if matches!(
             provider_declaration.owner,
             PackageReviewNominalOwner::ToolchainSource(_)
@@ -879,19 +836,8 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
 
             let mut authority_reach = Vec::new();
             for reach_name in &surface_method.service_reach {
-                let Some(service) = module
-                    .interfaces
-                    .services
-                    .iter()
-                    .find(|service| module.identities.text(service.identity) == Some(reach_name))
-                    .and_then(|service| {
-                        reviewed_services
-                            .iter()
-                            .find(|reviewed| reviewed.id == service.id)
-                    })
-                else {
-                    return Err(incomplete());
-                };
+                let service = find_reviewed_service_by_name(module, reviewed_services, reach_name)
+                    .ok_or_else(incomplete)?;
                 authority_reach.push(service.identity.clone());
             }
             authority_reach.sort();
@@ -917,21 +863,9 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                         );
                     }
                     service_surface::ServiceSynchronousInvocation::Service(name) => {
-                        let Some(service) = module
-                            .interfaces
-                            .services
-                            .iter()
-                            .find(|service| {
-                                module.identities.text(service.identity) == Some(name.as_ref())
-                            })
-                            .and_then(|service| {
-                                reviewed_services
-                                    .iter()
-                                    .find(|reviewed| reviewed.id == service.id)
-                            })
-                        else {
-                            return Err(incomplete());
-                        };
+                        let service =
+                            find_reviewed_service_by_name(module, reviewed_services, name.as_ref())
+                                .ok_or_else(incomplete)?;
                         authority_synchronous_invocations.push(
                             PackageReviewSynchronousInvocation::Service(service.identity.clone()),
                         );

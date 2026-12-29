@@ -1,5 +1,6 @@
 // Computes a read-only, in-memory upper bound of outgoing boundary operations, service authorities, hardware accesses, assumptions, and coverage gaps reachable from one entry of a checked Product.
 
+use build_consent::sorted_slice::{first_sorted_index_by, lookup_sorted_by};
 use build_providers::plans::{
     EvaluatedNativeBinding, ProviderBinding, ProviderPlan, ProviderPlanDigest, ProviderPlanRow,
 };
@@ -1041,54 +1042,6 @@ fn machine_label(module: &TerminalModule, id: MachineId) -> Arc<str> {
         .and_then(|machine| machine_callable_name(module, machine))
         .map(Arc::from)
         .unwrap_or_else(|| Label::Machine(id).to_string().into())
-}
-
-fn lookup_sorted_by<T>(
-    slice: &[T],
-    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
-) -> Option<usize> {
-    let first = slice.first()?;
-    match compare(first) {
-        std::cmp::Ordering::Equal => return Some(0),
-        std::cmp::Ordering::Greater => return None,
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return None;
-    }
-    match compare(&slice[last_index]) {
-        std::cmp::Ordering::Equal => return Some(last_index),
-        std::cmp::Ordering::Less => return None,
-        std::cmp::Ordering::Greater => {}
-    }
-    if last_index == 1 {
-        return None;
-    }
-    slice[1..last_index]
-        .binary_search_by(compare)
-        .ok()
-        .map(|offset| offset + 1)
-}
-
-fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
-    let Some(first) = slice.first() else {
-        return 0;
-    };
-    if !is_less(first) {
-        return 0;
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return 1;
-    }
-    if is_less(&slice[last_index]) {
-        return slice.len();
-    }
-    if last_index == 1 || is_less(&slice[last_index - 1]) {
-        return last_index;
-    }
-    1 + slice[1..last_index].partition_point(is_less)
 }
 
 fn resolve_adapter_machine(

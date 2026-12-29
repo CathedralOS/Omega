@@ -234,35 +234,50 @@ pub struct ProductQueryInputs {
 }
 
 impl ProductQueryInputs {
-    pub fn new(
-        original: Option<PackageCompilationInputs>,
-        dependencies: Vec<ProductQueryDependency>,
-    ) -> Result<Self, String> {
+    fn validate_query_dependencies(
+        original: Option<&PackageCompilationInputs>,
+        dependencies: &[ProductQueryDependency],
+        purpose: DependencyPurpose,
+        role_label: &str,
+    ) -> Result<(), String> {
         for (position, dependency) in dependencies.iter().enumerate() {
             if dependency.alias.is_empty()
                 || dependencies[..position]
                     .iter()
                     .any(|previous| previous.alias == dependency.alias)
             {
-                return Err("Product query dependency aliases must be nonempty and unique".into());
+                return Err(format!("{role_label} aliases must be nonempty and unique"));
             }
             if dependency.inputs.root_role()
                 != crate::build_declarations::BuildDeclarationKind::Package
             {
-                return Err("Product query dependency must declare a package".into());
+                return Err(format!("{role_label} must declare a package"));
             }
-            if let Some(original) = &original
+            if let Some(original) = original
                 && original.dependency_target_for_purpose(
                     original.root(),
-                    DependencyPurpose::Product,
+                    purpose,
                     &dependency.alias,
                 ) != Some(dependency.inputs.root())
             {
-                return Err(
-                    "Product query dependency differs from its originally admitted alias".into(),
-                );
+                return Err(format!(
+                    "{role_label} differs from its originally admitted alias"
+                ));
             }
         }
+        Ok(())
+    }
+
+    pub fn new(
+        original: Option<PackageCompilationInputs>,
+        dependencies: Vec<ProductQueryDependency>,
+    ) -> Result<Self, String> {
+        Self::validate_query_dependencies(
+            original.as_ref(),
+            &dependencies,
+            DependencyPurpose::Product,
+            "Product query dependency",
+        )?;
         Self {
             original,
             named_source: None,
@@ -310,32 +325,12 @@ impl ProductQueryInputs {
         mut self,
         build_dependencies: Vec<ProductQueryDependency>,
     ) -> Result<Self, String> {
-        let original = &self.original;
-        for (position, dependency) in build_dependencies.iter().enumerate() {
-            if dependency.alias.is_empty()
-                || build_dependencies[..position]
-                    .iter()
-                    .any(|previous| previous.alias == dependency.alias)
-            {
-                return Err("prepared build dependency aliases must be nonempty and unique".into());
-            }
-            if dependency.inputs.root_role()
-                != crate::build_declarations::BuildDeclarationKind::Package
-            {
-                return Err("prepared build dependency must declare a package".into());
-            }
-            if let Some(original) = original
-                && original.dependency_target_for_purpose(
-                    original.root(),
-                    DependencyPurpose::Build,
-                    &dependency.alias,
-                ) != Some(dependency.inputs.root())
-            {
-                return Err(
-                    "prepared build dependency differs from its originally admitted alias".into(),
-                );
-            }
-        }
+        Self::validate_query_dependencies(
+            self.original.as_ref(),
+            &build_dependencies,
+            DependencyPurpose::Build,
+            "prepared build dependency",
+        )?;
         self.build_dependencies = build_dependencies;
         self.with_consistent_sources()
     }

@@ -1,6 +1,7 @@
 // Support module for `host::requests` that maintains immutable chained
 // workspace member lists in opaque marker band `[1 << 59, 1 << 60)`.
 
+use build_consent::sorted_slice::search_sorted_tail_first;
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 use package_compilation::build_declarations::WorkspaceMemberPath;
 use semantic_vocabulary::StructuralTypeId;
@@ -98,7 +99,7 @@ impl WorkspaceCatalogs {
             let member = &members[index];
             let text = std::str::from_utf8(&member.path)
                 .map_err(|_| "workspace member path must be UTF-8")?;
-            match lookup_sorted_tail_first(&unique, &text) {
+            match search_sorted_tail_first(&unique, &text) {
                 Ok(_) => return Err(format!("Build repeated workspace member `{text}`")),
                 Err(slot) if slot == unique.len() => unique.push(text),
                 Err(slot) => unique.insert(slot, text),
@@ -108,35 +109,6 @@ impl WorkspaceCatalogs {
         }
         selected.reverse();
         Ok(selected)
-    }
-}
-
-fn lookup_sorted_tail_first<T: Ord>(slice: &[T], target: &T) -> Result<usize, usize> {
-    let Some(last) = slice.last() else {
-        return Err(0);
-    };
-    let last_index = slice.len() - 1;
-    match last.cmp(target) {
-        std::cmp::Ordering::Less => return Err(slice.len()),
-        std::cmp::Ordering::Equal => return Ok(last_index),
-        std::cmp::Ordering::Greater => {}
-    }
-    if last_index == 0 {
-        return Err(0);
-    }
-    match slice[0].cmp(target) {
-        std::cmp::Ordering::Greater => Err(0),
-        std::cmp::Ordering::Equal => Ok(0),
-        std::cmp::Ordering::Less => {
-            if last_index == 1 {
-                Err(1)
-            } else {
-                match slice[1..last_index].binary_search(target) {
-                    Ok(offset) => Ok(1 + offset),
-                    Err(offset) => Err(1 + offset),
-                }
-            }
-        }
     }
 }
 

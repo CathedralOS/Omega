@@ -21,6 +21,7 @@ use crate::build_output::capture::{StagedOutputEntry, StagedOutputEntryKind};
 use crate::build_output::materialization::{
     checked_retained_commitment, materialize_retained_tree,
 };
+use crate::sorted_slice::{first_sorted_index_by, lookup_sorted_by};
 use diagnostics::Diagnostic;
 
 use platform_custody::source_slab::SlabBytes;
@@ -670,55 +671,6 @@ pub(crate) fn diagnostics(message: impl Into<String>) -> Vec<Diagnostic> {
         Diagnostic::error(message)
             .with_refusal_kind(diagnostics::BuildRefusalKind::OutputCustodyInvalid),
     ]
-}
-
-// Endpoint checks handle small or boundary-hit slices before binary search.
-fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
-    let Some(first) = slice.first() else {
-        return 0;
-    };
-    if !is_less(first) {
-        return 0;
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return 1;
-    }
-    if is_less(&slice[last_index]) {
-        return slice.len();
-    }
-    if last_index == 1 || is_less(&slice[last_index - 1]) {
-        return last_index;
-    }
-    1 + slice[1..last_index].partition_point(is_less)
-}
-
-fn lookup_sorted_by<T>(
-    slice: &[T],
-    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
-) -> Option<usize> {
-    let first = slice.first()?;
-    match compare(first) {
-        std::cmp::Ordering::Equal => return Some(0),
-        std::cmp::Ordering::Greater => return None,
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return None;
-    }
-    match compare(&slice[last_index]) {
-        std::cmp::Ordering::Equal => Some(last_index),
-        std::cmp::Ordering::Less => None,
-        std::cmp::Ordering::Greater => (last_index > 1)
-            .then(|| {
-                slice[1..last_index]
-                    .binary_search_by(compare)
-                    .ok()
-                    .map(|offset| 1 + offset)
-            })
-            .flatten(),
-    }
 }
 
 #[cfg(test)]

@@ -23,6 +23,7 @@
 mod file_result;
 
 use build_consent::filesystem_authority::FilesystemGrantRootIdentity;
+use build_consent::sorted_slice::lookup_sorted_by_key;
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 use package_compilation::build_execution::{
     BUILD_OUTPUT_ROOT_IDENTITY, BUILD_SOURCE_ROOT_IDENTITY, BuildDirectoryMappings, BuildFileError,
@@ -881,35 +882,6 @@ fn unsigned(value: IntegerValue) -> Result<u64, String> {
             u64::try_from(value).map_err(|_| "filesystem count exceeds u64".into())
         }
         _ => Err("filesystem count is not unsigned".into()),
-    }
-}
-
-fn lookup_sorted_by_key<T, K: Ord>(
-    slice: &[T],
-    target: &K,
-    mut key: impl FnMut(&T) -> K,
-) -> Option<usize> {
-    let first = slice.first()?;
-    match key(first).cmp(target) {
-        std::cmp::Ordering::Equal => return Some(0),
-        std::cmp::Ordering::Greater => return None,
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return None;
-    }
-    match key(&slice[last_index]).cmp(target) {
-        std::cmp::Ordering::Equal => Some(last_index),
-        std::cmp::Ordering::Less => None,
-        std::cmp::Ordering::Greater => (last_index > 1)
-            .then(|| {
-                slice[1..last_index]
-                    .binary_search_by_key(target, key)
-                    .ok()
-                    .map(|offset| 1 + offset)
-            })
-            .flatten(),
     }
 }
 

@@ -105,12 +105,7 @@ impl<'a> CompletedProviderDefaults<'a> {
                 };
                 needed_sources.clear();
                 needed_sources.extend(application.declaration_spans().map(|span| span.source_id));
-                if needed_sources.len() > 1 {
-                    if !needed_sources.is_sorted_by_key(|source_id| source_id.0) {
-                        needed_sources.sort_unstable_by_key(|source_id| source_id.0);
-                    }
-                    needed_sources.dedup();
-                }
+                build_consent::sorted_slice::sort_and_dedup_by_key(needed_sources, |id| id.0);
                 for &source_id in needed_sources.iter() {
                     let file = application.sources.get(source_id).ok_or_else(|| {
                         vec![
@@ -153,66 +148,22 @@ impl<'a> CompletedProviderDefaults<'a> {
             let needs_peer_check =
                 !keep_by_target && !peer_handoff_targets.is_empty() && !covered_by_peer_handoff;
             if !keep_by_target && !needs_peer_check {
-                match &selection.subject {
-                    RetainedProviderSubject::Declaration {
-                        declaration,
-                        application,
-                        ..
-                    } => {
-                        let _ = inputs.verify_retained_product_declaration(
-                            self.supplier,
-                            declaration,
-                            verified_sources,
-                        )?;
-                        if let Some(application) = application {
-                            let _ = inputs.verify_retained_product_application(
-                                self.supplier,
-                                application,
-                                verified_sources,
-                                &mut needed_sources,
-                            )?;
-                        }
-                    }
-                    RetainedProviderSubject::OperatorFamily(family) => {
-                        for member in family.coordinates() {
-                            let _ = inputs.verify_retained_product_declaration(
-                                self.supplier,
-                                &member.declaration,
-                                verified_sources,
-                            )?;
-                        }
-                    }
-                }
-                for declaration in selection
-                    .record_constants
-                    .iter()
-                    .chain(std::iter::once(&selection.provider))
-                {
-                    let _ = inputs.verify_retained_product_declaration(
-                        self.supplier,
-                        declaration,
-                        verified_sources,
-                    )?;
-                }
-                if let Some(application) = &selection.provider_application {
-                    let _ = inputs.verify_retained_product_application(
-                        self.supplier,
-                        application,
-                        verified_sources,
-                        &mut needed_sources,
-                    )?;
-                }
+                self.verify_selection_custody(
+                    inputs,
+                    selection,
+                    verified_sources,
+                    &mut needed_sources,
+                )?;
                 continue;
             }
             if needs_peer_check {
                 subject_indices.clear();
                 for declaration in selection.subject.declarations() {
-                    let subject_index = inputs.verify_retained_product_declaration(
+                    subject_indices.push(inputs.verify_retained_product_declaration(
                         self.supplier,
                         declaration,
                         verified_sources,
-                    )?;
-                    subject_indices.push(subject_index);
+                    )?);
                 }
                 let provider_index = inputs.verify_retained_product_declaration(
                     self.supplier,
@@ -224,29 +175,12 @@ impl<'a> CompletedProviderDefaults<'a> {
                     verified_sources.admitted_path(subject_index) == provider_path
                 });
                 if !same_source_as_subject {
-                    if let Some(application) = selection.subject.application() {
-                        let _ = inputs.verify_retained_product_application(
-                            self.supplier,
-                            application,
-                            verified_sources,
-                            &mut needed_sources,
-                        )?;
-                    }
-                    for declaration in &selection.record_constants {
-                        let _ = inputs.verify_retained_product_declaration(
-                            self.supplier,
-                            declaration,
-                            verified_sources,
-                        )?;
-                    }
-                    if let Some(application) = &selection.provider_application {
-                        let _ = inputs.verify_retained_product_application(
-                            self.supplier,
-                            application,
-                            verified_sources,
-                            &mut needed_sources,
-                        )?;
-                    }
+                    self.verify_remaining_selection_custody(
+                        inputs,
+                        selection,
+                        verified_sources,
+                        &mut needed_sources,
+                    )?;
                     continue;
                 }
             }
@@ -257,30 +191,14 @@ impl<'a> CompletedProviderDefaults<'a> {
                     application,
                     ..
                 } => {
-                    let declaration_index = inputs.verify_retained_product_declaration(
-                        self.supplier,
-                        declaration,
-                        verified_sources,
-                    )?;
-                    if !verified_sources.is_identity_entry(declaration_index, declaration.source())
-                    {
-                        *declaration =
-                            self.admit_declaration(inputs, declaration, verified_sources)?;
-                    }
+                    self.admit_declaration_if_needed(inputs, declaration, verified_sources)?;
                     if let Some(application) = application {
-                        let all_identity = inputs.verify_retained_product_application(
-                            self.supplier,
+                        self.admit_application_if_needed(
+                            inputs,
                             application,
                             verified_sources,
                             &mut needed_sources,
                         )?;
-                        if !all_identity {
-                            *application = inputs.admit_retained_product_application(
-                                self.supplier,
-                                application,
-                                verified_sources,
-                            )?;
-                        }
                     }
                 }
                 RetainedProviderSubject::OperatorFamily(family) => {
@@ -321,33 +239,114 @@ impl<'a> CompletedProviderDefaults<'a> {
                 .iter_mut()
                 .chain(std::iter::once(&mut selected.provider))
             {
-                let declaration_index = inputs.verify_retained_product_declaration(
-                    self.supplier,
-                    declaration,
-                    verified_sources,
-                )?;
-                if !verified_sources.is_identity_entry(declaration_index, declaration.source()) {
-                    *declaration = self.admit_declaration(inputs, declaration, verified_sources)?;
-                }
+                self.admit_declaration_if_needed(inputs, declaration, verified_sources)?;
             }
             if let Some(application) = &mut selected.provider_application {
-                let all_identity = inputs.verify_retained_product_application(
-                    self.supplier,
+                self.admit_application_if_needed(
+                    inputs,
                     application,
                     verified_sources,
                     &mut needed_sources,
                 )?;
-                if !all_identity {
-                    *application = inputs.admit_retained_product_application(
-                        self.supplier,
-                        application,
-                        verified_sources,
-                    )?;
-                }
             }
             selections.push(selected);
         }
         Ok(selections)
+    }
+
+    fn verify_selection_custody(
+        &self,
+        inputs: &PackageCompilationInputs,
+        selection: &RetainedProviderSelection,
+        verified_sources: &mut VerifiedSourceTable,
+        needed_sources: &mut Vec<source_text::SourceId>,
+    ) -> Result<(), Vec<Diagnostic>> {
+        for declaration in selection.subject.declarations() {
+            let _ = inputs.verify_retained_product_declaration(
+                self.supplier,
+                declaration,
+                verified_sources,
+            )?;
+        }
+        let _ = inputs.verify_retained_product_declaration(
+            self.supplier,
+            &selection.provider,
+            verified_sources,
+        )?;
+        self.verify_remaining_selection_custody(inputs, selection, verified_sources, needed_sources)
+    }
+
+    fn verify_remaining_selection_custody(
+        &self,
+        inputs: &PackageCompilationInputs,
+        selection: &RetainedProviderSelection,
+        verified_sources: &mut VerifiedSourceTable,
+        needed_sources: &mut Vec<source_text::SourceId>,
+    ) -> Result<(), Vec<Diagnostic>> {
+        if let Some(application) = selection.subject.application() {
+            let _ = inputs.verify_retained_product_application(
+                self.supplier,
+                application,
+                verified_sources,
+                needed_sources,
+            )?;
+        }
+        for declaration in &selection.record_constants {
+            let _ = inputs.verify_retained_product_declaration(
+                self.supplier,
+                declaration,
+                verified_sources,
+            )?;
+        }
+        if let Some(application) = &selection.provider_application {
+            let _ = inputs.verify_retained_product_application(
+                self.supplier,
+                application,
+                verified_sources,
+                needed_sources,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn admit_declaration_if_needed(
+        &self,
+        inputs: &PackageCompilationInputs,
+        declaration: &mut RetainedDeclaration,
+        verified_sources: &mut VerifiedSourceTable,
+    ) -> Result<(), Vec<Diagnostic>> {
+        let declaration_index = inputs.verify_retained_product_declaration(
+            self.supplier,
+            declaration,
+            verified_sources,
+        )?;
+        if !verified_sources.is_identity_entry(declaration_index, declaration.source()) {
+            *declaration = self.admit_declaration(inputs, declaration, verified_sources)?;
+        }
+        Ok(())
+    }
+
+    fn admit_application_if_needed(
+        &self,
+        inputs: &PackageCompilationInputs,
+        application: &mut retained_product_selections::RetainedProductApplication,
+        verified_sources: &mut VerifiedSourceTable,
+        needed_sources: &mut Vec<source_text::SourceId>,
+    ) -> Result<(), Vec<Diagnostic>> {
+        let all_identity = inputs.verify_retained_product_application(
+            self.supplier,
+            application,
+            verified_sources,
+            needed_sources,
+        )?;
+        if !all_identity {
+            *application = inputs.admit_retained_product_application(
+                self.supplier,
+                application,
+                verified_sources,
+            )?;
+        }
+        Ok(())
     }
 
     fn admit_declaration(

@@ -389,22 +389,16 @@ impl PackageCompilationInputs {
                     if reached {
                         seed_indices.push(entry_index);
                         if let Some(application) = &declaration.application {
-                            needed_sources.clear();
-                            needed_sources
-                                .extend(application.declaration_spans().map(|span| span.source_id));
-                            if needed_sources.len() > 1 {
-                                if !needed_sources.is_sorted_by_key(|source_id| source_id.0) {
-                                    needed_sources.sort_unstable_by_key(|source_id| source_id.0);
-                                }
-                                needed_sources.dedup();
-                            }
+                            collect_sorted_unique_source_ids(
+                                application.declaration_spans().map(|span| span.source_id),
+                                &mut needed_sources,
+                            );
                             for &source_id in &needed_sources {
-                                let file =
-                                    application.sources.get(source_id).ok_or_else(|| {
-                                        vec![Diagnostic::error(
-                                            "internal compiler error: native application has a foreign source location",
-                                        ).with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid)]
-                                    })?;
+                                let file = application.sources.get(source_id).ok_or_else(|| {
+                                    package_construction_refusal(
+                                        "internal compiler error: native application has a foreign source location",
+                                    )
+                                })?;
                                 let application_entry_index = self
                                     .admit_retained_product_source_entry_index(
                                         bundle,
@@ -422,12 +416,8 @@ impl PackageCompilationInputs {
                     }
                 }
             }
-            if let Some(defaults) =
-                CompletedProviderDefaults::from_package(bundle).map_err(|reason| {
-                    vec![Diagnostic::error(reason).with_refusal_kind(
-                        diagnostics::BuildRefusalKind::PackageConstructionInvalid,
-                    )]
-                })?
+            if let Some(defaults) = CompletedProviderDefaults::from_package(bundle)
+                .map_err(package_construction_refusal)?
             {
                 let selected_paths = selected.as_ref().map(|(_, selected_paths)| selected_paths);
                 defaults.reached_source_seeds_into(
@@ -468,12 +458,8 @@ impl PackageCompilationInputs {
             .map(|(_, bundle)| bundle)
             .collect();
         for bundle in &matching_bundles {
-            if let Some(defaults) =
-                CompletedProviderDefaults::from_package(bundle).map_err(|reason| {
-                    vec![Diagnostic::error(reason).with_refusal_kind(
-                        diagnostics::BuildRefusalKind::PackageConstructionInvalid,
-                    )]
-                })?
+            if let Some(defaults) = CompletedProviderDefaults::from_package(bundle)
+                .map_err(package_construction_refusal)?
             {
                 let peer_targets: Vec<&str> = matching_bundles
                     .iter()
@@ -490,12 +476,8 @@ impl PackageCompilationInputs {
         &self,
         bundle: &PackageBuildHandoff,
     ) -> Result<Vec<RetainedProviderSelection>, Vec<Diagnostic>> {
-        let Some(defaults) = CompletedProviderDefaults::from_package(bundle).map_err(|reason| {
-            vec![
-                Diagnostic::error(reason)
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
-            ]
-        })?
+        let Some(defaults) = CompletedProviderDefaults::from_package(bundle)
+            .map_err(package_construction_refusal)?
         else {
             return Ok(Vec::new());
         };
@@ -511,43 +493,37 @@ impl PackageCompilationInputs {
             return Ok(());
         };
         let source = first.origin.activation().source();
-        let refuse = |reason: String| {
-            vec![
-                Diagnostic::error(reason)
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
-            ]
-        };
         let relative = source
             .path
             .strip_prefix(&source.package_root)
             .map_err(|_| {
-                refuse("package provider activation is outside its original source root".into())
+                package_construction_refusal(
+                    "package provider activation is outside its original source root",
+                )
             })?;
         let root = self.package_root(bundle.package()).ok_or_else(|| {
-            refuse(
-                "internal compiler error: package provider has no configured source supplier"
-                    .into(),
+            package_construction_refusal(
+                "internal compiler error: package provider has no configured source supplier",
             )
         })?;
         if source.package_identity != Some(bundle.package())
             || bundle.selection_observation().is_none()
         {
-            return Err(refuse(
-                "package provider activation lost its original package or evaluation observation"
-                    .into(),
+            return Err(package_construction_refusal(
+                "package provider activation lost its original package or evaluation observation",
             ));
         }
         let matches = self
             .source_filesystem()
             .check_file_bytes(&root.join(relative), source.source.as_bytes())
             .map_err(|error| {
-                refuse(format!(
+                package_construction_refusal(format!(
                     "cannot admit original package provider activation: {error}"
                 ))
             })?;
         if !matches {
-            return Err(refuse(
-                "package provider activation differs from its immutable source supplier".into(),
+            return Err(package_construction_refusal(
+                "package provider activation differs from its immutable source supplier",
             ));
         }
         Ok(())
@@ -559,12 +535,6 @@ impl PackageCompilationInputs {
         anchor: &RetainedDeclaration,
         verified_sources: &mut VerifiedSourceTable,
     ) -> Result<RetainedDeclaration, Vec<Diagnostic>> {
-        let refuse = |reason: String| {
-            vec![
-                Diagnostic::error(reason)
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
-            ]
-        };
         let entry_index = self.admit_retained_product_source_entry_index(
             bundle,
             anchor.source(),
@@ -576,7 +546,7 @@ impl PackageCompilationInputs {
         }
         let source = verified_sources.build_source_file(entry_index, anchor.source());
         RetainedDeclaration::from_retained_parts(source, anchor.span(), anchor.kind())
-            .map_err(|reason| refuse(reason.into()))
+            .map_err(package_construction_refusal)
     }
 
     pub(in crate::package) fn verify_retained_product_application(
@@ -586,26 +556,20 @@ impl PackageCompilationInputs {
         verified_sources: &mut VerifiedSourceTable,
         needed_sources: &mut Vec<source_text::SourceId>,
     ) -> Result<bool, Vec<Diagnostic>> {
-        needed_sources.clear();
-        needed_sources.extend(application.declaration_spans().map(|span| span.source_id));
+        collect_sorted_unique_source_ids(
+            application.declaration_spans().map(|span| span.source_id),
+            needed_sources,
+        );
         if needed_sources.is_empty() {
             return Ok(true);
         }
-        if needed_sources.len() > 1 {
-            if !needed_sources.is_sorted_by_key(|source_id| source_id.0) {
-                needed_sources.sort_unstable_by_key(|source_id| source_id.0);
-            }
-            needed_sources.dedup();
-        }
         let mut all_identity = true;
         for &source_id in needed_sources.iter() {
-            let file =
-                application.sources.get(source_id).ok_or_else(|| {
-                    vec![Diagnostic::error(
+            let file = application.sources.get(source_id).ok_or_else(|| {
+                package_construction_refusal(
                     "internal compiler error: native application has a foreign source location",
                 )
-                .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid)]
-                })?;
+            })?;
             let entry_index = self.admit_retained_product_source_entry_index(
                 bundle,
                 file,
@@ -703,21 +667,17 @@ impl PackageCompilationInputs {
         original: &source_admission::SourceFile,
         toolchain_filesystem: &build_consent::source_acquisition::capture::SourceFileSystem,
     ) -> Result<(PathBuf, PathBuf, SourceResolutionStratum), Vec<Diagnostic>> {
-        let refuse = |reason: String| {
-            vec![
-                Diagnostic::error(reason)
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
-            ]
-        };
         let relative_path = original
             .path
             .strip_prefix(&original.package_root)
-            .map_err(|_| refuse("provider source is outside its package root".into()))?;
+            .map_err(|_| {
+                package_construction_refusal("provider source is outside its package root")
+            })?;
         let (admitted_path, admitted_package_root) = if original.origin == SourceOrigin::Toolchain {
             let core_root = crate::source::source_imports::bundled_core_root()?;
             if !original.path.starts_with(core_root) {
-                return Err(refuse(
-                    "provider anchor is outside the core toolchain".into(),
+                return Err(package_construction_refusal(
+                    "provider anchor is outside the core toolchain",
                 ));
             }
             (
@@ -726,11 +686,15 @@ impl PackageCompilationInputs {
             )
         } else {
             let owner = original.package_identity.ok_or_else(|| {
-                refuse("provider declaration has no immutable supplying package".into())
+                package_construction_refusal(
+                    "provider declaration has no immutable supplying package",
+                )
             })?;
-            let package_root = self.package_root(owner).ok_or_else(|| refuse(
-                "internal compiler error: saved provider declaration belongs to a package outside the accepted dependency set".into(),
-            ))?;
+            let package_root = self.package_root(owner).ok_or_else(|| {
+                package_construction_refusal(
+                    "internal compiler error: saved provider declaration belongs to a package outside the accepted dependency set",
+                )
+            })?;
             (package_root.join(relative_path), package_root.to_path_buf())
         };
         let admitted_stratum = match original.resolution_stratum {
@@ -743,14 +707,14 @@ impl PackageCompilationInputs {
                 let matches = verification_fs
                     .check_file_bytes(&admitted_path, original.source.as_bytes())
                     .map_err(|error| {
-                        refuse(format!(
+                        package_construction_refusal(format!(
                             "cannot load provider source {}: {error}",
                             admitted_path.display()
                         ))
                     })?;
                 if !matches {
-                    return Err(refuse(
-                        "retained provider source differs from immutable supplier custody".into(),
+                    return Err(package_construction_refusal(
+                        "retained provider source differs from immutable supplier custody",
                     ));
                 }
                 SourceResolutionStratum::Base
@@ -758,7 +722,9 @@ impl PackageCompilationInputs {
             SourceResolutionStratum::CurrentActivationExtension
             | SourceResolutionStratum::DependencyActivationExtension => {
                 let owner = original.package_identity.ok_or_else(|| {
-                    refuse("generated provider source has no supplying package".into())
+                    package_construction_refusal(
+                        "generated provider source has no supplying package",
+                    )
                 })?;
                 let supplying_bundle = if owner == bundle.package() {
                     bundle
@@ -766,35 +732,58 @@ impl PackageCompilationInputs {
                     self.dependency_build_handoff_instances()
                         .find(|(scope, supplied)| *scope == DependencyPurpose::Product && supplied.package() == owner)
                         .map(|(_, supplied)| supplied)
-                        .ok_or_else(|| refuse("generated provider source has no Build handoff for its supplying package and purpose".into()))?
+                        .ok_or_else(|| {
+                            package_construction_refusal(
+                                "generated provider source has no Build handoff for its supplying package and purpose",
+                            )
+                        })?
                 };
                 let generated_relative = relative_path
                     .strip_prefix(source_admission::GENERATED_SOURCE_DIRECTORY)
                     .map_err(|_| {
-                        refuse(
-                            "generated provider source is outside its generated namespace".into(),
+                        package_construction_refusal(
+                            "generated provider source is outside its generated namespace",
                         )
                     })?
                     .to_path_buf();
                 let generated = supplying_bundle
                     .generated_source(&[generated_relative])
-                    .map_err(|reason| refuse(reason.into()))?
+                    .map_err(package_construction_refusal)?
                     .ok_or_else(|| {
-                        refuse(
-                            "generated provider declaration has no matching Build source handoff"
-                                .into(),
+                        package_construction_refusal(
+                            "generated provider declaration has no matching Build source handoff",
                         )
                     })?;
                 if generated.bytes() != original.source.as_bytes() {
-                    return Err(refuse(
-                        "generated provider declaration does not match its Build source handoff"
-                            .into(),
+                    return Err(package_construction_refusal(
+                        "generated provider declaration does not match its Build source handoff",
                     ));
                 }
                 SourceResolutionStratum::DependencyActivationExtension
             }
         };
         Ok((admitted_path, admitted_package_root, admitted_stratum))
+    }
+}
+
+fn package_construction_refusal(reason: impl Into<String>) -> Vec<Diagnostic> {
+    vec![
+        Diagnostic::error(reason.into())
+            .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
+    ]
+}
+
+fn collect_sorted_unique_source_ids(
+    source_ids: impl IntoIterator<Item = source_text::SourceId>,
+    destination: &mut Vec<source_text::SourceId>,
+) {
+    destination.clear();
+    destination.extend(source_ids);
+    if destination.len() > 1 {
+        if !destination.is_sorted_by_key(|source_id| source_id.0) {
+            destination.sort_unstable_by_key(|source_id| source_id.0);
+        }
+        destination.dedup();
     }
 }
 
@@ -999,180 +988,270 @@ mod tests {
         );
     }
 
+    struct ProviderSelectionFixture {
+        _temporary: platform_custody::temporary_directory::TemporaryDirectory,
+        root_package: PackageKeyIdentity,
+        dependency_package: PackageKeyIdentity,
+        base_inputs: PackageCompilationInputs,
+        canonical_root: PathBuf,
+        canonical_dep: PathBuf,
+        activation_anchor: RetainedDeclaration,
+    }
+
+    impl ProviderSelectionFixture {
+        fn new(
+            temp_prefix: &str,
+            root_digest_byte: u8,
+            dep_digest_byte: u8,
+            dep_files: &[(&str, &str)],
+            root_entry_text: &str,
+        ) -> Self {
+            let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
+                temp_prefix,
+                false,
+            )
+            .unwrap();
+            let root_package = PackageKeyIdentity::from_digest([root_digest_byte; 32]).unwrap();
+            let dependency_package =
+                PackageKeyIdentity::from_digest([dep_digest_byte; 32]).unwrap();
+            let root_dir = temporary.path().join("root");
+            let dependency_dir = temporary.path().join("dep");
+            std::fs::create_dir(&root_dir).unwrap();
+            std::fs::create_dir(&dependency_dir).unwrap();
+
+            let activation_text = "machine build() {}";
+            std::fs::write(dependency_dir.join("build.omg"), activation_text).unwrap();
+            for &(file_name, text) in dep_files {
+                std::fs::write(dependency_dir.join(file_name), text).unwrap();
+            }
+            std::fs::write(root_dir.join("main.omg"), root_entry_text).unwrap();
+
+            let base_inputs = PackageCompilationInputs::new(
+                root_package,
+                BuildDeclarationKind::Application,
+                vec![
+                    PackageSourceBinding::new(root_package, "root", root_dir),
+                    PackageSourceBinding::new(dependency_package, "dep", dependency_dir),
+                ],
+                vec![PackageDependencyBinding::for_purpose(
+                    root_package,
+                    "dep",
+                    dependency_package,
+                    DependencyPurpose::Product,
+                )],
+            )
+            .unwrap();
+            let canonical_root = base_inputs
+                .package_root(root_package)
+                .unwrap()
+                .to_path_buf();
+            let canonical_dep = base_inputs
+                .package_root(dependency_package)
+                .unwrap()
+                .to_path_buf();
+            let activation_file = make_source_file(
+                0,
+                &canonical_dep,
+                &canonical_dep.join("build.omg"),
+                Some(dependency_package),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                source_admission::SlabStr::from(activation_text),
+            );
+            let activation_anchor = Self::anchor(activation_file, SymbolKind::Machine);
+            Self {
+                _temporary: temporary,
+                root_package,
+                dependency_package,
+                base_inputs,
+                canonical_root,
+                canonical_dep,
+                activation_anchor,
+            }
+        }
+
+        fn dep_file(&self, source_id: usize, name: &str, text: &str) -> SourceFile {
+            make_source_file(
+                source_id,
+                &self.canonical_dep,
+                &self.canonical_dep.join(name),
+                Some(self.dependency_package),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                source_admission::SlabStr::from(text),
+            )
+        }
+
+        fn root_file(&self, source_id: usize, name: &str, text: &str) -> SourceFile {
+            make_source_file(
+                source_id,
+                &self.canonical_root,
+                &self.canonical_root.join(name),
+                Some(self.root_package),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                source_admission::SlabStr::from(text),
+            )
+        }
+
+        fn anchor(file: SourceFile, kind: SymbolKind) -> RetainedDeclaration {
+            let end = file.source.len().min(7);
+            RetainedDeclaration::from_retained_parts(file, Span::new(0, end), kind).unwrap()
+        }
+
+        fn dep_anchor(
+            &self,
+            source_id: usize,
+            name: &str,
+            text: &str,
+            kind: SymbolKind,
+        ) -> RetainedDeclaration {
+            Self::anchor(self.dep_file(source_id, name, text), kind)
+        }
+
+        fn selection(
+            &self,
+            subject: RetainedDeclaration,
+            subject_identity: &str,
+            provider: RetainedDeclaration,
+            provider_identity: &str,
+            target: ProductTarget,
+            ordinal: u64,
+        ) -> RetainedProviderSelection {
+            let origin = BuildSelectionOrigin::from_retained_parts(
+                self.activation_anchor.clone(),
+                self.activation_anchor.clone(),
+                Span::new(0, 7),
+                Some(ordinal),
+            )
+            .unwrap();
+            RetainedProviderSelection {
+                subject: RetainedProviderSubject::Declaration {
+                    declaration: subject,
+                    identity: subject_identity.into(),
+                    application: None,
+                },
+                provider,
+                record_constants: Vec::new(),
+                provider_identity: provider_identity.into(),
+                provider_application: None,
+                target: Some(target),
+                composition_mode: CompositionMode::Fused,
+                origin,
+            }
+        }
+
+        fn inputs_with_selections(
+            &self,
+            selections: Vec<RetainedProviderSelection>,
+            observation_digest: [u8; 32],
+        ) -> PackageCompilationInputs {
+            let handoff = PackageBuildHandoff::from_checked(
+                self.dependency_package,
+                DependencyPurpose::Product,
+                target::TargetProfile::LinuxX64,
+                None,
+                self.base_inputs
+                    .dependency_closure_for(self.dependency_package),
+                PackageSourceConsumptionCommitment::from_retained_digest([0; 32]),
+                Vec::new(),
+            )
+            .with_retained_provider_selections(selections, Some(observation_digest))
+            .unwrap();
+            self.base_inputs
+                .clone()
+                .with_complete_dependency_build_handoffs(vec![handoff])
+                .unwrap()
+        }
+    }
+
+    fn assert_custody_mismatch_refusal(refusal: &[Diagnostic]) {
+        assert!(refusal.iter().any(|diagnostic| {
+            diagnostic.refusal_kind
+                == Some(diagnostics::BuildRefusalKind::PackageConstructionInvalid.into())
+                && diagnostic
+                    .message
+                    .contains("retained provider source differs from immutable supplier custody")
+        }));
+    }
+
     #[test]
     fn product_selection_source_seeds_sorts_dedups_filters_and_fails_closed() {
-        let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
-            "provider-selection-seeds",
-            false,
-        )
-        .unwrap();
-        let root_package = PackageKeyIdentity::from_digest([10; 32]).unwrap();
-        let dependency_package = PackageKeyIdentity::from_digest([20; 32]).unwrap();
-        let root_dir = temporary.path().join("root");
-        let dependency_dir = temporary.path().join("dep");
-        std::fs::create_dir(&root_dir).unwrap();
-        std::fs::create_dir(&dependency_dir).unwrap();
-
-        let activation_text = "machine build() {}";
         let alpha_subject_text = "trait Alpha {}";
         let beta_subject_text = "trait Beta {}";
         let shared_provider_text = "machine shared_provider() {}";
         let beta_provider_text = "machine beta_provider() {}";
         let root_entry_text = "machine main() {}";
 
-        std::fs::write(dependency_dir.join("build.omg"), activation_text).unwrap();
-        std::fs::write(dependency_dir.join("subject_alpha.omg"), alpha_subject_text).unwrap();
-        std::fs::write(dependency_dir.join("subject_beta.omg"), beta_subject_text).unwrap();
-        std::fs::write(
-            dependency_dir.join("provider_shared.omg"),
-            shared_provider_text,
-        )
-        .unwrap();
-        std::fs::write(dependency_dir.join("provider_beta.omg"), beta_provider_text).unwrap();
-        std::fs::write(root_dir.join("main.omg"), root_entry_text).unwrap();
-
-        let base_inputs = PackageCompilationInputs::new(
-            root_package,
-            BuildDeclarationKind::Application,
-            vec![
-                PackageSourceBinding::new(root_package, "root", root_dir.clone()),
-                PackageSourceBinding::new(dependency_package, "dep", dependency_dir.clone()),
+        let fixture = ProviderSelectionFixture::new(
+            "provider-selection-seeds",
+            10,
+            20,
+            &[
+                ("subject_alpha.omg", alpha_subject_text),
+                ("subject_beta.omg", beta_subject_text),
+                ("provider_shared.omg", shared_provider_text),
+                ("provider_beta.omg", beta_provider_text),
             ],
-            vec![PackageDependencyBinding::for_purpose(
-                root_package,
-                "dep",
-                dependency_package,
-                DependencyPurpose::Product,
-            )],
-        )
-        .unwrap();
-
-        let canonical_root = base_inputs
-            .package_root(root_package)
-            .unwrap()
-            .to_path_buf();
-        let canonical_dep = base_inputs
-            .package_root(dependency_package)
-            .unwrap()
-            .to_path_buf();
-        let dep_file = |source_id: usize, name: &str, text: &str| {
-            make_source_file(
-                source_id,
-                &canonical_dep,
-                &canonical_dep.join(name),
-                Some(dependency_package),
-                SourceOrigin::User,
-                SourceResolutionStratum::Base,
-                source_admission::SlabStr::from(text),
-            )
-        };
-        let make_anchor = |file: SourceFile, kind: SymbolKind| {
-            let end = file.source.len().min(7);
-            RetainedDeclaration::from_retained_parts(file, Span::new(0, end), kind).unwrap()
-        };
-
-        let activation_anchor = make_anchor(
-            dep_file(0, "build.omg", activation_text),
-            SymbolKind::Machine,
+            root_entry_text,
         );
-        let make_origin = |ordinal: u64| {
-            BuildSelectionOrigin::from_retained_parts(
-                activation_anchor.clone(),
-                activation_anchor.clone(),
-                Span::new(0, 7),
-                Some(ordinal),
-            )
-            .unwrap()
-        };
 
-        let alpha_subject = make_anchor(
-            dep_file(1, "subject_alpha.omg", alpha_subject_text),
+        let alpha_subject = fixture.dep_anchor(
+            1,
+            "subject_alpha.omg",
+            alpha_subject_text,
             SymbolKind::Trait,
         );
-        let beta_subject = make_anchor(
-            dep_file(2, "subject_beta.omg", beta_subject_text),
-            SymbolKind::Trait,
-        );
-        let shared_provider = make_anchor(
-            dep_file(3, "provider_shared.omg", shared_provider_text),
+        let beta_subject =
+            fixture.dep_anchor(2, "subject_beta.omg", beta_subject_text, SymbolKind::Trait);
+        let shared_provider = fixture.dep_anchor(
+            3,
+            "provider_shared.omg",
+            shared_provider_text,
             SymbolKind::Machine,
         );
-        let beta_provider = make_anchor(
-            dep_file(4, "provider_beta.omg", beta_provider_text),
+        let beta_provider = fixture.dep_anchor(
+            4,
+            "provider_beta.omg",
+            beta_provider_text,
             SymbolKind::Machine,
         );
 
-        let selection_alpha = RetainedProviderSelection {
-            subject: RetainedProviderSubject::Declaration {
-                declaration: alpha_subject.clone(),
-                identity: "dep::Alpha".into(),
-                application: None,
-            },
-            provider: shared_provider.clone(),
-            record_constants: Vec::new(),
-            provider_identity: "dep::shared_provider".into(),
-            provider_application: None,
-            target: Some(ProductTarget::LinuxX86_64),
-            composition_mode: CompositionMode::Fused,
-            origin: make_origin(0),
-        };
-        let selection_beta = RetainedProviderSelection {
-            subject: RetainedProviderSubject::Declaration {
-                declaration: beta_subject,
-                identity: "dep::Beta".into(),
-                application: None,
-            },
-            provider: beta_provider,
-            record_constants: Vec::new(),
-            provider_identity: "dep::beta_provider".into(),
-            provider_application: None,
-            target: Some(ProductTarget::LinuxX86_64),
-            composition_mode: CompositionMode::Fused,
-            origin: make_origin(1),
-        };
-        let selection_duplicate = RetainedProviderSelection {
-            subject: RetainedProviderSubject::Declaration {
-                declaration: alpha_subject,
-                identity: "dep::AlphaDup".into(),
-                application: None,
-            },
-            provider: shared_provider.clone(),
-            record_constants: Vec::new(),
-            provider_identity: "dep::shared_provider".into(),
-            provider_application: None,
-            target: Some(ProductTarget::LinuxX86_64),
-            composition_mode: CompositionMode::Fused,
-            origin: make_origin(2),
-        };
+        let selection_alpha = fixture.selection(
+            alpha_subject.clone(),
+            "dep::Alpha",
+            shared_provider.clone(),
+            "dep::shared_provider",
+            ProductTarget::LinuxX86_64,
+            0,
+        );
+        let selection_beta = fixture.selection(
+            beta_subject,
+            "dep::Beta",
+            beta_provider,
+            "dep::beta_provider",
+            ProductTarget::LinuxX86_64,
+            1,
+        );
+        let selection_duplicate = fixture.selection(
+            alpha_subject,
+            "dep::AlphaDup",
+            shared_provider.clone(),
+            "dep::shared_provider",
+            ProductTarget::LinuxX86_64,
+            2,
+        );
 
-        let make_handoff = |selections: Vec<RetainedProviderSelection>| {
-            PackageBuildHandoff::from_checked(
-                dependency_package,
-                DependencyPurpose::Product,
-                target::TargetProfile::LinuxX64,
-                None,
-                base_inputs.dependency_closure_for(dependency_package),
-                PackageSourceConsumptionCommitment::from_retained_digest([0; 32]),
-                Vec::new(),
-            )
-            .with_retained_provider_selections(selections, Some([0x5a; 32]))
-            .unwrap()
-        };
-
-        let valid_inputs = base_inputs
-            .clone()
-            .with_complete_dependency_build_handoffs(vec![make_handoff(vec![
-                selection_beta.clone(),
-                selection_alpha.clone(),
-                selection_duplicate,
-            ])])
-            .unwrap();
+        let valid_inputs = fixture.inputs_with_selections(
+            vec![selection_beta.clone(), selection_alpha, selection_duplicate],
+            [0x5a; 32],
+        );
 
         let expected_all = vec![
-            canonical_dep.join("provider_beta.omg"),
-            canonical_dep.join("provider_shared.omg"),
-            canonical_dep.join("subject_alpha.omg"),
-            canonical_dep.join("subject_beta.omg"),
+            fixture.canonical_dep.join("provider_beta.omg"),
+            fixture.canonical_dep.join("provider_shared.omg"),
+            fixture.canonical_dep.join("subject_alpha.omg"),
+            fixture.canonical_dep.join("subject_beta.omg"),
         ];
 
         // Unsliced (`loaded_sources = None`): returns all seeds sorted and deduplicated.
@@ -1184,37 +1263,22 @@ mod tests {
         // Sliced to `dep`'s `subject_beta.omg` (with unsorted `selected_files`):
         // only `selection_beta`'s seeds are returned.
         let sliced_sources = SourceMap::from_files(vec![
-            make_source_file(
-                10,
-                &canonical_root,
-                &canonical_root.join("main.omg"),
-                Some(root_package),
-                SourceOrigin::User,
-                SourceResolutionStratum::Base,
-                source_admission::SlabStr::from(root_entry_text),
-            ),
-            dep_file(11, "subject_beta.omg", beta_subject_text),
+            fixture.root_file(10, "main.omg", root_entry_text),
+            fixture.dep_file(11, "subject_beta.omg", beta_subject_text),
         ]);
         assert_eq!(
             valid_inputs
                 .product_selection_source_seeds(Some(&sliced_sources))
                 .unwrap(),
             vec![
-                canonical_dep.join("provider_beta.omg"),
-                canonical_dep.join("subject_beta.omg"),
+                fixture.canonical_dep.join("provider_beta.omg"),
+                fixture.canonical_dep.join("subject_beta.omg"),
             ]
         );
 
         // Loaded sources touching only `root` (not `dep`): `dep` is not sliced, so all seeds return.
-        let root_only_sources = SourceMap::from_files(vec![make_source_file(
-            12,
-            &canonical_root,
-            &canonical_root.join("main.omg"),
-            Some(root_package),
-            SourceOrigin::User,
-            SourceResolutionStratum::Base,
-            source_admission::SlabStr::from(root_entry_text),
-        )]);
+        let root_only_sources =
+            SourceMap::from_files(vec![fixture.root_file(12, "main.omg", root_entry_text)]);
         assert_eq!(
             valid_inputs
                 .product_selection_source_seeds(Some(&root_only_sources))
@@ -1224,38 +1288,26 @@ mod tests {
 
         // Fail-closed custody check: even when `selection_alpha` is unreached under `sliced_sources`,
         // tampered retained source text MUST still be refused.
-        let tampered_alpha_subject = make_anchor(
-            dep_file(20, "subject_alpha.omg", "trait Tampered {}"),
+        let tampered_alpha_subject = fixture.dep_anchor(
+            20,
+            "subject_alpha.omg",
+            "trait Tampered {}",
             SymbolKind::Trait,
         );
-        let tampered_selection = RetainedProviderSelection {
-            subject: RetainedProviderSubject::Declaration {
-                declaration: tampered_alpha_subject,
-                identity: "dep::Alpha".into(),
-                application: None,
-            },
-            provider: shared_provider,
-            record_constants: Vec::new(),
-            provider_identity: "dep::shared_provider".into(),
-            provider_application: None,
-            target: Some(ProductTarget::LinuxX86_64),
-            composition_mode: CompositionMode::Fused,
-            origin: make_origin(0),
-        };
-        let tampered_handoff = make_handoff(vec![tampered_selection, selection_beta]);
-        let tampered_inputs = base_inputs
-            .with_complete_dependency_build_handoffs(vec![tampered_handoff])
-            .unwrap();
+        let tampered_selection = fixture.selection(
+            tampered_alpha_subject,
+            "dep::Alpha",
+            shared_provider,
+            "dep::shared_provider",
+            ProductTarget::LinuxX86_64,
+            0,
+        );
+        let tampered_inputs =
+            fixture.inputs_with_selections(vec![tampered_selection, selection_beta], [0x5a; 32]);
         let refusal = tampered_inputs
             .product_selection_source_seeds(Some(&sliced_sources))
             .unwrap_err();
-        assert!(refusal.iter().any(|diagnostic| {
-            diagnostic.refusal_kind
-                == Some(diagnostics::BuildRefusalKind::PackageConstructionInvalid.into())
-                && diagnostic
-                    .message
-                    .contains("retained provider source differs from immutable supplier custody")
-        }));
+        assert_custody_mismatch_refusal(&refusal);
     }
 
     #[test]
@@ -1308,142 +1360,53 @@ mod tests {
 
     #[test]
     fn handoff_custody_sweep_and_combined_admission_match_separate_paths() {
-        let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
-            "provider-custody-combined",
-            false,
-        )
-        .unwrap();
-        let root_package = PackageKeyIdentity::from_digest([30; 32]).unwrap();
-        let dependency_package = PackageKeyIdentity::from_digest([40; 32]).unwrap();
-        let root_dir = temporary.path().join("root");
-        let dependency_dir = temporary.path().join("dep");
-        std::fs::create_dir(&root_dir).unwrap();
-        std::fs::create_dir(&dependency_dir).unwrap();
-
-        let activation_text = "machine build() {}";
         let subject_text = "trait Service {}";
         let provider_text = "machine linux_provider() {}";
         let foreign_provider_text = "machine macos_provider() {}";
-        let root_entry_text = "machine main() {}";
 
-        std::fs::write(dependency_dir.join("build.omg"), activation_text).unwrap();
-        std::fs::write(dependency_dir.join("subject.omg"), subject_text).unwrap();
-        std::fs::write(dependency_dir.join("provider_linux.omg"), provider_text).unwrap();
-        std::fs::write(
-            dependency_dir.join("provider_macos.omg"),
-            foreign_provider_text,
-        )
-        .unwrap();
-        std::fs::write(root_dir.join("main.omg"), root_entry_text).unwrap();
-
-        let base_inputs = PackageCompilationInputs::new(
-            root_package,
-            BuildDeclarationKind::Application,
-            vec![
-                PackageSourceBinding::new(root_package, "root", root_dir.clone()),
-                PackageSourceBinding::new(dependency_package, "dep", dependency_dir.clone()),
+        let fixture = ProviderSelectionFixture::new(
+            "provider-custody-combined",
+            30,
+            40,
+            &[
+                ("subject.omg", subject_text),
+                ("provider_linux.omg", provider_text),
+                ("provider_macos.omg", foreign_provider_text),
             ],
-            vec![PackageDependencyBinding::for_purpose(
-                root_package,
-                "dep",
-                dependency_package,
-                DependencyPurpose::Product,
-            )],
-        )
-        .unwrap();
+            "machine main() {}",
+        );
 
-        let canonical_dep = base_inputs
-            .package_root(dependency_package)
-            .unwrap()
-            .to_path_buf();
-        let dep_file = |source_id: usize, name: &str, text: &str| {
-            make_source_file(
-                source_id,
-                &canonical_dep,
-                &canonical_dep.join(name),
-                Some(dependency_package),
-                SourceOrigin::User,
-                SourceResolutionStratum::Base,
-                source_admission::SlabStr::from(text),
-            )
-        };
-        let make_anchor = |file: SourceFile, kind: SymbolKind| {
-            let end = file.source.len().min(7);
-            RetainedDeclaration::from_retained_parts(file, Span::new(0, end), kind).unwrap()
-        };
-        let activation_anchor = make_anchor(
-            dep_file(0, "build.omg", activation_text),
-            SymbolKind::Machine,
-        );
-        let make_origin = |ordinal: u64| {
-            BuildSelectionOrigin::from_retained_parts(
-                activation_anchor.clone(),
-                activation_anchor.clone(),
-                Span::new(0, 7),
-                Some(ordinal),
-            )
-            .unwrap()
-        };
-        let subject = make_anchor(dep_file(1, "subject.omg", subject_text), SymbolKind::Trait);
-        let linux_provider = make_anchor(
-            dep_file(2, "provider_linux.omg", provider_text),
-            SymbolKind::Machine,
-        );
-        let macos_provider = make_anchor(
-            dep_file(3, "provider_macos.omg", foreign_provider_text),
+        let subject = fixture.dep_anchor(1, "subject.omg", subject_text, SymbolKind::Trait);
+        let linux_provider =
+            fixture.dep_anchor(2, "provider_linux.omg", provider_text, SymbolKind::Machine);
+        let macos_provider = fixture.dep_anchor(
+            3,
+            "provider_macos.omg",
+            foreign_provider_text,
             SymbolKind::Machine,
         );
 
-        let matching_selection = RetainedProviderSelection {
-            subject: RetainedProviderSubject::Declaration {
-                declaration: subject.clone(),
-                identity: "dep::Service".into(),
-                application: None,
-            },
-            provider: linux_provider,
-            record_constants: Vec::new(),
-            provider_identity: "dep::linux_provider".into(),
-            provider_application: None,
-            target: Some(ProductTarget::LinuxX86_64),
-            composition_mode: CompositionMode::Fused,
-            origin: make_origin(0),
-        };
-        let foreign_target_selection = RetainedProviderSelection {
-            subject: RetainedProviderSubject::Declaration {
-                declaration: subject.clone(),
-                identity: "dep::Service".into(),
-                application: None,
-            },
-            provider: macos_provider,
-            record_constants: Vec::new(),
-            provider_identity: "dep::macos_provider".into(),
-            provider_application: None,
-            target: Some(ProductTarget::MacosArm64),
-            composition_mode: CompositionMode::Fused,
-            origin: make_origin(1),
-        };
-        let dependency_closure = base_inputs.dependency_closure_for(dependency_package);
-        let make_handoff = |selections: Vec<RetainedProviderSelection>| {
-            PackageBuildHandoff::from_checked(
-                dependency_package,
-                DependencyPurpose::Product,
-                target::TargetProfile::LinuxX64,
-                None,
-                dependency_closure.clone(),
-                PackageSourceConsumptionCommitment::from_retained_digest([0; 32]),
-                Vec::new(),
-            )
-            .with_retained_provider_selections(selections, Some([0x7b; 32]))
-            .unwrap()
-        };
+        let matching_selection = fixture.selection(
+            subject.clone(),
+            "dep::Service",
+            linux_provider,
+            "dep::linux_provider",
+            ProductTarget::LinuxX86_64,
+            0,
+        );
+        let foreign_target_selection = fixture.selection(
+            subject.clone(),
+            "dep::Service",
+            macos_provider,
+            "dep::macos_provider",
+            ProductTarget::MacosArm64,
+            1,
+        );
 
-        let valid_inputs = base_inputs
-            .clone()
-            .with_complete_dependency_build_handoffs(vec![make_handoff(vec![
-                matching_selection.clone(),
-                foreign_target_selection,
-            ])])
-            .unwrap();
+        let valid_inputs = fixture.inputs_with_selections(
+            vec![matching_selection.clone(), foreign_target_selection],
+            [0x7b; 32],
+        );
         let mut shared_table = VerifiedSourceTable::default();
         let first_seeds = valid_inputs
             .product_selection_source_seeds_in_filesystem(
@@ -1452,7 +1415,7 @@ mod tests {
                 &mut shared_table,
             )
             .unwrap();
-        assert!(shared_table.has_verified_handoff_custody(dependency_package));
+        assert!(shared_table.has_verified_handoff_custody(fixture.dependency_package));
         let second_seeds = valid_inputs
             .product_selection_source_seeds_in_filesystem(
                 None,
@@ -1478,29 +1441,21 @@ mod tests {
         }
 
         // Tampered non-matching-target selection must still be rejected on the first sweep.
-        let tampered_foreign = RetainedProviderSelection {
-            subject: RetainedProviderSubject::Declaration {
-                declaration: subject,
-                identity: "dep::Service".into(),
-                application: None,
-            },
-            provider: make_anchor(
-                dep_file(4, "provider_macos.omg", "machine tampered_macos() {}"),
+        let tampered_foreign = fixture.selection(
+            subject,
+            "dep::Service",
+            fixture.dep_anchor(
+                4,
+                "provider_macos.omg",
+                "machine tampered_macos() {}",
                 SymbolKind::Machine,
             ),
-            record_constants: Vec::new(),
-            provider_identity: "dep::macos_provider".into(),
-            provider_application: None,
-            target: Some(ProductTarget::MacosArm64),
-            composition_mode: CompositionMode::Fused,
-            origin: make_origin(1),
-        };
-        let tampered_inputs = base_inputs
-            .with_complete_dependency_build_handoffs(vec![make_handoff(vec![
-                matching_selection,
-                tampered_foreign,
-            ])])
-            .unwrap();
+            "dep::macos_provider",
+            ProductTarget::MacosArm64,
+            1,
+        );
+        let tampered_inputs =
+            fixture.inputs_with_selections(vec![matching_selection, tampered_foreign], [0x7b; 32]);
         let mut fresh_table = VerifiedSourceTable::default();
         let refusal = tampered_inputs
             .product_selection_source_seeds_in_filesystem(
@@ -1509,13 +1464,7 @@ mod tests {
                 &mut fresh_table,
             )
             .unwrap_err();
-        assert!(refusal.iter().any(|diagnostic| {
-            diagnostic.refusal_kind
-                == Some(diagnostics::BuildRefusalKind::PackageConstructionInvalid.into())
-                && diagnostic
-                    .message
-                    .contains("retained provider source differs from immutable supplier custody")
-        }));
-        assert!(!fresh_table.has_verified_handoff_custody(dependency_package));
+        assert_custody_mismatch_refusal(&refusal);
+        assert!(!fresh_table.has_verified_handoff_custody(fixture.dependency_package));
     }
 }

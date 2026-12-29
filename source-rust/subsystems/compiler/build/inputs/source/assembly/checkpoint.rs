@@ -11,6 +11,7 @@ use crate::source::source_imports::{
     ImportQueue, PackageImportPhase, SourceStorage, discover_imports, discover_package_imports,
 };
 use artifacts::compile_timings::CompileTimings;
+use build_consent::sorted_slice::{lookup_sorted_by, search_sorted_by};
 use diagnostics::Diagnostic;
 use source_compiler::SourceSyntax;
 use source_compiler::representations::declaration_selection::{
@@ -256,65 +257,6 @@ fn insert_visited_operand<'a>(
         Err(insert_at) => {
             visited.insert(insert_at, (source, alias));
             true
-        }
-    }
-}
-
-fn lookup_sorted_by<T>(
-    slice: &[T],
-    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
-) -> Option<usize> {
-    let first = slice.first()?;
-    match compare(first) {
-        std::cmp::Ordering::Equal => return Some(0),
-        std::cmp::Ordering::Greater => return None,
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return None;
-    }
-    match compare(&slice[last_index]) {
-        std::cmp::Ordering::Equal => Some(last_index),
-        std::cmp::Ordering::Less => None,
-        std::cmp::Ordering::Greater => (last_index > 1)
-            .then(|| {
-                slice[1..last_index]
-                    .binary_search_by(compare)
-                    .ok()
-                    .map(|offset| 1 + offset)
-            })
-            .flatten(),
-    }
-}
-
-fn search_sorted_by<T>(
-    slice: &[T],
-    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
-) -> Result<usize, usize> {
-    let Some(first) = slice.first() else {
-        return Err(0);
-    };
-    match compare(first) {
-        std::cmp::Ordering::Equal => return Ok(0),
-        std::cmp::Ordering::Greater => return Err(0),
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return Err(1);
-    }
-    match compare(&slice[last_index]) {
-        std::cmp::Ordering::Equal => Ok(last_index),
-        std::cmp::Ordering::Less => Err(slice.len()),
-        std::cmp::Ordering::Greater => {
-            if last_index == 1 {
-                return Err(1);
-            }
-            match slice[1..last_index].binary_search_by(compare) {
-                Ok(offset) => Ok(1 + offset),
-                Err(offset) => Err(1 + offset),
-            }
         }
     }
 }

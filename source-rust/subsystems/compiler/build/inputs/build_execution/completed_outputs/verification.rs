@@ -2,6 +2,7 @@
 
 use crate::build_execution::message;
 use build_consent::build_output::{BuildStagedOutputEntryKind, BuildStagedOutputTree};
+use build_consent::sorted_slice::lookup_sorted_by;
 use platform_custody::capability::fs::FollowSymlinks;
 use platform_custody::capability::fs::{
     Dir as CapabilityDirectory, Metadata as CapabilityMetadata,
@@ -58,34 +59,6 @@ impl<'tree> ExpectedEntryTable<'tree> {
         self.entries
             .iter()
             .find_map(|(key, entry)| entry.is_some().then_some(key.as_slice()))
-    }
-}
-
-fn lookup_sorted_by<T>(
-    slice: &[T],
-    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
-) -> Option<usize> {
-    let first = slice.first()?;
-    match compare(first) {
-        std::cmp::Ordering::Equal => return Some(0),
-        std::cmp::Ordering::Greater => return None,
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return None;
-    }
-    match compare(&slice[last_index]) {
-        std::cmp::Ordering::Equal => Some(last_index),
-        std::cmp::Ordering::Less => None,
-        std::cmp::Ordering::Greater => (last_index > 1)
-            .then(|| {
-                slice[1..last_index]
-                    .binary_search_by(compare)
-                    .ok()
-                    .map(|offset| 1 + offset)
-            })
-            .flatten(),
     }
 }
 

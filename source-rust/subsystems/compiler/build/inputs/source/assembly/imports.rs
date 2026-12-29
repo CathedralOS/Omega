@@ -6,6 +6,7 @@ use crate::source::source_imports::{
     discover_imports, discover_package_imports, validate_package_source_frontier,
 };
 use artifacts::compile_timings::CompileTimings;
+use build_consent::sorted_slice::search_sorted;
 use diagnostics::Diagnostic;
 use source_admission::SourceResolutionStratum;
 use source_compiler::SourceInput;
@@ -76,34 +77,6 @@ pub(super) fn load_provider_sources(
                 ))
                 .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
             ]);
-        }
-    }
-}
-
-fn search_sorted<T: Ord>(slice: &[T], target: &T) -> Result<usize, usize> {
-    let Some(first) = slice.first() else {
-        return Err(0);
-    };
-    match first.cmp(target) {
-        std::cmp::Ordering::Equal => return Ok(0),
-        std::cmp::Ordering::Greater => return Err(0),
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return Err(1);
-    }
-    match slice[last_index].cmp(target) {
-        std::cmp::Ordering::Equal => Ok(last_index),
-        std::cmp::Ordering::Less => Err(slice.len()),
-        std::cmp::Ordering::Greater => {
-            if last_index == 1 {
-                return Err(1);
-            }
-            match slice[1..last_index].binary_search(target) {
-                Ok(offset) => Ok(1 + offset),
-                Err(offset) => Err(1 + offset),
-            }
         }
     }
 }
@@ -262,6 +235,70 @@ pub(super) fn core_routing_eligible(
     }
 }
 
+fn admit_verified_toolchain_units<Cache>(
+    entries: &[(usize, source_provenance::DependencyScope)],
+    root: &std::path::Path,
+    source_storage: &mut SourceStorage,
+    catalogue: &mut source_compiler::CompilationSources,
+    cache: &Cache,
+    resolve_entry: impl Fn(
+        &Cache,
+        usize,
+    ) -> (
+        &std::path::Path,
+        source_admission::SourceOrigin,
+        source_admission::SlabStr,
+        std::sync::Arc<source_compiler::RetainedSourceParse>,
+    ),
+) -> Result<
+    (
+        Vec<source_admission::LoadedSource>,
+        Vec<Option<std::sync::Arc<source_compiler::RetainedSourceParse>>>,
+    ),
+    Vec<Diagnostic>,
+> {
+    let root_path = root.to_path_buf();
+    let mut admitted = Vec::with_capacity(entries.len());
+    let mut units = Vec::with_capacity(entries.len());
+    for &(index, scope) in entries {
+        let (path, origin, text, parsed) = resolve_entry(cache, index);
+        let entry = catalogue
+            .admission
+            .admit_checked_instance(
+                &mut source_storage.sources,
+                path.to_path_buf(),
+                text,
+                root_path.clone(),
+                None,
+                origin,
+                SourceResolutionStratum::Base,
+                scope,
+            )
+            .map_err(|message| {
+                vec![
+                    Diagnostic::error(message)
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]
+            })?;
+        admitted.push(source_admission::LoadedSource {
+            source_id: entry.source_id,
+            path: entry.path.clone(),
+            source: entry.source.clone(),
+            origin: Some(entry.origin),
+            scope: entry.dependency_scope,
+        });
+        units.push(Some(parsed));
+    }
+    if source_storage.source_roots.is_empty()
+        && let Some(first) = admitted.first()
+    {
+        source_storage
+            .syntax_trees
+            .set_primary_source(first.source_id);
+    }
+    Ok((admitted, units))
+}
+
 fn try_admit_core_closure_batch(
     frontier: Vec<(PathBuf, source_provenance::DependencyScope)>,
     source_storage: &mut SourceStorage,
@@ -334,53 +371,28 @@ fn try_admit_core_closure_batch(
         }
     }
 
-    let core_root = core.root().to_path_buf();
     let initial_len = frontier.len();
     for &(index, scope) in &closure[initial_len..] {
         imports.mark_loaded(core.file_path(index), scope);
     }
-    let mut admitted = Vec::with_capacity(closure.len());
-    let mut units = Vec::with_capacity(closure.len());
-    for &(index, scope) in &closure {
-        let (text, parsed, _) = core
-            .resolved_unit(index)
-            .expect("verified core closure unit remains retained");
-        let path = core.file_path(index).to_path_buf();
-        let origin = core.file_origin(index);
-        let entry = catalogue
-            .admission
-            .admit_checked_instance(
-                &mut source_storage.sources,
-                path,
+    let (admitted, units) = admit_verified_toolchain_units(
+        &closure,
+        core.root(),
+        source_storage,
+        catalogue,
+        core.as_ref(),
+        |cache, index| {
+            let (text, parsed, _) = cache
+                .resolved_unit(index)
+                .expect("verified core closure unit remains retained");
+            (
+                cache.file_path(index),
+                cache.file_origin(index),
                 text.clone(),
-                core_root.clone(),
-                None,
-                origin,
-                SourceResolutionStratum::Base,
-                scope,
+                std::sync::Arc::clone(parsed),
             )
-            .map_err(|message| {
-                vec![
-                    Diagnostic::error(message)
-                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-                ]
-            })?;
-        admitted.push(source_admission::LoadedSource {
-            source_id: entry.source_id,
-            path: entry.path.clone(),
-            source: entry.source.clone(),
-            origin: Some(entry.origin),
-            scope: entry.dependency_scope,
-        });
-        units.push(Some(std::sync::Arc::clone(parsed)));
-    }
-    if source_storage.source_roots.is_empty()
-        && let Some(first) = admitted.first()
-    {
-        source_storage
-            .syntax_trees
-            .set_primary_source(first.source_id);
-    }
+        },
+    )?;
     for (&(index, scope), loaded) in closure.iter().zip(&admitted) {
         let (_, _, verified_imports) = core
             .resolved_unit(index)
@@ -446,49 +458,24 @@ fn try_admit_build_library_batch(
         indices.push((index, scope));
     }
 
-    let library_root = build_lib.root().to_path_buf();
-    let mut admitted = Vec::with_capacity(indices.len());
-    let mut units = Vec::with_capacity(indices.len());
-    for &(index, scope) in &indices {
-        let (text, parsed, _) = build_lib
-            .resolved_unit(index)
-            .expect("verified build-library unit remains retained");
-        let path = build_lib.file_path(index).to_path_buf();
-        let origin = build_lib.file_origin(index);
-        let entry = catalogue
-            .admission
-            .admit_checked_instance(
-                &mut source_storage.sources,
-                path,
+    let (admitted, units) = admit_verified_toolchain_units(
+        &indices,
+        build_lib.root(),
+        source_storage,
+        catalogue,
+        build_lib.as_ref(),
+        |cache, index| {
+            let (text, parsed, _) = cache
+                .resolved_unit(index)
+                .expect("verified build-library unit remains retained");
+            (
+                cache.file_path(index),
+                cache.file_origin(index),
                 text.clone(),
-                library_root.clone(),
-                None,
-                origin,
-                SourceResolutionStratum::Base,
-                scope,
+                std::sync::Arc::clone(parsed),
             )
-            .map_err(|message| {
-                vec![
-                    Diagnostic::error(message)
-                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-                ]
-            })?;
-        admitted.push(source_admission::LoadedSource {
-            source_id: entry.source_id,
-            path: entry.path.clone(),
-            source: entry.source.clone(),
-            origin: Some(entry.origin),
-            scope: entry.dependency_scope,
-        });
-        units.push(Some(std::sync::Arc::clone(parsed)));
-    }
-    if source_storage.source_roots.is_empty()
-        && let Some(first) = admitted.first()
-    {
-        source_storage
-            .syntax_trees
-            .set_primary_source(first.source_id);
-    }
+        },
+    )?;
     let parsed = SourceInput(admitted.into_iter().collect()).append_reusing_arcs(
         &mut source_storage.syntax_trees,
         timings,
@@ -527,17 +514,16 @@ fn collect_parsed_units(
         return Ok(units);
     }
     let mut units = catalogue.toolchain_parsed_units(files, timings)?;
-    if let Some(core) = storage.core_files.as_deref() {
+    for cache in [
+        storage.core_files.as_deref(),
+        storage.build_library_files.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
         for (file, unit) in files.iter().zip(&units) {
             if let Some(unit) = unit {
-                core.retain_parse(file, unit);
-            }
-        }
-    }
-    if let Some(build_lib) = storage.build_library_files.as_deref() {
-        for (file, unit) in files.iter().zip(&units) {
-            if let Some(unit) = unit {
-                build_lib.retain_parse(file, unit);
+                cache.retain_parse(file, unit);
             }
         }
     }
@@ -567,6 +553,28 @@ fn collect_parsed_units(
     Ok(units)
 }
 
+fn append_parsed_units(
+    storage: &mut SourceStorage,
+    admitted: source_admission::LoadedSources,
+    units: Vec<Option<std::sync::Arc<source_compiler::RetainedSourceParse>>>,
+    timings: &mut CompileTimings,
+) -> Result<source_compiler::ParsedSourceBatch, Vec<Diagnostic>> {
+    let parsed =
+        SourceInput(admitted).append_reusing_arcs(&mut storage.syntax_trees, timings, units)?;
+    for summary in parsed.sources.span_or_empty(parsed.batch) {
+        for cache in [
+            storage.core_files.as_deref(),
+            storage.build_library_files.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            cache.retain_verified_imports(summary);
+        }
+    }
+    Ok(parsed)
+}
+
 pub(super) fn parse_admitted(
     storage: &mut SourceStorage,
     admitted: source_admission::LoadedSources,
@@ -575,17 +583,7 @@ pub(super) fn parse_admitted(
 ) -> Result<source_compiler::ParsedSourceBatch, Vec<Diagnostic>> {
     let files = admitted.sources.span_or_empty(admitted.batch);
     let units = collect_parsed_units(storage, files, timings, catalogue)?;
-    let parsed =
-        SourceInput(admitted).append_reusing_arcs(&mut storage.syntax_trees, timings, units)?;
-    for summary in parsed.sources.span_or_empty(parsed.batch) {
-        if let Some(core) = storage.core_files.as_deref() {
-            core.retain_verified_imports(summary);
-        }
-        if let Some(build_lib) = storage.build_library_files.as_deref() {
-            build_lib.retain_verified_imports(summary);
-        }
-    }
-    Ok(parsed)
+    append_parsed_units(storage, admitted, units, timings)
 }
 
 pub(super) fn parse_admitted_with_retained(
@@ -603,15 +601,6 @@ pub(super) fn parse_admitted_with_retained(
     let files = admitted.sources.span_or_empty(admitted.batch);
     let units = collect_parsed_units(storage, files, timings, catalogue)?;
     let retained = units.clone();
-    let parsed =
-        SourceInput(admitted).append_reusing_arcs(&mut storage.syntax_trees, timings, units)?;
-    for summary in parsed.sources.span_or_empty(parsed.batch) {
-        if let Some(core) = storage.core_files.as_deref() {
-            core.retain_verified_imports(summary);
-        }
-        if let Some(build_lib) = storage.build_library_files.as_deref() {
-            build_lib.retain_verified_imports(summary);
-        }
-    }
+    let parsed = append_parsed_units(storage, admitted, units, timings)?;
     Ok((parsed, retained))
 }

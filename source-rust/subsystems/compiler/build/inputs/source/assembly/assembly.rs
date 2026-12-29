@@ -43,6 +43,7 @@ use crate::source::source_imports::{
     discover_imports, discover_package_imports,
 };
 use artifacts::compile_timings::CompileTimings;
+use build_consent::sorted_slice::lookup_sorted_by;
 use diagnostics::Diagnostic;
 use generated::admit_generated_files;
 use imports::{SourceRouting, load_imports, parse_admitted};
@@ -161,34 +162,6 @@ pub(super) fn collect_sorted_source_ids(
         sorted.dedup();
     }
     sorted
-}
-
-fn lookup_sorted_by<T>(
-    slice: &[T],
-    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
-) -> Option<usize> {
-    let first = slice.first()?;
-    match compare(first) {
-        std::cmp::Ordering::Equal => return Some(0),
-        std::cmp::Ordering::Greater => return None,
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return None;
-    }
-    match compare(&slice[last_index]) {
-        std::cmp::Ordering::Equal => Some(last_index),
-        std::cmp::Ordering::Less => None,
-        std::cmp::Ordering::Greater => (last_index > 1)
-            .then(|| {
-                slice[1..last_index]
-                    .binary_search_by(compare)
-                    .ok()
-                    .map(|offset| 1 + offset)
-            })
-            .flatten(),
-    }
 }
 
 impl AssembledSyntax {

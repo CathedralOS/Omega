@@ -48,6 +48,105 @@ impl project_build::PlanningServices for ProductQueries<'_> {
     }
 }
 
+fn write_temp_project(
+    prefix: &str,
+    files: &[(&str, &str)],
+) -> platform_custody::temporary_directory::TemporaryDirectory {
+    let temp =
+        platform_custody::temporary_directory::TemporaryDirectory::create(prefix, false).unwrap();
+    for &(relative_path, contents) in files {
+        let destination = temp.path().join(relative_path);
+        if let Some(parent) = destination.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(destination, contents).unwrap();
+    }
+    temp
+}
+
+fn acquire_local_root(
+    entry: &std::path::Path,
+    target: TargetProfile,
+) -> package_manager::resolution::source::AcquiredBuildSource {
+    begin_local_project_preparation(entry, &[target], true)
+        .unwrap()
+        .acquire_root()
+        .unwrap()
+}
+
+fn prepare_captured_with(
+    root: &std::path::Path,
+    capture: &package_compilation::CapturedLocalSource,
+    execution: BuildExecutionInputs,
+    artifact_only: bool,
+) -> Result<project_build::PreparedPlanningStage, project_build::build_execution::CompileFailure> {
+    prepare(
+        PlanningRequest {
+            root,
+            sources: PlanningSources::Captured(capture),
+            execution,
+            artifact_only,
+        },
+        Default::default(),
+        Default::default(),
+    )
+}
+
+fn prepare_captured(
+    root: &std::path::Path,
+    capture: &package_compilation::CapturedLocalSource,
+) -> Result<project_build::PreparedPlanningStage, project_build::build_execution::CompileFailure> {
+    prepare_captured_with(root, capture, BuildExecutionInputs::default(), false)
+}
+
+fn finish_single_package_stage(
+    acquired: &package_manager::resolution::source::AcquiredBuildSource,
+    stage: &mut project_build::ReturnedPlanningStage,
+    no_deps_context: &str,
+) -> package_compilation::PackageCompilationInputs {
+    let declaration = acquired.declare_build(stage.returned()).unwrap();
+    let subject = declaration.identity();
+    let ExecutedSourceResolution::Complete(graph) = declaration.resolve().unwrap() else {
+        panic!("{no_deps_context}");
+    };
+    let mut source_result = stage.source_result().unwrap();
+    graph
+        .join_source_result(subject, &mut source_result)
+        .unwrap()
+}
+
+fn open_single_package_product(
+    entry: &std::path::Path,
+    target: TargetProfile,
+    no_deps_context: &str,
+) -> project_build::PlannedProduct {
+    let acquired = acquire_local_root(entry, target);
+    let prepared = prepare_captured(entry, acquired.source_capture()).unwrap();
+    let mut stage = interpret(prepared, &mut ()).unwrap();
+    let inputs = finish_single_package_stage(&acquired, &mut stage, no_deps_context);
+    stage.open_product(Some(&inputs)).unwrap()
+}
+
+fn evaluate_single_build_for_target(
+    prefix: &str,
+    target: TargetProfile,
+    source: &str,
+) -> Result<project_build::build_execution::EvaluatedBuild, String> {
+    let temp = write_temp_project(prefix, &[("build.omg", source)]);
+    let root = temp.path().join("build.omg");
+    let project = begin_local_project_preparation(&root, &[target], true)
+        .map_err(|error| format!("{error:?}"))?;
+    let acquired = project
+        .acquire_root()
+        .map_err(|error| format!("{error:?}"))?;
+    let prepared = prepare_captured(&acquired.entry_path(), acquired.source_capture())
+        .map_err(|error| format!("{error:?}"))?;
+    interpret(prepared, &mut ())
+        .map_err(|error| format!("{error:?}"))?
+        .complete(None)
+        .map_err(|error| format!("{error:?}"))
+}
+
 #[test]
 fn alpha_service_defaults_are_returned_by_the_standard_library_build() {
     use semantic_vocabulary::source_selections::ProductTarget;
@@ -98,20 +197,8 @@ fn alpha_service_defaults_are_returned_by_the_standard_library_build() {
         }
         let root = temp.path().join("build.omg");
         std::fs::write(&root, source).unwrap();
-        let project =
-            begin_local_project_preparation(&root, &[TargetProfile::AlphaBootstrap], true).unwrap();
-        let acquired = project.acquire_root().unwrap();
-        let prepared = prepare(
-            PlanningRequest {
-                root: &acquired.entry_path(),
-                sources: PlanningSources::Captured(acquired.source_capture()),
-                execution: BuildExecutionInputs::default(),
-                artifact_only: false,
-            },
-            Default::default(),
-            Default::default(),
-        )
-        .unwrap();
+        let acquired = acquire_local_root(&root, TargetProfile::AlphaBootstrap);
+        let prepared = prepare_captured(&acquired.entry_path(), acquired.source_capture()).unwrap();
         let evaluated = interpret(prepared, &mut ProductQueries { root: &acquired })
             .unwrap()
             .complete(None)
@@ -145,8 +232,6 @@ fn alpha_service_defaults_are_returned_by_the_standard_library_build() {
 
 #[test]
 fn successor_admission_reads_the_last_settings_written_by_the_build() {
-    use platform_custody::temporary_directory::TemporaryDirectory;
-
     configure_library();
     for (writes, accepted) in [
         ("builder.tests.disabled = true;", false),
@@ -156,39 +241,27 @@ fn successor_admission_reads_the_last_settings_written_by_the_build() {
             true,
         ),
     ] {
-        let temp = TemporaryDirectory::create("successor-settings", false).unwrap();
-        let entry = temp.path().join("build.omg");
-        std::fs::write(
-            &entry,
-            format!(
-                r#"machine build(builder: @mutable BuildPlan) {{
+        let build_source = format!(
+            r#"machine build(builder: @mutable BuildPlan) {{
             {writes}
             builder.product = BuildProduct::InterpretedBuild {{ entry: "next.omg" }};
         }}"#
-            ),
-        )
-        .unwrap();
-        std::fs::write(
-            temp.path().join("next.omg"),
-            r#"machine build(b: @mutable BuildPlan) {
+        );
+        let temp = write_temp_project(
+            "successor-settings",
+            &[
+                ("build.omg", &build_source),
+                (
+                    "next.omg",
+                    r#"machine build(b: @mutable BuildPlan) {
             b.product = BuildProduct::Package { name: "terminal" };
         }"#,
-        )
-        .unwrap();
-        let project =
-            begin_local_project_preparation(&entry, &[TargetProfile::LinuxX64], true).unwrap();
-        let acquired = project.acquire_root().unwrap();
-        let prepared = prepare(
-            PlanningRequest {
-                root: &entry,
-                sources: PlanningSources::Captured(acquired.source_capture()),
-                execution: BuildExecutionInputs::default(),
-                artifact_only: false,
-            },
-            Default::default(),
-            Default::default(),
-        )
-        .unwrap();
+                ),
+            ],
+        );
+        let entry = temp.path().join("build.omg");
+        let acquired = acquire_local_root(&entry, TargetProfile::LinuxX64);
+        let prepared = prepare_captured(&entry, acquired.source_capture()).unwrap();
         let result = interpret(prepared, &mut ())
             .unwrap()
             .finish_successor(Vec::new());
@@ -211,37 +284,33 @@ fn successor_admission_reads_the_last_settings_written_by_the_build() {
 
 #[test]
 fn successor_runs_the_entry_and_helper_in_the_view_supplied_by_its_invoker() {
-    use platform_custody::temporary_directory::TemporaryDirectory;
-
     configure_library();
-    let temporary = TemporaryDirectory::create("issued-successor-view", false).unwrap();
-    let root = temporary.path();
-    let entry = root.join("build.omg");
-    std::fs::create_dir(root.join("generated")).unwrap();
-    std::fs::write(
-        &entry,
-        r#"machine build(builder: @mutable BuildPlan) {
+    let temporary = write_temp_project(
+        "issued-successor-view",
+        &[
+            (
+                "build.omg",
+                r#"machine build(builder: @mutable BuildPlan) {
         builder.product = BuildProduct::InterpretedBuild { entry: "generated/configure.omg" };
     }"#,
-    )
-    .unwrap();
-    // An ordinary generator supplies files to this invocation before capture.
-    std::fs::write(
-        root.join("generated/configure.omg"),
-        r#"use generated/policy.omg;
+            ),
+            // An ordinary generator supplies files to this invocation before capture.
+            (
+                "generated/configure.omg",
+                r#"use generated/policy.omg;
         machine build(builder: @mutable BuildPlan) { |policy|::configure(builder); }"#,
-    )
-    .unwrap();
-    std::fs::write(
-        root.join("generated/policy.omg"),
-        r#"public machine configure(builder: @mutable BuildPlan) {
+            ),
+            (
+                "generated/policy.omg",
+                r#"public machine configure(builder: @mutable BuildPlan) {
         builder.product = BuildProduct::Package { name: "from_generated_files" };
     }"#,
-    )
-    .unwrap();
-    let project =
-        begin_local_project_preparation(&entry, &[TargetProfile::LinuxX64], true).unwrap();
-    let acquired = project.acquire_root().unwrap();
+            ),
+        ],
+    );
+    let root = temporary.path();
+    let entry = root.join("build.omg");
+    let acquired = acquire_local_root(&entry, TargetProfile::LinuxX64);
     let run = |path: &std::path::Path, sources| {
         let prepared = prepare(
             PlanningRequest {
@@ -280,17 +349,7 @@ fn authored_build_returns_its_application_and_target_bindings() {
     let acquired = project.acquire_root().unwrap();
     let capture = acquired.source_capture();
     let root = acquired.entry_path();
-    let evaluation = prepare(
-        PlanningRequest {
-            root: &root,
-            sources: PlanningSources::Captured(capture),
-            execution: BuildExecutionInputs::default(),
-            artifact_only: false,
-        },
-        Default::default(),
-        Default::default(),
-    )
-    .unwrap();
+    let evaluation = prepare_captured(&root, capture).unwrap();
 
     let mut stage = interpret(evaluation, &mut ()).unwrap();
     let Some(BuildDeclaration::Application(application)) = stage.returned().declaration() else {
@@ -870,14 +929,6 @@ fn original_build_bindings_retain_their_real_toolchain_requirement_calls() {
 #[test]
 fn an_unbound_conditional_import_refuses_before_the_build_can_write() {
     configure_library();
-    let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "build-conditional-import",
-        false,
-    )
-    .unwrap();
-    let root = temporary.path();
-    let entry = root.join("build.omg");
-    std::fs::write(root.join("main.omg"), "machine main() {}").unwrap();
     let build = r#"use main.omg as app;
 use {scores}/value.omg as scores;
 use {omega}/build/dependency.omg;
@@ -900,23 +951,17 @@ machine build(builder: @mutable BuildPlan) suspends? blocks? {
     }
 }
 "#;
-    std::fs::write(&entry, build).unwrap();
+    let temporary = write_temp_project(
+        "build-conditional-import",
+        &[("main.omg", "machine main() {}"), ("build.omg", build)],
+    );
+    let entry = temporary.path().join("build.omg");
     let profile = TargetProfile::host_if_supported().unwrap();
-    let project = begin_local_project_preparation(&entry, &[profile], true).unwrap();
-    let acquired = project.acquire_root().unwrap();
-    let rows = prepare(
-        PlanningRequest {
-            root: &acquired.entry_path(),
-            sources: PlanningSources::Captured(acquired.source_capture()),
-            execution: BuildExecutionInputs::default(),
-            artifact_only: false,
-        },
-        Default::default(),
-        Default::default(),
-    )
-    .err()
-    .expect("a Build with an unbound import must not reach interpretation")
-    .into_diagnostics();
+    let acquired = acquire_local_root(&entry, profile);
+    let rows = prepare_captured(&acquired.entry_path(), acquired.source_capture())
+        .err()
+        .expect("a Build with an unbound import must not reach interpretation")
+        .into_diagnostics();
     assert!(
         rows.iter().any(|row| {
             row.message
@@ -948,26 +993,23 @@ fn an_artifact_only_build_requests_its_scoped_filesystem_once() {
     }
 
     configure_library();
-    let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let temporary = write_temp_project(
         "build-artifact-consent",
-        false,
-    )
-    .unwrap();
-    let root = temporary.path();
-    let entry = root.join("build.omg");
-    std::fs::write(root.join("main.omg"), "machine main() {}\n").unwrap();
-    std::fs::write(
-        &entry,
-        r#"machine build(builder: @mutable BuildPlan) {
+        &[
+            ("main.omg", "machine main() {}\n"),
+            (
+                "build.omg",
+                r#"machine build(builder: @mutable BuildPlan) {
         builder.product = BuildProduct::Application { name: "artifacts" };
         Build::artifact_only(builder);
         _ = Build::source_path(builder, "main.omg");
     }"#,
-    )
-    .unwrap();
+            ),
+        ],
+    );
+    let entry = temporary.path().join("build.omg");
     let profile = TargetProfile::host_if_supported().unwrap();
-    let project = begin_local_project_preparation(&entry, &[profile], true).unwrap();
-    let acquired = project.acquire_root().unwrap();
+    let acquired = acquire_local_root(&entry, profile);
     let entry = acquired.entry_path();
     let staging = platform_custody::temporary_directory::TemporaryDirectory::create(
         "build-reviewed-staging",
@@ -977,21 +1019,17 @@ fn an_artifact_only_build_requests_its_scoped_filesystem_once() {
     let sponsor =
         build_consent::filesystem_authority::FilesystemSponsor::new(staging.path()).unwrap();
     let requests = Arc::new(Mutex::new(Vec::new()));
-    let _prepared = prepare(
-        PlanningRequest {
-            root: &entry,
-            sources: PlanningSources::Captured(acquired.source_capture()),
-            execution: BuildExecutionInputs {
-                profile: Some(profile),
-                directory: Some(staging.path().join("output").into_boxed_path()),
-                filesystem_sponsor: Some(sponsor),
-                restricted_grants: Some(Box::new(Consent(Arc::clone(&requests)))),
-                ..Default::default()
-            },
-            artifact_only: true,
+    prepare_captured_with(
+        &entry,
+        acquired.source_capture(),
+        BuildExecutionInputs {
+            profile: Some(profile),
+            directory: Some(staging.path().join("output").into_boxed_path()),
+            filesystem_sponsor: Some(sponsor),
+            restricted_grants: Some(Box::new(Consent(Arc::clone(&requests)))),
+            ..Default::default()
         },
-        Default::default(),
-        Default::default(),
+        true,
     )
     .unwrap();
     let requests = requests.lock().unwrap();
@@ -1013,27 +1051,6 @@ fn the_invoker_supplies_a_library_before_the_build_runs() {
     use package_manager::project::{BuildLibraryRequest, ProjectInput, open_products};
 
     configure_library();
-    let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "supplied-build-library",
-        false,
-    )
-    .unwrap();
-    let root = temp.path().join("app");
-    let helper = root.join("implementation");
-    std::fs::create_dir(&root).unwrap();
-    std::fs::create_dir(&helper).unwrap();
-    std::fs::write(
-        helper.join("build.omg"),
-        r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "library" }; }"#,
-    )
-    .unwrap();
-    std::fs::write(
-        helper.join("helper.omg"),
-        "public machine visible() -> bool8 { true }\nmachine secret() -> bool8 { true }\n",
-    )
-    .unwrap();
-    std::fs::write(root.join("main.omg"), "machine main() {}\n").unwrap();
-    let entry = root.join("build.omg");
     let source = r#"use {authored}/helper.omg as kit;
 use main.omg as app;
 
@@ -1047,7 +1064,22 @@ machine build(builder: @mutable BuildPlan) {
     machine wrong(builder: @mutable BuildPlan) { builder.product = BuildProduct::Application { name: "wrong" }; }
 }
 "#;
-    std::fs::write(&entry, source).unwrap();
+    let temp = write_temp_project(
+        "supplied-build-library",
+        &[
+            (
+                "app/implementation/build.omg",
+                r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "library" }; }"#,
+            ),
+            (
+                "app/implementation/helper.omg",
+                "public machine visible() -> bool8 { true }\nmachine secret() -> bool8 { true }\n",
+            ),
+            ("app/main.omg", "machine main() {}\n"),
+            ("app/build.omg", source),
+        ],
+    );
+    let entry = temp.path().join("app/build.omg");
     let libraries = [BuildLibraryRequest {
         max_reach: Default::default(),
         alias: ProjectName::parse("authored").unwrap(),
@@ -1122,26 +1154,11 @@ fn a_build_cannot_call_a_dependency_it_registers_itself() {
     let fixture = fixture_repository::root()
         .join("tests/fixtures/build/fail/build_calls_self_registered_dependency");
     let build = std::fs::read_to_string(fixture.join("build.omg")).unwrap();
-    let project = begin_local_project_preparation(
-        &fixture.join("main.omg"),
-        &[TargetProfile::LinuxX64],
-        true,
-    )
-    .unwrap();
-    let root = project.acquire_root().unwrap();
-    let diagnostics = prepare(
-        PlanningRequest {
-            root: &root.entry_path(),
-            sources: PlanningSources::Captured(root.source_capture()),
-            execution: BuildExecutionInputs::default(),
-            artifact_only: false,
-        },
-        Default::default(),
-        Default::default(),
-    )
-    .err()
-    .expect("a self-registered dependency's import must refuse before the Build runs")
-    .into_diagnostics();
+    let root = acquire_local_root(&fixture.join("main.omg"), TargetProfile::LinuxX64);
+    let diagnostics = prepare_captured(&root.entry_path(), root.source_capture())
+        .err()
+        .expect("a self-registered dependency's import must refuse before the Build runs")
+        .into_diagnostics();
     assert!(
         diagnostics.iter().any(|diagnostic| {
             diagnostic.message
@@ -1179,20 +1196,8 @@ fn authored_queries_describe_the_deferred_product_before_build_returns() {
     configure_library();
     let fixture = fixture_repository::root()
         .join("tests/fixtures/build/pass/product_description_paths_exit/main.omg");
-    let project =
-        begin_local_project_preparation(&fixture, &[TargetProfile::LinuxX64], true).unwrap();
-    let root = project.acquire_root().unwrap();
-    let stage = prepare(
-        PlanningRequest {
-            root: &root.entry_path(),
-            sources: PlanningSources::Captured(root.source_capture()),
-            execution: Default::default(),
-            artifact_only: false,
-        },
-        Default::default(),
-        Default::default(),
-    )
-    .unwrap();
+    let root = acquire_local_root(&fixture, TargetProfile::LinuxX64);
+    let stage = prepare_captured(&root.entry_path(), root.source_capture()).unwrap();
     let mut services = QueryServices::default();
     let returned = interpret(stage, &mut services).unwrap();
     assert!(matches!(
@@ -1215,39 +1220,25 @@ fn provider_queries_reject_data_machines_and_the_satisfied_trait_name() {
     let fixture =
         fixture_repository::root().join("tests/fixtures/build/pass/product_description_paths_exit");
     let build = std::fs::read_to_string(fixture.join("build.omg")).unwrap();
+    let main_source = std::fs::read_to_string(fixture.join("main.omg")).unwrap();
+    let payload = format!(
+        "{}\npublic machine ordinary() {{}}\n",
+        std::fs::read_to_string(fixture.join("payload/payload.omg")).unwrap()
+    );
     for name in ["Provider", "Packet", "ordinary", "Reader"] {
-        let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
-            "provider-role",
-            false,
-        )
-        .unwrap();
-        let root = directory.path();
-        std::fs::create_dir(root.join("payload")).unwrap();
-        std::fs::copy(fixture.join("main.omg"), root.join("main.omg")).unwrap();
-        let payload = std::fs::read_to_string(fixture.join("payload/payload.omg")).unwrap();
-        std::fs::write(
-            root.join("payload/payload.omg"),
-            format!("{payload}\npublic machine ordinary() {{}}\n"),
-        )
-        .unwrap();
         let path = format!("|payload|::{name}");
-        let entry = root.join("build.omg");
-        std::fs::write(&entry, build.replace("|payload|::Provider", &path)).unwrap();
-        let acquired = begin_local_project_preparation(&entry, &[TargetProfile::LinuxX64], true)
-            .unwrap()
-            .acquire_root()
-            .unwrap();
-        let stage = prepare(
-            PlanningRequest {
-                root: &acquired.entry_path(),
-                sources: PlanningSources::Captured(acquired.source_capture()),
-                execution: Default::default(),
-                artifact_only: false,
-            },
-            Default::default(),
-            Default::default(),
-        )
-        .unwrap();
+        let build_source = build.replace("|payload|::Provider", &path);
+        let directory = write_temp_project(
+            "provider-role",
+            &[
+                ("main.omg", &main_source),
+                ("payload/payload.omg", &payload),
+                ("build.omg", &build_source),
+            ],
+        );
+        let entry = directory.path().join("build.omg");
+        let acquired = acquire_local_root(&entry, TargetProfile::LinuxX64);
+        let stage = prepare_captured(&acquired.entry_path(), acquired.source_capture()).unwrap();
         let result = interpret(stage, &mut ProductQueries { root: &acquired });
         if name == "Provider" {
             assert!(result.is_ok(), "the declared provider must be visible");
@@ -1269,15 +1260,12 @@ fn provider_queries_reject_data_machines_and_the_satisfied_trait_name() {
 #[test]
 fn sandbox_standard_output_requires_a_bounded_sink_and_preserves_exact_bytes() {
     configure_library();
-    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let directory = write_temp_project(
         "build-standard-output",
-        false,
-    )
-    .unwrap();
-    let entry = directory.path().join("build.omg");
-    std::fs::write(
-        &entry,
-        r#"use main.omg as product;
+        &[
+            (
+                "build.omg",
+                r#"use main.omg as product;
 use {omega}/language/core/sandbox/streams.omg as sandbox;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "with_output" };
@@ -1286,33 +1274,28 @@ machine build(builder: @mutable BuildPlan) {
     let tail: [u8; 1] = [255u8];
     |sandbox|::SandboxOutput::write(@tail[..]);
 }"#,
-    )
-    .unwrap();
-    std::fs::write(
-        directory.path().join("main.omg"),
-        r#"use {omega}/language/core/sandbox/streams.omg as sandbox;
+            ),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/sandbox/streams.omg as sandbox;
 use {omega}/language/core/authority/process_authority.omg as streams;
 public machine main() reaches |streams|::StandardOutput {
     |sandbox|::SandboxOutput::write("outside the Build");
 }"#,
-    )
-    .unwrap();
-    let project =
-        begin_local_project_preparation(&entry, &[TargetProfile::LinuxX64], true).unwrap();
-    let acquired = project.acquire_root().unwrap();
+            ),
+        ],
+    );
+    let entry = directory.path().join("build.omg");
+    let acquired = acquire_local_root(&entry, TargetProfile::LinuxX64);
     let run = |limit| {
-        let prepared = prepare(
-            PlanningRequest {
-                root: &entry,
-                sources: PlanningSources::Captured(acquired.source_capture()),
-                execution: BuildExecutionInputs {
-                    diagnostic_output_bytes: limit,
-                    ..Default::default()
-                },
-                artifact_only: false,
+        let prepared = prepare_captured_with(
+            &entry,
+            acquired.source_capture(),
+            BuildExecutionInputs {
+                diagnostic_output_bytes: limit,
+                ..Default::default()
             },
-            Default::default(),
-            Default::default(),
+            false,
         )?;
         interpret(prepared, &mut ())
     };
@@ -1340,14 +1323,11 @@ public machine main() reaches |streams|::StandardOutput {
         "{refused:?}"
     );
     let mut stage = run(Some(2)).unwrap();
-    let declaration = acquired.declare_build(stage.returned()).unwrap();
-    let subject = declaration.identity();
-    let ExecutedSourceResolution::Complete(graph) = declaration.resolve().unwrap() else {
-        panic!("stock sandbox operations require no package registration")
-    };
-    let inputs = graph
-        .join_source_result(subject, &mut stage.source_result().unwrap())
-        .unwrap();
+    let inputs = finish_single_package_stage(
+        &acquired,
+        &mut stage,
+        "stock sandbox operations require no package registration",
+    );
     let product = stage.open_product(Some(&inputs)).unwrap();
     assert_eq!(
         product
@@ -1385,13 +1365,15 @@ public machine main() reaches |streams|::StandardOutput {
 #[test]
 fn a_product_reads_source_only_from_the_staging_directory_its_invoker_selected() {
     use package_compilation::build_execution::BuildSnapshotRequest;
-    use platform_custody::temporary_directory::TemporaryDirectory;
 
     configure_library();
-    let root = TemporaryDirectory::create("generated-from-staging", false).unwrap();
     let profile = TargetProfile::LinuxX64;
-    let entry = root.path().join("build.omg");
-    std::fs::write(&entry, r#"
+    let root = write_temp_project(
+        "generated-from-staging",
+        &[
+            (
+                "build.omg",
+                r#"
         use {omega}/build/filesystem.omg as fs;
         use main.omg as app;
         machine build(plan: @mutable BuildPlan) blocks? {
@@ -1399,10 +1381,11 @@ fn a_product_reads_source_only_from_the_staging_directory_its_invoker_selected()
             plan.product = BuildProduct::Application { name: "from_staging" };
             Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
         }
-    "#).unwrap();
-    std::fs::write(
-        root.path().join("main.omg"),
-        r#"
+    "#,
+            ),
+            (
+                "main.omg",
+                r#"
         use generated.omg;
         public machine main() crashes? Trap {
             match |generated|::answer() == 17u32 {
@@ -1413,38 +1396,32 @@ fn a_product_reads_source_only_from_the_staging_directory_its_invoker_selected()
             machine wrong() crashes? Trap { crash Trap; }
         }
     "#,
-    )
-    .unwrap();
-    let project = begin_local_project_preparation(&entry, &[profile], true).unwrap();
-    let acquired = project.acquire_root().unwrap();
+            ),
+        ],
+    );
+    let entry = root.path().join("build.omg");
+    let acquired = acquire_local_root(&entry, profile);
     for selected in [false, true] {
         let mut snapshot = BuildSnapshotRequest::for_activation(false);
         if selected {
             snapshot = snapshot.with_product_source_directory(Vec::new()).unwrap();
         }
-        let prepared = prepare(
-            PlanningRequest {
-                root: &entry,
-                sources: PlanningSources::Captured(acquired.source_capture()),
-                execution: BuildExecutionInputs {
-                    snapshot: Some(snapshot),
-                    ..Default::default()
-                },
-                artifact_only: false,
+        let prepared = prepare_captured_with(
+            &entry,
+            acquired.source_capture(),
+            BuildExecutionInputs {
+                snapshot: Some(snapshot),
+                ..Default::default()
             },
-            Default::default(),
-            Default::default(),
+            false,
         )
         .unwrap();
         let mut stage = interpret(prepared, &mut ()).unwrap();
-        let declaration = acquired.declare_build(stage.returned()).unwrap();
-        let subject = declaration.identity();
-        let ExecutedSourceResolution::Complete(graph) = declaration.resolve().unwrap() else {
-            panic!("the application registers no dependencies");
-        };
-        let inputs = graph
-            .join_source_result(subject, &mut stage.source_result().unwrap())
-            .unwrap();
+        let inputs = finish_single_package_stage(
+            &acquired,
+            &mut stage,
+            "the application registers no dependencies",
+        );
         let result = stage.open_product(Some(&inputs));
         if selected {
             let product = result.unwrap();
@@ -1479,84 +1456,54 @@ fn a_product_reads_source_only_from_the_staging_directory_its_invoker_selected()
     }
 }
 
+fn native_export_build(product_expr: &str, body: &str) -> String {
+    format!(
+        "use {{omega}}/language/core/process/external_binding.omg as native;\n\n\
+         machine build(builder: @mutable BuildPlan) {{\n\
+             builder.product = {product_expr};\n\
+             {body}\n\
+         }}\n"
+    )
+}
+
 #[test]
 fn shared_library_product_records_typed_foreign_exports_and_rejects_invalid_locators() {
     use semantic_vocabulary::ForeignExportCandidate;
 
     configure_library();
     let evaluate_single_build = |source: &str| {
-        let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
+        evaluate_single_build_for_target(
             "shared-library-build-eval",
-            false,
+            TargetProfile::WindowsX64,
+            source,
         )
-        .unwrap();
-        let root = temp.path().join("build.omg");
-        std::fs::write(&root, source).unwrap();
-        let project = begin_local_project_preparation(&root, &[TargetProfile::WindowsX64], true)
-            .map_err(|error| format!("{error:?}"))?;
-        let acquired = project
-            .acquire_root()
-            .map_err(|error| format!("{error:?}"))?;
-        let prepared = prepare(
-            PlanningRequest {
-                root: &acquired.entry_path(),
-                sources: PlanningSources::Captured(acquired.source_capture()),
-                execution: BuildExecutionInputs::default(),
-                artifact_only: false,
-            },
-            Default::default(),
-            Default::default(),
-        )
-        .map_err(|error| format!("{error:?}"))?;
-        interpret(prepared, &mut ())
-            .map_err(|error| format!("{error:?}"))?
-            .complete(None)
-            .map_err(|error| format!("{error:?}"))
     };
 
-    let build_source = r#"
-use {omega}/language/core/process/external_binding.omg as native;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::SharedLibrary { name: "audio_plugin" };
-    Build::export_native::<Plugin::clap_entry>(
+    let build_source = native_export_build(
+        r#"BuildProduct::SharedLibrary { name: "audio_plugin" }"#,
+        r#"Build::export_native::<Plugin::clap_entry>(
         builder,
         windows_x86_64,
-        |native|::ForeignExport::PeByName {
-            export: "clap_entry",
-            section: "",
-        },
+        |native|::ForeignExport::PeByName { export: "clap_entry", section: "" },
     );
     Build::export_native::<Plugin::get_factory>(
         builder,
         windows_x86_64,
-        |native|::ForeignExport::PeByOrdinal {
-            ordinal: 7u16,
-            export: "GetPluginFactory",
-            section: ".text",
-        },
+        |native|::ForeignExport::PeByOrdinal { ordinal: 7u16, export: "GetPluginFactory", section: ".text" },
     );
     Build::export_native::<Plugin::clap_entry>(
         builder,
         linux_x86_64,
-        |native|::ForeignExport::ElfVersioned {
-            symbol: "clap_entry",
-            version: "",
-            section: ".data.rel.ro",
-        },
+        |native|::ForeignExport::ElfVersioned { symbol: "clap_entry", version: "", section: ".data.rel.ro" },
     );
     Build::export_native::<Plugin::clap_entry>(
         builder,
         macos_arm64,
-        |native|::ForeignExport::MachOSymbol {
-            symbol: "_clap_entry",
-            section: "",
-        },
+        |native|::ForeignExport::MachOSymbol { symbol: "_clap_entry", section: "" },
+    );"#,
     );
-}
-"#;
     let evaluated =
-        evaluate_single_build(build_source).expect("valid SharedLibrary Build evaluates");
+        evaluate_single_build(&build_source).expect("valid SharedLibrary Build evaluates");
     let Some(BuildDeclaration::SharedLibrary(library)) =
         evaluated.configuration.project_declaration.as_ref()
     else {
@@ -1597,104 +1544,38 @@ machine build(builder: @mutable BuildPlan) {
         }
     );
 
-    // Negative twin 1: empty PeByName export name rejects.
-    let bad_empty_name = r#"
-use {omega}/language/core/process/external_binding.omg as native;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::SharedLibrary { name: "audio_plugin" };
-    Build::export_native::<Plugin::clap_entry>(
-        builder,
-        windows_x86_64,
-        |native|::ForeignExport::PeByName {
-            export: "",
-            section: "",
-        },
-    );
-}
-"#;
-    assert!(evaluate_single_build(bad_empty_name).is_err());
-
-    // Negative twin 2: zero PeByOrdinal ordinal rejects.
-    let bad_zero_ordinal = r#"
-use {omega}/language/core/process/external_binding.omg as native;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::SharedLibrary { name: "audio_plugin" };
-    Build::export_native::<Plugin::get_factory>(
-        builder,
-        windows_x86_64,
-        |native|::ForeignExport::PeByOrdinal {
-            ordinal: 0u16,
-            export: "",
-            section: "",
-        },
-    );
-}
-"#;
-    assert!(evaluate_single_build(bad_zero_ordinal).is_err());
-
-    // Negative twin 3: Build::export_native on a Package product rejects.
-    let bad_package_role = r#"
-use {omega}/language/core/process/external_binding.omg as native;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Package { name: "not_a_dll" };
-    Build::export_native::<Plugin::clap_entry>(
-        builder,
-        windows_x86_64,
-        |native|::ForeignExport::PeByName {
-            export: "clap_entry",
-            section: "",
-        },
-    );
-}
-"#;
-    assert!(evaluate_single_build(bad_package_role).is_err());
-
-    // Negative twin 4: mismatched target format (PE locator on Linux target) rejects.
-    let bad_target_format = r#"
-use {omega}/language/core/process/external_binding.omg as native;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::SharedLibrary { name: "audio_plugin" };
-    Build::export_native::<Plugin::clap_entry>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignExport::PeByName {
-            export: "clap_entry",
-            section: "",
-        },
-    );
-}
-"#;
-    assert!(evaluate_single_build(bad_target_format).is_err());
-
-    // Negative twin 5: duplicate export symbol name on the same target rejects.
-    let bad_duplicate_symbol = r#"
-use {omega}/language/core/process/external_binding.omg as native;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::SharedLibrary { name: "audio_plugin" };
-    Build::export_native::<Plugin::a>(
-        builder,
-        windows_x86_64,
-        |native|::ForeignExport::PeByName {
-            export: "dup_sym",
-            section: "",
-        },
-    );
-    Build::export_native::<Plugin::b>(
-        builder,
-        windows_x86_64,
-        |native|::ForeignExport::PeByName {
-            export: "dup_sym",
-            section: "",
-        },
-    );
-}
-"#;
-    assert!(evaluate_single_build(bad_duplicate_symbol).is_err());
+    let shared_lib = r#"BuildProduct::SharedLibrary { name: "audio_plugin" }"#;
+    let invalid_cases = [
+        // Negative twin 1: empty PeByName export name rejects.
+        (
+            shared_lib,
+            r#"Build::export_native::<Plugin::clap_entry>(builder, windows_x86_64, |native|::ForeignExport::PeByName { export: "", section: "" });"#,
+        ),
+        // Negative twin 2: zero PeByOrdinal ordinal rejects.
+        (
+            shared_lib,
+            r#"Build::export_native::<Plugin::get_factory>(builder, windows_x86_64, |native|::ForeignExport::PeByOrdinal { ordinal: 0u16, export: "", section: "" });"#,
+        ),
+        // Negative twin 3: Build::export_native on a Package product rejects.
+        (
+            r#"BuildProduct::Package { name: "not_a_dll" }"#,
+            r#"Build::export_native::<Plugin::clap_entry>(builder, windows_x86_64, |native|::ForeignExport::PeByName { export: "clap_entry", section: "" });"#,
+        ),
+        // Negative twin 4: mismatched target format (PE locator on Linux target) rejects.
+        (
+            shared_lib,
+            r#"Build::export_native::<Plugin::clap_entry>(builder, linux_x86_64, |native|::ForeignExport::PeByName { export: "clap_entry", section: "" });"#,
+        ),
+        // Negative twin 5: duplicate export symbol name on the same target rejects.
+        (
+            shared_lib,
+            r#"Build::export_native::<Plugin::a>(builder, windows_x86_64, |native|::ForeignExport::PeByName { export: "dup_sym", section: "" });
+               Build::export_native::<Plugin::b>(builder, windows_x86_64, |native|::ForeignExport::PeByName { export: "dup_sym", section: "" });"#,
+        ),
+    ];
+    for (product_expr, body) in invalid_cases {
+        assert!(evaluate_single_build(&native_export_build(product_expr, body)).is_err());
+    }
 }
 
 #[test]
@@ -1702,43 +1583,12 @@ fn wasm_foreign_locators_validate_and_reject_mismatched_targets() {
     use semantic_vocabulary::{ForeignExportCandidate, ForeignLocatorCandidate};
 
     configure_library();
-    let evaluate_for_target = |target: TargetProfile, source: &str| -> Result<_, String> {
-        let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
-            "wasm-locator-build-eval",
-            false,
-        )
-        .unwrap();
-        let root = temp.path().join("build.omg");
-        std::fs::write(&root, source).unwrap();
-        let project = begin_local_project_preparation(&root, &[target], true)
-            .map_err(|error| format!("{error:?}"))?;
-        let acquired = project
-            .acquire_root()
-            .map_err(|error| format!("{error:?}"))?;
-        let prepared = prepare(
-            PlanningRequest {
-                root: &acquired.entry_path(),
-                sources: PlanningSources::Captured(acquired.source_capture()),
-                execution: BuildExecutionInputs::default(),
-                artifact_only: false,
-            },
-            Default::default(),
-            Default::default(),
-        )
-        .map_err(|error| format!("{error:?}"))?;
-        interpret(prepared, &mut ())
-            .map_err(|error| format!("{error:?}"))?
-            .complete(None)
-            .map_err(|error| format!("{error:?}"))
-    };
+    let wasm_lib = r#"BuildProduct::SharedLibrary { name: "wasm_plugin" }"#;
 
     // Positive: WasmExport and WasmImport succeed on Wasm targets.
-    let valid_wasm = r#"
-use {omega}/language/core/process/external_binding.omg as native;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::SharedLibrary { name: "wasm_plugin" };
-    Build::export_native::<Plugin::run>(
+    let valid_wasm = native_export_build(
+        wasm_lib,
+        r#"Build::export_native::<Plugin::run>(
         builder,
         wasm32_wasi,
         |native|::ForeignExport::WasmExport { name: "run" },
@@ -1747,16 +1597,16 @@ machine build(builder: @mutable BuildPlan) {
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::WasmImport {
-                module: "env",
-                name: "log",
-            },
+            import: |native|::DllImport::WasmImport { module: "env", name: "log" },
         },
+    );"#,
     );
-}
-"#;
-    let evaluated = evaluate_for_target(TargetProfile::Wasm32Wasi, valid_wasm)
-        .expect("valid WasmExport and WasmImport evaluate on Wasm targets");
+    let evaluated = evaluate_single_build_for_target(
+        "wasm-locator-build-eval",
+        TargetProfile::Wasm32Wasi,
+        &valid_wasm,
+    )
+    .expect("valid WasmExport and WasmImport evaluate on Wasm targets");
     assert_eq!(
         evaluated.configuration.native_export_requests[0].locator,
         ForeignExportCandidate::WasmExport {
@@ -1771,54 +1621,32 @@ machine build(builder: @mutable BuildPlan) {
         })
     );
 
-    // Negative twin 1: empty WasmExport name rejects.
-    let empty_export = r#"
-use {omega}/language/core/process/external_binding.omg as native;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::SharedLibrary { name: "wasm_plugin" };
-    Build::export_native::<Plugin::run>(
-        builder,
-        wasm32_wasi,
-        |native|::ForeignExport::WasmExport { name: "" },
-    );
-}
-"#;
-    assert!(evaluate_for_target(TargetProfile::Wasm32Wasi, empty_export).is_err());
-
-    // Negative twin 2: WasmExport on non-Wasm target rejects.
-    let wasm_on_linux = r#"
-use {omega}/language/core/process/external_binding.omg as native;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::SharedLibrary { name: "wasm_plugin" };
-    Build::export_native::<Plugin::run>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignExport::WasmExport { name: "run" },
-    );
-}
-"#;
-    assert!(evaluate_for_target(TargetProfile::LinuxX64, wasm_on_linux).is_err());
-
-    // Negative twin 3: ELF locator on Wasm target rejects.
-    let elf_on_wasm = r#"
-use {omega}/language/core/process/external_binding.omg as native;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::SharedLibrary { name: "wasm_plugin" };
-    Build::export_native::<Plugin::run>(
-        builder,
-        wasm32_wasi,
-        |native|::ForeignExport::ElfVersioned {
-            symbol: "run",
-            version: "",
-            section: "",
-        },
-    );
-}
-"#;
-    assert!(evaluate_for_target(TargetProfile::Wasm32Wasi, elf_on_wasm).is_err());
+    for (target, body) in [
+        // Negative twin 1: empty WasmExport name rejects.
+        (
+            TargetProfile::Wasm32Wasi,
+            r#"Build::export_native::<Plugin::run>(builder, wasm32_wasi, |native|::ForeignExport::WasmExport { name: "" });"#,
+        ),
+        // Negative twin 2: WasmExport on non-Wasm target rejects.
+        (
+            TargetProfile::LinuxX64,
+            r#"Build::export_native::<Plugin::run>(builder, linux_x86_64, |native|::ForeignExport::WasmExport { name: "run" });"#,
+        ),
+        // Negative twin 3: ELF locator on Wasm target rejects.
+        (
+            TargetProfile::Wasm32Wasi,
+            r#"Build::export_native::<Plugin::run>(builder, wasm32_wasi, |native|::ForeignExport::ElfVersioned { symbol: "run", version: "", section: "" });"#,
+        ),
+    ] {
+        assert!(
+            evaluate_single_build_for_target(
+                "wasm-locator-build-eval",
+                target,
+                &native_export_build(wasm_lib, body),
+            )
+            .is_err()
+        );
+    }
 }
 
 #[test]
@@ -1900,22 +1728,20 @@ fn bound_program_entries_partition_mixed_width_check_targets() {
 #[test]
 fn cpu_feature_queries_fold_for_each_deployment() {
     configure_library();
-    let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let temp = write_temp_project(
         "deployment_queries",
-        false,
-    )
-    .unwrap();
+        &[
+            (
+                "build.omg",
+                include_str!("fixtures/cpu_features/positive/deployments/build.omg"),
+            ),
+            (
+                "main.omg",
+                include_str!("fixtures/cpu_features/positive/deployments/main.omg"),
+            ),
+        ],
+    );
     let build_path = temp.path().join("build.omg");
-    std::fs::write(
-        &build_path,
-        include_str!("fixtures/cpu_features/positive/deployments/build.omg"),
-    )
-    .unwrap();
-    std::fs::write(
-        temp.path().join("main.omg"),
-        include_str!("fixtures/cpu_features/positive/deployments/main.omg"),
-    )
-    .unwrap();
     let profiles = [TargetProfile::WindowsX64, TargetProfile::LinuxX64];
     let product = package_manager::project::open_product(
         &build_path,
@@ -1965,43 +1791,23 @@ fn cpu_feature_queries_fold_for_each_deployment() {
     }
 }
 
+fn publish_product_stage<'a>(
+    stage: project_build::ProductStage<'a>,
+) -> Result<project_build::PublishedProduct<'a>, Vec<diagnostics::Diagnostic>> {
+    let mut advisories = Vec::new();
+    let mut declaration_usage = source_compiler::DeclarationUsageAdvisories::default();
+    let mut timings = source_compiler::CompileTimings::default();
+    stage.publish(&mut advisories, &mut declaration_usage, &mut timings)
+}
+
 #[test]
 fn real_named_build_omg_publishes_via_side_table_checked_source() {
     let target = TargetProfile::host();
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(4)
-        .unwrap()
-        .to_path_buf();
-    let _ = package_compilation::toolchain_library::configure(&root.join("source/library"));
-    let path = root.join("samples/spec/language/saturating_integer_arithmetic/build.omg");
-    let acquired =
-        package_manager::operations::begin_local_project_preparation(&path, &[target], true)
-            .unwrap()
-            .acquire_root()
-            .unwrap();
-    let prepared = prepare(
-        PlanningRequest {
-            root: &path,
-            sources: PlanningSources::Captured(acquired.source_capture()),
-            execution: Default::default(),
-            artifact_only: false,
-        },
-        Default::default(),
-        Default::default(),
-    )
-    .unwrap();
-    let mut stage = interpret(prepared, &mut ()).unwrap();
-    let declaration = acquired.declare_build(stage.returned()).unwrap();
-    let subject = declaration.identity();
-    let package_manager::resolution::source::ExecutedSourceResolution::Complete(graph) =
-        declaration.resolve().unwrap()
-    else {
-        panic!("expected single-package sample graph");
-    };
-    let mut sr = stage.source_result().unwrap();
-    let inputs = graph.join_source_result(subject, &mut sr).unwrap();
-    let product = stage.open_product(Some(&inputs)).unwrap();
+    configure_library();
+    let path = fixture_repository::root()
+        .join("samples/spec/language/saturating_integer_arithmetic/build.omg");
+    let product =
+        open_single_package_product(&path, target, "expected single-package sample graph");
     let pstage = product.product_stage(&[target]).unwrap();
     let mut st_timings = source_compiler::CompileTimings::default();
     let compiled =
@@ -2031,17 +1837,12 @@ fn real_named_build_omg_publishes_via_side_table_checked_source() {
         "named build.omg side-table Psi should carry CallingPolicyRequest"
     );
     let mut check_timings = source_compiler::CompileTimings::default();
-    let checked = pstage
+    pstage
         .check_targets(&[target], None, &mut check_timings)
-        .expect("named build.omg sample should pass ProductStage::check_targets");
-    checked
+        .expect("named build.omg sample should pass ProductStage::check_targets")
         .for_target(target)
         .expect("named build.omg target row should pass");
-    let mut pub_adv = Vec::new();
-    let mut pub_usage = source_compiler::DeclarationUsageAdvisories::default();
-    let mut pub_timings = source_compiler::CompileTimings::default();
-    let published = pstage
-        .publish(&mut pub_adv, &mut pub_usage, &mut pub_timings)
+    let published = publish_product_stage(pstage)
         .expect("named build.omg sample should publish via side tables");
     assert!(
         matches!(
@@ -2054,13 +1855,9 @@ fn real_named_build_omg_publishes_via_side_table_checked_source() {
 
 #[test]
 fn cross_target_named_build_omg_publishes_via_side_table_checked_source() {
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(4)
-        .unwrap()
-        .to_path_buf();
-    let _ = package_compilation::toolchain_library::configure(&root.join("source/library"));
-    let path = root.join("samples/spec/language/saturating_integer_arithmetic/build.omg");
+    configure_library();
+    let path = fixture_repository::root()
+        .join("samples/spec/language/saturating_integer_arithmetic/build.omg");
     for target in [
         TargetProfile::LinuxX64,
         TargetProfile::LinuxArm64,
@@ -2069,46 +1866,21 @@ fn cross_target_named_build_omg_publishes_via_side_table_checked_source() {
         TargetProfile::WindowsX64,
         TargetProfile::WindowsArm64,
     ] {
-        let acquired =
-            package_manager::operations::begin_local_project_preparation(&path, &[target], true)
-                .unwrap()
-                .acquire_root()
-                .unwrap();
-        let prepared = prepare(
-            PlanningRequest {
-                root: &path,
-                sources: PlanningSources::Captured(acquired.source_capture()),
-                execution: Default::default(),
-                artifact_only: false,
-            },
-            Default::default(),
-            Default::default(),
-        )
-        .unwrap();
-        let mut stage = interpret(prepared, &mut ()).unwrap();
-        let declaration = acquired.declare_build(stage.returned()).unwrap();
-        let subject = declaration.identity();
-        let ExecutedSourceResolution::Complete(graph) = declaration.resolve().unwrap() else {
-            panic!("expected single-package sample graph for {target:?}");
-        };
-        let mut sr = stage.source_result().unwrap();
-        let inputs = graph.join_source_result(subject, &mut sr).unwrap();
-        let product = stage.open_product(Some(&inputs)).unwrap();
+        let product = open_single_package_product(
+            &path,
+            target,
+            &format!("expected single-package sample graph for {target:?}"),
+        );
         let pstage = product.product_stage(&[target]).unwrap();
         let mut check_timings = source_compiler::CompileTimings::default();
-        let checked = pstage
+        pstage
             .check_targets(&[target], None, &mut check_timings)
             .unwrap_or_else(|diags| {
                 panic!("target {target:?} should pass ProductStage::check_targets: {diags:?}")
-            });
-        checked
+            })
             .for_target(target)
             .unwrap_or_else(|diags| panic!("target {target:?} row should pass: {diags:?}"));
-        let mut pub_adv = Vec::new();
-        let mut pub_usage = source_compiler::DeclarationUsageAdvisories::default();
-        let mut pub_timings = source_compiler::CompileTimings::default();
-        let published = pstage
-            .publish(&mut pub_adv, &mut pub_usage, &mut pub_timings)
+        let published = publish_product_stage(pstage)
             .unwrap_or_else(|diags| panic!("target {target:?} should publish: {diags:?}"));
         let program = published
             .program(target, Vec::new())
@@ -2129,12 +1901,8 @@ fn cross_target_named_build_omg_publishes_via_side_table_checked_source() {
 #[test]
 fn boundary_provider_and_float_comparison_publish_via_side_table_checked_source() {
     let target = TargetProfile::host();
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(4)
-        .unwrap()
-        .to_path_buf();
-    let _ = package_compilation::toolchain_library::configure(&root.join("source/library"));
+    configure_library();
+    let root = fixture_repository::root();
 
     for (rel_path, expect_provider_selections) in [
         (
@@ -2147,37 +1915,13 @@ fn boundary_provider_and_float_comparison_publish_via_side_table_checked_source(
         ),
     ] {
         let path = root.join(rel_path);
-        let acquired =
-            package_manager::operations::begin_local_project_preparation(&path, &[target], true)
-                .unwrap()
-                .acquire_root()
-                .unwrap();
-        let prepared = prepare(
-            PlanningRequest {
-                root: &path,
-                sources: PlanningSources::Captured(acquired.source_capture()),
-                execution: Default::default(),
-                artifact_only: false,
-            },
-            Default::default(),
-            Default::default(),
-        )
-        .unwrap();
-        let mut stage = interpret(prepared, &mut ()).unwrap();
-        let declaration = acquired.declare_build(stage.returned()).unwrap();
-        let subject = declaration.identity();
-        let ExecutedSourceResolution::Complete(graph) = declaration.resolve().unwrap() else {
-            panic!("expected single-package sample graph for {rel_path}");
-        };
-        let mut sr = stage.source_result().unwrap();
-        let inputs = graph.join_source_result(subject, &mut sr).unwrap();
-        let product = stage.open_product(Some(&inputs)).unwrap();
+        let product = open_single_package_product(
+            &path,
+            target,
+            &format!("expected single-package sample graph for {rel_path}"),
+        );
         let pstage = product.product_stage(&[target]).unwrap();
-        let mut pub_adv = Vec::new();
-        let mut pub_usage = source_compiler::DeclarationUsageAdvisories::default();
-        let mut pub_timings = source_compiler::CompileTimings::default();
-        let published = pstage
-            .publish(&mut pub_adv, &mut pub_usage, &mut pub_timings)
+        let published = publish_product_stage(pstage)
             .unwrap_or_else(|diags| panic!("{rel_path} should publish: {diags:?}"));
         let program = published
             .program(target, Vec::new())
@@ -2211,12 +1955,8 @@ fn boundary_provider_and_float_comparison_publish_via_side_table_checked_source(
 #[ignore = "25-sample live Build+Product side-table hit-rate probe"]
 fn probe_25_samples_side_table_hit_rate() {
     let target = TargetProfile::host();
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(4)
-        .unwrap()
-        .to_path_buf();
-    let _ = package_compilation::toolchain_library::configure(&root.join("source/library"));
+    configure_library();
+    let root = fixture_repository::root();
 
     let mut build_files = Vec::new();
     let lang_root = root.join("samples/spec/language");
@@ -2265,7 +2005,7 @@ fn probe_25_samples_side_table_hit_rate() {
 
     for path in &selected {
         let rel = path
-            .strip_prefix(&root)
+            .strip_prefix(root)
             .unwrap_or(path)
             .display()
             .to_string();
@@ -2282,16 +2022,7 @@ fn probe_25_samples_side_table_hit_rate() {
                 continue;
             }
         };
-        let prepared = match prepare(
-            PlanningRequest {
-                root: path,
-                sources: PlanningSources::Captured(acquired.source_capture()),
-                execution: Default::default(),
-                artifact_only: false,
-            },
-            Default::default(),
-            Default::default(),
-        ) {
+        let prepared = match prepare_captured(path, acquired.source_capture()) {
             Ok(opened_project) => opened_project,
             Err(err) => {
                 eprintln!("[PREPARE_ERR] {rel}: {err:?}");
@@ -2378,10 +2109,7 @@ fn probe_25_samples_side_table_hit_rate() {
         {
             prod_check_ok += 1;
         }
-        let mut pub_adv = Vec::new();
-        let mut pub_usage = source_compiler::DeclarationUsageAdvisories::default();
-        let mut pub_timings = source_compiler::CompileTimings::default();
-        if let Ok(published) = pstage.publish(&mut pub_adv, &mut pub_usage, &mut pub_timings) {
+        if let Ok(published) = publish_product_stage(pstage) {
             prod_publish_ok += 1;
             match published.program(target, Vec::new()) {
                 Ok(compiler::Program::SideTableCheckedSource { .. }) => prod_program_st += 1,
@@ -2412,46 +2140,27 @@ fn build_receiver_facet_calls_apply_optimizations_report_and_log() {
 
     configure_library();
     let evaluate = |build_body: &str, prefix: &str| {
-        let temp = platform_custody::temporary_directory::TemporaryDirectory::create(prefix, false)
-            .unwrap();
-        std::fs::write(temp.path().join("main.omg"), "public machine main() {}\n").unwrap();
+        let build_source = format!(
+            "use main.omg as app;\n\
+             machine build(builder: @mutable BuildPlan) {{\n\
+                 builder.product = BuildProduct::Application {{ name: \"receiver_opts\" }};\n\
+                 Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);\n\
+                 {build_body}\n\
+             }}\n"
+        );
+        let temp = write_temp_project(
+            prefix,
+            &[
+                ("main.omg", "public machine main() {}\n"),
+                ("build.omg", &build_source),
+            ],
+        );
         let build_path = temp.path().join("build.omg");
-        std::fs::write(
+        let product = open_single_package_product(
             &build_path,
-            format!(
-                "use main.omg as app;\n\
-                 machine build(builder: @mutable BuildPlan) {{\n\
-                     builder.product = BuildProduct::Application {{ name: \"receiver_opts\" }};\n\
-                     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);\n\
-                     {build_body}\n\
-                 }}\n"
-            ),
-        )
-        .unwrap();
-        let project =
-            begin_local_project_preparation(&build_path, &[TargetProfile::LinuxX64], true).unwrap();
-        let acquired = project.acquire_root().unwrap();
-        let prepared = prepare(
-            PlanningRequest {
-                root: &build_path,
-                sources: PlanningSources::Captured(acquired.source_capture()),
-                execution: BuildExecutionInputs::default(),
-                artifact_only: false,
-            },
-            Default::default(),
-            Default::default(),
-        )
-        .unwrap();
-        let mut stage = interpret(prepared, &mut ()).unwrap();
-        let declaration = acquired.declare_build(stage.returned()).unwrap();
-        let subject = declaration.identity();
-        let ExecutedSourceResolution::Complete(graph) = declaration.resolve().unwrap() else {
-            panic!("stock build requires no external dependencies");
-        };
-        let inputs = graph
-            .join_source_result(subject, &mut stage.source_result().unwrap())
-            .unwrap();
-        let product = stage.open_product(Some(&inputs)).unwrap();
+            TargetProfile::LinuxX64,
+            "stock build requires no external dependencies",
+        );
         let configuration = &product.evaluated().configuration;
         (
             configuration.settings.optimizations.clone(),
@@ -2503,25 +2212,19 @@ fn build_receiver_facet_calls_apply_optimizations_report_and_log() {
 fn build_receiver_facet_calls_enforce_mutability_and_argument_types() {
     configure_library();
     let expect_refused = |build_source: &str, prefix: &str, reason: &str| {
-        let temp = platform_custody::temporary_directory::TemporaryDirectory::create(prefix, false)
-            .unwrap();
-        std::fs::write(temp.path().join("main.omg"), "public machine main() {}\n").unwrap();
-        let build_path = temp.path().join("build.omg");
-        std::fs::write(&build_path, build_source).unwrap();
-        let project =
-            begin_local_project_preparation(&build_path, &[TargetProfile::LinuxX64], true).unwrap();
-        let acquired = project.acquire_root().unwrap();
-        let result = prepare(
-            PlanningRequest {
-                root: &build_path,
-                sources: PlanningSources::Captured(acquired.source_capture()),
-                execution: BuildExecutionInputs::default(),
-                artifact_only: false,
-            },
-            Default::default(),
-            Default::default(),
+        let temp = write_temp_project(
+            prefix,
+            &[
+                ("main.omg", "public machine main() {}\n"),
+                ("build.omg", build_source),
+            ],
         );
-        assert!(result.is_err(), "{reason}");
+        let build_path = temp.path().join("build.omg");
+        let acquired = acquire_local_root(&build_path, TargetProfile::LinuxX64);
+        assert!(
+            prepare_captured(&build_path, acquired.source_capture()).is_err(),
+            "{reason}"
+        );
     };
 
     for operation in [

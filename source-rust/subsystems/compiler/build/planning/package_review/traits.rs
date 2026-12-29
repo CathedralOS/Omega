@@ -1,7 +1,10 @@
 // Projects public traits and non-opaque, non-boundary public conformances into fail-closed review shapes.
 use super::{
     callables,
-    declarations::{nominal_identity_from_parts, unavailable},
+    declarations::{
+        collect_type_and_const_parameters, declaration_nominal_identity, selected_file_at,
+        service_trait_nominal_identity, unavailable, unique_root_item_for_symbol,
+    },
 };
 use application_identity::type_identity::{
     encoding::{atom, compound},
@@ -41,83 +44,43 @@ pub(super) fn trait_shape(
         return Err(incomplete());
     }
     let raw_parameters = syntax.items.type_parameters(definition.type_parameters);
-    let mut type_parameters = Vec::with_capacity(raw_parameters.len());
-    for parameter in raw_parameters {
-        let kind = match parameter.kind {
-            TypeParameterKind::Type => PackagePolicyTypeParameterKind::Type,
-            TypeParameterKind::Const { type_reference } => {
-                let canonical = callables::declared_type(
-                    declarations,
-                    files,
-                    type_reference,
-                    Some(&identity.path),
-                )?;
-                PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity { canonical })
-            }
-            TypeParameterKind::Implementation
-            | TypeParameterKind::Value { .. }
-            | TypeParameterKind::Proof { .. }
-            | TypeParameterKind::Machine { .. }
-            | TypeParameterKind::Proposition { .. }
-            | TypeParameterKind::SomeType => return Err(incomplete()),
-        };
-        type_parameters.push(PackagePolicyTypeParameter {
-            kind,
-            bounds: PackageReviewDataProperties {
-                multiplicity: parameter.bounds.multiplicity,
-            },
-        });
-    }
+    let type_parameters = collect_type_and_const_parameters(
+        declarations,
+        files,
+        raw_parameters,
+        &identity.path,
+        &incomplete,
+    )?;
     let mut parents = Vec::new();
     for &parent_ref in syntax
         .type_references
         .type_reference_handles(definition.parents)
     {
-        let argument_refs = match syntax.type_references.type_reference(parent_ref) {
-            TypeReferenceNode::Generic {
-                lifetime_arguments,
-                arguments,
-                ..
-            } => {
-                if !lifetime_arguments.is_empty() {
-                    return Err(incomplete());
-                }
-                syntax.type_references.type_reference_handles(*arguments)
+        let argument_refs = if let TypeReferenceNode::Generic {
+            lifetime_arguments,
+            arguments,
+            ..
+        } = syntax.type_references.type_reference(parent_ref)
+        {
+            if !lifetime_arguments.is_empty() {
+                return Err(incomplete());
             }
-            TypeReferenceNode::Reference { .. }
-            | TypeReferenceNode::Constrained { .. }
-            | TypeReferenceNode::FixedArray { .. }
-            | TypeReferenceNode::Slice { .. }
-            | TypeReferenceNode::StaticSelection(_)
-            | TypeReferenceNode::ConstructorCarrier(_)
-            | TypeReferenceNode::Callable { .. }
-            | TypeReferenceNode::ConstExpression(_)
-            | TypeReferenceNode::Named(_)
-            | TypeReferenceNode::SomeOpening(_)
-            | TypeReferenceNode::Unit => &[][..],
+            syntax.type_references.type_reference_handles(*arguments)
+        } else {
+            &[][..]
         };
         let parent_symbol = declarations
             .syntax
             .resolved
             .type_symbol(&declarations.syntax.dense_index, parent_ref)
             .ok_or_else(incomplete)?;
-        let mut owners = syntax.root_item_handles().iter().copied().filter(|&item| {
-            declarations
-                .syntax
-                .resolved
-                .item_symbol(&declarations.syntax.dense_index, item)
-                == Some(parent_symbol)
-        });
-        let (Some(parent_handle), None) = (owners.next(), owners.next()) else {
-            return Err(incomplete());
-        };
+        let parent_handle = unique_root_item_for_symbol(declarations, parent_symbol.raw())
+            .ok_or_else(incomplete)?;
         let Item::Trait(parent_trait) = syntax.root_item(parent_handle) else {
             return Err(incomplete());
         };
-        let parent_file = files
-            .file_at(parent_trait.name.source_span())
-            .filter(|file| files.source_is_selected(file.source_id))
-            .ok_or_else(incomplete)?;
+        let parent_file =
+            selected_file_at(files, parent_trait.name.source_span()).ok_or_else(incomplete)?;
         if !parent_trait.is_public && !parent_file.origin.is_toolchain() {
             return Err(unavailable(format!(
                 "private declaration `{}` in the public trait of `{}`",
@@ -125,16 +88,8 @@ pub(super) fn trait_shape(
                 identity.path
             )));
         }
-        let parent_path = format!(
-            "{}::{}",
-            parent_file.logical_filename().map_err(unavailable)?,
-            parent_trait.name.as_str(syntax)
-        );
-        let parent_identity = nominal_identity_from_parts(
-            parent_file,
-            &parent_path,
-            files.toolchain_source_identities().map_err(unavailable)?,
-        )?;
+        let parent_identity =
+            declaration_nominal_identity(files, parent_file, parent_trait.name.as_str(syntax))?;
         let mut arguments = Vec::with_capacity(argument_refs.len());
         for &arg_ref in argument_refs {
             let canonical =
@@ -200,40 +155,19 @@ pub(crate) fn project_static_type_parameter(
 ) -> Result<PackagePolicyTypeParameter, Vec<Diagnostic>> {
     let syntax = &declarations.syntax.ast;
     let resolved_syntax = &declarations.syntax;
-    let nominal_contract = |owner_trait_sym,
+    let nominal_contract = |owner_trait_raw: u32,
                             method_ordinal: u32,
                             trait_arguments: &[TypeReferenceHandle]|
      -> Result<PackagePolicyTypeParameterKind, Vec<Diagnostic>> {
-        let mut matches = syntax
-            .root_item_handles()
-            .iter()
-            .copied()
-            .filter(|&handle| {
-                resolved_syntax
-                    .resolved
-                    .item_symbol(&resolved_syntax.dense_index, handle)
-                    == Some(owner_trait_sym)
-            });
-        let (Some(trait_handle), None) = (matches.next(), matches.next()) else {
-            return Err(incomplete());
-        };
+        let trait_handle =
+            unique_root_item_for_symbol(declarations, owner_trait_raw).ok_or_else(incomplete)?;
         let Item::Trait(callback_trait) = syntax.root_item(trait_handle) else {
             return Err(incomplete());
         };
-        let callback_file = files
-            .file_at(callback_trait.name.source_span())
-            .filter(|file| files.source_is_selected(file.source_id))
-            .ok_or_else(incomplete)?;
-        let callback_trait_path = format!(
-            "{}::{}",
-            callback_file.logical_filename().map_err(unavailable)?,
-            callback_trait.name.as_str(syntax)
-        );
-        let callback_trait_identity = nominal_identity_from_parts(
-            callback_file,
-            &callback_trait_path,
-            files.toolchain_source_identities().map_err(unavailable)?,
-        )?;
+        let callback_file =
+            selected_file_at(files, callback_trait.name.source_span()).ok_or_else(incomplete)?;
+        let callback_trait_identity =
+            declaration_nominal_identity(files, callback_file, callback_trait.name.as_str(syntax))?;
         let callback_signature_handle = syntax
             .items
             .state_signatures(callback_trait.machines)
@@ -279,7 +213,7 @@ pub(crate) fn project_static_type_parameter(
                 ) {
                     return Err(incomplete());
                 }
-                nominal_contract(owner_trait_sym, method_ordinal, &[])?
+                nominal_contract(owner_trait_sym.raw(), method_ordinal, &[])?
             } else {
                 let canonical = callables::declared_type(
                     declarations,
@@ -313,7 +247,11 @@ pub(crate) fn project_static_type_parameter(
             let trait_argument_handles = syntax
                 .type_references
                 .type_reference_handles(*trait_arguments);
-            nominal_contract(owner_trait_sym, method_ordinal, trait_argument_handles)?
+            nominal_contract(
+                owner_trait_sym.raw(),
+                method_ordinal,
+                trait_argument_handles,
+            )?
         }
         TypeParameterKind::Implementation
         | TypeParameterKind::Value { .. }
@@ -583,13 +521,7 @@ pub(super) fn resolved_service_reach_in_scope(
         .resolved
         .type_symbol(&syntax.dense_index, reference)
         .ok_or_else(incomplete)?;
-    let mut matches =
-        ast.root_item_handles().iter().copied().filter(|&handle| {
-            syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
-        });
-    let (Some(handle), None) = (matches.next(), matches.next()) else {
-        return Err(incomplete());
-    };
+    let handle = unique_root_item_for_symbol(declarations, symbol.raw()).ok_or_else(incomplete)?;
     let Item::Trait(target) = ast.root_item(handle) else {
         return Err(incomplete());
     };
@@ -604,28 +536,16 @@ pub(super) fn resolved_service_reach_in_scope(
         }
         _ => {}
     }
-    let file = files
-        .file_at(target.name.source_span())
-        .filter(|file| files.source_is_selected(file.source_id))
-        .ok_or_else(incomplete)?;
+    let file = selected_file_at(files, target.name.source_span()).ok_or_else(incomplete)?;
     if require_public && !target.is_public && !file.origin.is_toolchain() {
         return Err(unavailable(format!(
             "private service `{}` in the public reach of `{owner_path}`",
             target.name.as_str(ast)
         )));
     }
-    let path = if file.origin.is_toolchain() {
-        target.name.as_str(ast).to_owned()
-    } else {
-        format!(
-            "{}::{}",
-            file.logical_filename().map_err(unavailable)?,
-            target.name.as_str(ast)
-        )
-    };
-    let declaration = nominal_identity_from_parts(
+    let declaration = service_trait_nominal_identity(
         file,
-        &path,
+        target.name.as_str(ast),
         files.toolchain_source_identities().map_err(unavailable)?,
     )?;
     let application = if let Some(args) = generic_arguments {
@@ -848,9 +768,7 @@ pub(super) fn trait_member_type(
                     .type_parameters(data.type_parameters)
                     .is_empty()
             {
-                let file = files
-                    .file_at(data.name.source_span())
-                    .filter(|file| files.source_is_selected(file.source_id))
+                let file = selected_file_at(files, data.name.source_span())
                     .ok_or_else(|| unavailable("the checked nominal type source"))?;
                 if !data.is_public && !file.origin.is_toolchain() {
                     return Err(unavailable(format!(
@@ -929,33 +847,13 @@ pub(super) fn public_conformance_shape(
         return Err(incomplete());
     }
     let raw_witness_parameters = ast.items.type_parameters(witness.type_parameters);
-    let mut type_parameters = Vec::with_capacity(raw_witness_parameters.len());
-    for parameter in raw_witness_parameters {
-        let kind = match parameter.kind {
-            TypeParameterKind::Type => PackagePolicyTypeParameterKind::Type,
-            TypeParameterKind::Const { type_reference } => {
-                let canonical = callables::declared_type(
-                    declarations,
-                    files,
-                    type_reference,
-                    Some(&identity.path),
-                )?;
-                PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity { canonical })
-            }
-            TypeParameterKind::Implementation
-            | TypeParameterKind::Value { .. }
-            | TypeParameterKind::Proof { .. }
-            | TypeParameterKind::Machine { .. }
-            | TypeParameterKind::Proposition { .. }
-            | TypeParameterKind::SomeType => return Err(incomplete()),
-        };
-        type_parameters.push(PackagePolicyTypeParameter {
-            kind,
-            bounds: PackageReviewDataProperties {
-                multiplicity: parameter.bounds.multiplicity,
-            },
-        });
-    }
+    let type_parameters = collect_type_and_const_parameters(
+        declarations,
+        files,
+        raw_witness_parameters,
+        &identity.path,
+        &incomplete,
+    )?;
     let (witness_symbol, trait_symbol) = syntax
         .resolved
         .static_conformance_argument(witness.trait_name.source_span())
@@ -963,22 +861,12 @@ pub(super) fn public_conformance_shape(
     if syntax.resolved.item_symbol(&syntax.dense_index, handle) != Some(witness_symbol) {
         return Err(incomplete());
     }
-    let mut matches = ast
-        .root_item_handles()
-        .iter()
-        .copied()
-        .filter(|&candidate| {
-            syntax.resolved.item_symbol(&syntax.dense_index, candidate) == Some(trait_symbol)
-        });
-    let (Some(trait_handle), None) = (matches.next(), matches.next()) else {
-        return Err(unavailable("one resolved conformance trait"));
-    };
+    let trait_handle = unique_root_item_for_symbol(declarations, trait_symbol.raw())
+        .ok_or_else(|| unavailable("one resolved conformance trait"))?;
     let Item::Trait(schema) = ast.root_item(trait_handle) else {
         return Err(unavailable("the conformance trait"));
     };
-    let trait_file = files
-        .file_at(schema.name.source_span())
-        .filter(|file| files.source_is_selected(file.source_id))
+    let trait_file = selected_file_at(files, schema.name.source_span())
         .ok_or_else(|| unavailable("the checked conformance trait source"))?;
     if !schema.is_public && !trait_file.origin.is_toolchain() {
         return Err(incomplete());
@@ -1002,16 +890,7 @@ pub(super) fn public_conformance_shape(
             check_helper(module, instance)?;
         }
     }
-    let trait_path = format!(
-        "{}::{}",
-        trait_file.logical_filename().map_err(unavailable)?,
-        schema.name.as_str(ast)
-    );
-    let trait_identity = nominal_identity_from_parts(
-        trait_file,
-        &trait_path,
-        files.toolchain_source_identities().map_err(unavailable)?,
-    )?;
+    let trait_identity = declaration_nominal_identity(files, trait_file, schema.name.as_str(ast))?;
     let arguments = ast
         .type_references
         .type_reference_handles(witness.trait_arguments)

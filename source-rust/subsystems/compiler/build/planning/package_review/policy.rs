@@ -284,6 +284,88 @@ fn check_internal_helper(
     Ok(())
 }
 
+type ConformanceMemberRequirement<'a> = (
+    &'a [syntax_trees::item::TypeParameter],
+    &'a syntax_trees::item::StateSignature,
+    Option<String>,
+    &'a [syntax_trees::types::TypeReferenceHandle],
+);
+
+type ConformanceCallableEntry<'a> = (
+    &'a syntax_trees::item::Machine,
+    PackageReviewNominalIdentity,
+    semantic_vocabulary::MachineId,
+    &'a [syntax_trees::identifier::Identifier],
+    Option<ConformanceMemberRequirement<'a>>,
+);
+
+struct ConformanceRetentionTarget<'a, 'b> {
+    witness: &'a syntax_trees::item::ConformanceItem,
+    identity: &'b PackageReviewNominalIdentity,
+    member_instances: &'b [(usize, semantic_vocabulary::MachineId)],
+    defer_to_effect_roots: bool,
+}
+
+struct ConformanceRetentionState<'a, 'b> {
+    effect_roots: &'b mut Vec<semantic_vocabulary::MachineId>,
+    retained: &'b mut Vec<semantic_vocabulary::MachineId>,
+    retained_members: &'b mut Vec<semantic_vocabulary::MachineId>,
+    entries: &'b mut Vec<ConformanceCallableEntry<'a>>,
+}
+
+fn retain_conformance_member_entries<'a>(
+    declarations: &'a PackageDeclarations,
+    files: &source_compiler::representations::source_inputs::SourceMap,
+    target: ConformanceRetentionTarget<'a, '_>,
+    state: &mut ConformanceRetentionState<'a, '_>,
+) {
+    let ast = &declarations.syntax.ast;
+    for (member_index, member) in ast
+        .items
+        .conformance_members(target.witness.members)
+        .iter()
+        .enumerate()
+    {
+        let syntax_trees::item::ConformanceMember::Machine(member) = member else {
+            continue;
+        };
+        if member.bodyless || !member.type_parameters.is_empty() {
+            continue;
+        }
+        let mut matches = target
+            .member_instances
+            .iter()
+            .filter_map(|&(instance_index, id)| (instance_index == member_index).then_some(id));
+        if let (Some(instance), None) = (matches.next(), matches.next()) {
+            // An admitted provider on another target is a root
+            // for checking helper effects. Its methods remain
+            // deferred and never enter this target's callable list.
+            if target.defer_to_effect_roots {
+                state.effect_roots.push(instance);
+                continue;
+            }
+            let mut member_identity = target.identity.clone();
+            member_identity.path.push_str("::");
+            member_identity.path.push_str(member.name.as_str(ast));
+            let inherited = conformance_member_requirement(
+                declarations,
+                files,
+                target.witness,
+                member.name.as_str(ast),
+            );
+            state.retained.push(instance);
+            state.retained_members.push(instance);
+            state.entries.push((
+                member,
+                member_identity,
+                instance,
+                &target.witness.lifetime_parameters,
+                inherited,
+            ));
+        }
+    }
+}
+
 pub(super) fn project(
     input: &SourceFreePolicySource<'_>,
     checked: &ReviewedProduct,
@@ -315,18 +397,7 @@ pub(super) fn project(
     let mut candidates = Vec::new();
     let mut callables = Vec::new();
     let mut retained = Vec::new();
-    let mut entries: Vec<(
-        &syntax_trees::item::Machine,
-        PackageReviewNominalIdentity,
-        semantic_vocabulary::MachineId,
-        &[syntax_trees::identifier::Identifier],
-        Option<(
-            &[syntax_trees::item::TypeParameter],
-            &syntax_trees::item::StateSignature,
-            Option<String>,
-            &[syntax_trees::types::TypeReferenceHandle],
-        )>,
-    )> = Vec::new();
+    let mut entries: Vec<ConformanceCallableEntry<'_>> = Vec::new();
     let mut generic_public_entries = Vec::new();
     let mut deferred_helpers = Vec::new();
     let mut effect_roots = Vec::new();
@@ -510,53 +581,23 @@ pub(super) fn project(
                 if witness.type_parameters.is_empty()
                     && (!implements_boundary_trait || selected_for_review)
                 {
-                    for (member_index, member) in ast
-                        .items
-                        .conformance_members(witness.members)
-                        .iter()
-                        .enumerate()
-                    {
-                        let syntax_trees::item::ConformanceMember::Machine(member) = member else {
-                            continue;
-                        };
-                        if member.bodyless || !member.type_parameters.is_empty() {
-                            continue;
-                        }
-                        let mut matches =
-                            helper
-                                .member_instances
-                                .iter()
-                                .filter_map(|&(instance_index, id)| {
-                                    (instance_index == member_index).then_some(id)
-                                });
-                        if let (Some(instance), None) = (matches.next(), matches.next()) {
-                            // An admitted provider on another target is a root
-                            // for checking helper effects. Its methods remain
-                            // deferred and never enter this target's callable list.
-                            if implements_boundary_trait && !selected_for_target {
-                                effect_roots.push(instance);
-                                continue;
-                            }
-                            let mut member_identity = identity.clone();
-                            member_identity.path.push_str("::");
-                            member_identity.path.push_str(member.name.as_str(ast));
-                            let inherited = conformance_member_requirement(
-                                declarations,
-                                files,
-                                witness,
-                                member.name.as_str(ast),
-                            );
-                            retained.push(instance);
-                            retained_members.push(instance);
-                            entries.push((
-                                member,
-                                member_identity,
-                                instance,
-                                &witness.lifetime_parameters,
-                                inherited,
-                            ));
-                        }
-                    }
+                    retain_conformance_member_entries(
+                        declarations,
+                        files,
+                        ConformanceRetentionTarget {
+                            witness,
+                            identity: &identity,
+                            member_instances: &helper.member_instances,
+                            defer_to_effect_roots: implements_boundary_trait
+                                && !selected_for_target,
+                        },
+                        &mut ConformanceRetentionState {
+                            effect_roots: &mut effect_roots,
+                            retained: &mut retained,
+                            retained_members: &mut retained_members,
+                            entries: &mut entries,
+                        },
+                    );
                 }
                 for &instance in &helper.instances {
                     if !retained_members.contains(&instance) {
@@ -573,7 +614,6 @@ pub(super) fn project(
                         witness,
                     )?);
                 } else {
-                    let conformance_identity = identity.clone();
                     let symbol = syntax
                         .resolved
                         .item_symbol(&syntax.dense_index, handle)
@@ -585,45 +625,22 @@ pub(super) fn project(
                             .iter()
                             .find(|helper| helper.symbol == symbol.raw())
                     {
-                        for (member_index, member) in ast
-                            .items
-                            .conformance_members(witness.members)
-                            .iter()
-                            .enumerate()
-                        {
-                            let syntax_trees::item::ConformanceMember::Machine(member) = member
-                            else {
-                                continue;
-                            };
-                            if member.bodyless || !member.type_parameters.is_empty() {
-                                continue;
-                            }
-                            let mut matches = helper.member_instances.iter().filter_map(
-                                |&(instance_index, id)| {
-                                    (instance_index == member_index).then_some(id)
-                                },
-                            );
-                            if let (Some(instance), None) = (matches.next(), matches.next()) {
-                                let mut member_identity = conformance_identity.clone();
-                                member_identity.path.push_str("::");
-                                member_identity.path.push_str(member.name.as_str(ast));
-                                let inherited = conformance_member_requirement(
-                                    declarations,
-                                    files,
-                                    witness,
-                                    member.name.as_str(ast),
-                                );
-                                retained.push(instance);
-                                retained_members.push(instance);
-                                entries.push((
-                                    member,
-                                    member_identity,
-                                    instance,
-                                    &witness.lifetime_parameters,
-                                    inherited,
-                                ));
-                            }
-                        }
+                        retain_conformance_member_entries(
+                            declarations,
+                            files,
+                            ConformanceRetentionTarget {
+                                witness,
+                                identity: &identity,
+                                member_instances: &helper.member_instances,
+                                defer_to_effect_roots: false,
+                            },
+                            &mut ConformanceRetentionState {
+                                effect_roots: &mut effect_roots,
+                                retained: &mut retained,
+                                retained_members: &mut retained_members,
+                                entries: &mut entries,
+                            },
+                        );
                     }
                     public_conformances.push(super::traits::public_conformance_shape(
                         declarations,
@@ -1763,35 +1780,22 @@ fn reviewed_service_audits(
     files: &source_compiler::representations::source_inputs::SourceMap,
     exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
 ) -> Result<Vec<PackageReviewServiceIdentity>, Vec<Diagnostic>> {
-    let syntax = &declarations.syntax;
-    let ast = &syntax.ast;
+    let ast = &declarations.syntax.ast;
     let admitted_symbols = &checked.prepared.policy.declarations.service_audits;
     let mut audited = Vec::with_capacity(admitted_symbols.len());
     for &symbol in admitted_symbols {
-        let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
-            syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
-        });
-        let (Some(handle), None) = (matches.next(), matches.next()) else {
-            return Err(unavailable("a registered service audit declaration"));
-        };
+        let handle = declarations::unique_root_item_for_symbol(declarations, symbol.raw())
+            .ok_or_else(|| unavailable("a registered service audit declaration"))?;
         let Item::Trait(definition) = ast.root_item(handle) else {
             return Err(unavailable("a registered service audit declaration"));
         };
-        let file = files
-            .file_at(definition.name.source_span())
-            .filter(|file| files.source_is_selected(file.source_id))
+        let file = declarations::selected_file_at(files, definition.name.source_span())
             .ok_or_else(|| unavailable("a registered service audit declaration"))?;
-        let path = if file.origin.is_toolchain() {
-            definition.name.as_str(ast).to_owned()
-        } else {
-            format!(
-                "{}::{}",
-                file.logical_filename().map_err(unavailable)?,
-                definition.name.as_str(ast)
-            )
-        };
-        let declaration =
-            declarations::nominal_identity_from_parts(file, &path, exact_toolchain_sources)?;
+        let declaration = declarations::service_trait_nominal_identity(
+            file,
+            definition.name.as_str(ast),
+            exact_toolchain_sources,
+        )?;
         audited.push(PackageReviewServiceIdentity {
             declaration,
             application: None,
@@ -2286,13 +2290,7 @@ fn domain_shape(
             .file_at(definition.name.source_span())
             .ok_or_else(domain_err)?;
         let mut canonical = if definition.target_type.is_valid() {
-            let base_target_type = if let TypeReferenceNode::Constrained { base_type, .. } =
-                ast.type_references.type_reference(definition.target_type)
-            {
-                *base_type
-            } else {
-                definition.target_type
-            };
+            let base_target_type = unwrap_single_constrained_type(ast, definition.target_type);
             Some(callables::declared_type(
                 declarations,
                 files,
@@ -2303,40 +2301,18 @@ fn domain_shape(
             None
         };
         for constituent in &alias_def.constituents {
-            let parts = ast.items.identifier_path_members(*constituent);
-            let Some(leaf) = parts.last() else {
-                return Err(domain_err());
-            };
-            let leaf_name = leaf.as_str(ast);
-            let full_path = parts
-                .iter()
-                .map(|part| part.as_str(ast))
-                .collect::<Vec<_>>()
-                .join("::");
-            let mut matched = ast.root_item_handles().iter().copied().filter(|&handle| {
-                let Item::Domain(other) = ast.root_item(handle) else {
-                    return false;
-                };
-                let other_name = other.name.as_str(ast);
-                (other_name == full_path || other_name == leaf_name)
-                    && files
-                        .file_at(other.name.source_span())
-                        .is_some_and(|file| file.source_id == owner_file.source_id)
-            });
-            let (Some(target_handle), None) = (matched.next(), matched.next()) else {
-                return Err(domain_err());
-            };
+            let target_handle = find_unique_domain_alias_constituent(
+                ast,
+                files,
+                owner_file.source_id,
+                *constituent,
+            )
+            .ok_or_else(domain_err)?;
             if canonical.is_none()
                 && let Item::Domain(other) = ast.root_item(target_handle)
                 && other.target_type.is_valid()
             {
-                let base_target_type = if let TypeReferenceNode::Constrained { base_type, .. } =
-                    ast.type_references.type_reference(other.target_type)
-                {
-                    *base_type
-                } else {
-                    other.target_type
-                };
+                let base_target_type = unwrap_single_constrained_type(ast, other.target_type);
                 canonical = Some(callables::declared_type(
                     declarations,
                     files,
@@ -2361,13 +2337,7 @@ fn domain_shape(
             PackageReviewDomainRequirements::Alias(atoms),
         )
     } else {
-        let base_target_type = if let TypeReferenceNode::Constrained { base_type, .. } =
-            ast.type_references.type_reference(definition.target_type)
-        {
-            *base_type
-        } else {
-            definition.target_type
-        };
+        let base_target_type = unwrap_single_constrained_type(ast, definition.target_type);
         let canonical =
             callables::declared_type(declarations, files, base_target_type, Some(&identity.path))?;
         let req = if let TypeReferenceNode::Constrained { constraints, .. } =
@@ -2384,12 +2354,9 @@ fn domain_shape(
                 ) else {
                     return Err(domain_err());
                 };
-                let mut matched = ast.root_item_handles().iter().copied().filter(|&handle| {
-                    syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
-                });
-                let (Some(target_handle), None) = (matched.next(), matched.next()) else {
-                    return Err(domain_err());
-                };
+                let target_handle =
+                    declarations::unique_root_item_for_symbol(declarations, symbol.raw())
+                        .ok_or_else(domain_err)?;
                 collect_domain_requirement_atoms(
                     declarations,
                     files,
@@ -2402,17 +2369,13 @@ fn domain_shape(
             atoms.sort();
             atoms.dedup();
             PackageReviewDomainRequirements::Inherited(atoms)
-        } else if let Some((parent_name, _)) = definition.name.as_str(ast).rsplit_once("::")
-            && let Some(owner_file) = files.file_at(definition.name.source_span())
-            && let Some(parent_handle) = ast.root_item_handles().iter().copied().find(|&handle| {
-                let Item::Domain(other) = ast.root_item(handle) else {
-                    return false;
-                };
-                other.name.as_str(ast) == parent_name
-                    && files
-                        .file_at(other.name.source_span())
-                        .is_some_and(|file| file.source_id == owner_file.source_id)
-            })
+        } else if let Some(owner_file) = files.file_at(definition.name.source_span())
+            && let Some(parent_handle) = find_parent_domain_in_source(
+                ast,
+                files,
+                owner_file.source_id,
+                definition.name.as_str(ast),
+            )
         {
             let mut atoms = Vec::new();
             let mut visited = Vec::new();
@@ -2456,6 +2419,67 @@ fn domain_shape(
     })
 }
 
+fn unwrap_single_constrained_type(
+    ast: &syntax_trees::SyntaxTrees,
+    reference: syntax_trees::types::TypeReferenceHandle,
+) -> syntax_trees::types::TypeReferenceHandle {
+    if let syntax_trees::types::TypeReferenceNode::Constrained { base_type, .. } =
+        ast.type_references.type_reference(reference)
+    {
+        *base_type
+    } else {
+        reference
+    }
+}
+
+fn find_unique_domain_alias_constituent(
+    ast: &syntax_trees::SyntaxTrees,
+    files: &source_compiler::representations::source_inputs::SourceMap,
+    owner_source_id: source_text::SourceId,
+    constituent: arena::HandleSpan<syntax_trees::identifier::Identifier>,
+) -> Option<syntax_trees::item::ItemHandle> {
+    let parts = ast.items.identifier_path_members(constituent);
+    let leaf_name = parts.last()?.as_str(ast);
+    let full_path = parts
+        .iter()
+        .map(|part| part.as_str(ast))
+        .collect::<Vec<_>>()
+        .join("::");
+    let mut matched = ast.root_item_handles().iter().copied().filter(|&handle| {
+        let Item::Domain(other) = ast.root_item(handle) else {
+            return false;
+        };
+        let other_name = other.name.as_str(ast);
+        (other_name == full_path || other_name == leaf_name)
+            && files
+                .file_at(other.name.source_span())
+                .is_some_and(|candidate_file| candidate_file.source_id == owner_source_id)
+    });
+    let first_match = matched.next()?;
+    if matched.next().is_some() {
+        return None;
+    }
+    Some(first_match)
+}
+
+fn find_parent_domain_in_source(
+    ast: &syntax_trees::SyntaxTrees,
+    files: &source_compiler::representations::source_inputs::SourceMap,
+    owner_source_id: source_text::SourceId,
+    domain_name: &str,
+) -> Option<syntax_trees::item::ItemHandle> {
+    let (parent_name, _) = domain_name.rsplit_once("::")?;
+    ast.root_item_handles().iter().copied().find(|&handle| {
+        let Item::Domain(other) = ast.root_item(handle) else {
+            return false;
+        };
+        other.name.as_str(ast) == parent_name
+            && files
+                .file_at(other.name.source_span())
+                .is_some_and(|candidate_file| candidate_file.source_id == owner_source_id)
+    })
+}
+
 fn collect_domain_requirement_atoms(
     declarations: &PackageDeclarations,
     files: &source_compiler::representations::source_inputs::SourceMap,
@@ -2474,9 +2498,7 @@ fn collect_domain_requirement_atoms(
     let Item::Domain(definition) = ast.root_item(handle) else {
         return Err(unavailable("a domain requirement constituent"));
     };
-    let file = files
-        .file_at(definition.name.source_span())
-        .filter(|file| files.source_is_selected(file.source_id))
+    let file = declarations::selected_file_at(files, definition.name.source_span())
         .ok_or_else(|| unavailable("a domain requirement constituent"))?;
     let path = declarations::domain_path(declarations, files, file, definition)?;
     let declaration = declarations::nominal_identity_from_parts(
@@ -2486,33 +2508,9 @@ fn collect_domain_requirement_atoms(
     )?;
     if let Some(alias_def) = definition.alias.as_deref() {
         for constituent in &alias_def.constituents {
-            let parts = ast.items.identifier_path_members(*constituent);
-            let Some(leaf) = parts.last() else {
-                return Err(unavailable("a domain alias constituent"));
-            };
-            let leaf_name = leaf.as_str(ast);
-            let full_path = parts
-                .iter()
-                .map(|part| part.as_str(ast))
-                .collect::<Vec<_>>()
-                .join("::");
-            let mut matched =
-                ast.root_item_handles()
-                    .iter()
-                    .copied()
-                    .filter(|&other_handle| {
-                        let Item::Domain(other) = ast.root_item(other_handle) else {
-                            return false;
-                        };
-                        let other_name = other.name.as_str(ast);
-                        (other_name == full_path || other_name == leaf_name)
-                            && files.file_at(other.name.source_span()).is_some_and(
-                                |candidate_file| candidate_file.source_id == file.source_id,
-                            )
-                    });
-            let (Some(target_handle), None) = (matched.next(), matched.next()) else {
-                return Err(unavailable("a domain alias constituent"));
-            };
+            let target_handle =
+                find_unique_domain_alias_constituent(ast, files, file.source_id, *constituent)
+                    .ok_or_else(|| unavailable("a domain alias constituent"))?;
             collect_domain_requirement_atoms(
                 declarations,
                 files,
@@ -2536,19 +2534,9 @@ fn collect_domain_requirement_atoms(
             ) else {
                 return Err(unavailable("an inherited domain requirement"));
             };
-            let mut matched = ast
-                .root_item_handles()
-                .iter()
-                .copied()
-                .filter(|&other_handle| {
-                    syntax
-                        .resolved
-                        .item_symbol(&syntax.dense_index, other_handle)
-                        == Some(symbol)
-                });
-            let (Some(target_handle), None) = (matched.next(), matched.next()) else {
-                return Err(unavailable("an inherited domain requirement"));
-            };
+            let target_handle =
+                declarations::unique_root_item_for_symbol(declarations, symbol.raw())
+                    .ok_or_else(|| unavailable("an inherited domain requirement"))?;
             collect_domain_requirement_atoms(
                 declarations,
                 files,
@@ -2558,20 +2546,8 @@ fn collect_domain_requirement_atoms(
                 atoms,
             )?;
         }
-    } else if let Some((parent_name, _)) = definition.name.as_str(ast).rsplit_once("::")
-        && let Some(parent_handle) = ast
-            .root_item_handles()
-            .iter()
-            .copied()
-            .find(|&other_handle| {
-                let Item::Domain(other) = ast.root_item(other_handle) else {
-                    return false;
-                };
-                other.name.as_str(ast) == parent_name
-                    && files
-                        .file_at(other.name.source_span())
-                        .is_some_and(|candidate_file| candidate_file.source_id == file.source_id)
-            })
+    } else if let Some(parent_handle) =
+        find_parent_domain_in_source(ast, files, file.source_id, definition.name.as_str(ast))
     {
         collect_domain_requirement_atoms(
             declarations,
@@ -2602,50 +2578,23 @@ fn data_shape(
     owner: syntax_trees::item::ItemHandle,
     definition: &syntax_trees::item::DataDefinition,
 ) -> Result<PackagePolicyDataShape, Vec<Diagnostic>> {
-    use syntax_trees::item::{DataField, DataMember, TypeParameterKind};
+    use syntax_trees::item::{DataField, DataMember};
+    let incomplete = || unavailable(format!("the public data contract of {}", identity.path));
     if definition.generic_instance.is_some()
         || !definition.conformance_bounds.is_empty()
         || definition.quotient.is_some()
     {
-        return Err(unavailable(format!(
-            "the public data contract of {}",
-            identity.path
-        )));
+        return Err(incomplete());
     }
     let syntax = &declarations.syntax.ast;
     let raw_parameters = syntax.items.type_parameters(definition.type_parameters);
-    let mut type_parameters = Vec::with_capacity(raw_parameters.len());
-    for parameter in raw_parameters {
-        let kind = match parameter.kind {
-            TypeParameterKind::Type => PackagePolicyTypeParameterKind::Type,
-            TypeParameterKind::Const { type_reference } => {
-                let canonical = callables::declared_type(
-                    declarations,
-                    files,
-                    type_reference,
-                    Some(&identity.path),
-                )?;
-                PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity { canonical })
-            }
-            TypeParameterKind::Implementation
-            | TypeParameterKind::Value { .. }
-            | TypeParameterKind::Proof { .. }
-            | TypeParameterKind::Machine { .. }
-            | TypeParameterKind::Proposition { .. }
-            | TypeParameterKind::SomeType => {
-                return Err(unavailable(format!(
-                    "the public data contract of {}",
-                    identity.path
-                )));
-            }
-        };
-        type_parameters.push(PackagePolicyTypeParameter {
-            kind,
-            bounds: PackageReviewDataProperties {
-                multiplicity: parameter.bounds.multiplicity,
-            },
-        });
-    }
+    let type_parameters = declarations::collect_type_and_const_parameters(
+        declarations,
+        files,
+        raw_parameters,
+        &identity.path,
+        &incomplete,
+    )?;
     let invariants =
         super::contracts::invariants(declarations, files, &identity, owner, definition)?;
     let mut lifetimes = super::traits::TraitRegions {
@@ -2737,12 +2686,11 @@ fn public_mathematical_definition_shape(
     if !body_handle.is_valid() {
         return Err(incomplete());
     }
-    let path = format!(
-        "{}::{}",
-        file.logical_filename().map_err(unavailable)?,
-        definition.name.as_str(ast)
-    );
-    let identity = declarations::nominal_identity_from_parts(file, &path, toolchain_sources)?;
+    let identity = declarations::declaration_nominal_identity_with_sources(
+        file,
+        definition.name.as_str(ast),
+        toolchain_sources,
+    )?;
     let mut parameter_types = Vec::new();
     for &param_handle in ast.items.mathematical_parameters(definition.parameters) {
         let parameter = ast.items.mathematical_parameter(param_handle);
@@ -2794,33 +2742,17 @@ fn conformance_member_requirement<'a>(
     files: &source_compiler::representations::source_inputs::SourceMap,
     witness: &syntax_trees::item::ConformanceItem,
     member_name: &str,
-) -> Option<(
-    &'a [syntax_trees::item::TypeParameter],
-    &'a syntax_trees::item::StateSignature,
-    Option<String>,
-    &'a [syntax_trees::types::TypeReferenceHandle],
-)> {
+) -> Option<ConformanceMemberRequirement<'a>> {
     let syntax = &declarations.syntax;
     let ast = &syntax.ast;
     let (_, trait_symbol) = syntax
         .resolved
         .static_conformance_argument(witness.trait_name.source_span())?;
-    let mut matches = ast
-        .root_item_handles()
-        .iter()
-        .copied()
-        .filter(|&candidate| {
-            syntax.resolved.item_symbol(&syntax.dense_index, candidate) == Some(trait_symbol)
-        });
-    let (Some(trait_handle), None) = (matches.next(), matches.next()) else {
-        return None;
-    };
+    let trait_handle = declarations::unique_root_item_for_symbol(declarations, trait_symbol.raw())?;
     let Item::Trait(schema) = ast.root_item(trait_handle) else {
         return None;
     };
-    let trait_file = files
-        .file_at(schema.name.source_span())
-        .filter(|file| files.source_is_selected(file.source_id))?;
+    let trait_file = declarations::selected_file_at(files, schema.name.source_span())?;
     let public_owner = schema
         .is_public
         .then(|| {
@@ -2851,10 +2783,9 @@ fn mathematical_type_canonical(
     toolchain_sources: &[(source_text::SourceId, [u8; 32])],
 ) -> Result<String, Vec<Diagnostic>> {
     use application_identity::type_identity::{
-        encoding::{atom, byte_atom, compound},
-        vocabulary::{IndexForm, Label, NameForm, OwnerForm, TypeForm},
+        encoding::{atom, compound},
+        vocabulary::{IndexForm, Label, NameForm, TypeForm},
     };
-    use review_evidence::record::PackageReviewNominalOwner;
     use syntax_trees::types::TypeReferenceNode;
 
     let syntax = &declarations.syntax;
@@ -2903,12 +2834,8 @@ fn mathematical_type_canonical(
                 .resolved
                 .type_symbol(&syntax.dense_index, reference)
                 .ok_or_else(incomplete)?;
-            let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
-                syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
-            });
-            let (Some(handle), None) = (matches.next(), matches.next()) else {
-                return Err(incomplete());
-            };
+            let handle = declarations::unique_root_item_for_symbol(declarations, symbol.raw())
+                .ok_or_else(incomplete)?;
             let (name, is_public) = match ast.root_item(handle) {
                 Item::Data(data) => (&data.name, data.is_public),
                 Item::TypeAlias(alias) => (&alias.name, alias.is_public),
@@ -2922,36 +2849,21 @@ fn mathematical_type_canonical(
                 | Item::Machine(_)
                 | Item::Trait(_) => return Err(incomplete()),
             };
-            let file = files
-                .file_at(name.source_span())
-                .filter(|file| files.source_is_selected(file.source_id))
-                .ok_or_else(incomplete)?;
+            let file =
+                declarations::selected_file_at(files, name.source_span()).ok_or_else(incomplete)?;
             if !is_public && !file.origin.is_toolchain() {
                 return Err(unavailable(format!(
                     "private declaration `{}` in the public type of `{public_owner}`",
                     name.as_str(ast)
                 )));
             }
-            let path = format!(
-                "{}::{}",
-                file.logical_filename().map_err(unavailable)?,
-                name.as_str(ast)
-            );
-            let identity =
-                declarations::nominal_identity_from_parts(file, &path, toolchain_sources)?;
-            let owner_atom = match &identity.owner {
-                PackageReviewNominalOwner::Package(package) => {
-                    byte_atom(OwnerForm::Package, &package.digest())
-                }
-                PackageReviewNominalOwner::ToolchainSource(source) => {
-                    byte_atom(OwnerForm::ToolchainSource, &source.digest)
-                }
-                PackageReviewNominalOwner::Unresolved => return Err(incomplete()),
-            };
-            let nominal = compound(
-                NameForm::Nominal,
-                [owner_atom, atom(Label::Path, &identity.path)],
-            );
+            let identity = declarations::declaration_nominal_identity_with_sources(
+                file,
+                name.as_str(ast),
+                toolchain_sources,
+            )?;
+            let nominal =
+                declarations::nominal_type_name_from_identity(&identity).ok_or_else(incomplete)?;
             Ok(compound(TypeForm::Named, [atom(Label::Name, &nominal)]))
         }
         TypeReferenceNode::Reference { .. }
