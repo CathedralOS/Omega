@@ -82,6 +82,33 @@ public const DC_ERR_CAPACITY: u8 = 20u8;
 public const DC_ERR_MISSING_SERVICE_DECL: u8 = 21u8;
 public const DC_ERR_INVALID_INPUT: u8 = 22u8;
 public const DC_ERR_UNAUTHORED_CONTRACT: u8 = 23u8;
+public const DC_ERR_VARIANT_NOT_CONST_SLOT: u8 = 24u8;
+public const DC_ERR_VARIANT_NOT_DATA_TYPE: u8 = 25u8;
+public const DC_ERR_VARIANT_MISSING_OWNER: u8 = 26u8;
+public const DC_ERR_VARIANT_NON_CLOSED_ENUM: u8 = 27u8;
+public const DC_ERR_VARIANT_MISSING_CASE: u8 = 28u8;
+public const DC_ERR_VARIANT_HAS_PAYLOAD: u8 = 29u8;
+public const DC_ERR_VARIANT_UNSELECTED_SOURCE: u8 = 30u8;
+public const DC_ERR_VARIANT_PRIVATE_ENUM: u8 = 31u8;
+public const DC_ERR_VARIANT_MISSING_IDENTITY: u8 = 32u8;
+public const DC_ERR_VARIANT_DEPTH_EXCEEDED: u8 = 33u8;
+
+// Unit enum-case const generic owner/qualification tags (`#29874`).
+public const UNIT_VARIANT_OWNER_PACKAGE: u8 = 1u8;
+public const UNIT_VARIANT_OWNER_TOOLCHAIN_SOURCE: u8 = 2u8;
+public const UNIT_VARIANT_OWNER_TOOLCHAIN: u8 = 3u8;
+
+public const UNIT_VARIANT_QUAL_PACKAGE_QUALIFIED: u8 = 1u8;
+public const UNIT_VARIANT_QUAL_ORDINARY: u8 = 2u8;
+
+// Generic argument type node tags for `validate_public_variant_argument_visibility`.
+public const ARG_NODE_LEAF: u8 = 0u8;
+public const ARG_NODE_VARIANT: u8 = 1u8;
+public const ARG_NODE_GENERIC: u8 = 2u8;
+public const ARG_NODE_REFERENCE: u8 = 3u8;
+public const ARG_NODE_SLICE: u8 = 4u8;
+public const ARG_NODE_FIXED_ARRAY: u8 = 5u8;
+public const ARG_NODE_CONSTRAINED: u8 = 6u8;
 
 // ---------------------------------------------------------------------------
 // 1. Toolchain source lookup & declaration dependency custody (`declarations.rs`)
@@ -2465,4 +2492,370 @@ public machine validate_mathematical_callable_header(
         }
     };
     outcome
+}
+
+public data UnitVariantEncodeOutcome [copy] {
+    status: u8;
+    written: u64;
+}
+
+public data VariantArgNode [copy] {
+    kind: u8;
+    child_start: u64;
+    child_count: u64;
+    owner_is_unique: bool8;
+    owner_is_data: bool8;
+    owner_source_selected: bool8;
+    owner_is_public: bool8;
+    owner_is_toolchain: bool8;
+}
+
+// Mirrors `#29874` (`member_types.rs::Encoder::closed` + `extent.rs::open_unit_variant_const_argument`):
+// validates that a `const` generic argument resolving through `variant_owner`
+// names a zero-payload case of a closed, non-generic, visible enum declaration.
+public machine validate_unit_variant_const_argument(
+    is_const_slot: bool8,
+    type_is_data: bool8,
+    has_variant_owner: bool8,
+    unique_owner_match: bool8,
+    owner_is_data: bool8,
+    owner_is_generic_instance: bool8,
+    owner_type_parameter_count: u32,
+    owner_lifetime_parameter_count: u32,
+    member_is_variant: bool8,
+    variant_payload_count: u32,
+    owner_source_selected: bool8,
+    owner_is_public: bool8,
+    owner_is_toolchain: bool8,
+    owner_has_valid_identity: bool8
+) -> u8 {
+    let outcome: u8 = match {
+        !is_const_slot -> DC_ERR_VARIANT_NOT_CONST_SLOT,
+        !type_is_data -> DC_ERR_VARIANT_NOT_DATA_TYPE,
+        !has_variant_owner || !unique_owner_match -> DC_ERR_VARIANT_MISSING_OWNER,
+        !owner_is_data || owner_is_generic_instance || owner_type_parameter_count != 0u32 || owner_lifetime_parameter_count != 0u32 ->
+            DC_ERR_VARIANT_NON_CLOSED_ENUM,
+        !member_is_variant -> DC_ERR_VARIANT_MISSING_CASE,
+        variant_payload_count != 0u32 -> DC_ERR_VARIANT_HAS_PAYLOAD,
+        !owner_source_selected -> DC_ERR_VARIANT_UNSELECTED_SOURCE,
+        !owner_is_public && !owner_is_toolchain -> DC_ERR_VARIANT_PRIVATE_ENUM,
+        !owner_has_valid_identity -> DC_ERR_VARIANT_MISSING_IDENTITY,
+        _ -> {
+            let accepted: u8 = DC_OK;
+            accepted
+        }
+    };
+    outcome
+}
+
+data VariantSliceWriter [copy] {
+    ok: bool8;
+    length: u64;
+}
+
+machine variant_write_byte(
+    output: @mutable [u8],
+    writer: @mutable VariantSliceWriter,
+    byte: u8
+) {
+    match writer.ok && writer.length < output.length {
+        true -> {
+            output[writer.length] = byte;
+            writer.length = writer.length + 1u64;
+        },
+        false -> {
+            writer.ok = false;
+        }
+    };
+}
+
+machine variant_write_bytes(
+    output: @mutable [u8],
+    writer: @mutable VariantSliceWriter,
+    text: @[u8]
+) {
+    write_loop(output, writer, text, 0u64);
+
+    machine write_loop(
+        destination: @mutable [u8],
+        cursor: @mutable VariantSliceWriter,
+        source: @[u8],
+        offset: u64
+    )
+        requires offset <= source.length
+        terminates by source.length - offset
+    {
+        match offset < source.length && cursor.ok {
+            true -> {
+                variant_write_byte(destination, cursor, source[offset]);
+                write_loop(destination, cursor, source, offset + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine variant_hex_nibble(
+    nibble: u8
+) -> u8 {
+    transition nibble < 10u8 {
+        true -> 48u8 +| nibble,
+        false -> 87u8 +| nibble
+    }
+}
+
+machine variant_write_hex32(
+    output: @mutable [u8],
+    writer: @mutable VariantSliceWriter,
+    digest: @[u8; 32]
+) {
+    hex_loop(output, writer, @digest[..], 0u64);
+
+    machine hex_loop(
+        destination: @mutable [u8],
+        cursor: @mutable VariantSliceWriter,
+        bytes: @[u8],
+        offset: u64
+    )
+        requires offset <= bytes.length
+        terminates by bytes.length - offset
+    {
+        match offset < bytes.length && cursor.ok {
+            true -> {
+                let value: u8 = bytes[offset];
+                variant_write_byte(destination, cursor, variant_hex_nibble((value >> 4u8) & 15u8));
+                variant_write_byte(destination, cursor, variant_hex_nibble(value & 15u8));
+                hex_loop(destination, cursor, bytes, offset + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+// Double-escapes `\`, `(`, `)`, `,` so the path matches an inner `atom("path", ...)`
+// embedded inside an outer `atom("const-name", ...)` or `atom("name", ...)` without
+// allocating an intermediate scratch buffer.
+machine variant_write_double_escaped(
+    output: @mutable [u8],
+    writer: @mutable VariantSliceWriter,
+    text: @[u8]
+) {
+    escape_loop(output, writer, text, 0u64);
+
+    machine escape_loop(
+        destination: @mutable [u8],
+        cursor: @mutable VariantSliceWriter,
+        source: @[u8],
+        offset: u64
+    )
+        requires offset <= source.length
+        terminates by source.length - offset
+    {
+        match offset < source.length && cursor.ok {
+            true -> {
+                let byte: u8 = source[offset];
+                match {
+                    byte == 92u8 -> variant_write_bytes(destination, cursor, "\\\\\\\\"),
+                    byte == 40u8 -> variant_write_bytes(destination, cursor, "\\\\\\("),
+                    byte == 41u8 -> variant_write_bytes(destination, cursor, "\\\\\\)"),
+                    byte == 44u8 -> variant_write_bytes(destination, cursor, "\\\\\\,"),
+                    _ -> variant_write_byte(destination, cursor, byte)
+                };
+                escape_loop(destination, cursor, source, offset + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+// Mirrors `#29874` (`member_types.rs` + `extent.rs`) canonical unit enum-case
+// const generic identity encoding directly into the caller's output slice.
+public machine encode_unit_variant_const_argument(
+    owner_kind: u8,
+    owner_digest: @[u8; 32],
+    qualification: u8,
+    logical_filename: @[u8],
+    enum_name: @[u8],
+    variant_name: @[u8],
+    output: @mutable [u8]
+) -> UnitVariantEncodeOutcome
+    ensures result.written <= output.length
+{
+    let owner_ok: bool8 = owner_kind == UNIT_VARIANT_OWNER_PACKAGE || owner_kind == UNIT_VARIANT_OWNER_TOOLCHAIN_SOURCE || owner_kind == UNIT_VARIANT_OWNER_TOOLCHAIN;
+    let qual_ok: bool8 = qualification == UNIT_VARIANT_QUAL_PACKAGE_QUALIFIED || qualification == UNIT_VARIANT_QUAL_ORDINARY;
+    let filename_ok: bool8 = match owner_kind == UNIT_VARIANT_OWNER_PACKAGE {
+        true -> logical_filename.length > 0u64,
+        false -> true
+    };
+    let outcome: UnitVariantEncodeOutcome = match !owner_ok || !qual_ok || !filename_ok || enum_name.length == 0u64 || variant_name.length == 0u64 {
+        true -> UnitVariantEncodeOutcome { status: DC_ERR_INVALID_INPUT, written: 0u64 },
+        false -> {
+            mutable writer: VariantSliceWriter = VariantSliceWriter { ok: true, length: 0u64 };
+            match qualification == UNIT_VARIANT_QUAL_PACKAGE_QUALIFIED {
+                true -> variant_write_bytes(output, @mutable writer, "const-name(nominal\\("),
+                false -> variant_write_bytes(output, @mutable writer, "named(name(nominal\\(")
+            };
+            match {
+                owner_kind == UNIT_VARIANT_OWNER_PACKAGE -> {
+                    variant_write_bytes(output, @mutable writer, "package-owner\\(32:");
+                    variant_write_hex32(output, @mutable writer, owner_digest);
+                    variant_write_bytes(output, @mutable writer, "\\)");
+                },
+                owner_kind == UNIT_VARIANT_OWNER_TOOLCHAIN_SOURCE -> {
+                    variant_write_bytes(output, @mutable writer, "toolchain-source-owner\\(32:");
+                    variant_write_hex32(output, @mutable writer, owner_digest);
+                    variant_write_bytes(output, @mutable writer, "\\)");
+                },
+                owner_kind == UNIT_VARIANT_OWNER_TOOLCHAIN -> variant_write_bytes(output, @mutable writer, "toolchain-owner"),
+                _ -> {
+                    writer.ok = false;
+                }
+            };
+            variant_write_bytes(output, @mutable writer, "\\,path\\(");
+            match logical_filename.length > 0u64 {
+                true -> {
+                    variant_write_double_escaped(output, @mutable writer, logical_filename);
+                    variant_write_bytes(output, @mutable writer, "::");
+                },
+                false -> {}
+            };
+            variant_write_double_escaped(output, @mutable writer, enum_name);
+            variant_write_bytes(output, @mutable writer, "::");
+            variant_write_double_escaped(output, @mutable writer, variant_name);
+            match qualification == UNIT_VARIANT_QUAL_PACKAGE_QUALIFIED {
+                true -> variant_write_bytes(output, @mutable writer, "\\)\\))"),
+                false -> variant_write_bytes(output, @mutable writer, "\\)\\)))")
+            };
+            match writer.ok && writer.length <= output.length {
+                true -> UnitVariantEncodeOutcome { status: DC_OK, written: writer.length },
+                false -> UnitVariantEncodeOutcome { status: DC_ERR_CAPACITY, written: 0u64 }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `#29874` (`callables.rs::check_variant_argument_visibility`): bounded
+// depth (<= 32) traversal over generic argument type references enforcing that
+// no private non-toolchain enum leaks through a public declaration's type.
+public machine validate_public_variant_argument_visibility(
+    nodes: @[VariantArgNode],
+    root_index: u64
+) -> u8 {
+    let outcome: u8 = match root_index >= nodes.length {
+        true -> DC_ERR_INVALID_INPUT,
+        false -> {
+            // One DFS cursor frame per allowed recursion depth `0..=32`.
+            mutable frame_pos: [u64; 33];
+            mutable frame_end: [u64; 33];
+            frame_pos[0u64] = root_index;
+            frame_end[0u64] = root_index +| 1u64;
+            let step_budget: u64 = (nodes.length *| 2u64) +| 66u64;
+            walk_variant_args(nodes, @mutable frame_pos[..], @mutable frame_end[..], 0u64, step_budget)
+        }
+    };
+    outcome
+
+    machine walk_variant_args(
+        tree: @[VariantArgNode],
+        frame_pos: @mutable [u64],
+        frame_end: @mutable [u64],
+        depth: u64,
+        remaining_steps: u64
+    ) -> u8
+        requires frame_pos.length == 33u64 && frame_end.length == 33u64 && depth <= 32u64
+        terminates by remaining_steps
+    {
+        let step_result: u8 = match remaining_steps == 0u64 {
+            true -> DC_ERR_VARIANT_DEPTH_EXCEEDED,
+            false -> {
+                let current_pos: u64 = frame_pos[depth];
+                let current_end: u64 = frame_end[depth];
+                match current_pos >= current_end {
+                    true ->
+                        match depth == 0u64 {
+                            true -> DC_OK,
+                            false -> walk_variant_args(tree, frame_pos, frame_end, depth - 1u64, remaining_steps - 1u64)
+                        },
+                    false -> {
+                        frame_pos[depth] = current_pos +| 1u64;
+                        match current_pos >= tree.length {
+                            true -> DC_ERR_INVALID_INPUT,
+                            false -> {
+                                let node: VariantArgNode = tree[current_pos];
+                                match {
+                                    node.kind == ARG_NODE_LEAF -> walk_variant_args(tree, frame_pos, frame_end, depth, remaining_steps - 1u64),
+                                    node.kind == ARG_NODE_VARIANT ->
+                                        match {
+                                            !node.owner_is_unique || !node.owner_is_data -> DC_ERR_VARIANT_MISSING_OWNER,
+                                            !node.owner_source_selected -> DC_ERR_VARIANT_UNSELECTED_SOURCE,
+                                            !node.owner_is_public && !node.owner_is_toolchain -> DC_ERR_VARIANT_PRIVATE_ENUM,
+                                            _ -> walk_variant_args(tree, frame_pos, frame_end, depth, remaining_steps - 1u64)
+                                        },
+                                    node.kind == ARG_NODE_GENERIC ->
+                                        match {
+                                            node.child_start > tree.length || node.child_count > tree.length - node.child_start -> DC_ERR_INVALID_INPUT,
+                                            node.child_count == 0u64 -> walk_variant_args(tree, frame_pos, frame_end, depth, remaining_steps - 1u64),
+                                            depth == 32u64 -> DC_ERR_VARIANT_DEPTH_EXCEEDED,
+                                            _ -> {
+                                                let next_depth: u64 = depth + 1u64;
+                                                frame_pos[next_depth] = node.child_start;
+                                                frame_end[next_depth] = node.child_start +| node.child_count;
+                                                walk_variant_args(tree, frame_pos, frame_end, next_depth, remaining_steps - 1u64)
+                                            }
+                                        },
+                                    node.kind == ARG_NODE_REFERENCE ->
+                                        match {
+                                            node.child_count != 1u64 || node.child_start >= tree.length -> DC_ERR_INVALID_INPUT,
+                                            depth == 32u64 -> DC_ERR_VARIANT_DEPTH_EXCEEDED,
+                                            _ -> {
+                                                let next_depth: u64 = depth + 1u64;
+                                                frame_pos[next_depth] = node.child_start;
+                                                frame_end[next_depth] = node.child_start +| 1u64;
+                                                walk_variant_args(tree, frame_pos, frame_end, next_depth, remaining_steps - 1u64)
+                                            }
+                                        },
+                                    node.kind == ARG_NODE_SLICE ->
+                                        match {
+                                            node.child_count != 1u64 || node.child_start >= tree.length -> DC_ERR_INVALID_INPUT,
+                                            depth == 32u64 -> DC_ERR_VARIANT_DEPTH_EXCEEDED,
+                                            _ -> {
+                                                let next_depth: u64 = depth + 1u64;
+                                                frame_pos[next_depth] = node.child_start;
+                                                frame_end[next_depth] = node.child_start +| 1u64;
+                                                walk_variant_args(tree, frame_pos, frame_end, next_depth, remaining_steps - 1u64)
+                                            }
+                                        },
+                                    node.kind == ARG_NODE_FIXED_ARRAY ->
+                                        match {
+                                            node.child_count != 1u64 || node.child_start >= tree.length -> DC_ERR_INVALID_INPUT,
+                                            depth == 32u64 -> DC_ERR_VARIANT_DEPTH_EXCEEDED,
+                                            _ -> {
+                                                let next_depth: u64 = depth + 1u64;
+                                                frame_pos[next_depth] = node.child_start;
+                                                frame_end[next_depth] = node.child_start +| 1u64;
+                                                walk_variant_args(tree, frame_pos, frame_end, next_depth, remaining_steps - 1u64)
+                                            }
+                                        },
+                                    node.kind == ARG_NODE_CONSTRAINED ->
+                                        match {
+                                            node.child_count != 1u64 || node.child_start >= tree.length -> DC_ERR_INVALID_INPUT,
+                                            depth == 32u64 -> DC_ERR_VARIANT_DEPTH_EXCEEDED,
+                                            _ -> {
+                                                let next_depth: u64 = depth + 1u64;
+                                                frame_pos[next_depth] = node.child_start;
+                                                frame_end[next_depth] = node.child_start +| 1u64;
+                                                walk_variant_args(tree, frame_pos, frame_end, next_depth, remaining_steps - 1u64)
+                                            }
+                                        },
+                                    _ -> DC_ERR_INVALID_INPUT
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        step_result
+    }
 }

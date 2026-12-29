@@ -153,7 +153,7 @@ public machine fast_qualified_path_leaf(
         false -> |tokens|::TAG_INVALID
     };
     let outcome: u8 = match {
-        tail_code != |input|::PUNCT_COLON_COLON && tail_code != |tokens|::KIND_IDENTIFIER && !(tail_code == |input|::PUNCT_LEFT_BRACE && |prim|::allows_constructor(stack, depth)) -> {
+        tail_code != |input|::PUNCT_COLON_COLON && tail_code != |tokens|::KIND_IDENTIFIER && tail_code != |st|::FAST_LESS && !(tail_code == |input|::PUNCT_LEFT_BRACE && |prim|::allows_constructor(stack, depth)) -> {
             let qual_slot: u64 = table.qualifier_count;
             let path_slot: u32 = table.path_count;
             let expression_slot: u64 = table.count;
@@ -250,7 +250,7 @@ public machine fast_qualified_path_leaf(
                 false -> |tokens|::TAG_INVALID
             };
             match {
-                bar_tail != |input|::PUNCT_COLON_COLON && bar_tail != |tokens|::KIND_IDENTIFIER && !(bar_tail == |input|::PUNCT_LEFT_BRACE && |prim|::allows_constructor(stack, depth)) -> {
+                bar_tail != |input|::PUNCT_COLON_COLON && bar_tail != |tokens|::KIND_IDENTIFIER && bar_tail != |st|::FAST_LESS && !(bar_tail == |input|::PUNCT_LEFT_BRACE && |prim|::allows_constructor(stack, depth)) -> {
                     let qual_slot: u64 = table.qualifier_count;
                     let path_slot: u32 = table.path_count;
                     let expression_slot: u64 = table.count;
@@ -950,7 +950,7 @@ public machine fast_plain_identifier_leaf(
         false -> |tokens|::TAG_INVALID
     };
     let outcome: u8 = match {
-        next_code != |input|::PUNCT_COLON_COLON && next_code != |tokens|::KIND_STRING_LITERAL && next_code != |tokens|::KIND_IDENTIFIER && !(next_code == |input|::PUNCT_LEFT_BRACE && |prim|::allows_constructor(stack, depth)) -> {
+        next_code != |input|::PUNCT_COLON_COLON && next_code != |tokens|::KIND_STRING_LITERAL && next_code != |tokens|::KIND_IDENTIFIER && next_code != |st|::FAST_LESS && !(next_code == |input|::PUNCT_LEFT_BRACE && |prim|::allows_constructor(stack, depth)) -> {
             let path_slot: u32 = table.path_count;
             let expression_slot: u64 = table.count;
             match path_slot < 4294967295u32 && |values|::ensure_path_slot(table, path_slot) && expression_slot < |values|::EXPRESSION_SLOT_LIMIT
@@ -1033,7 +1033,7 @@ machine fast_two_segment_ident_leaf(
         false -> |tokens|::TAG_INVALID
     };
     let outcome: u8 = match {
-        tail_code != |input|::PUNCT_COLON_COLON && tail_code != |tokens|::KIND_IDENTIFIER && !(tail_code == |input|::PUNCT_LEFT_BRACE && |prim|::allows_constructor(stack, depth)) -> {
+        tail_code != |input|::PUNCT_COLON_COLON && tail_code != |tokens|::KIND_IDENTIFIER && tail_code != |st|::FAST_LESS && !(tail_code == |input|::PUNCT_LEFT_BRACE && |prim|::allows_constructor(stack, depth)) -> {
             let path_slot: u32 = table.path_count;
             let expression_slot: u64 = table.count;
             match path_slot < 4294967294u32 && |values|::ensure_path_slot(table, path_slot + 1u32) && expression_slot < |values|::EXPRESSION_SLOT_LIMIT
