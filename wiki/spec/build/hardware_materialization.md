@@ -60,7 +60,9 @@ declares `reaches none` and no crash routes, returning a Boolean satisfying
 `X86StaticInterruptScope::run` to return `false` without publishing the table or
 calling its work callback; the caller decides whether that refusal is fatal. A
 `true` result permits remaining publication checks without establishing
-materialization or installed-root admission.
+materialization or installed-root admission. For entries that use shared
+context, admission also checks [how each entry recovers that context](interrupt_obligations.md#recovering-the-installed-context)
+under the hardware configuration that will be published.
 
 Selected validators must prove the policy relation for both outcomes; turning a
 failure into `false` does not satisfy it. Under
