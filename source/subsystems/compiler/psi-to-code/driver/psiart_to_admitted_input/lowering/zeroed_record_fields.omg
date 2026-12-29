@@ -4501,8 +4501,11 @@ machine indexed_read(
     };
     let shape: |abi|::ValueShape = field_geometry(scalar);
     let projected_view: bool8 = measured && operation.constant != 0;
+    let word_bytes: u64 = index.byte_word_width;
+    let byte_word: bool8 = measured && !projected_view && (word_bytes == 4u64 || word_bytes == 8u64);
     let stride: u64 = match {
         projected_view -> operation.constant,
+        byte_word -> 1u64,
         measured -> |zeroed|::compute_aligned_stride(shape.byte_size as u64, shape.alignment as u64),
         member -> member_stride(@locals.layout, @fields_buffer[..], @homes_buffer[..], first, index, shape),
         _ -> location(locals, @zext[..], @fields_buffer[..], @homes_buffer[..], @arrays_buffer[..], place, 0).stride
@@ -4613,6 +4616,8 @@ machine indexed_read(
         projected_view && (member || stride > 512 || (shape.byte_size as u64) > stride || operation.constant_high > stride - (shape.byte_size as u64)) ->
             rejected,
         !projected_view && measured && operation.constant_high != 0 -> rejected,
+        word_bytes != 0 && (!measured || projected_view || member || (word_bytes != 1 && word_bytes != 4 && word_bytes != 8) || (shape.byte_size as u64) != word_bytes) ->
+            rejected,
         member && record == 0 -> rejected,
         (!member && index.extent != (arrays_buffer[place - 1].extent as u64)) || index.obligation == 0 || index.value == 0 || index.value >= |abstract_operation_program|::MAX_ABSTRACT_VREGS ->
             rejected,
@@ -5100,9 +5105,12 @@ machine store_view_element(
     let value: u64 = operation.right;
     let stride: u64 = operation.constant;
     let projected: bool8 = index.field != 0;
-    let write_bytes: u64 = match projected {
-        true -> index.projected_bytes,
-        false -> stride
+    let word_bytes: u64 = index.byte_word_width;
+    let byte_word: bool8 = !projected && (word_bytes == 4u64 || word_bytes == 8u64);
+    let write_bytes: u64 = match {
+        projected -> index.projected_bytes,
+        byte_word -> word_bytes,
+        _ -> stride
     };
     let field_offset: u64 = match projected {
         true -> operation.constant_high,
@@ -5120,6 +5128,8 @@ machine store_view_element(
             rejected,
         projected && (index.extent != 0 || stride == 0 || stride > 512 || write_bytes == 0 || write_bytes > 8 || write_bytes > stride || field_offset > stride - write_bytes) ->
             rejected,
+        write_bytes == 0 || write_bytes > 8 -> rejected,
+        word_bytes != 0 && (projected || stride != 1 || (word_bytes != 1 && word_bytes != 4 && word_bytes != 8)) -> rejected,
         place == 0 || place > homes_buffer.length || !|sets|::contains (locals.layout.byte_views, place) -> rejected,
         value == 0 || value >= |abstract_operation_program|::MAX_ABSTRACT_VREGS -> rejected,
         index.value == 0 || index.value >= |abstract_operation_program|::MAX_ABSTRACT_VREGS || index.measurement == 0 || index.obligation == 0 -> rejected,

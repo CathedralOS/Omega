@@ -1032,8 +1032,8 @@ public machine same_observation(
         first.value != 0 && first.value == second.value && first.obligation != 0 && second.obligation != 0 && first.field == second.field && first.element_fields == second.element_fields
             && first.extent == second.extent && first.measurement == second.measurement && first.end == second.end && first.outer_value == second.outer_value
             && first.outer_extent == second.outer_extent && first.inner_extent == second.inner_extent && first.projected_bytes == second.projected_bytes
-            && |scalar|::same_qualified_type(first.carrier, second.carrier) && (first.outer_value == 0 || (first.outer_obligation != 0 && second.outer_obligation != 0
-            && |scalar|::same_qualified_type(first.outer_carrier, second.outer_carrier)))
+            && first.byte_word_width == second.byte_word_width && |scalar|::same_qualified_type(first.carrier, second.carrier) && (first.outer_value == 0
+            || (first.outer_obligation != 0 && second.outer_obligation != 0 && |scalar|::same_qualified_type(first.outer_carrier, second.outer_carrier)))
     }
 
     machine stable(

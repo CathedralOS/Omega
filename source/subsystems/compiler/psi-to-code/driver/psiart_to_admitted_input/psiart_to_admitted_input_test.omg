@@ -2944,6 +2944,142 @@ public machine test_wide_boolean_array_and_element_view_lowering_twins(
         @bufs.input_program,
         @mutable bufs.ad_ops[..]
     ).ok);
+
+    // Positive byte-word read (u32, byte_word_width=4, constant=0): byte offset stride=1 (no multiply), load_field(bytes=4) + zext(32).
+    let u32_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32u16);
+    let word_read_rt: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 5u64,
+        measurement: 6u64,
+        obligation: 7u64,
+        byte_word_width: 4u64,
+        carrier: u64_type,
+        ..
+    };
+    let word_read_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 6u64,
+        kind: |structural|::OP_BYTE_SEQUENCE_READ,
+        left: 2u64,
+        result: |scalar_body|::ScalarValue { id: 10u64, scalar_type: u32_type },
+        ..
+    };
+    let word_read_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @init_arguments[..0],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        word_read_op,
+        word_read_rt,
+        |abstract_ir|::SCALAR_TYPE_U32,
+        true,
+        11u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(word_read_step.ok && word_read_step.next_dest == 14u64);
+    require_ok(bufs.ad_ops[11u64].operation_kind == |abstract_ir|::ADMIT_OP_ADD && bufs.ad_ops[11u64].right_value_id == 5u64);
+    require_ok(bufs.ad_ops[12u64].operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && bufs.ad_ops[12u64].storage_byte_offset == 0u32 && bufs.ad_ops[12u64].storage_access_bytes == 4u8);
+
+    // Positive byte-word write (u64, byte_word_width=8, stride=1): byte offset add + store_field(bytes=8).
+    let word_write_rt: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 5u64,
+        measurement: 6u64,
+        obligation: 7u64,
+        byte_word_width: 8u64,
+        carrier: u64_type,
+        ..
+    };
+    let word_write_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 7u64,
+        kind: |structural|::OP_ELEMENT_VIEW_WRITE,
+        left: 2u64,
+        right: 8u64,
+        constant: 1u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        ..
+    };
+    let word_write_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @init_arguments[..0],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        word_write_op,
+        word_write_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        14u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(word_write_step.ok && word_write_step.next_dest == 16u64);
+    require_ok(bufs.ad_ops[14u64].operation_kind == |abstract_ir|::ADMIT_OP_ADD && bufs.ad_ops[14u64].right_value_id == 5u64);
+    require_ok(bufs.ad_ops[15u64].operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && bufs.ad_ops[15u64].storage_byte_offset == 0u32 && bufs.ad_ops[15u64].storage_access_bytes == 8u8);
+
+    // Fail-closed byte-word twins: mismatched read width (8 on u32), invalid write width (2), write stride != 1.
+    mutable bad_word_read_rt: |scalar_body|::RuntimeIndex = word_read_rt;
+    bad_word_read_rt.byte_word_width = 8u64;
+    require_ok(!|record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @init_arguments[..0],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        word_read_op,
+        bad_word_read_rt,
+        |abstract_ir|::SCALAR_TYPE_U32,
+        true,
+        16u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    ).ok);
+    mutable bad_word_write_rt: |scalar_body|::RuntimeIndex = word_write_rt;
+    bad_word_write_rt.byte_word_width = 2u64;
+    require_ok(!|record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @init_arguments[..0],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        word_write_op,
+        bad_word_write_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        16u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    ).ok);
+    mutable bad_stride_word_write: |scalar_body|::ScalarOperation = word_write_op;
+    bad_stride_word_write.constant = 4u64;
+    require_ok(!|record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @init_arguments[..0],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        bad_stride_word_write,
+        word_write_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        16u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    ).ok);
 }
 
 public machine test_large_field_offset_and_2d_record_array_lowering_twins(

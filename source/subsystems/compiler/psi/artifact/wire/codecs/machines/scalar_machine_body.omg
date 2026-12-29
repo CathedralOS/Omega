@@ -433,6 +433,9 @@ public data RuntimeIndex [copy] {
     extent: u64;
     // Byte width of a projected scalar field on OP_ELEMENT_VIEW_WRITE; zero otherwise.
     projected_bytes: u64;
+    // Access width in bytes (1, 4, or 8) for OP_BYTE_SEQUENCE_READ / OP_BYTE_SEQUENCE_WRITE;
+    // zero for element-indexed operations.
+    byte_word_width: u64;
     carrier: ScalarType;
 }
 
@@ -453,7 +456,7 @@ public machine empty_runtime_index(
 ) -> bool8 {
     value.field == 0 && value.measurement == 0 && value.end == 0 && value.value == 0 && value.outer_value == 0 && value.outer_obligation == 0
         && value.outer_extent == 0 && value.outer_carrier.tag == 0 && value.inner_extent == 0 && value.obligation == 0 && value.extent == 0 && value.projected_bytes == 0
-        && value.carrier.tag == 0 && value.element_fields == 0
+        && value.byte_word_width == 0 && value.carrier.tag == 0 && value.element_fields == 0
 }
 
 public machine get_runtime_index(

@@ -244,6 +244,7 @@ public machine test_measured_words_bound_the_whole_operation(
 {
     let literal: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 3, .. };
     let bounded: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, hi_mag: 3, .. };
+    let unknown: |integer|::OperandFact = |publish|::operand_fact_unknown();
     let high: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 18446744073709551612, .. };
     |publish|::reset_publish_input(@mutable buffers.input);
     |fixtures|::require_ok(|entry|::prove_measured_access(@mutable buffers.input, 9, 4294967301, 17, 4294967302, 7, literal, 4, 0));
@@ -251,10 +252,40 @@ public machine test_measured_words_bound_the_whole_operation(
     |publish|::reset_publish_input(@mutable buffers.input);
     |fixtures|::require_ok(|entry|::prove_measured_access(@mutable buffers.input, 9, 4294967301, 17, 4294967302, 11, bounded, 8, 0));
     round_trip(@buffers.input, 2, 0, 8);
+    // Positive guarded 4-byte and 8-byte word accesses with dynamic offset (minimum = 0, unknown bound).
+    |publish|::reset_publish_input(@mutable buffers.input);
+    |fixtures|::require_ok(|entry|::prove_measured_access(@mutable buffers.input, 9, 4294967301, 17, 4294967302, 0, unknown, 4, 4294967302));
+    round_trip(@buffers.input, 1, 0, 4);
+    |publish|::reset_publish_input(@mutable buffers.input);
+    |fixtures|::require_ok(|entry|::prove_measured_access(@mutable buffers.input, 9, 4294967301, 17, 4294967302, 0, unknown, 8, 4294967302));
+    round_trip(@buffers.input, 1, 0, 8);
+    // Positive & fail-closed negative encode_goal twins for byte_word_width 4, 8, and invalid 2.
+    mutable goal_payload: |integer|::Payload;
+    mutable word_index: |scalar|::RuntimeIndex = |scalar|::RuntimeIndex {
+        carrier: |scalar|::unsigned_type(64),
+        value: 4294967301,
+        measurement: 4294967302,
+        obligation: 17,
+        byte_word_width: 4,
+        ..
+    };
+    |fixtures|::require_ok(|measured|::encode_goal(@mutable goal_payload, word_index));
+    let used4: u64 = goal_payload.cursor.next_pos;
+    |fixtures|::require_ok(used4 > 0u64 && used4 <= goal_payload.bytes.length && check_goal_bytes(@goal_payload.bytes[..used4], 4u64) == used4);
+    word_index.byte_word_width = 8;
+    |fixtures|::require_ok(|measured|::encode_goal(@mutable goal_payload, word_index));
+    let used8: u64 = goal_payload.cursor.next_pos;
+    |fixtures|::require_ok(used8 > 0u64 && used8 <= goal_payload.bytes.length && check_goal_bytes(@goal_payload.bytes[..used8], 8u64) == used8);
+    word_index.byte_word_width = 2;
+    |fixtures|::require_ok(!|measured|::encode_goal(@mutable goal_payload, word_index));
+    // Fail-closed negative twins: insufficient static minimum, mismatched guarded_length, overflow, invalid width.
     |publish|::reset_publish_input(@mutable buffers.input);
     |fixtures|::require_ok(!|entry|::prove_measured_access(@mutable buffers.input, 9, 1, 17, 2, 10, bounded, 8, 0));
-    |fixtures|::require_ok(!|entry|::prove_measured_access(@mutable buffers.input, 9, 1, 17, 2, 6, literal, 4, 2));
+    |fixtures|::require_ok(!|entry|::prove_measured_access(@mutable buffers.input, 9, 1, 17, 2, 6, literal, 4, 0));
+    |fixtures|::require_ok(!|entry|::prove_measured_access(@mutable buffers.input, 9, 1, 17, 2, 6, literal, 4, 99));
+    |fixtures|::require_ok(!|entry|::prove_measured_access(@mutable buffers.input, 9, 1, 17, 2, 0, unknown, 8, 99));
     |fixtures|::require_ok(!|entry|::prove_measured_access(@mutable buffers.input, 9, 1, 17, 2, 18446744073709551615, high, 8, 0));
     |fixtures|::require_ok(!|entry|::prove_measured_access(@mutable buffers.input, 9, 1, 17, 2, 7, literal, 2, 0));
+    |fixtures|::require_ok(!|entry|::prove_measured_access(@mutable buffers.input, 9, 1, 17, 2, 7, literal, 2, 2));
     |fixtures|::require_ok(buffers.input.evidence_seal_count == 0 && buffers.input.evidence_payload_len == 0);
 }

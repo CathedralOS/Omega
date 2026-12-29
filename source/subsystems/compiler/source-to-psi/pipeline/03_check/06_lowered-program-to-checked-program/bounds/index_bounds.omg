@@ -2496,13 +2496,14 @@ machine check_index_bounds(
                         canonical_index,
                         length.minimum >= 1i128
                     ));
-                    let direct_in_bounds: bool8 = bounded || relative || (width > 0 && |collection_bounds|::fits_window(
+                    let window_fit: bool8 = width > 0 && |collection_bounds|::fits_window(
                         program,
                         machine_idx,
                         |branch_bounds|::affine_operand(program, facts, verdict, canonical_index),
                         |branch_bounds|::stable_collection_local(program, facts, collection_val),
                         width
-                    ));
+                    );
+                    let direct_in_bounds: bool8 = bounded || relative || window_fit;
                     let site: u64 = inst_id as u64;
                     let direct_guarded: bool8 = !direct_in_bounds && site > 0 && site <= program.insts.length && (guarded_index_below_length(
                         program,
@@ -2597,7 +2598,7 @@ machine check_index_bounds(
                         site == 0 || site > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT ->
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, index_val),
                         _ -> {
-                            match guarded || relative {
+                            match guarded || relative || window_fit {
                                 true -> {
                                     |cverdict|::set_guarded_index(
                                         verdict,
