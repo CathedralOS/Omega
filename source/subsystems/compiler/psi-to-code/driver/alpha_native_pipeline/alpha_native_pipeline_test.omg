@@ -1,10 +1,12 @@
 use {psi_artifact_codec}/publication/test_publish_storage.omg as pub_test_storage;
+use alpha_admitted_pipeline.omg as admitted_pipeline;
 use alpha_native_pipeline.omg as driver;
 use {backend_isa_alpha}/encoding.omg as alpha;
 use {backend_isa_alpha}/lowering/alpha_test_support.omg as alpha_test;
 use {backend_isa_alpha}/tape.omg;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_machine_forms}/entry.omg as entry_pub;
 use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
@@ -1159,4 +1161,334 @@ public machine test_alpha_compaction_reduces_tape_size_and_preserves_execution(
     let no_input: [u8; 0] = [];
     // Machine 1 calls machine 19 (index 18, even -> constant 77).
     |alpha_test|::assert_full_tape_halts_with_exit(@tape[..], emitted.image_byte_length, @no_input[..], 77u64);
+}
+
+machine admitted_const_u64(
+    psi_operation: u64,
+    result_value_id: u64,
+    value: u64
+) -> |abstract_ir|::AdmittedOpInput {
+    |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_operation: psi_operation,
+        result_value_id: result_value_id,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: value,
+        ..
+    }
+}
+
+machine admitted_add_u64(
+    psi_operation: u64,
+    result_value_id: u64,
+    left_value_id: u64,
+    right_value_id: u64
+) -> |abstract_ir|::AdmittedOpInput {
+    |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_operation: psi_operation,
+        result_value_id: result_value_id,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: left_value_id,
+        right_value_id: right_value_id,
+        overflow_policy: 0u8,
+        ..
+    }
+}
+
+machine admitted_load_u8(
+    psi_operation: u64,
+    result_value_id: u64,
+    base_value_id: u64,
+    byte_offset: u32
+) -> |abstract_ir|::AdmittedOpInput {
+    |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
+        psi_operation: psi_operation,
+        result_value_id: result_value_id,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: base_value_id,
+        storage_required_access: 1u8,
+        storage_actual_access: 2u8,
+        storage_place_kind: 0u8,
+        storage_has_unique_decl: true,
+        storage_byte_offset: byte_offset,
+        storage_access_bytes: 1u8,
+        storage_direct_offset_required: true,
+        ..
+    }
+}
+
+public machine test_compile_admitted_to_alpha_core_resident_ops_and_negative_twins(
+    _bufs: @mutable AlphaTestBufs
+)
+    satisfies AlphaDriverTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let entry_custody: |abstract_ir|::AdmittedEntryCustodyInput = |abstract_ir|::AdmittedEntryCustodyInput {
+        custody_kind: 1u32,
+        slot_has_boundary_schema: true,
+        slot_boundary_schema_id: 10u32,
+        trait_name_id: 10u32,
+        boundary_kind: 2u64,
+        execution_kind: 1u64,
+        semantic_declaration_hash: 111u64,
+        machine_identity_hash: 222u64,
+        callable_identity_hash: 333u64,
+        ..
+    };
+    let entry_policy: |abstract_ir|::AdmittedCallingPolicyInput = |abstract_ir|::AdmittedCallingPolicyInput {
+        has_declaration: true,
+        declaration_identifier: 42u64,
+        instance_count: 1u64,
+        declared_default_eligible: true,
+        abi_identifier: 7u64,
+        declaring_application_identifier: 100u64,
+        owner_application_identifier: 100u64,
+        binding_kind: 0u8,
+        entry_control: 0u8,
+        settled_count: 1u64,
+        settled_abi_0: 7u64,
+        settled_target_0: (|abstract_ir|::TARGET_ARCH_ALPHA as u64) + 1u64,
+        settled_owner_0: 100u64,
+        settled_app_0: 501u64,
+        ..
+    };
+
+    mutable input: |abstract_ir|::AdmittedNativeInputProgram = |abstract_ir|::AdmittedNativeInputProgram {
+        target_arch: |abstract_ir|::TARGET_ARCH_ALPHA,
+        entry_machine_id: 1u64,
+        entry: |abstract_ir|::EntryInput::Declared { custody: entry_custody, policy: entry_policy },
+        function_count: 1u64,
+        block_count: 1u64,
+        operation_count: 24u64,
+        ..
+    };
+
+    mutable ad_fns: [|abstract_ir|::AdmittedFunctionInput; 1];
+    ad_fns[0u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    mutable ad_blks: [|abstract_ir|::AdmittedBlockInput; 1];
+    ad_blks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        scalar_param_count: 0u64,
+        operations_start: 0u32,
+        operations_len: 24u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 19u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    mutable ad_ops: [|abstract_ir|::AdmittedOpInput; 24];
+    // v1 = 32-byte frame-local buffer.
+    ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
+        psi_operation: 1u64,
+        result_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        local_storage_bytes: 32u32,
+        ..
+    };
+    // Seed 16 bytes: [10,20,30,40,50,60,70,80] and [90,100,110,120,130,140,50,60].
+    ad_ops[1u64] = admitted_const_u64(2u64, 2u64, 5784376957523072010u64);
+    ad_ops[2u64] = admitted_const_u64(3u64, 3u64, 4337683883105346650u64);
+    ad_ops[3u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
+        psi_operation: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        storage_required_access: 2u8,
+        storage_actual_access: 2u8,
+        storage_place_kind: 0u8,
+        storage_has_unique_decl: true,
+        storage_byte_offset: 0u32,
+        storage_access_bytes: 8u8,
+        storage_direct_offset_required: true,
+        ..
+    };
+    ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
+        psi_operation: 5u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 1u64,
+        right_value_id: 3u64,
+        storage_required_access: 2u8,
+        storage_actual_access: 2u8,
+        storage_place_kind: 0u8,
+        storage_has_unique_decl: true,
+        storage_byte_offset: 8u32,
+        storage_access_bytes: 8u8,
+        storage_direct_offset_required: true,
+        ..
+    };
+    // Overlapping backward COPY_BYTES: src = v1, dst = v1 + 3, len = 11.
+    ad_ops[5u64] = admitted_const_u64(6u64, 4u64, 3u64);
+    ad_ops[6u64] = admitted_add_u64(7u64, 5u64, 1u64, 4u64);
+    ad_ops[7u64] = admitted_const_u64(8u64, 6u64, 11u64);
+    ad_ops[8u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CORE_RESIDENT_COPY_BYTES,
+        psi_operation: 9u64,
+        left_value_id: 1u64,
+        right_value_id: 5u64,
+        third_value_id: 6u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    // ZERO_BYTES: dst = v1 + 4, len = 9 -> zeroes bytes [4..13).
+    ad_ops[9u64] = admitted_const_u64(10u64, 7u64, 4u64);
+    ad_ops[10u64] = admitted_add_u64(11u64, 8u64, 1u64, 7u64);
+    ad_ops[11u64] = admitted_const_u64(12u64, 9u64, 9u64);
+    ad_ops[12u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CORE_RESIDENT_ZERO_BYTES,
+        psi_operation: 13u64,
+        left_value_id: 8u64,
+        right_value_id: 9u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    // ZERO_BYTES len == 0 no-op at address 0.
+    ad_ops[13u64] = admitted_const_u64(14u64, 10u64, 0u64);
+    ad_ops[14u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CORE_RESIDENT_ZERO_BYTES,
+        psi_operation: 15u64,
+        left_value_id: 10u64,
+        right_value_id: 10u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    // Load bytes 3 (10), 4 (0), 12 (0), 13 (110), 14 (50) and sum -> 170.
+    ad_ops[15u64] = admitted_load_u8(16u64, 11u64, 1u64, 3u32);
+    ad_ops[16u64] = admitted_load_u8(17u64, 12u64, 1u64, 4u32);
+    ad_ops[17u64] = admitted_load_u8(18u64, 13u64, 1u64, 12u32);
+    ad_ops[18u64] = admitted_load_u8(19u64, 14u64, 1u64, 13u32);
+    ad_ops[19u64] = admitted_load_u8(20u64, 15u64, 1u64, 14u32);
+    ad_ops[20u64] = admitted_add_u64(21u64, 16u64, 11u64, 12u64);
+    ad_ops[21u64] = admitted_add_u64(22u64, 17u64, 16u64, 13u64);
+    ad_ops[22u64] = admitted_add_u64(23u64, 18u64, 17u64, 14u64);
+    ad_ops[23u64] = admitted_add_u64(24u64, 19u64, 18u64, 15u64);
+
+    let empty_bytes: [u8; 0] = [];
+    let empty_imports: [|entry_pub|::ExternalImportEntry; 0] = [];
+    let empty_bindings: [|abstract_ir|::ScalarBinding; 0] = [];
+    let empty_u32: [u32; 0] = [];
+    let empty_evidence: [|abstract_ir|::IntegerEvidence; 0] = [];
+    mutable tape: [u8; 4096];
+
+    match |admitted_pipeline|::alpha_admitted_workspace_create() {
+        |admitted_pipeline|::AlphaAdmittedWorkspaceCreateOutcome::Failed -> check(false),
+        |admitted_pipeline|::AlphaAdmittedWorkspaceCreateOutcome::Ok { workspace as raw_workspace } -> {
+            mutable workspace: |admitted_pipeline|::AlphaAdmittedWorkspace = move raw_workspace;
+            // Positive: compile wire-free directly to Alpha tape and execute on Alpha VM.
+            let compiled: |admitted_pipeline|::AlphaAdmittedResult = |admitted_pipeline|::compile_admitted_to_alpha(
+                @empty_bytes[..],
+                @input,
+                @empty_imports[..],
+                @empty_bytes[..],
+                @empty_bytes[..],
+                @empty_bytes[..],
+                @empty_bindings[..],
+                @empty_u32[..],
+                @empty_u32[..],
+                @empty_evidence[..],
+                @ad_fns[..],
+                @ad_blks[..],
+                @ad_ops[..],
+                @mutable workspace,
+                @mutable tape[..]
+            );
+            let positive_ok: bool8 = compiled.ok && compiled.refusal_code == |admitted_pipeline|::EMIT_OK && compiled.written > |tape|::ENTRY_STUB_BYTES
+                && compiled.written <= tape.length && tape[0u64] == 1u8;
+            match positive_ok {
+                false -> {},
+                true -> |alpha_test|::assert_full_tape_halts_with_exit(@tape[..], compiled.written, @empty_bytes[..], 170u64)
+            };
+
+            // Negative twin 1: undersized tape_output fails closed.
+            let short_result: |admitted_pipeline|::AlphaAdmittedResult = |admitted_pipeline|::compile_admitted_to_alpha(
+                @empty_bytes[..],
+                @input,
+                @empty_imports[..],
+                @empty_bytes[..],
+                @empty_bytes[..],
+                @empty_bytes[..],
+                @empty_bindings[..],
+                @empty_u32[..],
+                @empty_u32[..],
+                @empty_evidence[..],
+                @ad_fns[..],
+                @ad_blks[..],
+                @ad_ops[..],
+                @mutable workspace,
+                @mutable tape[..16u64]
+            );
+            let short_ok: bool8 = !short_result.ok && short_result.refusal_code == |admitted_pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL && short_result.written == 0u64
+                && short_result.required_tape_bytes > 16u64;
+
+            // Negative twin 2: invalid entry_machine_id fails closed.
+            input.entry_machine_id = 999u64;
+            let bad_entry: |admitted_pipeline|::AlphaAdmittedResult = |admitted_pipeline|::compile_admitted_to_alpha(
+                @empty_bytes[..],
+                @input,
+                @empty_imports[..],
+                @empty_bytes[..],
+                @empty_bytes[..],
+                @empty_bytes[..],
+                @empty_bindings[..],
+                @empty_u32[..],
+                @empty_u32[..],
+                @empty_evidence[..],
+                @ad_fns[..],
+                @ad_blks[..],
+                @ad_ops[..],
+                @mutable workspace,
+                @mutable tape[..]
+            );
+            let bad_entry_ok: bool8 = !bad_entry.ok && bad_entry.refusal_code == |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY && bad_entry.written == 0u64;
+
+            // Negative twin 3: non-Alpha target_arch fails closed.
+            input.entry_machine_id = 1u64;
+            input.target_arch = |abstract_ir|::TARGET_ARCH_X86_64;
+            let bad_target: |admitted_pipeline|::AlphaAdmittedResult = |admitted_pipeline|::compile_admitted_to_alpha(
+                @empty_bytes[..],
+                @input,
+                @empty_imports[..],
+                @empty_bytes[..],
+                @empty_bytes[..],
+                @empty_bytes[..],
+                @empty_bindings[..],
+                @empty_u32[..],
+                @empty_u32[..],
+                @empty_evidence[..],
+                @ad_fns[..],
+                @ad_blks[..],
+                @ad_ops[..],
+                @mutable workspace,
+                @mutable tape[..]
+            );
+            let bad_target_ok: bool8 = !bad_target.ok && bad_target.refusal_code == |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH && bad_target.written == 0u64;
+
+            |admitted_pipeline|::alpha_admitted_workspace_release(move workspace);
+            check(positive_ok && short_ok && bad_entry_ok && bad_target_ok);
+        }
+    };
 }

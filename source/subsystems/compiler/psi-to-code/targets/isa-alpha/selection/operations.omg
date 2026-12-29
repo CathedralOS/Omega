@@ -2740,6 +2740,253 @@ machine zero_bytes(
     outcome
 }
 
+machine valid_home_operand(
+    function: @|bound|::BoundFunctionEntry,
+    register: u8,
+    spill_slot: u16
+) -> bool8 {
+    (spill_slot == 0u16 && register >= 16u8 && register < 32u8) || (register == |bound|::PHYS_REG_NONE && spill_slot > 0u16 && (spill_slot as u64) <= function.spill_slot_count)
+}
+
+// Emits `BOUND_OP_CORE_RESIDENT_ZERO_BYTES` (`79u8`): zeroes `source_right`
+// runtime bytes starting at `source_left` address using an 8-byte word loop
+// followed by a 1-byte tail loop. Handles `len == 0` as a clean no-op without
+// touching memory, traps on negative signed/huge lengths (`>= 2^63`), and fails
+// closed on invalid operand shapes or registers. Clobbers `R4..R7` only.
+machine core_resident_zero_bytes(
+    table: @mutable |tape|::Tape,
+    output_bytes: @mutable [u8],
+    function: @|bound|::BoundFunctionEntry,
+    operation: @|bound|::BoundInstructionEntry
+) -> bool8 {
+    let shape_ok: bool8 = operation.destination_preg == |bound|::PHYS_REG_NONE && operation.destination_spill_slot == |bound|::SPILL_SLOT_NONE
+        && operation.source_third_preg == |bound|::PHYS_REG_NONE && operation.source_third_spill_slot == |bound|::SPILL_SLOT_NONE && operation.register_class == |machine_forms|::REG_CLASS_GPR64
+        && operation.auxiliary_kind == 0u8 && operation.immediate_value == 0u64 && operation.memory_width_bytes == 0u8 && valid_home_operand(
+        function,
+        operation.source_left_preg,
+        operation.source_left_spill_slot
+    ) && valid_home_operand(function, operation.source_right_preg, operation.source_right_spill_slot);
+    let outcome: bool8 = match !shape_ok {
+        true -> false,
+        false ->
+            match !|frame|::read_home(table, output_bytes, function, operation.source_left_preg, operation.source_left_spill_slot, 5u8) || !|frame|::read_home(
+                    table,
+                    output_bytes,
+                    function,
+                    operation.source_right_preg,
+                    operation.source_right_spill_slot,
+                    6u8
+                ) {
+                true -> false,
+                false -> {
+                    // `len == 0`: clean no-op without touching memory.
+                    |tape|::byte(table, output_bytes, |tape|::JZ);
+                    |tape|::byte(table, output_bytes, 6u8);
+                    let done_zero_patch: u64 = |tape|::forward(table, output_bytes);
+                    let zero_register: u8 = match table.r255_is_zero {
+                        true -> 255u8,
+                        false -> {
+                            |tape|::immediate(table, output_bytes, 7u8, 0u64);
+                            7u8
+                        }
+                    };
+                    // Fail closed on negative/impossible lengths (`>= 2^63`).
+                    |tape|::pair(table, output_bytes, |tape|::JLT, 6u8, zero_register);
+                    let trap_patch: u64 = |tape|::forward(table, output_bytes);
+                    let step_register: u8 = match table.r2_is_eight {
+                        true -> 2u8,
+                        false -> {
+                            |tape|::immediate(table, output_bytes, 4u8, 8u64);
+                            4u8
+                        }
+                    };
+                    let word_head: u64 = table.length;
+                    |tape|::pair(table, output_bytes, |tape|::JLT, 6u8, step_register);
+                    let tail_patch: u64 = |tape|::forward(table, output_bytes);
+                    |tape|::pair(table, output_bytes, |tape|::STORE, 5u8, zero_register);
+                    |tape|::pair(table, output_bytes, |tape|::ADD, 5u8, step_register);
+                    |tape|::pair(table, output_bytes, |tape|::SUB, 6u8, step_register);
+                    |tape|::byte(table, output_bytes, |tape|::JMP);
+                    |tape|::word(table, output_bytes, word_head);
+
+                    |tape|::resolve(table, output_bytes, tail_patch);
+                    |tape|::byte(table, output_bytes, |tape|::JZ);
+                    |tape|::byte(table, output_bytes, 6u8);
+                    let done_word_patch: u64 = |tape|::forward(table, output_bytes);
+                    |tape|::immediate(table, output_bytes, 4u8, 1u64);
+                    let byte_head: u64 = table.length;
+                    |tape|::pair(table, output_bytes, |tape|::STOREB, 5u8, zero_register);
+                    |tape|::pair(table, output_bytes, |tape|::ADD, 5u8, 4u8);
+                    |tape|::pair(table, output_bytes, |tape|::SUB, 6u8, 4u8);
+                    |tape|::byte(table, output_bytes, |tape|::JNZ);
+                    |tape|::byte(table, output_bytes, 6u8);
+                    |tape|::word(table, output_bytes, byte_head);
+                    |tape|::byte(table, output_bytes, |tape|::JMP);
+                    let done_tail_patch: u64 = |tape|::forward(table, output_bytes);
+
+                    |tape|::resolve(table, output_bytes, trap_patch);
+                    |tape|::byte(table, output_bytes, |tape|::TRAP);
+                    |tape|::resolve(table, output_bytes, done_zero_patch);
+                    |tape|::resolve(table, output_bytes, done_word_patch);
+                    |tape|::resolve(table, output_bytes, done_tail_patch);
+                    true
+                }
+            }
+    };
+    outcome
+}
+
+// Emits `BOUND_OP_CORE_RESIDENT_COPY_BYTES` (`80u8`): overlap-safe (`memmove`)
+// copy of `source_third` runtime bytes from `source_left` (`src`) to
+// `source_right` (`dst`). Handles `len == 0` and `src == dst` as clean no-ops,
+// traps on negative signed/huge lengths (`>= 2^63`), copies forward with 8-byte
+// words + 1-byte tail when disjoint or `dst < src`, and copies backward with
+// 8-byte words + 1-byte tail when `src < dst < src + len`. Clobbers only
+// scratch registers `R3..R7`, `R11..R14`.
+machine core_resident_copy_bytes(
+    table: @mutable |tape|::Tape,
+    output_bytes: @mutable [u8],
+    function: @|bound|::BoundFunctionEntry,
+    operation: @|bound|::BoundInstructionEntry
+) -> bool8 {
+    let shape_ok: bool8 = operation.destination_preg == |bound|::PHYS_REG_NONE && operation.destination_spill_slot == |bound|::SPILL_SLOT_NONE
+        && operation.register_class == |machine_forms|::REG_CLASS_GPR64 && operation.auxiliary_kind == 0u8 && operation.immediate_value == 0u64
+        && operation.memory_width_bytes == 0u8 && valid_home_operand(function, operation.source_left_preg, operation.source_left_spill_slot) && valid_home_operand(
+        function,
+        operation.source_right_preg,
+        operation.source_right_spill_slot
+    ) && valid_home_operand(function, operation.source_third_preg, operation.source_third_spill_slot);
+    let outcome: bool8 = match !shape_ok {
+        true -> false,
+        false ->
+            match !|frame|::read_home(table, output_bytes, function, operation.source_left_preg, operation.source_left_spill_slot, 5u8) || !|frame|::read_home(
+                    table,
+                    output_bytes,
+                    function,
+                    operation.source_right_preg,
+                    operation.source_right_spill_slot,
+                    6u8
+                ) || !|frame|::read_home(table, output_bytes, function, operation.source_third_preg, operation.source_third_spill_slot, 7u8) {
+                true -> false,
+                false -> {
+                    // `len == 0`: clean no-op without touching memory.
+                    |tape|::byte(table, output_bytes, |tape|::JZ);
+                    |tape|::byte(table, output_bytes, 7u8);
+                    let done_zero_patch: u64 = |tape|::forward(table, output_bytes);
+                    let zero_register: u8 = match table.r255_is_zero {
+                        true -> 255u8,
+                        false -> {
+                            |tape|::immediate(table, output_bytes, 13u8, 0u64);
+                            13u8
+                        }
+                    };
+                    // Fail closed on negative/impossible lengths (`>= 2^63`).
+                    |tape|::pair(table, output_bytes, |tape|::JLT, 7u8, zero_register);
+                    let trap_patch: u64 = |tape|::forward(table, output_bytes);
+                    // Self-copy (`src == dst`) is a clean no-op.
+                    |tape|::pair(table, output_bytes, |tape|::JEQ, 5u8, 6u8);
+                    let done_same_patch: u64 = |tape|::forward(table, output_bytes);
+
+                    // Unsigned overlap check: `(dst -% src) <_u len` iff `src < dst < src + len`.
+                    |tape|::pair(table, output_bytes, |tape|::MOV, 11u8, 6u8);
+                    |tape|::pair(table, output_bytes, |tape|::SUB, 11u8, 5u8);
+                    |tape|::immediate(table, output_bytes, 12u8, ALPHA_UNSIGNED_BIAS);
+                    |tape|::pair(table, output_bytes, |tape|::ADD, 11u8, 12u8);
+                    |tape|::pair(table, output_bytes, |tape|::MOV, 14u8, 7u8);
+                    |tape|::pair(table, output_bytes, |tape|::ADD, 14u8, 12u8);
+                    |tape|::pair(table, output_bytes, |tape|::JLT, 11u8, 14u8);
+                    let backward_patch: u64 = |tape|::forward(table, output_bytes);
+
+                    // Forward path: 8-byte word loop + 1-byte tail loop.
+                    let fwd_step_register: u8 = match table.r2_is_eight {
+                        true -> 2u8,
+                        false -> {
+                            |tape|::immediate(table, output_bytes, 4u8, 8u64);
+                            4u8
+                        }
+                    };
+                    let fwd_word_head: u64 = table.length;
+                    |tape|::pair(table, output_bytes, |tape|::JLT, 7u8, fwd_step_register);
+                    let fwd_tail_patch: u64 = |tape|::forward(table, output_bytes);
+                    |tape|::pair(table, output_bytes, |tape|::LOAD, 3u8, 5u8);
+                    |tape|::pair(table, output_bytes, |tape|::STORE, 6u8, 3u8);
+                    |tape|::pair(table, output_bytes, |tape|::ADD, 5u8, fwd_step_register);
+                    |tape|::pair(table, output_bytes, |tape|::ADD, 6u8, fwd_step_register);
+                    |tape|::pair(table, output_bytes, |tape|::SUB, 7u8, fwd_step_register);
+                    |tape|::byte(table, output_bytes, |tape|::JMP);
+                    |tape|::word(table, output_bytes, fwd_word_head);
+
+                    |tape|::resolve(table, output_bytes, fwd_tail_patch);
+                    |tape|::byte(table, output_bytes, |tape|::JZ);
+                    |tape|::byte(table, output_bytes, 7u8);
+                    let done_fwd_word_patch: u64 = |tape|::forward(table, output_bytes);
+                    |tape|::immediate(table, output_bytes, 4u8, 1u64);
+                    let fwd_byte_head: u64 = table.length;
+                    |tape|::pair(table, output_bytes, |tape|::LOADB, 3u8, 5u8);
+                    |tape|::pair(table, output_bytes, |tape|::STOREB, 6u8, 3u8);
+                    |tape|::pair(table, output_bytes, |tape|::ADD, 5u8, 4u8);
+                    |tape|::pair(table, output_bytes, |tape|::ADD, 6u8, 4u8);
+                    |tape|::pair(table, output_bytes, |tape|::SUB, 7u8, 4u8);
+                    |tape|::byte(table, output_bytes, |tape|::JNZ);
+                    |tape|::byte(table, output_bytes, 7u8);
+                    |tape|::word(table, output_bytes, fwd_byte_head);
+                    |tape|::byte(table, output_bytes, |tape|::JMP);
+                    let done_fwd_tail_patch: u64 = |tape|::forward(table, output_bytes);
+
+                    // Backward path (`src < dst < src + len`): 8-byte word loop + 1-byte tail from end.
+                    |tape|::resolve(table, output_bytes, backward_patch);
+                    |tape|::pair(table, output_bytes, |tape|::ADD, 5u8, 7u8);
+                    |tape|::pair(table, output_bytes, |tape|::ADD, 6u8, 7u8);
+                    let bwd_step_register: u8 = match table.r2_is_eight {
+                        true -> 2u8,
+                        false -> {
+                            |tape|::immediate(table, output_bytes, 4u8, 8u64);
+                            4u8
+                        }
+                    };
+                    let bwd_word_head: u64 = table.length;
+                    |tape|::pair(table, output_bytes, |tape|::JLT, 7u8, bwd_step_register);
+                    let bwd_tail_patch: u64 = |tape|::forward(table, output_bytes);
+                    |tape|::pair(table, output_bytes, |tape|::SUB, 5u8, bwd_step_register);
+                    |tape|::pair(table, output_bytes, |tape|::SUB, 6u8, bwd_step_register);
+                    |tape|::pair(table, output_bytes, |tape|::LOAD, 3u8, 5u8);
+                    |tape|::pair(table, output_bytes, |tape|::STORE, 6u8, 3u8);
+                    |tape|::pair(table, output_bytes, |tape|::SUB, 7u8, bwd_step_register);
+                    |tape|::byte(table, output_bytes, |tape|::JMP);
+                    |tape|::word(table, output_bytes, bwd_word_head);
+
+                    |tape|::resolve(table, output_bytes, bwd_tail_patch);
+                    |tape|::byte(table, output_bytes, |tape|::JZ);
+                    |tape|::byte(table, output_bytes, 7u8);
+                    let done_bwd_word_patch: u64 = |tape|::forward(table, output_bytes);
+                    |tape|::immediate(table, output_bytes, 4u8, 1u64);
+                    let bwd_byte_head: u64 = table.length;
+                    |tape|::pair(table, output_bytes, |tape|::SUB, 5u8, 4u8);
+                    |tape|::pair(table, output_bytes, |tape|::SUB, 6u8, 4u8);
+                    |tape|::pair(table, output_bytes, |tape|::LOADB, 3u8, 5u8);
+                    |tape|::pair(table, output_bytes, |tape|::STOREB, 6u8, 3u8);
+                    |tape|::pair(table, output_bytes, |tape|::SUB, 7u8, 4u8);
+                    |tape|::byte(table, output_bytes, |tape|::JNZ);
+                    |tape|::byte(table, output_bytes, 7u8);
+                    |tape|::word(table, output_bytes, bwd_byte_head);
+                    |tape|::byte(table, output_bytes, |tape|::JMP);
+                    let done_bwd_tail_patch: u64 = |tape|::forward(table, output_bytes);
+
+                    |tape|::resolve(table, output_bytes, trap_patch);
+                    |tape|::byte(table, output_bytes, |tape|::TRAP);
+                    |tape|::resolve(table, output_bytes, done_zero_patch);
+                    |tape|::resolve(table, output_bytes, done_same_patch);
+                    |tape|::resolve(table, output_bytes, done_fwd_word_patch);
+                    |tape|::resolve(table, output_bytes, done_fwd_tail_patch);
+                    |tape|::resolve(table, output_bytes, done_bwd_word_patch);
+                    |tape|::resolve(table, output_bytes, done_bwd_tail_patch);
+                    true
+                }
+            }
+    };
+    outcome
+}
+
 // Reuses `byte_sequences.omg::emit_byte_sequence_predicate` for live
 // `OP_SCAN_BYTE_SEQUENCE` (`NonEmpty` / `NoNul` / `AsciiOnly` / `ValidUtf8`).
 machine byte_sequence_equal(
@@ -2889,6 +3136,28 @@ public machine emit(
             let saved_tracking: bool8 = table.const_tracking;
             table.const_tracking = false;
             let ok: bool8 = zero_bytes(table, out, func, operation);
+            table.const_tracking = saved_tracking;
+            match saved_tracking {
+                true -> |tape|::reset_const_cache(table),
+                false -> {}
+            };
+            ok
+        },
+        operation.opcode == |bound|::BOUND_OP_CORE_RESIDENT_ZERO_BYTES -> {
+            let saved_tracking: bool8 = table.const_tracking;
+            table.const_tracking = false;
+            let ok: bool8 = core_resident_zero_bytes(table, out, func, operation);
+            table.const_tracking = saved_tracking;
+            match saved_tracking {
+                true -> |tape|::reset_const_cache(table),
+                false -> {}
+            };
+            ok
+        },
+        operation.opcode == |bound|::BOUND_OP_CORE_RESIDENT_COPY_BYTES -> {
+            let saved_tracking: bool8 = table.const_tracking;
+            table.const_tracking = false;
+            let ok: bool8 = core_resident_copy_bytes(table, out, func, operation);
             table.const_tracking = saved_tracking;
             match saved_tracking {
                 true -> |tape|::reset_const_cache(table),
