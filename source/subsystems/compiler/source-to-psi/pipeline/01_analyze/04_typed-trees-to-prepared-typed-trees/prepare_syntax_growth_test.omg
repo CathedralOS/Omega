@@ -8,7 +8,15 @@ use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
 use {syntax_trees_text}/storage/relocation.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {syntax_trees_text}/declarations.omg;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/types/types.omg as type_nodes;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use layout_queries.omg;
+use prepare_syntax_conformance_and_binders.omg;
+use prepare_syntax_worklist_and_constants.omg;
 
 public trait Stage04GrowthTests {
     machine run()
@@ -393,6 +401,979 @@ public machine test_close_specialized_types_unit_enum_variant_twins()
                 }
             };
             |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+}
+
+// Positive + fail-closed negative twins for B1-S04 (`push_static_const_expressions`
+// unwrapping `StaticSelection`, `ConstructorCarrier`, and applied `Name` chains).
+public machine test_b1_static_selection_push_const_twins()
+    satisfies Stage04GrowthTests::run
+    crashes? Trap
+{
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_raw } -> {
+            match |prepared_syntax_side_table|::prepared_syntax_side_table_create() {
+                |prepared_syntax_side_table|::PreparedCreateOutcome::Failed -> {
+                    |trees|::syntax_tree_tables_release(move tables_raw);
+                    crash Trap;
+                },
+                |prepared_syntax_side_table|::PreparedCreateOutcome::Ok { prepared as prepared_raw } -> {
+                    mutable tables: |trees|::SyntaxTreeTables = move tables_raw;
+                    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = move prepared_raw;
+                    require_ok(|type_nodes|::ensure_node_slot(@mutable tables.type_references, 15u64));
+                    require_ok(|dynamic_buffer|::resize_zeroed_in_place::<|exprs|::StaticMachineArgument>(@mutable tables.expressions.static_arguments, 16u64));
+                    tables.type_references.count = 16u64;
+                    tables.expressions.static_count = 16u32;
+
+                    // Node 1 (slot 0): ConstExpression(expr 101)
+                    // Node 2 (slot 1): ConstExpression(expr 102)
+                    // Node 3 (slot 2): ConstExpression(expr 103)
+                    |type_nodes|::tref_nodes_set(
+                        @mutable tables.type_references,
+                        0u64,
+                        |type_nodes|::TypeReferenceNode::ConstExpression {
+                            expression: |relocation|::PageHandle { arena_index: 101u32, generation: 1u32 }
+                        }
+                    );
+                    |type_nodes|::tref_nodes_set(
+                        @mutable tables.type_references,
+                        1u64,
+                        |type_nodes|::TypeReferenceNode::ConstExpression {
+                            expression: |relocation|::PageHandle { arena_index: 102u32, generation: 1u32 }
+                        }
+                    );
+                    |type_nodes|::tref_nodes_set(
+                        @mutable tables.type_references,
+                        2u64,
+                        |type_nodes|::TypeReferenceNode::ConstExpression {
+                            expression: |relocation|::PageHandle { arena_index: 103u32, generation: 1u32 }
+                        }
+                    );
+
+                    // Positive twin 1: StaticSelection -> TypeReference(ConstExpression(101))
+                    // Static arg 2 (slot 1): TypeReference(node 1)
+                    // Node 4 (slot 3): StaticSelection(static arg 2)
+                    // Static arg 1 (slot 0): TypeReference(node 4)
+                    |exprs|::expr_static_arguments_set(
+                        @mutable tables.expressions,
+                        1u64,
+                        |exprs|::StaticMachineArgument::TypeReference {
+                            type_reference: |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 }
+                        }
+                    );
+                    |type_nodes|::tref_nodes_set(
+                        @mutable tables.type_references,
+                        3u64,
+                        |type_nodes|::TypeReferenceNode::StaticSelection {
+                            selection: |relocation|::PageHandle { arena_index: 2u32, generation: 1u32 }
+                        }
+                    );
+                    |exprs|::expr_static_arguments_set(
+                        @mutable tables.expressions,
+                        0u64,
+                        |exprs|::StaticMachineArgument::TypeReference {
+                            type_reference: |relocation|::PageHandle { arena_index: 4u32, generation: 1u32 }
+                        }
+                    );
+
+                    |prep|::init_prepared_side_table(@mutable prepared);
+                    |prepare_syntax_worklist_and_constants|::push_static_const_expressions(
+                        @tables,
+                        |relocation|::PageHandleSpan {
+                            start: |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 },
+                            count: 1u32
+                        },
+                        @mutable prepared
+                    );
+                    require_ok(|prep|::is_ok(@prepared));
+                    require_ok(prepared.prep_work_length == 1u64);
+                    require_ok(prepared.prep_work_items.length >= 1u64);
+                    mutable queued_item: |prepared_syntax_side_table|::PreparedWorkItem = |prepared_syntax_side_table|::PreparedWorkItem { .. };
+                    |prepare_syntax_const_and_calls|::next_work(@tables, @mutable prepared, 0u64, @mutable queued_item);
+                    require_ok(queued_item.kind == |prep|::WORK_EXPR_EXPAND && queued_item.arena_index == 101u32);
+
+                    // Positive twin 2: ConstructorCarrier -> Name(args=[ConstExpr(102)], member=Name(args=[ConstExpr(103)]))
+                    // Static arg 6 (slot 5): TypeReference(node 2 -> expr 102)
+                    // Static arg 7 (slot 6): TypeReference(node 3 -> expr 103)
+                    // Static arg 5 (slot 4): Name(args=[arg 7])
+                    // Static arg 4 (slot 3): Name(args=[arg 6], member=arg 5)
+                    // Node 5 (slot 4): ConstructorCarrier(static arg 4)
+                    // Static arg 3 (slot 2): TypeReference(node 5)
+                    |exprs|::expr_static_arguments_set(
+                        @mutable tables.expressions,
+                        5u64,
+                        |exprs|::StaticMachineArgument::TypeReference {
+                            type_reference: |relocation|::PageHandle { arena_index: 2u32, generation: 1u32 }
+                        }
+                    );
+                    |exprs|::expr_static_arguments_set(
+                        @mutable tables.expressions,
+                        6u64,
+                        |exprs|::StaticMachineArgument::TypeReference {
+                            type_reference: |relocation|::PageHandle { arena_index: 3u32, generation: 1u32 }
+                        }
+                    );
+                    |exprs|::expr_static_arguments_set(
+                        @mutable tables.expressions,
+                        4u64,
+                        |exprs|::StaticMachineArgument::Name {
+                            path: |relocation|::PageHandleSpan { .. },
+                            application: |exprs|::StaticSymbolApplication {
+                                arguments: |relocation|::PageHandleSpan {
+                                    start: |relocation|::PageHandle { arena_index: 7u32, generation: 1u32 },
+                                    count: 1u32
+                                },
+                                ..
+                            }
+                        }
+                    );
+                    |exprs|::expr_static_arguments_set(
+                        @mutable tables.expressions,
+                        3u64,
+                        |exprs|::StaticMachineArgument::Name {
+                            path: |relocation|::PageHandleSpan { .. },
+                            application: |exprs|::StaticSymbolApplication {
+                                member: |relocation|::PageHandle { arena_index: 5u32, generation: 1u32 },
+                                arguments: |relocation|::PageHandleSpan {
+                                    start: |relocation|::PageHandle { arena_index: 6u32, generation: 1u32 },
+                                    count: 1u32
+                                },
+                                ..
+                            }
+                        }
+                    );
+                    |type_nodes|::tref_nodes_set(
+                        @mutable tables.type_references,
+                        4u64,
+                        |type_nodes|::TypeReferenceNode::ConstructorCarrier {
+                            selection: |relocation|::PageHandle { arena_index: 4u32, generation: 1u32 }
+                        }
+                    );
+                    |exprs|::expr_static_arguments_set(
+                        @mutable tables.expressions,
+                        2u64,
+                        |exprs|::StaticMachineArgument::TypeReference {
+                            type_reference: |relocation|::PageHandle { arena_index: 5u32, generation: 1u32 }
+                        }
+                    );
+
+                    |prep|::init_prepared_side_table(@mutable prepared);
+                    |prepare_syntax_worklist_and_constants|::push_static_const_expressions(
+                        @tables,
+                        |relocation|::PageHandleSpan {
+                            start: |relocation|::PageHandle { arena_index: 3u32, generation: 1u32 },
+                            count: 1u32
+                        },
+                        @mutable prepared
+                    );
+                    require_ok(|prep|::is_ok(@prepared));
+                    require_ok(prepared.prep_work_length == 2u64);
+                    require_ok(prepared.prep_work_items.length >= 2u64);
+                    mutable first_chain: |prepared_syntax_side_table|::PreparedWorkItem = |prepared_syntax_side_table|::PreparedWorkItem { .. };
+                    mutable second_chain: |prepared_syntax_side_table|::PreparedWorkItem = |prepared_syntax_side_table|::PreparedWorkItem { .. };
+                    |prepare_syntax_const_and_calls|::next_work(@tables, @mutable prepared, 0u64, @mutable first_chain);
+                    require_ok(prepared.prep_work_items.length >= 2u64);
+                    |prepare_syntax_const_and_calls|::next_work(@tables, @mutable prepared, 1u64, @mutable second_chain);
+                    require_ok(first_chain.kind == |prep|::WORK_EXPR_EXPAND && second_chain.kind == |prep|::WORK_EXPR_EXPAND);
+                    require_ok((first_chain.arena_index == 102u32 && second_chain.arena_index == 103u32) || (first_chain.arena_index == 103u32
+                        && second_chain.arena_index == 102u32));
+
+                    // Fail-closed negative twin 1: zero selection handle fails with PREP_REFUSAL_INVALID_HANDLE.
+                    |type_nodes|::tref_nodes_set(
+                        @mutable tables.type_references,
+                        5u64,
+                        |type_nodes|::TypeReferenceNode::StaticSelection {
+                            selection: |relocation|::PageHandle { arena_index: 0u32, generation: 1u32 }
+                        }
+                    );
+                    |exprs|::expr_static_arguments_set(
+                        @mutable tables.expressions,
+                        7u64,
+                        |exprs|::StaticMachineArgument::TypeReference {
+                            type_reference: |relocation|::PageHandle { arena_index: 6u32, generation: 1u32 }
+                        }
+                    );
+                    |prep|::init_prepared_side_table(@mutable prepared);
+                    |prepare_syntax_worklist_and_constants|::push_static_const_expressions(
+                        @tables,
+                        |relocation|::PageHandleSpan {
+                            start: |relocation|::PageHandle { arena_index: 8u32, generation: 1u32 },
+                            count: 1u32
+                        },
+                        @mutable prepared
+                    );
+                    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE);
+
+                    // Fail-closed negative twin 2: generation mismatch fails with PREP_REFUSAL_INVALID_HANDLE.
+                    |type_nodes|::tref_nodes_set(
+                        @mutable tables.type_references,
+                        6u64,
+                        |type_nodes|::TypeReferenceNode::StaticSelection {
+                            selection: |relocation|::PageHandle { arena_index: 2u32, generation: 2u32 }
+                        }
+                    );
+                    |exprs|::expr_static_arguments_set(
+                        @mutable tables.expressions,
+                        8u64,
+                        |exprs|::StaticMachineArgument::TypeReference {
+                            type_reference: |relocation|::PageHandle { arena_index: 7u32, generation: 1u32 }
+                        }
+                    );
+                    |prep|::init_prepared_side_table(@mutable prepared);
+                    |prepare_syntax_worklist_and_constants|::push_static_const_expressions(
+                        @tables,
+                        |relocation|::PageHandleSpan {
+                            start: |relocation|::PageHandle { arena_index: 9u32, generation: 1u32 },
+                            count: 1u32
+                        },
+                        @mutable prepared
+                    );
+                    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE);
+
+                    // Fail-closed negative twin 3: cyclic StaticSelection terminates and records PREP_REFUSAL_INVALID_HANDLE.
+                    // Node 8 (slot 7): StaticSelection(arg 10)
+                    // Static arg 10 (slot 9): TypeReference(node 8)
+                    |type_nodes|::tref_nodes_set(
+                        @mutable tables.type_references,
+                        7u64,
+                        |type_nodes|::TypeReferenceNode::StaticSelection {
+                            selection: |relocation|::PageHandle { arena_index: 10u32, generation: 1u32 }
+                        }
+                    );
+                    |exprs|::expr_static_arguments_set(
+                        @mutable tables.expressions,
+                        9u64,
+                        |exprs|::StaticMachineArgument::TypeReference {
+                            type_reference: |relocation|::PageHandle { arena_index: 8u32, generation: 1u32 }
+                        }
+                    );
+                    |prep|::init_prepared_side_table(@mutable prepared);
+                    |prepare_syntax_worklist_and_constants|::push_static_const_expressions(
+                        @tables,
+                        |relocation|::PageHandleSpan {
+                            start: |relocation|::PageHandle { arena_index: 10u32, generation: 1u32 },
+                            count: 1u32
+                        },
+                        @mutable prepared
+                    );
+                    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE);
+
+                    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+                    |trees|::syntax_tree_tables_release(move tables);
+                }
+            }
+        }
+    };
+}
+
+// Positive + fail-closed negative twins for B3-S04 (`prepare_static_callback` accepting
+// `TypeParameterKind::InferredMachine` while still refusing non-callback kinds and signature mismatches).
+public machine test_b3_inferred_machine_static_callback_twins()
+    satisfies Stage04GrowthTests::run
+    crashes? Trap
+{
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_raw } -> {
+            match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+                |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                    |trees|::syntax_tree_tables_release(move tables_raw);
+                    crash Trap;
+                },
+                |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as r_raw } -> {
+                    match |typed_syntax_side_table|::typed_syntax_side_table_create() {
+                        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move r_raw);
+                            |trees|::syntax_tree_tables_release(move tables_raw);
+                            crash Trap;
+                        },
+                        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Ok { typed as t_raw } -> {
+                            match |prepared_syntax_side_table|::prepared_syntax_side_table_create() {
+                                |prepared_syntax_side_table|::PreparedCreateOutcome::Failed -> {
+                                    |typed_syntax_side_table|::typed_syntax_side_table_release(move t_raw);
+                                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move r_raw);
+                                    |trees|::syntax_tree_tables_release(move tables_raw);
+                                    crash Trap;
+                                },
+                                |prepared_syntax_side_table|::PreparedCreateOutcome::Ok { prepared as p_raw } -> {
+                                    mutable tables: |trees|::SyntaxTreeTables = move tables_raw;
+                                    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move r_raw;
+                                    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = move t_raw;
+                                    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = move p_raw;
+
+                                    tables.text.sources[0].generation = 1u32;
+                                    require_ok(|dynamic_buffer|::resize_zeroed_in_place::<|declarations|::TypeParameter>(@mutable tables.generics.types, 4u64));
+                                    tables.generics.type_count = 4u32;
+
+                                    |resolved_syntax_side_table|::init_side_table(@mutable resolved);
+                                    |resolved_syntax_side_table|::begin_page(
+                                        @mutable resolved,
+                                        32u64,
+                                        |resolved_syntax_side_table|::syntax_extent(16u64, 32u64, 32u64, 16u64)
+                                    );
+                                    _ = |resolved_syntax_side_table|::ensure_symbol_len(@mutable resolved, 32u64);
+                                    |typed_syntax_side_table|::init_typed_side_table(@mutable typed);
+                                    |typed_syntax_side_table|::begin_page(
+                                        @mutable typed,
+                                        32u64,
+                                        |resolved_syntax_side_table|::syntax_extent(16u64, 32u64, 32u64, 16u64)
+                                    );
+                                    _ = |typed_syntax_side_table|::ensure_symbol_len(@mutable typed, 32u64);
+
+                                    let runner_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "run_inferred");
+                                    let binder_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Callback");
+                                    let ok_cb_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "good_cb");
+                                    let bad_cb_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "wrong_sig_cb");
+
+                                    let template_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                                        @mutable resolved,
+                                        |resolved_syntax_side_table|::KIND_MACHINE,
+                                        |resolved_syntax_side_table|::ROOT_SYMBOL,
+                                        runner_name,
+                                        true,
+                                        0u32,
+                                        0u64,
+                                        0u64
+                                    );
+                                    let binder_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                                        @mutable resolved,
+                                        |resolved_syntax_side_table|::KIND_GENERIC_PARAM,
+                                        template_sym,
+                                        binder_name,
+                                        true,
+                                        0u32,
+                                        0u64,
+                                        0u64
+                                    );
+                                    let ok_cb_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                                        @mutable resolved,
+                                        |resolved_syntax_side_table|::KIND_MACHINE,
+                                        |resolved_syntax_side_table|::ROOT_SYMBOL,
+                                        ok_cb_name,
+                                        true,
+                                        1u32,
+                                        0u64,
+                                        0u64
+                                    );
+                                    let bad_cb_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                                        @mutable resolved,
+                                        |resolved_syntax_side_table|::KIND_MACHINE,
+                                        |resolved_syntax_side_table|::ROOT_SYMBOL,
+                                        bad_cb_name,
+                                        true,
+                                        2u32,
+                                        0u64,
+                                        0u64
+                                    );
+                                    require_ok(template_sym != 0u32 && binder_sym != 0u32 && ok_cb_sym != 0u32 && bad_cb_sym != 0u32);
+
+                                    let param_span: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan {
+                                        start: |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 },
+                                        count: 1u32
+                                    };
+                                    |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (template_sym -| 1u32) as u64, param_span);
+
+                                    let good_sig: u32 = |typed_syntax_side_table|::intern_type(
+                                        @mutable typed.pool,
+                                        |typed_syntax_side_table|::TY_KIND_MACHINE,
+                                        |typed_syntax_side_table|::TYPE_UNIT,
+                                        0u32,
+                                        0u32
+                                    );
+                                    let wrong_sig: u32 = |typed_syntax_side_table|::intern_type(
+                                        @mutable typed.pool,
+                                        |typed_syntax_side_table|::TY_KIND_MACHINE,
+                                        |typed_syntax_side_table|::TYPE_U64,
+                                        0u32,
+                                        0u32
+                                    );
+                                    require_ok(good_sig != |typed_syntax_side_table|::TYPE_NONE && wrong_sig != |typed_syntax_side_table|::TYPE_NONE
+                                        && good_sig != wrong_sig);
+                                    |typed_syntax_side_table|::sym_types_set(@mutable typed, (binder_sym -| 1u32) as u64, good_sig);
+                                    |typed_syntax_side_table|::sym_types_set(@mutable typed, (ok_cb_sym -| 1u32) as u64, good_sig);
+                                    |typed_syntax_side_table|::sym_types_set(@mutable typed, (bad_cb_sym -| 1u32) as u64, wrong_sig);
+
+                                    let decl: |machines|::Machine = |machines|::Machine {
+                                        generics: |declarations|::GenericParameters { type_parameters: param_span, .. },
+                                        ..
+                                    };
+
+                                    // Positive twin: TypeParameterKind::InferredMachine with matching callback succeeds.
+                                    |declarations|::gen_types_set(
+                                        @mutable tables.generics,
+                                        0u64,
+                                        |declarations|::TypeParameter {
+                                            kind: |declarations|::TypeParameterKind::InferredMachine,
+                                            bounds: |declarations|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_AFFINE, .. },
+                                            ..
+                                        }
+                                    );
+                                    |prep|::init_prepared_side_table(@mutable prepared);
+                                    _ = |prepared_syntax_side_table|::ensure_sym_len(@mutable prepared, 32u64);
+                                    |prepared_syntax_side_table|::set_sym_flag_bits(
+                                        @mutable prepared,
+                                        template_sym,
+                                        |prepared_syntax_side_table|::SYM_FLAG_COPYABLE
+                                    );
+                                    let empty_args: [u32; 0] = [];
+                                    require_ok(|prepared_syntax_side_table|::register_application(
+                                        @mutable prepared,
+                                        ok_cb_sym,
+                                        1u32,
+                                        true,
+                                        1u64,
+                                        @empty_args[..],
+                                        @empty_args[..]
+                                    ) != |prepared_syntax_side_table|::SPEC_NONE);
+                                    require_ok(|prepared_syntax_side_table|::register_application(
+                                        @mutable prepared,
+                                        bad_cb_sym,
+                                        2u32,
+                                        true,
+                                        2u64,
+                                        @empty_args[..],
+                                        @empty_args[..]
+                                    ) != |prepared_syntax_side_table|::SPEC_NONE);
+
+                                    let accepted: bool8 = |prepare_syntax_conformance_and_binders|::prepare_static_callback(
+                                        @tables,
+                                        @resolved,
+                                        @typed,
+                                        decl,
+                                        template_sym,
+                                        ok_cb_sym,
+                                        @mutable prepared
+                                    );
+                                    require_ok(accepted && |prep|::is_ok(@prepared) && prepared.metrics.generic_specs_count == 1u32);
+
+                                    // Fail-closed negative twin 1: InferredMachine with mismatched callback signature is refused.
+                                    let wrong_sig_ok: bool8 = |prepare_syntax_conformance_and_binders|::prepare_static_callback(
+                                        @tables,
+                                        @resolved,
+                                        @typed,
+                                        decl,
+                                        template_sym,
+                                        bad_cb_sym,
+                                        @mutable prepared
+                                    );
+                                    require_ok(!wrong_sig_ok && prepared.metrics.generic_specs_count == 1u32);
+
+                                    // Fail-closed negative twin 2: TypeParameterKind::Type is refused even with matching signature.
+                                    |declarations|::gen_types_set(
+                                        @mutable tables.generics,
+                                        0u64,
+                                        |declarations|::TypeParameter {
+                                            kind: |declarations|::TypeParameterKind::Type,
+                                            bounds: |declarations|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_AFFINE, .. },
+                                            ..
+                                        }
+                                    );
+                                    let type_kind_ok: bool8 = |prepare_syntax_conformance_and_binders|::prepare_static_callback(
+                                        @tables,
+                                        @resolved,
+                                        @typed,
+                                        decl,
+                                        template_sym,
+                                        ok_cb_sym,
+                                        @mutable prepared
+                                    );
+                                    require_ok(!type_kind_ok && prepared.metrics.generic_specs_count == 1u32);
+
+                                    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+                                    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+                                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                                    |trees|::syntax_tree_tables_release(move tables);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+}
+
+// Positive + fail-closed negative twins for C5-S04 (`KIND_TYPE_ALIAS` copyability unfolding,
+// `prepare_type_alias_layout` multiplicity enforcement, and `layout_queries::fold` over aliases).
+public machine test_c5_type_alias_copyable_and_layout_twins()
+    satisfies Stage04GrowthTests::run
+    crashes? Trap
+{
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_raw } -> {
+            match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+                |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                    |trees|::syntax_tree_tables_release(move tables_raw);
+                    crash Trap;
+                },
+                |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as r_raw } -> {
+                    match |typed_syntax_side_table|::typed_syntax_side_table_create() {
+                        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move r_raw);
+                            |trees|::syntax_tree_tables_release(move tables_raw);
+                            crash Trap;
+                        },
+                        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Ok { typed as t_raw } -> {
+                            match |prepared_syntax_side_table|::prepared_syntax_side_table_create() {
+                                |prepared_syntax_side_table|::PreparedCreateOutcome::Failed -> {
+                                    |typed_syntax_side_table|::typed_syntax_side_table_release(move t_raw);
+                                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move r_raw);
+                                    |trees|::syntax_tree_tables_release(move tables_raw);
+                                    crash Trap;
+                                },
+                                |prepared_syntax_side_table|::PreparedCreateOutcome::Ok { prepared as p_raw } -> {
+                                    mutable tables: |trees|::SyntaxTreeTables = move tables_raw;
+                                    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move r_raw;
+                                    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = move t_raw;
+                                    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = move p_raw;
+
+                                    |resolved_syntax_side_table|::init_side_table(@mutable resolved);
+                                    |resolved_syntax_side_table|::begin_page(
+                                        @mutable resolved,
+                                        32u64,
+                                        |resolved_syntax_side_table|::syntax_extent(16u64, 32u64, 32u64, 16u64)
+                                    );
+                                    _ = |resolved_syntax_side_table|::ensure_symbol_len(@mutable resolved, 32u64);
+                                    |typed_syntax_side_table|::init_typed_side_table(@mutable typed);
+                                    |typed_syntax_side_table|::begin_page(
+                                        @mutable typed,
+                                        32u64,
+                                        |resolved_syntax_side_table|::syntax_extent(16u64, 32u64, 32u64, 16u64)
+                                    );
+                                    _ = |typed_syntax_side_table|::ensure_symbol_len(@mutable typed, 32u64);
+                                    |prep|::init_prepared_side_table(@mutable prepared);
+                                    _ = |prepared_syntax_side_table|::ensure_sym_len(@mutable prepared, 32u64);
+
+                                    let u64_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "u64");
+                                    let word_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Word");
+                                    let point_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Point");
+                                    let f_a_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "a");
+                                    let f_b_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "b");
+                                    let point_alias_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "PointAlias");
+                                    let point_alias2_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "PointAlias2");
+                                    let affine_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "AffineBox");
+                                    let affine_alias_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "AffineAlias");
+                                    let cyc_a_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "CycleA");
+                                    let cyc_b_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "CycleB");
+                                    let arr_alias_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "QuadWord");
+                                    let gen_alias_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "GenericAlias");
+                                    let lt_alias_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "LifetimeAlias");
+
+                                    let u64_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                                        @mutable resolved,
+                                        |resolved_syntax_side_table|::KIND_BUILTIN_TYPE,
+                                        |resolved_syntax_side_table|::ROOT_SYMBOL,
+                                        u64_name,
+                                        true,
+                                        0u32,
+                                        0u64,
+                                        0u64
+                                    );
+                                    let word_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                                        @mutable resolved,
+                                        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+                                        |resolved_syntax_side_table|::ROOT_SYMBOL,
+                                        word_name,
+                                        true,
+                                        1u32,
+                                        0u64,
+                                        0u64
+                                    );
+                                    let point_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                                        @mutable resolved,
+                                        |resolved_syntax_side_table|::KIND_DATA,
+                                        |resolved_syntax_side_table|::ROOT_SYMBOL,
+                                        point_name,
+                                        true,
+                                        2u32,
+                                        0u64,
+                                        0u64
+                                    );
+                                    let field_a_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                                        @mutable resolved,
+                                        |resolved_syntax_side_table|::KIND_FIELD,
+                                        point_sym,
+                                        f_a_name,
+                                        true,
+                                        0u32,
+                                        0u64,
+                                        0u64
+                                    );
+                                    let field_b_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                                        @mutable resolved,
+                                        |resolved_syntax_side_table|::KIND_FIELD,
+                                        point_sym,
+                                        f_b_name,
+                                        true,
+                                        1u32,
+                                        0u64,
+                                        0u64
+                                    );
+                                    let point_alias_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                                        @mutable resolved,
+                                        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+                                        |resolved_syntax_side_table|::ROOT_SYMBOL,
+                                        point_alias_name,
+                                        true,
+                                        3u32,
+                                        0u64,
+                                        0u64
+                                    );
+                                    let point_alias2_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                                        @mutable resolved,
+                                        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+                                        |resolved_syntax_side_table|::ROOT_SYMBOL,
+                                        point_alias2_name,
+                                        true,
+                                        4u32,
+                                        0u64,
+                                        0u64
+                                    );
+                                    let affine_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                                        @mutable resolved,
+                                        |resolved_syntax_side_table|::KIND_DATA,
+                                        |resolved_syntax_side_table|::ROOT_SYMBOL,
+                                        affine_name,
+                                        true,
+                                        5u32,
+                                        0u64,
+                                        0u64
+                                    );
+                                    let affine_alias_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                                        @mutable resolved,
+                                        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+                                        |resolved_syntax_side_table|::ROOT_SYMBOL,
+                                        affine_alias_name,
+                                        true,
+                                        6u32,
+                                        0u64,
+                                        0u64
+                                    );
+                                    let cyc_a_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                                        @mutable resolved,
+                                        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+                                        |resolved_syntax_side_table|::ROOT_SYMBOL,
+                                        cyc_a_name,
+                                        true,
+                                        7u32,
+                                        0u64,
+                                        0u64
+                                    );
+                                    let cyc_b_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                                        @mutable resolved,
+                                        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+                                        |resolved_syntax_side_table|::ROOT_SYMBOL,
+                                        cyc_b_name,
+                                        true,
+                                        8u32,
+                                        0u64,
+                                        0u64
+                                    );
+                                    let arr_alias_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                                        @mutable resolved,
+                                        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+                                        |resolved_syntax_side_table|::ROOT_SYMBOL,
+                                        arr_alias_name,
+                                        true,
+                                        9u32,
+                                        0u64,
+                                        0u64
+                                    );
+                                    let gen_alias_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                                        @mutable resolved,
+                                        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+                                        |resolved_syntax_side_table|::ROOT_SYMBOL,
+                                        gen_alias_name,
+                                        true,
+                                        10u32,
+                                        0u64,
+                                        0u64
+                                    );
+                                    let lt_alias_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                                        @mutable resolved,
+                                        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+                                        |resolved_syntax_side_table|::ROOT_SYMBOL,
+                                        lt_alias_name,
+                                        true,
+                                        11u32,
+                                        0u64,
+                                        0u64
+                                    );
+                                    require_ok(u64_sym != 0u32 && word_sym != 0u32 && point_sym != 0u32 && field_a_sym != 0u32 && field_b_sym != 0u32
+                                        && point_alias_sym != 0u32 && point_alias2_sym != 0u32 && affine_sym != 0u32 && affine_alias_sym != 0u32
+                                        && cyc_a_sym != 0u32 && cyc_b_sym != 0u32 && arr_alias_sym != 0u32 && gen_alias_sym != 0u32 && lt_alias_sym != 0u32);
+
+                                    // Wire alias_targets chains: Word -> u64, PointAlias -> Point, PointAlias2 -> PointAlias,
+                                    // AffineAlias -> AffineBox, CycleA <-> CycleB, GenericAlias -> Point (with 1 type param),
+                                    // LifetimeAlias -> Point (with 1 lifetime param).
+                                    |resolved_syntax_side_table|::alias_targets_set(
+                                        @mutable resolved,
+                                        (word_sym -| 1u32) as u64,
+                                        |resolved_syntax_side_table|::AliasTarget { named_symbol: u64_sym, .. }
+                                    );
+                                    |resolved_syntax_side_table|::alias_targets_set(
+                                        @mutable resolved,
+                                        (point_alias_sym -| 1u32) as u64,
+                                        |resolved_syntax_side_table|::AliasTarget { named_symbol: point_sym, .. }
+                                    );
+                                    |resolved_syntax_side_table|::alias_targets_set(
+                                        @mutable resolved,
+                                        (point_alias2_sym -| 1u32) as u64,
+                                        |resolved_syntax_side_table|::AliasTarget { named_symbol: point_alias_sym, .. }
+                                    );
+                                    |resolved_syntax_side_table|::alias_targets_set(
+                                        @mutable resolved,
+                                        (affine_alias_sym -| 1u32) as u64,
+                                        |resolved_syntax_side_table|::AliasTarget { named_symbol: affine_sym, .. }
+                                    );
+                                    |resolved_syntax_side_table|::alias_targets_set(
+                                        @mutable resolved,
+                                        (cyc_a_sym -| 1u32) as u64,
+                                        |resolved_syntax_side_table|::AliasTarget { named_symbol: cyc_b_sym, .. }
+                                    );
+                                    |resolved_syntax_side_table|::alias_targets_set(
+                                        @mutable resolved,
+                                        (cyc_b_sym -| 1u32) as u64,
+                                        |resolved_syntax_side_table|::AliasTarget { named_symbol: cyc_a_sym, .. }
+                                    );
+                                    |resolved_syntax_side_table|::alias_targets_set(
+                                        @mutable resolved,
+                                        (gen_alias_sym -| 1u32) as u64,
+                                        |resolved_syntax_side_table|::AliasTarget { named_symbol: point_sym, .. }
+                                    );
+                                    |resolved_syntax_side_table|::type_parameters_set(
+                                        @mutable resolved,
+                                        (gen_alias_sym -| 1u32) as u64,
+                                        |relocation|::PageHandleSpan {
+                                            start: |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 },
+                                            count: 1u32
+                                        }
+                                    );
+                                    |resolved_syntax_side_table|::alias_targets_set(
+                                        @mutable resolved,
+                                        (lt_alias_sym -| 1u32) as u64,
+                                        |resolved_syntax_side_table|::AliasTarget { named_symbol: point_sym, .. }
+                                    );
+                                    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable resolved.data_lifetime_count, 32u64));
+                                    |resolved_syntax_side_table|::data_lifetime_count_set(@mutable resolved, (lt_alias_sym -| 1u32) as u64, 1u32);
+
+                                    // Mark Point [copy], leave AffineBox affine.
+                                    |prepared_syntax_side_table|::set_sym_flag_bits(
+                                        @mutable prepared,
+                                        point_sym,
+                                        |prepared_syntax_side_table|::SYM_FLAG_COPYABLE
+                                    );
+
+                                    // Positive twins for symbol_is_copyable_type through KIND_TYPE_ALIAS chains.
+                                    require_ok(|prepare_syntax_templates_and_layouts|::symbol_is_copyable_type(@resolved, @prepared, word_sym));
+                                    require_ok(|prepare_syntax_templates_and_layouts|::symbol_is_copyable_type(@resolved, @prepared, point_alias_sym));
+                                    require_ok(|prepare_syntax_templates_and_layouts|::symbol_is_copyable_type(@resolved, @prepared, point_alias2_sym));
+                                    // Fail-closed negative twins for symbol_is_copyable_type.
+                                    require_ok(!|prepare_syntax_templates_and_layouts|::symbol_is_copyable_type(@resolved, @prepared, affine_alias_sym));
+                                    require_ok(!|prepare_syntax_templates_and_layouts|::symbol_is_copyable_type(@resolved, @prepared, cyc_a_sym));
+
+                                    // Build typed pool entries: Word -> u64, Point { a: Word, b: [Word; 3] }, QuadWord = [u64; 4].
+                                    let word_ref_ty: u32 = |typed_syntax_side_table|::intern_type(
+                                        @mutable typed.pool,
+                                        |typed_syntax_side_table|::TY_KIND_DATA,
+                                        word_sym,
+                                        0u32,
+                                        0u32
+                                    );
+                                    let word_arr_ty: u32 = |typed_syntax_side_table|::intern_array(
+                                        @mutable typed.pool,
+                                        word_ref_ty,
+                                        |typed_syntax_side_table|::FixedArrayLength::Literal { value: 3u64 }
+                                    );
+                                    let u64_arr4_ty: u32 = |typed_syntax_side_table|::intern_array(
+                                        @mutable typed.pool,
+                                        |typed_syntax_side_table|::TYPE_U64,
+                                        |typed_syntax_side_table|::FixedArrayLength::Literal { value: 4u64 }
+                                    );
+                                    let point_alias2_ty: u32 = |typed_syntax_side_table|::intern_type(
+                                        @mutable typed.pool,
+                                        |typed_syntax_side_table|::TY_KIND_DATA,
+                                        point_alias2_sym,
+                                        0u32,
+                                        0u32
+                                    );
+                                    let cyc_a_ty: u32 = |typed_syntax_side_table|::intern_type(
+                                        @mutable typed.pool,
+                                        |typed_syntax_side_table|::TY_KIND_DATA,
+                                        cyc_a_sym,
+                                        0u32,
+                                        0u32
+                                    );
+                                    let gen_alias_ty: u32 = |typed_syntax_side_table|::intern_type(
+                                        @mutable typed.pool,
+                                        |typed_syntax_side_table|::TY_KIND_DATA,
+                                        gen_alias_sym,
+                                        0u32,
+                                        0u32
+                                    );
+                                    let lt_alias_ty: u32 = |typed_syntax_side_table|::intern_type(
+                                        @mutable typed.pool,
+                                        |typed_syntax_side_table|::TY_KIND_DATA,
+                                        lt_alias_sym,
+                                        0u32,
+                                        0u32
+                                    );
+                                    require_ok(word_ref_ty != 0u32 && word_arr_ty != 0u32 && u64_arr4_ty != 0u32 && point_alias2_ty != 0u32 && cyc_a_ty != 0u32
+                                        && gen_alias_ty != 0u32 && lt_alias_ty != 0u32);
+
+                                    |typed_syntax_side_table|::sym_types_set(@mutable typed, (u64_sym -| 1u32) as u64, |typed_syntax_side_table|::TYPE_U64);
+                                    |typed_syntax_side_table|::sym_types_set(@mutable typed, (word_sym -| 1u32) as u64, |typed_syntax_side_table|::TYPE_U64);
+                                    |typed_syntax_side_table|::sym_types_set(@mutable typed, (field_a_sym -| 1u32) as u64, word_ref_ty);
+                                    |typed_syntax_side_table|::sym_types_set(@mutable typed, (field_b_sym -| 1u32) as u64, word_arr_ty);
+                                    |typed_syntax_side_table|::sym_types_set(@mutable typed, (arr_alias_sym -| 1u32) as u64, u64_arr4_ty);
+
+                                    // Positive twin for prepare_type_alias_layout: Inherited structural alias QuadWord = [u64; 4] sets SYM_FLAG_COPYABLE.
+                                    let inherited_alias: |declarations|::TypeAliasDefinition = |declarations|::TypeAliasDefinition {
+                                        asserted_multiplicity: |declarations|::MultiplicityAssertion::Inherited,
+                                        ..
+                                    };
+                                    |prepare_syntax_templates_and_layouts|::prepare_type_alias_layout(
+                                        @tables,
+                                        @resolved,
+                                        @typed,
+                                        inherited_alias,
+                                        arr_alias_sym,
+                                        @mutable prepared
+                                    );
+                                    require_ok(|prep|::is_ok(@prepared) && |prepared_syntax_side_table|::has_sym_flag_bits(
+                                        @prepared,
+                                        arr_alias_sym,
+                                        |prepared_syntax_side_table|::SYM_FLAG_COPYABLE
+                                    ));
+                                    require_ok(|prepare_syntax_templates_and_layouts|::symbol_is_copyable_type(@resolved, @prepared, arr_alias_sym));
+
+                                    |resolved_syntax_side_table|::rebuild_symbol_index(@mutable resolved);
+                                    // Positive twin for layout_queries::fold: size_of::<PointAlias2>() == 32 (8 + 3*8), align_of == 8, size_of::<Word>() == 8 (const), runtime Word stays CONST_NONE.
+                                    |typed_syntax_side_table|::static_types_set(@mutable typed, 0u64, point_alias2_ty);
+                                    |typed_syntax_side_table|::static_types_set(@mutable typed, 1u64, word_ref_ty);
+                                    |typed_syntax_side_table|::static_types_set(@mutable typed, 2u64, cyc_a_ty);
+                                    |typed_syntax_side_table|::static_types_set(@mutable typed, 3u64, gen_alias_ty);
+                                    |typed_syntax_side_table|::static_types_set(@mutable typed, 4u64, lt_alias_ty);
+
+                                    let point_size: |prepared_syntax_side_table|::ConstValue = |layout_queries|::fold(
+                                        @tables,
+                                        @resolved,
+                                        @typed,
+                                        @prepared,
+                                        |prepared_syntax_side_table|::CallTarget::Layout { type_argument: 1u32, alignment: false },
+                                        true
+                                    );
+                                    let point_align: |prepared_syntax_side_table|::ConstValue = |layout_queries|::fold(
+                                        @tables,
+                                        @resolved,
+                                        @typed,
+                                        @prepared,
+                                        |prepared_syntax_side_table|::CallTarget::Layout { type_argument: 1u32, alignment: true },
+                                        true
+                                    );
+                                    let word_size_const: |prepared_syntax_side_table|::ConstValue = |layout_queries|::fold(
+                                        @tables,
+                                        @resolved,
+                                        @typed,
+                                        @prepared,
+                                        |prepared_syntax_side_table|::CallTarget::Layout { type_argument: 2u32, alignment: false },
+                                        true
+                                    );
+                                    let word_size_runtime: |prepared_syntax_side_table|::ConstValue = |layout_queries|::fold(
+                                        @tables,
+                                        @resolved,
+                                        @typed,
+                                        @prepared,
+                                        |prepared_syntax_side_table|::CallTarget::Layout { type_argument: 2u32, alignment: false },
+                                        false
+                                    );
+                                    require_ok(point_size.kind == |prepared_syntax_side_table|::CONST_UINT && point_size.u64_val == 32u64);
+                                    require_ok(point_align.kind == |prepared_syntax_side_table|::CONST_UINT && point_align.u64_val == 8u64);
+                                    require_ok(word_size_const.kind == |prepared_syntax_side_table|::CONST_UINT && word_size_const.u64_val == 8u64);
+                                    require_ok(word_size_runtime.kind == |prepared_syntax_side_table|::CONST_NONE);
+
+                                    // Fail-closed negative twins for layout_queries::fold: cyclic, generic, lifetime, and LAYOUT_STORAGE aliases all return CONST_NONE.
+                                    let cyc_size: |prepared_syntax_side_table|::ConstValue = |layout_queries|::fold(
+                                        @tables,
+                                        @resolved,
+                                        @typed,
+                                        @prepared,
+                                        |prepared_syntax_side_table|::CallTarget::Layout { type_argument: 3u32, alignment: false },
+                                        true
+                                    );
+                                    let gen_size: |prepared_syntax_side_table|::ConstValue = |layout_queries|::fold(
+                                        @tables,
+                                        @resolved,
+                                        @typed,
+                                        @prepared,
+                                        |prepared_syntax_side_table|::CallTarget::Layout { type_argument: 4u32, alignment: false },
+                                        true
+                                    );
+                                    let lt_size: |prepared_syntax_side_table|::ConstValue = |layout_queries|::fold(
+                                        @tables,
+                                        @resolved,
+                                        @typed,
+                                        @prepared,
+                                        |prepared_syntax_side_table|::CallTarget::Layout { type_argument: 5u32, alignment: false },
+                                        true
+                                    );
+                                    |resolved_syntax_side_table|::layout_types_set(
+                                        @mutable resolved,
+                                        (point_sym -| 1u32) as u64,
+                                        |resolved_syntax_side_table|::LAYOUT_STORAGE
+                                    );
+                                    let storage_size: |prepared_syntax_side_table|::ConstValue = |layout_queries|::fold(
+                                        @tables,
+                                        @resolved,
+                                        @typed,
+                                        @prepared,
+                                        |prepared_syntax_side_table|::CallTarget::Layout { type_argument: 1u32, alignment: false },
+                                        true
+                                    );
+                                    require_ok(cyc_size.kind == |prepared_syntax_side_table|::CONST_NONE && gen_size.kind == |prepared_syntax_side_table|::CONST_NONE
+                                        && lt_size.kind == |prepared_syntax_side_table|::CONST_NONE && storage_size.kind == |prepared_syntax_side_table|::CONST_NONE);
+
+                                    // Fail-closed negative twin for prepare_type_alias_layout: asserting [copy] on AffineAlias refuses with PREP_REFUSAL_COPY_CONSTRAINT.
+                                    let bad_copy_alias: |declarations|::TypeAliasDefinition = |declarations|::TypeAliasDefinition {
+                                        asserted_multiplicity: |declarations|::MultiplicityAssertion::Asserted {
+                                            multiplicity: |semantics|::MULTIPLICITY_UNRESTRICTED
+                                        },
+                                        ..
+                                    };
+                                    |prepare_syntax_templates_and_layouts|::prepare_type_alias_layout(
+                                        @tables,
+                                        @resolved,
+                                        @typed,
+                                        bad_copy_alias,
+                                        affine_alias_sym,
+                                        @mutable prepared
+                                    );
+                                    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |prepared_syntax_side_table|::PREP_REFUSAL_COPY_CONSTRAINT);
+                                    require_ok(!|prepared_syntax_side_table|::has_sym_flag_bits(
+                                        @prepared,
+                                        affine_alias_sym,
+                                        |prepared_syntax_side_table|::SYM_FLAG_COPYABLE
+                                    ));
+
+                                    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+                                    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+                                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                                    |trees|::syntax_tree_tables_release(move tables);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     };
 }

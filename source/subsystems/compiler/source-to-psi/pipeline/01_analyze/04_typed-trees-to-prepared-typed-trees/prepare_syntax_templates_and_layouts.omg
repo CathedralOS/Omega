@@ -154,7 +154,8 @@ machine to_copy_val_symbol_kind(
     }
 }
 
-// Checks whether a resolved type symbol satisfies `[copy]` (unrestricted multiplicity).
+// Checks whether a resolved type symbol satisfies `[copy]` (unrestricted multiplicity),
+// unfolding `KIND_TYPE_ALIAS` chains through `named_declaration` and failing closed on cycles.
 public machine symbol_is_copyable_type(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
@@ -164,19 +165,195 @@ public machine symbol_is_copyable_type(
         true -> false,
         false -> {
             let symbol_slot: u64 = (type_symbol - 1u32) as u64;
-            match symbol_slot < (resolved.symbol_count as u64) && symbol_slot < |resolved_syntax_side_table|::MAX_SYMBOLS {
+            match symbol_slot < (resolved.symbol_count as u64) && symbol_slot < |resolved_syntax_side_table|::MAX_SYMBOLS && symbol_slot < resolved.symbol_kind.length {
                 false -> false,
                 true -> {
                     let symbol_kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_slot);
-                    match symbol_kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE {
-                        true -> true,
-                        false -> |prepared_syntax_side_table|::has_sym_flag_bits(prepared, type_symbol, |prepared_syntax_side_table|::SYM_FLAG_COPYABLE)
+                    match {
+                        symbol_kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE -> true,
+                        |prepared_syntax_side_table|::has_sym_flag_bits(prepared, type_symbol, |prepared_syntax_side_table|::SYM_FLAG_COPYABLE) -> true,
+                        symbol_kind == |resolved_syntax_side_table|::KIND_TYPE_ALIAS -> {
+                            let target_symbol: u32 = |resolved_syntax_side_table|::named_declaration(resolved, type_symbol);
+                            match target_symbol == |resolved_syntax_side_table|::SYMBOL_NONE {
+                                true -> false,
+                                false -> {
+                                    let target_slot: u64 = (target_symbol - 1u32) as u64;
+                                    match target_slot < (resolved.symbol_count as u64) && target_slot < |resolved_syntax_side_table|::MAX_SYMBOLS
+                                            && target_slot < resolved.symbol_kind.length {
+                                        false -> false,
+                                        true -> {
+                                            let target_kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, target_slot);
+                                            match {
+                                                target_kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE -> true,
+                                                target_kind == |resolved_syntax_side_table|::KIND_DATA ->
+                                                    |prepared_syntax_side_table|::has_sym_flag_bits(
+                                                        prepared,
+                                                        target_symbol,
+                                                        |prepared_syntax_side_table|::SYM_FLAG_COPYABLE
+                                                    ),
+                                                _ -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> false
                     }
                 }
             }
         }
     };
     outcome
+}
+
+machine type_id_is_copyable(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    type_id: u32,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 || type_id == |typed_syntax_side_table|::TYPE_NONE {
+        true -> false,
+        false -> {
+            let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, type_id);
+            match {
+                kind == |typed_syntax_side_table|::TY_KIND_UNIT || kind == |typed_syntax_side_table|::TY_KIND_BOOL || kind == |typed_syntax_side_table|::TY_KIND_INT || kind == |typed_syntax_side_table|::TY_KIND_FLOAT || kind == |typed_syntax_side_table|::TY_KIND_POLICY_INTEGER || kind == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER || kind == |typed_syntax_side_table|::TY_KIND_MACHINE || kind == |typed_syntax_side_table|::TY_KIND_CONST_IMPLEMENTATION ->
+                    true,
+                kind == |typed_syntax_side_table|::TY_KIND_REFERENCE ->
+                    |typed_syntax_side_table|::type_data_b(@typed.pool, type_id) == |typed_syntax_side_table|::REF_ACCESS_SHARED,
+                kind == |typed_syntax_side_table|::TY_KIND_ARRAY ->
+                    type_id_is_copyable(resolved, typed, prepared, |typed_syntax_side_table|::type_data_a(@typed.pool, type_id), remaining - 1u64),
+                kind == |typed_syntax_side_table|::TY_KIND_DATA ->
+                    symbol_is_copyable_type(resolved, prepared, |typed_syntax_side_table|::type_data_a(@typed.pool, type_id)),
+                kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE ->
+                    symbol_is_copyable_type(resolved, prepared, |typed_syntax_side_table|::type_data_a(@typed.pool, type_id)),
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine alias_expansion_is_copyable(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    alias_sym: u32
+) -> bool8 {
+    let outcome: bool8 = match alias_sym == |resolved_syntax_side_table|::SYMBOL_NONE {
+        true -> false,
+        false -> {
+            let alias_slot: u64 = (alias_sym - 1u32) as u64;
+            match alias_slot < (resolved.symbol_count as u64) && alias_slot < |resolved_syntax_side_table|::MAX_SYMBOLS {
+                false -> false,
+                true -> {
+                    let named_target: u32 = |resolved_syntax_side_table|::alias_targets_get(resolved, alias_slot).named_symbol;
+                    match named_target != |resolved_syntax_side_table|::SYMBOL_NONE {
+                        true -> {
+                            let resolved_target: u32 = |resolved_syntax_side_table|::named_declaration(resolved, alias_sym);
+                            match resolved_target == |resolved_syntax_side_table|::SYMBOL_NONE {
+                                true -> false,
+                                false -> symbol_is_copyable_type(resolved, prepared, resolved_target)
+                            }
+                        },
+                        false ->
+                            match alias_slot < typed.sym_types.length {
+                                false -> false,
+                                true -> {
+                                    let alias_type: u32 = |typed_syntax_side_table|::sym_types_get(typed, alias_slot);
+                                    let budget: u64 = (typed.pool.count as u64) +| 1u64;
+                                    type_id_is_copyable(resolved, typed, prepared, alias_type, budget)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Records generic/lifetime arity, validates unique binders, and computes
+// `SYM_FLAG_COPYABLE` for a `DataItem::Alias` (`TypeAliasDefinition`) declaration.
+// Fails closed with `PREP_REFUSAL_COPY_CONSTRAINT` if `[copy]` is asserted on a
+// non-copyable or cyclic alias expansion.
+public machine prepare_type_alias_layout(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    definition: |declarations|::TypeAliasDefinition,
+    alias_sym: u32,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) {
+    match !|prepared_syntax_side_table|::is_ok(prepared) || alias_sym == |resolved_syntax_side_table|::SYMBOL_NONE {
+        true -> {},
+        false -> {
+            let alias_slot: u64 = (alias_sym - 1u32) as u64;
+            match alias_slot < (resolved.symbol_count as u64) && alias_slot < |resolved_syntax_side_table|::MAX_SYMBOLS && alias_slot < resolved.symbol_kind.length
+                    && |resolved_syntax_side_table|::symbol_kind_get(resolved, alias_slot) == |resolved_syntax_side_table|::KIND_TYPE_ALIAS {
+                false ->
+                    |prepared_syntax_side_table|::record_refusal(
+                        prepared,
+                        |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE,
+                        definition.name.source_span.span.start as u64,
+                        definition.name.source_span.span.end as u64,
+                        alias_sym
+                    ),
+                true -> {
+                    _ = |prepared_syntax_side_table|::ensure_sym_len(prepared, resolved.symbol_count as u64);
+                    |prepared_syntax_side_table|::set_sym_generic_param_count(prepared, alias_sym, definition.generics.type_parameters.count);
+                    |prepared_syntax_side_table|::set_sym_lifetime_param_count(prepared, alias_sym, definition.generics.lifetime_parameters.count);
+                    match definition.generics.type_parameters.count > 0u32 {
+                        true -> validate_generic_binders_discard(tables, resolved, alias_sym, definition.generics, prepared),
+                        false -> {}
+                    };
+                    match |prepared_syntax_side_table|::is_ok(prepared) {
+                        false -> {},
+                        true -> {
+                            let expansion_copyable: bool8 = alias_expansion_is_copyable(resolved, typed, prepared, alias_sym);
+                            match definition.asserted_multiplicity {
+                                |declarations|::MultiplicityAssertion::Inherited ->
+                                    match expansion_copyable {
+                                        true ->
+                                            |prepared_syntax_side_table|::set_sym_flag_bits(
+                                                prepared,
+                                                alias_sym,
+                                                |prepared_syntax_side_table|::SYM_FLAG_COPYABLE
+                                            ),
+                                        false -> {}
+                                    },
+                                |declarations|::MultiplicityAssertion::Asserted { multiplicity } ->
+                                    match multiplicity == |semantics|::MULTIPLICITY_UNRESTRICTED {
+                                        true ->
+                                            match expansion_copyable {
+                                                true ->
+                                                    |prepared_syntax_side_table|::set_sym_flag_bits(
+                                                        prepared,
+                                                        alias_sym,
+                                                        |prepared_syntax_side_table|::SYM_FLAG_COPYABLE
+                                                    ),
+                                                false ->
+                                                    |prepared_syntax_side_table|::record_refusal(
+                                                        prepared,
+                                                        |prepared_syntax_side_table|::PREP_REFUSAL_COPY_CONSTRAINT,
+                                                        definition.name.source_span.span.start as u64,
+                                                        definition.name.source_span.span.end as u64,
+                                                        alias_sym
+                                                    )
+                                            },
+                                        false -> {}
+                                    }
+                            };
+                        }
+                    };
+                }
+            }
+        }
+    };
 }
 
 // Validates that a generic declaration's type parameters have unique binder symbols
