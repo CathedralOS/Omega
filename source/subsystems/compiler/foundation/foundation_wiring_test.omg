@@ -23,7 +23,6 @@ use measurements/source.omg as msrc;
 use numerics/float_projection.omg as fproj;
 use numerics/float_semantics.omg as fsem;
 use numerics/integer_bounds.omg as ibnd;
-use optimization-selections/psi_selections.omg as osel;
 use semantic-records/proofs/float_meaning_clauses.omg;
 use semantic-records/proofs/proof_terms.omg as pterm;
 use semantic-records/proofs/propositions.omg as props;
@@ -334,13 +333,6 @@ public machine test_wired_remaining_foundation_entrypoints()
     require_true(ib_ok.status == 0u8 && ib_ok.low == 1i64 && ib_ok.high == 5i64);
     let ib_bad: |ibnd|::BoundsEvalResult = |foundation|::fe_evaluate_integer_bounds(@empty_steps[..], @empty_pres[..], @empty_values[..]);
     require_true(ib_bad.status != 0u8);
-
-    // 28. optimization-selections/psi_selections.omg
-    require_true(|foundation|::fe_psi_opt_valid(1u8));
-    require_true(!|foundation|::fe_psi_opt_valid(255u8));
-    require_true(|foundation|::fe_psi_selections_is_empty(|osel|::psi_selections_empty()));
-    require_true(|foundation_wiring|::foundation_psi_opt_valid(1u8));
-    require_true(!|foundation_wiring|::foundation_psi_opt_valid(0u8));
 
     // 29. semantic-records/proofs/float_meaning_clauses.omg
     let fmv_a: |float_meaning_clauses|::FloatMeaningValue = zero_value::<|float_meaning_clauses|::FloatMeaningValue>();

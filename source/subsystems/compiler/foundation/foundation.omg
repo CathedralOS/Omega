@@ -51,7 +51,6 @@ use measurements/source.omg as msrc;
 use numerics/float_projection.omg as fproj;
 use numerics/float_semantics.omg as fsem;
 use numerics/integer_bounds.omg as ibnd;
-use optimization-selections/psi_selections.omg as osel;
 use semantic-records/proofs/float_meaning_clauses.omg;
 use semantic-records/proofs/proof_terms.omg as pterm;
 use semantic-records/proofs/propositions.omg as props;
@@ -366,19 +365,6 @@ public machine fe_evaluate_integer_bounds(
     requires obs_present.length == obs_values.length
 {
     |ibnd|::evaluate_integer_bounds(steps, obs_present, obs_values)
-}
-
-// 28. optimization-selections/psi_selections.omg
-public machine fe_psi_opt_valid(
-    tag: u8
-) -> bool8 {
-    |osel|::psi_opt_valid(tag)
-}
-
-public machine fe_psi_selections_is_empty(
-    psi_optimization_selections: |osel|::PsiOptimizationSelections
-) -> bool8 {
-    |osel|::psi_selections_is_empty(psi_optimization_selections)
 }
 
 // 29. semantic-records/proofs/float_meaning_clauses.omg

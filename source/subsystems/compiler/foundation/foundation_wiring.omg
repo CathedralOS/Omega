@@ -175,12 +175,6 @@ public machine foundation_stage_is_valid(
     |foundation|::fe_stage_is_valid(stage_id)
 }
 
-public machine foundation_psi_opt_valid(
-    tag: u8
-) -> bool8 {
-    |foundation|::fe_psi_opt_valid(tag)
-}
-
 public machine foundation_clamp_budget_workers(
     requested: u64
 ) -> u64 {

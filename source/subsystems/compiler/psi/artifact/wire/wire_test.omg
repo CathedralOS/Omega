@@ -308,6 +308,13 @@ public machine test_optimization_execution_record_roundtrip_and_errors()
     require_true(stale_record_attempt.status == |wire_sections|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY && stale_record_attempt.detail_u16 == 142u16);
 
     // Non-empty selections permit input != output and round-trip identically.
+    let invalid: |wire_sections|::OptExecRecordResult = |wire_sections|::opt_exec_record_new(
+        @mutable domain_digest_encoder,
+        |selections|::PsiOptimizationSelections { mask: 1024u16 },
+        input_identity,
+        output_identity
+    );
+    require_true(invalid.status == |wire_sections|::OPT_EXEC_ERR_SELECTION_DECODE);
     let tags: [u8; 2] = [|selections|::PSI_OPT_SCCP, |selections|::PSI_OPT_LICM];
     let built_selections: |selections|::PsiOptBuildResult = |selections|::psi_opt_sel_new(@tags[..]);
     require_true(built_selections.ok);

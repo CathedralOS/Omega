@@ -2,7 +2,7 @@
 use {wire}/codec_bytes.omg as wire;
 use {compiler_foundation}/optimization-selections/catalog.omg as cat;
 use {compiler_foundation}/optimization-selections/selections.omg as osel;
-use {compiler_foundation}/optimization-selections/psi_selections.omg as psi;
+use {omega}/language/core/numeric/integer.omg;
 use {omega_source_text}/source_text.omg;
 
 public const LAST_RULE: u8 = |cat|::OPT_COUNT as u8;
@@ -32,27 +32,32 @@ public machine format_optimization_report(
     let outcome: DisplayFormatResult = match report {
         OptimizationReport::Suppressed -> empty,
         OptimizationReport::Published { psi_mask, changed, record_bytes, native, selected } -> {
-            let passes: |psi|::PsiOptimizationSelections = |psi|::PsiOptimizationSelections { mask: psi_mask };
-            let count: u64 = |psi|::psi_selections_count(passes);
-            let header: DisplayFormatResult = append_bytes(output, empty, "optimizer: psi_passes=");
-            let total: DisplayFormatResult = append_number(output, header, count);
-            let label: DisplayFormatResult = append_bytes(output, total, " psi_rules=[");
-            let names: DisplayFormatResult = append_names(output, psi_mask as u128, true, 1u8, label, false);
-            let change: @[u8] = match changed {
-                true -> "] psi_changed=true record_bytes=",
-                false -> "] psi_changed=false record_bytes="
-            };
-            let size: DisplayFormatResult = append_bytes(output, names, change);
-            let prefix: DisplayFormatResult = append_number(output, size, record_bytes);
-            match native {
-                false -> prefix,
+            let all_psi: u16 = |osel|::opt_selections_psi_mask(|osel|::OptimizationSelections { mask: |cat|::OPT_PHASE_MASK_PSI });
+            match (psi_mask & all_psi) == psi_mask {
+                false -> DisplayFormatResult { .. },
                 true -> {
-                    let rules: |osel|::OptimizationSelections = |osel|::OptimizationSelections { mask: selected.mask & |cat|::OPT_POST_TERMINAL_MASK };
-                    let field: DisplayFormatResult = append_bytes(output, prefix, " native_selected=");
-                    let amount: DisplayFormatResult = append_number(output, field, |osel|::opt_selections_count(rules));
-                    let start: DisplayFormatResult = append_bytes(output, amount, " native_rules=[");
-                    let list: DisplayFormatResult = append_names(output, rules.mask, false, 1u8, start, false);
-                    append_bytes(output, list, "]")
+                    let count: u64 = |integer|::count_ones_u32(psi_mask as u32) as u64;
+                    let header: DisplayFormatResult = append_bytes(output, empty, "optimizer: psi_passes=");
+                    let total: DisplayFormatResult = append_number(output, header, count);
+                    let label: DisplayFormatResult = append_bytes(output, total, " psi_rules=[");
+                    let names: DisplayFormatResult = append_names(output, psi_mask as u128, true, 1u8, label, false);
+                    let change: @[u8] = match changed {
+                        true -> "] psi_changed=true record_bytes=",
+                        false -> "] psi_changed=false record_bytes="
+                    };
+                    let size: DisplayFormatResult = append_bytes(output, names, change);
+                    let prefix: DisplayFormatResult = append_number(output, size, record_bytes);
+                    match native {
+                        false -> prefix,
+                        true -> {
+                            let rules: |osel|::OptimizationSelections = |osel|::OptimizationSelections { mask: selected.mask & |cat|::OPT_POST_TERMINAL_MASK };
+                            let field: DisplayFormatResult = append_bytes(output, prefix, " native_selected=");
+                            let amount: DisplayFormatResult = append_number(output, field, |osel|::opt_selections_count(rules));
+                            let start: DisplayFormatResult = append_bytes(output, amount, " native_rules=[");
+                            let list: DisplayFormatResult = append_names(output, rules.mask, false, 1u8, start, false);
+                            append_bytes(output, list, "]")
+                        }
+                    }
                 }
             }
         }
@@ -121,7 +126,7 @@ machine append_names(
     terminates by PAST_RULES - tag
 {
     let outcome: DisplayFormatResult = match {
-        !prior.ok || tag > LAST_RULE -> prior,
+        !prior.ok || tag > LAST_RULE || (portable && |cat|::opt_from_psi_tag(tag) == |cat|::OPT_NONE) -> prior,
         (mask & |cat|::opt_bit(tag)) == 0u128 -> append_names(output, mask, portable, tag + 1u8, prior, has_name),
         _ -> {
             let rule: u8 = match portable {
