@@ -1,5 +1,8 @@
 use {system}/audio/platforms/windows/wave.omg as device_api;
+use audio.omg;
 use pcm.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/collections/slice.omg;
 use {system}/audio/audio.omg as sound;
 
 // WAVEFORMATEX in native little-endian words, with cbSize zero.
@@ -24,6 +27,173 @@ machine wave_format(
         alignment + bits,
         0
     ]
+}
+
+machine submit(
+    handle: u64,
+    completion: u64,
+    block: @[u8; 4096],
+    count: u32
+) -> i32
+    blocks?
+    reaches |sound|::AudioOutput
+    requires count > 0 && count <= 4096
+{
+    mutable header: |device_api|::OutputHeader = |device_api|::OutputHeader {
+        samples: block,
+        byte_count: count,
+        recorded: 0,
+        user: 0,
+        flags: 0,
+        loops: 0,
+        next: 0,
+        reserved: 0
+    };
+    let ready: i32 = blocks? |device_api|::WaveOutput::prepare(handle, @mutable header, 48);
+    let outcome: i32 = match ready == 0 {
+        true -> {
+            let clear: i32 = |device_api|::Event::reset(completion);
+            let queued: i32 = match clear != 0 && header.byte_count == count {
+                true -> blocks? |device_api|::WaveOutput::submit(handle, @mutable header, 48),
+                false -> -1
+            };
+
+            let completed: bool8 = match queued == 0 {
+                true -> (blocks? |device_api|::Event::wait(completion, 4294967295)) == 0,
+                false -> false
+            };
+            // Reset synchronously returns any pending buffers on
+            // failure. Never expose the caller's samples while queued.
+            let returned: i32 = match completed {
+                true -> blocks? |device_api|::WaveOutput::unprepare(handle, @mutable header, 48),
+                false -> -1
+            };
+            match returned == 0 {
+                true -> 0,
+                false -> {
+                    _ = blocks? |device_api|::WaveOutput::reset(handle);
+                    _ = blocks? |device_api|::WaveOutput::unprepare(handle, @mutable header, 48);
+                    -1
+                }
+            }
+        },
+        false -> -1
+    };
+    outcome
+}
+
+// The header must point at stable typed storage until unprepare. The
+// descriptor's byte count excludes unused bytes in the final block.
+machine write_block(
+    handle: u64,
+    completion: u64,
+    stride: u64,
+    source: @[u8]
+) -> i64
+    requires stride > 0
+    blocks?
+    reaches |sound|::AudioOutput
+{
+    let outcome: i64 = match source.length > 0 && source.length <= 4096 && source.length % stride == 0 {
+        true -> {
+            mutable block: [u8; 4096];
+            let copied: bool8 = |slice|::copy_bytes_range(source, @mutable block[..], 0, 0, source.length);
+            let status: i32 = match copied {
+                true -> blocks? submit(handle, completion, @block, source.length as u32),
+                false -> -1
+            };
+            match status == 0 {
+                true -> (source.length / stride) as i64,
+                false -> -1
+            }
+        },
+        false -> -22
+    };
+    outcome
+}
+
+Playback satisfies |audio|::AudioPlayback {
+    machine play(
+        image: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |sound|::AudioOutput
+    {
+        let outcome: i32 = match image.length > 44 && image.length <= 2147483647 && |audio|::valid_wave(image) {
+            true -> {
+                let format: |pcm|::Format = |pcm|::Format {
+                    rate: |bytes|::load_u32_le(image, 24),
+                    channels: image[22] as u32,
+                    latency_us: 100000
+                };
+                let alignment: u64 = image[32] as u64;
+                match alignment > 0 && alignment <= 4 && (image.length - 44) / alignment <= 1073741823 {
+                    true -> blocks? play_valid(image, format, alignment),
+                    false -> -1
+                }
+            },
+            false -> -1
+        };
+        outcome
+    }
+}
+
+machine play_valid(
+    image: @[u8],
+    format: |pcm|::Format,
+    alignment: u64
+) -> i32
+    requires image.length > 44 && image.length <= 2147483647 && alignment > 0 && alignment <= 4
+    blocks?
+    terminates?
+    reaches |sound|::AudioOutput
+{
+    let outcome: i32 = match blocks? |pcm|::NativeOutput::open(|pcm|::Device::Default, format, image[34] == 8) {
+        |pcm|::Opened::Error { status } -> status,
+        |pcm|::Opened::Ok { handle, completion } -> {
+            let status: i32 = blocks? write_frames(handle, completion, format.channels, image, 44, alignment);
+            let closed: i32 = blocks? |pcm|::NativeOutput::close(handle, completion, format.channels);
+            match status == 0 {
+                true -> closed,
+                false -> status
+            }
+        }
+    };
+    outcome
+}
+
+machine write_frames(
+    handle: u64,
+    completion: u64,
+    channels: u32,
+    image: @[u8],
+    offset: u64,
+    alignment: u64
+) -> i32
+    requires offset <= image.length && image.length <= 2147483647 && alignment > 0 && alignment <= 4
+    blocks?
+    terminates by image.length - offset
+    reaches |sound|::AudioOutput
+{
+    let remaining: u64 = image.length - offset;
+    let count: u64 = match remaining > 4096 {
+        true -> 4096,
+        false -> remaining
+    };
+    let written: i64 = match count > 0 && count <= remaining {
+        true -> blocks? write_block(handle, completion, alignment, @image[offset..offset + count]),
+        false -> 0
+    };
+    let advanced: u64 = match written > 0 && written <= 4096 {
+        true -> (written as u64) * alignment,
+        false -> 0
+    };
+    transition {
+        offset == image.length -> blocks? |pcm|::NativeOutput::drain(handle, completion, channels),
+        advanced > 0 && advanced <= count && advanced <= remaining -> blocks? write_frames(handle, completion, channels, image, offset + advanced, alignment),
+        _ -> -1
+    }
 }
 
 PcmOutput satisfies |pcm|::NativeOutput {
@@ -67,54 +237,20 @@ PcmOutput satisfies |pcm|::NativeOutput {
     machine write(
         handle: u64,
         completion: u64,
-        frame_bytes: u32,
-        pointer: u64,
-        frames: u64
+        channels_count: u32,
+        source: @[i16]
     ) -> i64
         blocks?
         reaches |sound|::AudioOutput
+        requires source.length > 0 && channels_count > 0 && channels_count <= 2
     {
-        let stride: u64 = frame_bytes as u64;
-        let outcome: i64 = match stride >= 1 && stride <= 4 && frames <= 1073741823 {
-            true -> {
-                // WAVEHDR on both 64-bit targets: pointer, byte count and
-                // recorded byte count, user, flags/loops, next, reserved.
-                let bytes: u64 = frames * stride;
-                mutable header: [u64; 6] = [pointer, bytes, 0, 0, 0, 0];
-                let ready: i32 = blocks? |device_api|::WaveOutput::prepare(handle, @mutable header, 48);
-                match ready == 0 {
-                    true -> {
-                        let clear: i32 = |device_api|::Event::reset(completion);
-                        let queued: i32 = match clear != 0 {
-                            true -> blocks? |device_api|::WaveOutput::submit(handle, @mutable header, 48),
-                            false -> -1
-                        };
-
-                        let completed: bool8 = match queued == 0 {
-                            true -> (blocks? |device_api|::Event::wait(completion, 4294967295)) == 0,
-                            false -> false
-                        };
-                        // Reset synchronously returns any pending buffers on
-                        // failure. Never expose the caller's samples while queued.
-                        let returned: i32 = match completed {
-                            true -> blocks? |device_api|::WaveOutput::unprepare(handle, @mutable header, 48),
-                            false -> -1
-                        };
-                        match returned == 0 {
-                            true -> frames as i64,
-                            false -> {
-                                _ = blocks? |device_api|::WaveOutput::reset(handle);
-                                _ = blocks? |device_api|::WaveOutput::unprepare(handle, @mutable header, 48);
-                                -1
-                            }
-                        }
-                    },
-                    false -> -1
-                }
-            },
-            false -> -22
-        };
-        outcome
+        let channels: u64 = channels_count as u64;
+        let stride: u64 = channels * 2;
+        transition {
+            source.length % channels != 0 || source.length / channels > 1073741823 -> -22,
+            source.length > 2048 -> blocks? write_block(handle, completion, stride, @source[0..2048] as @[u8]),
+            _ -> blocks? write_block(handle, completion, stride, source as @[u8])
+        }
     }
 
     // Every write already waits for completion.

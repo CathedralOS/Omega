@@ -2,6 +2,22 @@ use {audio}/pcm.omg;
 use {system}/audio/audio.omg as sound;
 use {omega}/language/core/process/process_exit.omg as exit;
 
+// The provider may accept fewer stereo frames than requested. Advance in
+// sample units and check the zero-length write at the end of the slice.
+machine write_stereo(output: @mutable |pcm|::Output, samples: @[i16], offset: u64) -> bool8
+    requires offset <= samples.length, samples.length == 4100
+    blocks?
+    terminates by samples.length - offset
+    reaches |sound|::AudioOutput {
+    let frames: i64 = blocks? |pcm|::write(output, @samples[offset..]);
+    transition {
+        offset == samples.length -> frames == 0,
+        frames > 0 && frames <= 2050 && (frames as u64) * 2 <= samples.length - offset ->
+            blocks? write_stereo(output, samples, offset + (frames as u64) * 2),
+        _ -> false
+    }
+}
+
 machine play(format: |pcm|::Format, device: |pcm|::Device) -> bool8
     blocks?
     reaches |sound|::AudioOutput {
@@ -12,9 +28,16 @@ machine play(format: |pcm|::Format, device: |pcm|::Device) -> bool8
             let odd: i64 = blocks? |pcm|::write(@mutable sink, @frames[0..3]);
             let first: i64 = blocks? |pcm|::write(@mutable sink, @frames[..]);
             let second: i64 = blocks? |pcm|::write(@mutable sink, @frames[..]);
+            // Cover both sides of the WinMM block boundary and a short tail.
+            mutable samples: [i16; 4100];
+            samples[0] = -1;
+            samples[2047] = -256;
+            samples[2048] = 255;
+            samples[4099] = -4;
+            let complete: bool8 = blocks? write_stereo(@mutable sink, @samples[..], 0);
             let drained: i32 = blocks? |pcm|::drain(@mutable sink);
             let closed: i32 = blocks? |pcm|::close_output(sink);
-            odd < 0 && first == 64 && second == 64 && drained == 0 && closed == 0
+            odd < 0 && first == 64 && second == 64 && complete && drained == 0 && closed == 0
         },
         _ -> false
     };

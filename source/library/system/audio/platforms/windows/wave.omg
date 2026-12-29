@@ -27,6 +27,20 @@ public boundary trait Event {
         reaches none;
 }
 
+// WAVEHDR on both 64-bit Windows targets. The output data is a checked
+// borrow so native execution and a matching-host Psi provider can each
+// link lpData to the actual sample storage in their own address space.
+public data OutputHeader<'samples> {
+    samples: @'samples [u8; 4096];
+    byte_count: u32;
+    recorded: u32;
+    user: u64;
+    flags: u32;
+    loops: u32;
+    next: u64;
+    reserved: u64;
+}
+
 public boundary trait WaveOutput {
     machine open(
         result_handle: @mutable u64,
@@ -39,27 +53,30 @@ public boundary trait WaveOutput {
         blocks?
         reaches |sound|::AudioOutput;
 
-    machine prepare(
+    machine prepare<'samples>(
         handle: u64,
-        header: @mutable [u64; 6],
+        header: @mutable OutputHeader<'samples>,
         size: u32
     ) -> i32
+        requires size == 48, header.byte_count > 0 && header.byte_count <= 4096
         blocks?
         reaches |sound|::AudioOutput;
 
-    machine submit(
+    machine submit<'samples>(
         handle: u64,
-        header: @mutable [u64; 6],
+        header: @mutable OutputHeader<'samples>,
         size: u32
     ) -> i32
+        requires size == 48, header.byte_count > 0 && header.byte_count <= 4096
         blocks?
         reaches |sound|::AudioOutput;
 
-    machine unprepare(
+    machine unprepare<'samples>(
         handle: u64,
-        header: @mutable [u64; 6],
+        header: @mutable OutputHeader<'samples>,
         size: u32
     ) -> i32
+        requires size == 48
         blocks?
         reaches |sound|::AudioOutput;
 

@@ -17,10 +17,10 @@ machine build(
         Build::service::<|output|::AudioInput>(builder)
     ];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @allowed[..]);
-    Build::select_provider::<|audio|::AudioPlayback, |audio|::Playback>(builder, windows_x86_64);
+    Build::select_provider::<|audio|::AudioPlayback, |wave|::Playback>(builder, windows_x86_64);
     Build::select_provider::<|audio|::AudioPlayback, |sound|::Playback>(builder, macos_x86_64);
     Build::select_provider::<|audio|::AudioPlayback, |alsa|::Playback>(builder, linux_x86_64);
-    Build::select_provider::<|audio|::AudioPlayback, |audio|::Playback>(builder, windows_arm64);
+    Build::select_provider::<|audio|::AudioPlayback, |wave|::Playback>(builder, windows_arm64);
     Build::select_provider::<|audio|::AudioPlayback, |sound|::Playback>(builder, macos_arm64);
     Build::select_provider::<|audio|::AudioPlayback, |alsa|::Playback>(builder, linux_arm64);
     Build::select_provider::<|pcm|::NativeOutput, |alsa|::PcmOutput>(builder, linux_x86_64);

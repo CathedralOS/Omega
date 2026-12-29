@@ -50,9 +50,8 @@ public data OutputResult {
     case Ok(stream: Output);
 }
 
-// Private synchronous ABI: the transfer borrows the caller slice until the
-// native call returns. Providers must not retain the address or access more
-// than frames * frame_bytes bytes on output or frames * channels samples on input. Frame size is fixed at successful open.
+// The provider borrows interleaved samples until the write completes.
+// Return the number of whole frames accepted or a negative error.
 boundary trait NativeOutput {
     machine open(
         device: Device,
@@ -65,12 +64,12 @@ boundary trait NativeOutput {
     machine write(
         handle: u64,
         completion: u64,
-        frame_bytes: u32,
-        pointer: u64,
-        frames: u64
+        channels_count: u32,
+        source: @[i16]
     ) -> i64
         blocks?
-        reaches |sound|::AudioOutput;
+        reaches |sound|::AudioOutput
+        requires source.length > 0 && channels_count > 0 && channels_count <= 2;
 
     machine drain(
         handle: u64,
@@ -119,17 +118,11 @@ public machine write(
     blocks?
     reaches |sound|::AudioOutput
 {
-    let channels: u64 = stream.state.channels as u64;
+    let channels: u32 = stream.state.channels;
     let outcome: i64 = match {
         source.length == 0 -> 0,
-        channels > 0 && stream.state.channels <= 2 && source.length > 0 && source.length % channels == 0 ->
-            blocks? NativeOutput::write(
-                stream.state.handle,
-                stream.state.completion,
-                stream.state.channels * 2,
-                address_of(@source[0]) as u64,
-                source.length / channels
-            ),
+        channels > 0 && channels <= 2 && source.length > 0 && source.length % (channels as u64) == 0 ->
+            blocks? NativeOutput::write(stream.state.handle, stream.state.completion, channels, source),
         _ -> -22
     };
     outcome
