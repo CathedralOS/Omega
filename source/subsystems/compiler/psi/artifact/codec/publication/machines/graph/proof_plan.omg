@@ -160,8 +160,10 @@ machine write_behavior(
                     let crashes: u64 = scratch.crash_count[machine_index];
                     let ext_exits: u64 = scratch.ext_exit_count[machine_index];
                     let cleanups: u64 = |machine_graph|::count_nominal_cleanups_in_machine(input, spec, 0u64, 0u64);
+                    let inst_services: u64 = |block_encoding|::count_instruction_services_in_machine(input, spec, 0u64, 0u64);
                     let counts_fit: bool8 = calls <= input.ops.length && crashes <= input.ops.length && ext_exits <= input.ops.length && calls <= 4294967295u64
-                        && crashes <= 4294967295u64 - calls && ext_exits <= 4294967295u64 - (calls + crashes) && cleanups <= 4294967295u64 - (calls + crashes + ext_exits);
+                        && crashes <= 4294967295u64 - calls && ext_exits <= 4294967295u64 - (calls + crashes) && cleanups <= 4294967295u64 - (calls + crashes + ext_exits)
+                        && inst_services <= 4294967295u64 - (calls + crashes + ext_exits + cleanups);
                     match !counts_fit {
                         true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                         _ -> {
@@ -171,7 +173,7 @@ machine write_behavior(
                                     |codec_bytes|::write_u32(
                                         @mutable scratch.encode_arena[..],
                                         spec_id_write_result.next_pos,
-                                        (calls + crashes + ext_exits + cleanups) as u32
+                                        (calls + crashes + ext_exits + cleanups + inst_services) as u32
                                     ),
                                 _ -> spec_id_write_result
                             };

@@ -22,6 +22,7 @@ use publication/providers/provider_selections_test.omg as selected;
 use publication/providers/provider_candidates_test.omg as candidates;
 use publication/scratch_reuse_test.omg as scratch_reuse;
 use publication/byte_access_test.omg as byte_access;
+use publication/contract_digest_and_instruction_service_test.omg as digest_service_tests;
 use publication/machines/encoding/extended_operation_encoding_test.omg as ext_enc_tests;
 use publication/machines/encoding/packed_and_descriptor_encoding_test.omg as packed_desc_tests;
 use publication/full_psiterm_roundtrip_test.omg as full_psiterm_tests;
@@ -92,6 +93,7 @@ machine build(
     _ = builder.tests.group::<|candidates|::ProviderCandidateTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|scratch_reuse|::PublicationScratchReuseTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|byte_access|::ByteAccessTests::run, |ctest|::with_publish_bufs>();
+    _ = builder.tests.group::<|digest_service_tests|::ContractDigestAndInstructionServiceTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|ext_enc_tests|::ExtendedOperationEncodingTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|packed_desc_tests|::PackedAndDescriptorEncodingTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|full_psiterm_tests|::FullPsitermRoundtripTests::run, |ctest|::with_publish_bufs>();

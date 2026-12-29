@@ -11,6 +11,9 @@ use {psi_wire_terminator_wire}/terminator_wire.omg as twire;
 use publication/canonical_publish.omg as canon;
 use publication/machines/graph/machine_graph.omg;
 use publication/machines/encoding/operand_paths.omg;
+use {psi_wire_call_operations}/call_operations.omg as call_ops;
+use publication/machines/encoding/extended_operation_encoding.omg as ext_enc;
+use publication/machines/encoding/packed_and_descriptor_encoding.omg as packed_desc;
 use publication/machines/encoding/operation_encoding.omg;
 use publication/sections/tables/publication_lists.omg;
 use publication/machines/checks/structural_arguments.omg;
@@ -139,6 +142,112 @@ machine write_summary_calls(
     outcome
 }
 
+// Matches Rust `unoptimized_behavior.rs` (`instruction_service_for_op`):
+// privileged hardware/service operations emit an `OP_INSTRUCTION_SERVICE (2u8)`
+// unoptimized-behavior row, while `OP_REGISTER_ACCESS_UNPRIVILEGED (126u8)` has
+// `service: None` and emits no row.
+data InstructionServiceMatch [copy] {
+    is_service_op: bool8;
+    service_id: u64;
+}
+
+machine is_instruction_service_op_tag(
+    op_tag: u8
+) -> bool8 {
+    op_tag == |ext_enc|::OP_PORT_WRITE || op_tag == |call_ops|::OP_REGISTER_ACCESS_SERVICE || op_tag == |packed_desc|::OP_GLOBAL_DESCRIPTOR_TABLE
+        || op_tag == |packed_desc|::OP_ACTIVATE_TASK_REGISTER || op_tag == |packed_desc|::OP_READ_TASK_REGISTER || op_tag == |packed_desc|::OP_RELOAD_SEGMENT_DESCRIPTORS
+        || op_tag == |packed_desc|::OP_READ_SEGMENT_SELECTOR
+}
+
+machine instruction_service_match(
+    input: @|canon|::CanonicalPublishInput,
+    operation: |scalar|::ScalarOperation
+) -> InstructionServiceMatch {
+    let outcome: InstructionServiceMatch = match operation.kind == |canon|::OP_STRUCTURAL_DISPATCH && operation.constant < input.struct_op_count
+            && operation.constant < input.struct_ops.length {
+        false -> InstructionServiceMatch { .. },
+        true -> {
+            let struct_op: |canon|::PublishedStructOp = input.struct_ops[operation.constant];
+            match is_instruction_service_op_tag(struct_op.op_tag) {
+                true -> InstructionServiceMatch { is_service_op: true, service_id: struct_op.id_a },
+                false -> InstructionServiceMatch { .. }
+            }
+        }
+    };
+    outcome
+}
+
+machine service_is_declared(
+    input: @|canon|::CanonicalPublishInput,
+    service_id: u64,
+    index: u64
+) -> bool8
+    requires index <= input.service_count, input.service_count <= input.services.length
+    terminates by input.service_count - index
+{
+    transition {
+        service_id == 0u64 -> false,
+        index == 0u64 && service_id <= input.service_count && input.services[service_id - 1u64].id == service_id -> true,
+        index == input.service_count -> false,
+        input.services[index].id == service_id -> true,
+        _ -> service_is_declared(input, service_id, index + 1u64)
+    }
+}
+
+machine count_instruction_services_in_ops(
+    input: @|canon|::CanonicalPublishInput,
+    first_op: u64,
+    count: u64,
+    op_offset: u64,
+    acc: u64
+) -> u64
+    requires op_offset <= count, first_op <= input.ops.length, count <= input.ops.length - first_op
+    terminates by count - op_offset
+{
+    let outcome: u64 = match op_offset == count {
+        true -> acc,
+        false -> {
+            let matched: InstructionServiceMatch = instruction_service_match(input, input.ops[first_op + op_offset]);
+            let next_acc: u64 = match matched.is_service_op {
+                true -> acc +| 1u64,
+                false -> acc
+            };
+            count_instruction_services_in_ops(input, first_op, count, op_offset + 1u64, next_acc)
+        }
+    };
+    outcome
+}
+
+public machine count_instruction_services_in_machine(
+    input: @|canon|::CanonicalPublishInput,
+    spec: |canon|::PublishedMachineSpec,
+    block_off: u64,
+    acc: u64
+) -> u64
+    terminates by spec.block_count -| block_off
+{
+    let outcome: u64 = match block_off >= spec.block_count {
+        true -> acc,
+        false -> {
+            let block_idx: u64 = spec.first_block +| block_off;
+            match block_idx < input.blocks.rows.length {
+                false -> acc,
+                true -> {
+                    let row: |scalar|::ScalarBlock = input.blocks.rows[block_idx];
+                    let first_op: u64 = row.first_op;
+                    let op_count: u64 = row.op_count;
+                    let next_acc: u64 = match first_op <= input.ops.length && op_count <= input.ops.length - first_op {
+                        true -> count_instruction_services_in_ops(input, first_op, op_count, 0u64, acc),
+                        false -> acc
+                    };
+                    count_instruction_services_in_machine(input, spec, block_off + 1u64, next_acc)
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine write_behavior_rows(
     input: @|canon|::CanonicalPublishInput,
     graph: @mutable |canon|::PublishedCalls,
@@ -158,6 +267,7 @@ machine write_behavior_rows(
             let operation: |scalar|::ScalarOperation = input.ops[first_op + op_offset];
             let callee: u64 = |canon|::direct_call_callee(input, operation);
             let btarget: u64 = |machine_graph|::boundary_call_target(input, operation);
+            let inst_service: InstructionServiceMatch = instruction_service_match(input, operation);
             match {
                 callee != 0u64 -> {
                     let byte_0_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, offset, 0u8);
@@ -214,6 +324,46 @@ machine write_behavior_rows(
                             destination[24] = ((btarget >> 48u64) & 255u64) as u8;
                             destination[25] = ((btarget >> 56u64) & 255u64) as u8;
                             write_behavior_rows(input, graph, output_bytes, offset + 26u64, entry_block, first_op, count, op_offset + 1u64)
+                        }
+                    }
+                },
+                inst_service.is_service_op -> {
+                    let service_id: u64 = inst_service.service_id;
+                    let valid_service: bool8 = service_id != 0u64 && input.service_count <= input.services.length && service_is_declared(
+                        input,
+                        service_id,
+                        0u64
+                    );
+                    match valid_service && offset <= output_bytes.length && output_bytes.length - offset >= 25u64 {
+                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                        true -> {
+                            let destination: @mutable [u8] = @mutable output_bytes[offset..offset + 25u64];
+                            destination[0] = 2u8;
+                            destination[1] = (entry_block & 255u64) as u8;
+                            destination[2] = ((entry_block >> 8u64) & 255u64) as u8;
+                            destination[3] = ((entry_block >> 16u64) & 255u64) as u8;
+                            destination[4] = ((entry_block >> 24u64) & 255u64) as u8;
+                            destination[5] = ((entry_block >> 32u64) & 255u64) as u8;
+                            destination[6] = ((entry_block >> 40u64) & 255u64) as u8;
+                            destination[7] = ((entry_block >> 48u64) & 255u64) as u8;
+                            destination[8] = ((entry_block >> 56u64) & 255u64) as u8;
+                            destination[9] = (operation.id & 255u64) as u8;
+                            destination[10] = ((operation.id >> 8u64) & 255u64) as u8;
+                            destination[11] = ((operation.id >> 16u64) & 255u64) as u8;
+                            destination[12] = ((operation.id >> 24u64) & 255u64) as u8;
+                            destination[13] = ((operation.id >> 32u64) & 255u64) as u8;
+                            destination[14] = ((operation.id >> 40u64) & 255u64) as u8;
+                            destination[15] = ((operation.id >> 48u64) & 255u64) as u8;
+                            destination[16] = ((operation.id >> 56u64) & 255u64) as u8;
+                            destination[17] = (service_id & 255u64) as u8;
+                            destination[18] = ((service_id >> 8u64) & 255u64) as u8;
+                            destination[19] = ((service_id >> 16u64) & 255u64) as u8;
+                            destination[20] = ((service_id >> 24u64) & 255u64) as u8;
+                            destination[21] = ((service_id >> 32u64) & 255u64) as u8;
+                            destination[22] = ((service_id >> 40u64) & 255u64) as u8;
+                            destination[23] = ((service_id >> 48u64) & 255u64) as u8;
+                            destination[24] = ((service_id >> 56u64) & 255u64) as u8;
+                            write_behavior_rows(input, graph, output_bytes, offset + 25u64, entry_block, first_op, count, op_offset + 1u64)
                         }
                     }
                 },
