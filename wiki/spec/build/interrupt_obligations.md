@@ -99,6 +99,44 @@ where that timer can interrupt the work. Publishing a table leaves the CPU mask
 unchanged; an interval begins only when both mask and timer configuration permit
 delivery.
 
+## Recovering the installed context
+
+The target package defines how an interrupt entry recovers shared context.
+[Build selects providers](provider_selection.md#declaration-and-choice)
+for the declared boundaries. [Domain rules](../resources/authority.md#external-roots-and-issuance)
+govern who may issue the required authority. Selection alone grants no
+authority and proves no fact about the active hardware configuration.
+
+For each entry that uses context, including a generated adapter or a
+nonreturning handler, Omega must verify that every admitted arrival recovers
+the shared context of that active installation. The
+[installation record](external_roots.md#admission-and-removal) must bind
+the recovery steps to the owning machine and installation operation, exact
+entry, selected provider, emitted code and backing storage. Check CPU placement,
+access rights and lifetime through the last possible use. Account for
+hardware writes, adapter and handler storage, and allowed nesting under
+the [entry stack rules](../resources/entry_stacks.md). Recovery must preserve
+[exclusive work state](#interrupt-work-state) and the arriving entry's
+[acknowledgement obligations](#mask-and-acknowledgement-custody).
+
+An installation need not have a timer or a distinguished gate. For example,
+two device handlers may each recover the same context from CPU-local storage
+if both routes satisfy these checks. Neither handler takes precedence.
+
+If a provider uses a particular x86 gate to locate context, its plan must
+identify the exact [private callback destination](private_callbacks.md#declared-native-destinations)
+in that installation. Resolve it uniquely from the declared binding.
+Handler names, declaration order and matching signatures cannot select it.
+For example, a provider may store a control block pointer below the top of
+an interrupt stack. Verify the IDT gate to be published, its interrupt
+stack table (IST) index, the active task state segment and the resulting
+stack address. Prove that the pointer leads to the live control block for
+this installation and that no permitted frame or nested arrival can
+overwrite it. Using another entry's gate to find shared context never
+transfers that entry's authority or acknowledgement.
+Reject an ambiguous destination or an unproved recovery path before
+publication, even if the table passes its semantic validator.
+
 ## Interrupt work state
 
 [`X86StaticInterruptScope::run_with_state`](../../../source/library/core/hardware/static_interrupt.omg)
@@ -140,8 +178,10 @@ state and exact completed acknowledgement. Forgotten settlement or double
 completion violates linearity; active entries pin root retirement.
 
 `Pending` authorizes one core-owned semantic acknowledgement-entry requirement.
-Target roots inherit it and refine physical plan/ABI and bounded installation
-reach. Installation introduces the qualified parameter; ordinary calls require
+Multiple target roots may inherit it and refine their physical plan, ABI
+and bounded installation reach. Each retains its own entry identity.
+Inheritance never selects a gate for [context recovery](#recovering-the-installed-context).
+Installation introduces the qualified parameter. Ordinary calls require
 that qualification as a precondition. Joined evidence binds requirement,
 semantic and ABI positions, domain, plan, and admitted occurrence—no authored
 entry marker or parameter selector substitutes for it.
