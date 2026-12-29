@@ -9,16 +9,282 @@ public trait CounterexampleTests {
         crashes? Trap;
 }
 
+data SmallKnownBitsScratch {
+    node_bits: [|known_bits|::KnownBits; 12];
+    node_targets: [|known_bits|::KnownBits; 12];
+    eval_counts: [u64; 3];
+    in_worklist: [bool8; 3];
+    worklist: [u64; 3];
+}
+
+data LargeRangeChainScratch {
+    constraints: [|ranges|::RangeConstraint; 299];
+    lower_offsets: [u64; 301];
+    lower_edges: [u64; 299];
+    upper_offsets: [u64; 301];
+    upper_edges: [u64; 299];
+    intervals: [|ranges|::UnsignedInterval; 300];
+    in_worklist: [bool8; 300];
+    pop_counts: [u64; 300];
+    worklist: [u64; 300];
+}
+
+data LargeKahnScratch {
+    rules: [|ranges|::DirectedEquationRule; 299];
+    rule_inputs: [u64; 299];
+    unreached: [bool8; 300];
+    determined: [bool8; 300];
+    watcher_offsets: [u64; 301];
+    watcher_rules: [u64; 299];
+    remaining_inputs: [u64; 299];
+    queue: [u64; 300];
+    queued: [bool8; 300];
+}
+
+data LargeKnownBitsScratch {
+    nodes: [|known_bits|::BitTermNode; 302];
+    equalities: [|known_bits|::BitEquality; 300];
+    watch_offsets: [u64; 301];
+    watch_equalities: [u64; 599];
+    values: [|known_bits|::KnownBits; 300];
+    node_bits: [|known_bits|::KnownBits; 302];
+    node_targets: [|known_bits|::KnownBits; 302];
+    eval_counts: [u64; 300];
+    in_worklist: [bool8; 300];
+    worklist: [u64; 300];
+}
+
 machine expect(
-    cond: bool8
+    condition: bool8
 )
+    ensures condition
     crashes? Trap
 {
-    match cond {
+    match condition {
         true -> {},
         false -> {
             crash Trap;
         }
+    };
+}
+
+machine known_bits_value(
+    mask: u64,
+    value: u64,
+    width: u32
+) -> |known_bits|::KnownBits {
+    |known_bits|::KnownBits { mask: mask, value: value, width: width }
+}
+
+machine value_term(
+    width: u32,
+    value_slot: u64
+) -> |known_bits|::BitTermNode {
+    |known_bits|::BitTermNode {
+        kind: |known_bits|::TERM_VALUE,
+        width: width,
+        const_val: 0u64,
+        value_slot: value_slot,
+        left_node: 0u64,
+        right_node: 0u64
+    }
+}
+
+machine const_term(
+    width: u32,
+    const_value: u64
+) -> |known_bits|::BitTermNode {
+    |known_bits|::BitTermNode {
+        kind: |known_bits|::TERM_CONST,
+        width: width,
+        const_val: const_value,
+        value_slot: 0u64,
+        left_node: 0u64,
+        right_node: 0u64
+    }
+}
+
+machine binary_term(
+    kind: u8,
+    width: u32,
+    left_node: u64,
+    right_node: u64
+) -> |known_bits|::BitTermNode {
+    |known_bits|::BitTermNode {
+        kind: kind,
+        width: width,
+        const_val: 0u64,
+        value_slot: 0u64,
+        left_node: left_node,
+        right_node: right_node
+    }
+}
+
+machine bit_equality(
+    left_node: u64,
+    right_node: u64
+) -> |known_bits|::BitEquality {
+    |known_bits|::BitEquality { left_node: left_node, right_node: right_node }
+}
+
+machine literal_constraint(
+    kind: u8,
+    variable_slot: u64,
+    literal: u64
+) -> |ranges|::RangeConstraint {
+    |ranges|::RangeConstraint {
+        kind: kind,
+        left_var: variable_slot,
+        right_var: 0u64,
+        literal: literal
+    }
+}
+
+machine order_constraint(
+    kind: u8,
+    left_var: u64,
+    right_var: u64
+) -> |ranges|::RangeConstraint {
+    |ranges|::RangeConstraint {
+        kind: kind,
+        left_var: left_var,
+        right_var: right_var,
+        literal: 0u64
+    }
+}
+
+machine unsigned_interval(
+    lower: u64,
+    upper: u64,
+    nonempty: bool8
+) -> |ranges|::UnsignedInterval {
+    |ranges|::UnsignedInterval { lo: lower, hi: upper, nonempty: nonempty }
+}
+
+machine empty_integer_seed(
+) -> |ranges|::IntegerSeed {
+    |ranges|::IntegerSeed {
+        var_slot: 0u64,
+        has_lower: false,
+        lower: 0u64,
+        has_upper: false,
+        upper: 0u64,
+        has_interior: false,
+        interior: 0u64
+    }
+}
+
+machine propagate_small_equalities(
+    equality_count: u64,
+    node_count: u64,
+    equalities: @[|known_bits|::BitEquality],
+    nodes: @[|known_bits|::BitTermNode],
+    watch_offsets: @[u64],
+    watch_equalities: @[u64],
+    values: @mutable [|known_bits|::KnownBits],
+    scratch: @mutable SmallKnownBitsScratch
+) -> bool8
+    requires equality_count <= equalities.length && equality_count <= 3u64
+    requires node_count <= nodes.length && node_count <= 12u64
+{
+    |known_bits|::propagate_equalities_worklist(
+        equality_count,
+        node_count,
+        equalities,
+        nodes,
+        watch_offsets,
+        watch_equalities,
+        values,
+        @mutable scratch.node_bits[..],
+        @mutable scratch.node_targets[..],
+        @mutable scratch.eval_counts[..],
+        @mutable scratch.in_worklist[..],
+        @mutable scratch.worklist[..]
+    )
+}
+
+machine check_bit_conflict(
+    left_node: u64,
+    right_node: u64,
+    node_count: u64,
+    nodes: @[|known_bits|::BitTermNode],
+    scratch: @SmallKnownBitsScratch
+) -> |known_bits|::BitConflict
+    requires node_count <= nodes.length && node_count <= 12u64
+{
+    |known_bits|::conflicting_bit(bit_equality(left_node, right_node), node_count, nodes, @scratch.node_bits[..])
+}
+
+machine run_single_u8_binary_equality(
+    operation_kind: u8,
+    rhs_width: u32,
+    rhs_const: u64,
+    target_const: u64,
+    values: @mutable [|known_bits|::KnownBits],
+    scratch: @mutable SmallKnownBitsScratch
+) -> bool8
+    requires values.length >= 1u64
+{
+    let nodes: [|known_bits|::BitTermNode; 4] = [
+        value_term(8u32, 0u64),
+        const_term(rhs_width, rhs_const),
+        binary_term(operation_kind, 8u32, 0u64, 1u64),
+        const_term(8u32, target_const)
+    ];
+    let equalities: [|known_bits|::BitEquality; 1] = [bit_equality(2u64, 3u64)];
+    let watch_offsets: [u64; 2] = [0u64, 1u64];
+    let watch_equalities: [u64; 1] = [0u64];
+    values[0u64] = |known_bits|::kb_unknown(8u32);
+    propagate_small_equalities(1u64, 4u64, @equalities[..], @nodes[..], @watch_offsets[..], @watch_equalities[..], values, scratch)
+}
+
+machine assert_u8_binary_eq_infers(
+    operation_kind: u8,
+    rhs_width: u32,
+    rhs_const: u64,
+    target_const: u64,
+    expected_mask: u64,
+    expected_value: u64
+)
+    crashes? Trap
+{
+    mutable values: [|known_bits|::KnownBits; 1];
+    mutable scratch: SmallKnownBitsScratch;
+    expect(run_single_u8_binary_equality(operation_kind, rhs_width, rhs_const, target_const, @mutable values[..], @mutable scratch));
+    expect(values[0u64].mask == expected_mask && values[0u64].value == expected_value);
+}
+
+machine assert_u8_binary_eq_refutes(
+    operation_kind: u8,
+    rhs_const: u64,
+    target_const: u64
+)
+    crashes? Trap
+{
+    mutable values: [|known_bits|::KnownBits; 1];
+    mutable scratch: SmallKnownBitsScratch;
+    expect(!run_single_u8_binary_equality(operation_kind, 8u32, rhs_const, target_const, @mutable values[..], @mutable scratch));
+}
+
+machine assert_integer_seed(
+    seed: |ranges|::IntegerSeed,
+    expected_slot: u64,
+    expected_lower: u64,
+    expected_upper: u64,
+    expected_has_interior: bool8,
+    expected_interior: u64
+)
+    crashes? Trap
+{
+    expect(seed.var_slot == expected_slot);
+    expect(seed.has_lower && seed.lower == expected_lower);
+    expect(seed.has_upper && seed.upper == expected_upper);
+    expect(seed.has_interior == expected_has_interior);
+    match expected_has_interior {
+        true -> {
+            expect(seed.interior == expected_interior);
+        },
+        false -> {}
     };
 }
 
@@ -29,29 +295,29 @@ public machine test_known_bits_algebra_and_shifts()
     expect(|known_bits|::bit_not_u64(0u64) == 0xffffffffffffffffu64);
 
     // 8-bit values: a has bit 0 = 1, bit 7 = 1 (negative when signed); b is constant 0x0F.
-    let left: |known_bits|::KnownBits = |known_bits|::KnownBits { mask: 129u64, value: 129u64, width: 8u32 };
+    let left: |known_bits|::KnownBits = known_bits_value(129u64, 129u64, 8u32);
     let right: |known_bits|::KnownBits = |known_bits|::kb_constant(8u32, 15u64);
 
     // a & 0x0F: bits 4..7 become known 0, bit 0 is known 1.
-    let and_ab: |known_bits|::KnownBits = |known_bits|::kb_bit_and(left, right);
-    expect(and_ab.mask == 241u64 && and_ab.value == 1u64);
+    let bitwise_and: |known_bits|::KnownBits = |known_bits|::kb_bit_and(left, right);
+    expect(bitwise_and.mask == 241u64 && bitwise_and.value == 1u64);
 
     // a | 0x0F: bits 0..3 known 1, bit 7 known 1.
-    let or_ab: |known_bits|::KnownBits = |known_bits|::kb_bit_or(left, right);
-    expect(or_ab.mask == 143u64 && or_ab.value == 143u64);
+    let bitwise_or: |known_bits|::KnownBits = |known_bits|::kb_bit_or(left, right);
+    expect(bitwise_or.mask == 143u64 && bitwise_or.value == 143u64);
 
     // Logical right shift by 2 fills high 2 bits with 0; arithmetic right shift fills with sign bit (1).
-    let lshr: |known_bits|::KnownBits = |known_bits|::kb_shr(left, 2u32, false);
-    expect(lshr.mask == 224u64 && lshr.value == 32u64);
-    let ashr: |known_bits|::KnownBits = |known_bits|::kb_shr(left, 2u32, true);
-    expect(ashr.mask == 224u64 && ashr.value == 224u64);
+    let logical_shr: |known_bits|::KnownBits = |known_bits|::kb_shr(left, 2u32, false);
+    expect(logical_shr.mask == 224u64 && logical_shr.value == 32u64);
+    let arithmetic_shr: |known_bits|::KnownBits = |known_bits|::kb_shr(left, 2u32, true);
+    expect(arithmetic_shr.mask == 224u64 && arithmetic_shr.value == 224u64);
 
     // Left shift by 3 fills low 3 bits with 0 and moves bit 0 to bit 3.
-    let shl: |known_bits|::KnownBits = |known_bits|::kb_shl(left, 3u32);
-    expect(shl.mask == 15u64 && shl.value == 8u64);
+    let shifted_left: |known_bits|::KnownBits = |known_bits|::kb_shl(left, 3u32);
+    expect(shifted_left.mask == 15u64 && shifted_left.value == 8u64);
 
     // Merging conflicting bit 0 fails closed.
-    let conflict: |known_bits|::MergeBitsResult = |known_bits|::kb_merge(left, |known_bits|::KnownBits { mask: 1u64, value: 0u64, width: 8u32 });
+    let conflict: |known_bits|::MergeBitsResult = |known_bits|::kb_merge(left, known_bits_value(1u64, 0u64, 8u32));
     expect(!conflict.ok);
 }
 
@@ -60,367 +326,98 @@ public machine test_known_bits_propagation_and_refutation()
     crashes? Trap
 {
     let nodes: [|known_bits|::BitTermNode; 12] = [
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_VALUE,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_VALUE,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 1u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 64u32,
-            const_val: 2261u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 64u32,
-            const_val: 85u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 64u32,
-            const_val: 1u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 64u32,
-            const_val: 84u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_AND,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 2u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_XOR,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 4u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_AND,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 1u64,
-            right_node: 2u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 64u32,
-            const_val: 2u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_XOR,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 9u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_AND,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 10u64,
-            right_node: 2u64
-        }
+        value_term(64u32, 0u64),
+        value_term(64u32, 1u64),
+        const_term(64u32, 2261u64),
+        const_term(64u32, 85u64),
+        const_term(64u32, 1u64),
+        const_term(64u32, 84u64),
+        binary_term(|known_bits|::TERM_AND, 64u32, 0u64, 2u64),
+        binary_term(|known_bits|::TERM_XOR, 64u32, 0u64, 4u64),
+        binary_term(|known_bits|::TERM_AND, 64u32, 1u64, 2u64),
+        const_term(64u32, 2u64),
+        binary_term(|known_bits|::TERM_XOR, 64u32, 0u64, 9u64),
+        binary_term(|known_bits|::TERM_AND, 64u32, 10u64, 2u64)
     ];
-    let eqs: [|known_bits|::BitEquality; 2] = [
-        |known_bits|::BitEquality { left_node: 6u64, right_node: 3u64 },
-        |known_bits|::BitEquality { left_node: 1u64, right_node: 7u64 }
-    ];
-    let u64_unk: |known_bits|::KnownBits = |known_bits|::kb_unknown(64u32);
-    mutable values: [|known_bits|::KnownBits; 2] = [u64_unk, u64_unk];
-    mutable nbits: [|known_bits|::KnownBits; 12] = [
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk
-    ];
-    mutable ntgts: [|known_bits|::KnownBits; 12] = [
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk
-    ];
-    let w_off1: [u64; 3] = [0u64, 2u64, 3u64];
-    let w_eqs1: [u64; 3] = [0u64, 1u64, 1u64];
-    mutable evals2: [u64; 2] = [0u64, 0u64];
-    mutable in_wl2: [bool8; 2] = [false, false];
-    mutable wl2: [u64; 2] = [0u64, 0u64];
-    expect(|known_bits|::propagate_equalities_worklist(
+    let equalities: [|known_bits|::BitEquality; 2] = [bit_equality(6u64, 3u64), bit_equality(1u64, 7u64)];
+    let unknown_u64: |known_bits|::KnownBits = |known_bits|::kb_unknown(64u32);
+    mutable values: [|known_bits|::KnownBits; 2] = [unknown_u64, unknown_u64];
+    mutable scratch: SmallKnownBitsScratch;
+    let first_watch_offsets: [u64; 3] = [0u64, 2u64, 3u64];
+    let first_watch_equalities: [u64; 3] = [0u64, 1u64, 1u64];
+    expect(propagate_small_equalities(
         2u64,
         12u64,
-        @eqs[..],
+        @equalities[..],
         @nodes[..],
-        @w_off1[..],
-        @w_eqs1[..],
+        @first_watch_offsets[..],
+        @first_watch_equalities[..],
         @mutable values[..],
-        @mutable nbits[..],
-        @mutable ntgts[..],
-        @mutable evals2[..],
-        @mutable in_wl2[..],
-        @mutable wl2[..]
+        @mutable scratch
     ));
 
     // Refutes (local & 2261) == 85 at bit 0 (required 1, actual 0).
-    let first_bit_conflict: |known_bits|::BitConflict = |known_bits|::conflicting_bit(
-        |known_bits|::BitEquality { left_node: 8u64, right_node: 3u64 },
-        12u64,
-        @nodes[..],
-        @nbits[..]
-    );
+    let first_bit_conflict: |known_bits|::BitConflict = check_bit_conflict(8u64, 3u64, 12u64, @nodes[..], @scratch);
     expect(first_bit_conflict.found && first_bit_conflict.bit_index == 0u32 && first_bit_conflict.has_required && first_bit_conflict.required_bit);
 
     // Does NOT refute (local & 2261) == 84.
-    let second_bit_conflict: |known_bits|::BitConflict = |known_bits|::conflicting_bit(
-        |known_bits|::BitEquality { left_node: 8u64, right_node: 5u64 },
-        12u64,
-        @nodes[..],
-        @nbits[..]
-    );
-    expect(!second_bit_conflict.found);
+    expect(!check_bit_conflict(8u64, 5u64, 12u64, @nodes[..], @scratch).found);
 
     // Does NOT refute flipping unmasked bit 2: ((snapshot ^ 2) & 2261) == 85.
-    let third_bit_conflict: |known_bits|::BitConflict = |known_bits|::conflicting_bit(
-        |known_bits|::BitEquality { left_node: 11u64, right_node: 3u64 },
-        12u64,
-        @nodes[..],
-        @nbits[..]
-    );
-    expect(!third_bit_conflict.found);
+    expect(!check_bit_conflict(11u64, 3u64, 12u64, @nodes[..], @scratch).found);
 
     // Constant-folded wrap_add: flags = 80 + 5 = 85; image = (env & !2261) | flags -> refutes (image & 2261) == 149 at bit 6.
-    let bit_term_node_buffer: [|known_bits|::BitTermNode; 12] = [
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_VALUE,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_VALUE,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 1u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_VALUE,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 2u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 64u32,
-            const_val: 80u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 64u32,
-            const_val: 5u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_WRAP_ADD,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 3u64,
-            right_node: 4u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 64u32,
-            const_val: |known_bits|::bit_not_u64(2261u64),
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_AND,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 6u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_OR,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 7u64,
-            right_node: 1u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 64u32,
-            const_val: 2261u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_AND,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 2u64,
-            right_node: 9u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 64u32,
-            const_val: 149u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        }
+    let wrap_add_nodes: [|known_bits|::BitTermNode; 12] = [
+        value_term(64u32, 0u64),
+        value_term(64u32, 1u64),
+        value_term(64u32, 2u64),
+        const_term(64u32, 80u64),
+        const_term(64u32, 5u64),
+        binary_term(|known_bits|::TERM_WRAP_ADD, 64u32, 3u64, 4u64),
+        const_term(64u32, |known_bits|::bit_not_u64(2261u64)),
+        binary_term(|known_bits|::TERM_AND, 64u32, 0u64, 6u64),
+        binary_term(|known_bits|::TERM_OR, 64u32, 7u64, 1u64),
+        const_term(64u32, 2261u64),
+        binary_term(|known_bits|::TERM_AND, 64u32, 2u64, 9u64),
+        const_term(64u32, 149u64)
     ];
-    let bit_equality_buffer: [|known_bits|::BitEquality; 2] = [
-        |known_bits|::BitEquality { left_node: 1u64, right_node: 5u64 },
-        |known_bits|::BitEquality { left_node: 2u64, right_node: 8u64 }
-    ];
-    let w_off2: [u64; 4] = [0u64, 1u64, 3u64, 4u64];
-    let w_eqs2: [u64; 4] = [1u64, 0u64, 1u64, 1u64];
-    mutable known_bits_buffer: [|known_bits|::KnownBits; 3] = [u64_unk, u64_unk, u64_unk];
-    expect(|known_bits|::propagate_equalities_worklist(
+    let wrap_add_equalities: [|known_bits|::BitEquality; 2] = [bit_equality(1u64, 5u64), bit_equality(2u64, 8u64)];
+    let second_watch_offsets: [u64; 4] = [0u64, 1u64, 3u64, 4u64];
+    let second_watch_equalities: [u64; 4] = [1u64, 0u64, 1u64, 1u64];
+    mutable wrap_add_values: [|known_bits|::KnownBits; 3] = [unknown_u64, unknown_u64, unknown_u64];
+    expect(propagate_small_equalities(
         2u64,
         12u64,
-        @bit_equality_buffer[..],
-        @bit_term_node_buffer[..],
-        @w_off2[..],
-        @w_eqs2[..],
-        @mutable known_bits_buffer[..],
-        @mutable nbits[..],
-        @mutable ntgts[..],
-        @mutable evals2[..],
-        @mutable in_wl2[..],
-        @mutable wl2[..]
+        @wrap_add_equalities[..],
+        @wrap_add_nodes[..],
+        @second_watch_offsets[..],
+        @second_watch_equalities[..],
+        @mutable wrap_add_values[..],
+        @mutable scratch
     ));
-    let fourth_bit_conflict: |known_bits|::BitConflict = |known_bits|::conflicting_bit(
-        |known_bits|::BitEquality { left_node: 10u64, right_node: 11u64 },
-        12u64,
-        @bit_term_node_buffer[..],
-        @nbits[..]
-    );
+    let fourth_bit_conflict: |known_bits|::BitConflict = check_bit_conflict(10u64, 11u64, 12u64, @wrap_add_nodes[..], @scratch);
     expect(fourth_bit_conflict.found && fourth_bit_conflict.bit_index == 6u32);
 
     // Contradictory premises `(snapshot & 1) == 1` and `(snapshot & 1) == 0` must return false.
-    let contra_nodes: [|known_bits|::BitTermNode; 4] = [
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_VALUE,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 64u32,
-            const_val: 1u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_AND,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 1u64
-        }
+    let contradiction_nodes: [|known_bits|::BitTermNode; 4] = [
+        value_term(64u32, 0u64),
+        const_term(64u32, 1u64),
+        const_term(64u32, 0u64),
+        binary_term(|known_bits|::TERM_AND, 64u32, 0u64, 1u64)
     ];
-    let contra_eqs: [|known_bits|::BitEquality; 2] = [
-        |known_bits|::BitEquality { left_node: 3u64, right_node: 1u64 },
-        |known_bits|::BitEquality { left_node: 3u64, right_node: 2u64 }
-    ];
-    let cw_offset: [u64; 2] = [0u64, 2u64];
-    let cw_eqs: [u64; 2] = [0u64, 1u64];
-    mutable cvals: [|known_bits|::KnownBits; 1] = [u64_unk];
-    expect(!|known_bits|::propagate_equalities_worklist(
+    let contradiction_equalities: [|known_bits|::BitEquality; 2] = [bit_equality(3u64, 1u64), bit_equality(3u64, 2u64)];
+    let contradiction_watch_offsets: [u64; 2] = [0u64, 2u64];
+    let contradiction_watch_equalities: [u64; 2] = [0u64, 1u64];
+    mutable contradiction_values: [|known_bits|::KnownBits; 1] = [unknown_u64];
+    expect(!propagate_small_equalities(
         2u64,
         4u64,
-        @contra_eqs[..],
-        @contra_nodes[..],
-        @cw_offset[..],
-        @cw_eqs[..],
-        @mutable cvals[..],
-        @mutable nbits[..],
-        @mutable ntgts[..],
-        @mutable evals2[..],
-        @mutable in_wl2[..],
-        @mutable wl2[..]
+        @contradiction_equalities[..],
+        @contradiction_nodes[..],
+        @contradiction_watch_offsets[..],
+        @contradiction_watch_equalities[..],
+        @mutable contradiction_values[..],
+        @mutable scratch
     ));
 }
 
@@ -430,53 +427,21 @@ public machine test_ranges_exclusion_and_var_order_relaxation()
 {
     let var_bits: [u32; 2] = [64u32, 64u32];
     let is_defined: [bool8; 2] = [false, false];
-    let cons: [|ranges|::RangeConstraint; 4] = [
-        |ranges|::RangeConstraint {
-            kind: |ranges|::CONS_NE_LIT,
-            left_var: 0u64,
-            right_var: 0u64,
-            literal: 0u64
-        },
-        |ranges|::RangeConstraint {
-            kind: |ranges|::CONS_NE_LIT,
-            left_var: 0u64,
-            right_var: 0u64,
-            literal: 1u64
-        },
-        |ranges|::RangeConstraint {
-            kind: |ranges|::CONS_VAR_LT,
-            left_var: 0u64,
-            right_var: 1u64,
-            literal: 0u64
-        },
-        |ranges|::RangeConstraint {
-            kind: |ranges|::CONS_LE_LIT,
-            left_var: 1u64,
-            right_var: 0u64,
-            literal: 10u64
-        }
+    let constraints: [|ranges|::RangeConstraint; 4] = [
+        literal_constraint(|ranges|::CONS_NE_LIT, 0u64, 0u64),
+        literal_constraint(|ranges|::CONS_NE_LIT, 0u64, 1u64),
+        order_constraint(|ranges|::CONS_VAR_LT, 0u64, 1u64),
+        literal_constraint(|ranges|::CONS_LE_LIT, 1u64, 10u64)
     ];
-    let ziv: |ranges|::UnsignedInterval = |ranges|::UnsignedInterval { lo: 0u64, hi: 0u64, nonempty: false };
-    let integer_seed: |ranges|::IntegerSeed = |ranges|::IntegerSeed {
-        var_slot: 0u64,
-        has_lower: false,
-        lower: 0u64,
-        has_upper: false,
-        upper: 0u64,
-        has_interior: false,
-        interior: 0u64
-    };
-    mutable intervals: [|ranges|::UnsignedInterval; 2] = [ziv, ziv];
-    mutable seeds: [|ranges|::IntegerSeed; 2] = [integer_seed, integer_seed];
+    let empty_interval: |ranges|::UnsignedInterval = unsigned_interval(0u64, 0u64, false);
+    let empty_seed: |ranges|::IntegerSeed = empty_integer_seed();
+    mutable intervals: [|ranges|::UnsignedInterval; 2] = [empty_interval, empty_interval];
+    mutable seeds: [|ranges|::IntegerSeed; 2] = [empty_seed, empty_seed];
 
-    let count: u64 = |ranges|::compute_integer_seeds(2u64, 4u64, @var_bits[..], @is_defined[..], @cons[..], @mutable intervals[..], @mutable seeds[..]);
+    let count: u64 = |ranges|::compute_integer_seeds(2u64, 4u64, @var_bits[..], @is_defined[..], @constraints[..], @mutable intervals[..], @mutable seeds[..]);
     expect(count == 2u64);
-    expect(seeds[0u64].var_slot == 0u64 && seeds[0u64].has_lower && seeds[0u64].lower == 2u64);
-    expect(seeds[0u64].has_upper && seeds[0u64].upper == 9u64);
-    expect(seeds[0u64].has_interior && seeds[0u64].interior == 5u64);
-    expect(seeds[1u64].var_slot == 1u64 && seeds[1u64].has_lower && seeds[1u64].lower == 3u64);
-    expect(seeds[1u64].has_upper && seeds[1u64].upper == 10u64);
-    expect(seeds[1u64].has_interior && seeds[1u64].interior == 6u64);
+    assert_integer_seed(seeds[0u64], 0u64, 2u64, 9u64, true, 5u64);
+    assert_integer_seed(seeds[1u64], 1u64, 3u64, 10u64, true, 6u64);
 }
 
 public machine test_ranges_interior_cap_and_empty_interval()
@@ -485,44 +450,20 @@ public machine test_ranges_interior_cap_and_empty_interval()
 {
     let var_bits: [u32; 3] = [64u32, 64u32, 8u32];
     let is_defined: [bool8; 3] = [false, false, false];
-    let cons: [|ranges|::RangeConstraint; 3] = [
-        |ranges|::RangeConstraint {
-            kind: |ranges|::CONS_LT_LIT,
-            left_var: 1u64,
-            right_var: 0u64,
-            literal: 5u64
-        },
-        |ranges|::RangeConstraint {
-            kind: |ranges|::CONS_GE_LIT,
-            left_var: 1u64,
-            right_var: 0u64,
-            literal: 5u64
-        },
-        |ranges|::RangeConstraint {
-            kind: |ranges|::CONS_EQ_LIT,
-            left_var: 2u64,
-            right_var: 0u64,
-            literal: 7u64
-        }
+    let constraints: [|ranges|::RangeConstraint; 3] = [
+        literal_constraint(|ranges|::CONS_LT_LIT, 1u64, 5u64),
+        literal_constraint(|ranges|::CONS_GE_LIT, 1u64, 5u64),
+        literal_constraint(|ranges|::CONS_EQ_LIT, 2u64, 7u64)
     ];
-    let ziv: |ranges|::UnsignedInterval = |ranges|::UnsignedInterval { lo: 0u64, hi: 0u64, nonempty: false };
-    let integer_seed: |ranges|::IntegerSeed = |ranges|::IntegerSeed {
-        var_slot: 0u64,
-        has_lower: false,
-        lower: 0u64,
-        has_upper: false,
-        upper: 0u64,
-        has_interior: false,
-        interior: 0u64
-    };
-    mutable intervals: [|ranges|::UnsignedInterval; 3] = [ziv, ziv, ziv];
-    mutable seeds: [|ranges|::IntegerSeed; 3] = [integer_seed, integer_seed, integer_seed];
+    let empty_interval: |ranges|::UnsignedInterval = unsigned_interval(0u64, 0u64, false);
+    let empty_seed: |ranges|::IntegerSeed = empty_integer_seed();
+    mutable intervals: [|ranges|::UnsignedInterval; 3] = [empty_interval, empty_interval, empty_interval];
+    mutable seeds: [|ranges|::IntegerSeed; 3] = [empty_seed, empty_seed, empty_seed];
 
-    let count: u64 = |ranges|::compute_integer_seeds(3u64, 3u64, @var_bits[..], @is_defined[..], @cons[..], @mutable intervals[..], @mutable seeds[..]);
+    let count: u64 = |ranges|::compute_integer_seeds(3u64, 3u64, @var_bits[..], @is_defined[..], @constraints[..], @mutable intervals[..], @mutable seeds[..]);
     expect(count == 2u64);
-    expect(seeds[0u64].var_slot == 0u64 && seeds[0u64].lower == 0u64 && seeds[0u64].upper == |ranges|::RANGE_MAX_U64);
-    expect(seeds[0u64].has_interior && seeds[0u64].interior == 1024u64);
-    expect(seeds[1u64].var_slot == 2u64 && seeds[1u64].lower == 7u64 && seeds[1u64].upper == 7u64 && !seeds[1u64].has_interior);
+    assert_integer_seed(seeds[0u64], 0u64, 0u64, |ranges|::RANGE_MAX_U64, true, 1024u64);
+    assert_integer_seed(seeds[1u64], 2u64, 7u64, 7u64, false, 0u64);
 }
 
 public machine test_ranges_csr_worklist_and_sorted_exclusions()
@@ -543,36 +484,21 @@ public machine test_ranges_csr_worklist_and_sorted_exclusions()
     expect(|ranges|::is_literal_excluded_sorted(4u64, 2u64, 9u64, @excluded[..]));
 
     // Chain: v0 >= 2, v0 < v1, v1 <= v2, v2 < v3, v3 <= 20; plus untouched v4 in [0, 255].
-    let cons: [|ranges|::RangeConstraint; 3] = [
-        |ranges|::RangeConstraint {
-            kind: |ranges|::CONS_VAR_LT,
-            left_var: 0u64,
-            right_var: 1u64,
-            literal: 0u64
-        },
-        |ranges|::RangeConstraint {
-            kind: |ranges|::CONS_VAR_LE,
-            left_var: 1u64,
-            right_var: 2u64,
-            literal: 0u64
-        },
-        |ranges|::RangeConstraint {
-            kind: |ranges|::CONS_VAR_LT,
-            left_var: 2u64,
-            right_var: 3u64,
-            literal: 0u64
-        }
+    let constraints: [|ranges|::RangeConstraint; 3] = [
+        order_constraint(|ranges|::CONS_VAR_LT, 0u64, 1u64),
+        order_constraint(|ranges|::CONS_VAR_LE, 1u64, 2u64),
+        order_constraint(|ranges|::CONS_VAR_LT, 2u64, 3u64)
     ];
     let lower_offsets: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 3u64, 3u64];
     let lower_edges: [u64; 3] = [0u64, 1u64, 2u64];
     let upper_offsets: [u64; 6] = [0u64, 0u64, 1u64, 2u64, 3u64, 3u64];
     let upper_edges: [u64; 3] = [0u64, 1u64, 2u64];
     mutable intervals: [|ranges|::UnsignedInterval; 5] = [
-        |ranges|::UnsignedInterval { lo: 2u64, hi: 255u64, nonempty: true },
-        |ranges|::UnsignedInterval { lo: 0u64, hi: 255u64, nonempty: true },
-        |ranges|::UnsignedInterval { lo: 0u64, hi: 255u64, nonempty: true },
-        |ranges|::UnsignedInterval { lo: 0u64, hi: 20u64, nonempty: true },
-        |ranges|::UnsignedInterval { lo: 0u64, hi: 255u64, nonempty: true }
+        unsigned_interval(2u64, 255u64, true),
+        unsigned_interval(0u64, 255u64, true),
+        unsigned_interval(0u64, 255u64, true),
+        unsigned_interval(0u64, 20u64, true),
+        unsigned_interval(0u64, 255u64, true)
     ];
     mutable in_worklist: [bool8; 5] = [false, false, false, false, false];
     mutable pop_counts: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
@@ -580,7 +506,7 @@ public machine test_ranges_csr_worklist_and_sorted_exclusions()
 
     |ranges|::relax_var_orders_csr_worklist(
         5u64,
-        @cons[..],
+        @constraints[..],
         @lower_offsets[..],
         @lower_edges[..],
         @upper_offsets[..],
@@ -605,201 +531,62 @@ public machine test_known_bits_watch_csr_worklist()
     // Same scenario as `test_known_bits_propagation_and_refutation` plus an unrelated equality
     // on value 2: (v0 & 2261) == 85, v1 == (v0 ^ 1), (v2 & 15) == 15 -> refutes (v1 & 2261) == 85 at bit 0.
     let nodes: [|known_bits|::BitTermNode; 12] = [
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_VALUE,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_VALUE,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 1u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_VALUE,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 2u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 64u32,
-            const_val: 2261u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 64u32,
-            const_val: 85u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 64u32,
-            const_val: 1u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 64u32,
-            const_val: 15u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_AND,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 3u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_XOR,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 5u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_AND,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 1u64,
-            right_node: 3u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_AND,
-            width: 64u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 2u64,
-            right_node: 6u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 64u32,
-            const_val: 84u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        }
+        value_term(64u32, 0u64),
+        value_term(64u32, 1u64),
+        value_term(64u32, 2u64),
+        const_term(64u32, 2261u64),
+        const_term(64u32, 85u64),
+        const_term(64u32, 1u64),
+        const_term(64u32, 15u64),
+        binary_term(|known_bits|::TERM_AND, 64u32, 0u64, 3u64),
+        binary_term(|known_bits|::TERM_XOR, 64u32, 0u64, 5u64),
+        binary_term(|known_bits|::TERM_AND, 64u32, 1u64, 3u64),
+        binary_term(|known_bits|::TERM_AND, 64u32, 2u64, 6u64),
+        const_term(64u32, 84u64)
     ];
     // Reverse order so eq 0 (`v1 == v0 ^ 1`) runs BEFORE eq 1 (`(v0 & 2261) == 85`) and must be woken by watch CSR!
-    let eqs: [|known_bits|::BitEquality; 3] = [
-        |known_bits|::BitEquality { left_node: 1u64, right_node: 8u64 },
-        |known_bits|::BitEquality { left_node: 7u64, right_node: 4u64 },
-        |known_bits|::BitEquality { left_node: 10u64, right_node: 6u64 }
+    let equalities: [|known_bits|::BitEquality; 3] = [
+        bit_equality(1u64, 8u64),
+        bit_equality(7u64, 4u64),
+        bit_equality(10u64, 6u64)
     ];
     // Watchers: v0 -> [0, 1], v1 -> [0], v2 -> [2].
     let watch_offsets: [u64; 4] = [0u64, 2u64, 3u64, 4u64];
     let watch_equalities: [u64; 4] = [0u64, 1u64, 0u64, 2u64];
-    let u64_unk: |known_bits|::KnownBits = |known_bits|::kb_unknown(64u32);
-    mutable values: [|known_bits|::KnownBits; 3] = [u64_unk, u64_unk, u64_unk];
-    mutable nbits: [|known_bits|::KnownBits; 12] = [
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk
-    ];
-    mutable ntgts: [|known_bits|::KnownBits; 12] = [
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk,
-        u64_unk
-    ];
-    mutable eval_counts: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable in_worklist: [bool8; 3] = [false, false, false];
-    mutable worklist: [u64; 3] = [0u64, 0u64, 0u64];
+    let unknown_u64: |known_bits|::KnownBits = |known_bits|::kb_unknown(64u32);
+    mutable values: [|known_bits|::KnownBits; 3] = [unknown_u64, unknown_u64, unknown_u64];
+    mutable scratch: SmallKnownBitsScratch;
 
-    expect(|known_bits|::propagate_equalities_worklist(
+    expect(propagate_small_equalities(
         3u64,
         12u64,
-        @eqs[..],
+        @equalities[..],
         @nodes[..],
         @watch_offsets[..],
         @watch_equalities[..],
         @mutable values[..],
-        @mutable nbits[..],
-        @mutable ntgts[..],
-        @mutable eval_counts[..],
-        @mutable in_worklist[..],
-        @mutable worklist[..]
+        @mutable scratch
     ));
     // Unrelated eq 2 was evaluated at most twice (never re-woken by v0/v1 changes).
-    expect(eval_counts[2u64] <= 2u64);
-    let first_bit_conflict: |known_bits|::BitConflict = |known_bits|::conflicting_bit(
-        |known_bits|::BitEquality { left_node: 9u64, right_node: 4u64 },
-        12u64,
-        @nodes[..],
-        @nbits[..]
-    );
+    expect(scratch.eval_counts[2u64] <= 2u64);
+    let first_bit_conflict: |known_bits|::BitConflict = check_bit_conflict(9u64, 4u64, 12u64, @nodes[..], @scratch);
     expect(first_bit_conflict.found && first_bit_conflict.bit_index == 0u32 && first_bit_conflict.has_required && first_bit_conflict.required_bit);
-    let second_bit_conflict: |known_bits|::BitConflict = |known_bits|::conflicting_bit(
-        |known_bits|::BitEquality { left_node: 9u64, right_node: 11u64 },
-        12u64,
-        @nodes[..],
-        @nbits[..]
-    );
-    expect(!second_bit_conflict.found);
+    expect(!check_bit_conflict(9u64, 11u64, 12u64, @nodes[..], @scratch).found);
 
     // Contradictory equalities return false immediately.
-    let contra_eqs: [|known_bits|::BitEquality; 2] = [
-        |known_bits|::BitEquality { left_node: 7u64, right_node: 4u64 },
-        |known_bits|::BitEquality { left_node: 7u64, right_node: 11u64 }
-    ];
-    let contra_offsets: [u64; 4] = [0u64, 2u64, 2u64, 2u64];
-    let contra_watches: [u64; 2] = [0u64, 1u64];
-    mutable cvals: [|known_bits|::KnownBits; 3] = [u64_unk, u64_unk, u64_unk];
-    mutable cevals: [u64; 2] = [0u64, 0u64];
-    mutable cin: [bool8; 2] = [false, false];
-    mutable cq: [u64; 2] = [0u64, 0u64];
-    expect(!|known_bits|::propagate_equalities_worklist(
+    let contradiction_equalities: [|known_bits|::BitEquality; 2] = [bit_equality(7u64, 4u64), bit_equality(7u64, 11u64)];
+    let contradiction_offsets: [u64; 4] = [0u64, 2u64, 2u64, 2u64];
+    let contradiction_watches: [u64; 2] = [0u64, 1u64];
+    mutable contradiction_values: [|known_bits|::KnownBits; 3] = [unknown_u64, unknown_u64, unknown_u64];
+    expect(!propagate_small_equalities(
         2u64,
         12u64,
-        @contra_eqs[..],
+        @contradiction_equalities[..],
         @nodes[..],
-        @contra_offsets[..],
-        @contra_watches[..],
-        @mutable cvals[..],
-        @mutable nbits[..],
-        @mutable ntgts[..],
-        @mutable cevals[..],
-        @mutable cin[..],
-        @mutable cq[..]
+        @contradiction_offsets[..],
+        @contradiction_watches[..],
+        @mutable contradiction_values[..],
+        @mutable scratch
     ));
 }
 
@@ -875,309 +662,207 @@ public machine test_wired_counterexample_entrypoints()
     expect(u8_range.lo == 0u64 && u8_range.hi == 255u64);
 }
 
+machine init_300_range_chain(
+    scratch: @mutable LargeRangeChainScratch,
+    index: u64
+)
+    requires index <= 300u64
+    terminates by 300u64 - index
+{
+    match index == 300u64 {
+        true -> {},
+        false -> {
+            scratch.intervals[index] = unsigned_interval(0u64, 1000u64, true);
+            match index < 299u64 {
+                true -> {
+                    scratch.constraints[index] = order_constraint(|ranges|::CONS_VAR_LE, index, index + 1u64);
+                    scratch.lower_offsets[index] = index;
+                    scratch.lower_edges[index] = index;
+                },
+                false -> {
+                    scratch.lower_offsets[index] = 299u64;
+                }
+            };
+            match index == 0u64 {
+                true -> {
+                    scratch.upper_offsets[0u64] = 0u64;
+                },
+                false -> {
+                    scratch.upper_offsets[index] = index - 1u64;
+                    scratch.upper_edges[index - 1u64] = index - 1u64;
+                }
+            };
+            init_300_range_chain(scratch, index + 1u64)
+        }
+    };
+}
+
+machine init_300_kahn(
+    scratch: @mutable LargeKahnScratch,
+    index: u64
+)
+    requires index <= 300u64
+    terminates by 300u64 - index
+{
+    match index == 300u64 {
+        true -> {},
+        false -> {
+            scratch.unreached[index] = false;
+            scratch.determined[index] = index == 0u64;
+            match index < 299u64 {
+                true -> {
+                    // Reverse order: rule index defines v_{299 - index} from v_{298 - index}.
+                    scratch.rules[index] = |ranges|::DirectedEquationRule {
+                        subject_slot: 299u64 - index,
+                        input_start: index,
+                        input_end: index + 1u64
+                    };
+                    scratch.rule_inputs[index] = 298u64 - index;
+                },
+                false -> {}
+            };
+            init_300_kahn(scratch, index + 1u64)
+        }
+    };
+}
+
+machine run_300_kahn_propagation(
+    scratch: @mutable LargeKahnScratch
+) -> u64 {
+    |counterexample|::counterexample_propagate_determined_equations_kahn(
+        300u64,
+        @scratch.rules[..],
+        @scratch.rule_inputs[..],
+        @scratch.unreached[..],
+        false,
+        0u64,
+        @mutable scratch.determined[..],
+        @mutable scratch.watcher_offsets[..],
+        @mutable scratch.watcher_rules[..],
+        @mutable scratch.remaining_inputs[..],
+        @mutable scratch.queue[..],
+        @mutable scratch.queued[..]
+    )
+}
+
+machine init_300_known_bits(
+    scratch: @mutable LargeKnownBitsScratch,
+    index: u64
+)
+    requires index <= 300u64
+    terminates by 300u64 - index
+{
+    match index == 300u64 {
+        true -> {},
+        false -> {
+            let unknown_u64: |known_bits|::KnownBits = |known_bits|::kb_unknown(64u32);
+            scratch.nodes[index] = value_term(64u32, index);
+            scratch.values[index] = unknown_u64;
+            scratch.node_bits[index] = unknown_u64;
+            scratch.node_targets[index] = unknown_u64;
+            // Reverse-ordered equalities: eq[299] is v0 == 42; eq[299 - k] (k=1..299) is v_k == v_{k-1}.
+            match index == 0u64 {
+                true -> {
+                    scratch.equalities[299u64] = bit_equality(0u64, 300u64);
+                },
+                false -> {
+                    scratch.equalities[299u64 - index] = bit_equality(index, index - 1u64);
+                }
+            };
+            // Value index is watched by eq[299 - index] (and eq[298 - index] when index < 299).
+            match index < 299u64 {
+                true -> {
+                    scratch.watch_offsets[index] = index * 2u64;
+                    scratch.watch_equalities[index * 2u64] = 299u64 - index;
+                    scratch.watch_equalities[(index * 2u64) + 1u64] = 298u64 - index;
+                },
+                false -> {
+                    scratch.watch_offsets[299u64] = 598u64;
+                    scratch.watch_equalities[598u64] = 0u64;
+                }
+            };
+            init_300_known_bits(scratch, index + 1u64)
+        }
+    };
+}
+
+machine run_300_known_bits_propagation(
+    scratch: @mutable LargeKnownBitsScratch
+) -> bool8 {
+    |counterexample|::counterexample_propagate_equalities_worklist(
+        300u64,
+        302u64,
+        @scratch.equalities[..],
+        @scratch.nodes[..],
+        @scratch.watch_offsets[..],
+        @scratch.watch_equalities[..],
+        @mutable scratch.values[..],
+        @mutable scratch.node_bits[..],
+        @mutable scratch.node_targets[..],
+        @mutable scratch.eval_counts[..],
+        @mutable scratch.in_worklist[..],
+        @mutable scratch.worklist[..]
+    )
+}
+
 public machine test_counterexample_300_vars_and_equalities_unbounded()
     satisfies CounterexampleTests::run
     crashes? Trap
 {
     // 1. 300-variable range relaxation chain (> legacy 256 cap): v_0 <= v_1 <= ... <= v_299
     // with v_0 in [100, 1000], v_1..v_298 in [0, 1000], v_299 in [0, 500].
-    mutable constraints: [|ranges|::RangeConstraint; 299];
-    mutable lower_offsets: [u64; 301];
-    mutable lower_edges: [u64; 299];
-    mutable upper_offsets: [u64; 301];
-    mutable upper_edges: [u64; 299];
-    mutable intervals: [|ranges|::UnsignedInterval; 300];
-    mutable in_wl_rg: [bool8; 300];
-    mutable pop_counts: [u64; 300];
-    mutable wl_rg: [u64; 300];
-    init_300_range_chain(
-        @mutable constraints[..],
-        @mutable lower_offsets[..],
-        @mutable lower_edges[..],
-        @mutable upper_offsets[..],
-        @mutable upper_edges[..],
-        @mutable intervals[..],
-        0u64
-    );
-    intervals[0u64] = |ranges|::UnsignedInterval { lo: 100u64, hi: 1000u64, nonempty: true };
-    intervals[299u64] = |ranges|::UnsignedInterval { lo: 0u64, hi: 500u64, nonempty: true };
-    lower_offsets[300u64] = 299u64;
-    upper_offsets[300u64] = 299u64;
+    mutable range_scratch: LargeRangeChainScratch;
+    init_300_range_chain(@mutable range_scratch, 0u64);
+    range_scratch.intervals[0u64] = unsigned_interval(100u64, 1000u64, true);
+    range_scratch.intervals[299u64] = unsigned_interval(0u64, 500u64, true);
+    range_scratch.lower_offsets[300u64] = 299u64;
+    range_scratch.upper_offsets[300u64] = 299u64;
 
     |counterexample|::counterexample_relax_var_orders_csr_worklist(
         300u64,
-        @constraints[..],
-        @lower_offsets[..],
-        @lower_edges[..],
-        @upper_offsets[..],
-        @upper_edges[..],
-        @mutable intervals[..],
-        @mutable in_wl_rg[..],
-        @mutable pop_counts[..],
-        @mutable wl_rg[..]
+        @range_scratch.constraints[..],
+        @range_scratch.lower_offsets[..],
+        @range_scratch.lower_edges[..],
+        @range_scratch.upper_offsets[..],
+        @range_scratch.upper_edges[..],
+        @mutable range_scratch.intervals[..],
+        @mutable range_scratch.in_worklist[..],
+        @mutable range_scratch.pop_counts[..],
+        @mutable range_scratch.worklist[..]
     );
-    expect(intervals[0u64].nonempty && intervals[0u64].lo == 100u64 && intervals[0u64].hi == 500u64);
-    expect(intervals[299u64].nonempty && intervals[299u64].lo == 100u64 && intervals[299u64].hi == 500u64);
+    expect(range_scratch.intervals[0u64].nonempty && range_scratch.intervals[0u64].lo == 100u64 && range_scratch.intervals[0u64].hi == 500u64);
+    expect(range_scratch.intervals[299u64].nonempty && range_scratch.intervals[299u64].lo == 100u64 && range_scratch.intervals[299u64].hi == 500u64);
 
     // 2. 300-value reverse-ordered directed equation Kahn propagation (> legacy 256 cap).
-    mutable eq_rules: [|ranges|::DirectedEquationRule; 299];
-    mutable eq_inputs: [u64; 299];
-    mutable unreached: [bool8; 300];
-    mutable det_ok: [bool8; 300];
-    mutable watch_offset: [u64; 301];
-    mutable watch_rules: [u64; 299];
-    mutable rem_inputs: [u64; 299];
-    mutable eq_queue: [u64; 300];
-    mutable eq_queued: [bool8; 300];
-    init_300_kahn(@mutable eq_rules[..], @mutable eq_inputs[..], @mutable unreached[..], @mutable det_ok[..], 0u64);
-    let det_all: u64 = |counterexample|::counterexample_propagate_determined_equations_kahn(
-        300u64,
-        @eq_rules[..],
-        @eq_inputs[..],
-        @unreached[..],
-        false,
-        0u64,
-        @mutable det_ok[..],
-        @mutable watch_offset[..],
-        @mutable watch_rules[..],
-        @mutable rem_inputs[..],
-        @mutable eq_queue[..],
-        @mutable eq_queued[..]
-    );
-    expect(det_all == 300u64 && det_ok[299u64]);
+    mutable kahn_scratch: LargeKahnScratch;
+    init_300_kahn(@mutable kahn_scratch, 0u64);
+    let determined_all: u64 = run_300_kahn_propagation(@mutable kahn_scratch);
+    expect(determined_all == 300u64 && kahn_scratch.determined[299u64]);
 
     // Negative twin: marking v_150 unreached halts determination at 150 values.
-    init_300_kahn(@mutable eq_rules[..], @mutable eq_inputs[..], @mutable unreached[..], @mutable det_ok[..], 0u64);
-    unreached[150u64] = true;
-    let det_partial: u64 = |counterexample|::counterexample_propagate_determined_equations_kahn(
-        300u64,
-        @eq_rules[..],
-        @eq_inputs[..],
-        @unreached[..],
-        false,
-        0u64,
-        @mutable det_ok[..],
-        @mutable watch_offset[..],
-        @mutable watch_rules[..],
-        @mutable rem_inputs[..],
-        @mutable eq_queue[..],
-        @mutable eq_queued[..]
-    );
-    expect(det_partial == 150u64 && det_ok[149u64] && !det_ok[150u64] && !det_ok[299u64]);
+    init_300_kahn(@mutable kahn_scratch, 0u64);
+    kahn_scratch.unreached[150u64] = true;
+    let determined_partial: u64 = run_300_kahn_propagation(@mutable kahn_scratch);
+    expect(determined_partial == 150u64 && kahn_scratch.determined[149u64] && !kahn_scratch.determined[150u64] && !kahn_scratch.determined[299u64]);
 
     // 3. 300-equality known-bits chain (> legacy 256 cap) in reverse order so watchers drive propagation.
-    mutable nodes: [|known_bits|::BitTermNode; 302];
-    mutable bit_eqs: [|known_bits|::BitEquality; 300];
-    mutable known_bits_watch_offset: [u64; 301];
-    mutable kb_watch_eqs: [u64; 599];
-    mutable kb_vals: [|known_bits|::KnownBits; 300];
-    mutable kb_nbits: [|known_bits|::KnownBits; 302];
-    mutable kb_ntgts: [|known_bits|::KnownBits; 302];
-    mutable kb_evals: [u64; 300];
-    mutable kb_in_wl: [bool8; 300];
-    mutable kb_wl: [u64; 300];
-    init_300_known_bits(
-        @mutable nodes[..],
-        @mutable bit_eqs[..],
-        @mutable known_bits_watch_offset[..],
-        @mutable kb_watch_eqs[..],
-        @mutable kb_vals[..],
-        @mutable kb_nbits[..],
-        @mutable kb_ntgts[..],
-        0u64
-    );
-    nodes[300u64] = |known_bits|::BitTermNode {
-        kind: |known_bits|::TERM_CONST,
-        width: 64u32,
-        const_val: 42u64,
-        value_slot: 0u64,
-        left_node: 0u64,
-        right_node: 0u64
-    };
-    nodes[301u64] = |known_bits|::BitTermNode {
-        kind: |known_bits|::TERM_CONST,
-        width: 64u32,
-        const_val: 99u64,
-        value_slot: 0u64,
-        left_node: 0u64,
-        right_node: 0u64
-    };
-    kb_nbits[300u64] = |known_bits|::kb_unknown(64u32);
-    kb_nbits[301u64] = |known_bits|::kb_unknown(64u32);
-    kb_ntgts[300u64] = |known_bits|::kb_unknown(64u32);
-    kb_ntgts[301u64] = |known_bits|::kb_unknown(64u32);
-    known_bits_watch_offset[300u64] = 599u64;
+    mutable known_bits_scratch: LargeKnownBitsScratch;
+    init_300_known_bits(@mutable known_bits_scratch, 0u64);
+    known_bits_scratch.nodes[300u64] = const_term(64u32, 42u64);
+    known_bits_scratch.nodes[301u64] = const_term(64u32, 99u64);
+    let unknown_u64: |known_bits|::KnownBits = |known_bits|::kb_unknown(64u32);
+    known_bits_scratch.node_bits[300u64] = unknown_u64;
+    known_bits_scratch.node_bits[301u64] = unknown_u64;
+    known_bits_scratch.node_targets[300u64] = unknown_u64;
+    known_bits_scratch.node_targets[301u64] = unknown_u64;
+    known_bits_scratch.watch_offsets[300u64] = 599u64;
 
-    expect(|counterexample|::counterexample_propagate_equalities_worklist(
-        300u64,
-        302u64,
-        @bit_eqs[..],
-        @nodes[..],
-        @known_bits_watch_offset[..],
-        @kb_watch_eqs[..],
-        @mutable kb_vals[..],
-        @mutable kb_nbits[..],
-        @mutable kb_ntgts[..],
-        @mutable kb_evals[..],
-        @mutable kb_in_wl[..],
-        @mutable kb_wl[..]
-    ));
-    expect(kb_vals[299u64].mask == |known_bits|::MAX_U64 && kb_vals[299u64].value == 42u64);
+    expect(run_300_known_bits_propagation(@mutable known_bits_scratch));
+    expect(known_bits_scratch.values[299u64].mask == |known_bits|::MAX_U64 && known_bits_scratch.values[299u64].value == 42u64);
 
     // Negative twin: conflicting constant (99 vs 42) at the tail of the 300-equality chain returns false.
-    bit_eqs[0u64] = |known_bits|::BitEquality { left_node: 299u64, right_node: 301u64 };
-    expect(!|counterexample|::counterexample_propagate_equalities_worklist(
-        300u64,
-        302u64,
-        @bit_eqs[..],
-        @nodes[..],
-        @known_bits_watch_offset[..],
-        @kb_watch_eqs[..],
-        @mutable kb_vals[..],
-        @mutable kb_nbits[..],
-        @mutable kb_ntgts[..],
-        @mutable kb_evals[..],
-        @mutable kb_in_wl[..],
-        @mutable kb_wl[..]
-    ));
-
-    machine init_300_range_chain(
-        cons: @mutable [|ranges|::RangeConstraint],
-        lo_off: @mutable [u64],
-        lo_edges: @mutable [u64],
-        hi_off: @mutable [u64],
-        hi_edges: @mutable [u64],
-        ivs: @mutable [|ranges|::UnsignedInterval],
-        index: u64
-    )
-        requires cons.length == 299u64
-        requires lo_off.length == 301u64 && lo_edges.length == 299u64
-        requires hi_off.length == 301u64 && hi_edges.length == 299u64
-        requires ivs.length == 300u64 && index <= 300u64
-        terminates by 300u64 - index
-    {
-        match index == 300u64 {
-            true -> {},
-            false -> {
-                ivs[index] = |ranges|::UnsignedInterval { lo: 0u64, hi: 1000u64, nonempty: true };
-                match index < 299u64 {
-                    true -> {
-                        cons[index] = |ranges|::RangeConstraint {
-                            kind: |ranges|::CONS_VAR_LE,
-                            left_var: index,
-                            right_var: index + 1u64,
-                            literal: 0u64
-                        };
-                        lo_off[index] = index;
-                        lo_edges[index] = index;
-                    },
-                    false -> {
-                        lo_off[index] = 299u64;
-                    }
-                };
-                match index == 0u64 {
-                    true -> {
-                        hi_off[0u64] = 0u64;
-                    },
-                    false -> {
-                        hi_off[index] = index - 1u64;
-                        hi_edges[index - 1u64] = index - 1u64;
-                    }
-                };
-                init_300_range_chain(cons, lo_off, lo_edges, hi_off, hi_edges, ivs, index + 1u64)
-            }
-        };
-    }
-
-    machine init_300_kahn(
-        rls: @mutable [|ranges|::DirectedEquationRule],
-        inps: @mutable [u64],
-        unr: @mutable [bool8],
-        det: @mutable [bool8],
-        index: u64
-    )
-        requires rls.length == 299u64 && inps.length == 299u64
-        requires unr.length == 300u64 && det.length == 300u64 && index <= 300u64
-        terminates by 300u64 - index
-    {
-        match index == 300u64 {
-            true -> {},
-            false -> {
-                unr[index] = false;
-                det[index] = index == 0u64;
-                match index < 299u64 {
-                    true -> {
-                        // Reverse order: rule idx defines v_{299 - idx} from v_{298 - idx}.
-                        rls[index] = |ranges|::DirectedEquationRule {
-                            subject_slot: 299u64 - index,
-                            input_start: index,
-                            input_end: index + 1u64
-                        };
-                        inps[index] = 298u64 - index;
-                    },
-                    false -> {}
-                };
-                init_300_kahn(rls, inps, unr, det, index + 1u64)
-            }
-        };
-    }
-
-    machine init_300_known_bits(
-        nds: @mutable [|known_bits|::BitTermNode],
-        eqs_out: @mutable [|known_bits|::BitEquality],
-        w_off: @mutable [u64],
-        w_eqs: @mutable [u64],
-        vals_out: @mutable [|known_bits|::KnownBits],
-        nb_out: @mutable [|known_bits|::KnownBits],
-        nt_out: @mutable [|known_bits|::KnownBits],
-        index: u64
-    )
-        requires nds.length == 302u64 && eqs_out.length == 300u64
-        requires w_off.length == 301u64 && w_eqs.length == 599u64
-        requires vals_out.length == 300u64 && nb_out.length == 302u64 && nt_out.length == 302u64
-        requires index <= 300u64
-        terminates by 300u64 - index
-    {
-        match index == 300u64 {
-            true -> {},
-            false -> {
-                let unk: |known_bits|::KnownBits = |known_bits|::kb_unknown(64u32);
-                nds[index] = |known_bits|::BitTermNode {
-                    kind: |known_bits|::TERM_VALUE,
-                    width: 64u32,
-                    const_val: 0u64,
-                    value_slot: index,
-                    left_node: 0u64,
-                    right_node: 0u64
-                };
-                vals_out[index] = unk;
-                nb_out[index] = unk;
-                nt_out[index] = unk;
-                // Reverse-ordered equalities: eq[299] is v0 == 42; eq[299 - k] (k=1..299) is v_k == v_{k-1}.
-                match index == 0u64 {
-                    true -> {
-                        eqs_out[299u64] = |known_bits|::BitEquality { left_node: 0u64, right_node: 300u64 };
-                    },
-                    false -> {
-                        eqs_out[299u64 - index] = |known_bits|::BitEquality { left_node: index, right_node: index - 1u64 };
-                    }
-                };
-                // Value idx is watched by eq[299 - idx] (and eq[298 - idx] when idx < 299).
-                match index < 299u64 {
-                    true -> {
-                        w_off[index] = index * 2u64;
-                        w_eqs[index * 2u64] = 299u64 - index;
-                        w_eqs[(index * 2u64) + 1u64] = 298u64 - index;
-                    },
-                    false -> {
-                        w_off[299u64] = 598u64;
-                        w_eqs[598u64] = 0u64;
-                    }
-                };
-                init_300_known_bits(nds, eqs_out, w_off, w_eqs, vals_out, nb_out, nt_out, index + 1u64)
-            }
-        };
-    }
+    known_bits_scratch.equalities[0u64] = bit_equality(299u64, 301u64);
+    expect(!run_300_known_bits_propagation(@mutable known_bits_scratch));
 }
 
 machine verify_kb_ctz_loop(
@@ -1213,418 +898,58 @@ public machine test_known_bits_wrap_add_and_backward_shifts()
 {
     // 1. Forward `TERM_WRAP_ADD`: `x = ????_?100` + `y = ????_?000` => bits 0..2 known `100`.
     let nodes_add: [|known_bits|::BitTermNode; 3] = [
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_VALUE,
-            width: 8u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_VALUE,
-            width: 8u32,
-            const_val: 0u64,
-            value_slot: 1u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_WRAP_ADD,
-            width: 8u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 1u64
-        }
+        value_term(8u32, 0u64),
+        value_term(8u32, 1u64),
+        binary_term(|known_bits|::TERM_WRAP_ADD, 8u32, 0u64, 1u64)
     ];
     mutable values_add: [|known_bits|::KnownBits; 2] = [
-        |known_bits|::KnownBits { mask: 7u64, value: 4u64, width: 8u32 },
-        |known_bits|::KnownBits { mask: 7u64, value: 0u64, width: 8u32 }
+        known_bits_value(7u64, 4u64, 8u32),
+        known_bits_value(7u64, 0u64, 8u32)
     ];
     mutable bits_add: [|known_bits|::KnownBits; 3];
     |known_bits|::eval_all_nodes(0u64, 3u64, @nodes_add[..], @values_add[..], @mutable bits_add[..]);
-    expect(bits_add[2].mask == 7u64 && bits_add[2].value == 4u64);
+    expect(bits_add[2u64].mask == 7u64 && bits_add[2u64].value == 4u64);
 
     // Same low-zero run with matching bit 2 = 1 gives bit 2 = 0 (1 ^ 1 = 0).
-    values_add[1] = |known_bits|::KnownBits { mask: 7u64, value: 4u64, width: 8u32 };
+    values_add[1u64] = known_bits_value(7u64, 4u64, 8u32);
     |known_bits|::eval_all_nodes(0u64, 3u64, @nodes_add[..], @values_add[..], @mutable bits_add[..]);
-    expect(bits_add[2].mask == 7u64 && bits_add[2].value == 0u64);
+    expect(bits_add[2u64].mask == 7u64 && bits_add[2u64].value == 0u64);
 
     // Negative twin: unknown bit 0 on one operand leaves sum completely unknown.
-    values_add[1] = |known_bits|::KnownBits { mask: 6u64, value: 4u64, width: 8u32 };
+    values_add[1u64] = known_bits_value(6u64, 4u64, 8u32);
     |known_bits|::eval_all_nodes(0u64, 3u64, @nodes_add[..], @values_add[..], @mutable bits_add[..]);
-    expect(bits_add[2].mask == 0u64 && bits_add[2].value == 0u64);
+    expect(bits_add[2u64].mask == 0u64 && bits_add[2u64].value == 0u64);
 
     // 2. Backward `TERM_SHL`: `(x << 2) == 0b0101_0100` infers `x = ??01_0101`.
-    let nodes_shl: [|known_bits|::BitTermNode; 4] = [
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_VALUE,
-            width: 8u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 8u32,
-            const_val: 2u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_SHL,
-            width: 8u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 1u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 8u32,
-            const_val: 84u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        }
-    ];
-    let eqs_shift: [|known_bits|::BitEquality; 1] = [|known_bits|::BitEquality { left_node: 2u64, right_node: 3u64 }];
-    let watch_offset: [u64; 2] = [0u64, 1u64];
-    let watch_eqs: [u64; 1] = [0u64];
-    mutable values_s: [|known_bits|::KnownBits; 1] = [|known_bits|::kb_unknown(8u32)];
-    mutable bits_s: [|known_bits|::KnownBits; 4];
-    mutable tgts_s: [|known_bits|::KnownBits; 4];
-    mutable evals_s: [u64; 1] = [0u64];
-    mutable in_wl_s: [bool8; 1] = [false];
-    mutable wl_s: [u64; 1] = [0u64];
-    expect(|known_bits|::propagate_equalities_worklist(
-        1u64,
-        4u64,
-        @eqs_shift[..],
-        @nodes_shl[..],
-        @watch_offset[..],
-        @watch_eqs[..],
-        @mutable values_s[..],
-        @mutable bits_s[..],
-        @mutable tgts_s[..],
-        @mutable evals_s[..],
-        @mutable in_wl_s[..],
-        @mutable wl_s[..]
-    ));
-    expect(values_s[0].mask == 63u64 && values_s[0].value == 21u64);
-
+    assert_u8_binary_eq_infers(|known_bits|::TERM_SHL, 8u32, 2u64, 84u64, 63u64, 21u64);
     // Negative twin: `(x << 2) == 0b0101_0101` is impossible (low bit 0 forced to 1).
-    let nodes_shl_bad: [|known_bits|::BitTermNode; 4] = [
-        nodes_shl[0],
-        nodes_shl[1],
-        nodes_shl[2],
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 8u32,
-            const_val: 85u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        }
-    ];
-    values_s[0] = |known_bits|::kb_unknown(8u32);
-    expect(!|known_bits|::propagate_equalities_worklist(
-        1u64,
-        4u64,
-        @eqs_shift[..],
-        @nodes_shl_bad[..],
-        @watch_offset[..],
-        @watch_eqs[..],
-        @mutable values_s[..],
-        @mutable bits_s[..],
-        @mutable tgts_s[..],
-        @mutable evals_s[..],
-        @mutable in_wl_s[..],
-        @mutable wl_s[..]
-    ));
+    assert_u8_binary_eq_refutes(|known_bits|::TERM_SHL, 2u64, 85u64);
 
     // 3. Backward `TERM_SHR_LOGICAL`: `(x >> 2) == 0b0001_0101` infers `x = 0101_01??`.
-    let nodes_shr: [|known_bits|::BitTermNode; 4] = [
-        nodes_shl[0],
-        nodes_shl[1],
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_SHR_LOGICAL,
-            width: 8u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 1u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 8u32,
-            const_val: 21u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        }
-    ];
-    values_s[0] = |known_bits|::kb_unknown(8u32);
-    expect(|known_bits|::propagate_equalities_worklist(
-        1u64,
-        4u64,
-        @eqs_shift[..],
-        @nodes_shr[..],
-        @watch_offset[..],
-        @watch_eqs[..],
-        @mutable values_s[..],
-        @mutable bits_s[..],
-        @mutable tgts_s[..],
-        @mutable evals_s[..],
-        @mutable in_wl_s[..],
-        @mutable wl_s[..]
-    ));
-    expect(values_s[0].mask == 252u64 && values_s[0].value == 84u64);
-
+    assert_u8_binary_eq_infers(|known_bits|::TERM_SHR_LOGICAL, 8u32, 2u64, 21u64, 252u64, 84u64);
     // Negative twin: `(x >> 2) == 0x40` is impossible (top 2 bits must be 0).
-    let nodes_shr_bad: [|known_bits|::BitTermNode; 4] = [
-        nodes_shr[0],
-        nodes_shr[1],
-        nodes_shr[2],
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 8u32,
-            const_val: 64u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        }
-    ];
-    values_s[0] = |known_bits|::kb_unknown(8u32);
-    expect(!|known_bits|::propagate_equalities_worklist(
-        1u64,
-        4u64,
-        @eqs_shift[..],
-        @nodes_shr_bad[..],
-        @watch_offset[..],
-        @watch_eqs[..],
-        @mutable values_s[..],
-        @mutable bits_s[..],
-        @mutable tgts_s[..],
-        @mutable evals_s[..],
-        @mutable in_wl_s[..],
-        @mutable wl_s[..]
-    ));
+    assert_u8_binary_eq_refutes(|known_bits|::TERM_SHR_LOGICAL, 2u64, 64u64);
 
     // 4. Backward `TERM_SHR_ARITH`: `(x >>> 2) == 0b1110_0101` infers `x = 1001_01??`.
-    let nodes_sar: [|known_bits|::BitTermNode; 4] = [
-        nodes_shl[0],
-        nodes_shl[1],
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_SHR_ARITH,
-            width: 8u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 1u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 8u32,
-            const_val: 229u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        }
-    ];
-    values_s[0] = |known_bits|::kb_unknown(8u32);
-    expect(|known_bits|::propagate_equalities_worklist(
-        1u64,
-        4u64,
-        @eqs_shift[..],
-        @nodes_sar[..],
-        @watch_offset[..],
-        @watch_eqs[..],
-        @mutable values_s[..],
-        @mutable bits_s[..],
-        @mutable tgts_s[..],
-        @mutable evals_s[..],
-        @mutable in_wl_s[..],
-        @mutable wl_s[..]
-    ));
-    expect(values_s[0].mask == 252u64 && values_s[0].value == 148u64);
-
+    assert_u8_binary_eq_infers(|known_bits|::TERM_SHR_ARITH, 8u32, 2u64, 229u64, 252u64, 148u64);
     // Negative twin: `(x >>> 2) == 0b1010_0101` is impossible (top 3 sign-extended bits disagree).
-    let nodes_sar_bad: [|known_bits|::BitTermNode; 4] = [
-        nodes_sar[0],
-        nodes_sar[1],
-        nodes_sar[2],
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 8u32,
-            const_val: 165u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        }
-    ];
-    values_s[0] = |known_bits|::kb_unknown(8u32);
-    expect(!|known_bits|::propagate_equalities_worklist(
-        1u64,
-        4u64,
-        @eqs_shift[..],
-        @nodes_sar_bad[..],
-        @watch_offset[..],
-        @watch_eqs[..],
-        @mutable values_s[..],
-        @mutable bits_s[..],
-        @mutable tgts_s[..],
-        @mutable evals_s[..],
-        @mutable in_wl_s[..],
-        @mutable wl_s[..]
-    ));
+    assert_u8_binary_eq_refutes(|known_bits|::TERM_SHR_ARITH, 2u64, 165u64);
 }
 
 public machine test_known_bits_wrap_add_and_unknown_backward_stay_consistent()
     satisfies CounterexampleTests::run
     crashes? Trap
 {
-    let eqs: [|known_bits|::BitEquality; 1] = [|known_bits|::BitEquality { left_node: 2u64, right_node: 3u64 }];
-    let watch_offset: [u64; 2] = [0u64, 1u64];
-    let watch_eqs: [u64; 1] = [0u64];
-    mutable values: [|known_bits|::KnownBits; 1] = [|known_bits|::kb_unknown(8u32)];
-    mutable bits: [|known_bits|::KnownBits; 4] = [
-        |known_bits|::kb_unknown(8u32),
-        |known_bits|::kb_unknown(8u32),
-        |known_bits|::kb_unknown(8u32),
-        |known_bits|::kb_unknown(8u32)
-    ];
-    mutable tgts: [|known_bits|::KnownBits; 4] = [
-        |known_bits|::kb_unknown(8u32),
-        |known_bits|::kb_unknown(8u32),
-        |known_bits|::kb_unknown(8u32),
-        |known_bits|::kb_unknown(8u32)
-    ];
-    mutable evals: [u64; 1] = [0u64];
-    mutable in_wl: [bool8; 1] = [false];
-    mutable wl: [u64; 1] = [0u64];
-
     // Negative twin: backward `TERM_WRAP_ADD` (`x + 2 == 5`) has no backward rule and
     // must remain consistent (never falsely refute or corrupt `x`).
-    let nodes_add: [|known_bits|::BitTermNode; 4] = [
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_VALUE,
-            width: 8u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 8u32,
-            const_val: 2u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_WRAP_ADD,
-            width: 8u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 1u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 8u32,
-            const_val: 5u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        }
-    ];
-    expect(|known_bits|::propagate_equalities_worklist(
-        1u64,
-        4u64,
-        @eqs[..],
-        @nodes_add[..],
-        @watch_offset[..],
-        @watch_eqs[..],
-        @mutable values[..],
-        @mutable bits[..],
-        @mutable tgts[..],
-        @mutable evals[..],
-        @mutable in_wl[..],
-        @mutable wl[..]
-    ));
-    expect(values[0].mask == 0u64);
+    assert_u8_binary_eq_infers(|known_bits|::TERM_WRAP_ADD, 8u32, 2u64, 5u64, 0u64, 0u64);
 
     // Negative twin: unknown term kind (`250u8`) stays unknown forward and consistent backward.
-    let nodes_unknown: [|known_bits|::BitTermNode; 4] = [
-        nodes_add[0],
-        nodes_add[1],
-        |known_bits|::BitTermNode {
-            kind: 250u8,
-            width: 8u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 1u64
-        },
-        nodes_add[3]
-    ];
-    values[0] = |known_bits|::kb_unknown(8u32);
-    expect(|known_bits|::propagate_equalities_worklist(
-        1u64,
-        4u64,
-        @eqs[..],
-        @nodes_unknown[..],
-        @watch_offset[..],
-        @watch_eqs[..],
-        @mutable values[..],
-        @mutable bits[..],
-        @mutable tgts[..],
-        @mutable evals[..],
-        @mutable in_wl[..],
-        @mutable wl[..]
-    ));
-    expect(bits[2].mask == 0u64 && values[0].mask == 0u64);
+    mutable values: [|known_bits|::KnownBits; 1];
+    mutable scratch: SmallKnownBitsScratch;
+    expect(run_single_u8_binary_equality(250u8, 8u32, 2u64, 5u64, @mutable values[..], @mutable scratch));
+    expect(scratch.node_bits[2u64].mask == 0u64 && values[0u64].mask == 0u64);
 
     // Negative twin: zero-width shift count (`width: 0u32`) must not constrain or refute `x`.
-    let nodes_zero_shift: [|known_bits|::BitTermNode; 4] = [
-        nodes_add[0],
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_CONST,
-            width: 0u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 0u64
-        },
-        |known_bits|::BitTermNode {
-            kind: |known_bits|::TERM_SHL,
-            width: 8u32,
-            const_val: 0u64,
-            value_slot: 0u64,
-            left_node: 0u64,
-            right_node: 1u64
-        },
-        nodes_add[3]
-    ];
-    values[0] = |known_bits|::kb_unknown(8u32);
-    expect(|known_bits|::propagate_equalities_worklist(
-        1u64,
-        4u64,
-        @eqs[..],
-        @nodes_zero_shift[..],
-        @watch_offset[..],
-        @watch_eqs[..],
-        @mutable values[..],
-        @mutable bits[..],
-        @mutable tgts[..],
-        @mutable evals[..],
-        @mutable in_wl[..],
-        @mutable wl[..]
-    ));
-    expect(values[0].mask == 0u64);
+    assert_u8_binary_eq_infers(|known_bits|::TERM_SHL, 0u32, 0u64, 5u64, 0u64, 0u64);
 }

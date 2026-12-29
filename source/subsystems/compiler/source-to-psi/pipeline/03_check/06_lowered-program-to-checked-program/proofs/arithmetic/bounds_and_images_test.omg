@@ -3,9 +3,9 @@
 // narrowing, and signed/unsigned carrier range safety proofs
 // (`bounds_and_images.omg`).
 
-use bounds_and_images.omg as bounds_prover;
-use linear.omg as linear_prover;
-use arithmetic.omg as arith_ep;
+use bounds_and_images.omg;
+use linear.omg;
+use arithmetic.omg;
 
 public trait BoundsAndImagesTests {
     machine run()
@@ -26,63 +26,148 @@ machine assert_condition(
     }
 }
 
+machine interval_signed(
+    lower: i64,
+    upper: i64
+) -> |bounds_and_images|::ExactInterval {
+    |bounds_and_images|::interval_make(|bounds_and_images|::exact_from_i64(lower), |bounds_and_images|::exact_from_i64(upper))
+}
+
+machine interval_unsigned(
+    lower: u64,
+    upper: u64
+) -> |bounds_and_images|::ExactInterval {
+    |bounds_and_images|::interval_make(|bounds_and_images|::exact_from_u64(lower), |bounds_and_images|::exact_from_u64(upper))
+}
+
+machine singleton_signed(
+    value: i64
+) -> |bounds_and_images|::ExactInterval {
+    |bounds_and_images|::interval_singleton(|bounds_and_images|::exact_from_i64(value))
+}
+
+machine singleton_unsigned(
+    value: u64
+) -> |bounds_and_images|::ExactInterval {
+    |bounds_and_images|::interval_singleton(|bounds_and_images|::exact_from_u64(value))
+}
+
+machine assert_exact_signed(
+    actual: |bounds_and_images|::ExactInteger,
+    expected: i64
+)
+    crashes? Trap
+{
+    assert_condition(|bounds_and_images|::exact_equals(actual, |bounds_and_images|::exact_from_i64(expected)));
+}
+
+machine assert_exact_unsigned(
+    actual: |bounds_and_images|::ExactInteger,
+    expected: u64
+)
+    crashes? Trap
+{
+    assert_condition(|bounds_and_images|::exact_equals(actual, |bounds_and_images|::exact_from_u64(expected)));
+}
+
+machine assert_result_unsigned(
+    outcome: |bounds_and_images|::ExactIntegerResult,
+    expected: u64
+)
+    crashes? Trap
+{
+    assert_condition(outcome.valid);
+    assert_exact_unsigned(outcome.value, expected);
+}
+
+machine assert_interval_signed(
+    interval: |bounds_and_images|::ExactInterval,
+    lower: i64,
+    upper: i64
+)
+    crashes? Trap
+{
+    assert_condition(interval.valid);
+    assert_exact_signed(interval.lower, lower);
+    assert_exact_signed(interval.upper, upper);
+}
+
+machine assert_interval_unsigned(
+    interval: |bounds_and_images|::ExactInterval,
+    lower: u64,
+    upper: u64
+)
+    crashes? Trap
+{
+    assert_condition(interval.valid);
+    assert_exact_unsigned(interval.lower, lower);
+    assert_exact_unsigned(interval.upper, upper);
+}
+
 machine make_literal_term(
-    literal_value: |bounds_prover|::ExactInteger,
-    carrier: |bounds_prover|::IntegerCarrierSpec
-) -> |bounds_prover|::ArithTermNode {
-    |bounds_prover|::ArithTermNode {
-        kind: |bounds_prover|::TERM_LITERAL,
+    literal_value: |bounds_and_images|::ExactInteger,
+    carrier: |bounds_and_images|::IntegerCarrierSpec
+) -> |bounds_and_images|::ArithTermNode {
+    |bounds_and_images|::ArithTermNode {
+        kind: |bounds_and_images|::TERM_LITERAL,
         carrier: carrier,
         source_carrier: carrier,
-        value_id: |bounds_prover|::INVALID_VALUE_ID,
+        value_id: |bounds_and_images|::INVALID_VALUE_ID,
         literal: literal_value,
-        left_child: |bounds_prover|::INVALID_NODE_ID,
-        right_child: |bounds_prover|::INVALID_NODE_ID
+        left_child: |bounds_and_images|::INVALID_NODE_ID,
+        right_child: |bounds_and_images|::INVALID_NODE_ID
     }
+}
+
+machine make_unsigned_literal_term(
+    literal_value: u64,
+    carrier: |bounds_and_images|::IntegerCarrierSpec
+) -> |bounds_and_images|::ArithTermNode {
+    make_literal_term(|bounds_and_images|::exact_from_u64(literal_value), carrier)
 }
 
 machine make_value_term(
     value_id: u64,
-    carrier: |bounds_prover|::IntegerCarrierSpec
-) -> |bounds_prover|::ArithTermNode {
-    |bounds_prover|::ArithTermNode {
-        kind: |bounds_prover|::TERM_VALUE,
+    carrier: |bounds_and_images|::IntegerCarrierSpec
+) -> |bounds_and_images|::ArithTermNode {
+    |bounds_and_images|::ArithTermNode {
+        kind: |bounds_and_images|::TERM_VALUE,
         carrier: carrier,
         source_carrier: carrier,
         value_id: value_id,
-        literal: |bounds_prover|::exact_zero(),
-        left_child: |bounds_prover|::INVALID_NODE_ID,
-        right_child: |bounds_prover|::INVALID_NODE_ID
+        literal: |bounds_and_images|::exact_zero(),
+        left_child: |bounds_and_images|::INVALID_NODE_ID,
+        right_child: |bounds_and_images|::INVALID_NODE_ID
     }
 }
 
 machine make_math_value_term(
     value_id: u64,
-    source_carrier: |bounds_prover|::IntegerCarrierSpec
-) -> |bounds_prover|::ArithTermNode {
-    |bounds_prover|::ArithTermNode {
-        kind: |bounds_prover|::TERM_MATH_VALUE,
-        carrier: |bounds_prover|::carrier_mathematical(),
+    source_carrier: |bounds_and_images|::IntegerCarrierSpec
+) -> |bounds_and_images|::ArithTermNode {
+    |bounds_and_images|::ArithTermNode {
+        kind: |bounds_and_images|::TERM_MATH_VALUE,
+        carrier: |bounds_and_images|::carrier_mathematical(),
         source_carrier: source_carrier,
         value_id: value_id,
-        literal: |bounds_prover|::exact_zero(),
-        left_child: |bounds_prover|::INVALID_NODE_ID,
-        right_child: |bounds_prover|::INVALID_NODE_ID
+        literal: |bounds_and_images|::exact_zero(),
+        left_child: |bounds_and_images|::INVALID_NODE_ID,
+        right_child: |bounds_and_images|::INVALID_NODE_ID
     }
 }
 
 machine make_binary_term(
     kind: u8,
-    carrier: |bounds_prover|::IntegerCarrierSpec,
+    carrier: |bounds_and_images|::IntegerCarrierSpec,
     left_child: u64,
     right_child: u64
-) -> |bounds_prover|::ArithTermNode {
-    |bounds_prover|::ArithTermNode {
+) -> |bounds_and_images|::ArithTermNode {
+    |bounds_and_images|::ArithTermNode {
         kind: kind,
         carrier: carrier,
         source_carrier: carrier,
-        value_id: |bounds_prover|::INVALID_VALUE_ID,
-        literal: |bounds_prover|::exact_zero(),
+        value_id: |bounds_and_images|::INVALID_VALUE_ID,
+        literal: |bounds_and_images|::exact_zero(),
         left_child: left_child,
         right_child: right_child
     }
@@ -90,18 +175,18 @@ machine make_binary_term(
 
 machine make_unary_term(
     kind: u8,
-    source_carrier: |bounds_prover|::IntegerCarrierSpec,
-    target_carrier: |bounds_prover|::IntegerCarrierSpec,
+    source_carrier: |bounds_and_images|::IntegerCarrierSpec,
+    target_carrier: |bounds_and_images|::IntegerCarrierSpec,
     operand_child: u64
-) -> |bounds_prover|::ArithTermNode {
-    |bounds_prover|::ArithTermNode {
+) -> |bounds_and_images|::ArithTermNode {
+    |bounds_and_images|::ArithTermNode {
         kind: kind,
         carrier: target_carrier,
         source_carrier: source_carrier,
-        value_id: |bounds_prover|::INVALID_VALUE_ID,
-        literal: |bounds_prover|::exact_zero(),
+        value_id: |bounds_and_images|::INVALID_VALUE_ID,
+        literal: |bounds_and_images|::exact_zero(),
         left_child: operand_child,
-        right_child: |bounds_prover|::INVALID_NODE_ID
+        right_child: |bounds_and_images|::INVALID_NODE_ID
     }
 }
 
@@ -110,15 +195,15 @@ machine make_relation_fact(
     is_definition_axiom: bool8,
     left_term: u64,
     right_term: u64
-) -> |bounds_prover|::BoundFact {
-    |bounds_prover|::BoundFact {
+) -> |bounds_and_images|::BoundFact {
+    |bounds_and_images|::BoundFact {
         kind: kind,
         is_definition_axiom: is_definition_axiom,
         is_arm_only: false,
         left_term: left_term,
         right_term: right_term,
-        arm_one_fact: |bounds_prover|::INVALID_FACT_ID,
-        arm_two_fact: |bounds_prover|::INVALID_FACT_ID
+        arm_one_fact: |bounds_and_images|::INVALID_FACT_ID,
+        arm_two_fact: |bounds_and_images|::INVALID_FACT_ID
     }
 }
 
@@ -126,31 +211,112 @@ machine make_arm_relation_fact(
     kind: u8,
     left_term: u64,
     right_term: u64
-) -> |bounds_prover|::BoundFact {
-    |bounds_prover|::BoundFact {
+) -> |bounds_and_images|::BoundFact {
+    |bounds_and_images|::BoundFact {
         kind: kind,
         is_definition_axiom: false,
         is_arm_only: true,
         left_term: left_term,
         right_term: right_term,
-        arm_one_fact: |bounds_prover|::INVALID_FACT_ID,
-        arm_two_fact: |bounds_prover|::INVALID_FACT_ID
+        arm_one_fact: |bounds_and_images|::INVALID_FACT_ID,
+        arm_two_fact: |bounds_and_images|::INVALID_FACT_ID
     }
 }
 
 machine make_disjunction_fact(
     arm_one_fact: u64,
     arm_two_fact: u64
-) -> |bounds_prover|::BoundFact {
-    |bounds_prover|::BoundFact {
-        kind: |bounds_prover|::FACT_DISJUNCTION_TWO_ARM,
+) -> |bounds_and_images|::BoundFact {
+    |bounds_and_images|::BoundFact {
+        kind: |bounds_and_images|::FACT_DISJUNCTION_TWO_ARM,
         is_definition_axiom: false,
         is_arm_only: false,
-        left_term: |bounds_prover|::INVALID_NODE_ID,
-        right_term: |bounds_prover|::INVALID_NODE_ID,
+        left_term: |bounds_and_images|::INVALID_NODE_ID,
+        right_term: |bounds_and_images|::INVALID_NODE_ID,
         arm_one_fact: arm_one_fact,
         arm_two_fact: arm_two_fact
     }
+}
+
+machine make_unknown_bound_slot(
+    carrier: |bounds_and_images|::IntegerCarrierSpec
+) -> |bounds_and_images|::ValueBoundSlot {
+    |bounds_and_images|::ValueBoundSlot {
+        state: |bounds_and_images|::SLOT_UNKNOWN,
+        carrier: carrier,
+        has_lower: false,
+        lower: |bounds_and_images|::exact_zero(),
+        has_upper: false,
+        upper: |bounds_and_images|::exact_zero()
+    }
+}
+
+data SmallSolverScratch {
+    evaluated: [|bounds_and_images|::ExactInterval; 32];
+    closed_valid: [bool8; 32];
+    closed_values: [|bounds_and_images|::ExactInteger; 32];
+    work_stack: [u64; 32];
+}
+
+machine run_settle_small_bounds(
+    nodes: @[|bounds_and_images|::ArithTermNode],
+    node_count: u64,
+    facts: @[|bounds_and_images|::BoundFact],
+    fact_count: u64,
+    slots: @mutable [|bounds_and_images|::ValueBoundSlot],
+    slot_count: u64,
+    scratch: @mutable SmallSolverScratch
+)
+    requires node_count <= nodes.length
+    requires fact_count <= facts.length
+    requires slot_count <= slots.length
+{
+    |bounds_and_images|::settle_value_bounds_slice(
+        nodes,
+        node_count,
+        facts,
+        fact_count,
+        slots,
+        slot_count,
+        @mutable scratch.evaluated[..],
+        @mutable scratch.closed_valid[..],
+        @mutable scratch.closed_values[..],
+        @mutable scratch.work_stack[..],
+        32u64,
+        32u64,
+        512u64
+    );
+}
+
+machine run_prove_small_interval(
+    nodes: @[|bounds_and_images|::ArithTermNode],
+    node_count: u64,
+    slots: @[|bounds_and_images|::ValueBoundSlot],
+    slot_count: u64,
+    facts: @[|bounds_and_images|::BoundFact],
+    fact_count: u64,
+    left_term: u64,
+    right_term: u64,
+    scratch: @mutable SmallSolverScratch
+) -> |bounds_and_images|::ImageProofResult
+    requires node_count <= nodes.length
+    requires slot_count <= slots.length
+    requires fact_count <= facts.length
+{
+    |bounds_and_images|::prove_arithmetic_interval_slice(
+        nodes,
+        node_count,
+        slots,
+        slot_count,
+        facts,
+        fact_count,
+        left_term,
+        right_term,
+        @mutable scratch.evaluated[..],
+        @mutable scratch.closed_valid[..],
+        @mutable scratch.closed_values[..],
+        32u64
+    )
 }
 
 public machine test_exact_128bit_integer_and_interval_arithmetic()
@@ -158,747 +324,558 @@ public machine test_exact_128bit_integer_and_interval_arithmetic()
     crashes? Trap
 {
     // Exact roundtrips across i64::MIN, i64::MAX, and u64::MAX.
-    let i64_minimum_exact: |bounds_prover|::ExactInteger = |bounds_prover|::exact_from_i64(|linear_prover|::I64_MIN_VALUE);
-    let i64_minimum_back: |linear_prover|::OptionalI64 = |bounds_prover|::exact_to_i64(i64_minimum_exact);
-    assert_condition(i64_minimum_back.present && i64_minimum_back.value == |linear_prover|::I64_MIN_VALUE);
-    assert_condition(!|bounds_prover|::exact_to_u64(i64_minimum_exact).present);
+    let i64_minimum_exact: |bounds_and_images|::ExactInteger = |bounds_and_images|::exact_from_i64(|linear|::I64_MIN_VALUE);
+    let i64_minimum_back: |linear|::OptionalI64 = |bounds_and_images|::exact_to_i64(i64_minimum_exact);
+    assert_condition(i64_minimum_back.present && i64_minimum_back.value == |linear|::I64_MIN_VALUE);
+    assert_condition(!|bounds_and_images|::exact_to_u64(i64_minimum_exact).present);
 
-    let u64_maximum_exact: |bounds_prover|::ExactInteger = |bounds_prover|::exact_from_u64(|bounds_prover|::U64_MAX_VALUE);
-    let u64_maximum_back: |bounds_prover|::OptionalU64 = |bounds_prover|::exact_to_u64(u64_maximum_exact);
-    assert_condition(u64_maximum_back.present && u64_maximum_back.value == |bounds_prover|::U64_MAX_VALUE);
-    assert_condition(!|bounds_prover|::exact_to_i64(u64_maximum_exact).present);
+    let u64_maximum_exact: |bounds_and_images|::ExactInteger = |bounds_and_images|::exact_from_u64(|bounds_and_images|::U64_MAX_VALUE);
+    let u64_maximum_back: |bounds_and_images|::OptionalU64 = |bounds_and_images|::exact_to_u64(u64_maximum_exact);
+    assert_condition(u64_maximum_back.present && u64_maximum_back.value == |bounds_and_images|::U64_MAX_VALUE);
+    assert_condition(!|bounds_and_images|::exact_to_i64(u64_maximum_exact).present);
 
     // 128-bit addition with carry out of low word: u64::MAX + u64::MAX == 2^65 - 2.
-    let double_u64_maximum: |bounds_prover|::ExactIntegerResult = |bounds_prover|::exact_add(u64_maximum_exact, u64_maximum_exact);
+    let double_u64_maximum: |bounds_and_images|::ExactIntegerResult = |bounds_and_images|::exact_add(u64_maximum_exact, u64_maximum_exact);
     assert_condition(double_u64_maximum.valid && !double_u64_maximum.value.negative);
-    assert_condition(double_u64_maximum.value.high_word == 1u64 && double_u64_maximum.value.low_word == |bounds_prover|::U64_MAX_VALUE - 1u64);
+    assert_condition(double_u64_maximum.value.high_word == 1u64 && double_u64_maximum.value.low_word == |bounds_and_images|::U64_MAX_VALUE - 1u64);
 
     // 128-bit subtraction with borrow across high word: (2^65 - 2) - u64::MAX == u64::MAX.
-    let borrow_diff: |bounds_prover|::ExactIntegerResult = |bounds_prover|::exact_sub(double_u64_maximum.value, u64_maximum_exact);
-    assert_condition(borrow_diff.valid && |bounds_prover|::exact_equals(borrow_diff.value, u64_maximum_exact));
+    let borrow_difference: |bounds_and_images|::ExactIntegerResult = |bounds_and_images|::exact_sub(double_u64_maximum.value, u64_maximum_exact);
+    assert_condition(borrow_difference.valid && |bounds_and_images|::exact_equals(borrow_difference.value, u64_maximum_exact));
 
     // Exact 128-bit multiplication: u64::MAX * u64::MAX == (2^64 - 2) * 2^64 + 1.
-    let square_u64_maximum: |bounds_prover|::ExactIntegerResult = |bounds_prover|::exact_mul(u64_maximum_exact, u64_maximum_exact);
+    let square_u64_maximum: |bounds_and_images|::ExactIntegerResult = |bounds_and_images|::exact_mul(u64_maximum_exact, u64_maximum_exact);
     assert_condition(square_u64_maximum.valid);
-    assert_condition(square_u64_maximum.value.high_word == |bounds_prover|::U64_MAX_VALUE - 1u64 && square_u64_maximum.value.low_word == 1u64);
+    assert_condition(square_u64_maximum.value.high_word == |bounds_and_images|::U64_MAX_VALUE - 1u64 && square_u64_maximum.value.low_word == 1u64);
 
     // 128-bit overflow refusal: (2^128 - 1) + 1 fails closed.
-    let u128_maximum_exact: |bounds_prover|::ExactInteger = |bounds_prover|::exact_from_u128(
+    let u128_maximum_exact: |bounds_and_images|::ExactInteger = |bounds_and_images|::exact_from_u128(
         false,
-        |bounds_prover|::U64_MAX_VALUE,
-        |bounds_prover|::U64_MAX_VALUE
+        |bounds_and_images|::U64_MAX_VALUE,
+        |bounds_and_images|::U64_MAX_VALUE
     );
-    assert_condition(!|bounds_prover|::exact_add(u128_maximum_exact, |bounds_prover|::exact_one()).valid);
+    assert_condition(!|bounds_and_images|::exact_add(u128_maximum_exact, |bounds_and_images|::exact_one()).valid);
 
     // 128-bit exact division & remainder across the 64-bit word boundary:
     // (2^64 + 7) / 3 == 6148914691236517207 remainder 2.
-    let big_dividend: |bounds_prover|::ExactInteger = |bounds_prover|::exact_from_u128(false, 1u64, 7u64);
-    let three_exact: |bounds_prover|::ExactInteger = |bounds_prover|::exact_from_u64(3u64);
-    let big_quotient: |bounds_prover|::ExactIntegerResult = |bounds_prover|::exact_div_trunc(big_dividend, three_exact);
-    let big_remainder: |bounds_prover|::ExactIntegerResult = |bounds_prover|::exact_rem_trunc(big_dividend, three_exact);
+    let big_dividend: |bounds_and_images|::ExactInteger = |bounds_and_images|::exact_from_u128(false, 1u64, 7u64);
+    let three_exact: |bounds_and_images|::ExactInteger = |bounds_and_images|::exact_from_u64(3u64);
+    let big_quotient: |bounds_and_images|::ExactIntegerResult = |bounds_and_images|::exact_div_trunc(big_dividend, three_exact);
+    let big_remainder: |bounds_and_images|::ExactIntegerResult = |bounds_and_images|::exact_rem_trunc(big_dividend, three_exact);
     assert_condition(big_quotient.valid && big_remainder.valid);
     assert_condition(big_quotient.value.high_word == 0u64 && big_quotient.value.low_word == 6148914691236517207u64);
     assert_condition(big_remainder.value.high_word == 0u64 && big_remainder.value.low_word == 2u64);
-    assert_condition(!|bounds_prover|::exact_div_trunc(big_dividend, |bounds_prover|::exact_zero()).valid);
+    assert_condition(!|bounds_and_images|::exact_div_trunc(big_dividend, |bounds_and_images|::exact_zero()).valid);
 
     // Arithmetic right shift (floor) vs logical right shift on negative integers.
-    let neg_five: |bounds_prover|::ExactInteger = |bounds_prover|::exact_from_i64(-5i64);
-    let neg_four: |bounds_prover|::ExactInteger = |bounds_prover|::exact_from_i64(-4i64);
-    assert_condition(|bounds_prover|::exact_equals(|bounds_prover|::exact_shr_arith(neg_five, 2u64), |bounds_prover|::exact_from_i64(-2i64)));
-    assert_condition(|bounds_prover|::exact_equals(|bounds_prover|::exact_shr_arith(neg_four, 2u64), |bounds_prover|::exact_from_i64(-1i64)));
-    assert_condition(!|bounds_prover|::exact_shr_logical(neg_five, 1u64).valid);
+    let negative_five: |bounds_and_images|::ExactInteger = |bounds_and_images|::exact_from_i64(-5i64);
+    let negative_four: |bounds_and_images|::ExactInteger = |bounds_and_images|::exact_from_i64(-4i64);
+    assert_exact_signed(|bounds_and_images|::exact_shr_arith(negative_five, 2u64), -2i64);
+    assert_exact_signed(|bounds_and_images|::exact_shr_arith(negative_four, 2u64), -1i64);
+    assert_condition(!|bounds_and_images|::exact_shr_logical(negative_five, 1u64).valid);
 
     // Interval intersection and join.
-    let first_interval: |bounds_prover|::ExactInterval = |bounds_prover|::interval_make(
-        |bounds_prover|::exact_from_i64(-10i64),
-        |bounds_prover|::exact_from_i64(20i64)
-    );
-    let second_interval: |bounds_prover|::ExactInterval = |bounds_prover|::interval_make(
-        |bounds_prover|::exact_from_i64(5i64),
-        |bounds_prover|::exact_from_i64(30i64)
-    );
-    let intersected: |bounds_prover|::ExactInterval = |bounds_prover|::interval_intersect(first_interval, second_interval);
-    assert_condition(intersected.valid && |bounds_prover|::exact_equals(intersected.lower, |bounds_prover|::exact_from_i64(5i64)) && |bounds_prover|::exact_equals(
-        intersected.upper,
-        |bounds_prover|::exact_from_i64(20i64)
-    ));
-    let joined: |bounds_prover|::ExactInterval = |bounds_prover|::interval_join(first_interval, second_interval);
-    assert_condition(joined.valid && |bounds_prover|::exact_equals(joined.lower, |bounds_prover|::exact_from_i64(-10i64)) && |bounds_prover|::exact_equals(
-        joined.upper,
-        |bounds_prover|::exact_from_i64(30i64)
-    ));
-    let disjoint: |bounds_prover|::ExactInterval = |bounds_prover|::interval_intersect(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_i64(0i64), |bounds_prover|::exact_from_i64(4i64)),
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_i64(5i64), |bounds_prover|::exact_from_i64(9i64))
-    );
-    assert_condition(!disjoint.valid);
+    let first_interval: |bounds_and_images|::ExactInterval = interval_signed(-10i64, 20i64);
+    let second_interval: |bounds_and_images|::ExactInterval = interval_signed(5i64, 30i64);
+    assert_interval_signed(|bounds_and_images|::interval_intersect(first_interval, second_interval), 5i64, 20i64);
+    assert_interval_signed(|bounds_and_images|::interval_join(first_interval, second_interval), -10i64, 30i64);
+    assert_condition(!|bounds_and_images|::interval_intersect(interval_signed(0i64, 4i64), interval_signed(5i64, 9i64)).valid);
 }
 
 public machine test_carrier_endpoints_direction_and_strict_stepping()
     satisfies BoundsAndImagesTests::run
     crashes? Trap
 {
-    let signed_8: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_signed(8u64);
-    let unsigned_8: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(8u64);
-    let signed_64: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_signed(64u64);
-    let unsigned_64: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(64u64);
-    let math_carrier: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_mathematical();
+    let signed_8: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_signed(8u64);
+    let unsigned_8: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_unsigned(8u64);
+    let signed_64: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_signed(64u64);
+    let unsigned_64: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_unsigned(64u64);
+    let math_carrier: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_mathematical();
 
-    let i8_bounds: |bounds_prover|::ExactInterval = |bounds_prover|::carrier_interval(signed_8);
-    assert_condition(i8_bounds.valid && |bounds_prover|::exact_equals(i8_bounds.lower, |bounds_prover|::exact_from_i64(-128i64)) && |bounds_prover|::exact_equals(
-        i8_bounds.upper,
-        |bounds_prover|::exact_from_i64(127i64)
-    ));
-    let u8_bounds: |bounds_prover|::ExactInterval = |bounds_prover|::carrier_interval(unsigned_8);
-    assert_condition(u8_bounds.valid && |bounds_prover|::exact_equals(u8_bounds.lower, |bounds_prover|::exact_zero()) && |bounds_prover|::exact_equals(
-        u8_bounds.upper,
-        |bounds_prover|::exact_from_u64(255u64)
-    ));
-    assert_condition(!|bounds_prover|::carrier_minimum(math_carrier).valid);
-    assert_condition(!|bounds_prover|::carrier_maximum(math_carrier).valid);
+    assert_interval_signed(|bounds_and_images|::carrier_interval(signed_8), -128i64, 127i64);
+    assert_interval_unsigned(|bounds_and_images|::carrier_interval(unsigned_8), 0u64, 255u64);
+    assert_condition(!|bounds_and_images|::carrier_minimum(math_carrier).valid);
+    assert_condition(!|bounds_and_images|::carrier_maximum(math_carrier).valid);
 
     // Direction preference & tie-preserving tighter_bound.
-    assert_condition(|bounds_prover|::direction_prefers_comparison(|bounds_prover|::DIRECTION_UPPER, |bounds_prover|::CMP_LESS));
-    assert_condition(!|bounds_prover|::direction_prefers_comparison(|bounds_prover|::DIRECTION_UPPER, |bounds_prover|::CMP_EQUAL));
-    assert_condition(|bounds_prover|::direction_prefers_comparison(|bounds_prover|::DIRECTION_LOWER, |bounds_prover|::CMP_GREATER));
-    assert_condition(|bounds_prover|::exact_equals(
-        |bounds_prover|::tighter_bound(|bounds_prover|::DIRECTION_UPPER, |bounds_prover|::exact_from_i64(10i64), |bounds_prover|::exact_from_i64(7i64)),
-        |bounds_prover|::exact_from_i64(7i64)
-    ));
+    assert_condition(|bounds_and_images|::direction_prefers_comparison(|bounds_and_images|::DIRECTION_UPPER, |bounds_and_images|::CMP_LESS));
+    assert_condition(!|bounds_and_images|::direction_prefers_comparison(|bounds_and_images|::DIRECTION_UPPER, |bounds_and_images|::CMP_EQUAL));
+    assert_condition(|bounds_and_images|::direction_prefers_comparison(|bounds_and_images|::DIRECTION_LOWER, |bounds_and_images|::CMP_GREATER));
+    assert_exact_signed(
+        |bounds_and_images|::tighter_bound(
+            |bounds_and_images|::DIRECTION_UPPER,
+            |bounds_and_images|::exact_from_i64(10i64),
+            |bounds_and_images|::exact_from_i64(7i64)
+        ),
+        7i64
+    );
 
     // Strict bound stepping (`x < 10` -> `9`, `0 < x` -> `1`, out-of-carrier refused).
-    let step_upper_ok: |bounds_prover|::ExactIntegerResult = |bounds_prover|::step_strict_bound(
-        |bounds_prover|::exact_from_u64(10u64),
-        unsigned_64,
-        |bounds_prover|::DIRECTION_UPPER
+    assert_result_unsigned(
+        |bounds_and_images|::step_strict_bound(|bounds_and_images|::exact_from_u64(10u64), unsigned_64, |bounds_and_images|::DIRECTION_UPPER),
+        9u64
     );
-    assert_condition(step_upper_ok.valid && |bounds_prover|::exact_equals(step_upper_ok.value, |bounds_prover|::exact_from_u64(9u64)));
-    let step_lower_ok: |bounds_prover|::ExactIntegerResult = |bounds_prover|::step_strict_bound(
-        |bounds_prover|::exact_zero(),
-        unsigned_64,
-        |bounds_prover|::DIRECTION_LOWER
-    );
-    assert_condition(step_lower_ok.valid && |bounds_prover|::exact_equals(step_lower_ok.value, |bounds_prover|::exact_one()));
-    assert_condition(!|bounds_prover|::step_strict_bound(|bounds_prover|::exact_zero(), unsigned_64, |bounds_prover|::DIRECTION_UPPER).valid);
-    assert_condition(!|bounds_prover|::step_strict_bound(
-        |bounds_prover|::exact_from_i64(|linear_prover|::I64_MIN_VALUE),
+    assert_result_unsigned(|bounds_and_images|::step_strict_bound(|bounds_and_images|::exact_zero(), unsigned_64, |bounds_and_images|::DIRECTION_LOWER), 1u64);
+    assert_condition(!|bounds_and_images|::step_strict_bound(|bounds_and_images|::exact_zero(), unsigned_64, |bounds_and_images|::DIRECTION_UPPER).valid);
+    assert_condition(!|bounds_and_images|::step_strict_bound(
+        |bounds_and_images|::exact_from_i64(|linear|::I64_MIN_VALUE),
         signed_64,
-        |bounds_prover|::DIRECTION_UPPER
+        |bounds_and_images|::DIRECTION_UPPER
     ).valid);
 
     // Carrier widening & exact-cast admissibility.
-    assert_condition(|bounds_prover|::can_widen_carrier_spec(unsigned_8, unsigned_64));
-    assert_condition(|bounds_prover|::can_widen_carrier_spec(unsigned_8, signed_64));
-    assert_condition(!|bounds_prover|::can_widen_carrier_spec(signed_8, unsigned_64));
-    assert_condition(|bounds_prover|::can_exact_cast_carrier_spec(signed_64, unsigned_8));
-    assert_condition(!|bounds_prover|::can_exact_cast_carrier_spec(unsigned_8, unsigned_8));
+    assert_condition(|bounds_and_images|::can_widen_carrier_spec(unsigned_8, unsigned_64));
+    assert_condition(|bounds_and_images|::can_widen_carrier_spec(unsigned_8, signed_64));
+    assert_condition(!|bounds_and_images|::can_widen_carrier_spec(signed_8, unsigned_64));
+    assert_condition(|bounds_and_images|::can_exact_cast_carrier_spec(signed_64, unsigned_8));
+    assert_condition(!|bounds_and_images|::can_exact_cast_carrier_spec(unsigned_8, unsigned_8));
 }
 
 public machine test_interval_images_exact_wrap_sat_div_rem_shift_bitwise_casts()
     satisfies BoundsAndImagesTests::run
     crashes? Trap
 {
-    let unsigned_8: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(8u64);
-    let signed_8: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_signed(8u64);
-    let unsigned_64: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(64u64);
-    let signed_64: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_signed(64u64);
+    let unsigned_8: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_unsigned(8u64);
+    let signed_8: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_signed(8u64);
+    let unsigned_64: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_unsigned(64u64);
+    let signed_64: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_signed(64u64);
 
     // Exact four-corner multiply on mixed-sign intervals: [-3, 4] * [-2, 5] == [-15, 20].
-    let mul_image: |bounds_prover|::ExactInterval = |bounds_prover|::image_exact_mul(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_i64(-3i64), |bounds_prover|::exact_from_i64(4i64)),
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_i64(-2i64), |bounds_prover|::exact_from_i64(5i64))
-    );
-    assert_condition(mul_image.valid && |bounds_prover|::exact_equals(mul_image.lower, |bounds_prover|::exact_from_i64(-15i64)) && |bounds_prover|::exact_equals(
-        mul_image.upper,
-        |bounds_prover|::exact_from_i64(20i64)
-    ));
+    assert_interval_signed(|bounds_and_images|::image_exact_mul(interval_signed(-3i64, 4i64), interval_signed(-2i64, 5i64)), -15i64, 20i64);
 
     // Exact division: [10, 40] / [2, 5] == [2, 20]; divisor spanning zero fails closed.
-    let div_image: |bounds_prover|::ExactInterval = |bounds_prover|::image_exact_div(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_i64(10i64), |bounds_prover|::exact_from_i64(40i64)),
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_i64(2i64), |bounds_prover|::exact_from_i64(5i64))
-    );
-    assert_condition(div_image.valid && |bounds_prover|::exact_equals(div_image.lower, |bounds_prover|::exact_from_i64(2i64)) && |bounds_prover|::exact_equals(
-        div_image.upper,
-        |bounds_prover|::exact_from_i64(20i64)
-    ));
-    assert_condition(!|bounds_prover|::image_exact_div(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_i64(10i64), |bounds_prover|::exact_from_i64(40i64)),
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_i64(-2i64), |bounds_prover|::exact_from_i64(2i64))
-    ).valid);
+    assert_interval_signed(|bounds_and_images|::image_exact_div(interval_signed(10i64, 40i64), interval_signed(2i64, 5i64)), 2i64, 20i64);
+    assert_condition(!|bounds_and_images|::image_exact_div(interval_signed(10i64, 40i64), interval_signed(-2i64, 2i64)).valid);
 
     // Exact remainder: [3, 7] % [10, 20] preserves [3, 7]; [0, 50] % [4, 8] -> [0, 7]; [-20, -3] % [5, 5] -> [-4, 0].
-    let rem_id: |bounds_prover|::ExactInterval = |bounds_prover|::image_exact_rem(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(3u64), |bounds_prover|::exact_from_u64(7u64)),
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(10u64), |bounds_prover|::exact_from_u64(20u64))
-    );
-    assert_condition(rem_id.valid && |bounds_prover|::exact_equals(rem_id.lower, |bounds_prover|::exact_from_u64(3u64)) && |bounds_prover|::exact_equals(
-        rem_id.upper,
-        |bounds_prover|::exact_from_u64(7u64)
-    ));
-    let positive_remainder_interval: |bounds_prover|::ExactInterval = |bounds_prover|::image_exact_rem(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_zero(), |bounds_prover|::exact_from_u64(50u64)),
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(4u64), |bounds_prover|::exact_from_u64(8u64))
-    );
-    assert_condition(positive_remainder_interval.valid && |bounds_prover|::exact_equals(positive_remainder_interval.lower, |bounds_prover|::exact_zero())
-        && |bounds_prover|::exact_equals(positive_remainder_interval.upper, |bounds_prover|::exact_from_u64(7u64)));
-    let rem_neg: |bounds_prover|::ExactInterval = |bounds_prover|::image_exact_rem(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_i64(-20i64), |bounds_prover|::exact_from_i64(-3i64)),
-        |bounds_prover|::interval_singleton(|bounds_prover|::exact_from_i64(5i64))
-    );
-    assert_condition(rem_neg.valid && |bounds_prover|::exact_equals(rem_neg.lower, |bounds_prover|::exact_from_i64(-4i64)) && |bounds_prover|::exact_equals(
-        rem_neg.upper,
-        |bounds_prover|::exact_zero()
-    ));
+    assert_interval_unsigned(|bounds_and_images|::image_exact_rem(interval_unsigned(3u64, 7u64), interval_unsigned(10u64, 20u64)), 3u64, 7u64);
+    assert_interval_unsigned(|bounds_and_images|::image_exact_rem(interval_unsigned(0u64, 50u64), interval_unsigned(4u64, 8u64)), 0u64, 7u64);
+    assert_interval_signed(|bounds_and_images|::image_exact_rem(interval_signed(-20i64, -3i64), singleton_signed(5i64)), -4i64, 0i64);
 
     // Saturating & wrapping arithmetic on u8.
-    let sat_add: |bounds_prover|::ExactInterval = |bounds_prover|::image_saturating_add(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(240u64), |bounds_prover|::exact_from_u64(250u64)),
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(20u64), |bounds_prover|::exact_from_u64(30u64)),
-        unsigned_8
+    assert_interval_unsigned(
+        |bounds_and_images|::image_saturating_add(interval_unsigned(240u64, 250u64), interval_unsigned(20u64, 30u64), unsigned_8),
+        255u64,
+        255u64
     );
-    assert_condition(sat_add.valid && |bounds_prover|::exact_equals(sat_add.lower, |bounds_prover|::exact_from_u64(255u64)) && |bounds_prover|::exact_equals(
-        sat_add.upper,
-        |bounds_prover|::exact_from_u64(255u64)
-    ));
-    let wrap_add_single: |bounds_prover|::ExactInterval = |bounds_prover|::image_wrapping_add(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(250u64), |bounds_prover|::exact_from_u64(255u64)),
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(10u64), |bounds_prover|::exact_from_u64(12u64)),
-        unsigned_8
+    assert_interval_unsigned(
+        |bounds_and_images|::image_wrapping_add(interval_unsigned(250u64, 255u64), interval_unsigned(10u64, 12u64), unsigned_8),
+        4u64,
+        11u64
     );
-    assert_condition(wrap_add_single.valid && |bounds_prover|::exact_equals(wrap_add_single.lower, |bounds_prover|::exact_from_u64(4u64)) && |bounds_prover|::exact_equals(
-        wrap_add_single.upper,
-        |bounds_prover|::exact_from_u64(11u64)
-    ));
-    let wrap_add_straddle: |bounds_prover|::ExactInterval = |bounds_prover|::image_wrapping_add(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(250u64), |bounds_prover|::exact_from_u64(255u64)),
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(1u64), |bounds_prover|::exact_from_u64(10u64)),
-        unsigned_8
+    assert_interval_unsigned(
+        |bounds_and_images|::image_wrapping_add(interval_unsigned(250u64, 255u64), interval_unsigned(1u64, 10u64), unsigned_8),
+        0u64,
+        255u64
     );
-    assert_condition(wrap_add_straddle.valid && |bounds_prover|::exact_equals(wrap_add_straddle.lower, |bounds_prover|::exact_zero()) && |bounds_prover|::exact_equals(
-        wrap_add_straddle.upper,
-        |bounds_prover|::exact_from_u64(255u64)
-    ));
 
     // Shift images: left & right shifts (and out-of-range shift refusal).
-    let shl_iv: |bounds_prover|::ExactInterval = |bounds_prover|::image_shift_left(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(3u64), |bounds_prover|::exact_from_u64(5u64)),
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(1u64), |bounds_prover|::exact_from_u64(3u64)),
-        unsigned_64
-    );
-    assert_condition(shl_iv.valid && |bounds_prover|::exact_equals(shl_iv.lower, |bounds_prover|::exact_from_u64(6u64)) && |bounds_prover|::exact_equals(
-        shl_iv.upper,
-        |bounds_prover|::exact_from_u64(40u64)
-    ));
-    assert_condition(!|bounds_prover|::image_shift_left(
-        |bounds_prover|::interval_singleton(|bounds_prover|::exact_one()),
-        |bounds_prover|::interval_singleton(|bounds_prover|::exact_from_u64(8u64)),
-        unsigned_8
-    ).valid);
-    let shr_signed: |bounds_prover|::ExactInterval = |bounds_prover|::image_shift_right(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_i64(-16i64), |bounds_prover|::exact_from_i64(15i64)),
-        |bounds_prover|::interval_singleton(|bounds_prover|::exact_from_u64(2u64)),
-        signed_64
-    );
-    assert_condition(shr_signed.valid && |bounds_prover|::exact_equals(shr_signed.lower, |bounds_prover|::exact_from_i64(-4i64)) && |bounds_prover|::exact_equals(
-        shr_signed.upper,
-        |bounds_prover|::exact_from_i64(3i64)
-    ));
+    assert_interval_unsigned(|bounds_and_images|::image_shift_left(interval_unsigned(3u64, 5u64), interval_unsigned(1u64, 3u64), unsigned_64), 6u64, 40u64);
+    assert_condition(!|bounds_and_images|::image_shift_left(singleton_unsigned(1u64), singleton_unsigned(8u64), unsigned_8).valid);
+    assert_interval_signed(|bounds_and_images|::image_shift_right(interval_signed(-16i64, 15i64), singleton_unsigned(2u64), signed_64), -4i64, 3i64);
 
     // Bitwise AND / OR images (prefix bounds + runtime masks + signed nonnegative mask + address refusal).
-    let bit_and_prefix: |bounds_prover|::ExactInterval = |bounds_prover|::image_bitwise_and(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(112u64), |bounds_prover|::exact_from_u64(127u64)),
-        |bounds_prover|::interval_singleton(|bounds_prover|::exact_from_u64(63u64)),
-        unsigned_64
-    );
-    assert_condition(bit_and_prefix.valid && |bounds_prover|::exact_equals(bit_and_prefix.lower, |bounds_prover|::exact_from_u64(48u64)) && |bounds_prover|::exact_equals(
-        bit_and_prefix.upper,
-        |bounds_prover|::exact_from_u64(63u64)
-    ));
-    let bit_or_prefix: |bounds_prover|::ExactInterval = |bounds_prover|::image_bitwise_or(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(112u64), |bounds_prover|::exact_from_u64(127u64)),
-        |bounds_prover|::interval_singleton(|bounds_prover|::exact_from_u64(8u64)),
-        unsigned_64
-    );
-    assert_condition(bit_or_prefix.valid && |bounds_prover|::exact_equals(bit_or_prefix.lower, |bounds_prover|::exact_from_u64(120u64)) && |bounds_prover|::exact_equals(
-        bit_or_prefix.upper,
-        |bounds_prover|::exact_from_u64(127u64)
-    ));
-    let bit_and_signed: |bounds_prover|::ExactInterval = |bounds_prover|::image_bitwise_and(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_i64(-50i64), |bounds_prover|::exact_from_i64(50i64)),
-        |bounds_prover|::interval_make(|bounds_prover|::exact_zero(), |bounds_prover|::exact_from_i64(15i64)),
-        signed_64
-    );
-    assert_condition(bit_and_signed.valid && |bounds_prover|::exact_equals(bit_and_signed.lower, |bounds_prover|::exact_zero()) && |bounds_prover|::exact_equals(
-        bit_and_signed.upper,
-        |bounds_prover|::exact_from_i64(15i64)
-    ));
-    assert_condition(!|bounds_prover|::image_bitwise_and(
-        |bounds_prover|::interval_singleton(|bounds_prover|::exact_from_u64(7u64)),
-        |bounds_prover|::interval_singleton(|bounds_prover|::exact_from_u64(3u64)),
-        |bounds_prover|::carrier_address(64u64)
-    ).valid);
+    assert_interval_unsigned(|bounds_and_images|::image_bitwise_and(interval_unsigned(112u64, 127u64), singleton_unsigned(63u64), unsigned_64), 48u64, 63u64);
+    assert_interval_unsigned(|bounds_and_images|::image_bitwise_or(interval_unsigned(112u64, 127u64), singleton_unsigned(8u64), unsigned_64), 120u64, 127u64);
+    assert_interval_signed(|bounds_and_images|::image_bitwise_and(interval_signed(-50i64, 50i64), interval_signed(0i64, 15i64), signed_64), 0i64, 15i64);
+    assert_condition(!|bounds_and_images|::image_bitwise_and(singleton_unsigned(7u64), singleton_unsigned(3u64), |bounds_and_images|::carrier_address(64u64)).valid);
 
     // Widening, exact cast, and mathematical-to-machine narrowing.
-    let widened_iv: |bounds_prover|::ExactInterval = |bounds_prover|::image_widen(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(10u64), |bounds_prover|::exact_from_u64(200u64)),
-        unsigned_8,
-        signed_64
-    );
-    assert_condition(widened_iv.valid && |bounds_prover|::exact_equals(widened_iv.lower, |bounds_prover|::exact_from_u64(10u64)) && |bounds_prover|::exact_equals(
-        widened_iv.upper,
-        |bounds_prover|::exact_from_u64(200u64)
-    ));
-    let cast_ok: |bounds_prover|::ExactInterval = |bounds_prover|::image_exact_cast(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_i64(-100i64), |bounds_prover|::exact_from_i64(100i64)),
-        signed_64,
-        signed_8
-    );
-    assert_condition(cast_ok.valid);
-    let cast_overflow: |bounds_prover|::ExactInterval = |bounds_prover|::image_exact_cast(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_i64(0i64), |bounds_prover|::exact_from_i64(200i64)),
-        signed_64,
-        signed_8
-    );
-    assert_condition(!cast_overflow.valid);
+    assert_interval_unsigned(|bounds_and_images|::image_widen(interval_unsigned(10u64, 200u64), unsigned_8, signed_64), 10u64, 200u64);
+    assert_condition(|bounds_and_images|::image_exact_cast(interval_signed(-100i64, 100i64), signed_64, signed_8).valid);
+    assert_condition(!|bounds_and_images|::image_exact_cast(interval_signed(0i64, 200i64), signed_64, signed_8).valid);
 
-    let narrowed_math: |bounds_prover|::ExactInterval = |bounds_prover|::image_narrow_to_carrier(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_i64(-200i64), |bounds_prover|::exact_from_i64(50i64)),
-        unsigned_8
-    );
-    assert_condition(narrowed_math.valid && |bounds_prover|::exact_equals(narrowed_math.lower, |bounds_prover|::exact_zero()) && |bounds_prover|::exact_equals(
-        narrowed_math.upper,
-        |bounds_prover|::exact_from_u64(50u64)
-    ));
-    assert_condition(|bounds_prover|::carrier_bound_from_math_endpoint(|bounds_prover|::exact_from_i64(127i64), |bounds_prover|::DIRECTION_UPPER, signed_8).valid);
-    assert_condition(!|bounds_prover|::carrier_bound_from_math_endpoint(|bounds_prover|::exact_from_i64(128i64), |bounds_prover|::DIRECTION_UPPER, signed_8).valid);
+    assert_interval_unsigned(|bounds_and_images|::image_narrow_to_carrier(interval_signed(-200i64, 50i64), unsigned_8), 0u64, 50u64);
+    assert_condition(|bounds_and_images|::carrier_bound_from_math_endpoint(
+        |bounds_and_images|::exact_from_i64(127i64),
+        |bounds_and_images|::DIRECTION_UPPER,
+        signed_8
+    ).valid);
+    assert_condition(!|bounds_and_images|::carrier_bound_from_math_endpoint(
+        |bounds_and_images|::exact_from_i64(128i64),
+        |bounds_and_images|::DIRECTION_UPPER,
+        signed_8
+    ).valid);
 }
 
 public machine test_carrier_range_safety_proofs()
     satisfies BoundsAndImagesTests::run
     crashes? Trap
 {
-    let signed_8: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_signed(8u64);
-    let unsigned_8: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(8u64);
+    let signed_8: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_signed(8u64);
+    let unsigned_8: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_unsigned(8u64);
 
     // Exact add & sub safety (positive safe + negative overflow/underflow twins).
-    let add_safe: |bounds_prover|::CarrierSafetyResult = |bounds_prover|::prove_exact_add_safety(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(0u64), |bounds_prover|::exact_from_u64(100u64)),
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(0u64), |bounds_prover|::exact_from_u64(155u64)),
+    let add_safe: |bounds_and_images|::CarrierSafetyResult = |bounds_and_images|::prove_exact_add_safety(
+        interval_unsigned(0u64, 100u64),
+        interval_unsigned(0u64, 155u64),
         unsigned_8
     );
     assert_condition(add_safe.safe && add_safe.fits_lower && add_safe.fits_upper);
 
-    let add_overflow: |bounds_prover|::CarrierSafetyResult = |bounds_prover|::prove_exact_add_safety(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(0u64), |bounds_prover|::exact_from_u64(100u64)),
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(0u64), |bounds_prover|::exact_from_u64(156u64)),
+    let add_overflow: |bounds_and_images|::CarrierSafetyResult = |bounds_and_images|::prove_exact_add_safety(
+        interval_unsigned(0u64, 100u64),
+        interval_unsigned(0u64, 156u64),
         unsigned_8
     );
     assert_condition(!add_overflow.safe && add_overflow.fits_lower && !add_overflow.fits_upper);
 
-    let sub_underflow: |bounds_prover|::CarrierSafetyResult = |bounds_prover|::prove_exact_sub_safety(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(5u64), |bounds_prover|::exact_from_u64(20u64)),
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(0u64), |bounds_prover|::exact_from_u64(6u64)),
+    let sub_underflow: |bounds_and_images|::CarrierSafetyResult = |bounds_and_images|::prove_exact_sub_safety(
+        interval_unsigned(5u64, 20u64),
+        interval_unsigned(0u64, 6u64),
         unsigned_8
     );
     assert_condition(!sub_underflow.safe && !sub_underflow.fits_lower && sub_underflow.fits_upper);
 
     // Signed division safety: safe divisor vs zero divisor vs i8::MIN / -1 overflow!
-    let div_safe: |bounds_prover|::CarrierSafetyResult = |bounds_prover|::prove_exact_div_safety(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_i64(-127i64), |bounds_prover|::exact_from_i64(127i64)),
-        |bounds_prover|::interval_singleton(|bounds_prover|::exact_from_i64(-1i64)),
+    let division_safe: |bounds_and_images|::CarrierSafetyResult = |bounds_and_images|::prove_exact_div_safety(
+        interval_signed(-127i64, 127i64),
+        singleton_signed(-1i64),
         signed_8
     );
-    assert_condition(div_safe.safe && div_safe.divisor_nonzero && div_safe.no_signed_min_div_neg_one);
+    assert_condition(division_safe.safe && division_safe.divisor_nonzero && division_safe.no_signed_min_div_neg_one);
 
-    let div_min_neg_one: |bounds_prover|::CarrierSafetyResult = |bounds_prover|::prove_exact_div_safety(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_i64(-128i64), |bounds_prover|::exact_from_i64(0i64)),
-        |bounds_prover|::interval_singleton(|bounds_prover|::exact_from_i64(-1i64)),
+    let division_minimum_overflow: |bounds_and_images|::CarrierSafetyResult = |bounds_and_images|::prove_exact_div_safety(
+        interval_signed(-128i64, 0i64),
+        singleton_signed(-1i64),
         signed_8
     );
-    assert_condition(!div_min_neg_one.safe && div_min_neg_one.divisor_nonzero && !div_min_neg_one.no_signed_min_div_neg_one);
+    assert_condition(!division_minimum_overflow.safe && division_minimum_overflow.divisor_nonzero && !division_minimum_overflow.no_signed_min_div_neg_one);
 
-    let rem_min_neg_one: |bounds_prover|::CarrierSafetyResult = |bounds_prover|::prove_exact_rem_safety(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_i64(-128i64), |bounds_prover|::exact_from_i64(0i64)),
-        |bounds_prover|::interval_singleton(|bounds_prover|::exact_from_i64(-1i64)),
+    let remainder_minimum_overflow: |bounds_and_images|::CarrierSafetyResult = |bounds_and_images|::prove_exact_rem_safety(
+        interval_signed(-128i64, 0i64),
+        singleton_signed(-1i64),
         signed_8
     );
-    assert_condition(!rem_min_neg_one.safe && !rem_min_neg_one.no_signed_min_div_neg_one);
+    assert_condition(!remainder_minimum_overflow.safe && !remainder_minimum_overflow.no_signed_min_div_neg_one);
 
     // Shift-left safety: safe vs count out of range vs carrier overflow!
-    let shl_safe: |bounds_prover|::CarrierSafetyResult = |bounds_prover|::prove_exact_shift_left_safety(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_zero(), |bounds_prover|::exact_from_u64(15u64)),
-        |bounds_prover|::interval_make(|bounds_prover|::exact_zero(), |bounds_prover|::exact_from_u64(4u64)),
+    let shift_safe: |bounds_and_images|::CarrierSafetyResult = |bounds_and_images|::prove_exact_shift_left_safety(
+        interval_unsigned(0u64, 15u64),
+        interval_unsigned(0u64, 4u64),
         unsigned_8
     );
-    assert_condition(shl_safe.safe && shl_safe.shift_count_in_range);
+    assert_condition(shift_safe.safe && shift_safe.shift_count_in_range);
 
-    let shl_overflow: |bounds_prover|::CarrierSafetyResult = |bounds_prover|::prove_exact_shift_left_safety(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_zero(), |bounds_prover|::exact_from_u64(16u64)),
-        |bounds_prover|::interval_singleton(|bounds_prover|::exact_from_u64(4u64)),
+    let shift_overflow: |bounds_and_images|::CarrierSafetyResult = |bounds_and_images|::prove_exact_shift_left_safety(
+        interval_unsigned(0u64, 16u64),
+        singleton_unsigned(4u64),
         unsigned_8
     );
-    assert_condition(!shl_overflow.safe && shl_overflow.shift_count_in_range && !shl_overflow.fits_upper);
+    assert_condition(!shift_overflow.safe && shift_overflow.shift_count_in_range && !shift_overflow.fits_upper);
 
-    let shl_bad_count: |bounds_prover|::CarrierSafetyResult = |bounds_prover|::prove_exact_shift_left_safety(
-        |bounds_prover|::interval_singleton(|bounds_prover|::exact_one()),
-        |bounds_prover|::interval_singleton(|bounds_prover|::exact_from_u64(8u64)),
+    let shift_bad_count: |bounds_and_images|::CarrierSafetyResult = |bounds_and_images|::prove_exact_shift_left_safety(
+        singleton_unsigned(1u64),
+        singleton_unsigned(8u64),
         unsigned_8
     );
-    assert_condition(!shl_bad_count.safe && !shl_bad_count.shift_count_in_range);
+    assert_condition(!shift_bad_count.safe && !shift_bad_count.shift_count_in_range);
 
     // Exact cast safety: signed to unsigned safe when nonnegative, refused when negative reachable.
-    let cast_safe: |bounds_prover|::CarrierSafetyResult = |bounds_prover|::prove_exact_cast_safety(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_zero(), |bounds_prover|::exact_from_i64(127i64)),
+    assert_condition(|bounds_and_images|::prove_exact_cast_safety(interval_signed(0i64, 127i64), signed_8, unsigned_8).safe);
+    let cast_negative_refused: |bounds_and_images|::CarrierSafetyResult = |bounds_and_images|::prove_exact_cast_safety(
+        interval_signed(-1i64, 127i64),
         signed_8,
         unsigned_8
     );
-    assert_condition(cast_safe.safe);
-    let cast_neg_fail: |bounds_prover|::CarrierSafetyResult = |bounds_prover|::prove_exact_cast_safety(
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_i64(-1i64), |bounds_prover|::exact_from_i64(127i64)),
-        signed_8,
-        unsigned_8
-    );
-    assert_condition(!cast_neg_fail.safe && !cast_neg_fail.fits_lower);
+    assert_condition(!cast_negative_refused.safe && !cast_negative_refused.fits_lower);
 }
 
 public machine test_offset_isolation_projection_and_progress()
     satisfies BoundsAndImagesTests::run
     crashes? Trap
 {
-    let unsigned_64: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(64u64);
-    let math_carrier: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_mathematical();
+    let unsigned_64: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_unsigned(64u64);
+    let math_carrier: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_mathematical();
 
     // Closed expression evaluation: (20 + 11) * 3 + 1 == 94.
-    mutable nodes: [|bounds_prover|::ArithTermNode; 32];
-    mutable closed_valid: [bool8; 32];
-    mutable closed_values: [|bounds_prover|::ExactInteger; 32];
-    mutable reach_stack: [u64; 32];
-    mutable iso_stack: [|bounds_prover|::MathOffsetFrame; 32];
-    mutable iso_steps: [|bounds_prover|::MathOffsetStep; 32];
-    nodes[0u64] = make_literal_term(|bounds_prover|::exact_from_u64(20u64), unsigned_64);
-    nodes[1u64] = make_literal_term(|bounds_prover|::exact_from_u64(11u64), unsigned_64);
-    nodes[2u64] = make_binary_term(|bounds_prover|::TERM_EXACT_ADD, unsigned_64, 0u64, 1u64);
-    nodes[3u64] = make_literal_term(|bounds_prover|::exact_from_u64(3u64), unsigned_64);
-    nodes[4u64] = make_binary_term(|bounds_prover|::TERM_EXACT_MUL, unsigned_64, 2u64, 3u64);
-    nodes[5u64] = make_literal_term(|bounds_prover|::exact_one(), unsigned_64);
-    nodes[6u64] = make_binary_term(|bounds_prover|::TERM_EXACT_ADD, unsigned_64, 4u64, 5u64);
-    let closed_eval: |bounds_prover|::ExactIntegerResult = |bounds_prover|::evaluate_closed_term_slice(
-        @nodes[..],
-        7u64,
-        6u64,
-        @mutable closed_valid[..],
-        @mutable closed_values[..],
-        32u64
+    mutable nodes: [|bounds_and_images|::ArithTermNode; 32];
+    mutable scratch: SmallSolverScratch;
+    mutable isolation_stack: [|bounds_and_images|::MathOffsetFrame; 32];
+    mutable isolation_steps: [|bounds_and_images|::MathOffsetStep; 32];
+    nodes[0u64] = make_unsigned_literal_term(20u64, unsigned_64);
+    nodes[1u64] = make_unsigned_literal_term(11u64, unsigned_64);
+    nodes[2u64] = make_binary_term(|bounds_and_images|::TERM_EXACT_ADD, unsigned_64, 0u64, 1u64);
+    nodes[3u64] = make_unsigned_literal_term(3u64, unsigned_64);
+    nodes[4u64] = make_binary_term(|bounds_and_images|::TERM_EXACT_MUL, unsigned_64, 2u64, 3u64);
+    nodes[5u64] = make_unsigned_literal_term(1u64, unsigned_64);
+    nodes[6u64] = make_binary_term(|bounds_and_images|::TERM_EXACT_ADD, unsigned_64, 4u64, 5u64);
+    assert_result_unsigned(
+        |bounds_and_images|::evaluate_closed_term_slice(@nodes[..], 7u64, 6u64, @mutable scratch.closed_valid[..], @mutable scratch.closed_values[..], 32u64),
+        94u64
     );
-    assert_condition(closed_eval.valid && |bounds_prover|::exact_equals(closed_eval.value, |bounds_prover|::exact_from_u64(94u64)));
 
     // Exact constant offset & below_compound_can_reach: (subject + 3) - 1 has offset +2.
     nodes[7u64] = make_value_term(0u64, unsigned_64);
-    nodes[8u64] = make_binary_term(|bounds_prover|::TERM_EXACT_ADD, unsigned_64, 7u64, 3u64);
-    nodes[9u64] = make_binary_term(|bounds_prover|::TERM_EXACT_SUB, unsigned_64, 8u64, 5u64);
-    nodes[10u64] = make_binary_term(|bounds_prover|::TERM_EXACT_SUB, unsigned_64, 3u64, 7u64);
-    let constant_offset: |bounds_prover|::ConstantOffsetResult = |bounds_prover|::exact_constant_offset_slice(
+    nodes[8u64] = make_binary_term(|bounds_and_images|::TERM_EXACT_ADD, unsigned_64, 7u64, 3u64);
+    nodes[9u64] = make_binary_term(|bounds_and_images|::TERM_EXACT_SUB, unsigned_64, 8u64, 5u64);
+    nodes[10u64] = make_binary_term(|bounds_and_images|::TERM_EXACT_SUB, unsigned_64, 3u64, 7u64);
+    let constant_offset: |bounds_and_images|::ConstantOffsetResult = |bounds_and_images|::exact_constant_offset_slice(
         @nodes[..],
         11u64,
         9u64,
         7u64,
         unsigned_64,
-        @mutable closed_valid[..],
-        @mutable closed_values[..],
+        @mutable scratch.closed_valid[..],
+        @mutable scratch.closed_values[..],
         32u64
     );
-    assert_condition(constant_offset.found && |bounds_prover|::exact_equals(constant_offset.offset, |bounds_prover|::exact_from_i64(2i64)));
-    assert_condition(!|bounds_prover|::exact_constant_offset_slice(
+    assert_condition(constant_offset.found);
+    assert_exact_signed(constant_offset.offset, 2i64);
+    assert_condition(!|bounds_and_images|::exact_constant_offset_slice(
         @nodes[..],
         11u64,
         10u64,
         7u64,
         unsigned_64,
-        @mutable closed_valid[..],
-        @mutable closed_values[..],
+        @mutable scratch.closed_valid[..],
+        @mutable scratch.closed_values[..],
         32u64
     ).found);
-    assert_condition(|bounds_prover|::below_compound_can_reach_slice(@nodes[..], 11u64, 8u64, 7u64, @mutable reach_stack[..], 512u64));
-    assert_condition(!|bounds_prover|::below_compound_can_reach_slice(@nodes[..], 11u64, 10u64, 7u64, @mutable reach_stack[..], 512u64));
+    assert_condition(|bounds_and_images|::below_compound_can_reach_slice(@nodes[..], 11u64, 8u64, 7u64, @mutable scratch.work_stack[..], 512u64));
+    assert_condition(!|bounds_and_images|::below_compound_can_reach_slice(@nodes[..], 11u64, 10u64, 7u64, @mutable scratch.work_stack[..], 512u64));
 
     // Mathematical offset isolation unfolding Embed(ExactAdd(subject, 3)) + 11 -> offset 11 + 3.
-    nodes[11u64] = make_unary_term(|bounds_prover|::TERM_EMBED, unsigned_64, math_carrier, 8u64);
-    nodes[12u64] = make_binary_term(|bounds_prover|::TERM_MATH_ADD, math_carrier, 11u64, 1u64);
-    let isolated: |bounds_prover|::MathOffsetResult = |bounds_prover|::isolate_math_offset_slice(
+    nodes[11u64] = make_unary_term(|bounds_and_images|::TERM_EMBED, unsigned_64, math_carrier, 8u64);
+    nodes[12u64] = make_binary_term(|bounds_and_images|::TERM_MATH_ADD, math_carrier, 11u64, 1u64);
+    let isolated: |bounds_and_images|::MathOffsetResult = |bounds_and_images|::isolate_math_offset_slice(
         @mutable nodes[..],
         13u64,
         12u64,
         7u64,
-        @mutable iso_stack[..],
-        @mutable iso_steps[..],
+        @mutable isolation_stack[..],
+        @mutable isolation_steps[..],
         512u64
     );
     assert_condition(isolated.found && !isolated.is_zero_offset);
     let offset_root: u64 = isolated.offset_term;
     let next_count: u64 = isolated.next_node_count;
-    match offset_root < next_count && next_count <= 32u64 {
-        true -> {
-            let offset_value: |bounds_prover|::ExactIntegerResult = |bounds_prover|::evaluate_closed_term_slice(
-                @nodes[..],
-                next_count,
-                offset_root,
-                @mutable closed_valid[..],
-                @mutable closed_values[..],
-                32u64
-            );
-            assert_condition(offset_value.valid && |bounds_prover|::exact_equals(offset_value.value, |bounds_prover|::exact_from_u64(14u64)));
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    assert_condition(offset_root < next_count && next_count <= 32u64);
+    assert_result_unsigned(
+        |bounds_and_images|::evaluate_closed_term_slice(
+            @nodes[..],
+            next_count,
+            offset_root,
+            @mutable scratch.closed_valid[..],
+            @mutable scratch.closed_values[..],
+            32u64
+        ),
+        14u64
+    );
 
     // Projection & image progress/satisfaction.
-    let projected_upper: |bounds_prover|::ExactIntegerResult = |bounds_prover|::project_arithmetic_bound_interval(
-        |bounds_prover|::interval_singleton(|bounds_prover|::exact_from_u64(10u64)),
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(3u64), |bounds_prover|::exact_from_u64(5u64)),
-        unsigned_64,
-        |bounds_prover|::DIRECTION_UPPER
+    assert_result_unsigned(
+        |bounds_and_images|::project_arithmetic_bound_interval(
+            singleton_unsigned(10u64),
+            interval_unsigned(3u64, 5u64),
+            unsigned_64,
+            |bounds_and_images|::DIRECTION_UPPER
+        ),
+        7u64
     );
-    assert_condition(projected_upper.valid && |bounds_prover|::exact_equals(projected_upper.value, |bounds_prover|::exact_from_u64(7u64)));
-    assert_condition(!|bounds_prover|::project_arithmetic_bound_interval(
-        |bounds_prover|::interval_singleton(|bounds_prover|::exact_from_u64(2u64)),
-        |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(5u64), |bounds_prover|::exact_from_u64(7u64)),
+    assert_condition(!|bounds_and_images|::project_arithmetic_bound_interval(
+        singleton_unsigned(2u64),
+        interval_unsigned(5u64, 7u64),
         unsigned_64,
-        |bounds_prover|::DIRECTION_UPPER
+        |bounds_and_images|::DIRECTION_UPPER
     ).valid);
-    assert_condition(|bounds_prover|::image_satisfies(
-        |bounds_prover|::exact_from_i64(8i64),
-        |bounds_prover|::exact_from_i64(10i64),
-        |bounds_prover|::DIRECTION_UPPER
+    assert_condition(|bounds_and_images|::image_satisfies(
+        |bounds_and_images|::exact_from_i64(8i64),
+        |bounds_and_images|::exact_from_i64(10i64),
+        |bounds_and_images|::DIRECTION_UPPER
     ));
-    assert_condition(!|bounds_prover|::image_makes_progress(false, |bounds_prover|::CMP_EQUAL, true, |bounds_prover|::DIRECTION_UPPER));
-    assert_condition(|bounds_prover|::image_makes_progress(false, |bounds_prover|::CMP_LESS, true, |bounds_prover|::DIRECTION_UPPER));
+    assert_condition(!|bounds_and_images|::image_makes_progress(false, |bounds_and_images|::CMP_EQUAL, true, |bounds_and_images|::DIRECTION_UPPER));
+    assert_condition(|bounds_and_images|::image_makes_progress(false, |bounds_and_images|::CMP_LESS, true, |bounds_and_images|::DIRECTION_UPPER));
 }
 
 public machine test_bound_solver_definitions_disjunctions_offsets_and_cycles()
     satisfies BoundsAndImagesTests::run
     crashes? Trap
 {
-    let unsigned_8: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(8u64);
-    let unsigned_64: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(64u64);
+    let unsigned_8: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_unsigned(8u64);
+    let unsigned_64: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_unsigned(64u64);
 
     // Value slots:
-    // 0: x (u64), 1: y (u64), 2: sum (u64), 3: disj_val (u64),
-    // 4: idx (u64), 5: small (u8), 6: widened (u64), 7: cyc_a (u64), 8: cyc_b (u64)
-    mutable carriers: [|bounds_prover|::IntegerCarrierSpec; 9];
-    carriers[0u64] = unsigned_64;
-    carriers[1u64] = unsigned_64;
-    carriers[2u64] = unsigned_64;
-    carriers[3u64] = unsigned_64;
-    carriers[4u64] = unsigned_64;
-    carriers[5u64] = unsigned_8;
-    carriers[6u64] = unsigned_64;
-    carriers[7u64] = unsigned_64;
-    carriers[8u64] = unsigned_64;
+    // 0: left_operand (u64), 1: right_operand (u64), 2: sum (u64), 3: disj_val (u64),
+    // 4: index_value (u64), 5: small (u8), 6: widened (u64), 7: cycle_first (u64), 8: cycle_second (u64)
+    let carriers: [|bounds_and_images|::IntegerCarrierSpec; 9] = [
+        unsigned_64,
+        unsigned_64,
+        unsigned_64,
+        unsigned_64,
+        unsigned_64,
+        unsigned_8,
+        unsigned_64,
+        unsigned_64,
+        unsigned_64
+    ];
+    mutable slots: [|bounds_and_images|::ValueBoundSlot; 9];
+    |bounds_and_images|::init_value_bound_slots(@carriers[..], 9u64, @mutable slots[..]);
 
-    mutable slots: [|bounds_prover|::ValueBoundSlot; 9];
-    |bounds_prover|::init_value_bound_slots(@carriers[..], 9u64, @mutable slots[..]);
+    let nodes: [|bounds_and_images|::ArithTermNode; 19] = [
+        make_value_term(0u64, unsigned_64),
+        make_value_term(1u64, unsigned_64),
+        make_value_term(2u64, unsigned_64),
+        make_value_term(3u64, unsigned_64),
+        make_value_term(4u64, unsigned_64),
+        make_value_term(5u64, unsigned_8),
+        make_value_term(6u64, unsigned_64),
+        make_value_term(7u64, unsigned_64),
+        make_value_term(8u64, unsigned_64),
+        make_unsigned_literal_term(2u64, unsigned_64),
+        make_unsigned_literal_term(10u64, unsigned_64),
+        make_unsigned_literal_term(5u64, unsigned_64),
+        make_unsigned_literal_term(9u64, unsigned_64),
+        make_unsigned_literal_term(1u64, unsigned_64),
+        make_unsigned_literal_term(4u64, unsigned_64),
+        make_unsigned_literal_term(50u64, unsigned_8),
+        make_binary_term(|bounds_and_images|::TERM_EXACT_ADD, unsigned_64, 0u64, 1u64),
+        make_binary_term(|bounds_and_images|::TERM_EXACT_ADD, unsigned_64, 4u64, 13u64),
+        make_unary_term(|bounds_and_images|::TERM_WIDEN, unsigned_8, unsigned_64, 5u64)
+    ];
 
-    mutable nodes: [|bounds_prover|::ArithTermNode; 32];
-    nodes[0u64] = make_value_term(0u64, unsigned_64);
-    nodes[1u64] = make_value_term(1u64, unsigned_64);
-    nodes[2u64] = make_value_term(2u64, unsigned_64);
-    nodes[3u64] = make_value_term(3u64, unsigned_64);
-    nodes[4u64] = make_value_term(4u64, unsigned_64);
-    nodes[5u64] = make_value_term(5u64, unsigned_8);
-    nodes[6u64] = make_value_term(6u64, unsigned_64);
-    nodes[7u64] = make_value_term(7u64, unsigned_64);
-    nodes[8u64] = make_value_term(8u64, unsigned_64);
-    // Literals
-    nodes[9u64] = make_literal_term(|bounds_prover|::exact_from_u64(2u64), unsigned_64);
-    nodes[10u64] = make_literal_term(|bounds_prover|::exact_from_u64(10u64), unsigned_64);
-    nodes[11u64] = make_literal_term(|bounds_prover|::exact_from_u64(5u64), unsigned_64);
-    nodes[12u64] = make_literal_term(|bounds_prover|::exact_from_u64(9u64), unsigned_64);
-    nodes[13u64] = make_literal_term(|bounds_prover|::exact_one(), unsigned_64);
-    nodes[14u64] = make_literal_term(|bounds_prover|::exact_from_u64(4u64), unsigned_64);
-    nodes[15u64] = make_literal_term(|bounds_prover|::exact_from_u64(50u64), unsigned_8);
-    // Compound expressions
-    nodes[16u64] = make_binary_term(|bounds_prover|::TERM_EXACT_ADD, unsigned_64, 0u64, 1u64); // x + y
-    nodes[17u64] = make_binary_term(|bounds_prover|::TERM_EXACT_ADD, unsigned_64, 4u64, 13u64); // idx + 1
-    nodes[18u64] = make_unary_term(|bounds_prover|::TERM_WIDEN, unsigned_8, unsigned_64, 5u64); // widen(small)
+    let facts: [|bounds_and_images|::BoundFact; 15] = [
+        // 2 < slot0 && slot0 < 10 -> slot0 in [3, 9]
+        make_relation_fact(|bounds_and_images|::FACT_LESS_THAN, false, 9u64, 0u64),
+        make_relation_fact(|bounds_and_images|::FACT_LESS_THAN, false, 0u64, 10u64),
+        // slot1 == 5 -> slot1 landed at 5
+        make_relation_fact(|bounds_and_images|::FACT_EQUAL, false, 1u64, 11u64),
+        // sum == slot0 + slot1 -> sum in [8, 14]
+        make_relation_fact(|bounds_and_images|::FACT_EQUAL, true, 2u64, 16u64),
+        // (disj_val <= 5) || (disj_val <= 9) -> disj_val <= 9
+        make_arm_relation_fact(|bounds_and_images|::FACT_LESS_OR_EQUAL, 3u64, 11u64),
+        make_arm_relation_fact(|bounds_and_images|::FACT_LESS_OR_EQUAL, 3u64, 12u64),
+        make_disjunction_fact(4u64, 5u64),
+        // (2 <= disj_val) || (5 <= disj_val) -> 2 <= disj_val
+        make_arm_relation_fact(|bounds_and_images|::FACT_LESS_OR_EQUAL, 9u64, 3u64),
+        make_arm_relation_fact(|bounds_and_images|::FACT_LESS_OR_EQUAL, 11u64, 3u64),
+        make_disjunction_fact(7u64, 8u64),
+        // index_value + 1 < 4 -> index_value <= 2
+        make_relation_fact(|bounds_and_images|::FACT_LESS_THAN, false, 17u64, 14u64),
+        // small <= 50 && widened == widen(small) -> widened <= 50
+        make_relation_fact(|bounds_and_images|::FACT_LESS_OR_EQUAL, false, 5u64, 15u64),
+        make_relation_fact(|bounds_and_images|::FACT_EQUAL, true, 6u64, 18u64),
+        // Cyclic relations: cycle_first <= cycle_second && cycle_second <= cycle_first
+        make_relation_fact(|bounds_and_images|::FACT_LESS_OR_EQUAL, false, 7u64, 8u64),
+        make_relation_fact(|bounds_and_images|::FACT_LESS_OR_EQUAL, false, 8u64, 7u64)
+    ];
 
-    mutable facts: [|bounds_prover|::BoundFact; 16];
-    // 2 < x && x < 10 -> x in [3, 9]
-    facts[0u64] = make_relation_fact(|bounds_prover|::FACT_LESS_THAN, false, 9u64, 0u64);
-    facts[1u64] = make_relation_fact(|bounds_prover|::FACT_LESS_THAN, false, 0u64, 10u64);
-    // y == 5 -> y landed at 5
-    facts[2u64] = make_relation_fact(|bounds_prover|::FACT_EQUAL, false, 1u64, 11u64);
-    // sum == x + y -> sum in [8, 14]
-    facts[3u64] = make_relation_fact(|bounds_prover|::FACT_EQUAL, true, 2u64, 16u64);
-    // (disj_val <= 5) || (disj_val <= 9) -> disj_val <= 9
-    facts[4u64] = make_arm_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, 3u64, 11u64);
-    facts[5u64] = make_arm_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, 3u64, 12u64);
-    facts[6u64] = make_disjunction_fact(4u64, 5u64);
-    // (2 <= disj_val) || (5 <= disj_val) -> 2 <= disj_val
-    facts[7u64] = make_arm_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, 9u64, 3u64);
-    facts[8u64] = make_arm_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, 11u64, 3u64);
-    facts[9u64] = make_disjunction_fact(7u64, 8u64);
-    // idx + 1 < 4 -> idx <= 2
-    facts[10u64] = make_relation_fact(|bounds_prover|::FACT_LESS_THAN, false, 17u64, 14u64);
-    // small <= 50 && widened == widen(small) -> widened <= 50
-    facts[11u64] = make_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, false, 5u64, 15u64);
-    facts[12u64] = make_relation_fact(|bounds_prover|::FACT_EQUAL, true, 6u64, 18u64);
-    // Cyclic relations: cyc_a <= cyc_b && cyc_b <= cyc_a
-    facts[13u64] = make_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, false, 7u64, 8u64);
-    facts[14u64] = make_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, false, 8u64, 7u64);
+    mutable scratch: SmallSolverScratch;
+    run_settle_small_bounds(@nodes[..], 19u64, @facts[..], 15u64, @mutable slots[..], 9u64, @mutable scratch);
 
-    mutable evaluated: [|bounds_prover|::ExactInterval; 32];
-    mutable closed_valid: [bool8; 32];
-    mutable closed_values: [|bounds_prover|::ExactInteger; 32];
-    mutable work_stack: [u64; 32];
-    |bounds_prover|::settle_value_bounds_slice(
-        @nodes[..],
-        19u64,
-        @facts[..],
-        15u64,
-        @mutable slots[..],
-        9u64,
-        @mutable evaluated[..],
-        @mutable closed_valid[..],
-        @mutable closed_values[..],
-        @mutable work_stack[..],
-        32u64,
-        32u64,
-        512u64
+    // Verify slot0 in [3, 9], slot1 landed at 5, sum in [8, 14], disj_val in [2, 9], index in [0, 2], widened in [0, 50], cycle done.
+    assert_condition(slots[0u64].state == |bounds_and_images|::SLOT_DONE);
+    assert_exact_unsigned(slots[0u64].lower, 3u64);
+    assert_exact_unsigned(slots[0u64].upper, 9u64);
+
+    assert_result_unsigned(|bounds_and_images|::slot_landed_literal(@slots[..], 9u64, 1u64), 5u64);
+    assert_condition(!|bounds_and_images|::slot_landed_literal(@slots[..], 9u64, 0u64).valid);
+
+    assert_exact_unsigned(slots[2u64].lower, 8u64);
+    assert_exact_unsigned(slots[2u64].upper, 14u64);
+    assert_exact_unsigned(slots[3u64].lower, 2u64);
+    assert_exact_unsigned(slots[3u64].upper, 9u64);
+    assert_exact_unsigned(slots[4u64].lower, 0u64);
+    assert_exact_unsigned(slots[4u64].upper, 2u64);
+    assert_exact_unsigned(slots[6u64].upper, 50u64);
+    assert_condition(slots[7u64].state == |bounds_and_images|::SLOT_DONE && slots[8u64].state == |bounds_and_images|::SLOT_DONE);
+
+    // bound_from_arithmetic_image_slice on `slot0 + slot1` returns 14 upper and 8 lower.
+    assert_result_unsigned(
+        |bounds_and_images|::bound_from_arithmetic_image_slice(
+            @nodes[..],
+            19u64,
+            @slots[..],
+            9u64,
+            16u64,
+            |bounds_and_images|::DIRECTION_UPPER,
+            @mutable scratch.evaluated[..],
+            32u64
+        ),
+        14u64
     );
-
-    // Verify x in [3, 9], y landed at 5, sum in [8, 14], disj_val in [2, 9], idx in [0, 2], widened in [0, 50], cyc_a done.
-    assert_condition(slots[0u64].state == |bounds_prover|::SLOT_DONE);
-    assert_condition(|bounds_prover|::exact_equals(slots[0u64].lower, |bounds_prover|::exact_from_u64(3u64)));
-    assert_condition(|bounds_prover|::exact_equals(slots[0u64].upper, |bounds_prover|::exact_from_u64(9u64)));
-
-    let landed_y: |bounds_prover|::ExactIntegerResult = |bounds_prover|::slot_landed_literal(@slots[..], 9u64, 1u64);
-    assert_condition(landed_y.valid && |bounds_prover|::exact_equals(landed_y.value, |bounds_prover|::exact_from_u64(5u64)));
-    assert_condition(!|bounds_prover|::slot_landed_literal(@slots[..], 9u64, 0u64).valid);
-
-    assert_condition(|bounds_prover|::exact_equals(slots[2u64].lower, |bounds_prover|::exact_from_u64(8u64)));
-    assert_condition(|bounds_prover|::exact_equals(slots[2u64].upper, |bounds_prover|::exact_from_u64(14u64)));
-
-    assert_condition(|bounds_prover|::exact_equals(slots[3u64].lower, |bounds_prover|::exact_from_u64(2u64)));
-    assert_condition(|bounds_prover|::exact_equals(slots[3u64].upper, |bounds_prover|::exact_from_u64(9u64)));
-
-    assert_condition(|bounds_prover|::exact_equals(slots[4u64].lower, |bounds_prover|::exact_zero()));
-    assert_condition(|bounds_prover|::exact_equals(slots[4u64].upper, |bounds_prover|::exact_from_u64(2u64)));
-
-    assert_condition(|bounds_prover|::exact_equals(slots[6u64].upper, |bounds_prover|::exact_from_u64(50u64)));
-    assert_condition(slots[7u64].state == |bounds_prover|::SLOT_DONE && slots[8u64].state == |bounds_prover|::SLOT_DONE);
-
-    // bound_from_arithmetic_image_slice on `x + y` returns 14 upper and 8 lower.
-    let img_upper: |bounds_prover|::ExactIntegerResult = |bounds_prover|::bound_from_arithmetic_image_slice(
-        @nodes[..],
-        19u64,
-        @slots[..],
-        9u64,
-        16u64,
-        |bounds_prover|::DIRECTION_UPPER,
-        @mutable evaluated[..],
-        32u64
+    assert_result_unsigned(
+        |bounds_and_images|::bound_from_arithmetic_image_slice(
+            @nodes[..],
+            19u64,
+            @slots[..],
+            9u64,
+            16u64,
+            |bounds_and_images|::DIRECTION_LOWER,
+            @mutable scratch.evaluated[..],
+            32u64
+        ),
+        8u64
     );
-    let img_lower: |bounds_prover|::ExactIntegerResult = |bounds_prover|::bound_from_arithmetic_image_slice(
-        @nodes[..],
-        19u64,
-        @slots[..],
-        9u64,
-        16u64,
-        |bounds_prover|::DIRECTION_LOWER,
-        @mutable evaluated[..],
-        32u64
-    );
-    assert_condition(img_upper.valid && |bounds_prover|::exact_equals(img_upper.value, |bounds_prover|::exact_from_u64(14u64)));
-    assert_condition(img_lower.valid && |bounds_prover|::exact_equals(img_lower.value, |bounds_prover|::exact_from_u64(8u64)));
 }
 
 public machine test_arithmetic_images_correlated_capacity_offset_and_composed()
     satisfies BoundsAndImagesTests::run
     crashes? Trap
 {
-    let unsigned_64: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(64u64);
-    let signed_64: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_signed(64u64);
-    let math_carrier: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_mathematical();
+    let unsigned_64: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_unsigned(64u64);
+    let signed_64: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_signed(64u64);
+    let math_carrier: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_mathematical();
 
     // Values:
     // 0: minuend (u64), 1: subtrahend (u64), 2: origin (u64), 3: offset (u64),
     // 4: end_pos (u64), 5: gap (u64), 6: capacity (u64), 7: requested (u64), 8: neg_delta (i64)
-    mutable carriers: [|bounds_prover|::IntegerCarrierSpec; 9];
-    carriers[0u64] = unsigned_64;
-    carriers[1u64] = unsigned_64;
-    carriers[2u64] = unsigned_64;
-    carriers[3u64] = unsigned_64;
-    carriers[4u64] = unsigned_64;
-    carriers[5u64] = unsigned_64;
-    carriers[6u64] = unsigned_64;
-    carriers[7u64] = unsigned_64;
-    carriers[8u64] = signed_64;
+    let carriers: [|bounds_and_images|::IntegerCarrierSpec; 9] = [
+        unsigned_64,
+        unsigned_64,
+        unsigned_64,
+        unsigned_64,
+        unsigned_64,
+        unsigned_64,
+        unsigned_64,
+        unsigned_64,
+        signed_64
+    ];
+    mutable slots: [|bounds_and_images|::ValueBoundSlot; 9];
+    |bounds_and_images|::init_value_bound_slots(@carriers[..], 9u64, @mutable slots[..]);
 
-    mutable slots: [|bounds_prover|::ValueBoundSlot; 9];
-    |bounds_prover|::init_value_bound_slots(@carriers[..], 9u64, @mutable slots[..]);
+    let nodes: [|bounds_and_images|::ArithTermNode; 20] = [
+        make_math_value_term(0u64, unsigned_64),
+        make_math_value_term(1u64, unsigned_64),
+        make_math_value_term(2u64, unsigned_64),
+        make_math_value_term(3u64, unsigned_64),
+        make_math_value_term(4u64, unsigned_64),
+        make_math_value_term(5u64, unsigned_64),
+        make_math_value_term(6u64, unsigned_64),
+        make_math_value_term(7u64, unsigned_64),
+        make_math_value_term(8u64, signed_64),
+        make_unsigned_literal_term(0u64, math_carrier),
+        make_unsigned_literal_term(64u64, math_carrier),
+        make_unsigned_literal_term(63u64, math_carrier),
+        make_unsigned_literal_term(1000u64, math_carrier),
+        make_binary_term(|bounds_and_images|::TERM_MATH_SUB, math_carrier, 0u64, 1u64),
+        make_binary_term(|bounds_and_images|::TERM_MATH_SUB, math_carrier, 1u64, 0u64),
+        make_binary_term(|bounds_and_images|::TERM_MATH_SUB, math_carrier, 4u64, 2u64),
+        make_binary_term(|bounds_and_images|::TERM_MATH_ADD, math_carrier, 2u64, 3u64),
+        make_binary_term(|bounds_and_images|::TERM_MATH_ADD, math_carrier, 2u64, 6u64),
+        make_binary_term(|bounds_and_images|::TERM_MATH_ADD, math_carrier, 2u64, 7u64),
+        make_binary_term(|bounds_and_images|::TERM_MATH_ADD, math_carrier, 2u64, 8u64)
+    ];
 
-    mutable nodes: [|bounds_prover|::ArithTermNode; 32];
-    nodes[0u64] = make_math_value_term(0u64, unsigned_64); // minuend
-    nodes[1u64] = make_math_value_term(1u64, unsigned_64); // subtrahend
-    nodes[2u64] = make_math_value_term(2u64, unsigned_64); // origin
-    nodes[3u64] = make_math_value_term(3u64, unsigned_64); // offset
-    nodes[4u64] = make_math_value_term(4u64, unsigned_64); // end_pos
-    nodes[5u64] = make_math_value_term(5u64, unsigned_64); // gap
-    nodes[6u64] = make_math_value_term(6u64, unsigned_64); // capacity
-    nodes[7u64] = make_math_value_term(7u64, unsigned_64); // requested
-    nodes[8u64] = make_math_value_term(8u64, signed_64); // neg_delta
-    // Literals
-    nodes[9u64] = make_literal_term(|bounds_prover|::exact_zero(), math_carrier);
-    nodes[10u64] = make_literal_term(|bounds_prover|::exact_from_u64(64u64), math_carrier);
-    nodes[11u64] = make_literal_term(|bounds_prover|::exact_from_u64(63u64), math_carrier);
-    nodes[12u64] = make_literal_term(|bounds_prover|::exact_from_u64(1000u64), math_carrier);
-    // Compound mathematical terms
-    nodes[13u64] = make_binary_term(|bounds_prover|::TERM_MATH_SUB, math_carrier, 0u64, 1u64); // minuend - subtrahend
-    nodes[14u64] = make_binary_term(|bounds_prover|::TERM_MATH_SUB, math_carrier, 1u64, 0u64); // subtrahend - minuend
-    nodes[15u64] = make_binary_term(|bounds_prover|::TERM_MATH_SUB, math_carrier, 4u64, 2u64); // end_pos - origin
-    nodes[16u64] = make_binary_term(|bounds_prover|::TERM_MATH_ADD, math_carrier, 2u64, 3u64); // origin + offset
-    nodes[17u64] = make_binary_term(|bounds_prover|::TERM_MATH_ADD, math_carrier, 2u64, 6u64); // origin + capacity
-    nodes[18u64] = make_binary_term(|bounds_prover|::TERM_MATH_ADD, math_carrier, 2u64, 7u64); // origin + requested
-    nodes[19u64] = make_binary_term(|bounds_prover|::TERM_MATH_ADD, math_carrier, 2u64, 8u64); // origin + neg_delta
+    let facts: [|bounds_and_images|::BoundFact; 7] = [
+        // subtrahend <= minuend
+        make_relation_fact(|bounds_and_images|::FACT_MATH_LESS_OR_EQUAL, false, 1u64, 0u64),
+        // gap == end_pos - origin, offset <= gap, end_pos <= 1000
+        make_relation_fact(|bounds_and_images|::FACT_MATH_EQUAL, true, 5u64, 15u64),
+        make_relation_fact(|bounds_and_images|::FACT_MATH_LESS_OR_EQUAL, false, 3u64, 5u64),
+        make_relation_fact(|bounds_and_images|::FACT_MATH_LESS_OR_EQUAL, false, 4u64, 12u64),
+        // origin + capacity <= 64, requested < capacity
+        make_relation_fact(|bounds_and_images|::FACT_MATH_LESS_OR_EQUAL, false, 17u64, 10u64),
+        make_relation_fact(|bounds_and_images|::FACT_MATH_LESS_THAN, false, 7u64, 6u64),
+        // neg_delta <= 0
+        make_relation_fact(|bounds_and_images|::FACT_MATH_LESS_OR_EQUAL, false, 8u64, 9u64)
+    ];
 
-    mutable facts: [|bounds_prover|::BoundFact; 12];
-    // subtrahend <= minuend
-    facts[0u64] = make_relation_fact(|bounds_prover|::FACT_MATH_LESS_OR_EQUAL, false, 1u64, 0u64);
-    // gap == end_pos - origin, offset <= gap, end_pos <= 1000
-    facts[1u64] = make_relation_fact(|bounds_prover|::FACT_MATH_EQUAL, true, 5u64, 15u64);
-    facts[2u64] = make_relation_fact(|bounds_prover|::FACT_MATH_LESS_OR_EQUAL, false, 3u64, 5u64);
-    facts[3u64] = make_relation_fact(|bounds_prover|::FACT_MATH_LESS_OR_EQUAL, false, 4u64, 12u64);
-    // origin + capacity <= 64, requested < capacity
-    facts[4u64] = make_relation_fact(|bounds_prover|::FACT_MATH_LESS_OR_EQUAL, false, 17u64, 10u64);
-    facts[5u64] = make_relation_fact(|bounds_prover|::FACT_MATH_LESS_THAN, false, 7u64, 6u64);
-    // neg_delta <= 0
-    facts[6u64] = make_relation_fact(|bounds_prover|::FACT_MATH_LESS_OR_EQUAL, false, 8u64, 9u64);
-
-    mutable evaluated: [|bounds_prover|::ExactInterval; 32];
-    mutable closed_valid: [bool8; 32];
-    mutable closed_values: [|bounds_prover|::ExactInteger; 32];
-    mutable work_stack: [u64; 32];
-    |bounds_prover|::settle_value_bounds_slice(
-        @nodes[..],
-        20u64,
-        @facts[..],
-        7u64,
-        @mutable slots[..],
-        9u64,
-        @mutable evaluated[..],
-        @mutable closed_valid[..],
-        @mutable closed_values[..],
-        @mutable work_stack[..],
-        32u64,
-        32u64,
-        512u64
-    );
+    mutable scratch: SmallSolverScratch;
+    run_settle_small_bounds(@nodes[..], 20u64, @facts[..], 7u64, @mutable slots[..], 9u64, @mutable scratch);
 
     // 1. Correlated subtract: `0 <= minuend - subtrahend` proved; reversed `0 <= subtrahend - minuend` refused.
-    let corr_ok: |bounds_prover|::ImageProofResult = |bounds_prover|::prove_arithmetic_interval_slice(
+    let correlated_valid: |bounds_and_images|::ImageProofResult = run_prove_small_interval(
         @nodes[..],
         20u64,
         @slots[..],
@@ -907,30 +884,13 @@ public machine test_arithmetic_images_correlated_capacity_offset_and_composed()
         7u64,
         9u64,
         13u64,
-        @mutable evaluated[..],
-        @mutable closed_valid[..],
-        @mutable closed_values[..],
-        32u64
+        @mutable scratch
     );
-    assert_condition(corr_ok.proved && corr_ok.proof_kind == |bounds_prover|::PROOF_KIND_CORRELATED_SUBTRACT);
-    let corr_fail: |bounds_prover|::ImageProofResult = |bounds_prover|::prove_arithmetic_interval_slice(
-        @nodes[..],
-        20u64,
-        @slots[..],
-        9u64,
-        @facts[..],
-        7u64,
-        9u64,
-        14u64,
-        @mutable evaluated[..],
-        @mutable closed_valid[..],
-        @mutable closed_values[..],
-        32u64
-    );
-    assert_condition(!corr_fail.proved);
+    assert_condition(correlated_valid.proved && correlated_valid.proof_kind == |bounds_and_images|::PROOF_KIND_CORRELATED_SUBTRACT);
+    assert_condition(!run_prove_small_interval(@nodes[..], 20u64, @slots[..], 9u64, @facts[..], 7u64, 9u64, 14u64, @mutable scratch).proved);
 
     // 2. Remaining capacity: `origin + offset <= 1000` proved via `gap == end_pos - origin` & `offset <= gap`.
-    let cap_ok: |bounds_prover|::ImageProofResult = |bounds_prover|::prove_arithmetic_interval_slice(
+    let capacity_valid: |bounds_and_images|::ImageProofResult = run_prove_small_interval(
         @nodes[..],
         20u64,
         @slots[..],
@@ -939,15 +899,12 @@ public machine test_arithmetic_images_correlated_capacity_offset_and_composed()
         7u64,
         16u64,
         12u64,
-        @mutable evaluated[..],
-        @mutable closed_valid[..],
-        @mutable closed_values[..],
-        32u64
+        @mutable scratch
     );
-    assert_condition(cap_ok.proved && cap_ok.proof_kind == |bounds_prover|::PROOF_KIND_REMAINING_CAPACITY);
+    assert_condition(capacity_valid.proved && capacity_valid.proof_kind == |bounds_and_images|::PROOF_KIND_REMAINING_CAPACITY);
 
     // 3. Mathematical offset order: `origin <= origin + offset` (offset >= 0) and `origin + neg_delta <= origin` (neg_delta <= 0).
-    let nonnegative_offset_proof: |bounds_prover|::ImageProofResult = |bounds_prover|::prove_arithmetic_interval_slice(
+    let nonnegative_offset_proof: |bounds_and_images|::ImageProofResult = run_prove_small_interval(
         @nodes[..],
         20u64,
         @slots[..],
@@ -956,13 +913,10 @@ public machine test_arithmetic_images_correlated_capacity_offset_and_composed()
         7u64,
         2u64,
         16u64,
-        @mutable evaluated[..],
-        @mutable closed_valid[..],
-        @mutable closed_values[..],
-        32u64
+        @mutable scratch
     );
-    assert_condition(nonnegative_offset_proof.proved && nonnegative_offset_proof.proof_kind == |bounds_prover|::PROOF_KIND_MATH_OFFSET_ORDER);
-    let offset_negative_valid: |bounds_prover|::ImageProofResult = |bounds_prover|::prove_arithmetic_interval_slice(
+    assert_condition(nonnegative_offset_proof.proved && nonnegative_offset_proof.proof_kind == |bounds_and_images|::PROOF_KIND_MATH_OFFSET_ORDER);
+    let negative_offset_proof: |bounds_and_images|::ImageProofResult = run_prove_small_interval(
         @nodes[..],
         20u64,
         @slots[..],
@@ -971,15 +925,12 @@ public machine test_arithmetic_images_correlated_capacity_offset_and_composed()
         7u64,
         19u64,
         2u64,
-        @mutable evaluated[..],
-        @mutable closed_valid[..],
-        @mutable closed_values[..],
-        32u64
+        @mutable scratch
     );
-    assert_condition(offset_negative_valid.proved && offset_negative_valid.proof_kind == |bounds_prover|::PROOF_KIND_MATH_OFFSET_ORDER);
+    assert_condition(negative_offset_proof.proved && negative_offset_proof.proof_kind == |bounds_and_images|::PROOF_KIND_MATH_OFFSET_ORDER);
 
     // 4. Mathematical composed image: `origin + requested <= 63` proved from `origin + capacity <= 64` & `requested < capacity`.
-    let comp_ok: |bounds_prover|::ImageProofResult = |bounds_prover|::prove_arithmetic_interval_slice(
+    let composed_valid: |bounds_and_images|::ImageProofResult = run_prove_small_interval(
         @nodes[..],
         20u64,
         @slots[..],
@@ -988,93 +939,58 @@ public machine test_arithmetic_images_correlated_capacity_offset_and_composed()
         7u64,
         18u64,
         11u64,
-        @mutable evaluated[..],
-        @mutable closed_valid[..],
-        @mutable closed_values[..],
-        32u64
+        @mutable scratch
     );
-    assert_condition(comp_ok.proved && comp_ok.proof_kind == |bounds_prover|::PROOF_KIND_MATH_COMPOSED);
+    assert_condition(composed_valid.proved && composed_valid.proof_kind == |bounds_and_images|::PROOF_KIND_MATH_COMPOSED);
 }
 
 public machine test_positive_strict_difference_lower_bound()
     satisfies BoundsAndImagesTests::run
     crashes? Trap
 {
-    let unsigned_64: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(64u64);
+    let unsigned_64: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_unsigned(64u64);
 
-    // Values: 0: lo (u64 in [0, 10]), 1: hi (u64 in [0, 10]), 2: strict_diff = hi - lo, 3: weak_diff = hi - lo.
-    // Independent intervals of lo and hi overlap ([0, 10] and [0, 10]), so independent subtraction
-    // only proves diff >= 0. With `lo < hi`, `#17904` keeps `1 <= strict_diff` so downstream ops
-    // (e.g., `strict_diff - 1` or division by `strict_diff`) know `strict_diff >= 1`.
-    mutable carriers: [|bounds_prover|::IntegerCarrierSpec; 4];
-    carriers[0u64] = unsigned_64;
-    carriers[1u64] = unsigned_64;
-    carriers[2u64] = unsigned_64;
-    carriers[3u64] = unsigned_64;
+    // Values: 0: lower_bound (u64 in [0, 10]), 1: upper_bound (u64 in [0, 10]), 2: strict_diff = upper - lower, 3: weak_diff = upper - lower.
+    // Independent intervals overlap ([0, 10] and [0, 10]), so independent subtraction only proves diff >= 0.
+    // With `lower < upper`, `#17904` keeps `1 <= strict_diff` so downstream ops know `strict_diff >= 1`.
+    let carriers: [|bounds_and_images|::IntegerCarrierSpec; 4] = [unsigned_64, unsigned_64, unsigned_64, unsigned_64];
+    let nodes: [|bounds_and_images|::ArithTermNode; 6] = [
+        make_value_term(0u64, unsigned_64),
+        make_value_term(1u64, unsigned_64),
+        make_value_term(2u64, unsigned_64),
+        make_value_term(3u64, unsigned_64),
+        make_unsigned_literal_term(10u64, unsigned_64),
+        make_binary_term(|bounds_and_images|::TERM_EXACT_SUB, unsigned_64, 1u64, 0u64)
+    ];
+    mutable scratch: SmallSolverScratch;
 
-    mutable nodes: [|bounds_prover|::ArithTermNode; 8];
-    nodes[0u64] = make_value_term(0u64, unsigned_64); // lo
-    nodes[1u64] = make_value_term(1u64, unsigned_64); // hi
-    nodes[2u64] = make_value_term(2u64, unsigned_64); // strict_diff
-    nodes[3u64] = make_value_term(3u64, unsigned_64); // weak_diff
-    nodes[4u64] = make_literal_term(|bounds_prover|::exact_from_u64(10u64), unsigned_64);
-    nodes[5u64] = make_binary_term(|bounds_prover|::TERM_EXACT_SUB, unsigned_64, 1u64, 0u64); // hi - lo
+    // Case 1: `lower < upper` with `strict_diff == upper - lower` settles `strict_diff >= 1`.
+    mutable slots_strict: [|bounds_and_images|::ValueBoundSlot; 4];
+    |bounds_and_images|::init_value_bound_slots(@carriers[..], 4u64, @mutable slots_strict[..]);
+    let facts_strict: [|bounds_and_images|::BoundFact; 4] = [
+        make_relation_fact(|bounds_and_images|::FACT_LESS_OR_EQUAL, false, 0u64, 4u64),
+        make_relation_fact(|bounds_and_images|::FACT_LESS_OR_EQUAL, false, 1u64, 4u64),
+        make_relation_fact(|bounds_and_images|::FACT_LESS_THAN, false, 0u64, 1u64),
+        make_relation_fact(|bounds_and_images|::FACT_EQUAL, true, 2u64, 5u64)
+    ];
+    run_settle_small_bounds(@nodes[..], 6u64, @facts_strict[..], 4u64, @mutable slots_strict[..], 4u64, @mutable scratch);
+    assert_condition(slots_strict[2u64].has_lower);
+    assert_exact_unsigned(slots_strict[2u64].lower, 1u64);
+    assert_condition(slots_strict[2u64].has_upper);
+    assert_exact_unsigned(slots_strict[2u64].upper, 10u64);
 
-    mutable evaluated: [|bounds_prover|::ExactInterval; 8];
-    mutable closed_valid: [bool8; 8];
-    mutable closed_values: [|bounds_prover|::ExactInteger; 8];
-    mutable work_stack: [u64; 16];
-
-    // Case 1: `lo < hi` with `strict_diff == hi - lo` settles `strict_diff >= 1`.
-    mutable slots_strict: [|bounds_prover|::ValueBoundSlot; 4];
-    |bounds_prover|::init_value_bound_slots(@carriers[..], 4u64, @mutable slots_strict[..]);
-    mutable facts_strict: [|bounds_prover|::BoundFact; 4];
-    facts_strict[0u64] = make_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, false, 0u64, 4u64); // lo <= 10
-    facts_strict[1u64] = make_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, false, 1u64, 4u64); // hi <= 10
-    facts_strict[2u64] = make_relation_fact(|bounds_prover|::FACT_LESS_THAN, false, 0u64, 1u64); // lo < hi
-    facts_strict[3u64] = make_relation_fact(|bounds_prover|::FACT_EQUAL, true, 2u64, 5u64); // strict_diff == hi - lo
-    |bounds_prover|::settle_value_bounds_slice(
-        @nodes[..],
-        6u64,
-        @facts_strict[..],
-        4u64,
-        @mutable slots_strict[..],
-        4u64,
-        @mutable evaluated[..],
-        @mutable closed_valid[..],
-        @mutable closed_values[..],
-        @mutable work_stack[..],
-        32u64,
-        32u64,
-        512u64
-    );
-    assert_condition(slots_strict[2u64].has_lower && |bounds_prover|::exact_equals(slots_strict[2u64].lower, |bounds_prover|::exact_one()));
-    assert_condition(slots_strict[2u64].has_upper && |bounds_prover|::exact_equals(slots_strict[2u64].upper, |bounds_prover|::exact_from_u64(10u64)));
-
-    // Case 2 (negative twin): non-strict `lo <= hi` must NOT prove `weak_diff >= 1` (stays >= 0).
-    mutable slots_weak: [|bounds_prover|::ValueBoundSlot; 4];
-    |bounds_prover|::init_value_bound_slots(@carriers[..], 4u64, @mutable slots_weak[..]);
-    mutable facts_weak: [|bounds_prover|::BoundFact; 4];
-    facts_weak[0u64] = make_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, false, 0u64, 4u64);
-    facts_weak[1u64] = make_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, false, 1u64, 4u64);
-    facts_weak[2u64] = make_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, false, 0u64, 1u64); // lo <= hi (non-strict!)
-    facts_weak[3u64] = make_relation_fact(|bounds_prover|::FACT_EQUAL, true, 3u64, 5u64); // weak_diff == hi - lo
-    |bounds_prover|::settle_value_bounds_slice(
-        @nodes[..],
-        6u64,
-        @facts_weak[..],
-        4u64,
-        @mutable slots_weak[..],
-        4u64,
-        @mutable evaluated[..],
-        @mutable closed_valid[..],
-        @mutable closed_values[..],
-        @mutable work_stack[..],
-        32u64,
-        32u64,
-        512u64
-    );
-    assert_condition(slots_weak[3u64].has_lower && |bounds_prover|::exact_equals(slots_weak[3u64].lower, |bounds_prover|::exact_zero()));
+    // Case 2 (negative twin): non-strict `lower <= upper` must NOT prove `weak_diff >= 1` (stays >= 0).
+    mutable slots_weak: [|bounds_and_images|::ValueBoundSlot; 4];
+    |bounds_and_images|::init_value_bound_slots(@carriers[..], 4u64, @mutable slots_weak[..]);
+    let facts_weak: [|bounds_and_images|::BoundFact; 4] = [
+        make_relation_fact(|bounds_and_images|::FACT_LESS_OR_EQUAL, false, 0u64, 4u64),
+        make_relation_fact(|bounds_and_images|::FACT_LESS_OR_EQUAL, false, 1u64, 4u64),
+        make_relation_fact(|bounds_and_images|::FACT_LESS_OR_EQUAL, false, 0u64, 1u64),
+        make_relation_fact(|bounds_and_images|::FACT_EQUAL, true, 3u64, 5u64)
+    ];
+    run_settle_small_bounds(@nodes[..], 6u64, @facts_weak[..], 4u64, @mutable slots_weak[..], 4u64, @mutable scratch);
+    assert_condition(slots_weak[3u64].has_lower);
+    assert_exact_unsigned(slots_weak[3u64].lower, 0u64);
 }
 
 public machine test_unbounded_bounds_and_images_slices()
@@ -1084,7 +1000,7 @@ public machine test_unbounded_bounds_and_images_slices()
     test_deep_traversal_closed_offset_and_math_isolate();
     test_unbounded_settle_and_prove_slices();
 
-    machine dirty_u64(
+    machine fill_u64_buffer(
         buffer: @mutable [u64],
         value: u64,
         index: u64
@@ -1095,13 +1011,13 @@ public machine test_unbounded_bounds_and_images_slices()
         match index < buffer.length {
             true -> {
                 buffer[index] = value;
-                dirty_u64(buffer, value, index + 1u64)
+                fill_u64_buffer(buffer, value, index + 1u64)
             },
-            _ -> {}
+            false -> {}
         };
     }
 
-    machine dirty_bool(
+    machine fill_bool_buffer(
         buffer: @mutable [bool8],
         value: bool8,
         index: u64
@@ -1112,15 +1028,15 @@ public machine test_unbounded_bounds_and_images_slices()
         match index < buffer.length {
             true -> {
                 buffer[index] = value;
-                dirty_bool(buffer, value, index + 1u64)
+                fill_bool_buffer(buffer, value, index + 1u64)
             },
-            _ -> {}
+            false -> {}
         };
     }
 
-    machine dirty_exact(
-        buffer: @mutable [|bounds_prover|::ExactInteger],
-        value: |bounds_prover|::ExactInteger,
+    machine fill_exact_buffer(
+        buffer: @mutable [|bounds_and_images|::ExactInteger],
+        value: |bounds_and_images|::ExactInteger,
         index: u64
     )
         requires index <= buffer.length
@@ -1129,15 +1045,15 @@ public machine test_unbounded_bounds_and_images_slices()
         match index < buffer.length {
             true -> {
                 buffer[index] = value;
-                dirty_exact(buffer, value, index + 1u64)
+                fill_exact_buffer(buffer, value, index + 1u64)
             },
-            _ -> {}
+            false -> {}
         };
     }
 
-    machine dirty_intervals(
-        buffer: @mutable [|bounds_prover|::ExactInterval],
-        value: |bounds_prover|::ExactInterval,
+    machine fill_interval_buffer(
+        buffer: @mutable [|bounds_and_images|::ExactInterval],
+        value: |bounds_and_images|::ExactInterval,
         index: u64
     )
         requires index <= buffer.length
@@ -1146,68 +1062,68 @@ public machine test_unbounded_bounds_and_images_slices()
         match index < buffer.length {
             true -> {
                 buffer[index] = value;
-                dirty_intervals(buffer, value, index + 1u64)
+                fill_interval_buffer(buffer, value, index + 1u64)
             },
-            _ -> {}
+            false -> {}
         };
     }
 
     machine build_right_add_chain(
-        nodes: @mutable [|bounds_prover|::ArithTermNode],
+        nodes: @mutable [|bounds_and_images|::ArithTermNode],
         kind: u8,
-        carrier: |bounds_prover|::IntegerCarrierSpec,
+        carrier: |bounds_and_images|::IntegerCarrierSpec,
         left_leaf: u64,
-        start: u64,
-        end_excl: u64
+        start_index: u64,
+        end_exclusive: u64
     )
-        requires start >= 1u64 && start <= end_excl && end_excl <= nodes.length
-        terminates by end_excl - start
+        requires start_index >= 1u64 && start_index <= end_exclusive && end_exclusive <= nodes.length
+        terminates by end_exclusive - start_index
     {
-        match start < end_excl {
+        match start_index < end_exclusive {
             true -> {
-                nodes[start] = make_binary_term(kind, carrier, left_leaf, start - 1u64);
-                build_right_add_chain(nodes, kind, carrier, left_leaf, start + 1u64, end_excl)
+                nodes[start_index] = make_binary_term(kind, carrier, left_leaf, start_index - 1u64);
+                build_right_add_chain(nodes, kind, carrier, left_leaf, start_index + 1u64, end_exclusive)
             },
-            _ -> {}
+            false -> {}
         };
     }
 
     machine test_deep_traversal_closed_offset_and_math_isolate()
         crashes? Trap
     {
-        let u64_carrier: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(64u64);
-        let math_carrier: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_mathematical();
+        let unsigned_64: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_unsigned(64u64);
+        let math_carrier: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_mathematical();
         // Arena with 160 active nodes plus scratch space for math-offset rebuilds.
-        mutable nodes: [|bounds_prover|::ArithTermNode; 260];
-        nodes[0u64] = make_literal_term(|bounds_prover|::exact_from_u64(1u64), u64_carrier);
-        nodes[1u64] = make_value_term(0u64, u64_carrier);
+        mutable nodes: [|bounds_and_images|::ArithTermNode; 260];
+        nodes[0u64] = make_unsigned_literal_term(1u64, unsigned_64);
+        nodes[1u64] = make_value_term(0u64, unsigned_64);
         // 70-deep right-leaning ExactAdd chain over value(0): nodes[71] = 1 + (1 + ... + value(0)).
-        build_right_add_chain(@mutable nodes[..], |bounds_prover|::TERM_EXACT_ADD, u64_carrier, 0u64, 2u64, 72u64);
+        build_right_add_chain(@mutable nodes[..], |bounds_and_images|::TERM_EXACT_ADD, unsigned_64, 0u64, 2u64, 72u64);
         // 45-deep closed ExactAdd chain: nodes[72] = lit(1), nodes[117] = 46.
-        nodes[72u64] = make_literal_term(|bounds_prover|::exact_from_u64(1u64), u64_carrier);
-        build_right_add_chain(@mutable nodes[..], |bounds_prover|::TERM_EXACT_ADD, u64_carrier, 0u64, 73u64, 118u64);
+        nodes[72u64] = make_unsigned_literal_term(1u64, unsigned_64);
+        build_right_add_chain(@mutable nodes[..], |bounds_and_images|::TERM_EXACT_ADD, unsigned_64, 0u64, 73u64, 118u64);
         // 40-deep mathematical add chain: nodes[118] = math_val(1), nodes[159] = 40 * 1 + math_val(1).
-        nodes[118u64] = make_literal_term(|bounds_prover|::exact_from_u64(1u64), math_carrier);
-        nodes[119u64] = make_math_value_term(1u64, u64_carrier);
-        build_right_add_chain(@mutable nodes[..], |bounds_prover|::TERM_MATH_ADD, math_carrier, 118u64, 120u64, 160u64);
+        nodes[118u64] = make_unsigned_literal_term(1u64, math_carrier);
+        nodes[119u64] = make_math_value_term(1u64, unsigned_64);
+        build_right_add_chain(@mutable nodes[..], |bounds_and_images|::TERM_MATH_ADD, math_carrier, 118u64, 120u64, 160u64);
 
         // 1. A 64-entry stack fails closed on 70-deep traversal; 128-entry slice succeeds over pre-dirtied stack.
         mutable work_stack: [u64; 128];
-        assert_condition(!|bounds_prover|::term_mentions_node_slice(@nodes[..], 160u64, 71u64, 1u64, @mutable work_stack[0u64..64u64], 2048u64));
-        assert_condition(!|bounds_prover|::below_compound_can_reach_slice(@nodes[..], 160u64, 71u64, 1u64, @mutable work_stack[0u64..64u64], 2048u64));
-        dirty_u64(@mutable work_stack[..], 999999u64, 0u64);
-        assert_condition(|arith_ep|::arithmetic_term_mentions_node_slice(@nodes[..], 160u64, 71u64, 1u64, @mutable work_stack[..], 2048u64));
-        dirty_u64(@mutable work_stack[..], 888888u64, 0u64);
-        assert_condition(|arith_ep|::arithmetic_below_compound_can_reach_slice(@nodes[..], 160u64, 71u64, 1u64, @mutable work_stack[..], 2048u64));
+        assert_condition(!|bounds_and_images|::term_mentions_node_slice(@nodes[..], 160u64, 71u64, 1u64, @mutable work_stack[0u64..64u64], 2048u64));
+        assert_condition(!|bounds_and_images|::below_compound_can_reach_slice(@nodes[..], 160u64, 71u64, 1u64, @mutable work_stack[0u64..64u64], 2048u64));
+        fill_u64_buffer(@mutable work_stack[..], 999999u64, 0u64);
+        assert_condition(|arithmetic|::arithmetic_term_mentions_node_slice(@nodes[..], 160u64, 71u64, 1u64, @mutable work_stack[..], 2048u64));
+        fill_u64_buffer(@mutable work_stack[..], 888888u64, 0u64);
+        assert_condition(|arithmetic|::arithmetic_below_compound_can_reach_slice(@nodes[..], 160u64, 71u64, 1u64, @mutable work_stack[..], 2048u64));
         // Fail-closed regression twin: a 1-slot stack overflows on binary node `nodes[2] = EXACT_ADD(0, 1)`
         // and must NOT silently drop right_child to find left_child (nodes[0]).
         mutable tiny_stack: [u64; 1];
-        assert_condition(!|arith_ep|::arithmetic_term_mentions_node_slice(@nodes[..], 160u64, 2u64, 0u64, @mutable tiny_stack[..], 64u64));
+        assert_condition(!|arithmetic|::arithmetic_term_mentions_node_slice(@nodes[..], 160u64, 2u64, 0u64, @mutable tiny_stack[..], 64u64));
 
         // 2. Closed evaluation over 160 nodes & depth 45 with pre-dirtied scratch (undersized 128-slot twin fails closed).
         mutable closed_valid: [bool8; 200];
-        mutable closed_values: [|bounds_prover|::ExactInteger; 200];
-        assert_condition(!|bounds_prover|::evaluate_closed_term_slice(
+        mutable closed_values: [|bounds_and_images|::ExactInteger; 200];
+        assert_condition(!|bounds_and_images|::evaluate_closed_term_slice(
             @nodes[..],
             160u64,
             117u64,
@@ -1215,19 +1131,14 @@ public machine test_unbounded_bounds_and_images_slices()
             @mutable closed_values[0u64..128u64],
             32u64
         ).valid);
-        dirty_bool(@mutable closed_valid[..], true, 0u64);
-        dirty_exact(@mutable closed_values[..], |bounds_prover|::exact_from_u64(999999u64), 0u64);
-        let closed_ok: |bounds_prover|::ExactIntegerResult = |arith_ep|::arithmetic_evaluate_closed_term_slice(
-            @nodes[..],
-            160u64,
-            117u64,
-            @mutable closed_valid[..],
-            @mutable closed_values[..],
-            64u64
+        fill_bool_buffer(@mutable closed_valid[..], true, 0u64);
+        fill_exact_buffer(@mutable closed_values[..], |bounds_and_images|::exact_from_u64(999999u64), 0u64);
+        assert_result_unsigned(
+            |arithmetic|::arithmetic_evaluate_closed_term_slice(@nodes[..], 160u64, 117u64, @mutable closed_valid[..], @mutable closed_values[..], 64u64),
+            46u64
         );
-        assert_condition(closed_ok.valid && |bounds_prover|::exact_equals(closed_ok.value, |bounds_prover|::exact_from_u64(46u64)));
         // Non-closed node must stay invalid even though closed_valid was pre-dirtied to true.
-        assert_condition(!|arith_ep|::arithmetic_evaluate_closed_term_slice(
+        assert_condition(!|arithmetic|::arithmetic_evaluate_closed_term_slice(
             @nodes[..],
             160u64,
             1u64,
@@ -1237,91 +1148,92 @@ public machine test_unbounded_bounds_and_images_slices()
         ).valid);
 
         // 3. exact_constant_offset_slice over 70-deep chain & 160 nodes (offset == 70); 128-slot twin fails closed.
-        assert_condition(!|bounds_prover|::exact_constant_offset_slice(
+        assert_condition(!|bounds_and_images|::exact_constant_offset_slice(
             @nodes[..],
             160u64,
             71u64,
             1u64,
-            u64_carrier,
+            unsigned_64,
             @mutable closed_valid[0u64..128u64],
             @mutable closed_values[0u64..128u64],
             32u64
         ).found);
-        dirty_bool(@mutable closed_valid[..], true, 0u64);
-        let offset_ok: |bounds_prover|::ConstantOffsetResult = |arith_ep|::arithmetic_exact_constant_offset_slice(
+        fill_bool_buffer(@mutable closed_valid[..], true, 0u64);
+        let offset_valid: |bounds_and_images|::ConstantOffsetResult = |arithmetic|::arithmetic_exact_constant_offset_slice(
             @nodes[..],
             160u64,
             71u64,
             1u64,
-            u64_carrier,
+            unsigned_64,
             @mutable closed_valid[..],
             @mutable closed_values[..],
             80u64
         );
-        assert_condition(offset_ok.found && |bounds_prover|::exact_equals(offset_ok.offset, |bounds_prover|::exact_from_u64(70u64)));
+        assert_condition(offset_valid.found);
+        assert_exact_unsigned(offset_valid.offset, 70u64);
 
         // 4. isolate_math_offset_slice over 40-deep math chain (32-frame twin fails closed; 64-frame slice succeeds).
-        mutable iso_stack: [|bounds_prover|::MathOffsetFrame; 64];
-        mutable iso_steps: [|bounds_prover|::MathOffsetStep; 64];
-        let short_iso: |bounds_prover|::MathOffsetResult = |bounds_prover|::isolate_math_offset_slice(
+        mutable isolation_stack: [|bounds_and_images|::MathOffsetFrame; 64];
+        mutable isolation_steps: [|bounds_and_images|::MathOffsetStep; 64];
+        assert_condition(!|bounds_and_images|::isolate_math_offset_slice(
             @mutable nodes[..],
             160u64,
             159u64,
             119u64,
-            @mutable iso_stack[0u64..32u64],
-            @mutable iso_steps[0u64..32u64],
+            @mutable isolation_stack[0u64..32u64],
+            @mutable isolation_steps[0u64..32u64],
             1024u64
-        );
-        assert_condition(!short_iso.found);
-        let iso_ok: |bounds_prover|::MathOffsetResult = |arith_ep|::arithmetic_isolate_math_offset_slice(
+        ).found);
+        let isolation_valid: |bounds_and_images|::MathOffsetResult = |arithmetic|::arithmetic_isolate_math_offset_slice(
             @mutable nodes[..],
             160u64,
             159u64,
             119u64,
-            @mutable iso_stack[..],
-            @mutable iso_steps[..],
+            @mutable isolation_stack[..],
+            @mutable isolation_steps[..],
             1024u64
         );
-        assert_condition(iso_ok.found && iso_ok.offset_term < iso_ok.next_node_count);
+        assert_condition(isolation_valid.found && isolation_valid.offset_term < isolation_valid.next_node_count);
     }
 
     machine test_unbounded_settle_and_prove_slices()
         crashes? Trap
     {
-        let u64_carrier: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(64u64);
+        let unsigned_64: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_unsigned(64u64);
         // Part A: 70 value slots and 144 nodes.
-        mutable carriers: [|bounds_prover|::IntegerCarrierSpec; 70];
-        init_carriers(@mutable carriers[..], u64_carrier, 0u64);
-        mutable slots: [|bounds_prover|::ValueBoundSlot; 70];
-        |bounds_prover|::init_value_bound_slots(@carriers[..], 70u64, @mutable slots[..]);
+        mutable carriers: [|bounds_and_images|::IntegerCarrierSpec; 70];
+        init_carriers(@mutable carriers[..], unsigned_64, 0u64);
+        mutable slots: [|bounds_and_images|::ValueBoundSlot; 70];
+        |bounds_and_images|::init_value_bound_slots(@carriers[..], 70u64, @mutable slots[..]);
 
-        mutable nodes: [|bounds_prover|::ArithTermNode; 150];
-        init_value_nodes(@mutable nodes[..], u64_carrier, 0u64);
+        mutable nodes: [|bounds_and_images|::ArithTermNode; 150];
+        init_value_nodes(@mutable nodes[..], unsigned_64, 0u64);
         // nodes[70] = lit(50), nodes[71] = lit(1), nodes[72] = lit(0), nodes[73] = lit(51),
-        // nodes[74] = v_0 + 1, nodes[75] = v_1 - v_0, nodes[76..144] = extra literal padding.
-        nodes[70u64] = make_literal_term(|bounds_prover|::exact_from_u64(50u64), u64_carrier);
-        nodes[71u64] = make_literal_term(|bounds_prover|::exact_from_u64(1u64), u64_carrier);
-        nodes[72u64] = make_literal_term(|bounds_prover|::exact_zero(), u64_carrier);
-        nodes[73u64] = make_literal_term(|bounds_prover|::exact_from_u64(51u64), u64_carrier);
-        nodes[74u64] = make_binary_term(|bounds_prover|::TERM_EXACT_ADD, u64_carrier, 0u64, 71u64);
-        nodes[75u64] = make_binary_term(|bounds_prover|::TERM_EXACT_SUB, u64_carrier, 1u64, 0u64);
-        init_pad_lits(@mutable nodes[..], u64_carrier, 76u64, 144u64);
+        // nodes[74] = value_0 + 1, nodes[75] = value_1 - value_0, nodes[76..144] = extra literal padding.
+        nodes[70u64] = make_unsigned_literal_term(50u64, unsigned_64);
+        nodes[71u64] = make_unsigned_literal_term(1u64, unsigned_64);
+        nodes[72u64] = make_unsigned_literal_term(0u64, unsigned_64);
+        nodes[73u64] = make_unsigned_literal_term(51u64, unsigned_64);
+        nodes[74u64] = make_binary_term(|bounds_and_images|::TERM_EXACT_ADD, unsigned_64, 0u64, 71u64);
+        nodes[75u64] = make_binary_term(|bounds_and_images|::TERM_EXACT_SUB, unsigned_64, 1u64, 0u64);
+        init_padding_literals(@mutable nodes[..], unsigned_64, 76u64, 144u64);
 
-        // 4 facts propagating from v_1 <= 50 -> v_0 <= v_1 -> v_69 <= v_0 -> v_68 <= v_69 across 70 slots.
-        mutable facts: [|bounds_prover|::BoundFact; 4];
-        facts[0u64] = make_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, false, 1u64, 70u64);
-        facts[1u64] = make_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, false, 0u64, 1u64);
-        facts[2u64] = make_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, false, 69u64, 0u64);
-        facts[3u64] = make_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, false, 68u64, 69u64);
+        // 4 facts propagating from value_1 <= 50 -> value_0 <= value_1 -> value_69 <= value_0 -> value_68 <= value_69 across 70 slots.
+        let facts: [|bounds_and_images|::BoundFact; 4] = [
+            make_relation_fact(|bounds_and_images|::FACT_LESS_OR_EQUAL, false, 1u64, 70u64),
+            make_relation_fact(|bounds_and_images|::FACT_LESS_OR_EQUAL, false, 0u64, 1u64),
+            make_relation_fact(|bounds_and_images|::FACT_LESS_OR_EQUAL, false, 69u64, 0u64),
+            make_relation_fact(|bounds_and_images|::FACT_LESS_OR_EQUAL, false, 68u64, 69u64)
+        ];
 
-        mutable evaluated: [|bounds_prover|::ExactInterval; 150];
+        mutable evaluated: [|bounds_and_images|::ExactInterval; 150];
         mutable closed_valid: [bool8; 150];
-        mutable closed_values: [|bounds_prover|::ExactInteger; 150];
+        mutable closed_values: [|bounds_and_images|::ExactInteger; 150];
         mutable work_stack: [u64; 64];
-        dirty_intervals(@mutable evaluated[..], |bounds_prover|::interval_singleton(|bounds_prover|::exact_from_u64(777777u64)), 0u64);
-        dirty_bool(@mutable closed_valid[..], true, 0u64);
+        fill_interval_buffer(@mutable evaluated[..], singleton_unsigned(777777u64), 0u64);
+        fill_bool_buffer(@mutable closed_valid[..], true, 0u64);
 
-        |arith_ep|::arithmetic_settle_value_bounds_slice(
+        |arithmetic|::arithmetic_settle_value_bounds_slice(
             @nodes[..],
             144u64,
             @facts[..],
@@ -1336,41 +1248,44 @@ public machine test_unbounded_bounds_and_images_slices()
             48u64,
             512u64
         );
-        assert_condition(slots[0u64].has_upper && |bounds_prover|::exact_equals(slots[0u64].upper, |bounds_prover|::exact_from_u64(50u64)));
-        assert_condition(slots[68u64].has_upper && |bounds_prover|::exact_equals(slots[68u64].upper, |bounds_prover|::exact_from_u64(50u64)));
-        assert_condition(slots[69u64].has_upper && |bounds_prover|::exact_equals(slots[69u64].upper, |bounds_prover|::exact_from_u64(50u64)));
+        assert_condition(slots[0u64].has_upper && slots[68u64].has_upper && slots[69u64].has_upper);
+        assert_exact_unsigned(slots[0u64].upper, 50u64);
+        assert_exact_unsigned(slots[68u64].upper, 50u64);
+        assert_exact_unsigned(slots[69u64].upper, 50u64);
 
         // Evaluate interval and bound_from_arithmetic_image over 144 nodes (128-slot twin fails closed).
-        assert_condition(!|bounds_prover|::evaluate_term_interval_slice(@nodes[..], 144u64, @slots[..], 70u64, 74u64, @mutable evaluated[0u64..128u64], 48u64).valid);
-        dirty_intervals(@mutable evaluated[..], |bounds_prover|::interval_singleton(|bounds_prover|::exact_from_u64(555555u64)), 0u64);
-        let sum_iv: |bounds_prover|::ExactInterval = |arith_ep|::arithmetic_evaluate_term_interval_slice(
+        assert_condition(!|bounds_and_images|::evaluate_term_interval_slice(
             @nodes[..],
             144u64,
             @slots[..],
             70u64,
             74u64,
-            @mutable evaluated[..],
+            @mutable evaluated[0u64..128u64],
             48u64
+        ).valid);
+        fill_interval_buffer(@mutable evaluated[..], singleton_unsigned(555555u64), 0u64);
+        assert_interval_unsigned(
+            |arithmetic|::arithmetic_evaluate_term_interval_slice(@nodes[..], 144u64, @slots[..], 70u64, 74u64, @mutable evaluated[..], 48u64),
+            1u64,
+            51u64
         );
-        assert_condition(sum_iv.valid && |bounds_prover|::exact_equals(sum_iv.lower, |bounds_prover|::exact_one()) && |bounds_prover|::exact_equals(
-            sum_iv.upper,
-            |bounds_prover|::exact_from_u64(51u64)
-        ));
-        let upper_bound: |bounds_prover|::ExactIntegerResult = |arith_ep|::arithmetic_bound_from_arithmetic_image_slice(
-            @nodes[..],
-            144u64,
-            @slots[..],
-            70u64,
-            74u64,
-            |bounds_prover|::DIRECTION_UPPER,
-            @mutable evaluated[..],
-            48u64
+        assert_result_unsigned(
+            |arithmetic|::arithmetic_bound_from_arithmetic_image_slice(
+                @nodes[..],
+                144u64,
+                @slots[..],
+                70u64,
+                74u64,
+                |bounds_and_images|::DIRECTION_UPPER,
+                @mutable evaluated[..],
+                48u64
+            ),
+            51u64
         );
-        assert_condition(upper_bound.valid && |bounds_prover|::exact_equals(upper_bound.value, |bounds_prover|::exact_from_u64(51u64)));
 
         // prove_arithmetic_interval_slice over 144 nodes:
-        // (a) interval landing `v_0 + 1 <= 51` (128-slot twin fails closed)
-        assert_condition(!|bounds_prover|::prove_arithmetic_interval_slice(
+        // (a) interval landing `value_0 + 1 <= 51` (128-slot twin fails closed)
+        assert_condition(!|bounds_and_images|::prove_arithmetic_interval_slice(
             @nodes[..],
             144u64,
             @slots[..],
@@ -1384,7 +1299,7 @@ public machine test_unbounded_bounds_and_images_slices()
             @mutable closed_values[0u64..128u64],
             48u64
         ).proved);
-        let iv_proof: |bounds_prover|::ImageProofResult = |arith_ep|::arithmetic_prove_arithmetic_interval_slice(
+        let interval_proof: |bounds_and_images|::ImageProofResult = |arithmetic|::arithmetic_prove_arithmetic_interval_slice(
             @nodes[..],
             144u64,
             @slots[..],
@@ -1398,9 +1313,9 @@ public machine test_unbounded_bounds_and_images_slices()
             @mutable closed_values[..],
             48u64
         );
-        assert_condition(iv_proof.proved && iv_proof.proof_kind == |bounds_prover|::PROOF_KIND_INTERVAL);
-        // (b) correlated subtract `0 <= v_1 - v_0` from `v_0 <= v_1`
-        let corr_proof: |bounds_prover|::ImageProofResult = |arith_ep|::arithmetic_prove_arithmetic_interval_slice(
+        assert_condition(interval_proof.proved && interval_proof.proof_kind == |bounds_and_images|::PROOF_KIND_INTERVAL);
+        // (b) correlated subtract `0 <= value_1 - value_0` from `value_0 <= value_1`
+        let correlated_proof: |bounds_and_images|::ImageProofResult = |arithmetic|::arithmetic_prove_arithmetic_interval_slice(
             @nodes[..],
             144u64,
             @slots[..],
@@ -1414,8 +1329,8 @@ public machine test_unbounded_bounds_and_images_slices()
             @mutable closed_values[..],
             48u64
         );
-        assert_condition(corr_proof.proved && corr_proof.proof_kind == |bounds_prover|::PROOF_KIND_CORRELATED_SUBTRACT);
-        let direct_corr: |bounds_prover|::ImageProofResult = |arith_ep|::arithmetic_prove_correlated_subtract_slice(
+        assert_condition(correlated_proof.proved && correlated_proof.proof_kind == |bounds_and_images|::PROOF_KIND_CORRELATED_SUBTRACT);
+        let direct_correlated: |bounds_and_images|::ImageProofResult = |arithmetic|::arithmetic_prove_correlated_subtract_slice(
             @nodes[..],
             144u64,
             @slots[..],
@@ -1429,8 +1344,8 @@ public machine test_unbounded_bounds_and_images_slices()
             @mutable closed_values[..],
             48u64
         );
-        assert_condition(direct_corr.proved && direct_corr.proof_kind == |bounds_prover|::PROOF_KIND_CORRELATED_SUBTRACT);
-        let direct_offset_order: |bounds_prover|::ImageProofResult = |arith_ep|::arithmetic_prove_mathematical_offset_order_slice(
+        assert_condition(direct_correlated.proved && direct_correlated.proof_kind == |bounds_and_images|::PROOF_KIND_CORRELATED_SUBTRACT);
+        let direct_offset_order: |bounds_and_images|::ImageProofResult = |arithmetic|::arithmetic_prove_mathematical_offset_order_slice(
             @nodes[..],
             144u64,
             @slots[..],
@@ -1440,50 +1355,51 @@ public machine test_unbounded_bounds_and_images_slices()
             @mutable evaluated[..],
             48u64
         );
-        assert_condition(direct_offset_order.proved && direct_offset_order.proof_kind == |bounds_prover|::PROOF_KIND_MATH_OFFSET_ORDER);
+        assert_condition(direct_offset_order.proved && direct_offset_order.proof_kind == |bounds_and_images|::PROOF_KIND_MATH_OFFSET_ORDER);
 
         // (b2) Direct facade calls for remaining_capacity_image_slice & mathematical_composed_image_slice (> 128 nodes):
-        // nodes[76] = v_0 + v_3, nodes[77] = v_1 + 1; facts: v_2 == v_1 - v_0, v_3 <= v_2, v_1 + 1 <= 51.
-        nodes[76u64] = make_binary_term(|bounds_prover|::TERM_EXACT_ADD, u64_carrier, 0u64, 3u64);
-        nodes[77u64] = make_binary_term(|bounds_prover|::TERM_EXACT_ADD, u64_carrier, 1u64, 71u64);
-        mutable ext_facts: [|bounds_prover|::BoundFact; 7];
-        ext_facts[0u64] = facts[0u64];
-        ext_facts[1u64] = facts[1u64];
-        ext_facts[2u64] = facts[2u64];
-        ext_facts[3u64] = facts[3u64];
-        ext_facts[4u64] = make_relation_fact(|bounds_prover|::FACT_EQUAL, false, 2u64, 75u64);
-        ext_facts[5u64] = make_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, false, 3u64, 2u64);
-        ext_facts[6u64] = make_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, false, 77u64, 73u64);
-        let rem_cap_proof: |bounds_prover|::ImageProofResult = |arith_ep|::arithmetic_prove_remaining_capacity_image_slice(
+        // nodes[76] = value_0 + value_3, nodes[77] = value_1 + 1; facts: value_2 == value_1 - value_0, value_3 <= value_2, value_1 + 1 <= 51.
+        nodes[76u64] = make_binary_term(|bounds_and_images|::TERM_EXACT_ADD, unsigned_64, 0u64, 3u64);
+        nodes[77u64] = make_binary_term(|bounds_and_images|::TERM_EXACT_ADD, unsigned_64, 1u64, 71u64);
+        let extended_facts: [|bounds_and_images|::BoundFact; 7] = [
+            facts[0u64],
+            facts[1u64],
+            facts[2u64],
+            facts[3u64],
+            make_relation_fact(|bounds_and_images|::FACT_EQUAL, false, 2u64, 75u64),
+            make_relation_fact(|bounds_and_images|::FACT_LESS_OR_EQUAL, false, 3u64, 2u64),
+            make_relation_fact(|bounds_and_images|::FACT_LESS_OR_EQUAL, false, 77u64, 73u64)
+        ];
+        let remaining_capacity_proof: |bounds_and_images|::ImageProofResult = |arithmetic|::arithmetic_prove_remaining_capacity_image_slice(
             @nodes[..],
             144u64,
             @slots[..],
             70u64,
-            @ext_facts[..],
+            @extended_facts[..],
             7u64,
             76u64,
             70u64,
             @mutable evaluated[..],
             48u64
         );
-        assert_condition(rem_cap_proof.proved && rem_cap_proof.proof_kind == |bounds_prover|::PROOF_KIND_REMAINING_CAPACITY);
-        let composed_proof: |bounds_prover|::ImageProofResult = |arith_ep|::arithmetic_prove_mathematical_composed_image_slice(
+        assert_condition(remaining_capacity_proof.proved && remaining_capacity_proof.proof_kind == |bounds_and_images|::PROOF_KIND_REMAINING_CAPACITY);
+        let composed_proof: |bounds_and_images|::ImageProofResult = |arithmetic|::arithmetic_prove_mathematical_composed_image_slice(
             @nodes[..],
             144u64,
             @slots[..],
             70u64,
-            @ext_facts[..],
+            @extended_facts[..],
             7u64,
             74u64,
             73u64,
-            |bounds_prover|::DIRECTION_UPPER,
+            |bounds_and_images|::DIRECTION_UPPER,
             @mutable evaluated[..],
             48u64
         );
-        assert_condition(composed_proof.proved && composed_proof.proof_kind == |bounds_prover|::PROOF_KIND_MATH_COMPOSED);
+        assert_condition(composed_proof.proved && composed_proof.proof_kind == |bounds_and_images|::PROOF_KIND_MATH_COMPOSED);
         // (c) fail-closed twin: undersized evaluated scratch fails closed.
-        mutable small_eval: [|bounds_prover|::ExactInterval; 64];
-        let small_proof: |bounds_prover|::ImageProofResult = |arith_ep|::arithmetic_prove_arithmetic_interval_slice(
+        mutable small_evaluated: [|bounds_and_images|::ExactInterval; 64];
+        assert_condition(!|arithmetic|::arithmetic_prove_arithmetic_interval_slice(
             @nodes[..],
             144u64,
             @slots[..],
@@ -1492,28 +1408,27 @@ public machine test_unbounded_bounds_and_images_slices()
             4u64,
             74u64,
             73u64,
-            @mutable small_eval[..],
+            @mutable small_evaluated[..],
             @mutable closed_valid[..],
             @mutable closed_values[..],
             48u64
-        );
-        assert_condition(!small_proof.proved);
+        ).proved);
 
         // Part B: 32 vs 40 relaxation passes via strict mutual stepping.
-        mutable two_carriers: [|bounds_prover|::IntegerCarrierSpec; 2];
-        two_carriers[0u64] = u64_carrier;
-        two_carriers[1u64] = u64_carrier;
-        mutable two_nodes: [|bounds_prover|::ArithTermNode; 3];
-        two_nodes[0u64] = make_value_term(0u64, u64_carrier);
-        two_nodes[1u64] = make_value_term(1u64, u64_carrier);
-        two_nodes[2u64] = make_literal_term(|bounds_prover|::exact_from_u64(1000u64), u64_carrier);
-        mutable two_facts: [|bounds_prover|::BoundFact; 3];
-        two_facts[0u64] = make_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, false, 0u64, 2u64);
-        two_facts[1u64] = make_relation_fact(|bounds_prover|::FACT_LESS_THAN, false, 1u64, 0u64);
-        two_facts[2u64] = make_relation_fact(|bounds_prover|::FACT_LESS_THAN, false, 0u64, 1u64);
-        mutable bounded_two: [|bounds_prover|::ValueBoundSlot; 2];
-        |bounds_prover|::init_value_bound_slots(@two_carriers[..], 2u64, @mutable bounded_two[..]);
-        |bounds_prover|::settle_value_bounds_slice(
+        let two_carriers: [|bounds_and_images|::IntegerCarrierSpec; 2] = [unsigned_64, unsigned_64];
+        let two_nodes: [|bounds_and_images|::ArithTermNode; 3] = [
+            make_value_term(0u64, unsigned_64),
+            make_value_term(1u64, unsigned_64),
+            make_unsigned_literal_term(1000u64, unsigned_64)
+        ];
+        let two_facts: [|bounds_and_images|::BoundFact; 3] = [
+            make_relation_fact(|bounds_and_images|::FACT_LESS_OR_EQUAL, false, 0u64, 2u64),
+            make_relation_fact(|bounds_and_images|::FACT_LESS_THAN, false, 1u64, 0u64),
+            make_relation_fact(|bounds_and_images|::FACT_LESS_THAN, false, 0u64, 1u64)
+        ];
+        mutable bounded_two: [|bounds_and_images|::ValueBoundSlot; 2];
+        |bounds_and_images|::init_value_bound_slots(@two_carriers[..], 2u64, @mutable bounded_two[..]);
+        |bounds_and_images|::settle_value_bounds_slice(
             @two_nodes[..],
             3u64,
             @two_facts[..],
@@ -1528,9 +1443,9 @@ public machine test_unbounded_bounds_and_images_slices()
             32u64,
             512u64
         );
-        mutable deep_two: [|bounds_prover|::ValueBoundSlot; 2];
-        |bounds_prover|::init_value_bound_slots(@two_carriers[..], 2u64, @mutable deep_two[..]);
-        |arith_ep|::arithmetic_settle_value_bounds_slice(
+        mutable deep_two: [|bounds_and_images|::ValueBoundSlot; 2];
+        |bounds_and_images|::init_value_bound_slots(@two_carriers[..], 2u64, @mutable deep_two[..]);
+        |arithmetic|::arithmetic_settle_value_bounds_slice(
             @two_nodes[..],
             3u64,
             @two_facts[..],
@@ -1545,13 +1460,14 @@ public machine test_unbounded_bounds_and_images_slices()
             40u64,
             512u64
         );
-        // 32 passes step v_0 from 1000 down to 938; 40 passes step it further down to 922.
-        assert_condition(bounded_two[0u64].has_upper && |bounds_prover|::exact_equals(bounded_two[0u64].upper, |bounds_prover|::exact_from_u64(938u64)));
-        assert_condition(deep_two[0u64].has_upper && |bounds_prover|::exact_equals(deep_two[0u64].upper, |bounds_prover|::exact_from_u64(922u64)));
+        // 32 passes step value_0 from 1000 down to 938; 40 passes step it further down to 922.
+        assert_condition(bounded_two[0u64].has_upper && deep_two[0u64].has_upper);
+        assert_exact_unsigned(bounded_two[0u64].upper, 938u64);
+        assert_exact_unsigned(deep_two[0u64].upper, 922u64);
 
         machine init_carriers(
-            carriers: @mutable [|bounds_prover|::IntegerCarrierSpec],
-            count: |bounds_prover|::IntegerCarrierSpec,
+            carriers: @mutable [|bounds_and_images|::IntegerCarrierSpec],
+            carrier: |bounds_and_images|::IntegerCarrierSpec,
             index: u64
         )
             requires index <= carriers.length
@@ -1559,16 +1475,16 @@ public machine test_unbounded_bounds_and_images_slices()
         {
             match index < carriers.length {
                 true -> {
-                    carriers[index] = count;
-                    init_carriers(carriers, count, index + 1u64)
+                    carriers[index] = carrier;
+                    init_carriers(carriers, carrier, index + 1u64)
                 },
-                _ -> {}
+                false -> {}
             };
         }
 
         machine init_value_nodes(
-            nodes: @mutable [|bounds_prover|::ArithTermNode],
-            count: |bounds_prover|::IntegerCarrierSpec,
+            nodes: @mutable [|bounds_and_images|::ArithTermNode],
+            carrier: |bounds_and_images|::IntegerCarrierSpec,
             index: u64
         )
             requires nodes.length >= 70u64 && index <= 70u64
@@ -1576,28 +1492,28 @@ public machine test_unbounded_bounds_and_images_slices()
         {
             match index < 70u64 {
                 true -> {
-                    nodes[index] = make_value_term(index, count);
-                    init_value_nodes(nodes, count, index + 1u64)
+                    nodes[index] = make_value_term(index, carrier);
+                    init_value_nodes(nodes, carrier, index + 1u64)
                 },
-                _ -> {}
+                false -> {}
             };
         }
 
-        machine init_pad_lits(
-            nodes: @mutable [|bounds_prover|::ArithTermNode],
-            count: |bounds_prover|::IntegerCarrierSpec,
+        machine init_padding_literals(
+            nodes: @mutable [|bounds_and_images|::ArithTermNode],
+            carrier: |bounds_and_images|::IntegerCarrierSpec,
             index: u64,
-            end_excl: u64
+            end_exclusive: u64
         )
-            requires index <= end_excl && end_excl <= nodes.length
-            terminates by end_excl - index
+            requires index <= end_exclusive && end_exclusive <= nodes.length
+            terminates by end_exclusive - index
         {
-            match index < end_excl {
+            match index < end_exclusive {
                 true -> {
-                    nodes[index] = make_literal_term(|bounds_prover|::exact_from_u64(index), count);
-                    init_pad_lits(nodes, count, index + 1u64, end_excl)
+                    nodes[index] = make_unsigned_literal_term(index, carrier);
+                    init_padding_literals(nodes, carrier, index + 1u64, end_exclusive)
                 },
-                _ -> {}
+                false -> {}
             };
         }
     }
@@ -1607,98 +1523,69 @@ public machine test_math_composed_order_index_and_bare_leaves()
     satisfies BoundsAndImagesTests::run
     crashes? Trap
 {
-    let u64_c: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(64u64);
-    let m_c: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_mathematical();
-    let arith_nodes: [|bounds_prover|::ArithTermNode; 6] = [
-        make_math_value_term(0u64, u64_c),
-        make_math_value_term(1u64, u64_c),
-        make_math_value_term(2u64, u64_c),
-        make_literal_term(|bounds_prover|::exact_from_u64(10u64), m_c),
-        make_binary_term(|bounds_prover|::TERM_MATH_ADD, m_c, 0u64, 1u64),
-        make_binary_term(|bounds_prover|::TERM_MATH_ADD, m_c, 0u64, 2u64)
+    let unsigned_64: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_unsigned(64u64);
+    let math_carrier: |bounds_and_images|::IntegerCarrierSpec = |bounds_and_images|::carrier_mathematical();
+    let arithmetic_nodes: [|bounds_and_images|::ArithTermNode; 6] = [
+        make_math_value_term(0u64, unsigned_64),
+        make_math_value_term(1u64, unsigned_64),
+        make_math_value_term(2u64, unsigned_64),
+        make_unsigned_literal_term(10u64, math_carrier),
+        make_binary_term(|bounds_and_images|::TERM_MATH_ADD, math_carrier, 0u64, 1u64),
+        make_binary_term(|bounds_and_images|::TERM_MATH_ADD, math_carrier, 0u64, 2u64)
     ];
-    assert_condition(|bounds_prover|::bare_leaves_cannot_match(@arith_nodes[..], 6u64, 1u64, 2u64));
-    assert_condition(!|bounds_prover|::bare_leaves_cannot_match(@arith_nodes[..], 6u64, 1u64, 1u64));
-    assert_condition(!|bounds_prover|::bare_leaves_cannot_match(@arith_nodes[..], 6u64, 4u64, 5u64));
+    assert_condition(|bounds_and_images|::bare_leaves_cannot_match(@arithmetic_nodes[..], 6u64, 1u64, 2u64));
+    assert_condition(!|bounds_and_images|::bare_leaves_cannot_match(@arithmetic_nodes[..], 6u64, 1u64, 1u64));
+    assert_condition(!|bounds_and_images|::bare_leaves_cannot_match(@arithmetic_nodes[..], 6u64, 4u64, 5u64));
 
-    let comp_facts: [|bounds_prover|::BoundFact; 3] = [
-        make_relation_fact(|bounds_prover|::FACT_MATH_LESS_OR_EQUAL, false, 1u64, 2u64),
-        make_relation_fact(|bounds_prover|::FACT_MATH_LESS_OR_EQUAL, false, 5u64, 3u64),
-        make_relation_fact(|bounds_prover|::FACT_MATH_LESS_OR_EQUAL, false, 3u64, 5u64)
+    let composed_facts: [|bounds_and_images|::BoundFact; 3] = [
+        make_relation_fact(|bounds_and_images|::FACT_MATH_LESS_OR_EQUAL, false, 1u64, 2u64),
+        make_relation_fact(|bounds_and_images|::FACT_MATH_LESS_OR_EQUAL, false, 5u64, 3u64),
+        make_relation_fact(|bounds_and_images|::FACT_MATH_LESS_OR_EQUAL, false, 3u64, 5u64)
     ];
-    mutable upper_idx: [u64; 4];
-    mutable lower_idx: [u64; 4];
-    let comp_sum: |bounds_prover|::MathComposedOrderIndexSummary = |bounds_prover|::build_math_composed_order_index(
-        @arith_nodes[..],
+    mutable upper_indices: [u64; 4];
+    mutable lower_indices: [u64; 4];
+    let composed_summary: |bounds_and_images|::MathComposedOrderIndexSummary = |bounds_and_images|::build_math_composed_order_index(
+        @arithmetic_nodes[..],
         6u64,
-        @comp_facts[..],
+        @composed_facts[..],
         3u64,
-        @mutable upper_idx[..],
-        @mutable lower_idx[..]
+        @mutable upper_indices[..],
+        @mutable lower_indices[..]
     );
-    assert_condition(comp_sum.upper_count == 1u64 && upper_idx[0u64] == 1u64);
-    assert_condition(comp_sum.lower_count == 1u64 && lower_idx[0u64] == 2u64);
+    assert_condition(composed_summary.upper_count == 1u64 && upper_indices[0u64] == 1u64);
+    assert_condition(composed_summary.lower_count == 1u64 && lower_indices[0u64] == 2u64);
 
-    mutable evaluated: [|bounds_prover|::ExactInterval; 6];
-    let slots: [|bounds_prover|::ValueBoundSlot; 3] = [
-        |bounds_prover|::ValueBoundSlot {
-            state: |bounds_prover|::SLOT_UNKNOWN,
-            carrier: u64_c,
-            has_lower: false,
-            lower: |bounds_prover|::exact_zero(),
-            has_upper: false,
-            upper: |bounds_prover|::exact_zero()
-        },
-        |bounds_prover|::ValueBoundSlot {
-            state: |bounds_prover|::SLOT_UNKNOWN,
-            carrier: u64_c,
-            has_lower: false,
-            lower: |bounds_prover|::exact_zero(),
-            has_upper: false,
-            upper: |bounds_prover|::exact_zero()
-        },
-        |bounds_prover|::ValueBoundSlot {
-            state: |bounds_prover|::SLOT_UNKNOWN,
-            carrier: u64_c,
-            has_lower: false,
-            lower: |bounds_prover|::exact_zero(),
-            has_upper: false,
-            upper: |bounds_prover|::exact_zero()
-        }
+    mutable evaluated: [|bounds_and_images|::ExactInterval; 6];
+    let slots: [|bounds_and_images|::ValueBoundSlot; 3] = [
+        make_unknown_bound_slot(unsigned_64),
+        make_unknown_bound_slot(unsigned_64),
+        make_unknown_bound_slot(unsigned_64)
     ];
-    let _eval_r: |bounds_prover|::ExactInterval = |bounds_prover|::evaluate_term_interval_slice(
-        @arith_nodes[..],
-        6u64,
-        @slots[..],
-        3u64,
-        3u64,
-        @mutable evaluated[..],
-        8u64
-    );
-    let proved_comp: |bounds_prover|::ImageProofResult = |bounds_prover|::prove_mathematical_composed_image_indexed(
-        @arith_nodes[..],
+    _ = |bounds_and_images|::evaluate_term_interval_slice(@arithmetic_nodes[..], 6u64, @slots[..], 3u64, 3u64, @mutable evaluated[..], 8u64);
+    let proved_composed: |bounds_and_images|::ImageProofResult = |bounds_and_images|::prove_mathematical_composed_image_indexed(
+        @arithmetic_nodes[..],
         6u64,
         @evaluated[..],
-        @comp_facts[..],
+        @composed_facts[..],
         3u64,
-        @upper_idx[..],
-        comp_sum.upper_count,
+        @upper_indices[..],
+        composed_summary.upper_count,
         4u64,
         3u64,
-        |bounds_prover|::DIRECTION_UPPER
+        |bounds_and_images|::DIRECTION_UPPER
     );
-    assert_condition(proved_comp.proved && proved_comp.proof_kind == |bounds_prover|::PROOF_KIND_MATH_COMPOSED);
-    let refused_comp: |bounds_prover|::ImageProofResult = |bounds_prover|::prove_mathematical_composed_image_indexed(
-        @arith_nodes[..],
+    assert_condition(proved_composed.proved && proved_composed.proof_kind == |bounds_and_images|::PROOF_KIND_MATH_COMPOSED);
+    let refused_composed: |bounds_and_images|::ImageProofResult = |bounds_and_images|::prove_mathematical_composed_image_indexed(
+        @arithmetic_nodes[..],
         6u64,
         @evaluated[..],
-        @comp_facts[..],
+        @composed_facts[..],
         3u64,
-        @upper_idx[..],
+        @upper_indices[..],
         0u64,
         4u64,
         3u64,
-        |bounds_prover|::DIRECTION_UPPER
+        |bounds_and_images|::DIRECTION_UPPER
     );
-    assert_condition(!refused_comp.proved);
+    assert_condition(!refused_composed.proved);
 }

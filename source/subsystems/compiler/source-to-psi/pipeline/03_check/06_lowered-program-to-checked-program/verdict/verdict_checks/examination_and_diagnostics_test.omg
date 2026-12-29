@@ -1,8 +1,8 @@
-use {compiler_checked_output}/counts.omg as output;
 // Verification suite for Stage 06 verdict examination, affine checking,
 // accepted-closure advisories & proof-callable acceptance, compilation verdict
 // orchestration, and structured diagnostic/refusal rendering & classification.
 
+use {compiler_checked_output}/counts.omg;
 use verdict.omg;
 use witnesses.omg;
 use examination_and_diagnostics.omg;
@@ -10,6 +10,22 @@ use examination_and_diagnostics.omg;
 public trait ExaminationAndDiagnosticsTests {
     machine run()
         crashes? Trap;
+}
+
+data AffineCheckScratch {
+    unestablished: [|examination_and_diagnostics|::UnestablishedDetail; 4];
+    borrow_end_machines: [u64; 4];
+    claim_machines: [u64; 4];
+    unsupported: [|verdict|::UnsupportedEntry; 4];
+    further: [|verdict|::Refusal; 4];
+}
+
+data ConcludeScratch {
+    reported: [u64; 4];
+    unproved: [|verdict|::UnprovedObligation; 4];
+    filtered_unproved: [|verdict|::UnprovedObligation; 4];
+    unsupported: [|verdict|::UnsupportedEntry; 4];
+    further: [|verdict|::Refusal; 4];
 }
 
 machine assert_true(
@@ -50,6 +66,60 @@ machine make_authored_origin(
     }
 }
 
+machine make_roster_row(
+    machine_id: u64,
+    machine_name_id: u64,
+    source_id: u64,
+    start_offset: u64,
+    end_offset: u64
+) -> |examination_and_diagnostics|::MachineRosterRow {
+    |examination_and_diagnostics|::MachineRosterRow {
+        machine: machine_id,
+        has_name: true,
+        machine_name_id: machine_name_id,
+        declared_span: make_span(source_id, start_offset, end_offset)
+    }
+}
+
+machine make_origin_row(
+    machine_id: u64,
+    construct_kind: u8,
+    construct_id: u64,
+    origin: |examination_and_diagnostics|::SourceOrigin
+) -> |examination_and_diagnostics|::ConstructOriginRow {
+    |examination_and_diagnostics|::ConstructOriginRow {
+        machine: machine_id,
+        construct_kind: construct_kind,
+        construct_id: construct_id,
+        origin: origin
+    }
+}
+
+machine make_located_refusal(
+    reason: u8,
+    site_kind: u8,
+    machine_id: u64,
+    construct: u64,
+    detail_code: u64,
+    construct_kind: u8,
+    payload_tag: u8
+) -> |examination_and_diagnostics|::LocatedRefusal {
+    |examination_and_diagnostics|::LocatedRefusal {
+        refusal: |verdict|::Refusal {
+            reason: reason,
+            site_kind: site_kind,
+            machine: machine_id,
+            construct: construct,
+            detail_code: detail_code
+        },
+        construct_kind: construct_kind,
+        payload_tag: payload_tag,
+        span: |examination_and_diagnostics|::empty_span(),
+        has_machine_name: false,
+        machine_name_id: 0u64
+    }
+}
+
 machine default_clean_gates(
 ) -> |examination_and_diagnostics|::PublicationGateInput {
     |examination_and_diagnostics|::PublicationGateInput {
@@ -71,6 +141,189 @@ machine default_clean_gates(
     }
 }
 
+machine default_clean_precheck(
+) -> |examination_and_diagnostics|::PrecheckInput {
+    |examination_and_diagnostics|::PrecheckInput {
+        elaboration_ok: true,
+        elaboration_refusal: |examination_and_diagnostics|::empty_located_refusal(),
+        opaque_storage_ok: true,
+        has_target_sum: false,
+        target_sum_status: |examination_and_diagnostics|::REF_TARGET_OK,
+        target_sum_machine: 0u64,
+        target_sum_operation: 0u64,
+        target_sum_detail: 0u64,
+        generic_templates_count: 0u64,
+        conformance_witnesses_count: 0u64,
+        generic_storage_ok: true,
+        generic_storage_refusal: |examination_and_diagnostics|::empty_located_refusal(),
+        nominal_calls_ok: true,
+        nominal_calls_refusal: |examination_and_diagnostics|::empty_located_refusal(),
+        static_reach_ok: true,
+        static_reach_refusal: |examination_and_diagnostics|::empty_located_refusal(),
+        fx_control_ok: true,
+        fx_control_refusal: |examination_and_diagnostics|::empty_located_refusal(),
+        gs_regime_ok: true,
+        gs_regime_refusal: |examination_and_diagnostics|::empty_located_refusal(),
+        owned_cleanup_ok: true,
+        owned_cleanup_refusal: |examination_and_diagnostics|::empty_located_refusal()
+    }
+}
+
+machine no_sync_failure(
+) -> |examination_and_diagnostics|::SyncFailureInput {
+    |examination_and_diagnostics|::SyncFailureInput {
+        cause: |examination_and_diagnostics|::PROGRESS_OK,
+        machine: 0u64,
+        operation_id: 0u64,
+        detail_code: 0u64
+    }
+}
+
+machine accepted_compilation_verdict(
+) -> |examination_and_diagnostics|::CompilationVerdictRow {
+    |examination_and_diagnostics|::CompilationVerdictRow {
+        kind: |examination_and_diagnostics|::COMP_VERDICT_ACCEPTED,
+        refusal_kind: |examination_and_diagnostics|::COMP_REFUSAL_NONE,
+        refusal_reason: 0u8,
+        detail_code: 0u64,
+        count: 0u64
+    }
+}
+
+machine make_discharge_header(
+    machine_id: u64,
+    expected_obligations: u64,
+    verdicts_count: u64,
+    windows_count: u64
+) -> |examination_and_diagnostics|::MachineDischargeHeader {
+    |examination_and_diagnostics|::MachineDischargeHeader {
+        machine: machine_id,
+        is_requirement: false,
+        has_tables: true,
+        has_sources: true,
+        expected_obligations: expected_obligations,
+        verdicts_start: 0u64,
+        verdicts_count: verdicts_count,
+        windows_start: 0u64,
+        windows_count: windows_count,
+        conflicts_start: 0u64,
+        conflicts_count: 0u64,
+        uses_start: 0u64,
+        uses_count: 0u64
+    }
+}
+
+machine make_affine_plan_row(
+    machine_id: u64,
+    status: u8,
+    refusal: |examination_and_diagnostics|::LocatedRefusal
+) -> |examination_and_diagnostics|::AffineMachinePlanRow {
+    |examination_and_diagnostics|::AffineMachinePlanRow {
+        machine: machine_id,
+        status: status,
+        has_candidates: true,
+        remaining_reference_ends: 0u64,
+        unavailable_start: 0u64,
+        unavailable_count: 0u64,
+        borrowed_header_ends_count: 0u64,
+        has_sources: true,
+        refusal: refusal
+    }
+}
+
+machine run_affine_plans_with_limits(
+    roster: @[|examination_and_diagnostics|::MachineRosterRow],
+    origins: @[|examination_and_diagnostics|::ConstructOriginRow],
+    plans: @[|examination_and_diagnostics|::AffineMachinePlanRow],
+    unavailable_rows: @[|examination_and_diagnostics|::AffineUnavailableRow],
+    unestablished_limit: u64,
+    claims_limit: u64,
+    unsupported_limit: u64,
+    scratch: @mutable AffineCheckScratch
+) -> |examination_and_diagnostics|::AffineCheckResult
+    requires unestablished_limit <= 4u64
+    requires claims_limit <= 4u64
+    requires unsupported_limit <= 4u64
+{
+    |examination_and_diagnostics|::check_affine_plans(
+        roster,
+        origins,
+        plans,
+        unavailable_rows,
+        @mutable scratch.unestablished[..unestablished_limit],
+        @mutable scratch.borrow_end_machines[..],
+        @mutable scratch.claim_machines[..claims_limit],
+        @mutable scratch.unsupported[..unsupported_limit],
+        @mutable scratch.further[..]
+    )
+}
+
+machine run_conclude_with_limits(
+    roster: @[|examination_and_diagnostics|::MachineRosterRow],
+    origins: @[|examination_and_diagnostics|::ConstructOriginRow],
+    headers: @[|examination_and_diagnostics|::MachineDischargeHeader],
+    verdict_rows: @[|examination_and_diagnostics|::MachineObligationVerdictRow],
+    window_rows: @[|examination_and_diagnostics|::MachineWindowRow],
+    applied: u8,
+    subject_kind: u8,
+    sync_failure: |examination_and_diagnostics|::SyncFailureInput,
+    gates: |examination_and_diagnostics|::PublicationGateInput,
+    unproved_limit: u64,
+    unsupported_limit: u64,
+    scratch: @mutable ConcludeScratch
+) -> |examination_and_diagnostics|::ConcludeResult
+    requires unproved_limit <= 4u64
+    requires unsupported_limit <= 4u64
+{
+    let empty_conflicts: [|examination_and_diagnostics|::MachineConflictRow; 0] = [];
+    let empty_uses: [|examination_and_diagnostics|::MachineUseRow; 0] = [];
+    |examination_and_diagnostics|::conclude_examination(
+        roster,
+        origins,
+        headers,
+        verdict_rows,
+        window_rows,
+        @empty_conflicts[..],
+        @empty_uses[..],
+        0u64,
+        applied,
+        subject_kind,
+        sync_failure,
+        gates,
+        @mutable scratch.reported[..],
+        @mutable scratch.unproved[..unproved_limit],
+        @mutable scratch.filtered_unproved[..],
+        @mutable scratch.unsupported[..unsupported_limit],
+        @mutable scratch.further[..]
+    )
+}
+
+machine run_conclude_selected(
+    roster: @[|examination_and_diagnostics|::MachineRosterRow],
+    origins: @[|examination_and_diagnostics|::ConstructOriginRow],
+    headers: @[|examination_and_diagnostics|::MachineDischargeHeader],
+    verdict_rows: @[|examination_and_diagnostics|::MachineObligationVerdictRow],
+    window_rows: @[|examination_and_diagnostics|::MachineWindowRow],
+    sync_failure: |examination_and_diagnostics|::SyncFailureInput,
+    gates: |examination_and_diagnostics|::PublicationGateInput,
+    scratch: @mutable ConcludeScratch
+) -> |examination_and_diagnostics|::ConcludeResult {
+    run_conclude_with_limits(
+        roster,
+        origins,
+        headers,
+        verdict_rows,
+        window_rows,
+        |examination_and_diagnostics|::APPLIED_UNDECIDED,
+        |examination_and_diagnostics|::SUBJECT_SELECTED_CLOSURE,
+        sync_failure,
+        gates,
+        4u64,
+        4u64,
+        scratch
+    )
+}
+
 // 1. diagnostics.rs: obligation/axis refusal kinds, full fall_back_or_defect, Roster::locate, source_of.
 public machine test_diagnostics_refusal_classification_and_roster()
     satisfies ExaminationAndDiagnosticsTests::run
@@ -90,37 +343,22 @@ public machine test_diagnostics_refusal_classification_and_roster()
     assert_true(|examination_and_diagnostics|::exceeded_reach_refusal_kind(|examination_and_diagnostics|::AXIS_BLOCKING) == |examination_and_diagnostics|::CHECK_REFUSAL_EXCEEDED_BLOCKING_CEILING);
     assert_true(|examination_and_diagnostics|::exceeded_reach_refusal_kind(|examination_and_diagnostics|::AXIS_TERMINATION) == |examination_and_diagnostics|::CHECK_REFUSAL_EXCEEDED_TERMINATION_CEILING);
 
-    let roster: [|examination_and_diagnostics|::MachineRosterRow; 1] = [|examination_and_diagnostics|::MachineRosterRow { machine: 7u64, has_name: true, machine_name_id: 77u64, declared_span: make_span(1u64, 10u64, 20u64) }];
+    let roster: [|examination_and_diagnostics|::MachineRosterRow; 1] = [make_roster_row(7u64, 77u64, 1u64, 10u64, 20u64)];
     let origins: [|examination_and_diagnostics|::ConstructOriginRow; 2] = [
-        |examination_and_diagnostics|::ConstructOriginRow {
-            machine: 7u64,
-            construct_kind: |examination_and_diagnostics|::CONSTRUCT_OPERATION,
-            construct_id: 3u64,
-            origin: make_authored_origin(1u64, 30u64, 40u64)
-        },
-        |examination_and_diagnostics|::ConstructOriginRow {
-            machine: 7u64,
-            construct_kind: |examination_and_diagnostics|::CONSTRUCT_EDGE,
-            construct_id: 4u64,
-            origin: |examination_and_diagnostics|::absent_origin()
-        }
+        make_origin_row(7u64, |examination_and_diagnostics|::CONSTRUCT_OPERATION, 3u64, make_authored_origin(1u64, 30u64, 40u64)),
+        make_origin_row(7u64, |examination_and_diagnostics|::CONSTRUCT_EDGE, 4u64, |examination_and_diagnostics|::absent_origin())
     ];
 
     // Roster locates operation authored span and attaches machine name.
-    let raw_ceiling: |examination_and_diagnostics|::LocatedRefusal = |examination_and_diagnostics|::LocatedRefusal {
-        refusal: |verdict|::Refusal {
-            reason: |examination_and_diagnostics|::REASON_EXCEEDED_CEILING,
-            site_kind: |verdict|::SITE_MACHINE,
-            machine: 7u64,
-            construct: 3u64,
-            detail_code: 9u64
-        },
-        construct_kind: |examination_and_diagnostics|::CONSTRUCT_OPERATION,
-        payload_tag: |examination_and_diagnostics|::AXIS_BLOCKING,
-        span: |examination_and_diagnostics|::empty_span(),
-        has_machine_name: false,
-        machine_name_id: 0u64
-    };
+    let raw_ceiling: |examination_and_diagnostics|::LocatedRefusal = make_located_refusal(
+        |examination_and_diagnostics|::REASON_EXCEEDED_CEILING,
+        |verdict|::SITE_MACHINE,
+        7u64,
+        3u64,
+        9u64,
+        |examination_and_diagnostics|::CONSTRUCT_OPERATION,
+        |examination_and_diagnostics|::AXIS_BLOCKING
+    );
     let located_ceiling: |examination_and_diagnostics|::LocatedRefusal = |examination_and_diagnostics|::locate_refusal(@roster[..], @origins[..], raw_ceiling);
     assert_true(located_ceiling.span.has_span && located_ceiling.span.start_offset == 30u64);
     assert_true(located_ceiling.has_machine_name && located_ceiling.machine_name_id == 77u64);
@@ -129,64 +367,49 @@ public machine test_diagnostics_refusal_classification_and_roster()
     assert_true(classified_ceiling.refusal_kind == |examination_and_diagnostics|::CHECK_REFUSAL_EXCEEDED_BLOCKING_CEILING);
 
     // Unpositioned edge falls back to machine declaration span.
-    let raw_edge: |examination_and_diagnostics|::LocatedRefusal = |examination_and_diagnostics|::LocatedRefusal {
-        refusal: |verdict|::Refusal {
-            reason: |verdict|::REASON_VIOLATION,
-            site_kind: |verdict|::SITE_MACHINE,
-            machine: 7u64,
-            construct: 4u64,
-            detail_code: 12u64
-        },
-        construct_kind: |examination_and_diagnostics|::CONSTRUCT_EDGE,
-        payload_tag: 0u8,
-        span: |examination_and_diagnostics|::empty_span(),
-        has_machine_name: false,
-        machine_name_id: 0u64
-    };
+    let raw_edge: |examination_and_diagnostics|::LocatedRefusal = make_located_refusal(
+        |verdict|::REASON_VIOLATION,
+        |verdict|::SITE_MACHINE,
+        7u64,
+        4u64,
+        12u64,
+        |examination_and_diagnostics|::CONSTRUCT_EDGE,
+        0u8
+    );
     let located_edge: |examination_and_diagnostics|::LocatedRefusal = |examination_and_diagnostics|::locate_refusal(@roster[..], @origins[..], raw_edge);
     assert_true(located_edge.span.has_span && located_edge.span.start_offset == 10u64);
 
     // Negative twin: Program-site Violation is an IR defect, while Program-site Unsupported is FallBack.
-    let program_violation: |examination_and_diagnostics|::RefusalClassification = |examination_and_diagnostics|::classify_refusal_full(|examination_and_diagnostics|::LocatedRefusal {
-        refusal: |verdict|::Refusal {
-            reason: |verdict|::REASON_VIOLATION,
-            site_kind: |verdict|::SITE_PROGRAM,
-            machine: 0u64,
-            construct: 0u64,
-            detail_code: 1u64
-        },
-        construct_kind: |examination_and_diagnostics|::CONSTRUCT_MACHINE,
-        payload_tag: 0u8,
-        span: |examination_and_diagnostics|::empty_span(),
-        has_machine_name: false,
-        machine_name_id: 0u64
-    });
+    let program_violation: |examination_and_diagnostics|::RefusalClassification = |examination_and_diagnostics|::classify_refusal_full(make_located_refusal(
+        |verdict|::REASON_VIOLATION,
+        |verdict|::SITE_PROGRAM,
+        0u64,
+        0u64,
+        1u64,
+        |examination_and_diagnostics|::CONSTRUCT_MACHINE,
+        0u8
+    ));
     assert_true(program_violation.summary.outcome == |verdict|::VERDICT_DEFECT);
 
-    let program_unsupported: |examination_and_diagnostics|::RefusalClassification = |examination_and_diagnostics|::classify_refusal_full(|examination_and_diagnostics|::LocatedRefusal {
-        refusal: |verdict|::Refusal {
-            reason: |verdict|::REASON_UNSUPPORTED,
-            site_kind: |verdict|::SITE_PROGRAM,
-            machine: 0u64,
-            construct: 0u64,
-            detail_code: 2u64
-        },
-        construct_kind: |examination_and_diagnostics|::CONSTRUCT_MACHINE,
-        payload_tag: 0u8,
-        span: |examination_and_diagnostics|::empty_span(),
-        has_machine_name: false,
-        machine_name_id: 0u64
-    });
+    let program_unsupported: |examination_and_diagnostics|::RefusalClassification = |examination_and_diagnostics|::classify_refusal_full(make_located_refusal(
+        |verdict|::REASON_UNSUPPORTED,
+        |verdict|::SITE_PROGRAM,
+        0u64,
+        0u64,
+        2u64,
+        |examination_and_diagnostics|::CONSTRUCT_MACHINE,
+        0u8
+    ));
     assert_true(program_unsupported.summary.outcome == |verdict|::VERDICT_FALLBACK);
 
     // Non-locatable construct never guesses a position.
-    let bad_lookup: |examination_and_diagnostics|::SourceLookupResult = |examination_and_diagnostics|::source_of_checked(
+    let invalid_lookup: |examination_and_diagnostics|::SourceLookupResult = |examination_and_diagnostics|::source_of_checked(
         @origins[..],
         7u64,
         |examination_and_diagnostics|::CONSTRUCT_VALUE,
         3u64
     );
-    assert_true(!bad_lookup.found && bad_lookup.defect_refusal.reason == |verdict|::REASON_FOREIGN_IDENTITY);
+    assert_true(!invalid_lookup.found && invalid_lookup.defect_refusal.reason == |verdict|::REASON_FOREIGN_IDENTITY);
 }
 
 // 2. diagnostics.rs: unclosed invariant windows, unestablished opening notes, conflict statements, owned locals.
@@ -238,7 +461,7 @@ public machine test_diagnostic_rendering_and_conflict_statements()
     assert_true(window_unproved.secondary.span.start_offset == 20u64);
 
     // Unestablished use emits opening note iff declared origin has an authored span.
-    let unest_with_note: |examination_and_diagnostics|::DiagnosticPair = |examination_and_diagnostics|::render_unestablished_diagnostics(|examination_and_diagnostics|::UnestablishedDetail {
+    mutable unestablished_detail: |examination_and_diagnostics|::UnestablishedDetail = |examination_and_diagnostics|::UnestablishedDetail {
         machine: 2u64,
         construct_kind: |examination_and_diagnostics|::CONSTRUCT_OPERATION,
         construct_id: 5u64,
@@ -249,23 +472,13 @@ public machine test_diagnostic_rendering_and_conflict_statements()
         detail_code: 3u64,
         has_local_name: false,
         local_name_id: 0u64
-    });
-    assert_true(unest_with_note.primary.refusal_kind == |examination_and_diagnostics|::CHECK_REFUSAL_UNESTABLISHED_STORAGE);
-    assert_true(unest_with_note.has_secondary && unest_with_note.secondary.severity == |examination_and_diagnostics|::DIAG_SEVERITY_NOTE);
+    };
+    let unestablished_with_note: |examination_and_diagnostics|::DiagnosticPair = |examination_and_diagnostics|::render_unestablished_diagnostics(unestablished_detail);
+    assert_true(unestablished_with_note.primary.refusal_kind == |examination_and_diagnostics|::CHECK_REFUSAL_UNESTABLISHED_STORAGE);
+    assert_true(unestablished_with_note.has_secondary && unestablished_with_note.secondary.severity == |examination_and_diagnostics|::DIAG_SEVERITY_NOTE);
 
-    let unest_no_note: |examination_and_diagnostics|::DiagnosticPair = |examination_and_diagnostics|::render_unestablished_diagnostics(|examination_and_diagnostics|::UnestablishedDetail {
-        machine: 2u64,
-        construct_kind: |examination_and_diagnostics|::CONSTRUCT_OPERATION,
-        construct_id: 5u64,
-        has_site: true,
-        site: make_authored_origin(1u64, 50u64, 55u64),
-        has_declared: true,
-        declared: |examination_and_diagnostics|::absent_origin(),
-        detail_code: 3u64,
-        has_local_name: false,
-        local_name_id: 0u64
-    });
-    assert_true(!unest_no_note.has_secondary);
+    unestablished_detail.declared = |examination_and_diagnostics|::absent_origin();
+    assert_true(!|examination_and_diagnostics|::render_unestablished_diagnostics(unestablished_detail).has_secondary);
 
     // Conflict statements discriminate retained move/read/mutate vs call-loan shapes.
     let move_statement: |examination_and_diagnostics|::ConflictStatementResult = |examination_and_diagnostics|::classify_conflict_statement(
@@ -307,8 +520,7 @@ public machine test_diagnostic_rendering_and_conflict_statements()
     // owned_local_name positive/negative twin.
     let local_ok: |examination_and_diagnostics|::LocalNameResult = |examination_and_diagnostics|::resolve_owned_local_name(true, true, true, 99u64);
     assert_true(local_ok.found && local_ok.local_name_id == 99u64);
-    let local_return: |examination_and_diagnostics|::LocalNameResult = |examination_and_diagnostics|::resolve_owned_local_name(true, true, false, 99u64);
-    assert_true(!local_return.found);
+    assert_true(!|examination_and_diagnostics|::resolve_owned_local_name(true, true, false, 99u64).found);
 }
 
 // 3. affine.rs: no_shared_analyses, reference-end edge->op span override, machine-order plans & sorting.
@@ -317,42 +529,17 @@ public machine test_affine_reference_end_location_and_machine_plans()
     crashes? Trap
 {
     let roster: [|examination_and_diagnostics|::MachineRosterRow; 2] = [
-        |examination_and_diagnostics|::MachineRosterRow {
-            machine: 1u64,
-            has_name: true,
-            machine_name_id: 10u64,
-            declared_span: make_span(1u64, 1u64, 5u64)
-        },
-        |examination_and_diagnostics|::MachineRosterRow {
-            machine: 2u64,
-            has_name: true,
-            machine_name_id: 20u64,
-            declared_span: make_span(1u64, 6u64, 10u64)
-        }
+        make_roster_row(1u64, 10u64, 1u64, 1u64, 5u64),
+        make_roster_row(2u64, 20u64, 1u64, 6u64, 10u64)
     ];
     let origins: [|examination_and_diagnostics|::ConstructOriginRow; 3] = [
-        |examination_and_diagnostics|::ConstructOriginRow {
-            machine: 1u64,
-            construct_kind: |examination_and_diagnostics|::CONSTRUCT_EDGE,
-            construct_id: 5u64,
-            origin: |examination_and_diagnostics|::absent_origin()
-        },
-        |examination_and_diagnostics|::ConstructOriginRow {
-            machine: 1u64,
-            construct_kind: |examination_and_diagnostics|::CONSTRUCT_OPERATION,
-            construct_id: 8u64,
-            origin: make_authored_origin(1u64, 80u64, 90u64)
-        },
-        |examination_and_diagnostics|::ConstructOriginRow {
-            machine: 2u64,
-            construct_kind: |examination_and_diagnostics|::CONSTRUCT_OPERATION,
-            construct_id: 12u64,
-            origin: make_authored_origin(1u64, 120u64, 130u64)
-        }
+        make_origin_row(1u64, |examination_and_diagnostics|::CONSTRUCT_EDGE, 5u64, |examination_and_diagnostics|::absent_origin()),
+        make_origin_row(1u64, |examination_and_diagnostics|::CONSTRUCT_OPERATION, 8u64, make_authored_origin(1u64, 80u64, 90u64)),
+        make_origin_row(2u64, |examination_and_diagnostics|::CONSTRUCT_OPERATION, 12u64, make_authored_origin(1u64, 120u64, 130u64))
     ];
 
     // Duplicate machine analyses refuse as ForeignIdentity IR defect.
-    let dup_defect: |examination_and_diagnostics|::RefusalClassification = |examination_and_diagnostics|::no_shared_analyses_verdict(
+    let duplicate_defect: |examination_and_diagnostics|::RefusalClassification = |examination_and_diagnostics|::no_shared_analyses_verdict(
         @roster[..],
         @origins[..],
         1u64,
@@ -360,7 +547,7 @@ public machine test_affine_reference_end_location_and_machine_plans()
         0u64,
         1u64
     );
-    assert_true(dup_defect.summary.outcome == |verdict|::VERDICT_DEFECT && dup_defect.summary.primary_reason == |verdict|::REASON_FOREIGN_IDENTITY);
+    assert_true(duplicate_defect.summary.outcome == |verdict|::VERDICT_DEFECT && duplicate_defect.summary.primary_reason == |verdict|::REASON_FOREIGN_IDENTITY);
 
     // Cyclic ancestry ref-end error with unpositioned edge prefers operation's authored span and yields FallBack.
     let reference_end_cyclic: |examination_and_diagnostics|::RefusalClassification = |examination_and_diagnostics|::locate_reference_end_error(
@@ -444,41 +631,35 @@ public machine test_affine_reference_end_location_and_machine_plans()
         )
     ];
     let unavailable_rows: [|examination_and_diagnostics|::AffineUnavailableRow; 1] = [|examination_and_diagnostics|::AffineUnavailableRow { machine: 2u64, site_kind: |examination_and_diagnostics|::UNAVAILABLE_SITE_OPERATION, site_id: 12u64, reason_kind: |examination_and_diagnostics|::UNAVAILABLE_REASON_USE, has_owned_local_name: true, owned_local_name_id: 55u64, detail_code: 9u64 }];
-    mutable unestablished_out: [|examination_and_diagnostics|::UnestablishedDetail; 4];
-    mutable borrow_end_machines_out: [u64; 4];
-    mutable claim_machines_out: [u64; 4];
-    mutable unsupported_scratch: [|verdict|::UnsupportedEntry; 4];
-    mutable further_out: [|verdict|::Refusal; 4];
+    mutable scratch: AffineCheckScratch;
 
-    let affine_result: |examination_and_diagnostics|::AffineCheckResult = |examination_and_diagnostics|::check_affine_plans(
+    let affine_result: |examination_and_diagnostics|::AffineCheckResult = run_affine_plans_with_limits(
         @roster[..],
         @origins[..],
         @ok_plans[..],
         @unavailable_rows[..],
-        @mutable unestablished_out[..],
-        @mutable borrow_end_machines_out[..],
-        @mutable claim_machines_out[..],
-        @mutable unsupported_scratch[..],
-        @mutable further_out[..]
+        4u64,
+        4u64,
+        4u64,
+        @mutable scratch
     );
     assert_true(affine_result.ok);
     assert_true(affine_result.unestablished_count == 1u64);
-    assert_true(unestablished_out[0u64].has_local_name && unestablished_out[0u64].local_name_id == 55u64);
-    assert_true(affine_result.verified_borrow_ends_count == 1u64 && borrow_end_machines_out[0u64] == 1u64);
-    assert_true(affine_result.claims_count == 2u64 && claim_machines_out[0u64] == 1u64 && claim_machines_out[1u64] == 2u64);
+    assert_true(scratch.unestablished[0u64].has_local_name && scratch.unestablished[0u64].local_name_id == 55u64);
+    assert_true(affine_result.verified_borrow_ends_count == 1u64 && scratch.borrow_end_machines[0u64] == 1u64);
+    assert_true(affine_result.claims_count == 2u64 && scratch.claim_machines[0u64] == 1u64 && scratch.claim_machines[1u64] == 2u64);
 
     // Negative twin: a skipped machine without an earlier deciding refusal is a ForeignIdentity defect.
-    let skipped_plans: [|examination_and_diagnostics|::AffineMachinePlanRow; 1] = [|examination_and_diagnostics|::AffineMachinePlanRow { machine: 1u64, status: |examination_and_diagnostics|::AFFINE_PLAN_SKIPPED, has_candidates: true, remaining_reference_ends: 0u64, unavailable_start: 0u64, unavailable_count: 0u64, borrowed_header_ends_count: 0u64, has_sources: true, refusal: |examination_and_diagnostics|::empty_located_refusal() }];
-    let skipped_result: |examination_and_diagnostics|::AffineCheckResult = |examination_and_diagnostics|::check_affine_plans(
+    let skipped_plans: [|examination_and_diagnostics|::AffineMachinePlanRow; 1] = [make_affine_plan_row(1u64, |examination_and_diagnostics|::AFFINE_PLAN_SKIPPED, |examination_and_diagnostics|::empty_located_refusal())];
+    let skipped_result: |examination_and_diagnostics|::AffineCheckResult = run_affine_plans_with_limits(
         @roster[..],
         @origins[..],
         @skipped_plans[..],
         @unavailable_rows[..],
-        @mutable unestablished_out[..],
-        @mutable borrow_end_machines_out[..],
-        @mutable claim_machines_out[..],
-        @mutable unsupported_scratch[..],
-        @mutable further_out[..]
+        4u64,
+        4u64,
+        4u64,
+        @mutable scratch
     );
     assert_true(!skipped_result.ok && skipped_result.verdict.outcome == |verdict|::VERDICT_DEFECT);
 }
@@ -488,73 +669,17 @@ public machine test_examine_prechecks_and_discharge_refusal_folding()
     satisfies ExaminationAndDiagnosticsTests::run
     crashes? Trap
 {
-    let roster: [|examination_and_diagnostics|::MachineRosterRow; 1] = [|examination_and_diagnostics|::MachineRosterRow { machine: 3u64, has_name: true, machine_name_id: 30u64, declared_span: make_span(2u64, 1u64, 10u64) }];
+    let roster: [|examination_and_diagnostics|::MachineRosterRow; 1] = [make_roster_row(3u64, 30u64, 2u64, 1u64, 10u64)];
     let origins: [|examination_and_diagnostics|::ConstructOriginRow; 2] = [
-        |examination_and_diagnostics|::ConstructOriginRow {
-            machine: 3u64,
-            construct_kind: |examination_and_diagnostics|::CONSTRUCT_OPERATION,
-            construct_id: 5u64,
-            origin: make_authored_origin(2u64, 40u64, 50u64)
-        },
-        |examination_and_diagnostics|::ConstructOriginRow {
-            machine: 3u64,
-            construct_kind: |examination_and_diagnostics|::CONSTRUCT_OBLIGATION,
-            construct_id: 9u64,
-            origin: make_authored_origin(2u64, 60u64, 70u64)
-        }
+        make_origin_row(3u64, |examination_and_diagnostics|::CONSTRUCT_OPERATION, 5u64, make_authored_origin(2u64, 40u64, 50u64)),
+        make_origin_row(3u64, |examination_and_diagnostics|::CONSTRUCT_OBLIGATION, 9u64, make_authored_origin(2u64, 60u64, 70u64))
     ];
 
-    let clean_precheck: |examination_and_diagnostics|::PrecheckInput = |examination_and_diagnostics|::PrecheckInput {
-        elaboration_ok: true,
-        elaboration_refusal: |examination_and_diagnostics|::empty_located_refusal(),
-        opaque_storage_ok: true,
-        has_target_sum: false,
-        target_sum_status: |examination_and_diagnostics|::REF_TARGET_OK,
-        target_sum_machine: 0u64,
-        target_sum_operation: 0u64,
-        target_sum_detail: 0u64,
-        generic_templates_count: 0u64,
-        conformance_witnesses_count: 0u64,
-        generic_storage_ok: true,
-        generic_storage_refusal: |examination_and_diagnostics|::empty_located_refusal(),
-        nominal_calls_ok: true,
-        nominal_calls_refusal: |examination_and_diagnostics|::empty_located_refusal(),
-        static_reach_ok: true,
-        static_reach_refusal: |examination_and_diagnostics|::empty_located_refusal(),
-        fx_control_ok: true,
-        fx_control_refusal: |examination_and_diagnostics|::empty_located_refusal(),
-        gs_regime_ok: true,
-        gs_regime_refusal: |examination_and_diagnostics|::empty_located_refusal(),
-        owned_cleanup_ok: true,
-        owned_cleanup_refusal: |examination_and_diagnostics|::empty_located_refusal()
-    };
-    assert_true(|examination_and_diagnostics|::run_examine_prechecks(@roster[..], @origins[..], clean_precheck).passed);
+    assert_true(|examination_and_diagnostics|::run_examine_prechecks(@roster[..], @origins[..], default_clean_precheck()).passed);
 
     // Negative twin: unseparated generic templates refuse as ForeignIdentity defect (never FallBack).
-    let with_template: |examination_and_diagnostics|::PrecheckInput = |examination_and_diagnostics|::PrecheckInput {
-        elaboration_ok: true,
-        elaboration_refusal: |examination_and_diagnostics|::empty_located_refusal(),
-        opaque_storage_ok: true,
-        has_target_sum: false,
-        target_sum_status: |examination_and_diagnostics|::REF_TARGET_OK,
-        target_sum_machine: 0u64,
-        target_sum_operation: 0u64,
-        target_sum_detail: 0u64,
-        generic_templates_count: 1u64,
-        conformance_witnesses_count: 0u64,
-        generic_storage_ok: true,
-        generic_storage_refusal: |examination_and_diagnostics|::empty_located_refusal(),
-        nominal_calls_ok: true,
-        nominal_calls_refusal: |examination_and_diagnostics|::empty_located_refusal(),
-        static_reach_ok: true,
-        static_reach_refusal: |examination_and_diagnostics|::empty_located_refusal(),
-        fx_control_ok: true,
-        fx_control_refusal: |examination_and_diagnostics|::empty_located_refusal(),
-        gs_regime_ok: true,
-        gs_regime_refusal: |examination_and_diagnostics|::empty_located_refusal(),
-        owned_cleanup_ok: true,
-        owned_cleanup_refusal: |examination_and_diagnostics|::empty_located_refusal()
-    };
+    mutable with_template: |examination_and_diagnostics|::PrecheckInput = default_clean_precheck();
+    with_template.generic_templates_count = 1u64;
     let template_result: |examination_and_diagnostics|::PrecheckResult = |examination_and_diagnostics|::run_examine_prechecks(
         @roster[..],
         @origins[..],
@@ -564,88 +689,47 @@ public machine test_examine_prechecks_and_discharge_refusal_folding()
     assert_true(template_result.summary.primary_reason == |verdict|::REASON_FOREIGN_IDENTITY);
 
     // TargetSum bad reference recast rejects as Violation with operation span.
-    let bad_recast: |examination_and_diagnostics|::PrecheckInput = |examination_and_diagnostics|::PrecheckInput {
-        elaboration_ok: true,
-        elaboration_refusal: |examination_and_diagnostics|::empty_located_refusal(),
-        opaque_storage_ok: true,
-        has_target_sum: true,
-        target_sum_status: |examination_and_diagnostics|::REF_TARGET_VIOLATION,
-        target_sum_machine: 3u64,
-        target_sum_operation: 5u64,
-        target_sum_detail: 7u64,
-        generic_templates_count: 0u64,
-        conformance_witnesses_count: 0u64,
-        generic_storage_ok: true,
-        generic_storage_refusal: |examination_and_diagnostics|::empty_located_refusal(),
-        nominal_calls_ok: true,
-        nominal_calls_refusal: |examination_and_diagnostics|::empty_located_refusal(),
-        static_reach_ok: true,
-        static_reach_refusal: |examination_and_diagnostics|::empty_located_refusal(),
-        fx_control_ok: true,
-        fx_control_refusal: |examination_and_diagnostics|::empty_located_refusal(),
-        gs_regime_ok: true,
-        gs_regime_refusal: |examination_and_diagnostics|::empty_located_refusal(),
-        owned_cleanup_ok: true,
-        owned_cleanup_refusal: |examination_and_diagnostics|::empty_located_refusal()
-    };
+    mutable invalid_recast: |examination_and_diagnostics|::PrecheckInput = default_clean_precheck();
+    invalid_recast.has_target_sum = true;
+    invalid_recast.target_sum_status = |examination_and_diagnostics|::REF_TARGET_VIOLATION;
+    invalid_recast.target_sum_machine = 3u64;
+    invalid_recast.target_sum_operation = 5u64;
+    invalid_recast.target_sum_detail = 7u64;
     let recast_result: |examination_and_diagnostics|::PrecheckResult = |examination_and_diagnostics|::run_examine_prechecks(
         @roster[..],
         @origins[..],
-        bad_recast
+        invalid_recast
     );
     assert_true(!recast_result.passed && recast_result.summary.outcome == |verdict|::VERDICT_REJECTED);
     assert_true(recast_result.refusal_kind == |examination_and_diagnostics|::CHECK_REFUSAL_RULE_VIOLATION && recast_result.span.start_offset == 40u64);
 
     // ContentConservation published guarantee folds extra Violation, extra Unsupported -> further, and affine unavailable.
-    let primary_cc: |examination_and_diagnostics|::LocatedRefusal = |examination_and_diagnostics|::LocatedRefusal {
-        refusal: |verdict|::Refusal {
-            reason: |examination_and_diagnostics|::REASON_UNPROVED,
-            site_kind: |verdict|::SITE_MACHINE,
-            machine: 3u64,
-            construct: 9u64,
-            detail_code: 100u64
-        },
-        construct_kind: |examination_and_diagnostics|::CONSTRUCT_OBLIGATION,
-        payload_tag: |examination_and_diagnostics|::UNPROVED_CAUSE_NO_DERIVATION,
-        span: |examination_and_diagnostics|::empty_span(),
-        has_machine_name: false,
-        machine_name_id: 0u64
-    };
+    let primary_conservation: |examination_and_diagnostics|::LocatedRefusal = make_located_refusal(
+        |examination_and_diagnostics|::REASON_UNPROVED,
+        |verdict|::SITE_MACHINE,
+        3u64,
+        9u64,
+        100u64,
+        |examination_and_diagnostics|::CONSTRUCT_OBLIGATION,
+        |examination_and_diagnostics|::UNPROVED_CAUSE_NO_DERIVATION
+    );
     let extras: [|examination_and_diagnostics|::LocatedRefusal; 2] = [
-        |examination_and_diagnostics|::LocatedRefusal {
-            refusal: |verdict|::Refusal {
-                reason: |verdict|::REASON_VIOLATION,
-                site_kind: |verdict|::SITE_MACHINE,
-                machine: 3u64,
-                construct: 5u64,
-                detail_code: 101u64
-            },
-            construct_kind: |examination_and_diagnostics|::CONSTRUCT_OPERATION,
-            payload_tag: 0u8,
-            span: |examination_and_diagnostics|::empty_span(),
-            has_machine_name: false,
-            machine_name_id: 0u64
-        },
-        |examination_and_diagnostics|::LocatedRefusal {
-            refusal: |verdict|::Refusal {
-                reason: |verdict|::REASON_UNSUPPORTED,
-                site_kind: |verdict|::SITE_MACHINE,
-                machine: 3u64,
-                construct: 5u64,
-                detail_code: 102u64
-            },
-            construct_kind: |examination_and_diagnostics|::CONSTRUCT_OPERATION,
-            payload_tag: 0u8,
-            span: |examination_and_diagnostics|::empty_span(),
-            has_machine_name: false,
-            machine_name_id: 0u64
-        }
+        make_located_refusal(|verdict|::REASON_VIOLATION, |verdict|::SITE_MACHINE, 3u64, 5u64, 101u64, |examination_and_diagnostics|::CONSTRUCT_OPERATION, 0u8),
+        make_located_refusal(
+            |verdict|::REASON_UNSUPPORTED,
+            |verdict|::SITE_MACHINE,
+            3u64,
+            5u64,
+            102u64,
+            |examination_and_diagnostics|::CONSTRUCT_OPERATION,
+            0u8
+        )
     ];
     mutable further_out: [|verdict|::Refusal; 4];
     let folded: |examination_and_diagnostics|::DischargeRefusalResult = |examination_and_diagnostics|::fold_discharge_refusals(
         @roster[..],
         @origins[..],
-        primary_cc,
+        primary_conservation,
         true,
         true,
         @extras[..],
@@ -677,58 +761,28 @@ public machine test_conclude_examination_precedence_windows_and_sync()
         10u64
     );
     assert_true(unique_call.kind == |examination_and_diagnostics|::SELECTED_CALL_LOCAL && unique_call.local_machine == 100u64);
-    let ambiguous_call: |examination_and_diagnostics|::SelectedCallResult = |examination_and_diagnostics|::resolve_sync_boundary(
-        @providers[..],
-        @boundary_rows[..],
-        20u64
-    );
-    assert_true(ambiguous_call.kind == |examination_and_diagnostics|::SELECTED_CALL_PENDING_PROVIDER);
-    let missing_call: |examination_and_diagnostics|::SelectedCallResult = |examination_and_diagnostics|::resolve_sync_boundary(
-        @providers[..],
-        @boundary_rows[..],
-        30u64
-    );
-    assert_true(missing_call.kind == |examination_and_diagnostics|::SELECTED_CALL_NONE);
+    assert_true(|examination_and_diagnostics|::resolve_sync_boundary(@providers[..], @boundary_rows[..], 20u64).kind == |examination_and_diagnostics|::SELECTED_CALL_PENDING_PROVIDER);
+    assert_true(|examination_and_diagnostics|::resolve_sync_boundary(@providers[..], @boundary_rows[..], 30u64).kind == |examination_and_diagnostics|::SELECTED_CALL_NONE);
 
-    let roster: [|examination_and_diagnostics|::MachineRosterRow; 1] = [|examination_and_diagnostics|::MachineRosterRow { machine: 1u64, has_name: true, machine_name_id: 1u64, declared_span: make_span(1u64, 1u64, 10u64) }];
+    let roster: [|examination_and_diagnostics|::MachineRosterRow; 1] = [make_roster_row(1u64, 1u64, 1u64, 1u64, 10u64)];
     let origins: [|examination_and_diagnostics|::ConstructOriginRow; 3] = [
-        |examination_and_diagnostics|::ConstructOriginRow {
-            machine: 1u64,
-            construct_kind: |examination_and_diagnostics|::CONSTRUCT_OBLIGATION,
-            construct_id: 50u64,
-            origin: make_authored_origin(1u64, 10u64, 20u64)
-        },
-        |examination_and_diagnostics|::ConstructOriginRow {
-            machine: 1u64,
-            construct_kind: |examination_and_diagnostics|::CONSTRUCT_OPERATION,
-            construct_id: 60u64,
-            origin: make_authored_origin(1u64, 30u64, 40u64)
-        },
-        |examination_and_diagnostics|::ConstructOriginRow {
-            machine: 1u64,
-            construct_kind: |examination_and_diagnostics|::CONSTRUCT_OPERATION,
-            construct_id: 61u64,
-            origin: make_authored_origin(1u64, 50u64, 60u64)
-        }
+        make_origin_row(1u64, |examination_and_diagnostics|::CONSTRUCT_OBLIGATION, 50u64, make_authored_origin(1u64, 10u64, 20u64)),
+        make_origin_row(1u64, |examination_and_diagnostics|::CONSTRUCT_OPERATION, 60u64, make_authored_origin(1u64, 30u64, 40u64)),
+        make_origin_row(1u64, |examination_and_diagnostics|::CONSTRUCT_OPERATION, 61u64, make_authored_origin(1u64, 50u64, 60u64))
     ];
 
     // Two failing window consumption points sharing opened_by == 50 must deduplicate to 1 unproved obligation.
-    let headers_window: [|examination_and_diagnostics|::MachineDischargeHeader; 1] = [|examination_and_diagnostics|::MachineDischargeHeader { machine: 1u64, is_requirement: false, has_tables: true, has_sources: true, expected_obligations: 0u64, verdicts_start: 0u64, verdicts_count: 0u64, windows_start: 0u64, windows_count: 2u64, conflicts_start: 0u64, conflicts_count: 0u64, uses_start: 0u64, uses_count: 0u64 }];
+    let headers_window: [|examination_and_diagnostics|::MachineDischargeHeader; 1] = [make_discharge_header(1u64, 0u64, 0u64, 2u64)];
     let empty_verdicts: [|examination_and_diagnostics|::MachineObligationVerdictRow; 0] = [];
-    let unproved_refusal: |examination_and_diagnostics|::LocatedRefusal = |examination_and_diagnostics|::LocatedRefusal {
-        refusal: |verdict|::Refusal {
-            reason: |examination_and_diagnostics|::REASON_UNPROVED,
-            site_kind: |verdict|::SITE_MACHINE,
-            machine: 1u64,
-            construct: 50u64,
-            detail_code: 1u64
-        },
-        construct_kind: |examination_and_diagnostics|::CONSTRUCT_OBLIGATION,
-        payload_tag: |examination_and_diagnostics|::UNPROVED_CAUSE_NO_DERIVATION,
-        span: |examination_and_diagnostics|::empty_span(),
-        has_machine_name: false,
-        machine_name_id: 0u64
-    };
+    let unproved_refusal: |examination_and_diagnostics|::LocatedRefusal = make_located_refusal(
+        |examination_and_diagnostics|::REASON_UNPROVED,
+        |verdict|::SITE_MACHINE,
+        1u64,
+        50u64,
+        1u64,
+        |examination_and_diagnostics|::CONSTRUCT_OBLIGATION,
+        |examination_and_diagnostics|::UNPROVED_CAUSE_NO_DERIVATION
+    );
     let window_rows: [|examination_and_diagnostics|::MachineWindowRow; 2] = [
         |examination_and_diagnostics|::MachineWindowRow {
             machine: 1u64,
@@ -751,173 +805,107 @@ public machine test_conclude_examination_precedence_windows_and_sync()
             at_construct_id: 61u64
         }
     ];
-    let empty_conflicts: [|examination_and_diagnostics|::MachineConflictRow; 0] = [];
-    let empty_uses: [|examination_and_diagnostics|::MachineUseRow; 0] = [];
-    let no_sync_failure: |examination_and_diagnostics|::SyncFailureInput = |examination_and_diagnostics|::SyncFailureInput {
-        cause: |examination_and_diagnostics|::PROGRESS_OK,
-        machine: 0u64,
-        operation_id: 0u64,
-        detail_code: 0u64
-    };
-    mutable reported_scratch: [u64; 4];
-    mutable unproved_scratch: [|verdict|::UnprovedObligation; 4];
-    mutable filtered_unproved_out: [|verdict|::UnprovedObligation; 4];
-    mutable unsupported_scratch: [|verdict|::UnsupportedEntry; 4];
-    mutable further_out: [|verdict|::Refusal; 4];
+    let empty_headers: [|examination_and_diagnostics|::MachineDischargeHeader; 0] = [];
+    let empty_windows: [|examination_and_diagnostics|::MachineWindowRow; 0] = [];
+    mutable scratch: ConcludeScratch;
 
-    let dedup_result: |examination_and_diagnostics|::ConcludeResult = |examination_and_diagnostics|::conclude_examination(
+    let deduplicated_result: |examination_and_diagnostics|::ConcludeResult = run_conclude_selected(
         @roster[..],
         @origins[..],
         @headers_window[..],
         @empty_verdicts[..],
         @window_rows[..],
-        @empty_conflicts[..],
-        @empty_uses[..],
-        0u64,
-        |examination_and_diagnostics|::APPLIED_UNDECIDED,
-        |examination_and_diagnostics|::SUBJECT_SELECTED_CLOSURE,
-        no_sync_failure,
+        no_sync_failure(),
         default_clean_gates(),
-        @mutable reported_scratch[..],
-        @mutable unproved_scratch[..],
-        @mutable filtered_unproved_out[..],
-        @mutable unsupported_scratch[..],
-        @mutable further_out[..]
+        @mutable scratch
     );
-    assert_true(dedup_result.summary.outcome == |verdict|::VERDICT_REJECTED && dedup_result.kept_unproved_count == 1u64);
+    assert_true(deduplicated_result.summary.outcome == |verdict|::VERDICT_REJECTED && deduplicated_result.kept_unproved_count == 1u64);
 
     // Accepted SelectedClosure with 0 generic binders emits seals; GenericFormOrWitness does not!
-    let empty_headers: [|examination_and_diagnostics|::MachineDischargeHeader; 0] = [];
-    let empty_windows: [|examination_and_diagnostics|::MachineWindowRow; 0] = [];
-    let accepted_selected: |examination_and_diagnostics|::ConcludeResult = |examination_and_diagnostics|::conclude_examination(
+    let accepted_selected: |examination_and_diagnostics|::ConcludeResult = run_conclude_selected(
         @roster[..],
         @origins[..],
         @empty_headers[..],
         @empty_verdicts[..],
         @empty_windows[..],
-        @empty_conflicts[..],
-        @empty_uses[..],
-        0u64,
-        |examination_and_diagnostics|::APPLIED_UNDECIDED,
-        |examination_and_diagnostics|::SUBJECT_SELECTED_CLOSURE,
-        no_sync_failure,
+        no_sync_failure(),
         default_clean_gates(),
-        @mutable reported_scratch[..],
-        @mutable unproved_scratch[..],
-        @mutable filtered_unproved_out[..],
-        @mutable unsupported_scratch[..],
-        @mutable further_out[..]
+        @mutable scratch
     );
     assert_true(accepted_selected.summary.outcome == |verdict|::VERDICT_ACCEPTED && accepted_selected.emit_operation_seals);
 
-    let accepted_witness: |examination_and_diagnostics|::ConcludeResult = |examination_and_diagnostics|::conclude_examination(
+    let accepted_witness: |examination_and_diagnostics|::ConcludeResult = run_conclude_with_limits(
         @roster[..],
         @origins[..],
         @empty_headers[..],
         @empty_verdicts[..],
         @empty_windows[..],
-        @empty_conflicts[..],
-        @empty_uses[..],
-        0u64,
         |examination_and_diagnostics|::APPLIED_OWN_CHECK_FORMS,
         |examination_and_diagnostics|::SUBJECT_GENERIC_FORM_OR_WITNESS,
-        no_sync_failure,
+        no_sync_failure(),
         default_clean_gates(),
-        @mutable reported_scratch[..],
-        @mutable unproved_scratch[..],
-        @mutable filtered_unproved_out[..],
-        @mutable unsupported_scratch[..],
-        @mutable further_out[..]
+        4u64,
+        4u64,
+        @mutable scratch
     );
     assert_true(accepted_witness.summary.outcome == |verdict|::VERDICT_ACCEPTED && !accepted_witness.emit_operation_seals);
 
     // Synchronization deadlock turns into Violation rejection.
-    let deadlock_result: |examination_and_diagnostics|::ConcludeResult = |examination_and_diagnostics|::conclude_examination(
+    let deadlock_sync: |examination_and_diagnostics|::SyncFailureInput = |examination_and_diagnostics|::SyncFailureInput {
+        cause: |examination_and_diagnostics|::PROGRESS_DEADLOCK,
+        machine: 1u64,
+        operation_id: 60u64,
+        detail_code: 99u64
+    };
+    let deadlock_result: |examination_and_diagnostics|::ConcludeResult = run_conclude_selected(
         @roster[..],
         @origins[..],
         @empty_headers[..],
         @empty_verdicts[..],
         @empty_windows[..],
-        @empty_conflicts[..],
-        @empty_uses[..],
-        0u64,
-        |examination_and_diagnostics|::APPLIED_UNDECIDED,
-        |examination_and_diagnostics|::SUBJECT_SELECTED_CLOSURE,
-        |examination_and_diagnostics|::SyncFailureInput {
-            cause: |examination_and_diagnostics|::PROGRESS_DEADLOCK,
-            machine: 1u64,
-            operation_id: 60u64,
-            detail_code: 99u64
-        },
+        deadlock_sync,
         default_clean_gates(),
-        @mutable reported_scratch[..],
-        @mutable unproved_scratch[..],
-        @mutable filtered_unproved_out[..],
-        @mutable unsupported_scratch[..],
-        @mutable further_out[..]
+        @mutable scratch
     );
     assert_true(deadlock_result.summary.outcome == |verdict|::VERDICT_REJECTED && deadlock_result.summary.violations_count == 1u64);
 
     // Static-contract refusal alongside incomplete unproved obligations (#24021):
     // Positive twin: clean static contracts keep VERDICT_INCOMPLETE.
-    let incomplete_headers: [|examination_and_diagnostics|::MachineDischargeHeader; 1] = [|examination_and_diagnostics|::MachineDischargeHeader { machine: 1u64, is_requirement: false, has_tables: true, has_sources: true, expected_obligations: 1u64, verdicts_start: 0u64, verdicts_count: 1u64, windows_start: 0u64, windows_count: 0u64, conflicts_start: 0u64, conflicts_count: 0u64, uses_start: 0u64, uses_count: 0u64 }];
-    let incomplete_verdicts: [|examination_and_diagnostics|::MachineObligationVerdictRow; 1] = [|examination_and_diagnostics|::MachineObligationVerdictRow { machine: 1u64, obligation_id: 50u64, ok: false, refusal: |examination_and_diagnostics|::LocatedRefusal { refusal: |verdict|::Refusal { reason: |examination_and_diagnostics|::REASON_UNPROVED, site_kind: |verdict|::SITE_MACHINE, machine: 1u64, construct: 50u64, detail_code: 0u64 }, construct_kind: |examination_and_diagnostics|::CONSTRUCT_OBLIGATION, payload_tag: |examination_and_diagnostics|::UNPROVED_CAUSE_NO_RULE_FOR_GOAL_FORM, span: |examination_and_diagnostics|::empty_span(), has_machine_name: false, machine_name_id: 0u64 }, cause: |examination_and_diagnostics|::UNPROVED_CAUSE_NO_RULE_FOR_GOAL_FORM, obligation_kind: |examination_and_diagnostics|::OBL_KIND_CALL_REQUIREMENT, published_target: 0u64, proposition_kind: 0u8, has_claim_span: false, claim_span: |examination_and_diagnostics|::empty_span(), has_counterexample: false, starts_with_premises_prefix: false }];
-    let clean_incomplete: |examination_and_diagnostics|::ConcludeResult = |examination_and_diagnostics|::conclude_examination(
+    let incomplete_headers: [|examination_and_diagnostics|::MachineDischargeHeader; 1] = [make_discharge_header(1u64, 1u64, 1u64, 0u64)];
+    let incomplete_verdicts: [|examination_and_diagnostics|::MachineObligationVerdictRow; 1] = [|examination_and_diagnostics|::MachineObligationVerdictRow { machine: 1u64, obligation_id: 50u64, ok: false, refusal: make_located_refusal(|examination_and_diagnostics|::REASON_UNPROVED, |verdict|::SITE_MACHINE, 1u64, 50u64, 0u64, |examination_and_diagnostics|::CONSTRUCT_OBLIGATION, |examination_and_diagnostics|::UNPROVED_CAUSE_NO_RULE_FOR_GOAL_FORM), cause: |examination_and_diagnostics|::UNPROVED_CAUSE_NO_RULE_FOR_GOAL_FORM, obligation_kind: |examination_and_diagnostics|::OBL_KIND_CALL_REQUIREMENT, published_target: 0u64, proposition_kind: 0u8, has_claim_span: false, claim_span: |examination_and_diagnostics|::empty_span(), has_counterexample: false, starts_with_premises_prefix: false }];
+    let clean_incomplete: |examination_and_diagnostics|::ConcludeResult = run_conclude_selected(
         @roster[..],
         @origins[..],
         @incomplete_headers[..],
         @incomplete_verdicts[..],
         @empty_windows[..],
-        @empty_conflicts[..],
-        @empty_uses[..],
-        0u64,
-        |examination_and_diagnostics|::APPLIED_UNDECIDED,
-        |examination_and_diagnostics|::SUBJECT_SELECTED_CLOSURE,
-        no_sync_failure,
+        no_sync_failure(),
         default_clean_gates(),
-        @mutable reported_scratch[..],
-        @mutable unproved_scratch[..],
-        @mutable filtered_unproved_out[..],
-        @mutable unsupported_scratch[..],
-        @mutable further_out[..]
+        @mutable scratch
     );
     assert_true(clean_incomplete.summary.outcome == |verdict|::VERDICT_INCOMPLETE && clean_incomplete.summary.violations_count == 0u64 && clean_incomplete.further_count == 0u64);
 
     // Negative twin 1: static-contract Violation/Unproved promotes Incomplete to Rejected RuleViolation.
     mutable violation_gates: |examination_and_diagnostics|::PublicationGateInput = default_clean_gates();
     violation_gates.static_contracts_ok = false;
-    violation_gates.static_contracts_refusal = |examination_and_diagnostics|::LocatedRefusal {
-        refusal: |verdict|::Refusal {
-            reason: |examination_and_diagnostics|::REASON_UNPROVED,
-            site_kind: |verdict|::SITE_PROGRAM,
-            machine: 0u64,
-            construct: 7u64,
-            detail_code: 33u64
-        },
-        construct_kind: |examination_and_diagnostics|::CONSTRUCT_OBLIGATION,
-        payload_tag: 0u8,
-        span: |examination_and_diagnostics|::empty_span(),
-        has_machine_name: false,
-        machine_name_id: 0u64
-    };
-    let promoted_violation: |examination_and_diagnostics|::ConcludeResult = |examination_and_diagnostics|::conclude_examination(
+    violation_gates.static_contracts_refusal = make_located_refusal(
+        |examination_and_diagnostics|::REASON_UNPROVED,
+        |verdict|::SITE_PROGRAM,
+        0u64,
+        7u64,
+        33u64,
+        |examination_and_diagnostics|::CONSTRUCT_OBLIGATION,
+        0u8
+    );
+    let promoted_violation: |examination_and_diagnostics|::ConcludeResult = run_conclude_selected(
         @roster[..],
         @origins[..],
         @incomplete_headers[..],
         @incomplete_verdicts[..],
         @empty_windows[..],
-        @empty_conflicts[..],
-        @empty_uses[..],
-        0u64,
-        |examination_and_diagnostics|::APPLIED_UNDECIDED,
-        |examination_and_diagnostics|::SUBJECT_SELECTED_CLOSURE,
-        no_sync_failure,
+        no_sync_failure(),
         violation_gates,
-        @mutable reported_scratch[..],
-        @mutable unproved_scratch[..],
-        @mutable filtered_unproved_out[..],
-        @mutable unsupported_scratch[..],
-        @mutable further_out[..]
+        @mutable scratch
     );
     assert_true(promoted_violation.summary.outcome == |verdict|::VERDICT_REJECTED && promoted_violation.summary.violations_count == 1u64 && promoted_violation.summary.primary_machine == 1u64
         && promoted_violation.primary_refusal_kind == |examination_and_diagnostics|::CHECK_REFUSAL_RULE_VIOLATION && promoted_violation.further_count == 0u64);
@@ -925,41 +913,27 @@ public machine test_conclude_examination_precedence_windows_and_sync()
     // Negative twin 2: non-Violation/Unproved static-contract refusal is recorded in further without fabricating a RuleViolation.
     mutable further_gates: |examination_and_diagnostics|::PublicationGateInput = default_clean_gates();
     further_gates.static_contracts_ok = false;
-    further_gates.static_contracts_refusal = |examination_and_diagnostics|::LocatedRefusal {
-        refusal: |verdict|::Refusal {
-            reason: |verdict|::REASON_UNSUPPORTED,
-            site_kind: |verdict|::SITE_MACHINE,
-            machine: 2u64,
-            construct: 9u64,
-            detail_code: 44u64
-        },
-        construct_kind: |examination_and_diagnostics|::CONSTRUCT_OPERATION,
-        payload_tag: 0u8,
-        span: |examination_and_diagnostics|::empty_span(),
-        has_machine_name: false,
-        machine_name_id: 0u64
-    };
-    let recorded_further: |examination_and_diagnostics|::ConcludeResult = |examination_and_diagnostics|::conclude_examination(
+    further_gates.static_contracts_refusal = make_located_refusal(
+        |verdict|::REASON_UNSUPPORTED,
+        |verdict|::SITE_MACHINE,
+        2u64,
+        9u64,
+        44u64,
+        |examination_and_diagnostics|::CONSTRUCT_OPERATION,
+        0u8
+    );
+    let recorded_further: |examination_and_diagnostics|::ConcludeResult = run_conclude_selected(
         @roster[..],
         @origins[..],
         @incomplete_headers[..],
         @incomplete_verdicts[..],
         @empty_windows[..],
-        @empty_conflicts[..],
-        @empty_uses[..],
-        0u64,
-        |examination_and_diagnostics|::APPLIED_UNDECIDED,
-        |examination_and_diagnostics|::SUBJECT_SELECTED_CLOSURE,
-        no_sync_failure,
+        no_sync_failure(),
         further_gates,
-        @mutable reported_scratch[..],
-        @mutable unproved_scratch[..],
-        @mutable filtered_unproved_out[..],
-        @mutable unsupported_scratch[..],
-        @mutable further_out[..]
+        @mutable scratch
     );
     assert_true(recorded_further.summary.outcome == |verdict|::VERDICT_INCOMPLETE && recorded_further.summary.violations_count == 0u64 && recorded_further.further_count == 1u64
-        && further_out[0u64].reason == |verdict|::REASON_UNSUPPORTED && further_out[0u64].machine == 2u64);
+        && scratch.further[0u64].reason == |verdict|::REASON_UNSUPPORTED && scratch.further[0u64].machine == 2u64);
 }
 
 // 6. accepted.rs: two-entry source arm deduplication and full advisory aggregation.
@@ -1005,7 +979,7 @@ public machine test_impossible_authored_arms_and_advisories()
     ).written_count == 0u64);
 
     // Only when both copies are refuted, emit exactly 1 warning.
-    let both_count: |output|::OutputCounts = |examination_and_diagnostics|::filter_impossible_authored_arms(
+    let both_count: |counts|::OutputCounts = |examination_and_diagnostics|::filter_impossible_authored_arms(
         @branches[..],
         @both_impossible[..],
         @mutable excluded_scratch[..],
@@ -1018,7 +992,7 @@ public machine test_impossible_authored_arms_and_advisories()
     let shadowed_patterns: [|examination_and_diagnostics|::ShadowedPatternRow; 1] = [|examination_and_diagnostics|::ShadowedPatternRow { machine: 1u64, arm_span: make_span(1u64, 60u64, 65u64), earlier_span: make_span(1u64, 50u64, 55u64) }];
     mutable advisories_out: [|examination_and_diagnostics|::AdvisoryRecord; 8];
     // Two unreachable diagnostics, one impossible arm, one wildcard and a shadowing pair.
-    let advisories_5: |output|::OutputCounts = |examination_and_diagnostics|::collect_accepted_advisories(
+    let advisories_five: |counts|::OutputCounts = |examination_and_diagnostics|::collect_accepted_advisories(
         @unreachable_statements[..],
         1u64,
         @emitted_out[..],
@@ -1027,8 +1001,8 @@ public machine test_impossible_authored_arms_and_advisories()
         @shadowed_patterns[..],
         @mutable advisories_out[..5]
     );
-    assert_true(advisories_5.written_count == 5u64 && advisories_5.required_count == 6u64);
-    let advisories_6: |output|::OutputCounts = |examination_and_diagnostics|::collect_accepted_advisories(
+    assert_true(advisories_five.written_count == 5u64 && advisories_five.required_count == 6u64);
+    let advisories_six: |counts|::OutputCounts = |examination_and_diagnostics|::collect_accepted_advisories(
         @unreachable_statements[..],
         1u64,
         @emitted_out[..],
@@ -1037,8 +1011,8 @@ public machine test_impossible_authored_arms_and_advisories()
         @shadowed_patterns[..],
         @mutable advisories_out[..6]
     );
-    assert_true(advisories_6.written_count == 6u64 && advisories_6.required_count == 6u64);
-    let advisories_7: |output|::OutputCounts = |examination_and_diagnostics|::collect_accepted_advisories(
+    assert_true(advisories_six.written_count == 6u64 && advisories_six.required_count == 6u64);
+    let advisories_seven: |counts|::OutputCounts = |examination_and_diagnostics|::collect_accepted_advisories(
         @unreachable_statements[..],
         1u64,
         @emitted_out[..],
@@ -1047,7 +1021,7 @@ public machine test_impossible_authored_arms_and_advisories()
         @shadowed_patterns[..],
         @mutable advisories_out[..7]
     );
-    assert_true(advisories_7.written_count == 6u64 && advisories_7.required_count == 6u64);
+    assert_true(advisories_seven.written_count == 6u64 && advisories_seven.required_count == 6u64);
     assert_true(advisories_out[0u64].kind == |examination_and_diagnostics|::ADVISORY_UNREACHABLE_STMT_WARNING);
     assert_true(advisories_out[1u64].kind == |examination_and_diagnostics|::ADVISORY_UNREACHABLE_STMT_NOTE);
     assert_true(advisories_out[2u64].kind == |examination_and_diagnostics|::ADVISORY_IMPOSSIBLE_ARM_WARNING);
@@ -1144,13 +1118,13 @@ public machine test_compilation_judgment_arrivals_and_root_callees()
     crashes? Trap
 {
     let incomplete_arrivals: [|verdict|::UnprovedObligation; 1] = [|verdict|::UnprovedObligation { machine: 1u64, kind: |verdict|::OBL_OTHER, source_obligation: 1u64, published_target: 0u64, is_incomplete: true }];
-    let arrivals_inc: |examination_and_diagnostics|::ArrivalsCheckResult = |examination_and_diagnostics|::check_compilation_arrivals_verdict(
+    let arrivals_incomplete: |examination_and_diagnostics|::ArrivalsCheckResult = |examination_and_diagnostics|::check_compilation_arrivals_verdict(
         |examination_and_diagnostics|::ARRIVALS_OK,
         @incomplete_arrivals[..],
         1u64,
         |examination_and_diagnostics|::empty_located_refusal()
     );
-    assert_true(arrivals_inc.has_terminal && arrivals_inc.verdict.kind == |examination_and_diagnostics|::COMP_VERDICT_INCOMPLETE);
+    assert_true(arrivals_incomplete.has_terminal && arrivals_incomplete.verdict.kind == |examination_and_diagnostics|::COMP_VERDICT_INCOMPLETE);
 
     let arrivals_ok: |examination_and_diagnostics|::ArrivalsCheckResult = |examination_and_diagnostics|::check_compilation_arrivals_verdict(
         |examination_and_diagnostics|::ARRIVALS_OK,
@@ -1160,13 +1134,7 @@ public machine test_compilation_judgment_arrivals_and_root_callees()
     );
     assert_true(!arrivals_ok.has_terminal);
 
-    let accepted_row: |examination_and_diagnostics|::CompilationVerdictRow = |examination_and_diagnostics|::CompilationVerdictRow {
-        kind: |examination_and_diagnostics|::COMP_VERDICT_ACCEPTED,
-        refusal_kind: |examination_and_diagnostics|::COMP_REFUSAL_NONE,
-        refusal_reason: 0u8,
-        detail_code: 0u64,
-        count: 0u64
-    };
+    let accepted_row: |examination_and_diagnostics|::CompilationVerdictRow = accepted_compilation_verdict();
     let form_entries: [|examination_and_diagnostics|::FormVerdictEntry; 1] = [|examination_and_diagnostics|::FormVerdictEntry { form_state: |witnesses|::FORM_EXAMINED, verdict: accepted_row }];
     let witness_verdicts: [|examination_and_diagnostics|::CompilationVerdictRow; 2] = [accepted_row, accepted_row];
     let witness_props: [|examination_and_diagnostics|::PropositionDigestRow; 2] = [
@@ -1210,7 +1178,7 @@ public machine test_compilation_judgment_arrivals_and_root_callees()
     assert_true(verdicts_out[5u64].kind == |examination_and_diagnostics|::COMP_VERDICT_LAWS);
 
     // Negative twin: root importing its own witness helpers short-circuits to a single ForeignIdentity refusal.
-    let bad_root_judgment: |examination_and_diagnostics|::CompilationJudgmentResult = |examination_and_diagnostics|::assemble_compilation_judgment(
+    let invalid_root_judgment: |examination_and_diagnostics|::CompilationJudgmentResult = |examination_and_diagnostics|::assemble_compilation_judgment(
         |examination_and_diagnostics|::COMP_INPUT_PREPARED,
         0u64,
         0u64,
@@ -1229,7 +1197,7 @@ public machine test_compilation_judgment_arrivals_and_root_callees()
         0u64,
         @mutable verdicts_out[..]
     );
-    assert_true(bad_root_judgment.short_circuited && bad_root_judgment.total_verdicts == 1u64);
+    assert_true(invalid_root_judgment.short_circuited && invalid_root_judgment.total_verdicts == 1u64);
     assert_true(verdicts_out[0u64].kind == |examination_and_diagnostics|::COMP_VERDICT_REFUSAL && verdicts_out[0u64].refusal_kind == |examination_and_diagnostics|::COMP_REFUSAL_ELABORATION);
 }
 
@@ -1238,191 +1206,139 @@ public machine test_verdict_examination_and_assembly_fail_closed_on_overflow()
     satisfies ExaminationAndDiagnosticsTests::run
     crashes? Trap
 {
-    let roster: [|examination_and_diagnostics|::MachineRosterRow; 1] = [|examination_and_diagnostics|::MachineRosterRow { machine: 1u64, has_name: true, machine_name_id: 10u64, declared_span: make_span(1u64, 1u64, 10u64) }];
+    let roster: [|examination_and_diagnostics|::MachineRosterRow; 1] = [make_roster_row(1u64, 10u64, 1u64, 1u64, 10u64)];
     let origins: [|examination_and_diagnostics|::ConstructOriginRow; 2] = [
-        |examination_and_diagnostics|::ConstructOriginRow {
-            machine: 1u64,
-            construct_kind: |examination_and_diagnostics|::CONSTRUCT_OPERATION,
-            construct_id: 12u64,
-            origin: make_authored_origin(1u64, 2u64, 8u64)
-        },
-        |examination_and_diagnostics|::ConstructOriginRow {
-            machine: 1u64,
-            construct_kind: |examination_and_diagnostics|::CONSTRUCT_OBLIGATION,
-            construct_id: 77u64,
-            origin: make_authored_origin(1u64, 3u64, 9u64)
-        }
+        make_origin_row(1u64, |examination_and_diagnostics|::CONSTRUCT_OPERATION, 12u64, make_authored_origin(1u64, 2u64, 8u64)),
+        make_origin_row(1u64, |examination_and_diagnostics|::CONSTRUCT_OBLIGATION, 77u64, make_authored_origin(1u64, 3u64, 9u64))
     ];
     let ok_plan: [|examination_and_diagnostics|::AffineMachinePlanRow; 1] = [|examination_and_diagnostics|::evaluate_single_affine_plan(1u64, true, 0u64, 0u64, |examination_and_diagnostics|::AFFINE_PLAN_OK, |examination_and_diagnostics|::empty_located_refusal(), 0u64, 1u64, 0u64, true)];
-    let unsupported_plan: [|examination_and_diagnostics|::AffineMachinePlanRow; 1] = [|examination_and_diagnostics|::AffineMachinePlanRow { machine: 1u64, status: |examination_and_diagnostics|::AFFINE_PLAN_UNSUPPORTED, has_candidates: true, remaining_reference_ends: 0u64, unavailable_start: 0u64, unavailable_count: 0u64, borrowed_header_ends_count: 0u64, has_sources: true, refusal: |examination_and_diagnostics|::LocatedRefusal { refusal: |verdict|::Refusal { reason: |verdict|::REASON_UNSUPPORTED, site_kind: |verdict|::SITE_MACHINE, machine: 1u64, construct: 12u64, detail_code: 5u64 }, construct_kind: |examination_and_diagnostics|::CONSTRUCT_OPERATION, payload_tag: 0u8, span: |examination_and_diagnostics|::empty_span(), has_machine_name: false, machine_name_id: 0u64 } }];
-    let unknown_plan: [|examination_and_diagnostics|::AffineMachinePlanRow; 1] = [|examination_and_diagnostics|::AffineMachinePlanRow { machine: 1u64, status: 99u8, has_candidates: true, remaining_reference_ends: 0u64, unavailable_start: 0u64, unavailable_count: 0u64, borrowed_header_ends_count: 0u64, has_sources: true, refusal: |examination_and_diagnostics|::empty_located_refusal() }];
+    let unsupported_plan: [|examination_and_diagnostics|::AffineMachinePlanRow; 1] = [make_affine_plan_row(1u64, |examination_and_diagnostics|::AFFINE_PLAN_UNSUPPORTED, make_located_refusal(|verdict|::REASON_UNSUPPORTED, |verdict|::SITE_MACHINE, 1u64, 12u64, 5u64, |examination_and_diagnostics|::CONSTRUCT_OPERATION, 0u8))];
+    let unknown_plan: [|examination_and_diagnostics|::AffineMachinePlanRow; 1] = [make_affine_plan_row(1u64, 99u8, |examination_and_diagnostics|::empty_located_refusal())];
     let unavailable_rows: [|examination_and_diagnostics|::AffineUnavailableRow; 1] = [|examination_and_diagnostics|::AffineUnavailableRow { machine: 1u64, site_kind: |examination_and_diagnostics|::UNAVAILABLE_SITE_OPERATION, site_id: 12u64, reason_kind: |examination_and_diagnostics|::UNAVAILABLE_REASON_USE, has_owned_local_name: false, owned_local_name_id: 0u64, detail_code: 9u64 }];
-    mutable unestablished_four: [|examination_and_diagnostics|::UnestablishedDetail; 4];
-    mutable unestablished_zero: [|examination_and_diagnostics|::UnestablishedDetail; 0];
-    mutable borrow_ends_four: [u64; 4];
-    mutable claims_four: [u64; 4];
-    mutable claims_zero: [u64; 0];
-    mutable unsupported_four: [|verdict|::UnsupportedEntry; 4];
-    mutable unsupported_zero: [|verdict|::UnsupportedEntry; 0];
-    mutable further_four: [|verdict|::Refusal; 4];
+    mutable affine_scratch: AffineCheckScratch;
 
     // 1. Affine unavailable buffer overflow fails closed.
-    let unest_overflow: |examination_and_diagnostics|::AffineCheckResult = |examination_and_diagnostics|::check_affine_plans(
+    let unestablished_overflow: |examination_and_diagnostics|::AffineCheckResult = run_affine_plans_with_limits(
         @roster[..],
         @origins[..],
         @ok_plan[..],
         @unavailable_rows[..],
-        @mutable unestablished_zero[..],
-        @mutable borrow_ends_four[..],
-        @mutable claims_four[..],
-        @mutable unsupported_four[..],
-        @mutable further_four[..]
+        0u64,
+        4u64,
+        4u64,
+        @mutable affine_scratch
     );
-    assert_true(!unest_overflow.ok && unest_overflow.verdict.outcome == |verdict|::VERDICT_DEFECT);
+    assert_true(!unestablished_overflow.ok && unestablished_overflow.verdict.outcome == |verdict|::VERDICT_DEFECT);
 
     // 2. Affine unsupported_scratch overflow fails closed instead of accepting.
-    let unsup_overflow: |examination_and_diagnostics|::AffineCheckResult = |examination_and_diagnostics|::check_affine_plans(
+    let unsupported_overflow: |examination_and_diagnostics|::AffineCheckResult = run_affine_plans_with_limits(
         @roster[..],
         @origins[..],
         @unsupported_plan[..],
         @unavailable_rows[..],
-        @mutable unestablished_four[..],
-        @mutable borrow_ends_four[..],
-        @mutable claims_four[..],
-        @mutable unsupported_zero[..],
-        @mutable further_four[..]
+        4u64,
+        4u64,
+        0u64,
+        @mutable affine_scratch
     );
-    assert_true(!unsup_overflow.ok && unsup_overflow.verdict.outcome == |verdict|::VERDICT_DEFECT);
+    assert_true(!unsupported_overflow.ok && unsupported_overflow.verdict.outcome == |verdict|::VERDICT_DEFECT);
 
     // 3. Affine claims output overflow and unknown plan status both fail closed.
-    let claims_overflow: |examination_and_diagnostics|::AffineCheckResult = |examination_and_diagnostics|::check_affine_plans(
+    let claims_overflow: |examination_and_diagnostics|::AffineCheckResult = run_affine_plans_with_limits(
         @roster[..],
         @origins[..],
         @ok_plan[..],
         @unavailable_rows[..],
-        @mutable unestablished_four[..],
-        @mutable borrow_ends_four[..],
-        @mutable claims_zero[..],
-        @mutable unsupported_four[..],
-        @mutable further_four[..]
+        4u64,
+        0u64,
+        4u64,
+        @mutable affine_scratch
     );
     assert_true(!claims_overflow.ok && claims_overflow.verdict.outcome == |verdict|::VERDICT_DEFECT);
 
-    let unknown_status_result: |examination_and_diagnostics|::AffineCheckResult = |examination_and_diagnostics|::check_affine_plans(
+    let unknown_status_result: |examination_and_diagnostics|::AffineCheckResult = run_affine_plans_with_limits(
         @roster[..],
         @origins[..],
         @unknown_plan[..],
         @unavailable_rows[..],
-        @mutable unestablished_four[..],
-        @mutable borrow_ends_four[..],
-        @mutable claims_four[..],
-        @mutable unsupported_four[..],
-        @mutable further_four[..]
+        4u64,
+        4u64,
+        4u64,
+        @mutable affine_scratch
     );
     assert_true(!unknown_status_result.ok && unknown_status_result.verdict.outcome == |verdict|::VERDICT_DEFECT);
 
     // 4. conclude_examination fails closed when unproved_scratch, unsupported_scratch, or sync progress overflows.
-    let headers_one: [|examination_and_diagnostics|::MachineDischargeHeader; 1] = [|examination_and_diagnostics|::MachineDischargeHeader { machine: 1u64, is_requirement: false, has_tables: true, has_sources: true, expected_obligations: 1u64, verdicts_start: 0u64, verdicts_count: 1u64, windows_start: 0u64, windows_count: 0u64, conflicts_start: 0u64, conflicts_count: 0u64, uses_start: 0u64, uses_count: 0u64 }];
-    let unproved_verdict: [|examination_and_diagnostics|::MachineObligationVerdictRow; 1] = [|examination_and_diagnostics|::MachineObligationVerdictRow { machine: 1u64, ok: false, obligation_id: 77u64, obligation_kind: |examination_and_diagnostics|::OBL_KIND_OPERATION_SAFETY, published_target: 0u64, cause: |examination_and_diagnostics|::UNPROVED_CAUSE_NO_DERIVATION, refusal: |examination_and_diagnostics|::LocatedRefusal { refusal: |verdict|::Refusal { reason: |examination_and_diagnostics|::REASON_UNPROVED, site_kind: |verdict|::SITE_MACHINE, machine: 1u64, construct: 77u64, detail_code: 1u64 }, construct_kind: |examination_and_diagnostics|::CONSTRUCT_OBLIGATION, payload_tag: 0u8, span: |examination_and_diagnostics|::empty_span(), has_machine_name: false, machine_name_id: 0u64 },.. }];
-    let unsupported_verdict: [|examination_and_diagnostics|::MachineObligationVerdictRow; 1] = [|examination_and_diagnostics|::MachineObligationVerdictRow { machine: 1u64, ok: false, obligation_id: 77u64, obligation_kind: |examination_and_diagnostics|::OBL_KIND_OPERATION_SAFETY, published_target: 0u64, cause: |examination_and_diagnostics|::UNPROVED_CAUSE_NO_DERIVATION, refusal: |examination_and_diagnostics|::LocatedRefusal { refusal: |verdict|::Refusal { reason: |verdict|::REASON_UNSUPPORTED, site_kind: |verdict|::SITE_MACHINE, machine: 1u64, construct: 77u64, detail_code: 2u64 }, construct_kind: |examination_and_diagnostics|::CONSTRUCT_OBLIGATION, payload_tag: 0u8, span: |examination_and_diagnostics|::empty_span(), has_machine_name: false, machine_name_id: 0u64 },.. }];
+    let headers_one: [|examination_and_diagnostics|::MachineDischargeHeader; 1] = [make_discharge_header(1u64, 1u64, 1u64, 0u64)];
+    let unproved_verdict: [|examination_and_diagnostics|::MachineObligationVerdictRow; 1] = [|examination_and_diagnostics|::MachineObligationVerdictRow { machine: 1u64, ok: false, obligation_id: 77u64, obligation_kind: |examination_and_diagnostics|::OBL_KIND_OPERATION_SAFETY, published_target: 0u64, cause: |examination_and_diagnostics|::UNPROVED_CAUSE_NO_DERIVATION, refusal: make_located_refusal(|examination_and_diagnostics|::REASON_UNPROVED, |verdict|::SITE_MACHINE, 1u64, 77u64, 1u64, |examination_and_diagnostics|::CONSTRUCT_OBLIGATION, 0u8),.. }];
+    let unsupported_verdict: [|examination_and_diagnostics|::MachineObligationVerdictRow; 1] = [|examination_and_diagnostics|::MachineObligationVerdictRow { machine: 1u64, ok: false, obligation_id: 77u64, obligation_kind: |examination_and_diagnostics|::OBL_KIND_OPERATION_SAFETY, published_target: 0u64, cause: |examination_and_diagnostics|::UNPROVED_CAUSE_NO_DERIVATION, refusal: make_located_refusal(|verdict|::REASON_UNSUPPORTED, |verdict|::SITE_MACHINE, 1u64, 77u64, 2u64, |examination_and_diagnostics|::CONSTRUCT_OBLIGATION, 0u8),.. }];
     let empty_headers: [|examination_and_diagnostics|::MachineDischargeHeader; 0] = [];
     let empty_verdicts: [|examination_and_diagnostics|::MachineObligationVerdictRow; 0] = [];
     let empty_windows: [|examination_and_diagnostics|::MachineWindowRow; 0] = [];
-    let empty_conflicts: [|examination_and_diagnostics|::MachineConflictRow; 0] = [];
-    let empty_uses: [|examination_and_diagnostics|::MachineUseRow; 0] = [];
-    let no_sync: |examination_and_diagnostics|::SyncFailureInput = |examination_and_diagnostics|::SyncFailureInput {
-        cause: |examination_and_diagnostics|::PROGRESS_OK,
-        machine: 0u64,
-        operation_id: 0u64,
-        detail_code: 0u64
-    };
-    mutable reported_four: [u64; 4];
-    mutable unproved_four: [|verdict|::UnprovedObligation; 4];
-    mutable unproved_zero: [|verdict|::UnprovedObligation; 0];
-    mutable filtered_four: [|verdict|::UnprovedObligation; 4];
+    mutable conclude_scratch: ConcludeScratch;
 
-    let unproved_overflow_result: |examination_and_diagnostics|::ConcludeResult = |examination_and_diagnostics|::conclude_examination(
+    let unproved_overflow_result: |examination_and_diagnostics|::ConcludeResult = run_conclude_with_limits(
         @roster[..],
         @origins[..],
         @headers_one[..],
         @unproved_verdict[..],
         @empty_windows[..],
-        @empty_conflicts[..],
-        @empty_uses[..],
-        0u64,
         |examination_and_diagnostics|::APPLIED_UNDECIDED,
         |examination_and_diagnostics|::SUBJECT_SELECTED_CLOSURE,
-        no_sync,
+        no_sync_failure(),
         default_clean_gates(),
-        @mutable reported_four[..],
-        @mutable unproved_zero[..],
-        @mutable filtered_four[..],
-        @mutable unsupported_four[..],
-        @mutable further_four[..]
+        0u64,
+        4u64,
+        @mutable conclude_scratch
     );
     assert_true(unproved_overflow_result.summary.outcome == |verdict|::VERDICT_DEFECT);
 
-    let unsup_verdict_overflow_result: |examination_and_diagnostics|::ConcludeResult = |examination_and_diagnostics|::conclude_examination(
+    let unsupported_verdict_overflow: |examination_and_diagnostics|::ConcludeResult = run_conclude_with_limits(
         @roster[..],
         @origins[..],
         @headers_one[..],
         @unsupported_verdict[..],
         @empty_windows[..],
-        @empty_conflicts[..],
-        @empty_uses[..],
-        0u64,
         |examination_and_diagnostics|::APPLIED_UNDECIDED,
         |examination_and_diagnostics|::SUBJECT_SELECTED_CLOSURE,
-        no_sync,
+        no_sync_failure(),
         default_clean_gates(),
-        @mutable reported_four[..],
-        @mutable unproved_four[..],
-        @mutable filtered_four[..],
-        @mutable unsupported_zero[..],
-        @mutable further_four[..]
+        4u64,
+        0u64,
+        @mutable conclude_scratch
     );
-    assert_true(unsup_verdict_overflow_result.summary.outcome == |verdict|::VERDICT_DEFECT);
+    assert_true(unsupported_verdict_overflow.summary.outcome == |verdict|::VERDICT_DEFECT);
 
-    let sync_overflow_result: |examination_and_diagnostics|::ConcludeResult = |examination_and_diagnostics|::conclude_examination(
+    let sync_unproved: |examination_and_diagnostics|::SyncFailureInput = |examination_and_diagnostics|::SyncFailureInput {
+        cause: |examination_and_diagnostics|::PROGRESS_UNPROVED,
+        machine: 1u64,
+        operation_id: 12u64,
+        detail_code: 4u64
+    };
+    let sync_overflow_result: |examination_and_diagnostics|::ConcludeResult = run_conclude_with_limits(
         @roster[..],
         @origins[..],
         @empty_headers[..],
         @empty_verdicts[..],
         @empty_windows[..],
-        @empty_conflicts[..],
-        @empty_uses[..],
-        0u64,
         |examination_and_diagnostics|::APPLIED_UNDECIDED,
         |examination_and_diagnostics|::SUBJECT_SELECTED_CLOSURE,
-        |examination_and_diagnostics|::SyncFailureInput {
-            cause: |examination_and_diagnostics|::PROGRESS_UNPROVED,
-            machine: 1u64,
-            operation_id: 12u64,
-            detail_code: 4u64
-        },
+        sync_unproved,
         default_clean_gates(),
-        @mutable reported_four[..],
-        @mutable unproved_zero[..],
-        @mutable filtered_four[..],
-        @mutable unsupported_four[..],
-        @mutable further_four[..]
+        0u64,
+        4u64,
+        @mutable conclude_scratch
     );
     assert_true(sync_overflow_result.summary.outcome == |verdict|::VERDICT_DEFECT);
 
     // 5. Out-of-bounds witness_index in check_root_callee_links fails closed.
-    let accepted_row: |examination_and_diagnostics|::CompilationVerdictRow = |examination_and_diagnostics|::CompilationVerdictRow {
-        kind: |examination_and_diagnostics|::COMP_VERDICT_ACCEPTED,
-        refusal_kind: |examination_and_diagnostics|::COMP_REFUSAL_NONE,
-        refusal_reason: 0u8,
-        detail_code: 0u64,
-        count: 0u64
-    };
+    let accepted_row: |examination_and_diagnostics|::CompilationVerdictRow = accepted_compilation_verdict();
     let witness_verdicts: [|examination_and_diagnostics|::CompilationVerdictRow; 1] = [accepted_row];
     let props: [|examination_and_diagnostics|::PropositionDigestRow; 1] = [|examination_and_diagnostics|::PropositionDigestRow { valid: true, digest: 1u64 }];
-    let oob_links: [|examination_and_diagnostics|::RootWitnessCalleeLink; 1] = [|examination_and_diagnostics|::RootWitnessCalleeLink { witness_index: 5u64, requirement_machine: 2u64, body_machine: 5u64, header_blocks_count: 0u64, header_has_published_writes: false, header_is_requirement: true, concrete_blocks_count: 1u64, concrete_is_requirement: false, symbol_matches_and_valid: true, decl_identity_matches: true, header_requires_start: 0u64, header_requires_count: 0u64, concrete_requires_start: 0u64, concrete_requires_count: 0u64, header_ensures_start: 0u64, header_ensures_count: 0u64, concrete_ensures_start: 0u64, concrete_ensures_count: 0u64 }];
+    let out_of_bounds_links: [|examination_and_diagnostics|::RootWitnessCalleeLink; 1] = [|examination_and_diagnostics|::RootWitnessCalleeLink { witness_index: 5u64, requirement_machine: 2u64, body_machine: 5u64, header_blocks_count: 0u64, header_has_published_writes: false, header_is_requirement: true, concrete_blocks_count: 1u64, concrete_is_requirement: false, symbol_matches_and_valid: true, decl_identity_matches: true, header_requires_start: 0u64, header_requires_count: 0u64, concrete_requires_start: 0u64, concrete_requires_count: 0u64, header_ensures_start: 0u64, header_ensures_count: 0u64, concrete_ensures_start: 0u64, concrete_ensures_count: 0u64 }];
     let out_of_bounds_link_result: |examination_and_diagnostics|::RootCalleeCheckResult = |examination_and_diagnostics|::check_root_callee_links(
         0u64,
-        @oob_links[..],
+        @out_of_bounds_links[..],
         @witness_verdicts[..],
         @props[..],
         @props[..]
@@ -1439,7 +1355,7 @@ public machine test_verdict_examination_and_assembly_fail_closed_on_overflow()
     let empty_prepared_further: [|examination_and_diagnostics|::LocatedRefusal; 0] = [];
     let empty_exam_further: [|verdict|::Refusal; 0] = [];
     mutable tiny_verdicts_out: [|examination_and_diagnostics|::CompilationVerdictRow; 1];
-    let trunc_judgment: |examination_and_diagnostics|::CompilationJudgmentResult = |examination_and_diagnostics|::assemble_compilation_judgment(
+    let truncated_judgment: |examination_and_diagnostics|::CompilationJudgmentResult = |examination_and_diagnostics|::assemble_compilation_judgment(
         |examination_and_diagnostics|::COMP_INPUT_PREPARED,
         0u64,
         0u64,
@@ -1458,6 +1374,6 @@ public machine test_verdict_examination_and_assembly_fail_closed_on_overflow()
         0u64,
         @mutable tiny_verdicts_out[..]
     );
-    assert_true(trunc_judgment.short_circuited && trunc_judgment.total_verdicts == 1u64);
+    assert_true(truncated_judgment.short_circuited && truncated_judgment.total_verdicts == 1u64);
     assert_true(tiny_verdicts_out[0u64].kind == |examination_and_diagnostics|::COMP_VERDICT_REFUSAL && tiny_verdicts_out[0u64].refusal_kind == |examination_and_diagnostics|::COMP_REFUSAL_ELABORATION);
 }
