@@ -1150,3 +1150,152 @@ public machine test_cfg_const_cap_and_widened_cast_bool_guard_twins()
     |cverdict|::verdict_release(move verdict);
     |lpir|::lowered_program_release(move program);
 }
+
+// Positive + fail-closed negative twins for `proves_return_byte_domain`:
+// mode 0 = positive: machine declaring `-> @[u8] in Utf8` returns `@[u8] in Utf8` parameter -> ADMITTED
+// mode 1 = positive: machine declaring `-> @[u8] in Utf8` returns local alias of `@[u8] in Utf8` parameter -> ADMITTED
+// mode 2 = positive: machine declaring `-> @[u8] in Utf8` returns direct valid UTF-8 byte literal `"abc"` -> ADMITTED
+// mode 3 = negative: machine declaring `-> @[u8] in Utf8` returns unqualified `@[u8]` parameter -> CHECK_REFUSAL_POSTCONDITION
+// mode 4 = negative: machine declaring `-> @[u8] in Utf8` returns subslice (`OP_COLLECTION_WINDOW`) of `@[u8] in Utf8` -> CHECK_REFUSAL_POSTCONDITION
+// mode 5 = negative: machine declaring `-> @[u8] in Utf8` returns `@[u8] in NoNul` (does not imply `ValidUtf8`) -> CHECK_REFUSAL_POSTCONDITION
+// mode 6 = positive: machine declaring `-> @[u8]` (no return byte domain) returns unqualified `@[u8]` parameter -> ADMITTED
+machine build_return_byte_domain_program(
+    program: @mutable |lpir|::LoweredProgram,
+    mode: u8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+
+    let byte_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
+    let shared_bytes: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, byte_slice);
+    let utf8_domain: u32 = 10u32;
+    let nonul_domain: u32 = 11u32;
+    let machine_sym: u32 = 1u32;
+    let param_sym: u32 = 2u32;
+    let alias_sym: u32 = 3u32;
+
+    require_ok(|lowered_types|::ensure_sym_types_capacity(@mutable program.types, 16u64));
+    program.types.symbol_count = 16u64;
+    program.types.publication.symbol_count = 16u32;
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, (utf8_domain - 1u32) as u64, byte_slice);
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, (nonul_domain - 1u32) as u64, byte_slice);
+    // BP_VALID_UTF8 = 1u8, BP_NO_NUL = 2u8
+    _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, (utf8_domain - 1u32) as u64, 1u8);
+    _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, (nonul_domain - 1u32) as u64, 2u8);
+
+    // Machine return domain: Utf8 for modes 0..5, none for mode 6.
+    let machine_return_domain: u32 = match mode != 6u8 {
+        true -> utf8_domain,
+        false -> 0u32
+    };
+    _ = |lowered_types|::set_byte_field_domain(@mutable program.types, (machine_sym - 1u32) as u64, machine_return_domain);
+
+    // Parameter domain: Utf8 for modes 0, 1, 4; NoNul for mode 5; unqualified for modes 2, 3, 6.
+    let param_domain: u32 = match {
+        mode == 0u8 || mode == 1u8 || mode == 4u8 -> utf8_domain,
+        mode == 5u8 -> nonul_domain,
+        _ -> 0u32
+    };
+    _ = |lowered_types|::set_byte_field_domain(@mutable program.types, (param_sym - 1u32) as u64, param_domain);
+    _ = |lowered_types|::set_byte_field_domain(@mutable program.types, (alias_sym - 1u32) as u64, 0u32);
+
+    let param_local: u32 = |lpir|::append_local(program, param_sym, shared_bytes, true, false);
+    let alias_local: u32 = |lpir|::append_local(program, alias_sym, shared_bytes, false, false);
+    let entry_block: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, entry_block);
+    let param_val: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_PARAM, shared_bytes, param_local, 0u32, 0u64);
+
+    let returned_val: u32 = match {
+        mode == 1u8 -> {
+            _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_STORE_LOCAL, |lowered_types|::TYPE_UNIT, alias_local, param_val, 0u64);
+            |lpir|::append_inst(program, entry_block, |lpir|::OP_LOAD_LOCAL, shared_bytes, alias_local, 0u32, 0u64)
+        },
+        mode == 2u8 -> {
+            require_ok(|lpir|::ensure_literal_bytes_len(program, 3u64));
+            let lit_mut: @mutable [u8] = |lpir|::literal_bytes_mut_slice(program);
+            match lit_mut.length >= 3u64 {
+                true -> {
+                    lit_mut[0] = 97u8;
+                    lit_mut[1] = 98u8;
+                    lit_mut[2] = 99u8;
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+            program.literal_count = 3u64;
+            |lpir|::append_inst(program, entry_block, |lpir|::OP_CONST_BYTES, shared_bytes, 0u32, 3u32, 0u64)
+        },
+        mode == 4u8 -> |lpir|::append_inst(program, entry_block, |lpir|::OP_COLLECTION_WINDOW, shared_bytes, param_val, 0u32, 0u64),
+        _ -> param_val
+    };
+
+    |lpir|::set_block_terminator(program, entry_block, |lpir|::TERM_RETURN, returned_val, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(
+        program,
+        |lpir|::LoweredMachine {
+            sym_id: machine_sym,
+            spec_id: 1u32,
+            param_start: 0u32,
+            param_count: 1u32,
+            return_type: shared_bytes,
+            entry_block: entry_block,
+            block_start: 0u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            assembly_verbatim: false
+        }
+    );
+    _ = |lpir|::set_machine_result_lifetime(program, 0u64, true, 1u64);
+}
+
+public machine test_return_byte_domain_membership_twins()
+    satisfies PostconditionProofTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+
+    // Positive twin 0: returning `@[u8] in Utf8` parameter satisfies `-> @[u8] in Utf8`.
+    build_return_byte_domain_program(@mutable program, 0u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Positive twin 1: returning local alias of `@[u8] in Utf8` parameter satisfies `-> @[u8] in Utf8`.
+    build_return_byte_domain_program(@mutable program, 1u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Positive twin 2: returning valid UTF-8 byte literal satisfies `-> @[u8] in Utf8`.
+    build_return_byte_domain_program(@mutable program, 2u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 3: returning unqualified `@[u8]` fails closed on `-> @[u8] in Utf8`.
+    build_return_byte_domain_program(@mutable program, 3u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+
+    // Negative twin 4: subslice (`OP_COLLECTION_WINDOW`) drops `ValidUtf8` -> fails closed.
+    build_return_byte_domain_program(@mutable program, 4u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+
+    // Negative twin 5: `NoNul` does not imply `ValidUtf8` -> fails closed.
+    build_return_byte_domain_program(@mutable program, 5u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+
+    // Positive twin 6: returning unqualified `@[u8]` when no return domain is declared -> ADMITTED.
+    build_return_byte_domain_program(@mutable program, 6u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+}

@@ -1809,8 +1809,9 @@ machine proves_result(
                 value_id,
                 verdict
             );
+            let return_byte_domain_ok: bool8 = proves_return_byte_domain(program, facts, workspace, block_id, block_local_slot, owner - 1u64, value_id, verdict);
             range_ok && upper_parameter_valid && upper_list_ok && sum_list_ok && const_set_ok && bool_guards_ok && excluded_ok && case_disj_ok
-                && guarded_eq_ok && proves_result_lower_bound(
+                && guarded_eq_ok && return_byte_domain_ok && proves_result_lower_bound(
                 program,
                 facts,
                 states,
@@ -1822,6 +1823,69 @@ machine proves_result(
                 value_id,
                 verdict
             )
+        }
+    };
+    outcome
+}
+
+// Verify that a machine declaring a byte-sequence return domain (`-> @[u8] in Domain`
+// or `-> [u8; N] in Domain`, frozen in `byte_field_domains[machine.sym_id - 1]`)
+// actually establishes the domain's byte predicates on the returned value before
+// downstream callers trust `call_return_byte_implies`.
+machine proves_return_byte_domain(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    block_id: u32,
+    block_local_slot: u64,
+    owner_slot: u64,
+    value_id: u32,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool8 {
+    let outcome: bool8 = match owner_slot >= program.machines.length {
+        true -> false,
+        false -> {
+            let owner_machine: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner_slot);
+            let required_mask: u8 = |instruction_shapes|::symbol_byte_domain_mask(facts, owner_machine.sym_id);
+            match required_mask == 0u8 {
+                true -> true,
+                false -> {
+                    let return_carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, owner_machine.return_type);
+                    let carrier_kind: u8 = |lowered_types|::type_kind(@facts.pool, return_carrier);
+                    let is_byte_return: bool8 = (carrier_kind == |lowered_types|::TY_KIND_SLICE || carrier_kind == |lowered_types|::TY_KIND_ARRAY)
+                        && |lowered_types|::type_data_a(@facts.pool, return_carrier) == |lowered_types|::TYPE_U8;
+                    let required: |byte_predicates|::OptBytePredicateSet = |byte_predicates|::bp_set_from_bits(required_mask);
+                    match !is_byte_return {
+                        true -> true,
+                        false ->
+                            match !required.some || value_id == 0u32 {
+                                true -> false,
+                                false -> {
+                                    let init_value: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
+                                    |instruction_shapes|::value_satisfies_byte_predicates(
+                                        program,
+                                        facts,
+                                        workspace,
+                                        verdict,
+                                        block_id,
+                                        block_local_slot,
+                                        value_id,
+                                        required.set
+                                    ) || (init_value != 0u32 && init_value != value_id && |instruction_shapes|::value_satisfies_byte_predicates(
+                                        program,
+                                        facts,
+                                        workspace,
+                                        verdict,
+                                        block_id,
+                                        block_local_slot,
+                                        init_value,
+                                        required.set
+                                    ))
+                                }
+                            }
+                    }
+                }
+            }
         }
     };
     outcome
