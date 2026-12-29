@@ -2878,7 +2878,7 @@ machine drain_worklist(
                                         let value: |flow|::TableLocalData = |flow|::stmt_local_data_get(@tables.statements, local_slot as u64);
                                         // A record-pattern marker precedes one runtime local per projection.
                                         match |semantics|::local_role_is_runtime_binding(value.role) {
-                                            true ->
+                                            true -> {
                                                 |primitives|::bind_runtime_name(
                                                     source,
                                                     @tables.statements.generated_names,
@@ -2887,7 +2887,30 @@ machine drain_worklist(
                                                     scope_symbol,
                                                     slot as u32,
                                                     resolved
-                                                ),
+                                                );
+                                                match value.relevance == |semantics|::RELEVANCE_ERASED && |primitives|::is_ok(resolved) {
+                                                    true -> {
+                                                        let local_sym: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                                                            resolved,
+                                                            scope_symbol,
+                                                            slot as u32,
+                                                            KIND_LOCAL
+                                                        );
+                                                        match local_sym > 0u32 && (local_sym as u64) <= resolved.erased_field.length {
+                                                            true -> {
+                                                                |resolved_syntax_side_table|::mark_cold(
+                                                                    resolved,
+                                                                    |resolved_syntax_side_table|::COLD_ERASED_FIELD,
+                                                                    (local_sym - 1u32) as u64
+                                                                );
+                                                                |resolved_syntax_side_table|::erased_field_set(resolved, (local_sym - 1u32) as u64, true);
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                    },
+                                                    false -> {}
+                                                };
+                                            },
                                             false -> {}
                                         };
                                     },

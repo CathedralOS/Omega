@@ -698,7 +698,7 @@ public machine finish_prep_expr(
                                     };
                                     |prepared_syntax_side_table|::calls_set(prepared, expression_slot, row_w_569);
                                 },
-                                _ ->
+                                _ -> {
                                     |prepare_syntax_contracts_and_call_sites|::prepare_call_expression(
                                         caller,
                                         tables,
@@ -721,7 +721,18 @@ public machine finish_prep_expr(
                                         span_start,
                                         span_end,
                                         prepared
-                                    )
+                                    );
+                                    |conformance_policy_checks|::check_reflection_visitor_call(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        expression_slot,
+                                        value,
+                                        span_start,
+                                        span_end,
+                                        prepared
+                                    );
+                                }
                             };
                             match {
                                 !|prepared_syntax_side_table|::is_ok(prepared) -> |prepared_syntax_side_table|::const_none(),
@@ -1007,7 +1018,33 @@ public machine register_boundary_contract(
     symbol: u32,
     prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) {
-    |prepare_syntax_contracts_and_call_sites|::register_boundary_contract(tables, resolved, requirement, symbol, prepared)
+    |prepare_syntax_contracts_and_call_sites|::register_boundary_contract(tables, resolved, requirement, symbol, prepared);
+    match requirement.clauses.count == 0u32 {
+        true -> |conformance_policy_checks|::record_empty_trait_requires(resolved, symbol, prepared),
+        false -> {}
+    };
+}
+
+public machine record_machine_requires_policy(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    clauses: @|machines|::ClausePage,
+    declaration: |machines|::Machine,
+    machine_sym: u32,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) {
+    |conformance_policy_checks|::check_conformance_requires_refinement(tables, resolved, clauses, declaration, machine_sym, prepared);
+    |conformance_policy_checks|::record_visitor_type_policy(tables, resolved, clauses, declaration, machine_sym, prepared);
+}
+
+public machine record_domain_access_issuers(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    domain_sym: u32,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) {
+    |conformance_policy_checks|::record_domain_access_issuers(tables, resolved, typed, domain_sym, prepared);
 }
 
 public machine prepare_measure(
@@ -1274,7 +1311,8 @@ public machine prepare_predicates(
     indexed: bool8,
     prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) {
-    |prepare_syntax_conformance_and_binders|::prepare_predicates(owner, tables, resolved, typed, facts, indexed, prepared)
+    |prepare_syntax_conformance_and_binders|::prepare_predicates(owner, tables, resolved, typed, facts, indexed, prepared);
+    |conformance_policy_checks|::record_domain_access_issuers(tables, resolved, typed, owner, prepared);
 }
 
 public machine prepare_machine_body(
@@ -1288,6 +1326,7 @@ public machine prepare_machine_body(
 ) {
     |ps_body|::prepare_machine_body(tables, resolved, typed, clauses, declaration, machine_sym, prepared);
     |conformance_policy_checks|::check_conformance_requires_refinement(tables, resolved, clauses, declaration, machine_sym, prepared);
+    |conformance_policy_checks|::record_visitor_type_policy(tables, resolved, clauses, declaration, machine_sym, prepared);
 }
 
 public machine close_applications(
@@ -1295,5 +1334,6 @@ public machine close_applications(
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) {
-    |ps_body|::close_applications(resolved, typed, prepared)
+    |ps_body|::close_applications(resolved, typed, prepared);
+    |conformance_policy_checks|::check_all_conformance_requires_refinements(resolved, prepared);
 }

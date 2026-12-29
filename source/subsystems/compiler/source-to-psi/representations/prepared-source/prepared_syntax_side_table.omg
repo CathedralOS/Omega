@@ -349,6 +349,22 @@ public data PreparedExtent [copy] {
 // Reusable Stage 04 expression/statement worklist entry stored inside
 // `PreparedSyntaxSideTable` so per-machine/per-predicate/per-const calls
 // never allocate or zero a 10 KiB stack frame.
+// Authorized issuer route (`owner_sym` = domain or custom AccessPolicy conformance symbol,
+// `route_sym` = authorized machine or trait requirement symbol).
+public data DomainIssuerRoute [copy] {
+    owner_sym: u32;
+    route_sym: u32;
+}
+
+// Summarized `requires` type-condition policy for a reflection callback machine:
+// 13-bit mask over scalar types (`bool8, u8..u128, i8..i128, f32, f64`).
+public data VisitorTypePolicy [copy] {
+    machine_sym: u32;
+    scalar_mask: u16;
+    has_type_req: bool8;
+    has_other_req: bool8;
+}
+
 public data PreparedWorkItem [copy] {
     kind: u8;
     require_const: bool8;
@@ -415,6 +431,8 @@ public data PreparedSyntaxSideTable [linear] {
     sym_lifetime_param_count: |dynamic_buffer|::DynamicBuffer<u32>;
     sym_flags: |dynamic_buffer|::DynamicBuffer<u8>;
     spec_hashes: |dynamic_buffer|::DynamicBuffer<u64>;
+    domain_issuer_routes: |dynamic_buffer|::DynamicBuffer<DomainIssuerRoute>;
+    visitor_type_policies: |dynamic_buffer|::DynamicBuffer<VisitorTypePolicy>;
 }
 
 public data PreparedCreateOutcome {
@@ -930,76 +948,92 @@ public machine prepared_syntax_side_table_create(
                             release_prepared_lower_columns(move lower_columns);
                             PreparedCreateOutcome::Failed
                         },
-                        SpecTableOutcome::Ok { specs } -> {
-                            let { quad0, quad1, quad2 } = move lower_columns;
-                            let { quad3, quad4, quad5, pair6 } = move upper_columns;
-                            let {
-                                first as closed_calls,
-                                second as expr_const,
-                                third as calls,
-                                fourth as prep_work_items
-                            } = move quad0;
-                            let {
-                                first as machine_work_items,
-                                second as bodies,
-                                third as open_calls,
-                                fourth as open_call_first
-                            } = move quad1;
-                            let {
-                                first as open_call_last,
-                                second as open_call_next,
-                                third as open_arguments,
-                                fourth as closed_call_buckets
-                            } = move quad2;
-                            let {
-                                first as sym_const,
-                                second as aggregate_operands,
-                                third as sym_field_offset,
-                                fourth as sym_field_count
-                            } = move quad3;
-                            let {
-                                first as const_eval_state,
-                                second as sym_param_count,
-                                third as sym_generic_param_count,
-                                fourth as runtime_formals
-                            } = move quad4;
-                            let {
-                                first as runtime_value_binder,
-                                second as forwarded_callback,
-                                third as sym_enclosing_generic_param_count,
-                                fourth as sym_lifetime_param_count
-                            } = move quad5;
-                            let { first as sym_flags, second as spec_hashes } = move pair6;
-                            PreparedCreateOutcome::Ok {
-                                prepared: PreparedSyntaxSideTable {
-                                    closed_calls: move closed_calls,
-                                    expr_const: move expr_const,
-                                    calls: move calls,
-                                    prep_work_items: move prep_work_items,
-                                    machine_work_items: move machine_work_items,
-                                    bodies: move bodies,
-                                    open_calls: move open_calls,
-                                    open_call_first: move open_call_first,
-                                    open_call_last: move open_call_last,
-                                    open_call_next: move open_call_next,
-                                    open_arguments: move open_arguments,
-                                    closed_call_buckets: move closed_call_buckets,
-                                    sym_const: move sym_const,
-                                    aggregate_operands: move aggregate_operands,
-                                    sym_field_offset: move sym_field_offset,
-                                    sym_field_count: move sym_field_count,
-                                    specs: move specs,
-                                    const_eval_state: move const_eval_state,
-                                    sym_param_count: move sym_param_count,
-                                    sym_generic_param_count: move sym_generic_param_count,
-                                    runtime_formals: move runtime_formals,
-                                    runtime_value_binder: move runtime_value_binder,
-                                    forwarded_callback: move forwarded_callback,
-                                    sym_enclosing_generic_param_count: move sym_enclosing_generic_param_count,
-                                    sym_lifetime_param_count: move sym_lifetime_param_count,
-                                    sym_flags: move sym_flags,
-                                    spec_hashes: move spec_hashes,
-                                    ..
+                        SpecTableOutcome::Ok { specs } ->
+                            match allocate_buffer_pair::<DomainIssuerRoute,
+                        VisitorTypePolicy>() {
+                            BufferPairOutcome::Failed -> {
+                                specialization_table_release(move specs);
+                                release_prepared_upper_columns(move upper_columns);
+                                release_prepared_lower_columns(move lower_columns);
+                                PreparedCreateOutcome::Failed
+                            },
+                            BufferPairOutcome::Ok { pair as policy_pair } -> {
+                                let {
+                                    first as domain_issuer_routes,
+                                    second as visitor_type_policies
+                                } = move policy_pair;
+                                let { quad0, quad1, quad2 } = move lower_columns;
+                                let { quad3, quad4, quad5, pair6 } = move upper_columns;
+                                let {
+                                    first as closed_calls,
+                                    second as expr_const,
+                                    third as calls,
+                                    fourth as prep_work_items
+                                } = move quad0;
+                                let {
+                                    first as machine_work_items,
+                                    second as bodies,
+                                    third as open_calls,
+                                    fourth as open_call_first
+                                } = move quad1;
+                                let {
+                                    first as open_call_last,
+                                    second as open_call_next,
+                                    third as open_arguments,
+                                    fourth as closed_call_buckets
+                                } = move quad2;
+                                let {
+                                    first as sym_const,
+                                    second as aggregate_operands,
+                                    third as sym_field_offset,
+                                    fourth as sym_field_count
+                                } = move quad3;
+                                let {
+                                    first as const_eval_state,
+                                    second as sym_param_count,
+                                    third as sym_generic_param_count,
+                                    fourth as runtime_formals
+                                } = move quad4;
+                                let {
+                                    first as runtime_value_binder,
+                                    second as forwarded_callback,
+                                    third as sym_enclosing_generic_param_count,
+                                    fourth as sym_lifetime_param_count
+                                } = move quad5;
+                                let { first as sym_flags, second as spec_hashes } = move pair6;
+                                PreparedCreateOutcome::Ok {
+                                    prepared: PreparedSyntaxSideTable {
+                                        closed_calls: move closed_calls,
+                                        expr_const: move expr_const,
+                                        calls: move calls,
+                                        prep_work_items: move prep_work_items,
+                                        machine_work_items: move machine_work_items,
+                                        bodies: move bodies,
+                                        open_calls: move open_calls,
+                                        open_call_first: move open_call_first,
+                                        open_call_last: move open_call_last,
+                                        open_call_next: move open_call_next,
+                                        open_arguments: move open_arguments,
+                                        closed_call_buckets: move closed_call_buckets,
+                                        sym_const: move sym_const,
+                                        aggregate_operands: move aggregate_operands,
+                                        sym_field_offset: move sym_field_offset,
+                                        sym_field_count: move sym_field_count,
+                                        specs: move specs,
+                                        const_eval_state: move const_eval_state,
+                                        sym_param_count: move sym_param_count,
+                                        sym_generic_param_count: move sym_generic_param_count,
+                                        runtime_formals: move runtime_formals,
+                                        runtime_value_binder: move runtime_value_binder,
+                                        forwarded_callback: move forwarded_callback,
+                                        sym_enclosing_generic_param_count: move sym_enclosing_generic_param_count,
+                                        sym_lifetime_param_count: move sym_lifetime_param_count,
+                                        sym_flags: move sym_flags,
+                                        spec_hashes: move spec_hashes,
+                                        domain_issuer_routes: move domain_issuer_routes,
+                                        visitor_type_policies: move visitor_type_policies,
+                                        ..
+                                    }
                                 }
                             }
                         }
@@ -1042,9 +1076,13 @@ public machine prepared_syntax_side_table_release(
         sym_lifetime_param_count,
         sym_flags,
         spec_hashes,
+        domain_issuer_routes,
+        visitor_type_policies,
         ..
     } = move prepared;
     specialization_table_release(move specs);
+    |dynamic_buffer|::release::<VisitorTypePolicy>(move visitor_type_policies);
+    |dynamic_buffer|::release::<DomainIssuerRoute>(move domain_issuer_routes);
     |dynamic_buffer|::release::<u64>(move spec_hashes);
     |dynamic_buffer|::release::<u8>(move sym_flags);
     |dynamic_buffer|::release::<u32>(move sym_lifetime_param_count);
@@ -1615,6 +1653,8 @@ machine init_prepared_side_table_with_extent(
             };
         }
     };
+    |dynamic_buffer|::clear::<DomainIssuerRoute>(@mutable prepared.domain_issuer_routes);
+    |dynamic_buffer|::clear::<VisitorTypePolicy>(@mutable prepared.visitor_type_policies);
     |record_layouts|::reset(@mutable prepared.record_plans);
     prepared.sym_dirty = 0u32;
     prepared.aggregate_operand_count = 0;
@@ -4546,4 +4586,128 @@ public machine spec_hashes_set(
     ensures prepared.spec_hashes.length == old(prepared.spec_hashes.length)
 {
     column_set::<u64>(@mutable prepared.spec_hashes, slot, value);
+}
+
+public machine record_domain_issuer_route(
+    prepared: @mutable PreparedSyntaxSideTable,
+    owner_sym: u32,
+    route_sym: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match owner_sym != 0u32 && route_sym != 0u32 && is_ok(prepared) {
+        false -> {},
+        true -> {
+            match |dynamic_buffer|::push_in_place::<DomainIssuerRoute>(
+                    @mutable prepared.domain_issuer_routes,
+                    DomainIssuerRoute { owner_sym: owner_sym, route_sym: route_sym }
+                ) {
+                true -> {},
+                false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, owner_sym)
+            };
+        }
+    };
+}
+
+public machine domain_issuer_route_count(
+    prepared: @PreparedSyntaxSideTable
+) -> u64
+    reaches none
+{
+    prepared.domain_issuer_routes.length
+}
+
+public machine domain_issuer_route_get(
+    prepared: @PreparedSyntaxSideTable,
+    index: u64
+) -> DomainIssuerRoute
+    reaches none
+{
+    let rows: @[DomainIssuerRoute] = |dynamic_buffer|::as_slice::<DomainIssuerRoute>(@prepared.domain_issuer_routes);
+    transition index < rows.length {
+        true -> rows[index],
+        false -> DomainIssuerRoute { .. }
+    }
+}
+
+public machine record_visitor_type_policy(
+    prepared: @mutable PreparedSyntaxSideTable,
+    policy: VisitorTypePolicy
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match policy.machine_sym != 0u32 && is_ok(prepared) {
+        false -> {},
+        true -> {
+            let count: u64 = prepared.visitor_type_policies.length;
+            let found_index: u64 = find_slot(|dynamic_buffer|::as_slice::<VisitorTypePolicy>(@prepared.visitor_type_policies), policy.machine_sym, 0u64, count);
+            match found_index < count {
+                true -> {
+                    let rows: @mutable [VisitorTypePolicy] = |dynamic_buffer|::as_mut_slice::<VisitorTypePolicy>(@mutable prepared.visitor_type_policies);
+                    match found_index < rows.length {
+                        true -> {
+                            rows[found_index] = policy;
+                        },
+                        false -> {}
+                    };
+                },
+                false ->
+                    match |dynamic_buffer|::push_in_place::<VisitorTypePolicy>(@mutable prepared.visitor_type_policies, policy) {
+                        true -> {},
+                        false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, policy.machine_sym)
+                    }
+            };
+        }
+    };
+
+    machine find_slot(
+        rows: @[VisitorTypePolicy],
+        machine_sym: u32,
+        cursor: u64,
+        limit: u64
+    ) -> u64
+        requires cursor <= limit && limit <= rows.length
+        terminates by limit - cursor
+    {
+        let outcome: u64 = match cursor == limit {
+            true -> limit,
+            false ->
+                match rows[cursor].machine_sym == machine_sym {
+                    true -> cursor,
+                    false -> find_slot(rows, machine_sym, cursor + 1u64, limit)
+                }
+        };
+        outcome
+    }
+}
+
+public machine find_visitor_type_policy(
+    prepared: @PreparedSyntaxSideTable,
+    machine_sym: u32
+) -> VisitorTypePolicy
+    reaches none
+{
+    let rows: @[VisitorTypePolicy] = |dynamic_buffer|::as_slice::<VisitorTypePolicy>(@prepared.visitor_type_policies);
+    scan(rows, machine_sym, 0u64, rows.length)
+
+    machine scan(
+        rows: @[VisitorTypePolicy],
+        machine_sym: u32,
+        cursor: u64,
+        limit: u64
+    ) -> VisitorTypePolicy
+        requires cursor <= limit && limit <= rows.length
+        terminates by limit - cursor
+        reaches none
+    {
+        let outcome: VisitorTypePolicy = match cursor == limit || machine_sym == 0u32 {
+            true -> VisitorTypePolicy { .. },
+            false ->
+                match rows[cursor].machine_sym == machine_sym {
+                    true -> rows[cursor],
+                    false -> scan(rows, machine_sym, cursor + 1u64, limit)
+                }
+        };
+        outcome
+    }
 }
