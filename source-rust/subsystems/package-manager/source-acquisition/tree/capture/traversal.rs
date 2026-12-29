@@ -10,13 +10,13 @@ use super::traversal_observations::{SourceEntry, SourceEntryKind, SourceTreePoli
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::error::{local_source_changed, too_many_files};
 use crate::source_acquisition::limits::{DEFAULT_BUILD_OUTPUT_DIRECTORY, LocalSourceLimits};
+use crate::source_acquisition::tree::filesystem::{
+    CaptureScopeGuard, IoResultAt, io_error, open_captured_directory,
+    open_captured_directory_with_metadata, retained_directory_handles,
+};
 #[cfg(test)]
 use crate::source_acquisition::tree::filesystem::{
     CapturedEntryObservation, require_unchanged_entry,
-};
-use crate::source_acquisition::tree::filesystem::{
-    IoResultAt, io_error, open_captured_directory, open_captured_directory_with_metadata,
-    retained_directory_handles,
 };
 
 // Bounded cache of open capability directory handles keyed by sorted relative path.
@@ -24,6 +24,7 @@ use crate::source_acquisition::tree::filesystem::{
 pub(super) struct OpenDirectoryHandles {
     root: Arc<CapabilityDirectory>,
     entries: Vec<(PathBuf, Arc<CapabilityDirectory>)>,
+    _scope_guard: CaptureScopeGuard,
 }
 
 impl OpenDirectoryHandles {
@@ -31,9 +32,11 @@ impl OpenDirectoryHandles {
         root_directory: &CapabilityDirectory,
         root_display: &Path,
     ) -> Result<Self, SourceResolveError> {
+        let scope_guard = CaptureScopeGuard::enter();
         Ok(Self {
             root: Arc::new(root_directory.try_clone().at(root_display)?),
             entries: Vec::new(),
+            _scope_guard: scope_guard,
         })
     }
 
@@ -48,7 +51,8 @@ impl OpenDirectoryHandles {
         if let Ok(existing_index) = find_sorted_dir_entry(&self.entries, relative_path) {
             return Ok(Arc::clone(&self.entries[existing_index].1));
         }
-        if self.entries.len() >= retained_directory_handles() {
+        let limit = retained_directory_handles();
+        if self.entries.len() >= limit {
             self.entries.clear();
         }
         let parent = relative_path.parent().unwrap_or(Path::new(""));
@@ -58,6 +62,9 @@ impl OpenDirectoryHandles {
             .expect("nonempty directory relative path");
         let display_path = root_display.join(relative_path);
         let child = open_verified_child(&parent_directory, leaf, &display_path)?;
+        if limit == 0 {
+            return Ok(child);
+        }
         match self.entries.last_mut() {
             None => self
                 .entries

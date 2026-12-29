@@ -1901,3 +1901,165 @@ fn edge_transfer_preserves_structural_observation_case_payload_load() {
         "normalization input must keep the StructuralObservation register"
     );
 }
+
+#[test]
+fn edge_transfer_scalar_reference_forwards_into_continuation_and_non_bridge_fails_closed() {
+    use abstract_operations::AbstractStructuralBinding;
+    use selected_instructions::{
+        SelectedAddressBase, SelectedBlock, SelectedBlockId, SelectedBlockOrigin,
+        SelectedScalarReferenceSource, SelectedStructuralBinding, SelectedStructuralTransport,
+        SelectedSuccessor, SelectedSuccessorRole,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId};
+    use terminal_psi::{StructuralAccess, StructuralArgument};
+
+    let build_function = |origin: SelectedBlockOrigin, role: SelectedSuccessorRole| {
+        let target_block = BlockId::new(2).unwrap();
+        let psi_edge = EdgeId::new(1).unwrap();
+        let parameter_place = PlaceId::new(2).unwrap();
+        let argument_place = PlaceId::new(1).unwrap();
+        let slot = LocalStorageSlotId::StructuralBlockParameter {
+            block: target_block,
+            place: parameter_place,
+        };
+        // Match `edge_transfers/scalar_references.rs`: the bridge materializes
+        // the referent address into a snapshot register (`v1 = CopyI64(v0)`) and
+        // writes `v1` into `destination`, while `v0` remains the edge-transported
+        // `SelectedAddressBase::Register(v0)` metadata on the continuation jump.
+        let bridge_instructions = vec![
+            LOCAL.unsigned(0, 0x1234, 0),
+            LOCAL.with_operands(
+                1,
+                SelectedInstructionKind::CopyI64,
+                vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 1, RegisterOperandAccess::Def),
+                ],
+            ),
+            LOCAL.with_operands(
+                2,
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                vec![op(0, 1, RegisterOperandAccess::Use)],
+            ),
+        ];
+        let continuation_instructions = vec![
+            LOCAL.local_address(3, slot, 0, 2),
+            LOCAL.load64(4, 0, 2, 3),
+            LOCAL.wrap_add(5, 3, 3, 4),
+        ];
+        let virtual_registers = vec![
+            vreg(0, 0, u64_ty()),
+            vreg(1, 1, u64_ty()),
+            vreg(2, 3, u64_ty()),
+            vreg(3, 4, u64_ty()),
+            vreg(4, 5, u64_ty()),
+        ];
+        let mut function =
+            make_view_function(continuation_instructions, virtual_registers, Vec::new(), 4);
+        let return_terminator = function.blocks[0].terminator.clone();
+        let target_instructions = std::mem::take(&mut function.blocks[0].instructions);
+        function.blocks[0].origin = origin;
+        function.blocks[0].instructions = bridge_instructions;
+        function.blocks[0].terminator = SelectedTerminator::Jump {
+            instruction: LOCAL.with_operands(90, SelectedInstructionKind::Jump, Vec::new()),
+            successor: SelectedSuccessor {
+                role,
+                psi_edge: Some(psi_edge),
+                block: SelectedBlockId(1),
+                source_target: target_block,
+                bindings: Vec::new(),
+                structural_bindings: vec![SelectedStructuralBinding {
+                    semantic: AbstractStructuralBinding {
+                        parameter: parameter_place,
+                        argument: StructuralArgument::whole(
+                            argument_place,
+                            StructuralAccess::MutableBorrow,
+                        ),
+                    },
+                    transport: SelectedStructuralTransport::ScalarReference {
+                        base: SelectedAddressBase::Register(VirtualRegisterId(0)),
+                        byte_offset: 0,
+                        source: SelectedScalarReferenceSource::Canonical { codec: 0x102 },
+                        destination: slot,
+                    },
+                    source_indices: Vec::new(),
+                }],
+                structural_case: None,
+                work: Vec::new(),
+            },
+        };
+        function.blocks.push(SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(target_block),
+            instructions: target_instructions,
+            terminator: return_terminator,
+        });
+        std::sync::Arc::make_mut(&mut function.contracts)
+            .local_storage_slots
+            .push(selected_instructions::SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 16,
+                alignment: 8,
+                reason: selected_instructions::StackSlotReason::for_test_slot(slot),
+            });
+        function
+    };
+
+    // Positive: an `EdgeTransfer` bridge has already executed `Store64(slot, 0, v1)`
+    // before its `EdgeTransferContinuation` jump, so the single-predecessor target
+    // block forwards `Load64(FrameAddress(slot, 0))` directly to `v1`.
+    let mut bridge = build_function(
+        SelectedBlockOrigin::EdgeTransfer {
+            edge: EdgeId::new(1).unwrap(),
+            target: BlockId::new(2).unwrap(),
+        },
+        SelectedSuccessorRole::EdgeTransferContinuation,
+    );
+    let mut bridge_cfg = None;
+    assert!(
+        super::forward_local_slot_loads(&mut bridge, &mut bridge_cfg),
+        "EdgeTransfer bridge must forward materialized ScalarReference store into its continuation"
+    );
+    assert!(
+        !bridge.blocks[1]
+            .instructions
+            .iter()
+            .any(|instruction| matches!(instruction.kind, SelectedInstructionKind::Load64 { .. })),
+        "forwarded ScalarReference Load64 must be eliminated"
+    );
+    let bridge_consumer = bridge.blocks[1]
+        .instructions
+        .iter()
+        .find(|instruction| instruction.kind == SelectedInstructionKind::WrappingAddI64)
+        .expect("consumer instruction must remain");
+    assert_eq!(
+        bridge_consumer.operands[0].virtual_register,
+        VirtualRegisterId(1)
+    );
+    assert_eq!(
+        bridge_consumer.operands[1].virtual_register,
+        VirtualRegisterId(1)
+    );
+
+    // Negative: a non-bridge block carrying an unmaterialized structural binding
+    // must fail closed and drop cached stores to `destination`.
+    let mut non_bridge = build_function(
+        SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+        SelectedSuccessorRole::Semantic,
+    );
+    let mut non_bridge_cfg = None;
+    assert!(
+        !super::forward_local_slot_loads(&mut non_bridge, &mut non_bridge_cfg),
+        "non-bridge structural binding must not forward prior stores across the edge"
+    );
+    assert!(
+        non_bridge.blocks[1]
+            .instructions
+            .iter()
+            .any(|instruction| matches!(instruction.kind, SelectedInstructionKind::Load64 { .. })),
+        "non-bridge continuation Load64 must remain intact"
+    );
+}

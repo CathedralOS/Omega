@@ -1086,7 +1086,7 @@ mod tests {
         use terminal_psi::{
             BoundaryCompletion, BoundaryDeclarationRole, ByteSequenceCarrier,
             NominalDeclarationIdentity, StructuralMultiplicity, StructuralParameterDeclaration,
-            StructuralTypeDeclaration,
+            StructuralTypeDeclaration, ThinList,
         };
 
         let integer =
@@ -1211,9 +1211,9 @@ mod tests {
                     structural_type: bytes,
                     multiplicity: StructuralMultiplicity::Unrestricted,
                     access,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
+                    qualifications: ThinList::new(),
+                    projected_qualifications: ThinList::new(),
+                    additional_input_qualifications: ThinList::new(),
                 }],
                 result: BoundaryMachineResult::Scalar(integer(64).into()),
                 result_reference_regions: Vec::new(),

@@ -462,7 +462,11 @@ impl LocalDiscoveryReader {
             .open_subdir(parent_rel)
             .and_then(|parent| parent.open_dir_nofollow(leaf).ok())
             .map(Arc::new);
-        if self.subdirs.len() < retained_directory_handles() {
+        let limit = retained_directory_handles();
+        if self.subdirs.len() > limit {
+            self.subdirs.clear();
+        }
+        if self.subdirs.len() < limit {
             let insert_at = self
                 .subdirs
                 .binary_search_by(|(existing, _)| existing.as_str().cmp(relative_dir))
