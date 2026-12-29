@@ -138,6 +138,7 @@ data SharedFixtureSpec {
     library_sha256s: |text_list|::TextList;
     allows_memset: bool8;
     allows_host_audio: bool8;
+    allows_host_gui: bool8;
     scratch_filesystem: bool8;
     retained_native_image: bool8;
 }
@@ -169,6 +170,7 @@ data WaveSpawnSlot [copy] {
     fixture_active: bool8;
     allows_memset: bool8;
     allows_host_audio: bool8;
+    allows_host_gui: bool8;
     scratch_filesystem: bool8;
     retained_native_image: bool8;
     library_start: u64;
@@ -188,6 +190,7 @@ data WorkerMeta [copy] {
     fixture_active: bool8;
     allows_memset: bool8;
     allows_host_audio: bool8;
+    allows_host_gui: bool8;
     scratch_filesystem: bool8;
     retained_native_image: bool8;
 }
@@ -324,6 +327,7 @@ machine shared_fixture_spec_create(
         library_sha256s: |text_list|::text_list_create(),
         allows_memset: false,
         allows_host_audio: false,
+        allows_host_gui: false,
         scratch_filesystem: false,
         retained_native_image: false
     }
@@ -342,6 +346,7 @@ machine shared_fixture_spec_release(
         library_sha256s,
         allows_memset as _,
         allows_host_audio as _,
+        allows_host_gui as _,
         scratch_filesystem as _,
         retained_native_image as _
     } = move fixture;
@@ -365,6 +370,7 @@ machine shared_fixture_to_prepared(
         library_sha256s: clone_text_list(@fixture.library_sha256s),
         allows_memset: fixture.allows_memset,
         allows_host_audio: fixture.allows_host_audio,
+        allows_host_gui: fixture.allows_host_gui,
         scratch_filesystem: fixture.scratch_filesystem,
         retained_native_image: fixture.retained_native_image
     }
@@ -4468,6 +4474,7 @@ public machine run_sample_gate_cli(
             |foreign_fixture|::HostFixtureKind::DarwinStat -> "darwin_stat",
             |foreign_fixture|::HostFixtureKind::NestedDivision -> "nested_division",
             |foreign_fixture|::HostFixtureKind::HostAudioPlayback -> "host_audio_playback",
+            |foreign_fixture|::HostFixtureKind::HostGui -> "host_gui",
             |foreign_fixture|::HostFixtureKind::NestedRecordBacking -> "nested_record_backing",
             |foreign_fixture|::HostFixtureKind::Memset -> "memset",
             |foreign_fixture|::HostFixtureKind::RetainedMutableBorrow -> "retained_mutable_borrow",
@@ -4816,6 +4823,7 @@ public machine run_sample_gate_cli(
                 |foreign_fixture|::HostFixtureKind::Unknown -> false,
                 |foreign_fixture|::HostFixtureKind::Memset -> true,
                 |foreign_fixture|::HostFixtureKind::RetainedNativeImage -> true,
+                |foreign_fixture|::HostFixtureKind::HostGui -> true,
                 |foreign_fixture|::HostFixtureKind::HostAudioPlayback -> {
                     let is_linux: bool8 = |byte_buffer|::bytes_equal(target_name, "linux_x86_64") || |byte_buffer|::bytes_equal(target_name, "linux_arm64");
                     match !is_linux {
@@ -5109,6 +5117,10 @@ public machine run_sample_gate_cli(
                         },
                         |foreign_fixture|::HostFixtureKind::RetainedNativeImage -> {
                             fixture.retained_native_image = true;
+                            true
+                        },
+                        |foreign_fixture|::HostFixtureKind::HostGui -> {
+                            fixture.allows_host_gui = true;
                             true
                         },
                         |foreign_fixture|::HostFixtureKind::HostAudioPlayback -> {
@@ -5979,6 +5991,7 @@ public machine run_sample_gate_cli(
                     fixture_active: fixture.active,
                     allows_memset: fixture.allows_memset,
                     allows_host_audio: fixture.allows_host_audio,
+                    allows_host_gui: fixture.allows_host_gui,
                     scratch_filesystem: fixture.scratch_filesystem,
                     retained_native_image: fixture.retained_native_image,
                     library_start: library_start,
@@ -6416,6 +6429,7 @@ public machine run_sample_gate_cli(
             document = |json_codec|::json_push_string_field(move document, "host_sha256", |byte_buffer|::buffer_as_bytes(@fixture.host_sha256), true);
             document = |json_codec|::json_push_bool_field(move document, "allows_memset", fixture.allows_memset, true);
             document = |json_codec|::json_push_bool_field(move document, "allows_host_audio", fixture.allows_host_audio, true);
+            document = |json_codec|::json_push_bool_field(move document, "allows_host_gui", fixture.allows_host_gui, true);
             document = |json_codec|::json_push_bool_field(move document, "scratch_filesystem", fixture.scratch_filesystem, true);
             document = |json_codec|::json_push_bool_field(move document, "retained_native_image", fixture.retained_native_image, true);
             document = |json_codec|::json_push_key(move document, "library_paths", true);
@@ -6531,6 +6545,7 @@ public machine run_sample_gate_cli(
             fixture.active = slot.fixture_active;
             fixture.allows_memset = slot.allows_memset;
             fixture.allows_host_audio = slot.allows_host_audio;
+            fixture.allows_host_gui = slot.allows_host_gui;
             fixture.scratch_filesystem = slot.scratch_filesystem;
             fixture.retained_native_image = slot.retained_native_image;
             |byte_buffer|::buffer_append_bytes(@mutable fixture.host_binary, host_binary_bytes);
@@ -6755,6 +6770,7 @@ public machine run_sample_gate_cli(
                 fixture_active: json_field_bool_or_false(bytes, root, "fixture_active"),
                 allows_memset: json_field_bool_or_false(bytes, root, "allows_memset"),
                 allows_host_audio: json_field_bool_or_false(bytes, root, "allows_host_audio"),
+                allows_host_gui: json_field_bool_or_false(bytes, root, "allows_host_gui"),
                 scratch_filesystem: json_field_bool_or_false(bytes, root, "scratch_filesystem"),
                 retained_native_image: json_field_bool_or_false(bytes, root, "retained_native_image")
             };
@@ -6790,6 +6806,7 @@ public machine run_sample_gate_cli(
                     fixture.active = meta.fixture_active;
                     fixture.allows_memset = meta.allows_memset;
                     fixture.allows_host_audio = meta.allows_host_audio;
+                    fixture.allows_host_gui = meta.allows_host_gui;
                     fixture.scratch_filesystem = meta.scratch_filesystem;
                     fixture.retained_native_image = meta.retained_native_image;
                     |byte_buffer|::buffer_append_bytes(@mutable fixture.host_binary, |text_list|::text_list_at(@worker_strings, 13u64));

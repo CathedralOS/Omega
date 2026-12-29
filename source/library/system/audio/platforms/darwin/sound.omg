@@ -36,8 +36,20 @@ boundary trait AppKit {
         blocks?
         reaches |output|::AudioOutput;
 
+    machine find_run_loop_class(
+        name: @[u8; 10]
+    ) -> u64
+        blocks?
+        reaches |output|::AudioOutput;
+
     machine selector(
         name: @[u8; 16]
+    ) -> u64
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine selector_long(
+        name: @[u8; 32]
     ) -> u64
         blocks?
         reaches |output|::AudioOutput;
@@ -70,9 +82,19 @@ boundary trait AppKit {
         blocks?
         reaches |output|::AudioOutput;
 
-    machine pause(
-        duration: u32
-    ) -> i32
+    machine date_since_now(
+        class_id: u64,
+        selector: u64,
+        seconds: f64
+    ) -> u64
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine run_until(
+        run_loop: u64,
+        selector: u64,
+        until_date: u64
+    )
         blocks?
         reaches |output|::AudioOutput;
 }
@@ -114,49 +136,93 @@ machine play_data(
     reaches |output|::AudioOutput
 {
     let name: [u8; 8] = "NSSound\0";
+    let date_name: [u8; 8] = "NSDate\0\0";
+    let run_loop_name: [u8; 10] = "NSRunLoop\0";
     let allocate_name: [u8; 16] = "alloc\0\0\0\0\0\0\0\0\0\0\0";
-    let initial_name: [u8; 16] = "initWithData:\0\0\0";
+    let init_name: [u8; 16] = "initWithData:\0\0\0";
     let play_name: [u8; 16] = "play\0\0\0\0\0\0\0\0\0\0\0\0";
     let state_name: [u8; 16] = "isPlaying\0\0\0\0\0\0\0";
+    let current_run_loop_name: [u8; 16] = "currentRunLoop\0\0";
+    let run_until_name: [u8; 16] = "runUntilDate:\0\0\0";
+    let date_since_now_name: [u8; 32] = "dateWithTimeIntervalSinceNow:\0\0\0";
     let class_id: u64 = blocks? AppKit::find_class(@name);
+    let date_class: u64 = blocks? AppKit::find_class(@date_name);
+    let run_loop_class: u64 = blocks? AppKit::find_run_loop_class(@run_loop_name);
     let allocate: u64 = blocks? AppKit::selector(@allocate_name);
-    let init: u64 = blocks? AppKit::selector(@initial_name);
+    let init: u64 = blocks? AppKit::selector(@init_name);
     let play: u64 = blocks? AppKit::selector(@play_name);
     let playing: u64 = blocks? AppKit::selector(@state_name);
+    let current_run_loop_selector: u64 = blocks? AppKit::selector(@current_run_loop_name);
+    let run_until_selector: u64 = blocks? AppKit::selector(@run_until_name);
+    let date_since_now_selector: u64 = blocks? AppKit::selector_long(@date_since_now_name);
+    let run_loop: u64 = blocks? AppKit::allocate(run_loop_class, current_run_loop_selector);
     let receiver: u64 = blocks? AppKit::allocate(class_id, allocate);
     let sound: u64 = blocks? AppKit::init(receiver, init, data);
-    let outcome: i32 = match sound != 0 {
-        true -> {
-            let started: i8 = blocks? AppKit::state (sound, play);
-            let status: i32 = match started != 0 {
-                true -> blocks? wait_for_completion(sound, playing),
-                false -> -1
-            };
-            blocks? AppKit::release(sound);
-            status
-        },
+    transition sound != 0 {
+        true -> blocks? play_initialized(sound, play, playing, run_loop, run_until_selector, date_class, date_since_now_selector),
         false -> -1
-    };
-    outcome
+    }
 
+    machine play_initialized(
+        sound: u64,
+        play: u64,
+        playing: u64,
+        run_loop: u64,
+        run_until_selector: u64,
+        date_class: u64,
+        date_since_now_selector: u64
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |output|::AudioOutput
+    {
+        let started: i8 = blocks? AppKit::state (sound, play);
+        let status: i32 = match started != 0 {
+            true -> blocks? wait_for_completion(sound, playing, run_loop, run_until_selector, date_class, date_since_now_selector),
+            false -> -1
+        };
+        blocks? AppKit::release(sound);
+        status
+    }
+
+    // NSSound posts end-of-playback notifications onto the thread's run loop;
+    // pump NSRunLoop briefly each tick inside an inner autorelease pool so
+    // `isPlaying` observes completion without accumulating temporary NSDate objects.
     machine wait_for_completion(
         sound: u64,
-        playing: u64
+        playing: u64,
+        run_loop: u64,
+        run_until_selector: u64,
+        date_class: u64,
+        date_since_now_selector: u64
     ) -> i32
         blocks?
         terminates?
         reaches |output|::AudioOutput
     {
         let active: i8 = blocks? AppKit::state (sound, playing);
-        match active != 0 {
-            true -> {
-                _ = blocks? AppKit::pause(5000);
-            },
-            false -> {}
-        };
         transition active != 0 {
-            true -> blocks? wait_for_completion(sound, playing),
+            true -> blocks? pump_and_wait(sound, playing, run_loop, run_until_selector, date_class, date_since_now_selector),
             false -> 0
         }
+    }
+
+    machine pump_and_wait(
+        sound: u64,
+        playing: u64,
+        run_loop: u64,
+        run_until_selector: u64,
+        date_class: u64,
+        date_since_now_selector: u64
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |output|::AudioOutput
+    {
+        let tick_pool: u64 = blocks? AppKit::pool();
+        let until_date: u64 = blocks? AppKit::date_since_now(date_class, date_since_now_selector, 0.005);
+        blocks? AppKit::run_until(run_loop, run_until_selector, until_date);
+        blocks? AppKit::pop(tick_pool);
+        blocks? wait_for_completion(sound, playing, run_loop, run_until_selector, date_class, date_since_now_selector)
     }
 }

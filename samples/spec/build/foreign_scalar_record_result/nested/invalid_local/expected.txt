@@ -1,1 +1,1 @@
-owned storage is used after its value was transferred or consumed in machine `receive`
+unestablished storage: owned storage is used after its value was transferred or consumed

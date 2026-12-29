@@ -78,6 +78,20 @@ pub(super) enum PlatformService {
     Network,
 }
 
+pub(super) fn is_platform_service_reach(
+    module: &TerminalModule,
+    service: ServiceId,
+    platform: PlatformService,
+) -> bool {
+    match platform {
+        PlatformService::Network => matches!(
+            core_role(module, service, BundledFile::CoreNetworkAuthority),
+            Some(CoreVocabulary::NetworkService(_))
+        ),
+        PlatformService::Gui => module.is_core_gui_platform_service(service),
+    }
+}
+
 pub(super) fn admit_platform_services(
     module: &TerminalModule,
     declaration: &BoundaryMachineDeclaration,
@@ -95,12 +109,7 @@ pub(super) fn admit_platform_services(
         ));
     }
     for service in declaration.reach_beyond_owning_supply() {
-        if !matches!(platform, PlatformService::Network)
-            || !matches!(
-                core_role(module, service, BundledFile::CoreNetworkAuthority),
-                Some(CoreVocabulary::NetworkService(_))
-            )
-        {
+        if !is_platform_service_reach(module, service, platform) {
             return Err(TerminalRuntimeError::InvalidProvision(
                 "platform import lacks authority for additional service reach",
             ));

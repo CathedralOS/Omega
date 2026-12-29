@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "cannot prove ensures contract for exit from pick: above(6, gate.threshold)"
+    "cannot prove ensures contract for exit from pick at statement 1: above(6, gate.threshold)"
   ]
 }

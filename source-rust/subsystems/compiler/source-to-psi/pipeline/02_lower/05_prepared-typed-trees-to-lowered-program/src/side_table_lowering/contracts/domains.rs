@@ -267,25 +267,126 @@ pub(in super::super) fn applied_record_predicate(
     definition: &DomainDefinition,
     record: StructuralTypeId,
     carrier: ValueType,
-    arguments: &[u32],
+    arguments: &[super::super::context::CanonicalGenericArg],
 ) -> Checked<Proposition> {
-    let mut scope = ClauseScope::for_data_record(machine, arguments, record);
-    bind_value_parameters_to_record_fields(context, definition.type_parameters, record, &mut scope);
-    scope.type_param_bindings =
-        type_param_bindings_from_type_params(context, definition.type_parameters, arguments);
-    let expected_type_parameters = context
+    use super::super::context::CanonicalGenericArg;
+    use syntax_trees::item::TypeParameterKind;
+    use syntax_trees::types::TypeReferenceNode;
+
+    let parameters = context
         .syntax
         .items
-        .type_parameters(definition.type_parameters)
+        .type_parameters(definition.type_parameters);
+    let index_refs = context
+        .syntax
+        .type_references
+        .type_reference_handles(definition.index_arguments);
+    let parameter_positions: Vec<usize> = if !index_refs.is_empty() {
+        index_refs
+            .iter()
+            .enumerate()
+            .map(|(ordinal, &index_ref)| {
+                if let TypeReferenceNode::Named(name) =
+                    context.syntax.type_references.type_reference(index_ref)
+                    && let Some(found) = parameters.iter().position(|param| {
+                        param.name.as_str(context.syntax) == name.as_str(context.syntax)
+                    })
+                {
+                    found
+                } else {
+                    ordinal
+                }
+            })
+            .collect()
+    } else {
+        (0..parameters.len()).collect()
+    };
+    if parameter_positions.len() != arguments.len() {
+        return Err(super::super::access::unsupported(machine));
+    }
+
+    let mut raw_arguments = vec![0u32; parameters.len()];
+    let mut canonical_const_bindings = Vec::new();
+    for (&param_position, argument) in parameter_positions.iter().zip(arguments.iter()) {
+        let Some(parameter) = parameters.get(param_position) else {
+            return Err(super::super::access::unsupported(machine));
+        };
+        match (&parameter.kind, argument) {
+            (TypeParameterKind::Value { .. }, CanonicalGenericArg::ValueIndex) => {
+                raw_arguments[param_position] = 0;
+            }
+            (TypeParameterKind::Type, CanonicalGenericArg::Raw(raw)) => {
+                raw_arguments[param_position] = *raw;
+            }
+            (
+                TypeParameterKind::Const { type_reference },
+                CanonicalGenericArg::ConstU64(const_value),
+            ) => {
+                let carrier_from_parameter = context
+                    .type_reference_type(*type_reference)
+                    .and_then(|ty| scalar_type_from_type_id(context, ty));
+                let integer_type = match carrier_from_parameter {
+                    Some(ScalarType::Integer(integer_type)) => integer_type,
+                    _ => IntegerType::new(IntegerSign::Unsigned, 64)
+                        .map_err(|_| super::super::access::unsupported(machine))?,
+                };
+                let value_big = if integer_type.sign() == IntegerSign::Signed {
+                    bignum::BigInt::from(*const_value as i64)
+                } else {
+                    bignum::BigInt::from(*const_value)
+                };
+                let term = ScalarTerm::integer_literal(integer_type, value_big)
+                    .map_err(|_| super::super::access::unsupported(machine))?;
+                canonical_const_bindings.push((
+                    Arc::from(parameter.name.as_str(context.syntax)),
+                    term,
+                    ScalarType::Integer(integer_type),
+                ));
+                raw_arguments[param_position] = 0;
+            }
+            (TypeParameterKind::Const { .. }, CanonicalGenericArg::ConstBool(flag)) => {
+                canonical_const_bindings.push((
+                    Arc::from(parameter.name.as_str(context.syntax)),
+                    ScalarTerm::Boolean(*flag),
+                    ScalarType::Boolean,
+                ));
+                raw_arguments[param_position] = 0;
+            }
+            (TypeParameterKind::Const { .. }, CanonicalGenericArg::Raw(raw)) => {
+                raw_arguments[param_position] = *raw;
+            }
+            _ => return Err(super::super::access::unsupported(machine)),
+        }
+    }
+
+    let mut scope = ClauseScope::for_data_record(machine, &raw_arguments, record);
+    bind_value_parameters_to_record_fields(context, definition.type_parameters, record, &mut scope);
+    scope.const_bindings.extend(canonical_const_bindings);
+    for binding in
+        const_bindings_from_type_params(context, definition.type_parameters, &raw_arguments)
+    {
+        if !scope
+            .const_bindings
+            .iter()
+            .any(|(name, _, _)| name == &binding.0)
+        {
+            scope.const_bindings.push(binding);
+        }
+    }
+    scope.type_param_bindings =
+        type_param_bindings_from_type_params(context, definition.type_parameters, &raw_arguments);
+    let expected_type_parameters = parameters
         .iter()
-        .filter(|param| {
-            !matches!(
-                param.kind,
-                syntax_trees::item::TypeParameterKind::Value { .. }
-            )
-        })
+        .filter(|param| matches!(param.kind, TypeParameterKind::Type))
         .count();
-    if scope.type_param_bindings.len() != expected_type_parameters {
+    let all_const_parameters_bound = parameters.iter().all(|param| {
+        !matches!(param.kind, TypeParameterKind::Const { .. })
+            || scope
+                .const_bindings
+                .iter()
+                .any(|(name, _, _)| name.as_ref() == param.name.as_str(context.syntax))
+    });
+    if scope.type_param_bindings.len() != expected_type_parameters || !all_const_parameters_bound {
         return Err(super::super::access::unsupported(machine));
     }
     let mut clauses = Vec::new();

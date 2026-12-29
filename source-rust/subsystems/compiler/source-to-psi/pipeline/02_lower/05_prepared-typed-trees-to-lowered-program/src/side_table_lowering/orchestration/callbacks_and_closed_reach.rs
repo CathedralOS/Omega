@@ -552,6 +552,9 @@ pub(in crate::side_table_lowering) fn core_marker_revision(
         | CoreVocabulary::UnsafeAtom(_)
         | CoreVocabulary::FilesystemService(_)
         | CoreVocabulary::NetworkService(_)
+        | CoreVocabulary::PresentationService(_)
+        | CoreVocabulary::TimeService(_)
+        | CoreVocabulary::NativeImageLoadService
         | CoreVocabulary::StandardInputService
         | CoreVocabulary::StandardOutputService
         | CoreVocabulary::StandardErrorService

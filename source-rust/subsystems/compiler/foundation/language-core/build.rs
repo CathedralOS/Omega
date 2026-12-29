@@ -26,8 +26,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ),
         ("FLOAT_OPERATIONS", &["float", "float_operations.omg"]),
         ("LAYOUT", &["memory", "layout.omg"]),
+        (
+            "NATIVE_EXECUTION_AUTHORITY",
+            &["authority", "native_execution_authority.omg"],
+        ),
         ("NETWORK_AUTHORITY", &["authority", "network_authority.omg"]),
         ("NUMERIC_POLICY", &["numeric", "numeric_policy.omg"]),
+        (
+            "PRESENTATION_AUTHORITY",
+            &["authority", "presentation_authority.omg"],
+        ),
         ("PROCESS_AUTHORITY", &["authority", "process_authority.omg"]),
         ("PROCESS_EXIT", &["process", "process_exit.omg"]),
         (
@@ -41,6 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("RESIDENT", &["memory", "resident.omg"]),
         ("SYNCHRONIZATION", &["concurrency", "synchronization.omg"]),
         ("TASK", &["concurrency", "task.omg"]),
+        ("TIME_AUTHORITY", &["authority", "time_authority.omg"]),
         (
             "UEFI_HANDOFF_TERMINATION",
             &["process", "uefi_handoff_termination.omg"],

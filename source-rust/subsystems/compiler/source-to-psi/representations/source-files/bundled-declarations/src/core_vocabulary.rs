@@ -35,6 +35,12 @@ mod tests {
             .into_iter()
             .map(Core::FilesystemService)
             .chain(NetworkService::ALL.into_iter().map(Core::NetworkService))
+            .chain(
+                PresentationService::ALL
+                    .into_iter()
+                    .map(Core::PresentationService),
+            )
+            .chain(TimeService::ALL.into_iter().map(Core::TimeService))
             .chain([
                 Core::UnsafeService,
                 Core::UnsafeAtom(UnsafeAtom::RawMemoryRead),
