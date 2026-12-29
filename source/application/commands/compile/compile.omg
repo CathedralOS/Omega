@@ -1394,6 +1394,21 @@ machine batch_windows(
     outcome
 }
 
+machine install_batch_directories(
+    slabs: @mutable |build|::BatchStorage,
+    directories: @mutable |directory_inputs|::Scope
+) -> bool8
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+{
+    let installed: bool8 = match slabs.pages in |build|::BatchPages::Build {
+        true -> blocks? |build|::install_directories(@mutable slabs.pages.buffers.directories, directories),
+        false -> true
+    };
+    !installed
+}
+
 machine compile_batch_in_storage(
     artifact: @[u8],
     identity_slots: @mutable [|prefix|::IdentitySlot],
@@ -1428,10 +1443,7 @@ machine compile_batch_in_storage(
         },
         |build|::BatchAllocation::Ready { storage as owned } -> {
             mutable slabs: |build|::BatchStorage = move owned;
-            let directories_failed: bool8 = match slabs.pages in |build|::BatchPages::Build {
-                true -> !(blocks? |build|::install_directories(@mutable slabs.pages.buffers.directories, directories)),
-                false -> false
-            };
+            let directories_failed: bool8 = blocks? install_batch_directories(@mutable slabs, directories);
             let built: |request_outcome|::CompilerRequestOutcome = match directories_failed {
                 true -> {
                     |stderr|::ErrorConsole::write_line("omega: could not open the requested Build directories");
