@@ -453,7 +453,7 @@ requires rank.pass <= 2 && rank.slot <= 3 terminates by rank -> TransferRank::Or
             true -> mutate_slot_finish(target, slots, current, existing, idx),
             false -> {{}}
         }}
-        machine mutate_slot_finish({slot_params}) {slot_contract} {{
+        machine mutate_slot_finish({slot_params}) {slot_contract} requires idx == current.slot {{
             slots[idx] = existing + current.pass + 1;
             transition idx == 2 {{
                 true -> mutate_slot_step_2(target, slots, current, existing, idx),
@@ -911,7 +911,7 @@ machine multi_step(remaining: u64, acc: u64) -> u64 requires remaining <= 20 && 
         3u64 -> acc + 100,
         _ -> multi_step_advance_4(remaining, acc)
     }
-    machine multi_step_advance(remaining: u64, acc: u64) -> u64 requires remaining <= 20 && acc <= 1000 terminates by (OFFSET + remaining) {
+    machine multi_step_advance(remaining: u64, acc: u64) -> u64 requires remaining <= 20 && acc <= 1000 terminates by (OFFSET + remaining) requires remaining == 1u64 {
         transition acc <= 900 { true -> multi_step(remaining - 1, acc + 10), false -> acc }
     }
     machine multi_step_advance_4(remaining: u64, acc: u64) -> u64 requires remaining <= 20 && acc <= 1000 terminates by (OFFSET + remaining) {

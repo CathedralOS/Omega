@@ -464,6 +464,359 @@ pub(crate) fn structural_path_to_segments(
     Some(segments)
 }
 
+fn resolve_segment_path_type(
+    types: &[StructuralTypeDeclaration],
+    root_type: StructuralTypeId,
+    segments: &[Segment],
+) -> Option<StructuralTypeId> {
+    let mut current = root_type;
+    let mut case_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
+    for &segment in segments {
+        match segment {
+            Segment::Field(field_id) => {
+                let fields = match case_fields.take() {
+                    Some(fields) => fields,
+                    None => find_type(types, current)?.shape.direct_fields()?,
+                };
+                let field = fields.iter().find(|candidate| candidate.id == field_id)?;
+                match field.field_type {
+                    StructuralFieldType::Structural(nested) => current = nested,
+                    StructuralFieldType::Scalar(_)
+                    | StructuralFieldType::BoundedInteger(_)
+                    | StructuralFieldType::RefinedScalar(_)
+                    | StructuralFieldType::IeeeFloat(_)
+                    | StructuralFieldType::Atomic(_)
+                    | StructuralFieldType::AtomicBoundedInteger(_)
+                    | StructuralFieldType::ByteSequence(_)
+                    | StructuralFieldType::PredicateByteSequence { .. }
+                    | StructuralFieldType::Erased { .. } => return None,
+                }
+            }
+            Segment::Case(case_id) => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let cases = find_type(types, current)?.shape.sum_cases()?;
+                let case = cases.iter().find(|candidate| candidate.id == case_id)?;
+                case_fields = Some(&case.fields);
+            }
+            Segment::FixedIndex(_) | Segment::RuntimeIndex { .. } | Segment::AnyElement => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                current = match find_type(types, current)?.shape {
+                    StructuralTypeShape::FixedArray { element, .. }
+                    | StructuralTypeShape::ElementView { element, .. } => element,
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::PrimitiveScalar(_)
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::TypeParameter => return None,
+                };
+            }
+            Segment::Referent => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                current = match find_type(types, current)?.shape {
+                    StructuralTypeShape::Reference { referent, .. } => referent,
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::PrimitiveScalar(_)
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::ElementView { .. }
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::FixedArray { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::TypeParameter => return None,
+                };
+            }
+            Segment::Extent
+            | Segment::RepresentationView { .. }
+            | Segment::FixedRange { .. }
+            | Segment::UnknownContents => return None,
+        }
+    }
+    if case_fields.is_some() {
+        return None;
+    }
+    Some(current)
+}
+
+/// Translates a demanded path `tail` rooted at `source_type` into the matching
+/// path rooted at `target_type` when an alias crosses distinct nominal
+/// instantiations (for example, existential package construction or opening
+/// where the same declared fields carry distinct `StructuralFieldId`s).
+/// Fails closed (`false`) if any segment cannot be mapped soundly.
+pub(super) fn translate_alias_tail(
+    types: &[StructuralTypeDeclaration],
+    source_type: StructuralTypeId,
+    target_type: StructuralTypeId,
+    tail: &[Segment],
+    translated_tail: &mut Vec<Segment>,
+) -> bool {
+    translated_tail.clear();
+    let mut current_source = Some(source_type);
+    let mut current_target = Some(target_type);
+    let mut case_fields: Option<(
+        &[terminal_psi::StructuralFieldDeclaration],
+        &[terminal_psi::StructuralFieldDeclaration],
+    )> = None;
+    for (segment_index, &segment) in tail.iter().enumerate() {
+        if current_source.is_some() && current_source == current_target && case_fields.is_none() {
+            translated_tail.extend_from_slice(&tail[segment_index..]);
+            return true;
+        }
+        match segment {
+            Segment::Field(source_field_id) => {
+                let Some((source_fields, target_fields)) = (match case_fields.take() {
+                    Some(fields_pair) => Some(fields_pair),
+                    None => {
+                        let Some(source_id) = current_source else {
+                            return false;
+                        };
+                        let Some(target_id) = current_target else {
+                            return false;
+                        };
+                        let Some(source_decl) = find_type(types, source_id) else {
+                            return false;
+                        };
+                        let Some(target_decl) = find_type(types, target_id) else {
+                            return false;
+                        };
+                        source_decl
+                            .shape
+                            .direct_fields()
+                            .zip(target_decl.shape.direct_fields())
+                    }
+                }) else {
+                    return false;
+                };
+                let Some(source_field) = source_fields
+                    .iter()
+                    .find(|candidate| candidate.id == source_field_id)
+                else {
+                    return false;
+                };
+                let Some(target_field) = target_fields.iter().find(|candidate| {
+                    candidate.identity == source_field.identity
+                        && candidate.relevance == source_field.relevance
+                        && (source_field.declaration_identity.is_absent()
+                            || candidate.declaration_identity == source_field.declaration_identity)
+                }) else {
+                    return false;
+                };
+                translated_tail.push(Segment::Field(target_field.id));
+                match (&source_field.field_type, &target_field.field_type) {
+                    (
+                        StructuralFieldType::Structural(next_source),
+                        StructuralFieldType::Structural(next_target),
+                    ) => {
+                        current_source = Some(*next_source);
+                        current_target = Some(*next_target);
+                    }
+                    (
+                        StructuralFieldType::Structural(_),
+                        StructuralFieldType::Scalar(_)
+                        | StructuralFieldType::BoundedInteger(_)
+                        | StructuralFieldType::RefinedScalar(_)
+                        | StructuralFieldType::IeeeFloat(_)
+                        | StructuralFieldType::Atomic(_)
+                        | StructuralFieldType::AtomicBoundedInteger(_)
+                        | StructuralFieldType::ByteSequence(_)
+                        | StructuralFieldType::PredicateByteSequence { .. }
+                        | StructuralFieldType::Erased { .. },
+                    )
+                    | (
+                        StructuralFieldType::Scalar(_)
+                        | StructuralFieldType::BoundedInteger(_)
+                        | StructuralFieldType::RefinedScalar(_)
+                        | StructuralFieldType::IeeeFloat(_)
+                        | StructuralFieldType::Atomic(_)
+                        | StructuralFieldType::AtomicBoundedInteger(_)
+                        | StructuralFieldType::ByteSequence(_)
+                        | StructuralFieldType::PredicateByteSequence { .. }
+                        | StructuralFieldType::Erased { .. },
+                        StructuralFieldType::Structural(_),
+                    ) => return false,
+                    (
+                        StructuralFieldType::Scalar(_)
+                        | StructuralFieldType::BoundedInteger(_)
+                        | StructuralFieldType::RefinedScalar(_)
+                        | StructuralFieldType::IeeeFloat(_)
+                        | StructuralFieldType::Atomic(_)
+                        | StructuralFieldType::AtomicBoundedInteger(_)
+                        | StructuralFieldType::ByteSequence(_)
+                        | StructuralFieldType::PredicateByteSequence { .. }
+                        | StructuralFieldType::Erased { .. },
+                        StructuralFieldType::Scalar(_)
+                        | StructuralFieldType::BoundedInteger(_)
+                        | StructuralFieldType::RefinedScalar(_)
+                        | StructuralFieldType::IeeeFloat(_)
+                        | StructuralFieldType::Atomic(_)
+                        | StructuralFieldType::AtomicBoundedInteger(_)
+                        | StructuralFieldType::ByteSequence(_)
+                        | StructuralFieldType::PredicateByteSequence { .. }
+                        | StructuralFieldType::Erased { .. },
+                    ) => {
+                        current_source = None;
+                        current_target = None;
+                    }
+                }
+            }
+            Segment::Case(source_case_id) => {
+                if case_fields.is_some() {
+                    return false;
+                }
+                let (Some(source_id), Some(target_id)) = (current_source, current_target) else {
+                    return false;
+                };
+                let (Some(source_decl), Some(target_decl)) =
+                    (find_type(types, source_id), find_type(types, target_id))
+                else {
+                    return false;
+                };
+                let (Some(source_cases), Some(target_cases)) =
+                    (source_decl.shape.sum_cases(), target_decl.shape.sum_cases())
+                else {
+                    return false;
+                };
+                let Some(source_case) = source_cases
+                    .iter()
+                    .find(|candidate| candidate.id == source_case_id)
+                else {
+                    return false;
+                };
+                let Some(target_case) = target_cases.iter().find(|candidate| {
+                    candidate.identity == source_case.identity
+                        && (source_case.declaration_identity.is_absent()
+                            || candidate.declaration_identity == source_case.declaration_identity)
+                }) else {
+                    return false;
+                };
+                translated_tail.push(Segment::Case(target_case.id));
+                case_fields = Some((&source_case.fields, &target_case.fields));
+            }
+            Segment::FixedIndex(_) | Segment::RuntimeIndex { .. } | Segment::AnyElement => {
+                if case_fields.is_some() {
+                    return false;
+                }
+                let (Some(source_id), Some(target_id)) = (current_source, current_target) else {
+                    return false;
+                };
+                let (Some(source_decl), Some(target_decl)) =
+                    (find_type(types, source_id), find_type(types, target_id))
+                else {
+                    return false;
+                };
+                let indexed_element = |shape: &StructuralTypeShape| match shape {
+                    StructuralTypeShape::FixedArray { element, .. }
+                    | StructuralTypeShape::ElementView { element, .. } => Some(Some(*element)),
+                    StructuralTypeShape::ByteSequence(_) => Some(None),
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::PrimitiveScalar(_)
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::TypeParameter => None,
+                };
+                match (
+                    indexed_element(&source_decl.shape),
+                    indexed_element(&target_decl.shape),
+                ) {
+                    (Some(Some(next_source)), Some(Some(next_target))) => {
+                        translated_tail.push(segment);
+                        current_source = Some(next_source);
+                        current_target = Some(next_target);
+                    }
+                    (Some(None), Some(None)) => {
+                        translated_tail.push(segment);
+                        current_source = None;
+                        current_target = None;
+                    }
+                    (Some(Some(_)), Some(None))
+                    | (Some(None), Some(Some(_)))
+                    | (None, _)
+                    | (_, None) => return false,
+                }
+            }
+            Segment::Referent => {
+                if case_fields.is_some() {
+                    return false;
+                }
+                let (Some(source_id), Some(target_id)) = (current_source, current_target) else {
+                    return false;
+                };
+                let (Some(source_decl), Some(target_decl)) =
+                    (find_type(types, source_id), find_type(types, target_id))
+                else {
+                    return false;
+                };
+                let (
+                    StructuralTypeShape::Reference {
+                        referent: next_source,
+                        ..
+                    },
+                    StructuralTypeShape::Reference {
+                        referent: next_target,
+                        ..
+                    },
+                ) = (&source_decl.shape, &target_decl.shape)
+                else {
+                    return false;
+                };
+                translated_tail.push(Segment::Referent);
+                current_source = Some(*next_source);
+                current_target = Some(*next_target);
+            }
+            Segment::Extent => {
+                if case_fields.is_some() {
+                    return false;
+                }
+                let (Some(source_id), Some(target_id)) = (current_source, current_target) else {
+                    return false;
+                };
+                let (Some(source_decl), Some(target_decl)) =
+                    (find_type(types, source_id), find_type(types, target_id))
+                else {
+                    return false;
+                };
+                let has_extent = |shape: &StructuralTypeShape| {
+                    shape.is_borrowed_byte_view()
+                        || matches!(
+                            shape,
+                            StructuralTypeShape::ElementView { .. }
+                                | StructuralTypeShape::FixedArray { .. }
+                        )
+                };
+                if !has_extent(&source_decl.shape) || !has_extent(&target_decl.shape) {
+                    return false;
+                }
+                translated_tail.push(Segment::Extent);
+                current_source = None;
+                current_target = None;
+            }
+            Segment::RepresentationView { .. }
+            | Segment::FixedRange { .. }
+            | Segment::UnknownContents => return false,
+        }
+    }
+    true
+}
+
 pub(super) fn collect_alias_edges(
     machine: &TerminalMachine,
     types: &[StructuralTypeDeclaration],
@@ -471,15 +824,31 @@ pub(super) fn collect_alias_edges(
 ) -> AliasEdgeTable {
     let mut raw_edges: Vec<(usize, AliasEdge)> = Vec::new();
     let mut max_slot = 0usize;
-    let mut push_edge = |place: PlaceId, edge: AliasEdge| {
-        if place == edge.target_root && edge.source_prefix == edge.target_prefix {
+    let mut push_edge = |place: PlaceId,
+                         source_prefix: Vec<Segment>,
+                         target_root: PlaceId,
+                         target_prefix: Vec<Segment>| {
+        if place == target_root && source_prefix == target_prefix {
             return;
         }
+        let source_type = root_type_of(place)
+            .and_then(|root_type| resolve_segment_path_type(types, root_type, &source_prefix));
+        let target_type = root_type_of(target_root)
+            .and_then(|root_type| resolve_segment_path_type(types, root_type, &target_prefix));
         let slot = (place.get() - 1) as usize;
         if slot > max_slot {
             max_slot = slot;
         }
-        raw_edges.push((slot, edge));
+        raw_edges.push((
+            slot,
+            AliasEdge {
+                source_prefix,
+                source_type,
+                target_root,
+                target_prefix,
+                target_type,
+            },
+        ));
     };
     let resolve_path = |root: PlaceId, path: &[StructuralPathSegment]| -> Option<Vec<Segment>> {
         let root_ty = root_type_of(root)?;
@@ -507,11 +876,9 @@ pub(super) fn collect_alias_edges(
                 {
                     push_edge(
                         result.place,
-                        AliasEdge {
-                            source_prefix: vec![Segment::Referent],
-                            target_root: source.place,
-                            target_prefix,
-                        },
+                        vec![Segment::Referent],
+                        source.place,
+                        target_prefix,
                     );
                 }
             }
@@ -522,20 +889,11 @@ pub(super) fn collect_alias_edges(
                 {
                     push_edge(
                         source.place,
-                        AliasEdge {
-                            source_prefix: target_prefix.clone(),
-                            target_root: result.place,
-                            target_prefix: Vec::new(),
-                        },
-                    );
-                    push_edge(
+                        target_prefix.clone(),
                         result.place,
-                        AliasEdge {
-                            source_prefix: Vec::new(),
-                            target_root: source.place,
-                            target_prefix,
-                        },
+                        Vec::new(),
                     );
+                    push_edge(result.place, Vec::new(), source.place, target_prefix);
                 }
             }
             OperationKind::MoveStructuralField {
@@ -549,41 +907,20 @@ pub(super) fn collect_alias_edges(
                     if let Some(field) = *field {
                         target_prefix.push(Segment::Field(field));
                     }
-                    push_edge(
-                        result.place,
-                        AliasEdge {
-                            source_prefix: Vec::new(),
-                            target_root: *source,
-                            target_prefix,
-                        },
-                    );
+                    push_edge(result.place, Vec::new(), *source, target_prefix);
                 }
             }
             OperationKind::StructuralLeafCopy { source, path } => {
                 if let Some(result) = operation.result.structural()
                     && let Some(target_prefix) = resolve_path(*source, path)
                 {
-                    push_edge(
-                        result.place,
-                        AliasEdge {
-                            source_prefix: Vec::new(),
-                            target_root: *source,
-                            target_prefix,
-                        },
-                    );
+                    push_edge(result.place, Vec::new(), *source, target_prefix);
                 }
             }
             OperationKind::StructuralCaseLeafCopy { source, path } => {
                 if let Some(result) = operation.result.structural() {
                     let target_prefix = resolve_canonical_path(path);
-                    push_edge(
-                        result.place,
-                        AliasEdge {
-                            source_prefix: Vec::new(),
-                            target_root: *source,
-                            target_prefix,
-                        },
-                    );
+                    push_edge(result.place, Vec::new(), *source, target_prefix);
                 }
             }
             OperationKind::StoreStructuralField {
@@ -599,14 +936,7 @@ pub(super) fn collect_alias_edges(
                     if let Some(field) = *field {
                         source_prefix.push(Segment::Field(field));
                     }
-                    push_edge(
-                        *destination,
-                        AliasEdge {
-                            source_prefix,
-                            target_root: value.place,
-                            target_prefix,
-                        },
-                    );
+                    push_edge(*destination, source_prefix, value.place, target_prefix);
                 }
             }
             OperationKind::EstablishRecord { fields } => {
@@ -619,11 +949,9 @@ pub(super) fn collect_alias_edges(
                         {
                             push_edge(
                                 result.place,
-                                AliasEdge {
-                                    source_prefix: vec![Segment::Field(initializer.field)],
-                                    target_root: argument.place,
-                                    target_prefix,
-                                },
+                                vec![Segment::Field(initializer.field)],
+                                argument.place,
+                                target_prefix,
                             );
                         }
                     }
@@ -635,11 +963,9 @@ pub(super) fn collect_alias_edges(
                         if let Some(target_prefix) = resolve_path(element.place, &element.path) {
                             push_edge(
                                 result.place,
-                                AliasEdge {
-                                    source_prefix: vec![Segment::FixedIndex(index as u64)],
-                                    target_root: element.place,
-                                    target_prefix,
-                                },
+                                vec![Segment::FixedIndex(index as u64)],
+                                element.place,
+                                target_prefix,
                             );
                         }
                     }
@@ -658,14 +984,12 @@ pub(super) fn collect_alias_edges(
                         {
                             push_edge(
                                 result.place,
-                                AliasEdge {
-                                    source_prefix: vec![
-                                        Segment::Case(*result_case),
-                                        Segment::Field(initializer.field),
-                                    ],
-                                    target_root: argument.place,
-                                    target_prefix,
-                                },
+                                vec![
+                                    Segment::Case(*result_case),
+                                    Segment::Field(initializer.field),
+                                ],
+                                argument.place,
+                                target_prefix,
                             );
                         }
                     }
@@ -679,14 +1003,7 @@ pub(super) fn collect_alias_edges(
         if let terminal_psi::Terminator::ReturnStructural { source, .. } = &block.terminator
             && let Some(result_root) = result_place
         {
-            push_edge(
-                result_root,
-                AliasEdge {
-                    source_prefix: Vec::new(),
-                    target_root: *source,
-                    target_prefix: Vec::new(),
-                },
-            );
+            push_edge(result_root, Vec::new(), *source, Vec::new());
         }
         for (_, destination, arguments) in block.terminator.successor_edge_transfers() {
             let Some(target) = machine
@@ -702,20 +1019,11 @@ pub(super) fn collect_alias_edges(
                 };
                 push_edge(
                     argument.place,
-                    AliasEdge {
-                        source_prefix: target_prefix.clone(),
-                        target_root: formal.place,
-                        target_prefix: Vec::new(),
-                    },
-                );
-                push_edge(
+                    target_prefix.clone(),
                     formal.place,
-                    AliasEdge {
-                        source_prefix: Vec::new(),
-                        target_root: argument.place,
-                        target_prefix,
-                    },
+                    Vec::new(),
                 );
+                push_edge(formal.place, Vec::new(), argument.place, target_prefix);
             }
         }
     }

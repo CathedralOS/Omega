@@ -518,6 +518,7 @@ pub struct CompileOptions<'a> {
     pub validators: Option<&'a stage_validators::StageValidatorRequest>, // None skips all independent stage validators (zero default overhead).
     pub advisories: Option<&'a mut Vec<Diagnostic>>, // Non-fatal source advisories collected when the caller requests them.
     pub declaration_usage: Option<&'a mut source_compiler::DeclarationUsageAdvisories>, // Optional declaration-usage tracking for lint/reporting callers.
+    pub retain_object_readback: bool, // Keep final block spans and readback when callers inspect object statistics (e.g. `Optimizations::emit_report`).
 }
 
 pub struct CompileOutput {
@@ -601,6 +602,11 @@ pub fn compile_with_timings(
                     program.prepare(options.advisories, options.declaration_usage, timings)
                 })
                 .map_err(Vec::from)?;
+            let prepared = if options.retain_object_readback {
+                prepared.with_object_readback()
+            } else {
+                prepared
+            };
             let emitted = timings.record_scope(stages::EMIT_TARGET, |timings| {
                 prepared.emit_with_timings(entry_memory, validators, timings)
             })?;
@@ -988,6 +994,7 @@ machine main() -> u64 { double(21u64) }
                 validators: None,
                 advisories: Some(&mut advisories),
                 declaration_usage: Some(&mut usage),
+                retain_object_readback: false,
             },
         )
         .expect("CompileRequest::Psi succeeds");

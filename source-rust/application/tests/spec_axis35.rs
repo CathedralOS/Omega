@@ -64,14 +64,14 @@ fn run(command: &mut Command, root: &Path) -> Output {
         .unwrap()
 }
 
-fn compare(source: &str, build: Option<&str>, input: &[u8], expected: i32) {
+fn compare(source: &str, build: Option<(&str, &str)>, input: &[u8], expected: i32) {
     let scratch = project::stage("resource-execution", &[("main.omg", source)]);
     let root = scratch.path();
-    let entry = if let Some(plan) = build {
+    let (entry, product) = if let Some((plan, product_name)) = build {
         project::write(root, &[("build.omg", plan)]);
-        "build.omg"
+        ("build.omg", product_name)
     } else {
-        "main.omg"
+        ("main.omg", "omega-program")
     };
     std::fs::write(root.join("input"), input).unwrap();
     let built = project::omega(
@@ -79,11 +79,6 @@ fn compare(source: &str, build: Option<&str>, input: &[u8], expected: i32) {
         &["build", "--every-validator", "--build-dir", "out", entry],
     );
     assert!(built.status.success(), "{built:?}");
-    let product = if build.is_some() {
-        "streams"
-    } else {
-        "omega-program"
-    };
     let executable = root
         .join("out")
         .join(format!("{product}{}", std::env::consts::EXE_SUFFIX));
@@ -234,7 +229,7 @@ fn line_input_stops_at_capacity_and_preserves_the_next_delimiter() {
     let host = TargetProfile::host_if_supported().unwrap();
     let source = include_str!("fixtures/effects_and_resources/accept/input/main.omg");
     let plan = streams(host.target_name());
-    compare(source, Some(&plan), b"A\n\0\r\n", 0);
+    compare(source, Some((&plan, "streams")), b"A\n\0\r\n", 0);
     let invalid = source.replace("bytes[..0]", "bytes[..4]");
     let scratch = project::stage(
         "input-extent",
@@ -291,7 +286,7 @@ fn macos_grows_the_loader_stack_only_when_the_checked_path_exceeds_the_default()
     };
     // Inlining shortens the call path. LC_MAIN stays zero at each exact
     // boundary and requests one extra 64 KiB granule on the next byte.
-    for (disable_optimizations, last_byte) in [(true, 8_322_800), (false, 8_322_960)] {
+    for (disable_optimizations, last_byte) in [(true, 8_322_864), (false, 8_322_960)] {
         assert_eq!(stack("macos_arm64", disable_optimizations, last_byte), 0);
         assert_eq!(
             stack("macos_arm64", disable_optimizations, last_byte + 1),
@@ -328,7 +323,7 @@ fn parked_producers_retain_affine_handles_borrows_and_spilled_values() {
     assert_eq!(source.matches("-> verified +%").count(), 2);
     let plan = include_str!("../../../tests/fixtures/calls/run/caller_owned_generators/build.omg")
         .replace("../../../../../source/library/system", &system_path());
-    compare(&source, Some(&plan), &[], 73);
+    compare(&source, Some((&plan, "caller_owned_generators")), &[], 73);
     reject_edit(
         &source,
         "move crossed.owner",

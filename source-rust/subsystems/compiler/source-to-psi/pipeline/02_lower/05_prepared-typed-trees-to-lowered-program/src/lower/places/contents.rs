@@ -549,6 +549,7 @@ mod storage_snapshots;
 use carrier_paths::{
     collect_alias_edges, collect_roots_with_possible_defaults, find_type,
     segment_path_to_structural_carrier, segment_path_to_structural_carrier_into,
+    translate_alias_tail,
 };
 pub(crate) use carrier_paths::{compute_type_tree_has_requires, structural_path_to_segments};
 #[cfg(test)]
@@ -557,8 +558,10 @@ pub(crate) use storage_snapshots::{append_resolved_storage_contents, interned_pl
 
 struct AliasEdge {
     source_prefix: Vec<Segment>, // Leading segments stripped from source place before rebasing onto target.
+    source_type: Option<StructuralTypeId>, // Structural type reached at `(source_root, source_prefix)`.
     target_root: PlaceId,
     target_prefix: Vec<Segment>,
+    target_type: Option<StructuralTypeId>, // Structural type reached at `(target_root, target_prefix)`.
 }
 
 #[derive(Default)]
@@ -896,5 +899,155 @@ mod tests {
             table.domain_snapshot_closure_ids(StructuralDomainId::new(3).unwrap(), carrier_a),
             None
         );
+    }
+
+    #[test]
+    fn translate_alias_tail_remaps_nominal_package_field_ids_and_fails_closed() {
+        use semantic_vocabulary::{IntegerSign, IntegerType, StructuralFieldId};
+        use terminal_psi::{
+            BindingRelevance, StructuralFieldDeclaration, StructuralFieldType,
+            StructuralMultiplicity, StructuralRecordStorage, StructuralTypeDeclaration,
+            StructuralTypeShape, TerminalIdentityIndex,
+        };
+
+        let type_id = |raw| StructuralTypeId::new(raw).unwrap();
+        let field_id = |raw| StructuralFieldId::new(raw).unwrap();
+        let ident = TerminalIdentityIndex;
+        let addr_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let field = |id, identity, decl_id, relevance, field_type| StructuralFieldDeclaration {
+            id: field_id(id),
+            identity: ident(identity),
+            declaration_identity: ident(decl_id),
+            relevance,
+            field_type,
+            inline_carrier: None,
+            storage: None,
+        };
+        let record = |id, identity, decl_id, fields| StructuralTypeDeclaration {
+            declaration_identity: ident(decl_id),
+            quotient_carrier: None,
+            id: type_id(id),
+            identity: ident(identity),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Linear,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Record {
+                fields,
+                storage: StructuralRecordStorage::Packed,
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+
+        let types = vec![
+            record(
+                1,
+                10,
+                100,
+                vec![field(
+                    2,
+                    20,
+                    200,
+                    BindingRelevance::Erased,
+                    StructuralFieldType::Erased {
+                        type_identity: ident(30),
+                        scalar: Some(addr_scalar),
+                    },
+                )],
+            ),
+            record(
+                2,
+                11,
+                101,
+                vec![
+                    field(
+                        1,
+                        21,
+                        201,
+                        BindingRelevance::Relevant,
+                        StructuralFieldType::Scalar(addr_scalar),
+                    ),
+                    field(
+                        3,
+                        22,
+                        202,
+                        BindingRelevance::Relevant,
+                        StructuralFieldType::Structural(type_id(1)),
+                    ),
+                ],
+            ),
+            record(
+                3,
+                12,
+                100,
+                vec![field(
+                    5,
+                    20,
+                    200,
+                    BindingRelevance::Erased,
+                    StructuralFieldType::Erased {
+                        type_identity: ident(30),
+                        scalar: Some(addr_scalar),
+                    },
+                )],
+            ),
+            record(
+                4,
+                13,
+                101,
+                vec![
+                    field(
+                        4,
+                        21,
+                        201,
+                        BindingRelevance::Relevant,
+                        StructuralFieldType::Scalar(addr_scalar),
+                    ),
+                    field(
+                        6,
+                        22,
+                        202,
+                        BindingRelevance::Relevant,
+                        StructuralFieldType::Structural(type_id(3)),
+                    ),
+                ],
+            ),
+            record(5, 14, 102, Vec::new()),
+        ];
+
+        let mut translated = Vec::new();
+        assert!(translate_alias_tail(
+            &types,
+            type_id(4),
+            type_id(2),
+            &[Segment::Field(field_id(6)), Segment::Field(field_id(5))],
+            &mut translated,
+        ));
+        assert_eq!(
+            translated,
+            vec![Segment::Field(field_id(3)), Segment::Field(field_id(2))]
+        );
+
+        assert!(translate_alias_tail(
+            &types,
+            type_id(4),
+            type_id(2),
+            &[Segment::Field(field_id(4))],
+            &mut translated,
+        ));
+        assert_eq!(translated, vec![Segment::Field(field_id(1))]);
+
+        // Fail-closed negative twin: mismatched target shape refuses to emit foreign field IDs.
+        assert!(!translate_alias_tail(
+            &types,
+            type_id(4),
+            type_id(5),
+            &[Segment::Field(field_id(6)), Segment::Field(field_id(5))],
+            &mut translated,
+        ));
     }
 }

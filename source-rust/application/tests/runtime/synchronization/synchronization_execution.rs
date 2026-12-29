@@ -37,7 +37,7 @@ fn stage(application: &str) -> platform_custody::temporary_directory::TemporaryD
     )
 }
 
-fn verify_host(root: &Path) {
+fn verify_host(root: &Path, product_name: &str) {
     for arguments in [
         &["run", "--psi-work-budget", "100000", "build.omg"][..],
         &["build", "--build-dir", "out", "build.omg"][..],
@@ -45,15 +45,15 @@ fn verify_host(root: &Path) {
         let (accepted, report) = project::status(&project::omega(root, arguments));
         assert!(accepted, "{arguments:?}: {report}");
     }
-    let executable = format!("linear_waits{}", std::env::consts::EXE_SUFFIX);
-    project::assert_native_returns(&root.join("out").join(executable), "protected counter");
+    let executable = format!("{product_name}{}", std::env::consts::EXE_SUFFIX);
+    project::assert_native_returns(&root.join("out").join(executable), product_name);
 }
 
 #[test]
 fn cross_package_synchronization_protocols_and_replacement_rejection() {
     let directory = stage(APPLICATION);
     let root = directory.path().join("app");
-    verify_host(&root);
+    verify_host(&root, "linear_waits");
     let source = std::fs::read_to_string(root.join("main.omg")).unwrap();
     for target in [
         "linux_x86_64",
@@ -114,7 +114,7 @@ fn parking_cannot_add_a_crash_to_a_lock() {
         &[("main.omg", ENTRY), ("build.omg", BUILD)],
     );
     let root = directory.path();
-    verify_host(root);
+    verify_host(root, "linear_waits");
     for cause in ["Trap", "Abort"] {
         let source = ENTRY
             .replace("blocks? {", &format!("blocks? crashes? {cause} {{"))
@@ -146,7 +146,7 @@ public machine main() reaches |wait_wake|::WaitWake blocks? terminates? crashes?
 }
 "#;
     let directory = stage(source);
-    verify_host(&directory.path().join("app"));
+    verify_host(&directory.path().join("app"), "linear_waits");
 }
 
 #[test]
@@ -175,5 +175,5 @@ fn bounded_notifications_never_broadcast_or_invent_a_wake_count() {
             ("wait_wake.omg", SYSTEM),
         ],
     );
-    verify_host(directory.path());
+    verify_host(directory.path(), "wake_check");
 }
