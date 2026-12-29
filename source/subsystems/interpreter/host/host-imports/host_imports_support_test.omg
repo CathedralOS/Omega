@@ -1,0 +1,717 @@
+// Package-private test support shared across host-imports test suites.
+
+use host_imports.omg;
+use host_imports_dispatch.omg as import_dispatch;
+use io/descriptor_io_and_process.omg as process_io;
+use io/macos_gui.omg;
+use io/numerics_and_io.omg;
+use io/program_launch_policy.omg as launch_policy;
+use io/scalar_record_and_network_address.omg as scalar_network;
+use io/windows_filesystem_handles.omg as windows_handles;
+use io/windows_network_and_gui.omg as windows_gui;
+use native_provider/completed_shape_table.omg as shape_table;
+use native_provider/entry_index.omg;
+use native_provider/linux_static_args_and_owned_provider.omg as owned_provider;
+use native_provider/native_provider_codecs.omg as provider_codecs;
+use native_provider/native_provider_original_homes.omg as provider_homes;
+use native_provider/native_provider_shapes.omg as provider_shapes;
+use native_provider/original_home_table.omg as home_table;
+use hosted_entry_and_execution.omg as hosted_entry;
+use serial_synchronization.omg as serial_sync;
+use wasm/clock_and_wasm_host.omg as clock_wasm;
+use wasm/topology_and_wasm_intrinsics.omg as topology_wasm;
+use wasm/wasi_filesystem_and_preview1.omg as wasi_preview1;
+
+machine expect(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_sorted_byte_cell(
+    element_index: u64,
+    is_unsigned_byte: bool8,
+    byte_value: u8
+) -> |numerics_and_io|::SortedByteCell {
+    |numerics_and_io|::SortedByteCell {
+        element_index: element_index,
+        is_unsigned_byte: is_unsigned_byte,
+        byte_value: byte_value
+    }
+}
+
+machine make_storage_byte_interval(
+    start_offset: u64,
+    byte_length: u64
+) -> |provider_codecs|::StorageByteInterval {
+    |provider_codecs|::StorageByteInterval { start_offset: start_offset, byte_length: byte_length }
+}
+
+machine make_semantic_field_request(
+    canonical_path_key: u64,
+    expected_logical_carrier_tag: u32
+) -> |provider_codecs|::SemanticFieldRequest {
+    |provider_codecs|::SemanticFieldRequest {
+        canonical_path_key: canonical_path_key,
+        expected_logical_carrier_tag: expected_logical_carrier_tag
+    }
+}
+
+machine make_service_owner_entry(
+    service_id: u64,
+    package_owner_hash: u64
+) -> |provider_codecs|::ServiceOwnerEntry {
+    |provider_codecs|::ServiceOwnerEntry {
+        service_id: service_id,
+        has_package_owner: true,
+        package_owner_hash: package_owner_hash
+    }
+}
+
+machine make_public_child_interval(
+    start_offset: u64,
+    byte_size: u64
+) -> |provider_shapes|::PublicChildInterval {
+    |provider_shapes|::PublicChildInterval { start_offset: start_offset, byte_size: byte_size }
+}
+
+machine make_repetition_dimension(
+    path_position: u64,
+    element_length: u64,
+    byte_stride: u64
+) -> |provider_shapes|::RepetitionDimension {
+    |provider_shapes|::RepetitionDimension {
+        path_position: path_position,
+        element_length: element_length,
+        byte_stride: byte_stride
+    }
+}
+
+machine make_pointer_repetition_dimension(
+    path_position: u64,
+    element_length: u64,
+    byte_stride: u64
+) -> |provider_homes|::PointerRepetitionDimension {
+    |provider_homes|::PointerRepetitionDimension {
+        path_position: path_position,
+        element_length: element_length,
+        byte_stride: byte_stride
+    }
+}
+
+machine make_cabi_allocation_span(
+    base_address: u64,
+    byte_length: u64
+) -> |clock_wasm|::CabiAllocationSpan {
+    |clock_wasm|::CabiAllocationSpan { base_address: base_address, byte_length: byte_length }
+}
+
+machine make_empty_cmdline_slot(
+) -> |process_io|::ModeledCmdlineSlot {
+    |process_io|::ModeledCmdlineSlot { is_open: false, byte_offset: 0u64 }
+}
+
+machine make_structural_layout_requirement(
+    access: u8,
+    minimum_byte_size: u64,
+    requires_exact_size: bool8
+) -> |windows_gui|::StructuralLayoutRequirement {
+    |windows_gui|::StructuralLayoutRequirement {
+        access: access,
+        minimum_byte_size: minimum_byte_size,
+        requires_exact_size: requires_exact_size
+    }
+}
+
+machine make_structural_argument_observation(
+    access: u8,
+    byte_size: u64
+) -> |windows_gui|::StructuralArgumentObservation {
+    |windows_gui|::StructuralArgumentObservation { access: access, byte_size: byte_size }
+}
+
+machine make_empty_windows_handle_slot(
+) -> |windows_handles|::WindowsHandleSlot {
+    |windows_handles|::WindowsHandleSlot {
+        state: |windows_handles|::HANDLE_SLOT_EMPTY,
+        native_handle: 0i64
+    }
+}
+
+machine make_sorted_utf16_entry(
+    element_index: u64,
+    code_unit: u16
+) -> |windows_handles|::SortedUtf16Entry {
+    |windows_handles|::SortedUtf16Entry { element_index: element_index, code_unit: code_unit }
+}
+
+machine make_sorted_boundary_entry(
+    identity_hash: u64,
+    owner_hash: u64,
+    boundary_id: u64
+) -> |owned_provider|::SortedBoundaryEntry {
+    |owned_provider|::SortedBoundaryEntry {
+        identity_hash: identity_hash,
+        owner_hash: owner_hash,
+        boundary_id: boundary_id
+    }
+}
+
+machine make_private_entry_ram_recipe(
+    runtime_position: u32,
+    carrier_type_id: u32
+) -> |hosted_entry|::PrivateEntryRamRecipeSummary {
+    |hosted_entry|::PrivateEntryRamRecipeSummary {
+        runtime_position: runtime_position,
+        terminal_identity_hash: 777u64,
+        machine_id: 5u32,
+        carrier_type_id: carrier_type_id
+    }
+}
+
+machine make_exact_foreign_call_base(
+) -> |import_dispatch|::ExactForeignCallInput {
+    |import_dispatch|::ExactForeignCallInput {
+        has_valid_entry_mechanism: true,
+        is_normal_return: true,
+        boundary_entry_plan_valid: true,
+        ..
+    }
+}
+
+machine dispatch_foreign_slot(
+    launcher_probe: u8,
+    has_provision: bool8,
+    requirement_matches: bool8,
+    needs_descriptor_io_sponsor: bool8,
+    is_mapped: bool8,
+    probes: @[u8]
+) -> |import_dispatch|::ForeignDispatchOutcome
+    requires probes.length == |import_dispatch|::PROBE_TABLE_LENGTH
+{
+    |import_dispatch|::dispatch_foreign_host_import_slot(
+        true,
+        launcher_probe,
+        has_provision,
+        requirement_matches,
+        false,
+        needs_descriptor_io_sponsor,
+        is_mapped,
+        probes
+    )
+}
+
+machine classify_default_adapter_sync(
+    adapter: u8,
+    uses_host_descriptor: bool8,
+    is_timer_wait: bool8
+) -> u8 {
+    |import_dispatch|::classify_bound_adapter_synchronization(adapter, uses_host_descriptor, is_timer_wait, |import_dispatch|::SYNC_CLASS_UNCLASSIFIED)
+}
+
+machine make_serial_sync_row(
+    tag: u8,
+    fact: u8
+) -> |serial_sync|::SerialSyncRow {
+    |serial_sync|::SerialSyncRow { tag: tag, fact: fact }
+}
+
+machine make_serial_body_slice(
+    id: u64,
+    calls_start: u64,
+    calls_len: u64,
+    rows_start: u64,
+    rows_len: u64
+) -> |serial_sync|::SerialBodySlice {
+    |serial_sync|::SerialBodySlice {
+        id: id,
+        calls_start: calls_start,
+        calls_len: calls_len,
+        rows_start: rows_start,
+        rows_len: rows_len
+    }
+}
+
+machine make_grant_path_slice(
+    start: u64,
+    len: u64
+) -> |launch_policy|::GrantPathSlice {
+    |launch_policy|::GrantPathSlice { start: start, len: len }
+}
+
+machine make_writeback_output_spec(
+    exists: bool8,
+    is_symlink: bool8,
+    is_regular_file: bool8,
+    byte_length: u64,
+    mapping_is_read_write: bool8
+) -> |launch_policy|::WritebackOutputSpec {
+    |launch_policy|::WritebackOutputSpec {
+        exists: exists,
+        is_symlink: is_symlink,
+        is_regular_file: is_regular_file,
+        byte_length: byte_length,
+        mapping_is_read_write: mapping_is_read_write
+    }
+}
+
+machine make_borrowed_argument_element(
+    path_matches_fixed_index: bool8,
+    byte_length: u64
+) -> |launch_policy|::BorrowedArgElement {
+    |launch_policy|::BorrowedArgElement {
+        is_bytes: true,
+        path_matches_fixed_index: path_matches_fixed_index,
+        byte_length: byte_length
+    }
+}
+
+machine make_macos_gui_declaration_base(
+    host_profile: u8,
+    result_kind: u8
+) -> |macos_gui|::MacosGuiDeclarationInput {
+    |macos_gui|::MacosGuiDeclarationInput {
+        has_foreign_locator: true,
+        target_profile: |macos_gui|::MACOS_TARGET_ARM64,
+        host_profile: host_profile,
+        has_supported_host: true,
+        locator_kind: |macos_gui|::MACOS_LOCATOR_MACHO_DYLIB_SYMBOL,
+        is_normal_return: true,
+        has_valid_entry_mechanism: true,
+        result_kind: result_kind,
+        ..
+    }
+}
+
+machine make_macos_structural_param(
+    access: u8,
+    structural_type: u64,
+    is_borrowed_byte_view: bool8,
+    has_byte_view_access_ceiling: bool8,
+    byte_view_access_ceiling: u8
+) -> |macos_gui|::MacosStructuralParamDecl {
+    |macos_gui|::MacosStructuralParamDecl {
+        access: access,
+        structural_type: structural_type,
+        is_borrowed_byte_view: is_borrowed_byte_view,
+        has_byte_view_access_ceiling: has_byte_view_access_ceiling,
+        byte_view_access_ceiling: byte_view_access_ceiling
+    }
+}
+
+machine make_linux_timespec_clock_admit(
+    clock_env_kind: u8
+) -> |clock_wasm|::ClockAdmitInput {
+    |clock_wasm|::ClockAdmitInput {
+        is_syscall: true,
+        target_profile: |clock_wasm|::CLOCK_TARGET_LINUX_X64,
+        syscall_number: 228u64,
+        locator_kind: |clock_wasm|::CLOCK_LOCATOR_NONE,
+        result_kind: |clock_wasm|::CLOCK_RESULT_I64,
+        structural_param_count: 1u64,
+        structural_scalar_kind: |clock_wasm|::CLOCK_SCALAR_OTHER,
+        structural_access: |clock_wasm|::CLOCK_ACCESS_MUTABLE_BORROW,
+        structural_is_unrestricted: true,
+        has_timespec_layout: true,
+        timespec_byte_size: 16u64,
+        timespec_alignment: 8u64,
+        exact_foreign_call_valid: true,
+        has_clock_supply: true,
+        clock_env_kind: clock_env_kind,
+        has_host_target: true,
+        host_target: |clock_wasm|::CLOCK_TARGET_MACOS_ARM64,
+        ..
+    }
+}
+
+machine make_windows_import_admit_base(
+    host_profile: u8
+) -> |windows_gui|::WindowsImportAdmitInput {
+    |windows_gui|::WindowsImportAdmitInput {
+        target_profile: |windows_gui|::WINDOWS_TARGET_X64,
+        host_profile: host_profile,
+        is_pe_by_name: true,
+        is_normal_return: true,
+        has_valid_entry_mechanism: true,
+        result_scalar_kind: |windows_gui|::RESULT_SCALAR_I32,
+        ..
+    }
+}
+
+machine make_descriptor_io_admit_base(
+    abi: u8,
+    operation: u8,
+    formal_access: u8,
+    result_scalar: u8,
+    has_input_stream: bool8
+) -> |process_io|::DescriptorIoAdmitInput {
+    |process_io|::DescriptorIoAdmitInput {
+        abi: abi,
+        operation: operation,
+        structural_param_count: 1u64,
+        buffer_kind: |process_io|::DESCRIPTOR_BUF_BYTES,
+        buffer_shape_valid: true,
+        formal_access: formal_access,
+        formal_unrestricted_plain: true,
+        result_scalar: result_scalar,
+        exact_foreign_call_valid: true,
+        has_input_stream: has_input_stream,
+        ..
+    }
+}
+
+machine assert_wasi_rel_path_errno(
+    raw_path: @[u8],
+    path_slots: @mutable [|wasi_preview1|::PathSegmentSpan],
+    norm_buffer: @mutable [u8],
+    expected_errno: i32
+)
+    crashes? Trap
+{
+    expect(|wasi_preview1|::normalize_wasi_rel_path(raw_path, path_slots, norm_buffer).errno == expected_errno);
+}
+
+machine insert_original_homes_via_facade(
+    header: @mutable |entry_index|::Header,
+    entries: @mutable [|home_table|::OriginalHomeEntry],
+    slots: @mutable [u32],
+    count: u64,
+    index: u64
+)
+    requires count <= 256u64
+    requires index <= count
+    crashes? Trap
+    terminates by count - index
+{
+    match index < count {
+        false -> {},
+        true -> {
+            expect(|host_imports|::hi_original_home_table_insert_slice(header, entries, slots, 10u64 + (index % 4u64), 1000u64 + index, 5000u64 + index));
+            insert_original_homes_via_facade(header, entries, slots, count, index + 1u64)
+        }
+    };
+}
+
+machine insert_completed_shapes_via_facade(
+    header: @mutable |entry_index|::Header,
+    entries: @mutable [|shape_table|::CompletedShapeEntry],
+    slots: @mutable [u32],
+    count: u64,
+    index: u64
+)
+    requires count <= 256u64
+    requires index <= count
+    crashes? Trap
+    terminates by count - index
+{
+    match index < count {
+        false -> {},
+        true -> {
+            expect(|host_imports|::hi_completed_shape_table_insert_slice(header, entries, slots, 2000u64 + index, (index % 8u64) as u16, 8000u64 + index));
+            insert_completed_shapes_via_facade(header, entries, slots, count, index + 1u64)
+        }
+    };
+}
+
+machine fill_completed_shapes_table(
+    header: @mutable |entry_index|::Header,
+    entries: @mutable [|shape_table|::CompletedShapeEntry],
+    slots: @mutable [u32],
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    match step == limit {
+        true -> {},
+        false -> {
+            let type_id: u64 = 48u64 - step;
+            let shape_id: u16 = (type_id % 7u64) as u16;
+            expect(|shape_table|::insert(header, entries, slots, type_id, shape_id, type_id * 4u64));
+            expect(|shape_table|::insert(header, entries, slots, type_id, shape_id, type_id * 4u64 + 1u64));
+            fill_completed_shapes_table(header, entries, slots, step + 1u64, limit)
+        }
+    };
+}
+
+machine verify_completed_shapes_table(
+    header: |entry_index|::Header,
+    entries: @[|shape_table|::CompletedShapeEntry],
+    slots: @[u32],
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    match step == limit {
+        true -> {},
+        false -> {
+            let type_id: u64 = 48u64 - step;
+            let shape_id: u16 = (type_id % 7u64) as u16;
+            let hit: |shape_table|::CompletedShapeLookup = |shape_table|::lookup(header, entries, slots, type_id, shape_id);
+            expect(hit.found && hit.node_index == type_id * 4u64 + 1u64);
+            verify_completed_shapes_table(header, entries, slots, step + 1u64, limit)
+        }
+    };
+}
+
+machine fill_original_homes_table(
+    header: @mutable |entry_index|::Header,
+    entries: @mutable [|home_table|::OriginalHomeEntry],
+    slots: @mutable [u32],
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    match step == limit {
+        true -> {},
+        false -> {
+            let namespace_id: u64 = (48u64 - step) % 5u64;
+            let allocation_id: u64 = (48u64 - step) * 7u64;
+            expect(|home_table|::insert(header, entries, slots, namespace_id, allocation_id, step * 3u64));
+            expect(|home_table|::insert(header, entries, slots, namespace_id, allocation_id, step * 3u64 + 1u64));
+            fill_original_homes_table(header, entries, slots, step + 1u64, limit)
+        }
+    };
+}
+
+machine verify_original_homes_table(
+    header: |entry_index|::Header,
+    entries: @[|home_table|::OriginalHomeEntry],
+    slots: @[u32],
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    match step == limit {
+        true -> {},
+        false -> {
+            let namespace_id: u64 = (48u64 - step) % 5u64;
+            let allocation_id: u64 = (48u64 - step) * 7u64;
+            let hit: |home_table|::OriginalHomeLookup = |home_table|::lookup(header, entries, slots, namespace_id, allocation_id);
+            expect(hit.found && hit.home_index == step * 3u64 + 1u64);
+            verify_original_homes_table(header, entries, slots, step + 1u64, limit)
+        }
+    };
+}
+
+machine verify_serial_resolution_sweep(
+    fact_u64: u64
+)
+    requires fact_u64 <= 256u64
+    terminates by 256u64 - fact_u64
+    crashes? Trap
+{
+    match fact_u64 == 256u64 {
+        true -> {},
+        false -> {
+            let fact: u8 = fact_u64 as u8;
+            let expect_host_call: bool8 = fact == 4u8 || fact == 6u8 || fact == 8u8 || fact == 11u8 || fact == 12u8 || fact == 13u8 || fact == 18u8
+                || fact == 253u8;
+            expect(|serial_sync|::resolution_valid(false, fact, 0u64) == expect_host_call);
+            expect(|serial_sync|::resolution_valid(true, fact, 0u64) == (fact == 5u8 || fact == 253u8));
+            expect(|serial_sync|::resolution_valid(false, fact, 18446744073709551615u64) == (fact == 2u8));
+            expect(|serial_sync|::resolution_valid(true, fact, 18446744073709551615u64) == (fact == 3u8));
+            expect(|serial_sync|::row_allowed(78u8, fact, true) == (fact == 16u8));
+            expect(|serial_sync|::row_allowed(78u8, fact, false) == (fact == 16u8));
+            expect(!|serial_sync|::row_allowed(77u8, fact, true));
+            expect(|serial_sync|::row_allowed(77u8, fact, false) == (fact == 17u8));
+            verify_serial_resolution_sweep(fact_u64 + 1u64)
+        }
+    };
+}
+
+machine fill_repeating_a_slash(
+    buffer: @mutable [u8],
+    position: u64
+)
+    requires position <= buffer.length
+    terminates by buffer.length - position
+{
+    match position >= buffer.length {
+        true -> {},
+        false -> {
+            buffer[position] = match position % 2u64 == 0u64 {
+                true -> 97u8,
+                false -> 47u8
+            };
+            fill_repeating_a_slash(buffer, position + 1u64)
+        }
+    };
+}
+
+machine assert_c_library_symbol(
+    target_profile: u8,
+    locator_kind: u8,
+    locator_object: @[u8],
+    locator_symbol: @[u8],
+    locator_version: @[u8],
+    expected_symbol: @[u8],
+    darwin_install: @[u8],
+    has_windows_library: bool8,
+    windows_library: @[u8],
+    expected_status: u8
+)
+    crashes? Trap
+{
+    expect(|import_dispatch|::matches_c_library_symbol(
+        target_profile,
+        locator_kind,
+        locator_object,
+        locator_symbol,
+        locator_version,
+        expected_symbol,
+        darwin_install,
+        has_windows_library,
+        windows_library
+    ) == expected_status);
+}
+
+machine assert_macos_gui_symbol(
+    target_profile: u8,
+    locator_kind: u8,
+    install_name: @[u8],
+    symbol: @[u8],
+    expected_symbol: u8
+)
+    crashes? Trap
+{
+    expect(|macos_gui|::select_macos_gui_symbol(target_profile, locator_kind, install_name, symbol) == expected_symbol);
+}
+
+machine assert_macos_gui_exec(
+    is_macos_host: bool8,
+    operation: u8,
+    scalar_args: @[|macos_gui|::MacosScalarOperand],
+    buffer_arg_indices: @[u64],
+    has_byte_sequence_arg0: bool8,
+    captured_bytes_len: u64,
+    expected_status: u8
+)
+    crashes? Trap
+{
+    expect(|macos_gui|::validate_macos_gui_execution_call(is_macos_host, operation, scalar_args, buffer_arg_indices, has_byte_sequence_arg0, captured_bytes_len) == expected_status);
+}
+
+machine assert_topology_op(
+    target_profile: u8,
+    locator_kind: u8,
+    library_or_object: @[u8],
+    symbol_or_export: @[u8],
+    elf_version: @[u8],
+    decl_identity: @[u8],
+    expected_op: u8
+)
+    crashes? Trap
+{
+    expect(|topology_wasm|::select_topology_operation(target_profile, locator_kind, library_or_object, symbol_or_export, elf_version, decl_identity) == expected_op);
+}
+
+machine assert_descriptor_io_route(
+    abi: u8,
+    operation: u8,
+    descriptor: i64,
+    has_linux_filesystem: bool8,
+    filesystem_models_standard: bool8,
+    expected_route: u8
+)
+    crashes? Trap
+{
+    expect(|process_io|::route_descriptor_io_operation(abi, operation, descriptor, has_linux_filesystem, filesystem_models_standard) == expected_route);
+}
+
+machine assert_native_service_reach(
+    additional_service_count: u64,
+    delegation_mode: u8,
+    owning_service_has_package_owner: bool8,
+    owning_package_owner_hash: u64,
+    reached_closure_members: @[|provider_codecs|::ServiceOwnerEntry],
+    reached_member_count: u64,
+    expected_status: u8
+)
+    requires reached_member_count <= reached_closure_members.length
+    crashes? Trap
+{
+    expect(|provider_codecs|::validate_native_service_reach(
+        additional_service_count,
+        delegation_mode,
+        owning_service_has_package_owner,
+        owning_package_owner_hash,
+        reached_closure_members,
+        reached_member_count
+    ) == expected_status);
+}
+
+machine assert_c_word_scalar(
+    scalar_kind: u8,
+    has_known_width: bool8,
+    bit_width: u16,
+    is_address: bool8,
+    expected_class: u8
+)
+    crashes? Trap
+{
+    expect(|scalar_network|::classify_c_word_scalar(scalar_kind, has_known_width, bit_width, is_address) == expected_class);
+}
+
+machine assert_opaque_address_resolve_failed(
+    slots: @mutable [|scalar_network|::AddressOccurrenceSlot],
+    slot_length: u64,
+    opaque_identity: u64,
+    commitment: u64,
+    multiplicity: u8
+)
+    requires slot_length <= slots.length
+    crashes? Trap
+{
+    expect(!|scalar_network|::resolve_opaque_address_occurrence(slots, slot_length, opaque_identity, commitment, multiplicity).succeeded);
+}
+
+machine assert_native_parameter_transport(
+    parameter_kind: u8,
+    access: u8,
+    is_byte_view: bool8,
+    shape_class: u8,
+    shape_byte_size: u64,
+    shape_alignment: u64,
+    physical_is_borrowed_class: bool8,
+    physical_byte_size: u64,
+    physical_alignment: u64,
+    expected_byte_size: u64,
+    expected_alignment: u64,
+    expected: bool8
+)
+    crashes? Trap
+{
+    expect(|provider_homes|::validate_native_parameter_transport(
+        parameter_kind,
+        access,
+        is_byte_view,
+        shape_class,
+        shape_byte_size,
+        shape_alignment,
+        physical_is_borrowed_class,
+        physical_byte_size,
+        physical_alignment,
+        expected_byte_size,
+        expected_alignment
+    ) == expected);
+}

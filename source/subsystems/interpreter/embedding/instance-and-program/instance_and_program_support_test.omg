@@ -1,0 +1,548 @@
+// Package-private test support for instance_and_program_test.omg.
+
+use call_observations_and_adapters.omg;
+use component_binding.omg as components;
+use declarations_and_instance.omg as declarations;
+use instance_errors.omg;
+use program_execution.omg as execution;
+use program_facade.omg as programs;
+use storage_observation.omg as observation;
+
+machine expect(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_declaration_entry(
+    declaration_id: u64,
+    payload_revision: u64
+) -> |declarations|::DeclarationEntry {
+    |declarations|::DeclarationEntry {
+        declaration_id: declaration_id,
+        payload_revision: payload_revision
+    }
+}
+
+machine make_scalar_type_entry(
+    type_id: u64,
+    scalar_type_id: u32
+) -> |declarations|::StructuralArrayTypeEntry {
+    |declarations|::StructuralArrayTypeEntry {
+        type_id: type_id,
+        shape_kind: |declarations|::TYPE_SHAPE_PRIMITIVE_SCALAR,
+        scalar_type_id: scalar_type_id,
+        ..
+    }
+}
+
+machine make_fixed_array_type_entry(
+    type_id: u64,
+    element_type_id: u64,
+    literal_length: u64
+) -> |declarations|::StructuralArrayTypeEntry {
+    |declarations|::StructuralArrayTypeEntry {
+        type_id: type_id,
+        shape_kind: |declarations|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
+        element_type_id: element_type_id,
+        literal_length: literal_length,
+        ..
+    }
+}
+
+machine make_other_type_entry(
+    type_id: u64
+) -> |declarations|::StructuralArrayTypeEntry {
+    |declarations|::StructuralArrayTypeEntry {
+        type_id: type_id,
+        shape_kind: |declarations|::TYPE_SHAPE_OTHER,
+        ..
+    }
+}
+
+machine valid_linear_component_return(
+) -> |declarations|::ComponentReturnCheckInput {
+    |declarations|::ComponentReturnCheckInput {
+        instance_invoked: true,
+        provider_matches: true,
+        entry_matches: true,
+        call_stack_empty: true,
+        live_claims_empty: true,
+        affine_frontier_empty: true,
+        has_normal_result: true,
+        result_kind: |declarations|::RETURN_KIND_STRUCTURAL,
+        all_qualifications_admitted: true,
+        projected_qualifications_empty: true,
+        result_path_empty: true,
+        owns_linear_claim: true,
+        returned_claim_count: 1u64,
+        returned_claim_matches_whole_root: true,
+        has_matching_host_atom: true,
+        has_exposure_namespace: true,
+        ..
+    }
+}
+
+machine valid_contained_import_binding(
+) -> |declarations|::InstanceImportBindingCheck {
+    |declarations|::InstanceImportBindingCheck {
+        declaration_exists: true,
+        slot_is_required_import: true,
+        signature_matches: true,
+        adapter_serves_contained: true,
+        program_is_contained: true,
+        ..
+    }
+}
+
+machine make_call_observation_key(
+    caller_machine_id: u32,
+    operation_id: u32,
+    callee_machine_id: u32,
+    argument_position: u32
+) -> |call_observations_and_adapters|::CallObservationKey {
+    |call_observations_and_adapters|::CallObservationKey {
+        caller_machine_id: caller_machine_id,
+        operation_id: operation_id,
+        callee_machine_id: callee_machine_id,
+        argument_position: argument_position
+    }
+}
+
+machine admit_returned_argument_root(
+    indices: @[u32],
+    argument_index: u32
+) -> |observation|::ObservationRootAdmitResult {
+    |observation|::admit_observation_root(
+        false,
+        |observation|::OBS_ROOT_RETURNED_ARGUMENT,
+        |observation|::EXECUTION_RESULT_UNIT,
+        false,
+        indices,
+        argument_index
+    )
+}
+
+machine make_live_owner(
+    opaque_identity: u64,
+    path_fingerprint: u64,
+    structural_type_id: u64
+) -> |observation|::LiveOwnerEntry {
+    |observation|::LiveOwnerEntry {
+        opaque_identity: opaque_identity,
+        path_fingerprint: path_fingerprint,
+        structural_type_id: structural_type_id
+    }
+}
+
+machine make_array_dimension_step(
+    index_value: u64,
+    dimension_length: u64
+) -> |observation|::ArrayDimensionStep {
+    |observation|::ArrayDimensionStep {
+        index_value: index_value,
+        dimension_length: dimension_length,
+        segment_is_fixed_index: true,
+        shape_is_literal_fixed_array: true
+    }
+}
+
+machine make_case_path_step(
+    case_id: u32,
+    carrier_type_id: u64,
+    tag_case_id: u32
+) -> |observation|::HostAtomPathStep {
+    |observation|::HostAtomPathStep {
+        segment_kind: |observation|::PATH_SEG_CASE,
+        case_id: case_id,
+        carrier_type_id: carrier_type_id,
+        has_case_tag: true,
+        tag_structural_type_id: carrier_type_id,
+        tag_case_id: tag_case_id
+    }
+}
+
+machine valid_runtime_supply_request(
+    enable_optional_hardware: bool8
+) -> |execution|::RuntimeSupplyRequestCheck {
+    |execution|::RuntimeSupplyRequestCheck {
+        has_installation: true,
+        installation_identity_matches: true,
+        has_target_machines: true,
+        target_machines_identity_matches: true,
+        has_x86_flags: enable_optional_hardware,
+        target_accepts_x86_64: true,
+        has_memory_ordering: enable_optional_hardware,
+        target_accepts_memory_ordering: true,
+        has_native_code_layouts: enable_optional_hardware,
+        layouts_accept_program_and_target: true,
+        all_layout_machines_exist: true
+    }
+}
+
+machine make_external_supply_selection(
+    boundary_execution_kind: u32,
+    requested_supply_kind: u32
+) -> |execution|::ExternalSupplySelectionCheck {
+    |execution|::ExternalSupplySelectionCheck {
+        declaration_exists: true,
+        role_is_callable: true,
+        boundary_execution_kind: boundary_execution_kind,
+        completion_is_normal_return: true,
+        requested_supply_kind: requested_supply_kind,
+        ..
+    }
+}
+
+machine make_installed_supply(
+    boundary_id: u64,
+    supply_kind: u32,
+    provider_machine_id: u64
+) -> |execution|::InstalledSupplyEntry {
+    |execution|::InstalledSupplyEntry {
+        boundary_id: boundary_id,
+        supply_kind: supply_kind,
+        provider_machine_id: provider_machine_id
+    }
+}
+
+machine valid_execution_preparation_check(
+) -> |execution|::ExecutionPreparationCheck {
+    |execution|::ExecutionPreparationCheck {
+        has_account: true,
+        program_is_contained: true,
+        has_scalar_admission: true,
+        module_retains_scalar_conditions: true,
+        account_measurement_is_terminal_psi: true,
+        all_required_scalar_applications_present: true,
+        all_required_scalar_entry_conditions_present: true,
+        ..
+    }
+}
+
+machine valid_issued_layout_argument(
+    argument_identity: u64
+) -> |execution|::IssuedLayoutArgumentEntry {
+    |execution|::IssuedLayoutArgumentEntry {
+        parameter_exists: true,
+        input_exists: true,
+        declaration_exists: true,
+        parameter_is_owned: true,
+        shape_is_opaque: true,
+        declaration_is_layout_target: true,
+        input_type_matches_parameter: true,
+        argument_identity: argument_identity
+    }
+}
+
+machine valid_admitted_scalar_inputs(
+) -> |execution|::AdmittedScalarInputsCheck {
+    |execution|::AdmittedScalarInputsCheck {
+        has_installation: true,
+        entry_has_declaration: true,
+        primary_admits_entry_machine: true,
+        identity_matches: true,
+        target_machines_match: true,
+        provider_selections_match: true,
+        target_layouts_match: true
+    }
+}
+
+machine valid_scalar_application_inputs(
+) -> |execution|::ScalarApplicationInputsCheck {
+    |execution|::ScalarApplicationInputsCheck {
+        has_installation: true,
+        custody_identity_matches: true,
+        target_machines_match: true,
+        provider_selections_match: true,
+        target_layouts_match: true,
+        observation_entry_matches_resolved: true,
+        ..
+    }
+}
+
+machine make_chain_node_next(
+    node_kind: u8,
+    next_index: u64
+) -> |instance_errors|::ExecutionErrorChainNode {
+    |instance_errors|::ExecutionErrorChainNode {
+        node_kind: node_kind,
+        has_next: true,
+        next_index: next_index,
+        ..
+    }
+}
+
+machine make_chain_node_terminal(
+    node_kind: u8,
+    has_exhaustion: bool8,
+    exhaustion_code: u32
+) -> |instance_errors|::ExecutionErrorChainNode {
+    |instance_errors|::ExecutionErrorChainNode {
+        node_kind: node_kind,
+        has_exhaustion: has_exhaustion,
+        exhaustion_code: exhaustion_code,
+        ..
+    }
+}
+
+machine make_prepared_store_entry(
+    machine_id: u64,
+    operation_id: u64,
+    destination_place: u64,
+    path_fingerprint: u64,
+    has_plan: bool8,
+    plan_index: u64
+) -> |programs|::PreparedPrimitiveStoreEntry {
+    |programs|::PreparedPrimitiveStoreEntry {
+        machine_id: machine_id,
+        operation_id: operation_id,
+        destination_place: destination_place,
+        path_fingerprint: path_fingerprint,
+        has_plan: has_plan,
+        plan_index: plan_index
+    }
+}
+
+machine make_boundary_callable(
+    boundary_id: u64,
+    execution_kind: u8
+) -> |programs|::BoundaryCallableInfo {
+    |programs|::BoundaryCallableInfo {
+        boundary_id: boundary_id,
+        role_is_callable: true,
+        has_callable_declaration: true,
+        execution_kind: execution_kind
+    }
+}
+
+machine valid_entry_resolution_input(
+) -> |programs|::EntryResolutionInput {
+    |programs|::EntryResolutionInput {
+        has_installation: true,
+        installation_identity_matches: true,
+        has_folded_constant_target: true,
+        folded_constant_target_id: 1u64,
+        installation_folded_target_matches: true,
+        has_target_machines: true,
+        target_machines_target_id: 1u64,
+        has_installation_entry: true,
+        installation_entry_machine: 5u64,
+        has_module_entry: true,
+        module_entry_machine: 3u64,
+        target_context_resolved: true,
+        resolved_machine_id: 5u64,
+        resolved_machine_exists: true,
+        ..
+    }
+}
+
+machine valid_component_binding_new_spec(
+) -> |components|::ComponentBindingNewSpec {
+    |components|::ComponentBindingNewSpec {
+        program_identity_matches_provider: true,
+        supplies_identity_matches_provider: true,
+        resolved_entry_matches_candidate: true,
+        synchronization_rows_ok: true,
+        closure_requirements_ok: true,
+        has_scalar_admission: true,
+        scalar_admission_ok: true,
+        ..
+    }
+}
+
+machine valid_component_prepare_spec(
+) -> |components|::ComponentPrepareSpec {
+    |components|::ComponentPrepareSpec {
+        binding_ready: true,
+        caller_has_namespace: true,
+        has_non_owned_structural_operand: true,
+        instantiation_ok: true,
+        required_imports_match_preflight: true,
+        has_live_execution: true,
+        lent_inputs_established: true
+    }
+}
+
+machine valid_component_invoke_spec(
+) -> |components|::ComponentInvokeSpec {
+    |components|::ComponentInvokeSpec {
+        has_pending: true,
+        caller_matches: true,
+        operation_matches: true,
+        arguments_match: true,
+        structural_operands_match: true,
+        structural_operand_count: 2u64,
+        input_values_count: 2u64,
+        has_input_source: true,
+        input_source_values_count: 2u64,
+        has_live_instance: true,
+        execution_status_kind: |components|::CBIND_EXEC_COMPLETE,
+        into_component_return_ok: true,
+        ..
+    }
+}
+
+machine assert_sealed_storage_run(
+    has_callable_declaration: bool8,
+    execution_kind: u8,
+    byte_run_init_ok: bool8,
+    zeroed_run_init_ok: bool8,
+    byte_run_retire_ok: bool8,
+    run_slice_ok: bool8,
+    expected: bool8
+)
+    crashes? Trap
+{
+    expect(|declarations|::is_sealed_storage_run(
+        has_callable_declaration,
+        execution_kind,
+        byte_run_init_ok,
+        zeroed_run_init_ok,
+        byte_run_retire_ok,
+        run_slice_ok
+    ) == expected);
+}
+
+machine assert_observation_root_status(
+    instance_closed: bool8,
+    root_kind: u32,
+    execution_result_kind: u32,
+    has_unparked_host_call: bool8,
+    borrowed_indices: @[u32],
+    argument_index: u32,
+    expected_status: u32
+)
+    crashes? Trap
+{
+    expect(|observation|::admit_observation_root(instance_closed, root_kind, execution_result_kind, has_unparked_host_call, borrowed_indices, argument_index).status == expected_status);
+}
+
+machine assert_primitive_scalar_malformed(
+    last_segment_kind: u32,
+    has_byte_storage: bool8,
+    parent_has_byte_storage: bool8,
+    scalar_is_u8: bool8,
+    index_value: u64,
+    parent_byte_storage_len: u64,
+    has_conflicting_primitive_storage: bool8,
+    has_byte_storage_prefix: bool8
+)
+    crashes? Trap
+{
+    let resolved: |observation|::PrimitiveScalarEndpointResult = |observation|::resolve_walker_primitive_scalar_endpoint(
+        last_segment_kind,
+        has_byte_storage,
+        parent_has_byte_storage,
+        scalar_is_u8,
+        index_value,
+        parent_byte_storage_len,
+        has_conflicting_primitive_storage,
+        has_byte_storage_prefix
+    );
+    expect(resolved.status == |observation|::OBS_ERR_MALFORMED);
+}
+
+machine assert_cursor_sequence_length_status(
+    cursor_target_kind: u32,
+    leaf_kind: u32,
+    declaration_shape_kind: u32,
+    has_resolved_view: bool8,
+    expected_status: u32
+)
+    crashes? Trap
+{
+    expect(|observation|::validate_cursor_sequence_length(cursor_target_kind, true, leaf_kind, declaration_shape_kind, has_resolved_view) == expected_status);
+}
+
+machine assert_cursor_descend_element_status(
+    index: u64,
+    projected_tip_type_id: u64,
+    expected_status: u32
+)
+    crashes? Trap
+{
+    let status: u32 = |observation|::validate_cursor_descend_element(
+        |observation|::CURSOR_TARGET_BORROWED_ARGUMENT,
+        true,
+        |observation|::LEAF_KIND_OPAQUE,
+        |observation|::SHAPE_KIND_ELEMENT_VIEW,
+        true,
+        index,
+        5u64,
+        true,
+        projected_tip_type_id,
+        77u64
+    );
+    expect(status == expected_status);
+}
+
+machine assert_borrowed_host_atom_status(
+    has_normal_return: bool8,
+    borrowed_indices: @[u32],
+    argument_index: u32,
+    steps: @[|observation|::HostAtomPathStep],
+    atom_payload_kind: u32,
+    forward_host_atom_ok: bool8,
+    expected_status: u32
+)
+    crashes? Trap
+{
+    let outcome: |observation|::BorrowedEntryHostAtomResult = |observation|::validate_borrowed_entry_host_atom(
+        false,
+        has_normal_return,
+        borrowed_indices,
+        argument_index,
+        steps,
+        steps.length,
+        true,
+        atom_payload_kind,
+        forward_host_atom_ok
+    );
+    expect(outcome.status == expected_status);
+}
+
+machine assert_bind_import_status(
+    required_imports: @[u64],
+    bound_imports: @[u64],
+    bound_components: @[u64],
+    boundary_id: u64,
+    supply_kind: u32,
+    signature_matches: bool8,
+    expected_status: u32
+)
+    crashes? Trap
+{
+    expect(|components|::validate_bind_import(required_imports, bound_imports, bound_components, boundary_id, true, false, supply_kind, signature_matches) == expected_status);
+}
+
+machine assert_bind_component_status(
+    required_imports: @[u64],
+    bound_imports: @[u64],
+    bound_components: @[u64],
+    receiving_boundary_id: u64,
+    receiver_matches_program: bool8,
+    child_is_ready: bool8,
+    expected_status: u32
+)
+    crashes? Trap
+{
+    expect(|components|::validate_bind_component(
+        required_imports,
+        bound_imports,
+        bound_components,
+        receiving_boundary_id,
+        false,
+        receiver_matches_program,
+        true,
+        child_is_ready
+    ) == expected_status);
+}
