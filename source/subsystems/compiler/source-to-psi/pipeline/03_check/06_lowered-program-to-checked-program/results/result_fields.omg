@@ -20,7 +20,7 @@ public machine proves(
 ) -> bool8 {
     let outcome: bool8 = match {
         owner >= program.machines.length || owner >= program.machine_meta.length -> false,
-        !proves_embedding(program, facts, workspace, owner, block) -> false,
+        !proves_embedding(program, facts, verdict, workspace, owner, block) -> false,
         |lowered_program|::result_binary_at(program, owner).left != 0 && !proves_binary(program, facts, |lowered_program|::machines_at(program, owner), block, |lowered_program|::result_binary_at(program, owner)) ->
             false,
         _ -> proves_all_field_identities(program, facts, verdict, workspace, machine_idx, block_local_slot, owner, block, 0u64)
@@ -128,18 +128,11 @@ machine definition(
             match {
                 instruction.type_id != carrier -> 0,
                 instruction.op == |lowered_program|::OP_LOAD_LOCAL -> {
-                    let local: u64 = instruction.arg_a as u64;
+                    let source: u64 = scalar_load_source(program, start, value, instruction);
                     match {
-                        local == 0 || local > program.locals.length || local > program.local_count -> 0,
-                        |lowered_program|::locals_at(program, local - 1).is_param -> value,
-                        |lowered_program|::locals_at(program, local - 1).is_mutable || |lowered_program|::locals_at(program, local - 1).type_id != carrier -> 0,
-                        _ -> {
-                            let source: u64 = scalar_initializer(program, start, value - 1, instruction.arg_a, carrier);
-                            match source > start && source < value {
-                                true -> definition(program, start, source, carrier),
-                                false -> 0
-                            }
-                        }
+                        source == value -> value,
+                        source > start && source < value -> definition(program, start, source, carrier),
+                        _ -> 0
                     }
                 },
                 instruction.op != |lowered_program|::OP_CAST -> value,
@@ -153,6 +146,22 @@ machine definition(
 
 // An immutable scalar binding has one initializer. Stop at the block
 // boundary so a definition on just one incoming edge cannot prove a copy.
+machine scalar_load_source(
+    program: @|lowered_program|::LoweredProgram,
+    start: u64,
+    value: u64,
+    instruction: |lowered_program|::LoweredInst
+) -> u64 {
+    let local: u64 = instruction.arg_a as u64;
+    let source: u64 = match {
+        value == 0 || local == 0 || local > program.locals.length || local > program.local_count -> 0,
+        |lowered_program|::locals_at(program, local - 1).is_mutable || |lowered_program|::locals_at(program, local - 1).type_id != instruction.type_id -> 0,
+        |lowered_program|::locals_at(program, local - 1).is_param -> value,
+        _ -> scalar_initializer(program, start, value - 1, instruction.arg_a, instruction.type_id)
+    };
+    source
+}
+
 machine scalar_initializer(
     program: @|lowered_program|::LoweredProgram,
     start: u64,
@@ -293,6 +302,7 @@ public machine returned_formal(
 machine proves_embedding(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
     workspace: @|flow|::MachineCheckWorkspace,
     owner: u64,
     block: |lowered_program|::LoweredBlock
@@ -318,7 +328,7 @@ machine proves_embedding(
                         workspace,
                         block.term_val_a,
                         |lowered_program|::result_embedding_at(program, owner)
-                    ) || returns_parameter(program, facts, start, end, parameter))
+                    ) || returns_parameter(program, facts, verdict, start, end, parameter))
             }
         }
     };
@@ -390,6 +400,7 @@ machine actual_argument(
 machine returns_parameter(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
     start: u64,
     value: u64,
     parameter: u64
@@ -402,10 +413,17 @@ machine returns_parameter(
             let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value - 1);
             match {
                 !integer(facts, instruction.type_id as u32) -> false,
+                instruction.op == |lowered_program|::OP_LOAD_LOCAL && (instruction.arg_a as u64) != parameter -> {
+                    let source: u64 = scalar_load_source(program, start, value, instruction);
+                    match source > start && source < value {
+                        true -> returns_parameter(program, facts, verdict, start, source, parameter),
+                        false -> false
+                    }
+                },
                 instruction.op == |lowered_program|::OP_PARAM || instruction.op == |lowered_program|::OP_LOAD_LOCAL ->
                     (instruction.arg_a as u64) == parameter && instruction.type_id == |lowered_program|::locals_at(program, parameter - 1).type_id,
-                instruction.op == |lowered_program|::OP_CAST && instruction.imm_u64 == 0 && (instruction.arg_a as u64) < value ->
-                    returns_parameter(program, facts, start, instruction.arg_a as u64, parameter),
+                instruction.op == |lowered_program|::OP_CAST && instruction.imm_u64 == 0 && (instruction.arg_a as u64) < value && preserves_integer(program, facts, verdict, value - 1, instruction) ->
+                    returns_parameter(program, facts, verdict, start, instruction.arg_a as u64, parameter),
                 instruction.op == |lowered_program|::OP_CALL -> {
                     let callee: u64 = |lowered_program|::find_machine_by_spec(program, instruction.arg_a) as u64;
                     match callee == 0 {
@@ -413,7 +431,7 @@ machine returns_parameter(
                         false -> {
                             let input: u64 = embedded_argument(program, callee - 1, instruction, value) as u64;
                             match input > start && input < value {
-                                true -> returns_parameter(program, facts, start, input, parameter),
+                                true -> returns_parameter(program, facts, verdict, start, input, parameter),
                                 false -> false
                             }
                         }
@@ -424,6 +442,31 @@ machine returns_parameter(
         }
     };
     outcome
+}
+
+// A wider carrier can hold every input of the same sign, and every
+// unsigned input when the destination is signed. Other conversions
+// need the checker's exactness proof for this instruction.
+machine preserves_integer(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    slot: u64,
+    cast: |lowered_program|::LoweredInst
+) -> bool8 {
+    let input: u64 = cast.arg_a as u64;
+    let result: bool8 = match input > 0 && input <= program.insts.length && input <= slot {
+        false -> false,
+        true -> {
+            let source: u32 = |lowered_program|::insts_at(program, input - 1).type_id;
+            let target: u32 = cast.type_id;
+            let wider: bool8 = |types|::type_data_b(@facts.pool, source) < |types|::type_data_b(@facts.pool, target);
+            let sign_preserved: bool8 = |types|::type_data_a(@facts.pool, source) == 0 || |types|::type_data_a(@facts.pool, target) != 0;
+            integer(facts, source) && (source == target || (cast.arg_b == 0 && ((wider && sign_preserved) || (slot < |checks|::exact_arithmetic_proved_len(verdict)
+                && |checks|::exact_arithmetic_proved_at(verdict, slot)))))
+        }
+    };
+    result
 }
 
 machine integer(

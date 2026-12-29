@@ -195,7 +195,7 @@ machine describe(
             match |catalog|::find_field(semantic, identities, records, owner.type_id, name(parameter, slot)) {
                 |catalog|::NamedField::Found { value } -> {
                     let path: |storage|::PathKey = |storage|::path_append(owner.path, |storage|::SEG_KIND_FIELD, value.header.identity as u64);
-                    let kind: u8 = |results|::shape(@value);
+                    let kind: u8 = |results|::shape(semantic, records, @value);
                     result.layout[slot] = |queries|::RecordFieldExpectation { field_slot_index: slot as u8, field_shape: kind };
                     match {
                         value.header.identity == 0 || value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> false,

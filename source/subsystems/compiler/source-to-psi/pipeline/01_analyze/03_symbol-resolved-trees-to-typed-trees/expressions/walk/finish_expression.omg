@@ -607,7 +607,7 @@ machine finish_expression_type_with_narrowing(
                                             )
                                         }
                                     };
-                                    match {
+                                    let result_type: u32 = match {
                                         !|typed_syntax_side_table|::is_ok(typed) -> |typed_syntax_side_table|::TYPE_NONE,
                                         selected != 0 -> selected,
                                         expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or -> {
@@ -766,7 +766,12 @@ machine finish_expression_type_with_narrowing(
                                                 }
                                             }
                                         }
-                                    }
+                                    };
+                                    match result_type != |typed_syntax_side_table|::TYPE_NONE && selected == 0 && !scoped && !math && left_type != right_type {
+                                        true -> |destinations|::land_float_operand(tables, expression, left_type, right_type, typed),
+                                        false -> {}
+                                    };
+                                    result_type
                                 }
                             }
                         },

@@ -14,6 +14,44 @@ public data FloatOperationEntry [copy] {
     form: u8;
 }
 
+// Proof applications are erased. Relate each supported FloatSemantics
+// declaration to the same operation catalog used for executable calls.
+public data MeaningDeclaration [copy] {
+    case Unknown;
+    case Projection;
+    case Operation(key: u32, explicit_format: bool8);
+}
+
+public machine meaning_declaration(
+    name: @[u8],
+    wide: bool8
+) -> MeaningDeclaration
+    reaches none
+{
+    let owner: @[u8] = "FloatSemantics::";
+    let projection: bool8 = match wide {
+        true -> bytes_eq(name, "Float::meaning64") || bytes_eq(name, "F64::meaning"),
+        false -> bytes_eq(name, "Float::meaning32") || bytes_eq(name, "F32::meaning")
+    };
+    let outcome: MeaningDeclaration = match {
+        projection -> MeaningDeclaration::Projection,
+        name.length <= owner.length || !bytes_eq(@name[..owner.length], owner) -> MeaningDeclaration::Unknown,
+        _ -> {
+            let member: @[u8] = @name[owner.length..name.length];
+            let operation: FloatOperationEntry = lookup_owner_f32_or_f64(wide, member);
+            match {
+                !operation.found || operation.index > 4294967295u64 -> MeaningDeclaration::Unknown,
+                bytes_eq(member, "negate") || bytes_eq(member, "square_root") ->
+                    MeaningDeclaration::Operation { key: operation.index as u32, explicit_format: true },
+                bytes_eq(member, "minimum") || bytes_eq(member, "maximum") ->
+                    MeaningDeclaration::Operation { key: operation.index as u32, explicit_format: false },
+                _ -> MeaningDeclaration::Unknown
+            }
+        }
+    };
+    outcome
+}
+
 machine bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]

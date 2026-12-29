@@ -1,3 +1,4 @@
+use read/proofs/index_equalities.omg;
 use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
 use lower/membership_policy_checks.omg;
 use read/proofs/parameter_bounds/ensures_and_linear.omg as linear_bounds;
@@ -151,13 +152,37 @@ machine check_retired_call(
     program.summarizing = false;
     program.wave_end = 1;
     mutable values: |syntax_lowerer|::ExprValueMap = |support|::create_expression_value_map();
-    |syntax_lowerer|::lower_planned_instance("", tables, resolved, typed, prepared, parameters, clauses, declaration, @mutable values, @mutable program);
+    |syntax_lowerer|::lower_planned_instance(
+        "",
+        tables,
+        resolved,
+        typed,
+        prepared,
+        parameters,
+        clauses,
+        |index_equalities|::Scope::Standalone,
+        declaration,
+        @mutable values,
+        @mutable program
+    );
     |support|::require_ok(|syntax_lowerer|::is_ok(@program) && program.wave_cursor == 1 && program.inst_count == 5 && program.arg_count == 2);
     |support|::require_ok(|lowered_program|::insts_at(@program, 4).op == |lowered_program|::OP_CALL && |lowered_program|::insts_at(@program, 4).arg_a == spec_id);
     |support|::require_ok(|lowered_program|::args_at(@program, 0) == 3 && |lowered_program|::args_at(@program, 1) == 4);
     |support|::require_ok(program.service_edges.length == 1 && program.total_instructions == 5);
     |lowered_program|::clear_wave(@mutable program);
-    |syntax_lowerer|::lower_planned_instance("", tables, resolved, typed, prepared, parameters, clauses, declaration, @mutable values, @mutable program);
+    |syntax_lowerer|::lower_planned_instance(
+        "",
+        tables,
+        resolved,
+        typed,
+        prepared,
+        parameters,
+        clauses,
+        |index_equalities|::Scope::Standalone,
+        declaration,
+        @mutable values,
+        @mutable program
+    );
     |support|::require_ok(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE && program.inst_count == 0);
     |syntax_lowerer|::expr_value_map_release(move values);
 
@@ -9978,6 +10003,7 @@ public machine test_refused_root_leaves_no_nested_machines()
         @prepared,
         @parameters,
         @clauses,
+        |index_equalities|::Scope::Standalone,
         parent,
         root,
         @mutable values,
@@ -9998,6 +10024,7 @@ public machine test_refused_root_leaves_no_nested_machines()
         @prepared,
         @parameters,
         @clauses,
+        |index_equalities|::Scope::Standalone,
         header,
         root,
         @mutable values,
@@ -14957,7 +14984,19 @@ public machine test_stage05_lower_syntax_fails_closed_on_deferred_body()
     program.summarizing = false;
     program.wave_end = 1;
     mutable values: |syntax_lowerer|::ExprValueMap = |support|::create_expression_value_map();
-    |syntax_lowerer|::lower_planned_instance("", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, @mutable values, @mutable program);
+    |syntax_lowerer|::lower_planned_instance(
+        "",
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @parameters,
+        @clauses,
+        |index_equalities|::Scope::Standalone,
+        declaration,
+        @mutable values,
+        @mutable program
+    );
     |support|::require_ok(!|syntax_lowerer|::is_ok(@program));
     |support|::require_ok(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
     |support|::require_ok(program.refusal.related_symbol == owner);

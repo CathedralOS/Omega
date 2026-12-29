@@ -1,0 +1,629 @@
+// Lower deferred postconditions to ordered operands and authenticated
+// operations. The checker proves each equation on every reachable exit.
+use {compiler_foundation}/language-core/intrinsics/float_operations.omg as floats;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {compiler_foundation}/numerics/integer_carrier.omg as integers;
+use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg as bits;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
+use {lowered_program_names}/lowered_types.omg as frozen;
+use read/binary_operators.omg as binary;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use read/proofs/parameter_bounds.omg as bounds;
+use read/proofs/parameter_bounds/float_and_intervals.omg as intervals;
+use read/proofs/parameter_bounds/postconditions.omg as contracts;
+
+public machine retain(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    machine_slot: u64,
+    target: |lowered|::LoweredMachine,
+    generation: u32,
+    index: u64,
+    program: @mutable |lowered|::LoweredProgram
+) -> bool8 {
+    transition {
+        target.sym_id == 0 -> false,
+        generation == 0 || generation != tables.text.sources[0].generation -> false,
+        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length -> false,
+        _ -> lower_predicate(source, tables, resolved, typed, machine_slot, target, index, program)
+    }
+}
+
+machine lower_predicate(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    machine_slot: u64,
+    target: |lowered|::LoweredMachine,
+    index: u64,
+    program: @mutable |lowered|::LoweredProgram
+) -> bool8 {
+    let storage: |dynamic_buffer|::CreateOutcome<Pending> = |dynamic_buffer|::allocate::<Pending>(0);
+    transition storage {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> with_pending(source, tables, resolved, typed, machine_slot, target, index, program, move buffer)
+    }
+}
+
+machine with_pending(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    machine_slot: u64,
+    target: |lowered|::LoweredMachine,
+    index: u64,
+    program: @mutable |lowered|::LoweredProgram,
+    buffer: |dynamic_buffer|::DynamicBuffer<Pending>
+) -> bool8 {
+    mutable pending: |dynamic_buffer|::DynamicBuffer<Pending> = move buffer;
+    let before: u64 = program.types.postconditions.length;
+    let start: Pending = Pending::Read { index: index, truth: true, role: Role::Predicate };
+    let queued: bool8 = |dynamic_buffer|::push_in_place::<Pending>(@mutable pending, start);
+    let root: u32 = match queued {
+        true -> build_terms(source, tables, resolved, typed, target, program, @mutable pending, 0, index *| 3u64),
+        false -> 0
+    };
+    |dynamic_buffer|::release::<Pending>(move pending);
+    let retained: bool8 = |frozen|::require_postcondition(@mutable program.types, machine_slot, root);
+    match retained {
+        false -> |dynamic_buffer|::truncate::<|frozen|::PostconditionTerm>(@mutable program.types.postconditions, before),
+        true -> {}
+    };
+    retained
+}
+
+machine parameter(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    target: |lowered|::LoweredMachine,
+    index: u64,
+    integer: bool8,
+    program: @|lowered|::LoweredProgram
+) -> u32 {
+    let outcome: u32 = match {
+        index == 0 || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > resolved.result_owner.length -> 0,
+        !(|exprs|::expr_nodes_get(@tables.expressions, index - 1) in |exprs|::ExpressionNode::Name) || |symbols|::result_owner_get(resolved, index - 1) != 0 ->
+            0,
+        _ -> {
+            let symbol: u32 = |symbols|::expr_syms_get(resolved, index - 1);
+            let local: u32 = |lowered|::find_local_by_sym(program, target.param_start, target.param_count, symbol);
+            let slot: u64 = local as u64;
+            match {
+                symbol == 0 || slot == 0 || slot > program.locals.length || local > program.local_count -> 0,
+                !|lowered|::locals_at(program, slot - 1).is_param || |lowered|::locals_at(program, slot - 1).is_mutable -> 0,
+                integer && |frozen|::type_kind(@program.types.pool, |lowered|::locals_at(program, slot - 1).type_id) != |frozen|::TY_KIND_INT -> 0,
+                !integer && |lowered|::locals_at(program, slot - 1).type_id != target.return_type -> 0,
+                _ -> local
+            }
+        }
+    };
+    outcome
+}
+
+machine literal(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|types|::TypedSyntaxSideTable,
+    carrier: u32,
+    index: u64
+) -> |bounds|::FloatEndpoint {
+    let outcome: |bounds|::FloatEndpoint = match index != 0 && index <= tables.expressions.nodes.length {
+        false -> |bounds|::FloatEndpoint { .. },
+        true ->
+            match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
+                |exprs|::ExpressionNode::Float { slot } if (slot as u64) < tables.expressions.float_spellings.length ->
+                    |intervals|::parse_float_spelling_endpoint(
+                        source,
+                        typed,
+                        |exprs|::expr_float_spellings_get(@tables.expressions, slot as u64),
+                        carrier,
+                        false
+                    ),
+                _ -> |bounds|::FloatEndpoint { .. }
+            }
+    };
+    outcome
+}
+
+machine format_matches(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    index: u64,
+    wide: bool8
+) -> bool8 {
+    let expected: u8 = match wide {
+        true -> |vocabulary|::CV_FLOAT_BINARY64,
+        false -> |vocabulary|::CV_FLOAT_BINARY32
+    };
+    index > 0 && index <= tables.expressions.nodes.length && index <= resolved.expr_syms.length && (|exprs|::expr_nodes_get(@tables.expressions, index - 1) in |exprs|::ExpressionNode::Name)
+        && |contracts|::vocabulary_is(resolved, |symbols|::expr_syms_get(resolved, index - 1), expected)
+}
+
+machine names_result(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    target: |lowered|::LoweredMachine,
+    index: u64
+) -> bool8 {
+    index > 0 && index <= resolved.result_owner.length && index <= tables.expressions.nodes.length && target.sym_id != 0 && (|exprs|::expr_nodes_get(
+        @tables.expressions,
+        index - 1
+    ) in |exprs|::ExpressionNode::Name) && |symbols|::result_owner_get(resolved, index - 1) == target.sym_id
+}
+
+machine result_projection(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    target: |lowered|::LoweredMachine,
+    index: u64
+) -> bool8 {
+    let call: |contracts|::Application = |contracts|::application(tables, resolved, typed, index);
+    let wide: bool8 = target.return_type == |types|::TYPE_F64;
+    call.type_argument == 0 && call.second == 0 && names_result(tables, resolved, target, call.first) && (|symbols|::installed_float_meaning(
+        resolved,
+        call.symbol,
+        wide
+    ) in |floats|::MeaningDeclaration::Projection)
+}
+
+data Role [copy] {
+    case Predicate;
+    case FloatMeaning;
+    case SignedValue;
+    case Integer;
+}
+
+data Link [copy] {
+    case Both;
+    case Either;
+    case Identity;
+    case SignedIdentity;
+    case SignedOperation(operator: u8);
+    case Operation(key: u32);
+    case CallEquality(start: u64);
+    case Call(symbol: u32);
+}
+
+machine child_role(
+    link: Link
+) -> Role {
+    transition link {
+        Link::Both -> Role::Predicate,
+        Link::Either -> Role::Predicate,
+        Link::Identity -> Role::FloatMeaning,
+        Link::SignedIdentity -> Role::SignedValue,
+        Link::SignedOperation { .. } -> Role::SignedValue,
+        Link::Operation { .. } -> Role::FloatMeaning,
+        Link::CallEquality { .. } -> Role::Integer,
+        Link::Call { .. } -> Role::Integer
+    }
+}
+
+data Plan [copy] {
+    case Invalid;
+    case Leaf(term: |frozen|::PostconditionTerm);
+    case Queued;
+    case Negate(operand: u64, truth: bool8);
+    case Apply(link: Link, first: u64, second: u64, truth: bool8);
+}
+
+data Pending [copy] {
+    case Read(index: u64, truth: bool8, role: Role);
+    case Right(link: Link, child: u64, truth: bool8);
+    case Finish(link: Link, left: u32);
+}
+
+// Each expression schedules at most a read, a right operand and a finish.
+// The stack retains only the unfinished ancestors of the current expression.
+machine build_terms(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    target: |lowered|::LoweredMachine,
+    program: @mutable |lowered|::LoweredProgram,
+    pending: @mutable |dynamic_buffer|::DynamicBuffer<Pending>,
+    previous: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    let count: u64 = pending.length;
+    let outcome: u32 = match {
+        count == 0 -> previous,
+        remaining == 0 -> 0,
+        _ -> {
+            let task: Pending = |dynamic_buffer|::as_slice::<Pending>(pending)[count - 1];
+            |dynamic_buffer|::truncate::<Pending>(pending, count - 1);
+            let plan: Plan = match task {
+                Pending::Read { index, truth, role } ->
+                    match role {
+                        Role::FloatMeaning -> read_meaning(source, tables, resolved, typed, target, index, program),
+                        Role::SignedValue -> read_signed_value(tables, resolved, typed, target, index, program),
+                        Role::Integer -> read_integer(tables, resolved, typed, target, index, program),
+                        Role::Predicate -> read_predicate(source, tables, resolved, typed, target, index, truth, program)
+                    },
+                Pending::Finish { link, left } -> finish(link, left, previous),
+                Pending::Right { link, child, truth } -> {
+                    let next: Pending = Pending::Finish { link: link, left: previous };
+                    let read: Pending = Pending::Read { index: child, truth: truth, role: child_role(link) };
+                    match previous > 0 && |dynamic_buffer|::push_in_place::<Pending>(pending, next) && |dynamic_buffer|::push_in_place::<Pending>(pending, read) {
+                        true -> Plan::Queued,
+                        false -> Plan::Invalid
+                    }
+                }
+            };
+            let queued: bool8 = match plan {
+                Plan::Invalid -> false,
+                Plan::Leaf { .. } -> true,
+                Plan::Queued -> true,
+                Plan::Negate { operand, truth } ->
+                    |dynamic_buffer|::push_in_place::<Pending>(pending, Pending::Read { index: operand, truth: truth, role: Role::Predicate }),
+                Plan::Apply { link, first, second, truth } -> {
+                    let next: Pending = match second == 0 {
+                        true -> Pending::Finish { link: link, left: 0 },
+                        false -> Pending::Right { link: link, child: second, truth: truth }
+                    };
+                    let read: Pending = Pending::Read { index: first, truth: truth, role: child_role(link) };
+                    first > 0 && |dynamic_buffer|::push_in_place::<Pending>(pending, next) && |dynamic_buffer|::push_in_place::<Pending>(pending, read)
+                }
+            };
+            let completed: u32 = match plan {
+                Plan::Leaf { term } -> |frozen|::append_postcondition_term(@mutable program.types, term),
+                _ -> 0
+            };
+            match queued && (!(plan in Plan::Leaf) || completed != 0) {
+                true -> build_terms(source, tables, resolved, typed, target, program, pending, completed, remaining - 1),
+                false -> 0
+            }
+        }
+    };
+    outcome
+}
+
+machine finish(
+    link: Link,
+    left: u32,
+    last: u32
+) -> Plan {
+    let outcome: Plan = match last == 0 {
+        true -> Plan::Invalid,
+        false ->
+            match link {
+                Link::Both if left > 0 -> Plan::Leaf {
+                        term: |frozen|::PostconditionTerm::Both { left: left, right: last }
+                    },
+                Link::Either if left > 0 -> Plan::Leaf {
+                        term: |frozen|::PostconditionTerm::Either { left: left, right: last }
+                    },
+                Link::SignedOperation { operator } if left > 0 ->
+                    Plan::Leaf {
+                        term: |frozen|::PostconditionTerm::SignedOperation { operator: operator, first: left, second: last }
+                    },
+                Link::SignedIdentity if left == 0 -> Plan::Leaf {
+                        term: |frozen|::PostconditionTerm::ResultIdentity { expected: last }
+                    },
+                Link::Identity if left == 0 -> Plan::Leaf {
+                        term: |frozen|::PostconditionTerm::ResultIdentity { expected: last }
+                    },
+                Link::CallEquality { start } if left > 0 ->
+                    Plan::Leaf {
+                        term: |frozen|::PostconditionTerm::CallEquality { start: start, left: left, right: last }
+                    },
+                Link::Call { symbol } -> {
+                    let first: u32 = match left == 0 {
+                        true -> last,
+                        false -> left
+                    };
+                    let second: u32 = match left == 0 {
+                        true -> 0,
+                        false -> last
+                    };
+                    Plan::Leaf {
+                        term: |frozen|::PostconditionTerm::Call { symbol: symbol, first: first, second: second }
+                    }
+                },
+                Link::Operation { key } -> {
+                    let first: u32 = match left == 0 {
+                        true -> last,
+                        false -> left
+                    };
+                    let second: u32 = match left == 0 {
+                        true -> 0,
+                        false -> last
+                    };
+                    Plan::Leaf {
+                        term: |frozen|::PostconditionTerm::FloatOperation { key: key, first: first, second: second }
+                    }
+                },
+                _ -> Plan::Invalid
+            }
+    };
+    outcome
+}
+
+machine read_integer(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    target: |lowered|::LoweredMachine,
+    index: u64,
+    program: @|lowered|::LoweredProgram
+) -> Plan {
+    let local: u32 = parameter(tables, resolved, target, index, true, program);
+    let call: |contracts|::Application = |contracts|::application(tables, resolved, typed, index);
+    transition {
+        local > 0 -> Plan::Leaf {
+                term: |frozen|::PostconditionTerm::IntegerParameter { local: local }
+            },
+        call.symbol == 0 || call.type_argument != 0 || call.first == 0 -> Plan::Invalid,
+        _ -> Plan::Apply {
+                link: Link::Call { symbol: call.symbol },
+                first: call.first,
+                second: call.second,
+                truth: true
+            }
+    }
+}
+
+machine read_meaning(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    target: |lowered|::LoweredMachine,
+    index: u64,
+    program: @|lowered|::LoweredProgram
+) -> Plan {
+    let call: |contracts|::Application = |contracts|::application(tables, resolved, typed, index);
+    let wide: bool8 = target.return_type == |types|::TYPE_F64;
+    let outcome: Plan = match {
+        call.type_argument != 0 || call.first == 0 -> Plan::Invalid,
+        _ ->
+            match |symbols|::installed_float_meaning(resolved, call.symbol, wide) {
+                |floats|::MeaningDeclaration::Projection if call.second == 0 -> {
+                    let local: u32 = parameter(tables, resolved, target, call.first, false, program);
+                    let constant: |bounds|::FloatEndpoint = literal(source, tables, typed, target.return_type, call.first);
+                    match {
+                        local != 0 -> Plan::Leaf {
+                                term: |frozen|::PostconditionTerm::ResultParameter { local: local }
+                            },
+                        constant.valid && constant.is_f64 == wide -> Plan::Leaf {
+                                term: |frozen|::PostconditionTerm::ResultConstant { bits: constant.bits }
+                            },
+                        _ -> Plan::Invalid
+                    }
+                },
+                |floats|::MeaningDeclaration::Operation { key, explicit_format } if call.second != 0 -> {
+                    let link: Link = Link::Operation { key: key };
+                    match {
+                        !explicit_format -> Plan::Apply {
+                                link: link,
+                                first: call.first,
+                                second: call.second,
+                                truth: true
+                            },
+                        format_matches(tables, resolved, call.first, wide) -> Plan::Apply { link: link, first: call.second, second: 0, truth: true },
+                        _ -> Plan::Invalid
+                    }
+                },
+                _ -> Plan::Invalid
+            }
+    };
+    outcome
+}
+
+// A signed branch condition and its return expression must use the same
+// carrier as the immutable input. Match exact operations by ordered inputs.
+// The ordinary arithmetic checks still have to establish absence of overflow.
+machine signed_literal(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|types|::TypedSyntaxSideTable,
+    carrier: u32,
+    index: u64
+) -> |numbers|::OptI64 {
+    let missing: |numbers|::OptI64 = |numbers|::OptI64 { .. };
+    let outcome: |numbers|::OptI64 = match {
+        index == 0 || index > tables.expressions.nodes.length || index > typed.expr_types.length -> missing,
+        |types|::expr_types_get(typed, index - 1) != carrier && |types|::expr_types_get(typed, index - 1) != |types|::TYPE_UNTYPED_INT -> missing,
+        _ ->
+            match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
+                |exprs|::ExpressionNode::Integer { slot } if (slot as u64) < tables.expressions.integer_expressions.length -> {
+                    let literal: |numbers|::IntegerLiteral = |exprs|::integer_at(@tables.expressions, slot).value;
+                    let number: |numbers|::OptI64 = |numbers|::int_lit_value_i64(literal);
+                    let fixed: |integers|::FixedInteger = |integers|::FixedInteger {
+                        sign: |integers|::SIGN_SIGNED,
+                        width: |types|::type_data_b(@typed.pool, carrier) as u64
+                    };
+                    match number.some && |integers|::fixed_int_admits_i64(fixed, number.value) {
+                        true -> number,
+                        false -> missing
+                    }
+                },
+                _ -> missing
+            }
+    };
+    outcome
+}
+
+machine read_signed_value(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    target: |lowered|::LoweredMachine,
+    index: u64,
+    program: @|lowered|::LoweredProgram
+) -> Plan {
+    let local: u32 = parameter(tables, resolved, target, index, false, program);
+    let number: |numbers|::OptI64 = signed_literal(tables, typed, target.return_type, index);
+    let outcome: Plan = match {
+        local != 0 -> Plan::Leaf {
+                term: |frozen|::PostconditionTerm::ResultParameter { local: local }
+            },
+        number.some -> Plan::Leaf {
+                term: |frozen|::PostconditionTerm::ResultConstant { bits: |bits|::i64_to_raw_u64(number.value) }
+            },
+        index == 0 || index > tables.expressions.nodes.length || index > typed.call_targets.length || index > typed.expr_types.length -> Plan::Invalid,
+        |types|::call_targets_get(typed, index - 1) != 0 || |types|::expr_types_get(typed, index - 1) != target.return_type -> Plan::Invalid,
+        _ ->
+            match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
+                |exprs|::ExpressionNode::Binary { expression } if !expression.negation && expression.policy == |numeric|::ARITH_EXACT -> {
+                    let operator: u8 = |binary|::opcode(expression.operator);
+                    let left: u64 = |contracts|::child(tables, expression.left, index);
+                    let right: u64 = |contracts|::child(tables, expression.right, index);
+                    match (operator == |lowered|::OP_SUB || operator == |lowered|::OP_ADD) && left > 0 && right > 0 {
+                        true -> Plan::Apply {
+                                link: Link::SignedOperation { operator: operator },
+                                first: left,
+                                second: right,
+                                truth: true
+                            },
+                        false -> Plan::Invalid
+                    }
+                },
+                _ -> Plan::Invalid
+            }
+    };
+    outcome
+}
+
+machine signed_predicate(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    target: |lowered|::LoweredMachine,
+    operator: u8,
+    truth: bool8,
+    left: u64,
+    right: u64,
+    program: @|lowered|::LoweredProgram
+) -> Plan {
+    let local: u32 = parameter(tables, resolved, target, left, false, program);
+    let constant: |numbers|::OptI64 = signed_literal(tables, typed, target.return_type, right);
+    let equality: bool8 = operator == |lowered|::OP_EQ && truth;
+    let outcome: Plan = match {
+        local != 0 && constant.some ->
+            Plan::Leaf {
+                term: |frozen|::PostconditionTerm::ConstantGuard {
+                    parameter: local,
+                    operator: operator,
+                    truth: truth,
+                    bits: |bits|::i64_to_raw_u64(constant.value)
+                }
+            },
+        equality && names_result(tables, resolved, target, left) -> Plan::Apply {
+                link: Link::SignedIdentity,
+                first: right,
+                second: 0,
+                truth: true
+            },
+        equality && names_result(tables, resolved, target, right) -> Plan::Apply {
+                link: Link::SignedIdentity,
+                first: left,
+                second: 0,
+                truth: true
+            },
+        _ -> Plan::Invalid
+    };
+    outcome
+}
+
+machine read_predicate(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    target: |lowered|::LoweredMachine,
+    index: u64,
+    truth: bool8,
+    program: @|lowered|::LoweredProgram
+) -> Plan {
+    let outcome: Plan = match {
+        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > typed.call_targets.length -> Plan::Invalid,
+        _ ->
+            match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
+                |exprs|::ExpressionNode::Unary { expression } if expression.operator in |exprs|::UnaryOperator::LogicalNot && |types|::call_targets_get(typed, index - 1) == 0 -> {
+                    let operand: u64 = |contracts|::child(tables, expression.operand, index);
+                    Plan::Negate { operand: operand, truth: !truth }
+                },
+                |exprs|::ExpressionNode::Binary { expression } if |types|::call_targets_get(typed, index - 1) == 0 -> {
+                    let left: u64 = |contracts|::child(tables, expression.left, index);
+                    let right: u64 = |contracts|::child(tables, expression.right, index);
+                    let operator: u8 = |binary|::opcode(expression.operator);
+                    let positive: bool8 = truth != expression.negation;
+                    match {
+                        left == 0 || right == 0 -> Plan::Invalid,
+                        operator == |lowered|::OP_LOG_AND || operator == |lowered|::OP_LOG_OR -> {
+                            let link: Link = match (operator == |lowered|::OP_LOG_AND) == positive {
+                                true -> Link::Both,
+                                false -> Link::Either
+                            };
+                            Plan::Apply { link: link, first: left, second: right, truth: positive }
+                        },
+                        operator == |lowered|::OP_EQ && positive && left <= tables.expressions.nodes.length && right <= tables.expressions.nodes.length && (|exprs|::expr_nodes_get(@tables.expressions, left - 1) in |exprs|::ExpressionNode::Call) && (|exprs|::expr_nodes_get(@tables.expressions, right - 1) in |exprs|::ExpressionNode::Call) ->
+                            Plan::Apply {
+                                link: Link::CallEquality { start: program.types.postconditions.length },
+                                first: left,
+                                second: right,
+                                truth: true
+                            },
+                        operator >= |lowered|::OP_EQ && operator <= |lowered|::OP_GE && target.return_type >= |types|::TYPE_I8 && target.return_type <= |types|::TYPE_I64 ->
+                            signed_predicate(tables, resolved, typed, target, operator, positive, left, right, program),
+                        operator >= |lowered|::OP_EQ && operator <= |lowered|::OP_GE && (target.return_type == |types|::TYPE_F32 || target.return_type == |types|::TYPE_F64) -> {
+                            let local: u32 = parameter(tables, resolved, target, left, false, program);
+                            let constant: |bounds|::FloatEndpoint = literal(source, tables, typed, target.return_type, right);
+                            match local > 0 && constant.valid && constant.is_f64 == (target.return_type == |types|::TYPE_F64) {
+                                true ->
+                                    Plan::Leaf {
+                                        term: |frozen|::PostconditionTerm::ConstantGuard {
+                                            parameter: local,
+                                            operator: operator,
+                                            truth: positive,
+                                            bits: constant.bits
+                                        }
+                                    },
+                                false -> Plan::Invalid
+                            }
+                        },
+                        _ -> Plan::Invalid
+                    }
+                },
+                |exprs|::ExpressionNode::Call { .. } if truth && (target.return_type == |types|::TYPE_F32 || target.return_type == |types|::TYPE_F64) -> {
+                    let call: |contracts|::Application = |contracts|::application(tables, resolved, typed, index);
+                    match {
+                        !|contracts|::identity(resolved, call) || !|contracts|::vocabulary_is(resolved, call.type_argument, |vocabulary|::CV_FLOAT_MEANING) ->
+                            Plan::Invalid,
+                        result_projection(tables, resolved, typed, target, call.first) ->
+                            Plan::Apply {
+                                link: Link::Identity,
+                                first: call.second,
+                                second: 0,
+                                truth: true
+                            },
+                        result_projection(tables, resolved, typed, target, call.second) ->
+                            Plan::Apply {
+                                link: Link::Identity,
+                                first: call.first,
+                                second: 0,
+                                truth: true
+                            },
+                        _ -> Plan::Invalid
+                    }
+                },
+                _ -> Plan::Invalid
+            }
+    };
+    outcome
+}

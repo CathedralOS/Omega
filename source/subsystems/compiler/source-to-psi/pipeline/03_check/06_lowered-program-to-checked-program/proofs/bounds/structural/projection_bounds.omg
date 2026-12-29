@@ -967,9 +967,29 @@ public machine latest_mutating_call_for_field_from(
     local: u32,
     field: u64
 ) -> u32 {
-    transition local == 0u32 || field == 0u64 {
-        true -> 0u32,
-        false -> walk(program, facts, history, start_effect, local, field, program.inst_count as u64)
+    let effect: u32 = latest_field_effect(program, facts, history, start_effect, local, field);
+    let slot: u64 = (effect as u64) -| 1;
+    let is_call: bool8 = effect != 0 && slot < program.insts.length && |lowered_program|::insts_at(program, slot).op == |lowered_program|::OP_CALL;
+    transition is_call {
+        true -> effect,
+        false -> 0
+    }
+}
+
+// Stop at the first effect that can change this field. A field consumer
+// may need a call guarantee, while an indexed consumer can also check
+// whether the write touched a different element.
+machine latest_field_effect(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    start_effect: u32,
+    local: u32,
+    field: u64
+) -> u32 {
+    transition local == 0 || field == 0 {
+        true -> 0,
+        false -> walk(program, facts, history, start_effect, local, field, history.inst_count)
     }
 
     machine walk(
@@ -981,25 +1001,18 @@ public machine latest_mutating_call_for_field_from(
         field: u64,
         remaining: u64
     ) -> u32
-        requires field > 0u64
         terminates by remaining
     {
         let id: u64 = effect as u64;
-        let outcome: u32 = match remaining == 0u64 || id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length || id > program.inst_count {
-            true -> 0u32,
-            false -> {
-                let eff: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, id - 1u64);
-                match effect_preserves_field(program, facts, eff, local, field) {
-                    true -> walk(program, facts, history, previous_at(history, id), local, field, remaining - 1u64),
-                    false ->
-                        match eff.op == |lowered_program|::OP_CALL {
-                            true -> effect,
-                            false -> 0u32
-                        }
-                }
-            }
-        };
-        outcome
+        let valid: bool8 = remaining > 0 && id > 0 && id > history.inst_base && id -| history.inst_base <= history.inst_count && id <= program.insts.length
+            && effect <= program.inst_count;
+        let preserves: bool8 = valid && effect_preserves_field(program, facts, |lowered_program|::insts_at(program, id -| 1), local, field);
+        let previous: u32 = previous_at(history, id);
+        transition {
+            !valid -> 0,
+            preserves -> walk(program, facts, history, previous, local, field, remaining - 1),
+            _ -> effect
+        }
     }
 }
 
@@ -1023,16 +1036,44 @@ public machine reaching_initializer(
     history: @History,
     value: u32
 ) -> u32 {
-    let load: u64 = value as u64;
+    let input: u64 = value as u64;
     let outcome: u32 = match {
-        load == 0 || load > program.insts.length || !unmodified(history, value) -> 0,
+        input == 0 || input > program.insts.length || value > program.inst_count -> 0,
         _ -> {
-            let source: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, load - 1);
-            let local: u64 = source.arg_a as u64;
+            let argument: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, input - 1);
+            let borrowed: bool8 = argument.op == |lowered_program|::OP_BORROW && argument.imm_u64 == 0 && (argument.arg_b == |types|::REF_ACCESS_SHARED
+                || argument.arg_b == |types|::REF_ACCESS_MUTABLE);
+            let load: u64 = match borrowed {
+                true -> argument.arg_a as u64,
+                false -> input
+            };
             match {
-                source.op != |lowered_program|::OP_LOAD_LOCAL || local == 0 || local > program.locals.length || local > program.local_count -> 0,
-                |lowered_program|::locals_at(program, local - 1).type_id != source.type_id || |lowered_program|::locals_at(program, local - 1).is_param -> 0,
-                _ -> follow(program, history, source, history.latest as u64, load)
+                load == 0 || load <= history.inst_base || load -| history.inst_base > history.inst_count || load > program.insts.length -> 0,
+                borrowed && load >= input -> 0,
+                !borrowed && !unmodified(history, value) -> 0,
+                _ -> {
+                    let source: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, load - 1);
+                    let local: u64 = source.arg_a as u64;
+                    match {
+                        source.op != |lowered_program|::OP_LOAD_LOCAL || local == 0 || local > program.locals.length || local > program.local_count -> 0,
+                        borrowed && (|types|::type_kind(@program.types.pool, argument.type_id) != |types|::TY_KIND_REFERENCE || |types|::type_data_a(@program.types.pool, argument.type_id) != source.type_id || |types|::type_data_b(@program.types.pool, argument.type_id) != argument.arg_b) ->
+                            0,
+                        |lowered_program|::locals_at(program, local - 1).type_id != source.type_id || |lowered_program|::locals_at(program, local - 1).is_param ->
+                            0,
+                        // The effect chain deliberately omits immutable initializations.
+                        // A direct shared borrow still denotes the uniquely stored value.
+                        borrowed && argument.arg_b == |types|::REF_ACCESS_SHARED && !|lowered_program|::locals_at(program, local - 1).is_mutable -> {
+                            let stored: u64 = |bounds|::unique_immutable_init(program, argument.arg_a) as u64;
+                            match stored > 0 && stored < load && |lowered_program|::insts_at(program, stored - 1).type_id == source.type_id {
+                                true -> stored as u32,
+                                false -> 0
+                            }
+                        },
+                        // Later arguments may construct values after the borrow.
+                        // The reaching store must still precede the original load.
+                        _ -> follow(program, history, source, history.latest as u64, load, history.inst_base +| history.inst_count +| 1)
+                    }
+                }
             }
         }
     };
@@ -1043,12 +1084,13 @@ public machine reaching_initializer(
         history: @History,
         source: |lowered_program|::LoweredInst,
         effect: u64,
+        load: u64,
         limit: u64
     ) -> u32
         terminates by limit
     {
         let outcome: u32 = match {
-            effect == 0 || effect >= limit || effect > program.insts.length || effect >(program.inst_count as u64) -> 0,
+            effect == 0 || effect <= history.inst_base || effect >= limit || effect > program.insts.length || effect >(program.inst_count as u64) -> 0,
             _ -> {
                 let step: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, effect - 1);
                 let local: u64 = step.arg_a as u64;
@@ -1057,12 +1099,12 @@ public machine reaching_initializer(
                     step.op == |lowered_program|::OP_STORE_LOCAL && (local == 0 || local > program.locals.length || |lowered_program|::locals_at(program, local - 1).type_id != step.type_id) ->
                         0,
                     step.op == |lowered_program|::OP_STORE_LOCAL && step.arg_a == source.arg_a ->
-                        match stored > 0 && stored < effect && |lowered_program|::insts_at(program, stored - 1).type_id == source.type_id {
+                        match effect < load && stored > 0 && stored < effect && |lowered_program|::insts_at(program, stored - 1).type_id == source.type_id {
                             true -> step.arg_b,
                             false -> 0
                         },
-                    step.op == |lowered_program|::OP_STORE_LOCAL || step.op == |lowered_program|::OP_BORROW || (step.op == |lowered_program|::OP_CALL && reads_only(program, step.arg_a)) ->
-                        follow(program, history, source, previous_at(history, effect) as u64, effect),
+                    step.op == |lowered_program|::OP_STORE_LOCAL || step.op == |lowered_program|::OP_BORROW || step.op == |lowered_program|::OP_ARRAY_INIT || step.op == |lowered_program|::OP_STRUCT_INIT || (step.op == |lowered_program|::OP_CALL && reads_only(program, step.arg_a)) ->
+                        follow(program, history, source, previous_at(history, effect) as u64, load, effect),
                     _ -> 0
                 }
             }

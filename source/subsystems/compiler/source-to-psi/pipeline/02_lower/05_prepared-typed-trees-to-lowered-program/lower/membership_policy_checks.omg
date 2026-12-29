@@ -154,7 +154,7 @@ public machine executable_membership_allowed(
     outcome
 }
 
-machine resolve_conformance_trait(
+public machine resolve_conformance_trait(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     conformance_sym: u32
 ) -> u32 {

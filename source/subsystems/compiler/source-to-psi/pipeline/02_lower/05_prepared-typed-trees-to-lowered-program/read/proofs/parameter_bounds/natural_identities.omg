@@ -1,0 +1,204 @@
+// Ground equations over the installed inductive definitions. In the
+// additive fragment every successor contributes exactly one. Addition
+// visits both subtrees, and length of the empty sequence contributes zero.
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/storage/relocation.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
+use {lowered_program_names}/lowered_types.omg as frozen;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use read/proofs/parameter_bounds/postconditions.omg as contracts;
+
+data Natural [copy] {
+    case Unknown;
+    case Known(count: u64);
+}
+
+public machine retain(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    machine_slot: u64,
+    value: |relocation|::PageHandle,
+    program: @mutable |lowered|::LoweredProgram
+) -> bool8 {
+    let call: |contracts|::Application = |contracts|::application(tables, resolved, typed, value.arena_index as u64);
+    let supported: bool8 = value.generation != 0 && value.generation == tables.text.sources[0].generation && |contracts|::identity(resolved, call)
+        && |contracts|::vocabulary_is(resolved, call.type_argument, |vocabulary|::CV_PROOF_NATURAL);
+    transition supported {
+        false -> false,
+        true -> normalize_pair(source, tables, resolved, typed, machine_slot, call, program)
+    }
+}
+
+machine normalize_pair(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    machine_slot: u64,
+    call: |contracts|::Application,
+    program: @mutable |lowered|::LoweredProgram
+) -> bool8 {
+    let storage: |dynamic_buffer|::CreateOutcome<u64> = |dynamic_buffer|::allocate::<u64>(0);
+    transition storage {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> with_summands(source, tables, resolved, typed, machine_slot, call, program, move buffer)
+    }
+}
+
+machine with_summands(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    machine_slot: u64,
+    call: |contracts|::Application,
+    program: @mutable |lowered|::LoweredProgram,
+    buffer: |dynamic_buffer|::DynamicBuffer<u64>
+) -> bool8 {
+    mutable pending: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
+    let left: Natural = normalize(source, tables, resolved, typed, @mutable pending, call.first, 0, call.first);
+    |dynamic_buffer|::clear::<u64>(@mutable pending);
+    let right: Natural = normalize(source, tables, resolved, typed, @mutable pending, call.second, 0, call.second);
+    |dynamic_buffer|::release::<u64>(move pending);
+    let outcome: bool8 = match left {
+        Natural::Unknown -> false,
+        Natural::Known { count as first } ->
+            match right {
+                Natural::Unknown -> false,
+                Natural::Known { count as second } -> {
+                    let term: u32 = |frozen|::append_postcondition_term(
+                        @mutable program.types,
+                        |frozen|::PostconditionTerm::NaturalIdentity { left: first, right: second }
+                    );
+                    |frozen|::require_postcondition(@mutable program.types, machine_slot, term)
+                }
+            }
+    };
+    outcome
+}
+
+machine constructor(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    index: u64,
+    family: u8,
+    arity: u32
+) -> u32 {
+    let outcome: u32 = match index == 0 || index > resolved.expr_syms.length {
+        true -> 0,
+        false -> {
+            let symbol: u32 = |symbols|::expr_syms_get(resolved, index - 1);
+            let entry: u64 = symbol as u64;
+            match {
+                symbol == 0 || symbol > resolved.symbol_count || entry > typed.variant_arity.length || entry > typed.variant_owner.length -> 0,
+                |symbols|::symbol_kind_get(resolved, entry - 1) != |symbols|::KIND_VARIANT || |types|::variant_arity_get(typed, entry - 1) != arity -> 0,
+                _ -> {
+                    let owner: u32 = |symbols|::symbol_parent_get(resolved, entry - 1);
+                    match owner == |types|::variant_owner_get(typed, entry - 1) && |contracts|::vocabulary_is(resolved, owner, family) {
+                        true -> symbol,
+                        false -> 0
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine predecessor(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    index: u64,
+    literal: |exprs|::TableStructLiteral
+) -> u64 {
+    let variant: u32 = constructor(resolved, typed, index, |vocabulary|::CV_PROOF_NATURAL, 1);
+    let first: u64 = literal.fields.start.arena_index as u64;
+    let outcome: u64 = match {
+        variant == 0 || literal.zero_omitted_fields || literal.fields.count != 1 || literal.fields.start.generation != tables.text.sources[0].generation -> 0,
+        first == 0 || first >(tables.expressions.field_count as u64) || first > tables.expressions.fields.length -> 0,
+        _ -> {
+            let field: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, first - 1);
+            let member: u32 = |symbols|::next_child_symbol(resolved, variant, 0);
+            let start: u64 = field.name.source_span.span.start as u64;
+            let end: u64 = field.name.source_span.span.end as u64;
+            match {
+                member == 0 || member > resolved.symbol_count || field.qualifier.kind != |identifiers|::IDENT_KIND_MISSING || start >= end || end > source.length ->
+                    0,
+                |symbols|::symbol_kind_get(resolved, (member - 1) as u64) != |symbols|::KIND_FIELD || !|symbols|::name_equals(@resolved.names, |symbols|::symbol_name_get(resolved, (member - 1) as u64), |spelling_pool|::spelling(source, start, end)) ->
+                    0,
+                _ -> |contracts|::child(tables, field.value, index)
+            }
+        }
+    };
+    outcome
+}
+
+machine normalize(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    pending: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    index: u64,
+    count: u64,
+    remaining: u64
+) -> Natural
+    terminates by remaining
+{
+    let outcome: Natural = match {
+        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || remaining == 0 -> Natural::Unknown,
+        _ -> {
+            let call: |contracts|::Application = |contracts|::application(tables, resolved, typed, index);
+            let empty: bool8 = call.type_argument == 0 && call.second == 0 && |contracts|::vocabulary_is(
+                resolved,
+                call.symbol,
+                |vocabulary|::CV_PROOF_SEQUENCE_LENGTH
+            ) && call.first > 0 && call.first <= tables.expressions.nodes.length && (|exprs|::expr_nodes_get(@tables.expressions, call.first - 1) in |exprs|::ExpressionNode::Name)
+                && constructor(resolved, typed, call.first, |vocabulary|::CV_PROOF_SEQUENCE, 0) != 0;
+            let zero: bool8 = (|exprs|::expr_nodes_get(@tables.expressions, index - 1) in |exprs|::ExpressionNode::Name) && constructor(
+                resolved,
+                typed,
+                index,
+                |vocabulary|::CV_PROOF_NATURAL,
+                0
+            ) != 0;
+            match {
+                empty || zero -> {
+                    let length: u64 = pending.length;
+                    match length == 0 {
+                        true -> Natural::Known { count: count },
+                        false -> {
+                            let next: u64 = |dynamic_buffer|::as_slice::<u64>(pending)[length - 1];
+                            |dynamic_buffer|::truncate::<u64>(pending, length - 1);
+                            normalize(source, tables, resolved, typed, pending, next, count, remaining - 1)
+                        }
+                    }
+                },
+                call.type_argument == 0 && call.second != 0 && |contracts|::vocabulary_is(resolved, call.symbol, |vocabulary|::CV_PROOF_NATURAL_ADD) ->
+                    match |dynamic_buffer|::push_in_place::<u64>(pending, call.second) {
+                        true -> normalize(source, tables, resolved, typed, pending, call.first, count, remaining - 1),
+                        false -> Natural::Unknown
+                    },
+                _ ->
+                    match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
+                        |exprs|::ExpressionNode::StructLiteral { slot } if (slot as u64) < tables.expressions.struct_literals.length && count < tables.expressions.count -> {
+                            let next: u64 = predecessor(source, tables, resolved, typed, index, |exprs|::struct_literal_at(@tables.expressions, slot));
+                            normalize(source, tables, resolved, typed, pending, next, count + 1, remaining - 1)
+                        },
+                        _ -> Natural::Unknown
+                    }
+            }
+        }
+    };
+    outcome
+}

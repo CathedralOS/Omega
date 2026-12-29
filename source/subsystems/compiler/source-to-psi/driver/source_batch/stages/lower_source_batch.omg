@@ -9,6 +9,7 @@ use {lowered_program_names}/lowered_types.omg;
 use {syntax_trees_text}/storage/relocation.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {prepared_typed_trees_to_lowered_program}/read/proofs/parameter_bounds.omg;
+use {prepared_typed_trees_to_lowered_program}/read/proofs/index_equalities.omg;
 use {prepared_typed_trees_to_lowered_program}/read/proofs/predicate_summaries.omg;
 use {prepared_typed_trees_to_lowered_program}/read/proofs/parameter_bounds/mathematical_order.omg;
 use {prepared_typed_trees_to_lowered_program}/read/proofs/numeric_policy.omg;
@@ -493,6 +494,9 @@ machine emit(
                                         prepared,
                                         @roots.parameters,
                                         @roots.clauses,
+                                        |index_equalities|::Scope::Page {
+                                            methods: |index_equalities|::methods(@roots.signatures, @roots.conformances, @roots.parameters, @roots.clauses)
+                                        },
                                         declaration,
                                         symbol,
                                         values,
@@ -1088,6 +1092,9 @@ machine emit(
                             prepared,
                             @roots.parameters,
                             @roots.clauses,
+                            |index_equalities|::Scope::Page {
+                                methods: |index_equalities|::methods(@roots.signatures, @roots.conformances, @roots.parameters, @roots.clauses)
+                            },
                             declaration,
                             member,
                             values,
@@ -1164,6 +1171,9 @@ machine emit(
                                             prepared,
                                             @roots.parameters,
                                             @roots.clauses,
+                                            |index_equalities|::Scope::Page {
+                                                methods: |index_equalities|::methods(@roots.signatures, @roots.conformances, @roots.parameters, @roots.clauses)
+                                            },
                                             member_decl,
                                             member_symbol,
                                             values,
@@ -1845,6 +1855,9 @@ public machine lower_single_machine(
                 prepared,
                 @parsed.roots.parameters,
                 @parsed.roots.clauses,
+                |index_equalities|::Scope::Page {
+                    methods: |index_equalities|::methods(@parsed.roots.signatures, @parsed.roots.conformances, @parsed.roots.parameters, @parsed.roots.clauses)
+                },
                 declaration,
                 symbol,
                 values,
@@ -1957,6 +1970,9 @@ machine emit_wave(
                                 prepared,
                                 @roots.parameters,
                                 @roots.clauses,
+                                |index_equalities|::Scope::Page {
+                                    methods: |index_equalities|::methods(@roots.signatures, @roots.conformances, @roots.parameters, @roots.clauses)
+                                },
                                 declaration,
                                 values,
                                 program

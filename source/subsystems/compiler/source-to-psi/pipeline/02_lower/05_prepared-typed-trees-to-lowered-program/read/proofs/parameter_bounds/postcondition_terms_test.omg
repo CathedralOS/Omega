@@ -1,0 +1,156 @@
+// A deferred identity has resolved heads but may have no typed call.
+// The module, result owner, meaning type and binary format all matter.
+use {compiler_foundation}/declaration-identity/builtin.omg;
+use {compiler_foundation}/language-core/bundled_files.omg as files;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {syntax_trees_text}/storage/string_pool.omg;
+use {syntax_trees_text}/storage/relocation.omg;
+use {syntax_trees_text}/expressions/values.omg as expressions;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
+use {lowered_program_names}/lowered_types.omg as frozen;
+use lower/lower_test_support.omg as support;
+use read/proofs/parameter_bounds/postcondition_terms.omg as terms;
+
+public trait PostconditionTermTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine call(
+    tables: @mutable |trees|::SyntaxTreeTables,
+    slot: u64,
+    head: |relocation|::PageHandle,
+    receiver: |relocation|::PageHandle,
+    arguments: |relocation|::PageHandleSpan,
+    type_arguments: |relocation|::PageHandleSpan
+) {
+    let call_slot: u32 = |expressions|::store_call(
+        @mutable tables.expressions,
+        |expressions|::TableCallExpression {
+            callee: head,
+            receiver: receiver,
+            target_is_static: true,
+            arguments: arguments,
+            machine_arguments: type_arguments,
+            ..
+        }
+    );
+    |expressions|::expr_nodes_set(@mutable tables.expressions, slot, |expressions|::ExpressionNode::Call { slot: call_slot });
+}
+
+machine classify(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    tag: u8
+) {
+    |symbols|::core_vocabulary_set(
+        resolved,
+        (symbol as u64) -| 1,
+        |vocabulary|::CoreVocabularyResult {
+            found: true,
+            vocab: |vocabulary|::CoreVocabulary { tag: tag, .. }
+        }
+    );
+}
+
+public machine test_deferred_float_identity_requires_an_installed_projection()
+    satisfies PostconditionTermTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |types|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable program: |lowered|::LoweredProgram = |support|::create_program();
+    |lowered|::init_lowered_program(@mutable program);
+    let source: |string_pool|::StringPool = |support|::create_string_pool();
+
+    let owner: u32 = |support|::declare_machine(@mutable resolved, "root", 0, 0, 4);
+    let input: u32 = |support|::declare_parameter(@mutable resolved, owner, "input", 0, 5, 10);
+    let module: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_MODULE, 0, 0, false, 0, 0, 0);
+    let projection: u32 = |support|::declare_named_symbol(@mutable resolved, |symbols|::KIND_MACHINE, module, "F64::meaning", true, 0, 0, 12);
+    let root: u32 = |support|::declare_named_symbol(@mutable resolved, |symbols|::KIND_MACHINE, module, "FloatSemantics::square_root", true, 1, 0, 27);
+    let meaning: u32 = |support|::declare_data(@mutable resolved, "FloatMeaning", 0, 0, 12);
+    let format: u32 = |support|::declare_constant(@mutable resolved, module, "BINARY64", 0, 0, 8);
+    let identity: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |symbols|::KIND_MATHEMATICAL_DEFINITION,
+        |symbols|::ROOT_SYMBOL,
+        "Identity",
+        true,
+        2,
+        0,
+        8
+    );
+    let ordinal: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
+    resolved.first_fixed_core = match ordinal.found && ordinal.ordinal < (identity as u64) {
+        true -> identity - (ordinal.ordinal as u32),
+        false -> 0
+    };
+    classify(@mutable resolved, meaning, |vocabulary|::CV_FLOAT_MEANING);
+    classify(@mutable resolved, format, |vocabulary|::CV_FLOAT_BINARY64);
+
+    let carrier: u32 = |types|::TYPE_F64;
+    let target: |lowered|::LoweredMachine = |lowered|::LoweredMachine { sym_id: owner, param_count: 1, return_type: carrier, .. };
+    |support|::require_ok(|lowered|::append_local(@mutable program, input, carrier, true, false) == 1);
+    |support|::require_ok(|lowered|::append_machine(@mutable program, target) == 1);
+
+    // Identity::<FloatMeaning>(meaning(result), square_root(BINARY64, meaning(input))).
+    |support|::set_result_expression(@mutable tables, @mutable resolved, @mutable typed, 0, owner, carrier);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 1, input, carrier);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 2, 0, 0);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 3, root, 0);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 4, format, 0);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 5, identity, 0);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 6, module, 0);
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 0, |support|::make_handle(0));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 1, |support|::make_handle(1));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 2, |support|::make_handle(4));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 3, |support|::make_handle(8));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 4, |support|::make_handle(7));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 5, |support|::make_handle(9));
+    tables.expressions.handle_count = 6;
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        0,
+        |expressions|::StaticMachineArgument::TypeReference { type_reference: |support|::make_handle(0) }
+    );
+    tables.expressions.static_count = 1;
+    |symbols|::type_syms_set(@mutable resolved, 0, meaning);
+    let absent: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan { .. };
+    // A qualified static call carries the namespace on the receiver and
+    // may carry the declaration only on the complete application.
+    let qualifier: |relocation|::PageHandle = |support|::make_handle(6);
+    let unqualified: |relocation|::PageHandle = |relocation|::PageHandle { .. };
+    call(@mutable tables, 7, |support|::make_handle(2), qualifier, |support|::make_span(0, 1), absent);
+    call(@mutable tables, 8, |support|::make_handle(2), qualifier, |support|::make_span(1, 1), absent);
+    call(@mutable tables, 9, |support|::make_handle(3), unqualified, |support|::make_span(2, 2), absent);
+    call(@mutable tables, 10, |support|::make_handle(5), unqualified, |support|::make_span(4, 2), |support|::make_span(0, 1));
+    tables.expressions.count = 11;
+    |symbols|::expr_syms_set(@mutable resolved, 7, projection);
+    |symbols|::expr_syms_set(@mutable resolved, 8, projection);
+    let clause: |relocation|::PageHandle = |support|::make_handle(10);
+    |support|::require_ok(!|terms|::retain(@source, @tables, @resolved, @typed, 0, target, clause.generation, clause.arena_index as u64, @mutable program));
+    |symbols|::module_intrinsic_file_set(@mutable resolved, (module as u64) -| 1, |files|::BF_CORE_FLOAT_OPERATIONS);
+    |support|::require_ok(|terms|::retain(@source, @tables, @resolved, @typed, 0, target, clause.generation, clause.arena_index as u64, @mutable program));
+    let retained: u32 = |frozen|::postcondition_root(@program.types, 0);
+    |support|::require_ok(retained != 0);
+    |symbols|::expr_syms_set(@mutable resolved, 2, root);
+    |support|::require_ok(!|terms|::retain(@source, @tables, @resolved, @typed, 0, target, clause.generation, clause.arena_index as u64, @mutable program));
+    |symbols|::expr_syms_set(@mutable resolved, 2, 0);
+    classify(@mutable resolved, format, |vocabulary|::CV_FLOAT_BINARY32);
+    |support|::require_ok(!|terms|::retain(@source, @tables, @resolved, @typed, 0, target, clause.generation, clause.arena_index as u64, @mutable program));
+    classify(@mutable resolved, format, |vocabulary|::CV_FLOAT_BINARY64);
+    |symbols|::result_owner_set(@mutable resolved, 0, root);
+    |support|::require_ok(!|terms|::retain(@source, @tables, @resolved, @typed, 0, target, clause.generation, clause.arena_index as u64, @mutable program));
+    |symbols|::result_owner_set(@mutable resolved, 0, owner);
+    |symbols|::type_syms_set(@mutable resolved, 0, format);
+    |support|::require_ok(!|terms|::retain(@source, @tables, @resolved, @typed, 0, target, clause.generation, clause.arena_index as u64, @mutable program));
+    |support|::require_ok(|frozen|::postcondition_root(@program.types, 0) == retained && program.types.postconditions.length == (retained as u64));
+
+    |string_pool|::string_pool_release(move source);
+    |trees|::syntax_tree_tables_release(move tables);
+    |support|::release_resolved_typed_program(move resolved, move typed, move program);
+}

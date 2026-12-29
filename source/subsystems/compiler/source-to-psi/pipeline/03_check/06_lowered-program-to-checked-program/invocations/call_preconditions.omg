@@ -2083,7 +2083,16 @@ machine comparison_holds_direct(
                 |lowered_program|::ParameterRelation::Equal -> guarded_equal(program, facts, workspace, block, eff_left, false, eff_right, false, verdict),
                 |lowered_program|::ParameterRelation::Less -> guarded(program, facts, workspace, block, eff_left, false, eff_right, false, true, verdict),
                 |lowered_program|::ParameterRelation::LessOrEqual ->
-                    guarded(program, facts, workspace, block, eff_left, false, eff_right, false, false, verdict)
+                    guarded(program, facts, workspace, block, eff_left, false, eff_right, false, false, verdict) || (left_local != |lowered_program|::LOCAL_NONE
+                        && right_local != |lowered_program|::LOCAL_NONE && |guards|::immutable_arguments_ordered(
+                        program,
+                        facts,
+                        caller_machine_idx,
+                        eff_left,
+                        eff_right,
+                        0u32,
+                        carrier
+                    ))
             };
             !eff_left_length && !eff_right_length && (((left_value == right_value || (left_local != |lowered_program|::LOCAL_NONE && left_local == right_local))
                 && !(relation in |lowered_program|::ParameterRelation::Less)) || inherited_comparison(

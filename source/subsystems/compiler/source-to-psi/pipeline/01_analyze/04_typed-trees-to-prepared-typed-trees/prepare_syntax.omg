@@ -34,6 +34,7 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
+use anonymous_arithmetic.omg;
 use layout_queries.omg;
 use {stage04_applied_conformances}/applied_conformances.omg as app_conf;
 use {stage04_call_sites}/call_sites.omg;
@@ -437,6 +438,11 @@ public machine finish_prep_expr(
                                 require_const,
                                 prepared
                             ),
+                        |exprs|::ExpressionNode::Binary { expression } if |anonymous_arithmetic|::float_landing(typed, expression_slot, expression) -> {
+                            let root: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: arena_index, generation: work.generation, .. };
+                            |anonymous_arithmetic|::prepare(tables, typed, root, false, prepared);
+                            |prepared_syntax_side_table|::get_expr_const(prepared, arena_index)
+                        },
                         |exprs|::ExpressionNode::Binary { expression } -> {
                             let selected: u32 = |typed_syntax_side_table|::call_targets_get(typed, expression_slot);
                             let left_kind: u8 = |prepared_syntax_side_table|::get_expr_const_kind(prepared, expression.left.arena_index);

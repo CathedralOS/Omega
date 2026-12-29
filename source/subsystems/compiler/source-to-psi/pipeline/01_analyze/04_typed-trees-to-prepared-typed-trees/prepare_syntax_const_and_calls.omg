@@ -133,6 +133,75 @@ machine constant_index_expression(
     }
 }
 
+// A marker index over const parameters has no closed integer value here.
+// The selected supplier determines its operations during specialization.
+// Other cast indices must still evaluate as constants.
+machine open_marker_index(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    carrier: u32,
+    term: |relocation|::PageHandle,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) -> bool8 {
+    // Borrow only the unused suffix of the preparation worklist. A failed
+    // classification must leave the enclosing expression's work intact.
+    let base: u64 = prepared.prep_work_length;
+    |prepare_syntax_templates_and_layouts|::push_work(|ps_root|::WORK_EXPR_EXPAND, term, false, prepared);
+    let symbolic: bool8 = marker_operands(tables, resolved, typed, carrier, base, term.arena_index as u64, prepared);
+    prepared.prep_work_length = base;
+    symbolic
+}
+
+machine marker_operands(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    carrier: u32,
+    base: u64,
+    remaining: u64,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) -> bool8
+    terminates by remaining
+{
+    let length: u64 = prepared.prep_work_length;
+    let result: bool8 = match {
+        !|prepared_syntax_side_table|::is_ok(prepared) || length < base || length > prepared.prep_work_items.length -> false,
+        length == base -> true,
+        remaining == 0 || length == 0 -> false,
+        _ -> {
+            let node: |prepared_syntax_side_table|::PreparedWorkItem = |prepared_syntax_side_table|::prep_work_items_get(prepared, length - 1);
+            prepared.prep_work_length = length - 1;
+            let index: u64 = node.arena_index as u64;
+            let valid: bool8 = match {
+                node.generation != tables.text.sources[0].generation || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length ->
+                    false,
+                _ ->
+                    match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
+                        |exprs|::ExpressionNode::Name { .. } -> {
+                            let parameter: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, index - 1);
+                            let slot: u64 = (parameter as u64) -| 1;
+                            parameter != 0 && parameter <= resolved.symbol_count && slot < resolved.symbol_kind.length && slot < typed.sym_types.length
+                                && |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_GENERIC_PARAM
+                                && |typed_syntax_side_table|::sym_types_get(typed, slot) == carrier
+                        },
+                        |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Add || expression.operator in |exprs|::BinaryOperator::Multiply) && expression.left.arena_index < node.arena_index && expression.right.arena_index < node.arena_index -> {
+                            |prepare_syntax_templates_and_layouts|::push_work(|ps_root|::WORK_EXPR_EXPAND, expression.right, false, prepared);
+                            |prepare_syntax_templates_and_layouts|::push_work(|ps_root|::WORK_EXPR_EXPAND, expression.left, false, prepared);
+                            |prepared_syntax_side_table|::is_ok(prepared)
+                        },
+                        _ -> false
+                    }
+            };
+            match valid {
+                false -> false,
+                true -> marker_operands(tables, resolved, typed, carrier, base, remaining - 1, prepared)
+            }
+        }
+    };
+    result
+}
+
 machine prepare_one_cast_index(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -176,7 +245,22 @@ machine prepare_one_cast_index(
                                 binder_kind == |typed_syntax_side_table|::TY_KIND_INT || binder_kind == |typed_syntax_side_table|::TY_KIND_BOOL ->
                                     match term.generation == supplied.start.generation && term.arena_index != 0 {
                                         true -> {
-                                            |prepare_syntax_templates_and_layouts|::push_constant(term, binder, prepared);
+                                            let symbolic: bool8 = supplied.count == 1 && |typed_syntax_side_table|::marker_index_parameter(
+                                                typed,
+                                                resolved,
+                                                domain
+                                            ) == binder && open_marker_index(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                |typed_syntax_side_table|::sym_types_get(typed, index),
+                                                term,
+                                                prepared
+                                            );
+                                            match symbolic {
+                                                true -> |prepare_syntax_templates_and_layouts|::push_work(|ps_root|::WORK_EXPR_EXPAND, term, false, prepared),
+                                                false -> |prepare_syntax_templates_and_layouts|::push_constant(term, binder, prepared)
+                                            };
                                             true
                                         },
                                         false -> {

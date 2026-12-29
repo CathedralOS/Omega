@@ -8110,7 +8110,7 @@ machine check_instruction(
                                     let element_after_call: |cverdict|::Interval = |call_guarantees|::apply_call_ensures_element_bounds(
                                         program,
                                         block_idx,
-                                        instruction_id,
+                                        @workspace.history,
                                         instruction.arg_a,
                                         instruction.arg_b,
                                         verdict,

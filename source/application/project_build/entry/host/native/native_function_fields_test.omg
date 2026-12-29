@@ -37,7 +37,7 @@ data Fixture {
     writer: |wire|::WireWriter;
     bytes: [u8; 4096];
     names: [|prefix|::IdentitySlot; 17];
-    records: [|catalog|::StructuralRow; 3];
+    records: [|catalog|::StructuralRow; 4];
 }
 
 machine name(
@@ -106,9 +106,16 @@ machine encode(
                             ..
                         }
                     },
-                id == 14 || id == 15 -> |fields|::FieldType::Scalar {
+                id == 14 || id == 15 -> {
+                    field.header.has_inline_carrier = id == 14;
+                    field.header.inline_carrier = match id == 14 {
+                        true -> 11,
+                        false -> 0
+                    };
+                    |fields|::FieldType::Scalar {
                         value: |places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN, .. }
-                    },
+                    }
+                },
                 _ -> {
                     field.header.has_inline_carrier = true;
                     field.header.inline_carrier = 22;
@@ -200,6 +207,13 @@ machine stage(
     declaration(field_value, 0, @locator[..]);
     declaration(field_value, 1, @table[..]);
     declaration(field_value, 2, @field[..]);
+    field_value.records[3].header.type_id = 11;
+    field_value.records[3].header.multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
+    field_value.records[3].header.shape.shape_tag = |types|::TAG_PRIMITIVE_SCALAR;
+    field_value.records[3].header.shape.offset = field_value.writer.offset;
+    let boolean: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN, .. };
+    |imports|::check(|places|::encode_scalar_type_wire(@mutable field_value.writer, @mutable field_value.bytes[..], boolean) == |codec|::CODEC_OK);
+    field_value.records[3].payload_end = field_value.writer.offset;
     |imports|::publish(@mutable buffers.companion, @mutable buffers.session_buffers.published_names.natives, 5, 1, 0);
     buffers.companion.entry_id = 1;
     buffers.companion.calls[2].request = |source|::Request::CommitNative {
@@ -388,6 +402,9 @@ public machine test_function_field_refuses_wrong_owners_shapes_storage_and_ticke
     field_value.records[1].field_count = 5;
     |imports|::check(!commit(@field_value, buffers));
     field_value.records[1].field_count = 6;
+    field_value.records[3].header.owns_linear_claim = true;
+    |imports|::check(!commit(@field_value, buffers));
+    field_value.records[3].header.owns_linear_claim = false;
     buffers.vm.byte_arena_used = 11;
     |imports|::check(!commit(@field_value, buffers));
     buffers.vm.byte_arena_used = 12;

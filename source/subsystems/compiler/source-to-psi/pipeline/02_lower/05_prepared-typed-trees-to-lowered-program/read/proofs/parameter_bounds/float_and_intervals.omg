@@ -34,7 +34,7 @@ machine float_bits_to_endpoint(
                         (bits & 9223372036854775808u64) != 0u64 -> 0i128 -% (magnitude as i128),
                         _ -> magnitude as i128
                     };
-                    |pb_root|::FloatEndpoint { valid: true, is_f64: true, key: key }
+                    |pb_root|::FloatEndpoint { valid: true, is_f64: true, bits: bits, key: key }
                 }
             }
         },
@@ -49,7 +49,7 @@ machine float_bits_to_endpoint(
                         (bits & 2147483648u64) != 0u64 -> 0i128 -% (magnitude as i128),
                         _ -> magnitude as i128
                     };
-                    |pb_root|::FloatEndpoint { valid: true, is_f64: false, key: key }
+                    |pb_root|::FloatEndpoint { valid: true, is_f64: false, bits: bits, key: key }
                 }
             }
         }
@@ -111,7 +111,7 @@ machine parse_signed_float_bits(
     outcome
 }
 
-machine parse_float_spelling_endpoint(
+public machine parse_float_spelling_endpoint(
     source: @|spelling_pool|::StringPool,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     spelling: |fspell|::FloatSpelling,
@@ -349,26 +349,29 @@ public machine retain_result_param_equality(
             }
         },
         |pb_root|::Target::Machine { machine_index, postcondition } -> {
+            // An exact widening preserves the argument's mathematical value. Keep
+            // the original formal so the checker still has to prove the return.
+            let input: u64 = |pb_bool|::unwrap_widening_int_cast(tables, typed, param_slot);
             match {
-                !postcondition || machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length || machine_index >= program.machine_meta.length || machine_index >= program.machine_meta.length ->
+                !postcondition || machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length || machine_index >= program.machine_meta.length ->
                     false,
-                variable >= resolved.result_owner.length || param_slot >= resolved.result_owner.length || param_slot >= resolved.expr_syms.length || param_slot >= tables.expressions.nodes.length ->
+                variable >= resolved.result_owner.length || variable >= tables.expressions.nodes.length || input >= resolved.result_owner.length || input >= resolved.expr_syms.length || input >= tables.expressions.nodes.length || input >= typed.expr_types.length || param_slot >= typed.expr_types.length ->
                     false,
-                !(|exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Name) || !(|exprs|::expr_nodes_get(@tables.expressions, param_slot) in |exprs|::ExpressionNode::Name) ->
+                !(|exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Name) || !(|exprs|::expr_nodes_get(@tables.expressions, input) in |exprs|::ExpressionNode::Name) ->
                     false,
                 _ -> {
                     let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_index);
                     match row.sym_id == 0u32 || |resolved_syntax_side_table|::result_owner_get(resolved, variable) != row.sym_id || |resolved_syntax_side_table|::result_owner_get(
                             resolved,
-                            param_slot
-                        ) != 0u32 {
+                            input
+                        ) != 0u32 || |typed_syntax_side_table|::expr_types_get(typed, param_slot) != row.return_type {
                         true -> false,
                         false -> {
                             let parameter_local: u32 = |lowered_program|::find_local_by_sym(
                                 program,
                                 row.param_start,
                                 row.param_count,
-                                |resolved_syntax_side_table|::expr_syms_get(resolved, param_slot)
+                                |resolved_syntax_side_table|::expr_syms_get(resolved, input)
                             );
                             let parameter_local_id: u64 = parameter_local as u64;
                             let prior: u32 = |lowered_program|::result_embedding_at(program, machine_index);
@@ -376,15 +379,16 @@ public machine retain_result_param_equality(
                             match {
                                 parameter_local_id == 0u64 || parameter_local_id > program.locals.length || parameter_local_id >(program.local_count as u64) || (prior != 0u32 && prior != parameter_local) ->
                                     false,
-                                !|lowered_program|::locals_at(program, parameter_local_id - 1u64).is_param || |lowered_program|::locals_at(program, parameter_local_id - 1u64).is_mutable || |lowered_program|::locals_at(program, parameter_local_id - 1u64).type_id != row.return_type ->
+                                !|lowered_program|::locals_at(program, parameter_local_id - 1u64).is_param || |lowered_program|::locals_at(program, parameter_local_id - 1u64).is_mutable || |lowered_program|::locals_at(program, parameter_local_id - 1u64).type_id != |typed_syntax_side_table|::expr_types_get(typed, input) ->
                                     false,
                                 |typed_syntax_side_table|::type_kind(@typed.pool, row.return_type) != |typed_syntax_side_table|::TY_KIND_INT || width == 0u32 || width > 64u32 ->
                                     false,
-                                _ -> {
-                                    _ = |lowered_program|::set_result_embedding(program, machine_index, parameter_local);
-                                    _ = |lowered_program|::set_guarantee(program, machine_index, |lowered_program|::ScalarGuarantee::Other);
-                                    true
-                                }
+                                _ ->
+                                    |lowered_program|::set_result_embedding(program, machine_index, parameter_local) && |lowered_program|::set_guarantee(
+                                        program,
+                                        machine_index,
+                                        |lowered_program|::ScalarGuarantee::Other
+                                    )
                             }
                         }
                     }

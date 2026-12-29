@@ -15,8 +15,10 @@ use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use read/proofs/parameter_bounds/result_bounds.omg;
 use read/proofs/parameter_bounds/ensures_and_linear.omg;
 use read/proofs/parameter_bounds.omg as pb_root;
+use read/proofs/parameter_bounds/postcondition_terms.omg;
+use read/proofs/parameter_bounds/natural_identities.omg;
 
-public machine visit_region_measure_clause(
+public machine visit_deferred_clause(
     source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -47,9 +49,11 @@ public machine visit_region_measure_clause(
                         value.generation,
                         value_index - 1,
                         program
-                    ) || retain_split_region_no_wrap(tables, resolved, typed, machine_index, target, value.generation, value_index - 1, program));
+                    ) || retain_split_region_no_wrap(tables, resolved, typed, machine_index, target, value.generation, value_index - 1, program)
+                        || |postcondition_terms|::retain(source, tables, resolved, typed, machine_index, target, value.generation, value_index, program)
+                        || |natural_identities|::retain(source, tables, resolved, typed, machine_index, value, program));
                     match check_passed {
-                        true -> visit_region_measure_clause(source, tables, resolved, typed, page, offset + 1, remaining - 1, machine_index, target, program),
+                        true -> visit_deferred_clause(source, tables, resolved, typed, page, offset + 1, remaining - 1, machine_index, target, program),
                         false -> false
                     }
                 },

@@ -628,6 +628,59 @@ machine instantiate_indexed_domain(
     }
 }
 
+// A value cast must be exact. Use the destination's existing float
+// conversion only when its significand represents the whole input range.
+// The catalog lists signed sources first, then unsigned, for each format.
+public machine emit_integer_to_float(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block: u32,
+    input: u32,
+    source: u32,
+    destination: u32,
+    start: u64,
+    end: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let wide: bool8 = destination == |types|::TYPE_F64;
+    let operation: u32 = match {
+        !wide && destination != |types|::TYPE_F32 -> 0,
+        source == |types|::TYPE_I8 ->
+            match wide {
+                true -> 32,
+                false -> 24
+            },
+        source == |types|::TYPE_I16 ->
+            match wide {
+                true -> 33,
+                false -> 25
+            },
+        source == |types|::TYPE_I32 && wide -> 34,
+        source == |types|::TYPE_U8 ->
+            match wide {
+                true -> 36,
+                false -> 28
+            },
+        source == |types|::TYPE_U16 ->
+            match wide {
+                true -> 37,
+                false -> 29
+            },
+        source == |types|::TYPE_U32 && wide -> 38,
+        _ -> 0
+    };
+    let first: u32 = program.arg_count;
+    let outcome: u32 = match {
+        operation == 0 -> {
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, start, end, 0);
+            |lowered_program|::VALUE_NONE
+        },
+        !|lowered_program|::append_arg(program, input) -> |lowered_program|::VALUE_NONE,
+        _ -> |lowered_program|::append_inst(program, block, |lowered_program|::OP_FLOAT_OPERATION, destination, operation, first, 1)
+    };
+    outcome
+}
+
 public machine emit(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,

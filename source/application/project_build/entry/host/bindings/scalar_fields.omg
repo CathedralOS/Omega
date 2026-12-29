@@ -1,0 +1,58 @@
+// Scalar fields can name the primitive type that supplies their carrier.
+// A host reply or locator must agree with both declarations before it
+// transfers the scalar to or from the interpreter.
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+
+machine carrier_matches(
+    semantic: @[u8],
+    records: @[|catalog|::StructuralRow],
+    header: |fields|::StructuralFieldHeader,
+    expected: |places|::ScalarTypeWire
+) -> bool8 {
+    let carrier: u64 = header.inline_carrier;
+    let outcome: bool8 = match header.has_inline_carrier {
+        false -> carrier == 0,
+        true -> {
+            let index: u64 = |catalog|::structural_type_position(records, carrier);
+            carrier != 0 && index < records.length && records[index].header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && primitive_matches(
+                semantic,
+                records,
+                index,
+                expected
+            )
+        }
+    };
+    outcome
+}
+
+machine primitive_matches(
+    semantic: @[u8],
+    records: @[|catalog|::StructuralRow],
+    index: u64,
+    expected: |places|::ScalarTypeWire
+) -> bool8 {
+    let outcome: bool8 = match {
+        index >= records.length -> false,
+        records[index].header.shape.shape_tag != |types|::TAG_PRIMITIVE_SCALAR || records[index].header.shape.declares_requires || records[index].header.owns_linear_claim ->
+            false,
+        _ -> {
+            let end: u64 = records[index].payload_end;
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: records[index].header.shape.offset };
+            match reader.offset < end && end <= semantic.length {
+                false -> false,
+                true -> {
+                    let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, @semantic[..end]);
+                    scalar.status == |codec|::CODEC_OK && reader.offset == end && scalar.value.tag == expected.tag && scalar.value.sub_tag == expected.sub_tag
+                        && scalar.value.width_bits == expected.width_bits && scalar.value.contract_id == expected.contract_id
+                }
+            }
+        }
+    };
+    outcome
+}

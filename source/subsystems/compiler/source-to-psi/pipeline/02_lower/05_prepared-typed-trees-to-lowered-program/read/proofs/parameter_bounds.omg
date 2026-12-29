@@ -24,6 +24,7 @@ use {lowered_program_names}/lowered_types.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use read/proofs/parameter_bounds/region_and_no_wrap.omg;
+use read/proofs/parameter_bounds/postcondition_terms.omg;
 use read/proofs/parameter_bounds/mathematical_order.omg;
 use read/proofs/parameter_bounds/result_bounds.omg;
 use read/proofs/parameter_bounds/boolean_and_domains.omg as pb_bool;
@@ -62,6 +63,8 @@ public const F64_INF_KEY: i128 = 9218868437227405312i128;
 public data FloatEndpoint [copy] {
     valid: bool8;
     is_f64: bool8;
+    // Ordered comparisons collapse the two zeros. FloatMeaning does not.
+    bits: u64;
     key: i128;
 }
 
@@ -213,6 +216,7 @@ public machine lower_with_source(
     };
     let first: u64 = facts.start.arena_index as u64;
     let count: u64 = facts.count as u64;
+    let previous_terms: u64 = program.types.postconditions.length;
     begin_clause(owner, count, program);
     // Resolution admits a whole ensures clause for scalar checking.
     // A mixed clause can contain expressions with no typed fact handle.
@@ -234,9 +238,9 @@ public machine lower_with_source(
         !valid || first == 0 || count == 0 || facts.start.generation != tables.text.sources[0].generation || (page.fact_count as u64) > page.facts.length || first - 1 + count >(page.fact_count as u64) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !supported -> {
-            let measure_ok: bool8 = match owner {
+            let retained: bool8 = match owner {
                 Target::Machine { machine_index, postcondition } if postcondition && machine_index < program.machines.length ->
-                    |region_and_no_wrap|::visit_region_measure_clause(
+                    |region_and_no_wrap|::visit_deferred_clause(
                         source,
                         tables,
                         resolved,
@@ -250,30 +254,43 @@ public machine lower_with_source(
                     ),
                 _ -> false
             };
-            match measure_ok {
-                true -> settle_pending_postcondition(owner, program),
+            match retained {
+                true -> settle_pending_postcondition(owner, previous_terms, program),
                 false -> retain_residual(program, owner)
             }
         },
         _ -> {
             visit(source, tables, resolved, typed, prepared, page, first - 1, count, owner, program);
-            settle_pending_postcondition(owner, program);
+            settle_pending_postcondition(owner, previous_terms, program);
         }
     };
 }
 
 machine settle_pending_postcondition(
     owner: Target,
+    previous_terms: u64,
     program: @mutable |lowered_program|::LoweredProgram
 ) {
     match owner {
         Target::Machine { machine_index, postcondition } if postcondition && machine_index < program.machine_meta.length -> {
-            match (|lowered_program|::guarantee_at(program, machine_index) in |lowered_program|::ScalarGuarantee::Pending) && !|lowered_program|::residual_ensures_at(
-                    program,
-                    machine_index
-                ) && !|lowered_program|::impossible_return_at(program, machine_index) {
+            // A complete equation has its own return obligation. Do not
+            // also promise a scalar relation for the same clause. Mixed
+            // clauses are already classified when their conjunction splits.
+            let summary: |lowered_program|::ScalarGuarantee = |lowered_program|::guarantee_at(program, machine_index);
+            let complete: bool8 = !|lowered_program|::residual_ensures_at(program, machine_index) && !|lowered_program|::impossible_return_at(
+                program,
+                machine_index
+            );
+            let equation: bool8 = complete && (|lowered_types|::postcondition_root(@program.types, machine_index) as u64) > previous_terms;
+            let pending: bool8 = summary in |lowered_program|::ScalarGuarantee::Pending && complete;
+            let additional: bool8 = summary in |lowered_program|::ScalarGuarantee::Precondition && !equation;
+            match pending || additional {
                 true -> {
-                    _ = |lowered_program|::set_guarantee(program, machine_index, |lowered_program|::ScalarGuarantee::Other);
+                    let scalar: |lowered_program|::ScalarGuarantee = match equation {
+                        true -> |lowered_program|::ScalarGuarantee::Absent,
+                        false -> |lowered_program|::ScalarGuarantee::Other
+                    };
+                    _ = |lowered_program|::set_guarantee(program, machine_index, scalar);
                 },
                 false -> {}
             }
@@ -296,7 +313,8 @@ machine begin_clause(
                 true -> {
                     let prior: |lowered_program|::ScalarGuarantee = |lowered_program|::guarantee_at(program, machine_index);
                     match {
-                        !postcondition && prior in |lowered_program|::ScalarGuarantee::Precondition -> {},
+                        // Keep existing requirements while classifying a single guarantee.
+                        (!postcondition || count == 1) && prior in |lowered_program|::ScalarGuarantee::Precondition -> {},
                         !(prior in |lowered_program|::ScalarGuarantee::Absent) -> {
                             _ = |lowered_program|::set_guarantee(program, machine_index, |lowered_program|::ScalarGuarantee::Other);
                         },
@@ -941,6 +959,16 @@ public machine collect(
                                         generation,
                                         left_expression_index - 1,
                                         right_expression_index - 1,
+                                        program
+                                    ) || |postcondition_terms|::retain(
+                                        source,
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        machine_index,
+                                        |lowered_program|::machines_at(program, machine_index),
+                                        generation,
+                                        id,
                                         program
                                     ))) || |embed_equations|::retain_embed_disjunction(
                                         tables,
@@ -1999,7 +2027,7 @@ machine compare(
             ),
         sufficient_case == 0 && comparison > 0 && comparison <= typed.call_targets.length && |typed_syntax_side_table|::call_targets_get(typed, comparison - 1) == 0 && operator in |exprs|::BinaryOperator::Equal && |exprs|::expr_nodes_get(@tables.expressions, constant) in |exprs|::ExpressionNode::Binary && |float_and_intervals|::retain_result_binary(tables, resolved, typed, target, variable, constant, program) ->
             true,
-        receiver == 0 && operator in |exprs|::BinaryOperator::Equal && bound.kind == |prepared_syntax_side_table|::CONST_NONE && |float_and_intervals|::retain_result_param_equality(tables, resolved, typed, target, variable, constant, program) ->
+        builtin && receiver == 0 && operator in |exprs|::BinaryOperator::Equal && bound.kind == |prepared_syntax_side_table|::CONST_NONE && |float_and_intervals|::retain_result_param_equality(tables, resolved, typed, target, variable, constant, program) ->
             true,
         bound.kind != |prepared_syntax_side_table|::CONST_UINT && bound.kind != |prepared_syntax_side_table|::CONST_INT && !(bound.kind == |prepared_syntax_side_table|::CONST_INTEGER128 && const_i128_fits(typed, constant, bound)) ->
             retain_float_self_eq(tables, resolved, typed, prepared, target, receiver, operator, variable, constant, reversed, program) || |float_and_intervals|::compare_float(
