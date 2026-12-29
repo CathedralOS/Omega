@@ -1,7 +1,6 @@
-use crate::KernelTerm;
-use crate::TermId;
 // Capture-avoiding De Bruijn shifting, substitution, telescope instantiation, and universe-level instantiation over `TermArena`.
 
+use crate::{KernelTerm, TermId};
 use std::cell::RefCell;
 use std::hash::Hasher;
 
@@ -474,7 +473,7 @@ const _: () = assert!(std::mem::size_of::<DagTableSlot>() == 12);
 /// 1024 slots so hot remaps stay L1-resident regardless of `TermArena::len()`),
 /// and `reset()` clears only the slot indices recorded in `dirty`.
 struct DirtyDagTable {
-    slots: Vec<DagTableSlot>, // Power-of-2 open-addressed table; empty slots have `term.arena_index() == 0`.
+    slots: Vec<DagTableSlot>, // Power-of-2 open-addressed table; empty slots have `term.0 == 0`.
     shift: u32, // Right-shift count (`32 - log2(slots.len())`) for Fibonacci slot hashing.
     dirty: Vec<u32>, // Occupied slot indices written since the last `reset()`, keeping resets O(dirty).
 }

@@ -688,8 +688,8 @@ impl Denotation {
                 };
                 application_count = next_count;
                 atom = function;
-            } else if let Term::Constant { declaration, .. } =
-                self.arena.node(atom).owned(&self.arena)
+            } else if let mathematical_kernel::KernelTerm::Constant { declaration, .. } =
+                self.arena.node(atom)
             {
                 break declaration;
             } else {

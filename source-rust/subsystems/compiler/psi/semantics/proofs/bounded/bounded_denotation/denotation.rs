@@ -825,7 +825,8 @@ impl Denotation {
 
     #[inline]
     pub(super) fn closed_math_value_ref(&self, term: TermHandle) -> Option<&BigInt> {
-        let Term::Constant { declaration, .. } = self.arena.node(term).owned(&self.arena) else {
+        let mathematical_kernel::KernelTerm::Constant { declaration, .. } = self.arena.node(term)
+        else {
             return None;
         };
         self.tables.closed_math_values.get(declaration)
@@ -1869,7 +1870,8 @@ impl Denotation {
     pub(super) fn integer_relation(&self, term: TermHandle) -> Option<IntegerRelation> {
         match self.arena.node(term).owned(&self.arena) {
             Term::Id { ty, left, right } => {
-                if let Term::Constant { declaration, .. } = self.arena.node(ty).owned(&self.arena)
+                if let mathematical_kernel::KernelTerm::Constant { declaration, .. } =
+                    self.arena.node(ty)
                     && Some(declaration) == self.tables.integer
                 {
                     Some(IntegerRelation::Equality { left, right })
@@ -1885,8 +1887,8 @@ impl Denotation {
                     function: relation,
                     argument: left,
                 } = self.arena.node(function).owned(&self.arena)
-                    && let Term::Constant { declaration, .. } =
-                        self.arena.node(relation).owned(&self.arena)
+                    && let mathematical_kernel::KernelTerm::Constant { declaration, .. } =
+                        self.arena.node(relation)
                 {
                     if Some(declaration) == self.tables.integer_less_than {
                         Some(IntegerRelation::LessThan { left, right })

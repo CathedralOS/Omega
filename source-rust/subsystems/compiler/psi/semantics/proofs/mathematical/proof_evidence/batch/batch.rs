@@ -44,6 +44,12 @@ impl TermSyntaxTable {
 
     #[inline]
     fn find(&self, arena: &TermArena, term: &Term, hash: u64) -> Option<TermHandle> {
+        self.find_by(hash, |handle| {
+            arena.node(handle).stored_eq(term, arena.columns())
+        })
+    }
+
+    fn find_by(&self, hash: u64, matches: impl Fn(TermHandle) -> bool) -> Option<TermHandle> {
         if self.buckets.is_empty() {
             return None;
         }
@@ -55,7 +61,7 @@ impl TermSyntaxTable {
                 return None;
             }
             let (entry_hash, handle) = self.entries[(entry - 1) as usize];
-            if entry_hash == hash && arena.node(handle).stored_eq(term, arena.columns()) {
+            if entry_hash == hash && matches(handle) {
                 return Some(handle);
             }
             slot = (slot + 1) & mask;
@@ -383,9 +389,10 @@ pub(super) fn share_proof_evidence_in_place(
                 inserted
             }
         } else {
-            let node = node.owned(arena);
-            let hash = node.fast_hash();
-            if let Some(existing) = syntax.find(arena, &node, hash) {
+            let hash = node.stored_hash(arena.columns());
+            if let Some(existing) =
+                syntax.find_by(hash, |other| node.same_syntax(arena.node(other), arena))
+            {
                 existing
             } else {
                 syntax.insert(hash, handle);

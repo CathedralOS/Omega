@@ -176,17 +176,10 @@ pub enum Term {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// One-based arena coordinate. Zero represents an invalid edge.
 #[repr(transparent)]
 pub struct TermId(pub u32);
 
-impl KernelSort {
-    pub(crate) fn is_strict(self) -> bool {
-        matches!(
-            self,
-            Self::StrictConst(_) | Self::StrictParam(_) | Self::StrictComplex(_)
-        )
-    }
-}
 impl TermId {
     #[inline]
     pub fn handle(self) -> TermHandle {
@@ -197,6 +190,7 @@ impl TermId {
         }
     }
 }
+
 impl From<TermHandle> for TermId {
     #[inline]
     fn from(handle: TermHandle) -> Self {
@@ -217,6 +211,15 @@ pub enum KernelSort {
     StrictParam(u32),
     TypeComplex(u32),
     StrictComplex(u32),
+}
+
+impl KernelSort {
+    pub(crate) fn is_strict(self) -> bool {
+        matches!(
+            self,
+            Self::StrictConst(_) | Self::StrictParam(_) | Self::StrictComplex(_)
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -323,6 +326,7 @@ enum Prefix {
     Shared(Arc<FrozenTermPrefix>),
     Static(&'static FrozenTermPrefix),
 }
+
 impl std::ops::Deref for Prefix {
     type Target = FrozenTermPrefix;
     fn deref(&self) -> &Self::Target {
@@ -332,6 +336,7 @@ impl std::ops::Deref for Prefix {
         }
     }
 }
+
 pub(crate) const MAX_SUBTERMS: usize = 4;
 
 pub(crate) struct Subterms {
@@ -640,6 +645,10 @@ impl KernelTerm {
                 | Self::Empty
                 | Self::Constant { .. }
         )
+    }
+
+    pub(crate) fn same_syntax(self, other: Self, arena: &TermArena) -> bool {
+        self == other || (self.is_leaf() && self.payloads_equal(other, arena))
     }
 
     fn payloads_equal(self, other: Self, arena: &TermArena) -> bool {

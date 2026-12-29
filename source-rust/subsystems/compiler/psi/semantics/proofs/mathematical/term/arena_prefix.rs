@@ -64,6 +64,13 @@ impl std::fmt::Debug for TermArena {
 
 impl PartialEq for TermArena {
     fn eq(&self, other: &Self) -> bool {
+        if self.prefix_id == other.prefix_id
+            && (self.prefix_id != 0 || (self.base.is_none() && other.base.is_none()))
+        {
+            return self.local_terms == other.local_terms
+                && self.local_constant_levels == other.local_constant_levels
+                && self.local_complex_levels == other.local_complex_levels;
+        }
         self.len() == other.len()
             && (1..=self.len()).all(|index| {
                 let handle = TermHandle::from_arena_index(index as u32);
@@ -449,6 +456,8 @@ impl TermArena {
     pub(crate) fn reset_to_frozen_prefix(&mut self, prefix: Arc<FrozenTermPrefix>) {
         self.reset_prefix(Prefix::Shared(prefix));
     }
+
+    /// Borrow a process-lifetime prefix without updating its reference count.
     pub fn reset_to_static_frozen_prefix(&mut self, base: &'static FrozenTermPrefix) {
         self.reset_prefix(Prefix::Static(base));
     }

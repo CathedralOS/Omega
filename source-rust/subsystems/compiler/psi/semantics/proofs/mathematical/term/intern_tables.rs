@@ -1,5 +1,6 @@
-const RETAINED_INTERN_SLOTS: usize = 131_072;
 use super::{BinaryInternTable, TermHandle, TermInternTable};
+
+const RETAINED_INTERN_SLOTS: usize = 131_072;
 
 #[inline]
 pub(super) const fn intern_tag(hash: u64) -> u32 {

@@ -1397,7 +1397,7 @@ impl Denotation {
                 continue;
             }
             let is_unk = |term| {
-                matches!(self.arena.node(term).owned(&self.arena), Term::Constant { declaration: d, .. }
+                matches!(self.arena.node(term), mathematical_kernel::KernelTerm::Constant { declaration: d, .. }
                 if !self.tables.closed_math_values.contains(d)
                     && self.declarations.get(d as usize).is_some_and(|decl| decl.body.is_none()))
             };
@@ -1840,12 +1840,12 @@ impl Denotation {
                 }
                 let rhs = equations[equation_index].to;
                 if matches!(
-                    &self.arena.node(rhs).owned(&self.arena),
-                    Term::Constant { .. }
-                        | Term::Variable(_)
-                        | Term::Sort(_)
-                        | Term::Two
-                        | Term::Empty
+                    self.arena.node(rhs),
+                    mathematical_kernel::KernelTerm::Constant { .. }
+                        | mathematical_kernel::KernelTerm::Variable(_)
+                        | mathematical_kernel::KernelTerm::Sort(_)
+                        | mathematical_kernel::KernelTerm::Two
+                        | mathematical_kernel::KernelTerm::Empty
                 ) && !closed_equations[..closed_len]
                     .iter()
                     .any(|eq| eq.from == rhs)
@@ -1869,12 +1869,12 @@ impl Denotation {
                     res
                 };
                 if matches!(
-                    &self.arena.node(expanded_term).owned(&self.arena),
-                    Term::Constant { .. }
-                        | Term::Variable(_)
-                        | Term::Sort(_)
-                        | Term::Two
-                        | Term::Empty
+                    self.arena.node(expanded_term),
+                    mathematical_kernel::KernelTerm::Constant { .. }
+                        | mathematical_kernel::KernelTerm::Variable(_)
+                        | mathematical_kernel::KernelTerm::Sort(_)
+                        | mathematical_kernel::KernelTerm::Two
+                        | mathematical_kernel::KernelTerm::Empty
                 ) && !self.is_closed_literal(expanded_term)
                 {
                     continue;
@@ -2129,8 +2129,8 @@ impl Denotation {
             for (index, eq) in eqs.iter().enumerate() {
                 let bit = 1u64 << index;
                 if !matches!(
-                    &self.arena.node(eq.from).owned(&self.arena),
-                    Term::Constant { .. }
+                    self.arena.node(eq.from),
+                    mathematical_kernel::KernelTerm::Constant { .. }
                 ) {
                     compound_from_mask |= bit;
                 }
