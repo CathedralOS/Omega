@@ -3,7 +3,7 @@
 A build can spend more time looking for a better instruction sequence or a
 cheaper way to spill registers. The root `build.omg` chooses the work for
 the whole product, including compiled dependencies. Select each rule by
-name and use the normal Build report to see which rules survived rollback.
+name and use the Build report to inspect the selected rules.
 
 ```omega
 Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedBoundedExactExtraction);
@@ -224,16 +224,15 @@ includes a package dependency. The tests trap on an unexpected value.
 ```text
 omega build --validator TargetOperationCorrespondence --validator FixedFrameCorrespondence source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/graph_search/positive/shared_words/build.omg
 omega build --compare-tests source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/graph_search/positive/shared_words/build.omg
-omega build --compare-tests --disable-optimization SelectedPressureAwareScheduling source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/pressure_order/positive/delayed/build.omg
-omega build --compare-tests --disable-optimization AdvancedSpillRecovery --disable-optimization RematerializationAlternatives source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/tests/fixtures/allocation_recovery/positive/masked_cut_9/build.omg
-omega build source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/graph_search/negative/duplicate/build.omg
+omega build --compare-tests --profile baseline source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/pressure_order/positive/delayed/build.omg
+omega build --compare-tests --profile baseline source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/tests/fixtures/allocation_recovery/positive/masked_cut_9/build.omg
 ```
 
-The last command must refuse duplicate `SelectedRegionLookback` before
-publication. Repeat the other commands with one `--disable-optimization`
-per unwanted name. Check requested, applied and effective names in the
-rollback receipt. A name in the optimizer report records selection. It
-does not promise that every function changed.
+Compare each baseline profile with the same fixture's default profile.
+The delayed baseline disables `SelectedPressureAwareScheduling`. The masked
+baseline disables `AdvancedSpillRecovery` and `RematerializationAlternatives`.
+The optimizer report records the selected rules. A selected rule may leave
+some functions unchanged.
 
 On Windows x86-64, the delayed XOR case interleaved XORs with calls only
 after both passes ran. The masked search changed code under either

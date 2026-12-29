@@ -573,7 +573,7 @@ machine verify_synthetic_77_rule_inventory(
         reaches |virtual_memory|::OsPageMemory
         crashes? Abort
     {
-        let header: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes("| Exact rule | Phase | Applicability | Status | Rollback | Owner review |\n| --- | --- | --- | --- | --- | --- |\n");
+        let header: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes("| Exact rule | Phase | Applicability | Status | Owner review |\n| --- | --- | --- | --- | --- |\n");
         append_rows(move header, 0u64)
 
         machine append_rows(
@@ -602,11 +602,7 @@ machine verify_synthetic_77_rule_inventory(
                         |byte_buffer|::buffer_push_bytes(move with_phase, " | Target-independent | "),
                         status_slice
                     );
-                    let with_rollback: |byte_buffer|::ByteBuffer = push_synthetic_rule_name(
-                        |byte_buffer|::buffer_push_bytes(move with_status, " | `--disable-optimization "),
-                        rule_index
-                    );
-                    let with_row_end: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(move with_rollback, "` | Required |\n");
+                    let with_row_end: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(move with_status, " | Required |\n");
                     append_rows(move with_row_end, rule_index + 1u64)
                 }
             };

@@ -1,8 +1,7 @@
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored_imports;
 use {build_entry}/activation/decode_storage.omg as decode;
 use {system}/virtual_memory/pages.omg as vm_pages;
-use {compiler_build_settings}/optimization_requests.omg as rollback;
-use {compiler_foundation}/optimization-selections/selections.omg;
+use {compiler_build_settings}/optimization_requests.omg;
 use project_build/planning/installed_libraries.omg;
 use project_build/planning/hosted_product.omg;
 use project_build/inputs/hosted_sources.omg;
@@ -152,6 +151,7 @@ public data Project {
     source_check: |plan_core|::SourceCheck;
     portable: |executable|::SharedPsi;
     roots: |planner|::EntryDeclarations;
+    reported_optimization_defaults: bool8;
     timings: StageTimings;
 }
 
@@ -8717,28 +8717,24 @@ machine build_registered_test_groups<'a>(
                 |page_slabs|::EmissionAllocation::Failed -> TestGroupOutcome::Failed,
                 |page_slabs|::EmissionAllocation::Ready { storage as owned_emission } -> {
                     mutable emission_buf: |executable|::Workspace = move owned_emission;
-                    let run_outcome: TestGroupOutcome = match true {
-                        true ->
-                            blocks? build_registered_test_groups_with_scratch(
-                                @mutable roster,
-                                compare,
-                                build,
-                                inputs,
-                                build_workspace,
-                                inventory,
-                                execution,
-                                @mutable emission_buf,
-                                directory,
-                                children,
-                                library_bytes,
-                                child,
-                                slabs,
-                                product,
-                                @mutable parsed_storage,
-                                buffers
-                            ),
-                        false -> TestGroupOutcome::Failed
-                    };
+                    let run_outcome: TestGroupOutcome = blocks? build_registered_test_groups_with_scratch(
+                        @mutable roster,
+                        compare,
+                        build,
+                        inputs,
+                        build_workspace,
+                        inventory,
+                        execution,
+                        @mutable emission_buf,
+                        directory,
+                        children,
+                        library_bytes,
+                        child,
+                        slabs,
+                        product,
+                        @mutable parsed_storage,
+                        buffers
+                    );
                     |page_slabs|::release_emission(move emission_buf);
                     run_outcome
                 }
@@ -9357,79 +9353,67 @@ machine run_build_root_and_admit_in_slice(
     crashes? Trap
     crashes? Abort
 {
-    let step: BuildRootOutcome = match true {
-        false ->
-            BuildRootOutcome {
-                ok: false,
-                outcome: |plan_core|::BuildInputResult::Capacity,
-                selected: false,
-                admission: |local|::Admission::NotApplication
-            },
-        true -> {
-            let outcome: |plan_core|::BuildInputResult = blocks? run_build_root_stage(
-                plan,
-                project,
-                subject_bytes,
-                library_bytes,
-                workspace,
-                build_pub,
-                artifact_buf,
-                slabs,
-                display_path,
-                root,
-                manifest_path,
-                logical_path,
-                inventory,
-                request,
+    let outcome: |plan_core|::BuildInputResult = blocks? run_build_root_stage(
+        plan,
+        project,
+        subject_bytes,
+        library_bytes,
+        workspace,
+        build_pub,
+        artifact_buf,
+        slabs,
+        display_path,
+        root,
+        manifest_path,
+        logical_path,
+        inventory,
+        request,
+        buffers
+    );
+    let selected: bool8 = match outcome {
+        |plan_core|::BuildInputResult::Activation { result,.. } ->
+            project.child.library_count == 0 && |installed|::closed_local_check(@project.execution.dependencies) && project.execution.dependencies.host.site_count == 0
+                && project.execution.dependencies.host.roots.committed == 0 && !(request.mode in |compile|::ProjectBuildModeKind::EmitPsi) && (project.product.absent
+                || project.product.path_len != 0) && select_closed_product(
+                result,
+                @project.execution.product_text[..],
+                @project.build_inputs,
+                |page_slabs|::slice_bytes(@slabs.root.product_pool),
+                @workspace.parsed,
+                plan_request,
+                directory.target,
+                @mutable project.product,
                 buffers
-            );
-            let selected: bool8 = match outcome {
-                |plan_core|::BuildInputResult::Activation { result,.. } ->
-                    project.child.library_count == 0 && |installed|::closed_local_check(@project.execution.dependencies) && project.execution.dependencies.host.site_count == 0
-                        && project.execution.dependencies.host.roots.committed == 0 && !(request.mode in |compile|::ProjectBuildModeKind::EmitPsi)
-                        && (project.product.absent || project.product.path_len != 0) && select_closed_product(
-                        result,
-                        @project.execution.product_text[..],
-                        @project.build_inputs,
-                        |page_slabs|::slice_bytes(@slabs.root.product_pool),
-                        @workspace.parsed,
-                        plan_request,
-                        directory.target,
-                        @mutable project.product,
-                        buffers
-                    ),
-                _ -> false
-            };
-            let testing: bool8 = request.tests || request.compare_tests;
-            mutable app_request: |planner|::BuildPlanRequest = plan_request;
-            app_request.run_tests = false;
-            app_request.compare_tests = false;
-            let is_named_package: bool8 = is_named_package_activation(outcome, project.execution.product_text.length);
-            let need_admit: bool8 = !selected && !(outcome in |plan_core|::BuildInputResult::SuccessorRefused) && !(plan_request.check_only && !app_request.is_successor
-                && !testing && is_named_package && project.execution.dependencies.host.roots.committed == 0);
-            let admission: |local|::Admission = match need_admit {
-                true ->
-                    admit_application(
-                        app_request,
-                        outcome,
-                        @project.execution,
-                        @mutable buffers.root_session,
-                        build_pub,
-                        directory.target,
-                        @mutable project.bound,
-                        @mutable buffers.product_providers
-                    ),
-                false -> |local|::Admission::NotApplication
-            };
-            BuildRootOutcome {
-                ok: true,
-                outcome: outcome,
-                selected: selected,
-                admission: admission
-            }
-        }
+            ),
+        _ -> false
     };
-    step
+    let testing: bool8 = request.tests || request.compare_tests;
+    mutable app_request: |planner|::BuildPlanRequest = plan_request;
+    app_request.run_tests = false;
+    app_request.compare_tests = false;
+    let is_named_package: bool8 = is_named_package_activation(outcome, project.execution.product_text.length);
+    let need_admit: bool8 = !selected && !(outcome in |plan_core|::BuildInputResult::SuccessorRefused) && !(plan_request.check_only && !app_request.is_successor
+        && !testing && is_named_package && project.execution.dependencies.host.roots.committed == 0);
+    let admission: |local|::Admission = match need_admit {
+        true ->
+            admit_application(
+                app_request,
+                outcome,
+                @project.execution,
+                @mutable buffers.root_session,
+                build_pub,
+                directory.target,
+                @mutable project.bound,
+                @mutable buffers.product_providers
+            ),
+        false -> |local|::Admission::NotApplication
+    };
+    BuildRootOutcome {
+        ok: true,
+        outcome: outcome,
+        selected: selected,
+        admission: admission
+    }
 }
 
 machine verify_checked_default_with_emission(
@@ -9445,10 +9429,7 @@ machine verify_checked_default_with_emission(
         |page_slabs|::EmissionAllocation::Failed -> false,
         |page_slabs|::EmissionAllocation::Ready { storage as owned_emission } -> {
             mutable emission_buf: |executable|::Workspace = move owned_emission;
-            let verified: bool8 = match true {
-                true -> |executable|::verify_checked_default_application(workspace, slot, @mutable emission_buf, artifact_buf),
-                false -> false
-            };
+            let verified: bool8 = |executable|::verify_checked_default_application(workspace, slot, @mutable emission_buf, artifact_buf);
             |page_slabs|::release_emission(move emission_buf);
             verified
         }
@@ -9631,7 +9612,6 @@ public machine plan_target(
                 true -> report_standalone_failure(project, @slabs.pages.root, workspace, manifest_path, prefix, request.verbose, check_error),
                 false -> {
                     let published: bool8 = blocks? emit_source(
-                        |rollback|::rollback_settle(request.optimization_rollback, |selections|::opt_selections_default_enabled()),
                         |settings_norm|::evaluated_build_settings_default(),
                         project,
                         workspace,
@@ -9880,6 +9860,21 @@ machine build_returned_product(
                         },
                         false -> {}
                     };
+                    match ready && !plan_request.check_only && !project.reported_optimization_defaults {
+                        true -> {
+                            project.reported_optimization_defaults = true;
+                            mutable warning: [u8; 4096];
+                            let formatted: |optimization_requests|::DisplayFormatResult = |optimization_requests|::format_disabled_default_warning(
+                                project.bound.planning.validated.evaluated_settings.optimizations,
+                                @mutable warning[..]
+                            );
+                            match formatted.ok && formatted.len > 0u64 && formatted.len <= warning.length {
+                                true -> |stderr|::ErrorConsole::write_line(@warning[..formatted.len]),
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
                     match {
                         !ready -> false,
                         plan_request.check_only -> {
@@ -9906,7 +9901,6 @@ machine build_returned_product(
                                 false -> 0u64
                             };
                             let published: bool8 = blocks? emit_source(
-                                |rollback|::rollback_settle(request.optimization_rollback, project.bound.planning.validated.evaluated_settings.optimizations),
                                 project.bound.planning.validated.evaluated_settings,
                                 project,
                                 workspace,
@@ -10245,7 +10239,6 @@ machine check_package_with_dependencies(
 }
 
 machine emit_source(
-    settlement: |rollback|::OptimizationRollbackSettlement,
     evaluated_settings: |settings_norm|::EvaluatedBuildSettings,
     project: @mutable Project,
     workspace: @|frontend|::Stage06Workspace,
@@ -10268,25 +10261,20 @@ machine emit_source(
         |page_slabs|::EmissionAllocation::Failed -> failure("omega: virtual memory allocation failed"),
         |page_slabs|::EmissionAllocation::Ready { storage as owned_emission } -> {
             mutable emission_buf: |executable|::Workspace = move owned_emission;
-            let emitted: bool8 = match true {
-                true ->
-                    blocks? emit_source_with_emission(
-                        settlement,
-                        evaluated_settings,
-                        project,
-                        workspace,
-                        bound_checked,
-                        @mutable emission_buf,
-                        artifact_buffer,
-                        retained_bytes,
-                        directory,
-                        slot,
-                        portable,
-                        omit_proof_certificates,
-                        bound_pool
-                    ),
-                false -> failure("omega: virtual memory allocation failed")
-            };
+            let emitted: bool8 = blocks? emit_source_with_emission(
+                evaluated_settings,
+                project,
+                workspace,
+                bound_checked,
+                @mutable emission_buf,
+                artifact_buffer,
+                retained_bytes,
+                directory,
+                slot,
+                portable,
+                omit_proof_certificates,
+                bound_pool
+            );
             |page_slabs|::release_emission(move emission_buf);
             emitted
         }
@@ -10295,7 +10283,6 @@ machine emit_source(
 }
 
 machine emit_source_with_emission(
-    settlement: |rollback|::OptimizationRollbackSettlement,
     evaluated_settings: |settings_norm|::EvaluatedBuildSettings,
     project: @mutable Project,
     workspace: @|frontend|::Stage06Workspace,
@@ -10362,7 +10349,7 @@ machine emit_source_with_emission(
                         |page_slabs|::InstalledPolicyAllocation::Failed -> failure("omega: could not allocate installed policy storage"),
                         |page_slabs|::InstalledPolicyAllocation::Ready { storage as owned_policy } -> {
                             mutable policy_storage: |entry_candidates|::InstalledProjection = move owned_policy;
-                            emission.optimizations = settlement.effective;
+                            emission.optimizations = evaluated_settings.optimizations;
                             let ok: bool8 = blocks? emit_source_with_policy(
                                 staged,
                                 project,
@@ -10379,31 +10366,10 @@ machine emit_source_with_emission(
                                 bound_pool
                             );
                             |page_slabs|::release_installed_policy(move policy_storage);
-                            match ok && settlement.has_receipt {
-                                true -> report_rollback(settlement.receipt),
-                                false -> ok
-                            }
+                            ok
                         }
                     }
             }
-        }
-    };
-    outcome
-}
-
-machine report_rollback(
-    receipt: |rollback|::OptimizationRollbackReceipt
-) -> bool8
-    reaches |process|::StandardError + |process|::StandardOutput
-{
-    mutable output: [u8; 8192];
-    let display: |rollback|::DisplayFormatResult = |rollback|::rollback_receipt_format_display(receipt, @mutable output[..]);
-    let outcome: bool8 = match display.ok && display.len <= output.length {
-        false -> failure("omega: cannot format optimization rollback receipt"),
-        true -> {
-            |console|::Console::write("optimizer rollback: ");
-            |console|::Console::write_line(@output[..display.len]);
-            true
         }
     };
     outcome
@@ -10514,10 +10480,15 @@ public machine compile_saved(
                 |page_slabs|::EmissionAllocation::Failed -> failure("omega: virtual memory allocation failed"),
                 |page_slabs|::EmissionAllocation::Ready { storage as owned_emission } -> {
                     mutable emission_buf: |executable|::Workspace = move owned_emission;
-                    let emitted: bool8 = match true {
-                        true -> blocks? emit_native_saved(project, @mutable emission_buf, directory, artifact, ids, batch, |executable|::INITIAL_IMAGE_BYTES),
-                        false -> failure("omega: virtual memory allocation failed")
-                    };
+                    let emitted: bool8 = blocks? emit_native_saved(
+                        project,
+                        @mutable emission_buf,
+                        directory,
+                        artifact,
+                        ids,
+                        batch,
+                        |executable|::INITIAL_IMAGE_BYTES
+                    );
                     |page_slabs|::release_emission(move emission_buf);
                     emitted
                 }
@@ -10922,18 +10893,14 @@ machine verify_checked_bound_with_pool(
         |page_slabs|::EmissionAllocation::Failed -> false,
         |page_slabs|::EmissionAllocation::Ready { storage as owned_emission } -> {
             mutable emission_buf: |executable|::Workspace = move owned_emission;
-            let verified: bool8 = match true {
-                true ->
-                    |executable|::verify_checked_bound_application(
-                        checked,
-                        bound.slot,
-                        |bound|::name(bound, bound_pool),
-                        bound.machine_id,
-                        @mutable emission_buf,
-                        artifact_buffer
-                    ),
-                false -> false
-            };
+            let verified: bool8 = |executable|::verify_checked_bound_application(
+                checked,
+                bound.slot,
+                |bound|::name(bound, bound_pool),
+                bound.machine_id,
+                @mutable emission_buf,
+                artifact_buffer
+            );
             |page_slabs|::release_emission(move emission_buf);
             verified
         }

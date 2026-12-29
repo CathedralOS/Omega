@@ -339,22 +339,6 @@ public machine format_published_artifact_line(
     }
 }
 
-// Formats `optimizer rollback: <receipt>\n` (`compile.rs:291-293`).
-public machine format_optimizer_rollback_line(
-    output: @mutable [u8],
-    start: u64,
-    receipt: @[u8]
-) -> ReportWriteResult
-    requires start <= output.length
-    ensures result.len <= output.length
-{
-    let after_receipt: ReportWriteResult = append_two_slices(output, start, "optimizer rollback: ", receipt);
-    transition after_receipt.status != REPORT_OK || after_receipt.len > output.length {
-        true -> fail_result(REPORT_ERR_BUFFER_SMALL),
-        false -> append_slice(output, after_receipt.len, "\n")
-    }
-}
-
 // Formats `Psi manifest <64 lowercase hex>\n` (`compile.rs:267-269`).
 public machine format_psi_manifest_line(
     output: @mutable [u8],

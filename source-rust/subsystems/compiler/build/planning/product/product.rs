@@ -6,7 +6,7 @@
 // source judgment. Deployment publication also settles pending provider layouts,
 // cross-package unsafe services and per-target entry contracts.
 // `ComponentSuppliers` compiles independent dependency suppliers on demand under the root's
-// optimization selections (including rollback) and capped by the root's proof-work budget.
+// optimization selections and proof-work budget.
 
 // This module owns compiler input assembly, source/Psi publication, and supplier handoff
 // for one Product. Target-level checking lives in `checked.rs`, and read-only outgoing
@@ -26,9 +26,7 @@ use declaration_scope::PackageDeclarationScope;
 use diagnostics::Diagnostic;
 use installation_conditions::InstallationEnvironmentAssumption;
 use package_compilation::build_declarations::BuildDeclaration;
-use package_compilation::optimization_requests::{
-    OptimizationRollback, OptimizationRollbackReceipt, OptimizationSelections,
-};
+use package_compilation::optimization_requests::OptimizationSelections;
 use retained_product_selections::RetainedProviderSelection;
 use semantic_vocabulary::source_selections::ProductTarget;
 use source_compiler::compile_product::source_targets::SourceTarget;
@@ -46,7 +44,7 @@ use target::TargetProfile;
 /// The receiving declarations and deployment choices for one completed project Build.
 pub struct ProductStage<'a> {
     pub(super) product: &'a PlannedProduct,
-    optimizations: OptimizationSelections, // Effective selections; may be narrowed by `apply_rollback`.
+    optimizations: OptimizationSelections,
     targets: Vec<SourceTarget>, // Union of requested deployments plus targets referenced by entries, selections, or native bindings/exports.
     entries: Cow<'a, [ProductEntryBinding]>,
     deployments: Vec<&'static str>, // Canonical target names requested for this stage.
@@ -657,22 +655,6 @@ impl<'a> ProductStage<'a> {
         &self.optimizations
     }
 
-    pub fn apply_rollback(
-        &mut self,
-        request: &OptimizationRollback,
-    ) -> Option<OptimizationRollbackReceipt> {
-        let settlement = request.settle(
-            &self
-                .product
-                .evaluated()
-                .configuration
-                .settings
-                .optimizations,
-        );
-        self.optimizations = settlement.effective().clone();
-        settlement.into_receipt()
-    }
-
     pub fn set_automatic_discharge(&mut self, mode: source_compiler::AutomaticDischargeMode) {
         self.automatic_discharge = mode;
     }
@@ -1201,8 +1183,7 @@ impl<'a> ProductStage<'a> {
     }
 }
 
-// Embedders can request a supplier directly, without a rollback overlay.
-// Route them through the same receiving stage as normal native publication.
+// Route direct supplier requests through the same receiving stage as native publication.
 impl compiler::ComponentSuppliers for PlannedProduct {
     fn publish(
         &self,
@@ -1228,8 +1209,7 @@ impl compiler::ComponentSuppliers for ProductStage<'_> {
                 ).with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid)]
             })?;
         let mut stage = supplier.product_stage(&[profile])?;
-        // The consuming root owns optional rewrites, including rollback, for
-        // both the supplier's Psi publication and its native realization.
+        // The root Build selects rewrites for both supplier Psi and native code.
         stage.optimizations.clone_from(&self.optimizations);
         // Dependencies cannot increase the root Build's proof-work grant
         // (wiki/spec/build/configuration.md#proof-work-policy).

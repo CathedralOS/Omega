@@ -1,4 +1,3 @@
-use {compiler_build_settings}/optimization_requests.omg as rollback;
 use {omega_source_text}/source_text.omg;
 use {omega_diagnostics}/diagnostic.omg as diagnostics;
 use {omega_diagnostics}/rendering/text.omg;
@@ -31,7 +30,6 @@ public data PreparedProductKind [copy] {
 
 public data CompileFlagValidation [copy] {
     case Valid;
-    case CheckWithOptimizationRollback;
     case FloorOnlyRequiresCheck;
     case VerifyRequiresCheck;
     case CompareTestsInvalidMode;
@@ -153,7 +151,6 @@ public machine assumption_file_within_limit(
 }
 
 public machine validate_compile_flag_combinations(
-    has_disabled_optimizations: bool8,
     check_only: bool8,
     floor_only: bool8,
     verify: bool8,
@@ -167,7 +164,6 @@ public machine validate_compile_flag_combinations(
     has_build_dir: bool8
 ) -> CompileFlagValidation {
     transition {
-        check_only && has_disabled_optimizations -> CompileFlagValidation::CheckWithOptimizationRollback,
         floor_only && !check_only -> CompileFlagValidation::FloorOnlyRequiresCheck,
         verify && !check_only -> CompileFlagValidation::VerifyRequiresCheck,
         compare_tests && (check_only || has_emit_psi || is_saved_psi) -> CompileFlagValidation::CompareTestsInvalidMode,
@@ -220,7 +216,6 @@ public data BuildOptions {
     tests: bool8;
     compare_tests: bool8;
     timings: bool8;
-    optimization_rollback: |rollback|::OptimizationRollback;
     validator_mask: u8;
     every_validator: bool8;
     profile_arg_index: u64;
@@ -271,11 +266,6 @@ public data BuildRefusal [copy] {
     case SavedSource;
     case CheckOnly;
     case RequiresBuild;
-    case CheckWithOptimizationRollback;
-    case MissingDisableOptimization;
-    case InvalidDisableOptimization;
-    case UnknownOptimization(length: u64);
-    case DuplicateOptimization;
     case MissingValidator;
     case InvalidValidator;
     case UnknownValidator(length: u64);
@@ -354,14 +344,12 @@ public machine validator_flag_bit(
 public machine finish_build_arguments(
     options: @BuildOptions
 ) -> BuildDecision {
-    let has_disabled_optimizations: bool8 = !|rollback|::rollback_is_empty(options.optimization_rollback);
     let has_validators: bool8 = options.validator_mask != 0u8 || options.every_validator;
     let has_grants: bool8 = options.grants.allow_network || options.grants.allow_program_launch;
     let has_saved_disallowed: bool8 = options.offline || options.check_only || options.floor_only || options.verify || options.psi.path_index != 0
-        || options.report_arg_index != 0 || options.timings || has_disabled_optimizations || has_validators || options.profile_arg_index != 0
-        || options.build_dir_mapping_count > 0 || has_grants;
+        || options.report_arg_index != 0 || options.timings || has_validators || options.profile_arg_index != 0 || options.build_dir_mapping_count > 0
+        || has_grants;
     let mode: CompileFlagValidation = validate_compile_flag_combinations(
-        has_disabled_optimizations,
         options.check_only,
         options.floor_only,
         options.verify,
@@ -376,7 +364,6 @@ public machine finish_build_arguments(
     );
     let outcome: BuildDecision = match {
         options.help -> BuildDecision::Help,
-        mode in CompileFlagValidation::CheckWithOptimizationRollback -> BuildDecision::Refused { reason: BuildRefusal::CheckWithOptimizationRollback },
         mode in CompileFlagValidation::FloorOnlyRequiresCheck -> BuildDecision::Refused { reason: BuildRefusal::FloorOnly },
         mode in CompileFlagValidation::VerifyRequiresCheck -> BuildDecision::Refused { reason: BuildRefusal::Verify },
         // Discovery precedes mode checks and can leave a path in the argument buffer.
@@ -422,7 +409,6 @@ public machine finish_build_arguments(
                     tests: options.tests || options.compare_tests,
                     compare_tests: options.compare_tests,
                     timings: options.timings,
-                    optimization_rollback: options.optimization_rollback,
                     validator_mask: options.validator_mask,
                     every_validator: options.every_validator,
                     profile_arg_index: options.profile_arg_index,
@@ -453,7 +439,6 @@ public data ProjectBuildRequest [copy] {
     tests: bool8;
     compare_tests: bool8;
     timings: bool8;
-    optimization_rollback: |rollback|::OptimizationRollback;
     validator_mask: u8;
     every_validator: bool8;
     profile_arg_index: u64;
@@ -618,33 +603,19 @@ public machine render_build_error(
     }
 }
 
-// Validate the complete command before starting any work. Every matching arm
-// is a refusal, so a supported option cannot hide an unsupported restriction.
+// Check unsupported restrictions before dispatching validators.
 public data HostedBuildSupport [copy] {
     case Supported;
-    case Validators;
     case DirectoryMappings;
     case FloorOnly;
-    case InvalidRollbackScope;
-    case PortableRollback;
 }
 
 public machine hosted_build_support(
     request: ProjectBuildRequest
 ) -> HostedBuildSupport {
-    let scope: u8 = match request.mode {
-        ProjectBuildModeKind::Check -> |rollback|::ROLLBACK_SCOPE_CHECK,
-        ProjectBuildModeKind::EmitPsi -> |rollback|::ROLLBACK_SCOPE_PSI,
-        ProjectBuildModeKind::Build -> |rollback|::ROLLBACK_SCOPE_NATIVE
-    };
-    let scoped: |rollback|::RollbackScopeValidationResult = |rollback|::rollback_scope_validate(scope, request.optimization_rollback);
-    let outcome: HostedBuildSupport = match {
-        request.validator_mask != 0u8 || request.every_validator -> HostedBuildSupport::Validators,
+    transition {
         request.build_dir_mapping_count > 0u64 -> HostedBuildSupport::DirectoryMappings,
         request.floor_only -> HostedBuildSupport::FloorOnly,
-        scoped.status != |rollback|::ROLLBACK_SCOPE_OK -> HostedBuildSupport::InvalidRollbackScope,
-        request.mode in ProjectBuildModeKind::EmitPsi && !|rollback|::rollback_is_empty(request.optimization_rollback) -> HostedBuildSupport::PortableRollback,
         _ -> HostedBuildSupport::Supported
-    };
-    outcome
+    }
 }

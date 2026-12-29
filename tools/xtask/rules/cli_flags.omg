@@ -53,42 +53,48 @@ public machine is_allowed_cli_flag(
     ) || |byte_buffer|::bytes_equal(flag, "--compare") || |byte_buffer|::bytes_equal(flag, "--compare-tests") || |byte_buffer|::bytes_equal(
         flag,
         "--dangerously-accept-all"
-    ) || |byte_buffer|::bytes_equal(flag, "--details") || |byte_buffer|::bytes_equal(flag, "--disable-optimization") || |byte_buffer|::bytes_equal(
+    ) || |byte_buffer|::bytes_equal(flag, "--details") || |byte_buffer|::bytes_equal(flag, "--discard-review") || |byte_buffer|::bytes_equal(
         flag,
-        "--discard-review"
-    ) || |byte_buffer|::bytes_equal(flag, "--emit-observation-profile") || |byte_buffer|::bytes_equal(flag, "--emit-psi") || |byte_buffer|::bytes_equal(
+        "--emit-observation-profile"
+    ) || |byte_buffer|::bytes_equal(flag, "--emit-psi") || |byte_buffer|::bytes_equal(flag, "--every-validator") || |byte_buffer|::bytes_equal(
         flag,
-        "--every-validator"
-    ) || |byte_buffer|::bytes_equal(flag, "--exclude-tag") || |byte_buffer|::bytes_equal(flag, "--finding") || |byte_buffer|::bytes_equal(flag, "--floor-only")
-        || |byte_buffer|::bytes_equal(flag, "--group") || |byte_buffer|::bytes_equal(flag, "--help") || |byte_buffer|::bytes_equal(flag, "--helper")
-        || |byte_buffer|::bytes_equal(flag, "--kind") || |byte_buffer|::bytes_equal(flag, "--list-profiles") || |byte_buffer|::bytes_equal(flag, "--machine")
-        || |byte_buffer|::bytes_equal(flag, "--max-access-percent") || |byte_buffer|::bytes_equal(flag, "--max-psi-input-bytes") || |byte_buffer|::bytes_equal(
+        "--exclude-tag"
+    ) || |byte_buffer|::bytes_equal(flag, "--finding") || |byte_buffer|::bytes_equal(flag, "--floor-only") || |byte_buffer|::bytes_equal(flag, "--group")
+        || |byte_buffer|::bytes_equal(flag, "--help") || |byte_buffer|::bytes_equal(flag, "--helper") || |byte_buffer|::bytes_equal(flag, "--kind")
+        || |byte_buffer|::bytes_equal(flag, "--list-profiles") || |byte_buffer|::bytes_equal(flag, "--machine") || |byte_buffer|::bytes_equal(
         flag,
-        "--max-psi-output-bytes"
-    ) || |byte_buffer|::bytes_equal(flag, "--measurements") || |byte_buffer|::bytes_equal(flag, "--min-allocation") || |byte_buffer|::bytes_equal(
+        "--max-access-percent"
+    ) || |byte_buffer|::bytes_equal(flag, "--max-psi-input-bytes") || |byte_buffer|::bytes_equal(flag, "--max-psi-output-bytes") || |byte_buffer|::bytes_equal(
         flag,
-        "--min-element-size"
-    ) || |byte_buffer|::bytes_equal(flag, "--min-padding") || |byte_buffer|::bytes_equal(flag, "--min-padding-percent") || |byte_buffer|::bytes_equal(
+        "--measurements"
+    ) || |byte_buffer|::bytes_equal(flag, "--min-allocation") || |byte_buffer|::bytes_equal(flag, "--min-element-size") || |byte_buffer|::bytes_equal(
         flag,
-        "--offline"
-    ) || |byte_buffer|::bytes_equal(flag, "--omit-proof-certificates") || |byte_buffer|::bytes_equal(flag, "--optional-build-input") || |byte_buffer|::bytes_equal(
+        "--min-padding"
+    ) || |byte_buffer|::bytes_equal(flag, "--min-padding-percent") || |byte_buffer|::bytes_equal(flag, "--offline") || |byte_buffer|::bytes_equal(
         flag,
-        "--output"
-    ) || |byte_buffer|::bytes_equal(flag, "--package") || |byte_buffer|::bytes_equal(flag, "--padding") || |byte_buffer|::bytes_equal(flag, "--profile")
-        || |byte_buffer|::bytes_equal(flag, "--project") || |byte_buffer|::bytes_equal(flag, "--psi-work-budget") || |byte_buffer|::bytes_equal(
+        "--omit-proof-certificates"
+    ) || |byte_buffer|::bytes_equal(flag, "--optional-build-input") || |byte_buffer|::bytes_equal(flag, "--output") || |byte_buffer|::bytes_equal(
         flag,
-        "--report-file"
-    ) || |byte_buffer|::bytes_equal(flag, "--resume") || |byte_buffer|::bytes_equal(flag, "--rev") || |byte_buffer|::bytes_equal(flag, "--run-allow")
-        || |byte_buffer|::bytes_equal(flag, "--run-directories-readonly") || |byte_buffer|::bytes_equal(flag, "--run-directories-readwrite") || |byte_buffer|::bytes_equal(
+        "--package"
+    ) || |byte_buffer|::bytes_equal(flag, "--padding") || |byte_buffer|::bytes_equal(flag, "--profile") || |byte_buffer|::bytes_equal(flag, "--project")
+        || |byte_buffer|::bytes_equal(flag, "--psi-work-budget") || |byte_buffer|::bytes_equal(flag, "--report-file") || |byte_buffer|::bytes_equal(
         flag,
-        "--sparse-access"
-    ) || |byte_buffer|::bytes_equal(flag, "--stdin") || |byte_buffer|::bytes_equal(flag, "--summary") || |byte_buffer|::bytes_equal(flag, "--tag")
-        || |byte_buffer|::bytes_equal(flag, "--target") || |byte_buffer|::bytes_equal(flag, "--tests") || |byte_buffer|::bytes_equal(flag, "--timings")
-        || |byte_buffer|::bytes_equal(flag, "--to") || |byte_buffer|::bytes_equal(flag, "--trusted-artifact") || |byte_buffer|::bytes_equal(flag, "--validator")
-        || |byte_buffer|::bytes_equal(flag, "--verbose") || |byte_buffer|::bytes_equal(flag, "--verify") || |byte_buffer|::bytes_equal(
+        "--resume"
+    ) || |byte_buffer|::bytes_equal(flag, "--rev") || |byte_buffer|::bytes_equal(flag, "--run-allow") || |byte_buffer|::bytes_equal(
         flag,
-        "--verify-observation-profile"
-    ) || |byte_buffer|::bytes_equal(flag, "--version") || |byte_buffer|::bytes_equal(flag, "--wire")
+        "--run-directories-readonly"
+    ) || |byte_buffer|::bytes_equal(flag, "--run-directories-readwrite") || |byte_buffer|::bytes_equal(flag, "--sparse-access") || |byte_buffer|::bytes_equal(
+        flag,
+        "--stdin"
+    ) || |byte_buffer|::bytes_equal(flag, "--summary") || |byte_buffer|::bytes_equal(flag, "--tag") || |byte_buffer|::bytes_equal(flag, "--target")
+        || |byte_buffer|::bytes_equal(flag, "--tests") || |byte_buffer|::bytes_equal(flag, "--timings") || |byte_buffer|::bytes_equal(flag, "--to")
+        || |byte_buffer|::bytes_equal(flag, "--trusted-artifact") || |byte_buffer|::bytes_equal(flag, "--validator") || |byte_buffer|::bytes_equal(
+        flag,
+        "--verbose"
+    ) || |byte_buffer|::bytes_equal(flag, "--verify") || |byte_buffer|::bytes_equal(flag, "--verify-observation-profile") || |byte_buffer|::bytes_equal(
+        flag,
+        "--version"
+    ) || |byte_buffer|::bytes_equal(flag, "--wire")
 }
 
 machine is_test_argument_file(

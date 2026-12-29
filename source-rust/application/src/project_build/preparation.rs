@@ -6,7 +6,6 @@ use super::{
 use artifacts::compile_timings::CompileTimings;
 use compiler::stage_validators::NativeValidationError;
 use diagnostics::Diagnostic;
-use package_compilation::optimization_requests::OptimizationRollbackReceipt;
 use project_build::{
     PlannedProduct, ProductStage, PublishedDeployment, RegisteredTestPlan, TestExecution,
 };
@@ -141,7 +140,7 @@ impl<'a> PreparedProduct<'a> {
         planned: &'a PlannedProduct,
         deployments: &[TargetProfile],
         owned_syntax: Option<project_build::SourceSyntax>,
-    ) -> Result<(Vec<Self>, Option<OptimizationRollbackReceipt>), Vec<Diagnostic>> {
+    ) -> Result<Vec<Self>, Vec<Diagnostic>> {
         let mut stage = planned.product_stage(deployments)?;
         if let Some(syntax) = owned_syntax {
             stage = stage.with_owned_syntax(syntax);
@@ -160,13 +159,6 @@ impl<'a> PreparedProduct<'a> {
                 planned.evaluated().configuration.project_declaration,
                 Some(package_compilation::build_declarations::BuildDeclaration::Package(_))
             );
-        if (stage.artifact_only() || package_check) && !request.optimization_rollback.is_empty() {
-            return Err(vec![
-                Diagnostic::error("optimization rollback requires a Psi or native product")
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-            ]);
-        }
-        let rollback = stage.apply_rollback(&request.optimization_rollback);
         let products = if stage.artifact_only() {
             let stage = Rc::new(stage);
             deployments
@@ -197,7 +189,7 @@ impl<'a> PreparedProduct<'a> {
                 .map(|_| Self::Native(Rc::clone(&shared)))
                 .collect()
         };
-        Ok((products, rollback))
+        Ok(products)
     }
 
     fn plan_registered_tests(
@@ -231,7 +223,6 @@ pub(super) struct PreparedTarget<'a> {
     pub product: PreparedProduct<'a>,
     pub profile: TargetProfile,
     pub directory: &'a Path,
-    pub rollback: Option<OptimizationRollbackReceipt>,
     pub tests: RegisteredTestPlan,
 }
 
@@ -310,8 +301,7 @@ pub(super) fn prepare_targets<'a>(
             .iter()
             .position(|(key, _)| *key == planned_key)
             .map(|position| owned_syntax.swap_remove(position).1);
-        let (products, rollback) = match PreparedProduct::new(request, planned, deployments, syntax)
-        {
+        let products = match PreparedProduct::new(request, planned, deployments, syntax) {
             Ok(prepared) => prepared,
             Err(errors) => {
                 for (index, profile, _) in outputs {
@@ -350,7 +340,6 @@ pub(super) fn prepare_targets<'a>(
                     product,
                     profile,
                     directory,
-                    rollback: rollback.clone(),
                     tests,
                 })
             })();

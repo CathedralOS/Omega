@@ -254,7 +254,7 @@ omega --check [<root.omg>]
 omega build [--offline] [--timings] [--timings-tsv]
       [--report-file <path>]
       [--build-input <path>]... [--optional-build-input <path>]...
-      [--build-dir <dir>] [--target <name>]... [--disable-optimization <ExactName>]... <root.omg>
+      [--build-dir <dir>] [--target <name>]... <root.omg>
 omega build [--compare-tests] <root.omg>
 omega run [--psi-work-budget <positive-u64>] [--keep] [--target <name>] [--inputs <dir> | --input <file>...] [--outputs <dir>] <root.omg|program.psi>
 omega psi inspect --machine <qualified> [--target <name>] <root.omg>

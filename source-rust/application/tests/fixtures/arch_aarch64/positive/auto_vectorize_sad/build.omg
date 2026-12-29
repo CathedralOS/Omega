@@ -27,3 +27,10 @@ machine select_optimizations(builder: @mutable BuildPlan) {
     Optimizations::enable(@mutable builder.optimizations, Optimization::InvariantBlockParameterElimination);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
 }
+
+machine build_profile_scalar(
+    builder: @mutable BuildPlan
+) {
+    build_profile_exports(builder);
+    builder.optimizations.disable(Optimization::AutoVectorize);
+}

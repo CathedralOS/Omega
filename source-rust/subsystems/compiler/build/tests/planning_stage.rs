@@ -2408,9 +2408,7 @@ fn probe_25_samples_side_table_hit_rate() {
 
 #[test]
 fn build_receiver_facet_calls_apply_optimizations_report_and_log() {
-    use package_compilation::optimization_requests::{
-        OptimizationReportRequest, OptimizationRollback,
-    };
+    use package_compilation::optimization_requests::OptimizationReportRequest;
 
     configure_library();
     let evaluate = |build_body: &str, prefix: &str| {
@@ -2499,16 +2497,6 @@ fn build_receiver_facet_calls_apply_optimizations_report_and_log() {
     assert_eq!(receiver_report, qualified_report);
     assert_eq!(receiver_log, b"receiver build log\n");
     assert_eq!(receiver_log, qualified_log);
-
-    let rollback = OptimizationRollback::from_exact_names(["AutoVectorize"]).unwrap();
-    let receipt = rollback
-        .settle(&receiver_opts)
-        .into_receipt()
-        .expect("disabling a selected rule must produce a receipt");
-    assert_eq!(
-        receipt.to_string(),
-        "requested=[AutoVectorize]; applied=[AutoVectorize]; effective=[ControlFlowCleanup]"
-    );
 }
 
 #[test]

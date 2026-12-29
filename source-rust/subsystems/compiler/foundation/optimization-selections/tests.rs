@@ -31,7 +31,7 @@ fn authoritative_vocabulary_has_contiguous_tags_and_unique_nonempty_names() {
 }
 
 #[test]
-fn rollback_preserves_phase_and_identity_across_the_word_boundary() {
+fn subtracting_selections_preserves_phase_and_identity_across_the_word_boundary() {
     use Optimization::*;
     let low = CopyPropagation;
     let high = SimultaneousObstructionCoverage;

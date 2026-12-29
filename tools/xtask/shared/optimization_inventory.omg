@@ -64,7 +64,6 @@ data ParsedRuleTable [linear] {
     phases: |dynamic_buffer|::DynamicBuffer<u8>;
     defaults: |dynamic_buffer|::DynamicBuffer<u8>;
     applicabilities: |text_list|::TextList;
-    rollbacks: |text_list|::TextList;
     owner_reviews: |text_list|::TextList;
     name_pool: |byte_buffer|::ByteBuffer;
     found_header: bool8;
@@ -617,7 +616,6 @@ machine parsed_rules_release(
         phases,
         defaults,
         applicabilities,
-        rollbacks,
         owner_reviews,
         name_pool,
         found_header as _,
@@ -630,7 +628,6 @@ machine parsed_rules_release(
     |dynamic_buffer|::release::<u8>(move phases);
     |dynamic_buffer|::release::<u8>(move defaults);
     |text_list|::text_list_release(move applicabilities);
-    |text_list|::text_list_release(move rollbacks);
     |text_list|::text_list_release(move owner_reviews);
     |byte_buffer|::buffer_release(move name_pool);
 }
@@ -646,7 +643,6 @@ machine parse_rules_markdown(
         phases: allocate_typed_buffer::<u8>(80u64),
         defaults: allocate_typed_buffer::<u8>(80u64),
         applicabilities: |text_list|::text_list_create(),
-        rollbacks: |text_list|::text_list_create(),
         owner_reviews: |text_list|::text_list_create(),
         name_pool: |byte_buffer|::buffer_create(4096u64),
         found_header: false,
@@ -748,7 +744,7 @@ machine parse_rules_markdown(
                             false -> {
                                 |text_list|::text_list_clear(cells);
                                 let split_ok: bool8 = has_pipes && collect_pipe_cells(trimmed, 1u64, trimmed.length - 1u64, cells);
-                                let is_header: bool8 = split_ok && |text_list|::text_list_count(cells) == 6u64 && |byte_buffer|::bytes_equal(
+                                let is_header: bool8 = split_ok && |text_list|::text_list_count(cells) == 5u64 && |byte_buffer|::bytes_equal(
                                     |text_list|::text_list_at(cells, 0u64),
                                     "Exact rule"
                                 ) && |byte_buffer|::bytes_equal(|text_list|::text_list_at(cells, 1u64), "Phase") && |byte_buffer|::bytes_equal(
@@ -756,8 +752,8 @@ machine parse_rules_markdown(
                                     "Applicability"
                                 ) && |byte_buffer|::bytes_equal(|text_list|::text_list_at(cells, 3u64), "Status") && |byte_buffer|::bytes_equal(
                                     |text_list|::text_list_at(cells, 4u64),
-                                    "Rollback"
-                                ) && |byte_buffer|::bytes_equal(|text_list|::text_list_at(cells, 5u64), "Owner review");
+                                    "Owner review"
+                                );
                                 match is_header {
                                     true -> {
                                         table.found_header = true;
@@ -773,14 +769,14 @@ machine parse_rules_markdown(
                     1u64 -> {
                         |text_list|::text_list_clear(cells);
                         let split_ok: bool8 = has_pipes && collect_pipe_cells(trimmed, 1u64, trimmed.length - 1u64, cells);
-                        let is_sep: bool8 = split_ok && |text_list|::text_list_count(cells) == 6u64 && is_separator_cell(
+                        let is_sep: bool8 = split_ok && |text_list|::text_list_count(cells) == 5u64 && is_separator_cell(
                             |text_list|::text_list_at(cells, 0u64),
                             0u64
                         ) && is_separator_cell(|text_list|::text_list_at(cells, 1u64), 0u64) && is_separator_cell(|text_list|::text_list_at(cells, 2u64), 0u64)
                             && is_separator_cell(|text_list|::text_list_at(cells, 3u64), 0u64) && is_separator_cell(
                             |text_list|::text_list_at(cells, 4u64),
                             0u64
-                        ) && is_separator_cell(|text_list|::text_list_at(cells, 5u64), 0u64);
+                        );
                         match is_sep {
                             true -> {
                                 table.found_separator = true;
@@ -804,7 +800,7 @@ machine parse_rules_markdown(
                                     },
                                     false -> {
                                         let _collected: bool8 = collect_pipe_cells(trimmed, 1u64, trimmed.length - 1u64, cells);
-                                        match |text_list|::text_list_count(cells) != 6u64 {
+                                        match |text_list|::text_list_count(cells) != 5u64 {
                                             true -> {
                                                 table.had_column_count_error = true;
                                                 table.valid_dynamic = false;
@@ -813,25 +809,15 @@ machine parse_rules_markdown(
                                                 let rule_name: @[u8] = strip_backticks(|text_list|::text_list_at(cells, 0u64));
                                                 let applicability: @[u8] = |text_list|::text_list_at(cells, 2u64);
                                                 let status_text: @[u8] = |text_list|::text_list_at(cells, 3u64);
-                                                let rollback_text: @[u8] = strip_backticks(|text_list|::text_list_at(cells, 4u64));
-                                                let owner_review: @[u8] = |text_list|::text_list_at(cells, 5u64);
+                                                let owner_review: @[u8] = |text_list|::text_list_at(cells, 4u64);
                                                 let phase_code: u8 = phase_code_from_name(|text_list|::text_list_at(cells, 1u64));
                                                 let default_flag: u8 = match {
                                                     |byte_buffer|::bytes_equal(status_text, "Default") -> 1u8,
                                                     |byte_buffer|::bytes_equal(status_text, "Experimental") -> 0u8,
                                                     _ -> 2u8
                                                 };
-                                                let expected_rollback: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join2(
-                                                    "--disable-optimization ",
-                                                    rule_name
-                                                );
-                                                let rollback_ok: bool8 = |byte_buffer|::bytes_equal(
-                                                    rollback_text,
-                                                    |byte_buffer|::buffer_as_bytes(@expected_rollback)
-                                                );
-                                                |byte_buffer|::buffer_release(move expected_rollback);
                                                 table.valid_dynamic = table.valid_dynamic && rule_name.length > 0u64 && phase_code != PHASE_INVALID
-                                                    && applicability.length > 0u64 && default_flag <= 1u8 && rollback_ok && |byte_buffer|::bytes_equal(
+                                                    && applicability.length > 0u64 && default_flag <= 1u8 && |byte_buffer|::bytes_equal(
                                                     owner_review,
                                                     "Required"
                                                 ) && !|text_list|::text_list_contains(@table.names, rule_name);
@@ -839,7 +825,6 @@ machine parse_rules_markdown(
                                                 append_typed_item::<u8>(@mutable table.phases, phase_code);
                                                 append_typed_item::<u8>(@mutable table.defaults, default_flag);
                                                 |text_list|::text_list_append(@mutable table.applicabilities, applicability);
-                                                |text_list|::text_list_append(@mutable table.rollbacks, rollback_text);
                                                 |text_list|::text_list_append(@mutable table.owner_reviews, owner_review);
                                                 |byte_buffer|::buffer_append_bytes(@mutable table.name_pool, rule_name);
                                             }
@@ -2692,7 +2677,7 @@ public machine audit_canonical_contents(
                         false -> {}
                     };
                     match rules_table.had_column_count_error {
-                        true -> push_file_violation(@mutable violations, REPO_FILE_RULES, "row does not have 6 columns", "", ""),
+                        true -> push_file_violation(@mutable violations, REPO_FILE_RULES, "row does not have 5 columns", "", ""),
                         false -> {}
                     };
                     let seen_mask: u128 = check_rule_rows(
@@ -2855,14 +2840,9 @@ public machine audit_canonical_contents(
                             true -> 1u8,
                             false -> 0u8
                         };
-                        let expected_rollback: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join2("--disable-optimization ", name);
                         let columns_ok: bool8 = actual_phase == expected_phase && actual_phase != PHASE_INVALID && actual_default == expected_default
                             && |byte_buffer|::bytes_equal(|text_list|::text_list_at(@parsed.applicabilities, row_index), canonical_applicability(tag))
-                            && |byte_buffer|::bytes_equal(
-                            |text_list|::text_list_at(@parsed.rollbacks, row_index),
-                            |byte_buffer|::buffer_as_bytes(@expected_rollback)
-                        ) && |byte_buffer|::bytes_equal(|text_list|::text_list_at(@parsed.owner_reviews, row_index), "Required");
-                        |byte_buffer|::buffer_release(move expected_rollback);
+                            && |byte_buffer|::bytes_equal(|text_list|::text_list_at(@parsed.owner_reviews, row_index), "Required");
                         match columns_ok {
                             true -> {},
                             false -> push_file_violation(violation_list, REPO_FILE_RULES, "column mismatch for `", name, "`")

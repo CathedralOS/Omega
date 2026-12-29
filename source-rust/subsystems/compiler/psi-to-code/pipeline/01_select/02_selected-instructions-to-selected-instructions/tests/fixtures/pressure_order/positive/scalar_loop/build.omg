@@ -9,3 +9,19 @@ machine build(
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
 }
+
+machine build_profile_scheduled(
+    builder: @mutable BuildPlan
+) {
+    build(builder);
+    builder.optimizations.disable(Optimization::SelectedPackedVectorPromotion);
+    builder.optimizations.disable(Optimization::SelectedBoundedExactExtraction);
+    builder.optimizations.disable(Optimization::SelectedPlacementRevisiting);
+}
+
+machine build_profile_baseline(
+    builder: @mutable BuildPlan
+) {
+    build_profile_scheduled(builder);
+    builder.optimizations.disable(Optimization::SelectedPressureAwareScheduling);
+}

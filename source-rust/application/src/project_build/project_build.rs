@@ -1,7 +1,7 @@
 // Project build runner shared by the `omega` CLI and Rust release callers.
 //
 // `execute_project_build` drives the full lifecycle for both entry points:
-// validate optimization rollback scope, resolve target profiles, acquire
+// resolve target profiles, acquire
 // per-target leases on shared output directories. Checks and Psi exports
 // use private scratch space unless `--build-dir` was pinned. Pin Build
 // program bindings, open check subjects or products via `package_manager`,
@@ -34,8 +34,7 @@ use package_compilation::build_execution::{
     BuildNetworkInvocation, BuildProgramInvocation, BuildSnapshotRequest, RetainedBuildOutputs,
 };
 use package_compilation::optimization_requests::{
-    OptimizationReportRequest, OptimizationRollback, OptimizationRollbackReceipt,
-    OptimizationSelections, RollbackScope,
+    OptimizationReportRequest, OptimizationSelections,
 };
 use platform_custody::directory_mappings::DirectoryMappings;
 use preparation::{PreparedProduct, PreparedTarget};
@@ -96,7 +95,6 @@ pub struct ProjectBuildRequest {
     pub build_arguments: Vec<String>,
     pub build_inputs: Option<BuildSourceCaptureRequest>,
     pub build_directories: DirectoryMappings,
-    pub optimization_rollback: OptimizationRollback,
     pub stage_validators: StageValidatorRequest,
     pub installation_assumptions: Vec<InstallationEnvironmentAssumption>,
 }
@@ -120,7 +118,6 @@ impl ProjectBuildRequest {
             build_arguments: Vec::new(),
             build_inputs: None,
             build_directories: DirectoryMappings::default(),
-            optimization_rollback: OptimizationRollback::default(),
             stage_validators: StageValidatorRequest::default(),
             installation_assumptions: Vec::new(),
         }
@@ -248,7 +245,6 @@ pub struct CommittedTarget {
     pub wrote_output: bool,
     pub test_roster: Vec<String>,
     pub validations: Vec<StageValidationRow>,
-    pub rollback: Option<OptimizationRollbackReceipt>,
     pub optimization_report: Option<String>,
     pub validated_dependencies: Vec<ValidatedDependencySummary>,
     pub process_evidence: String,
@@ -368,10 +364,6 @@ pub struct ProjectExecutionSummary {
 /// The CLI uses this to stream target reports, timings, and diagnostics
 /// without duplicating preparation, validation, or publication.
 pub trait BuildObserver {
-    fn wants_optimization_report(&self) -> bool {
-        false
-    }
-
     fn record_timeline<T>(&mut self, _label: &'static str, work: impl FnOnce() -> T) -> T {
         work()
     }
@@ -678,19 +670,6 @@ fn execute_targets<Observer: BuildObserver>(
     file_imports: &mut FileImportAdvisories,
     declaration_usage: &mut DeclarationUsageAdvisories,
 ) -> Result<Vec<CompilerRequestOutcome>, Vec<Diagnostic>> {
-    let scope = match request.mode {
-        ProjectBuildMode::Check { .. } => RollbackScope::Check,
-        ProjectBuildMode::EmitPsi { .. } => RollbackScope::Psi,
-        ProjectBuildMode::Build => RollbackScope::Native,
-    };
-    scope
-        .validate(&request.optimization_rollback)
-        .map_err(|reason| {
-            vec![
-                Diagnostic::error(reason)
-                    .with_refusal_kind(diagnostics::CliRefusalKind::BuildCommandFailed),
-            ]
-        })?;
     let targets = resolve_targets(&request.targets)?;
     let profiles = targets.profiles()?;
     let batch = matches!(targets, RequestedTargets::Batch(_));
@@ -1049,7 +1028,6 @@ fn compile_target(
         product,
         profile,
         directory,
-        rollback,
         tests,
     } = target;
     let configuration = &planned.evaluated().configuration;
@@ -1073,8 +1051,8 @@ fn compile_target(
     let mut macos_package_path = None;
     let mut completed_outputs_directory = None;
     let mut psi_manifest = None;
-    let report_requested = observer.wants_optimization_report()
-        || configuration.optimization_report_request == OptimizationReportRequest::EmitHumanText;
+    let report_requested =
+        configuration.optimization_report_request == OptimizationReportRequest::EmitHumanText;
     let mut optimization_report = None;
     let kind;
     let rows;
@@ -1505,7 +1483,6 @@ fn compile_target(
             wrote_output,
             test_roster,
             validations: rows,
-            rollback,
             optimization_report,
             validated_dependencies,
             process_evidence,

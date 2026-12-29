@@ -445,7 +445,7 @@ public machine run_optimization_inventory_rules_and_opt_bit_tests()
     |text_list|::text_list_release(move rules_order_violations);
 
     let broken_catalog: @[u8] = "// empty catalog\n";
-    let broken_rules: @[u8] = "| `WrongName` | Psi | Default | Executor | `--disable-optimization WrongName` |\n";
+    let broken_rules: @[u8] = "| `WrongName` | Psi | Default | Executor |\n";
     let broken_rust: @[u8] = "pub enum Optimization { WrongName }\n";
 
     let drift_violations: |text_list|::TextList = |optimization_inventory|::audit_canonical_contents(broken_catalog, broken_rules, broken_rust);
@@ -456,7 +456,7 @@ public machine run_optimization_inventory_rules_and_opt_bit_tests()
     |text_list|::text_list_release(move drift_violations);
 
     let commented_catalog: @[u8] = "// pub const OPT_COUNT: u64 = 77u64;\n// pub const OPT_NONE: u64 = 0u64;\n/* pub const OPT_ALL_MASK: u128 = 0; */\npub const OPT_COUNT: u64 = 76u64;\npub const OPT_NONE: u64 = 1u64;\npub const OPT_EXTRA: u64 = 5u64;\n";
-    let bad_rules: @[u8] = "| Exact rule | Phase | Applicability | Status | Rollback | Owner review |\n| --- | --- | --- | --- | --- | --- |\n| `ControlFlowCleanup` | Bogus | Target-independent | Experimental | `--disable-optimization ControlFlowCleanup` | Required |\n";
+    let bad_rules: @[u8] = "| Exact rule | Phase | Applicability | Status | Owner review |\n| --- | --- | --- | --- | --- |\n| `ControlFlowCleanup` | Bogus | Target-independent | Experimental | Required |\n";
     let bad_rust: @[u8] = "pub enum Optimization { ControlFlowCleanup = 2 }\n";
     let comment_drift_violations: |text_list|::TextList = |optimization_inventory|::audit_canonical_contents(commented_catalog, bad_rules, bad_rust);
     let comment_mutation_matched: bool8 = |x4_tests_helpers|::violations_count_matching(
@@ -469,7 +469,7 @@ public machine run_optimization_inventory_rules_and_opt_bit_tests()
     ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@comment_drift_violations, "column mismatch for `ControlFlowCleanup`") == 1u64;
     |text_list|::text_list_release(move comment_drift_violations);
 
-    let missing_separator_rules: @[u8] = "| Exact rule | Phase | Applicability | Status | Rollback | Owner review |\n| `ControlFlowCleanup` | Psi | Target-independent | Default | `--disable-optimization ControlFlowCleanup` | Required |\n";
+    let missing_separator_rules: @[u8] = "| Exact rule | Phase | Applicability | Status | Owner review |\n| `ControlFlowCleanup` | Psi | Target-independent | Default | Required |\n";
     let missing_separator_violations: |text_list|::TextList = |optimization_inventory|::audit_canonical_contents(
         broken_catalog,
         missing_separator_rules,
@@ -735,10 +735,7 @@ machine append_rules_fixture(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    |byte_buffer|::buffer_append_bytes(
-        buffer,
-        "| Exact rule | Phase | Applicability | Status | Rollback | Owner review |\n| --- | --- | --- | --- | --- | --- |\n"
-    );
+    |byte_buffer|::buffer_append_bytes(buffer, "| Exact rule | Phase | Applicability | Status | Owner review |\n| --- | --- | --- | --- | --- |\n");
     append_rule_rows(buffer, 1u64, swap_first_two);
 
     machine append_rule_rows(
@@ -764,7 +761,7 @@ machine append_rules_fixture(
                     true -> "Default",
                     false -> "Experimental"
                 };
-                let parts: [@[u8]; 10] = [
+                let parts: [@[u8]; 9] = [
                     "| `",
                     name,
                     "` | ",
@@ -773,11 +770,9 @@ machine append_rules_fixture(
                     applicability_for_tag(tag),
                     " | ",
                     status,
-                    " | `--disable-optimization ",
-                    name
+                    " | Required |\n"
                 ];
                 |support|::buffer_append_parts(buffer, @parts[..]);
-                |byte_buffer|::buffer_append_bytes(buffer, "` | Required |\n");
             }
         };
         transition row_index <= 77u64 {

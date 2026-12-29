@@ -22,7 +22,6 @@
 //      Psi (unoptimized reference) == Native(disable_all) == Native(full-opt)
 
 use optimization_selections::Optimization;
-use package_compilation::optimization_requests::OptimizationRollback;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::fmt::Write as _;
@@ -178,6 +177,7 @@ fn render_build_file(
              builder.product = BuildProduct::Application {{ name: \"{product_name}\" }};{system_setup}\n\
              Build::bind(builder, {target_name}::ProgramEntry, |app|::main);\n\
              Build::bind_native::<|app|::OutStream::write>(builder, {target_name}, {binding});\n\
+             Optimizations::disable_all(@mutable builder.optimizations);\n\
          {opt_lines}}}\n"
     )
 }
@@ -232,19 +232,14 @@ fn verify_three_way(family: &str, seed_index: usize, main_source: &str, expected
     }
 
     // Leg 2 & Leg 3: Native(disable_all) and Native(full-opt) with `--every-validator`.
-    for (leg_label, out_subdir, rollback) in [
-        (
-            "Native(disable_all)",
-            "out_noopt",
-            Some(OptimizationRollback::disable_all()),
-        ),
-        ("Native(full-opt)", "out_fullopt", None),
+    for (leg_label, out_subdir, build_file) in [
+        ("Native(disable_all)", "out_noopt", "build_noopt.omg"),
+        ("Native(full-opt)", "out_fullopt", "build_fullopt.omg"),
     ] {
         let executable_path = optimization_harness::build_with_every_validator(
-            &root.join("build_fullopt.omg"),
+            &root.join(build_file),
             host,
             &root.join(out_subdir),
-            rollback,
             &format!("[{case_name}] {leg_label} + --every-validator\nsource:\n{full_main_source}"),
         );
         let native_stdout = optimization_harness::run_executable_capture_stdout(

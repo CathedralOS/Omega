@@ -1498,7 +1498,6 @@ mod tests {
         for invocation in [
             &["--target", "-x", "main.omg"][..],
             &["--validator", "-x", "main.omg"][..],
-            &["--disable-optimization", "-x", "main.omg"][..],
         ] {
             let error = parse(invocation.iter().map(OsString::from))
                 .err()

@@ -704,7 +704,7 @@ machine inspect_cli_flag(
                 requires_check_role: false,
                 forbids_check_role: false
             },
-        |byte_buffer|::bytes_equal(flag_name, "--validator") || |byte_buffer|::bytes_equal(flag_name, "--disable-optimization") ->
+        |byte_buffer|::bytes_equal(flag_name, "--validator") ->
             FlagMatch {
                 known: true,
                 arity: 1u64,

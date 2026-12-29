@@ -646,19 +646,6 @@ machine build_usage_error(
             |stderr|::ErrorConsole::write_line("omega build requires an Omega source Build; compile a saved .psi program with omega --trusted-artifact <manifest-id> <program.psi>"),
         |compile|::BuildRefusal::RequiresBuild -> |stderr|::ErrorConsole::write_line("native source compilation requires `omega build <root.omg>`"),
         |compile|::BuildRefusal::CheckOnly -> |stderr|::ErrorConsole::write_line("use omega --check to check source without building an artifact"),
-        |compile|::BuildRefusal::CheckWithOptimizationRollback -> |stderr|::ErrorConsole::write_line("--check does not accept optimization rollback"),
-        |compile|::BuildRefusal::MissingDisableOptimization -> |stderr|::ErrorConsole::write_line("--disable-optimization requires a value"),
-        |compile|::BuildRefusal::InvalidDisableOptimization ->
-            |stderr|::ErrorConsole::write_line("--disable-optimization requires a nonempty value, not an option"),
-        |compile|::BuildRefusal::DuplicateOptimization -> |stderr|::ErrorConsole::write_line("duplicate optimization rule for --disable-optimization"),
-        |compile|::BuildRefusal::UnknownOptimization { length } -> {
-            |stderr|::ErrorConsole::write("unknown optimization rule `");
-            match length <= argument.length {
-                true -> |stderr|::ErrorConsole::write(@argument[..length]),
-                false -> {}
-            };
-            |stderr|::ErrorConsole::write_line("` for --disable-optimization");
-        },
         |compile|::BuildRefusal::MissingValidator -> |stderr|::ErrorConsole::write_line("--validator requires a value"),
         |compile|::BuildRefusal::InvalidValidator -> |stderr|::ErrorConsole::write_line("--validator requires a nonempty value, not an option"),
         |compile|::BuildRefusal::UnknownValidator { length } -> {

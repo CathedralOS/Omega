@@ -1,27 +1,17 @@
-// End-to-end checks that optimization rollback is validated before discovery, stays outside Psi
-// artifact identity, and propagates from the root policy to independent suppliers.
-
+// Build selects the root and independent supplier optimizations. Reports describe
+// those selections without changing the published Psi.
 use super::{build_manifest, project, support};
-use omega::build::{ProjectBuildRequest, build_project};
-use package_compilation::optimization_requests::OptimizationRollback;
 
 #[test]
-fn invalid_rollback_precedes_discovery_and_auxiliary_output() {
-    let scratch_directory = project::stage("rollback-scope", &[]);
-    let root = scratch_directory.path();
-    for (mode_arguments, optimization_name, expected_fragment) in [
-        (&["--check"][..], "ControlFlowCleanup", "--check"),
-        (
-            &["--emit-psi", "out.psi"][..],
-            "SelectedAddressOffsetFold",
-            "SelectedAddressOffsetFold",
-        ),
-    ] {
+fn compiler_rejects_optimization_flags_before_reading_the_project() {
+    let scratch = project::stage("optimization-options", &[]);
+    let root = scratch.path();
+    for mode in [&["build"][..], &["--check"], &["--emit-psi", "out.psi"]] {
         let arguments = [
-            mode_arguments,
+            mode,
             &[
                 "--disable-optimization",
-                optimization_name,
+                "ControlFlowCleanup",
                 "--every-validator",
                 "--report-file",
                 "report.txt",
@@ -32,52 +22,43 @@ fn invalid_rollback_precedes_discovery_and_auxiliary_output() {
         let output = project::omega(root, &arguments);
         project::assert_output_refused(
             &output,
-            &[expected_fragment, "rollback"],
-            optimization_name,
+            &["unrecognized option `--disable-optimization`"],
+            "optimization choices belong to Build",
         );
+        assert_eq!(output.status.code(), Some(64));
         assert!(output.stdout.is_empty());
         assert!(!root.join("report.txt").exists());
         assert!(!root.join("out.psi").exists());
-
-        let request = ProjectBuildRequest::new(root.join("missing.omg"));
-        let mut request = if mode_arguments[0] == "--check" {
-            request.check_only(false)
-        } else {
-            request.emit_psi(root.join("out.psi"), None)
-        };
-        request.optimization_rollback =
-            OptimizationRollback::from_exact_names([optimization_name]).unwrap();
-        let message = build_project(&request)
-            .expect_err("invalid scope")
-            .to_string();
-        assert!(
-            message.contains(expected_fragment) && message.contains("rollback"),
-            "{message}"
-        );
     }
 }
 
 #[test]
-fn psi_rollback_is_visible_and_does_not_enter_artifact_identity() {
-    let base_build = include_str!("../../fixtures/build/optimization/rollback/build.omg");
+fn reports_leave_psi_identity_unchanged() {
+    let base_build = include_str!("../../fixtures/build/optimization/build.omg");
     let report_build = build_manifest::insert_before_first_bind(
         base_build,
         "    Optimizations::emit_report(@mutable builder.optimizations);",
     );
+    let disabled_build = build_manifest::insert_before_first_bind(
+        &report_build,
+        "    Optimizations::disable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);",
+    );
     let scratch_directory = project::stage(
-        "psi-rollback",
+        "psi-selection",
         &[
             ("build.omg", base_build),
             ("build_report.omg", &report_build),
+            ("disabled.omg", &disabled_build),
             (
                 "main.omg",
-                include_str!("../../fixtures/build/optimization/rollback/main.omg"),
+                include_str!("../../fixtures/build/optimization/main.omg"),
             ),
         ],
     );
     let root = scratch_directory.path();
-    let compile = |manifest_file: &str, extra_arguments: &[&str]| {
-        let arguments = [
+    let compile = |manifest_file: &str| {
+        let output = project::omega(
+            root,
             &[
                 "build",
                 "--emit-psi",
@@ -86,62 +67,34 @@ fn psi_rollback_is_visible_and_does_not_enter_artifact_identity() {
                 "linux_x86_64",
                 "--report-file",
                 "report.txt",
-            ][..],
-            extra_arguments,
-            &[manifest_file],
-        ]
-        .concat();
-        let output = project::omega(root, &arguments);
+                manifest_file,
+            ],
+        );
         project::assert_output_succeeds(&output, manifest_file);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!stderr.contains("allocation_requests="), "{stderr}");
-        let stdout = String::from_utf8(output.stdout).unwrap();
         let report = std::fs::read_to_string(root.join("report.txt")).unwrap();
         let psi_bytes = std::fs::read(root.join("out.psi")).unwrap();
         std::fs::remove_file(root.join("out.psi")).unwrap();
         std::fs::remove_file(root.join("report.txt")).unwrap();
-        (stdout, report, psi_bytes)
+        (report, psi_bytes)
     };
 
-    let (stdout, report, enabled_bytes) = compile("build.omg", &[]);
-    assert!(!stdout.contains("optimizer rollback"));
-    assert!(!report.contains("optimizer rollback") && !report.contains("optimizer:"));
-
-    let (stdout, report, unchanged_bytes) = compile(
-        "build_report.omg",
-        &["--disable-optimization", "CopyPropagation"],
-    );
+    let (report, enabled_bytes) = compile("build.omg");
+    assert!(!report.contains("optimizer:"));
+    let (report, unchanged_bytes) = compile("build_report.omg");
     assert!(
         report.contains("optimizer: psi_passes=1 psi_rules=[ControlFlowCleanup]"),
         "{report}"
     );
-    let noop_receipt = "optimizer rollback: requested=[CopyPropagation]; applied=[]; effective=[ControlFlowCleanup]";
-    assert!(
-        stdout.contains(noop_receipt) && report.contains(noop_receipt),
-        "{stdout}\n{report}"
-    );
     assert!(enabled_bytes == unchanged_bytes);
 
-    let (stdout, report, disabled_bytes) = compile(
-        "build.omg",
-        &["--disable-optimization", "ControlFlowCleanup"],
-    );
-    let applied_receipt = "optimizer rollback: requested=[ControlFlowCleanup]; applied=[ControlFlowCleanup]; effective=[]";
-    assert!(
-        stdout.contains(applied_receipt) && report.contains(applied_receipt),
-        "{stdout}\n{report}"
-    );
-    assert!(enabled_bytes != disabled_bytes);
-
-    let (_, report, all_disabled_bytes) = compile(
-        "build_report.omg",
-        &["--disable-optimization", "ControlFlowCleanup"],
-    );
+    let (report, disabled_bytes) = compile("disabled.omg");
     assert!(
         report.contains("optimizer: psi_passes=0 psi_rules=[] psi_changed=false"),
         "{report}"
     );
-    assert!(disabled_bytes == all_disabled_bytes);
+    assert!(enabled_bytes != disabled_bytes);
 
     for removed_flag in ["--no-opt", "--stats"] {
         assert!(
@@ -154,18 +107,18 @@ fn psi_rollback_is_visible_and_does_not_enter_artifact_identity() {
 }
 
 #[test]
-fn profile_arguments_select_rules_before_compiler_rollback() {
+fn profile_arguments_select_rules() {
     let profile_build = build_manifest::insert_before_first_bind(
-        include_str!("../../fixtures/build/optimization/rollback/profile.omg"),
+        include_str!("../../fixtures/build/optimization/profile.omg"),
         "    Optimizations::emit_report(@mutable builder.optimizations);",
     );
     let scratch_directory = project::stage(
-        "profile-rollback",
+        "profile-optimization",
         &[
             ("build.omg", &profile_build),
             (
                 "main.omg",
-                include_str!("../../fixtures/build/optimization/rollback/main.omg"),
+                include_str!("../../fixtures/build/optimization/main.omg"),
             ),
         ],
     );
@@ -184,40 +137,20 @@ fn profile_arguments_select_rules_before_compiler_rollback() {
         let psi_path = root.join("out.psi");
         let psi_bytes = std::fs::read(&psi_path).unwrap();
         std::fs::remove_file(psi_path).unwrap();
-        (stderr, String::from_utf8(output.stdout).unwrap(), psi_bytes)
+        (stderr, psi_bytes)
     };
 
     let shipping_profile = ["--profile", "shipping"];
-    let (_, _, default_bytes) = compile(&[], &["--cleanup"]);
-    let (_, _, disabled_bytes) = compile(&shipping_profile, &["--cleanup=false"]);
+    let (_, default_bytes) = compile(&[], &["--cleanup"]);
+    let (_, disabled_bytes) = compile(&shipping_profile, &["--cleanup=false"]);
     assert!(default_bytes == disabled_bytes);
 
-    let (report, stdout, selected_bytes) = compile(
-        &shipping_profile,
-        &["--cleanup", "--disable-optimization", "ControlFlowCleanup"],
-    );
+    let (report, selected_bytes) = compile(&shipping_profile, &["--cleanup"]);
     assert!(
         report.contains("psi_rules=[ControlFlowCleanup]"),
         "{report}"
     );
-    assert!(!stdout.contains("optimizer rollback"));
     assert!(selected_bytes != disabled_bytes);
-
-    let (report, stdout, rolled_back_bytes) = compile(
-        &[
-            "--profile",
-            "shipping",
-            "--disable-optimization",
-            "ControlFlowCleanup",
-        ],
-        &["--cleanup"],
-    );
-    assert!(report.contains("psi_passes=0 psi_rules=[]"), "{report}");
-    assert!(
-        stdout.contains("applied=[ControlFlowCleanup]; effective=[]"),
-        "{stdout}"
-    );
-    assert!(rolled_back_bytes == disabled_bytes);
 }
 
 #[test]
@@ -227,17 +160,18 @@ fn captured_option_selects_the_exact_rule_and_reports_without_stats() {
         &[
             (
                 "build.omg",
-                include_str!("../../fixtures/build/optimization/rollback/options.omg"),
+                include_str!("../../fixtures/build/optimization/options.omg"),
             ),
             (
                 "main.omg",
-                include_str!("../../fixtures/build/optimization/rollback/main.omg"),
+                include_str!("../../fixtures/build/optimization/main.omg"),
             ),
         ],
     );
     let root = scratch_directory.path();
-    let compile = |extra_arguments: &[&str]| {
-        let arguments = [
+    let compile = || {
+        let output = project::omega(
+            root,
             &[
                 "build",
                 "--emit-psi",
@@ -250,12 +184,9 @@ fn captured_option_selects_the_exact_rule_and_reports_without_stats() {
                 "main.omg",
                 "--optional-build-input",
                 "enable-cleanup",
-            ][..],
-            extra_arguments,
-            &["build.omg"],
-        ]
-        .concat();
-        let output = project::omega(root, &arguments);
+                "build.omg",
+            ],
+        );
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(output.status.success(), "{stderr}");
         let psi_bytes = std::fs::read(root.join("options.psi")).unwrap();
@@ -263,30 +194,23 @@ fn captured_option_selects_the_exact_rule_and_reports_without_stats() {
         (stderr, psi_bytes)
     };
 
-    let (report, empty_bytes) = compile(&[]);
+    let (report, empty_bytes) = compile();
     assert!(
         report.contains("psi_passes=0 psi_rules=[] psi_changed=false"),
         "{report}"
     );
 
     project::write(root, &[("enable-cleanup", "")]);
-    let (report, enabled_bytes) = compile(&[]);
+    let (report, enabled_bytes) = compile();
     assert!(
         report.contains("psi_passes=1 psi_rules=[ControlFlowCleanup]"),
         "{report}"
     );
     assert!(enabled_bytes != empty_bytes);
-
-    let (report, rolled_back_bytes) = compile(&["--disable-optimization", "ControlFlowCleanup"]);
-    assert!(
-        report.contains("psi_passes=0 psi_rules=[] psi_changed=false"),
-        "{report}"
-    );
-    assert!(rolled_back_bytes == empty_bytes);
 }
 
 #[test]
-fn independent_supplier_uses_the_root_policy_after_rollback() {
+fn independent_supplier_uses_the_root_build_selection() {
     worker_budget::ExecutionBudget::for_host()
         .unwrap()
         .run(check_supplier_policy);
@@ -316,32 +240,33 @@ fn check_supplier_policy() {
             ),
             ("supplier/main.omg", &read_fixture("supplier/main.omg")),
             (
-                "application/build.omg",
-                &enable_only("application/build.omg", "ControlFlowCleanup"),
-            ),
-            (
                 "application/main.omg",
                 &read_fixture("application/main.omg"),
             ),
         ],
     );
     let profile = target::TargetProfile::LinuxX64;
-    let planned = package_manager::project::open_product(
-        &scratch_directory.path().join("application/build.omg"),
-        profile,
-        true,
-        &scratch_directory.path().join("build"),
-        None,
-    )
-    .unwrap();
-    let [dependency] = planned.package_inputs().unwrap().dependency_acquisitions() else {
-        panic!("one independent supplier")
+    let publish = |build: &str| {
+        project::write(
+            scratch_directory.path(),
+            &[("application/build.omg", build)],
+        );
+        let planned = package_manager::project::open_product(
+            &scratch_directory.path().join("application/build.omg"),
+            profile,
+            true,
+            &scratch_directory.path().join("build"),
+            None,
+        )
+        .unwrap();
+        let [dependency] = planned.package_inputs().unwrap().dependency_acquisitions() else {
+            panic!("one independent supplier")
+        };
+        let stage = planned.product_stage(&[profile]).unwrap();
+        compiler::ComponentSuppliers::publish(&stage, dependency.package, profile).unwrap()
     };
-    let mut product = planned.product_stage(&[profile]).unwrap();
-    let publish = |stage: &project_build::ProductStage<'_>| {
-        compiler::ComponentSuppliers::publish(stage, dependency.package, profile).unwrap()
-    };
-    let enabled = publish(&product);
+    let build = enable_only("application/build.omg", "ControlFlowCleanup");
+    let enabled = publish(&build);
     assert_eq!(enabled.optimizations.as_slice().len(), 1);
     assert_eq!(
         enabled.optimizations.as_slice()[0].build_case_name(),
@@ -356,10 +281,7 @@ fn check_supplier_policy() {
     assert_eq!(passes.len(), 1);
     assert_eq!(passes[0].name(), "ControlFlowCleanup");
 
-    product
-        .apply_rollback(&OptimizationRollback::from_exact_names(["ControlFlowCleanup"]).unwrap())
-        .unwrap();
-    let disabled = publish(&product);
+    let disabled = publish(&build.replace("Optimizations::enable(", "Optimizations::disable("));
     assert!(disabled.optimizations.is_empty());
     assert!(
         disabled

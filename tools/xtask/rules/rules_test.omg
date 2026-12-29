@@ -5,6 +5,7 @@ use alpha_application.omg as application;
 use audit_diff.omg as audit_module;
 use board_and_tasks.omg as board;
 use bootstrap_subset.omg as subset;
+use cli_flags.omg;
 use commit_metadata.omg;
 use data_layout_ratchets.omg as fallbacks;
 use diff_hygiene.omg as hygiene;
@@ -118,6 +119,15 @@ public machine test_has_unsafe_keyword_and_sensitive_paths()
     require_true(!|audit_module|::has_unsafe_keyword("fn safe_unsafe_ident() {}"));
     require_true(|audit_module|::is_sensitive_verification_path("tools/ratchets/fail_open_patterns.txt"));
     require_true(!|audit_module|::is_sensitive_verification_path("source-rust/foo.rs"));
+}
+
+public machine test_optimization_policy_belongs_to_build()
+    satisfies PureSuite::run
+    terminates?
+    crashes? Trap
+{
+    require_true(|cli_flags|::is_allowed_cli_flag("--profile"));
+    require_true(!|cli_flags|::is_allowed_cli_flag("--disable-optimization"));
 }
 
 public machine test_ratchet_update_flags_select_their_baselines()

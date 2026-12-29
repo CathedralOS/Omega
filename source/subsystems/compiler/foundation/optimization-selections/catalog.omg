@@ -1,6 +1,7 @@
 // Authoritative 77-rule optimization catalog, phases, bitmasks, and name pool.
 // Mirrors `source-rust/subsystems/compiler/foundation/optimization-selections/optimization_selections.rs` 1:1.
 
+use {omega}/language/core/collections/slice.omg;
 use {wire}/hashes/digest_encoder.omg;
 
 public const OPT_COUNT: u64 = 77u64;
@@ -214,40 +215,10 @@ public machine opt_name_copy(
 {
     let start: u64 = OPT_NAME_START[tag as u64] as u64;
     let byte_length: u64 = OPT_NAME_LEN[tag as u64] as u64;
-    transition start <= OPT_NAME_POOL_LEN && byte_length <= OPT_NAME_POOL_LEN && start + byte_length <= OPT_NAME_POOL_LEN && byte_length <= out.length {
-        true -> copy_loop(start, byte_length, 0u64, out),
+    let copied: bool8 = |slice|::copy_bytes_range(@OPT_NAME_POOL[..], out, start, 0u64, byte_length);
+    transition copied {
+        true -> byte_length,
         false -> 0u64
-    }
-
-    machine copy_loop(
-        start: u64,
-        byte_length: u64,
-        byte_index: u64,
-        out: @mutable [u8]
-    ) -> u64
-        requires start <= OPT_NAME_POOL_LEN && byte_length <= OPT_NAME_POOL_LEN
-        requires byte_index <= byte_length && start + byte_length <= OPT_NAME_POOL_LEN && byte_length <= out.length
-        terminates by byte_length - byte_index
-    {
-        transition byte_index < byte_length {
-            true -> copy_loop_advance(start, byte_length, byte_index, out),
-            false -> byte_length
-        }
-
-        machine copy_loop_advance(
-            start: u64,
-            byte_length: u64,
-            byte_index: u64,
-            out: @mutable [u8]
-        ) -> u64
-            requires start <= OPT_NAME_POOL_LEN && byte_length <= OPT_NAME_POOL_LEN
-            requires byte_index <= byte_length && start + byte_length <= OPT_NAME_POOL_LEN && byte_length <= out.length
-            terminates by byte_length - byte_index
-            requires byte_index < byte_length
-        {
-            out[byte_index] = OPT_NAME_POOL[start + byte_index];
-            copy_loop(start, byte_length, byte_index + 1u64, out)
-        }
     }
 }
 
@@ -260,41 +231,8 @@ public machine opt_name_matches(
     let start: u64 = OPT_NAME_START[tag as u64] as u64;
     let byte_length: u64 = OPT_NAME_LEN[tag as u64] as u64;
     transition name.length == byte_length && start <= OPT_NAME_POOL_LEN && byte_length <= OPT_NAME_POOL_LEN && start + byte_length <= OPT_NAME_POOL_LEN {
-        true -> cmp_loop(start, byte_length, 0u64, name),
+        true -> |slice|::bytes_equal(name, @OPT_NAME_POOL[start..start + byte_length]),
         false -> false
-    }
-
-    machine cmp_loop(
-        start: u64,
-        byte_length: u64,
-        byte_index: u64,
-        name: @[u8]
-    ) -> bool8
-        requires start <= OPT_NAME_POOL_LEN && byte_length <= OPT_NAME_POOL_LEN
-        requires byte_index <= byte_length && byte_length == name.length && start + byte_length <= OPT_NAME_POOL_LEN
-        terminates by byte_length - byte_index
-    {
-        transition byte_index < byte_length {
-            true -> cmp_loop_advance(start, byte_length, byte_index, name),
-            false -> true
-        }
-
-        machine cmp_loop_advance(
-            start: u64,
-            byte_length: u64,
-            byte_index: u64,
-            name: @[u8]
-        ) -> bool8
-            requires start <= OPT_NAME_POOL_LEN && byte_length <= OPT_NAME_POOL_LEN
-            requires byte_index <= byte_length && byte_length == name.length && start + byte_length <= OPT_NAME_POOL_LEN
-            terminates by byte_length - byte_index
-            requires byte_index < byte_length
-        {
-            transition OPT_NAME_POOL[start + byte_index] == name[byte_index] {
-                true -> cmp_loop(start, byte_length, byte_index + 1u64, name),
-                false -> false
-            }
-        }
     }
 }
 

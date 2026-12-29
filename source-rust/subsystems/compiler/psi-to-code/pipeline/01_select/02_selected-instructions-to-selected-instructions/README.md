@@ -233,9 +233,9 @@ root, point `fixture` at the directory containing that build file.
 
 ```sh
 timeout 240 omega build --target linux_x86_64 --compare-tests --validator TargetOperationCorrespondence --validator FixedFrameCorrespondence --build-dir /tmp/xor-on "$fixture/build.omg" </dev/null
-timeout 240 omega build --target linux_x86_64 --disable-optimization SelectedReductionReassociation --compare-tests --validator TargetOperationCorrespondence --validator FixedFrameCorrespondence --build-dir /tmp/xor-off "$fixture/build.omg" </dev/null
-timeout 10 /tmp/xor-on/omega-program </dev/null
-timeout 10 /tmp/xor-off/omega-program </dev/null
+timeout 240 omega build --target linux_x86_64 --profile baseline --compare-tests --validator TargetOperationCorrespondence --validator FixedFrameCorrespondence --build-dir /tmp/xor-off "$fixture/build.omg" </dev/null
+timeout 10 /tmp/xor-on/xor_feedback </dev/null
+timeout 10 /tmp/xor-off/xor_feedback </dev/null
 ```
 
 The short test checks the recurrence after 8,193 iterations. The native

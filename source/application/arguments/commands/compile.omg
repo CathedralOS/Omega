@@ -1,6 +1,5 @@
 use {system}/virtual_memory/virtual_memory.omg;
 use arguments/directory_inputs.omg as directories;
-use {compiler_build_settings}/optimization_requests.omg as rollback;
 use arguments/cursor.omg;
 use {cli_options}/build_section.omg as section;
 use {cli_options}/test_selection.omg as filters;
@@ -212,7 +211,6 @@ data BuildValue [copy] {
     case Input(optional: bool8);
     case InputLimit;
     case Trust;
-    case DisableOptimization;
     case Validator;
     case Profile;
     case WorkBudget;
@@ -262,13 +260,6 @@ machine missing_build_value(
                 reason: match invalid {
                     true -> |compile|::BuildRefusal::InvalidQuota,
                     false -> |compile|::BuildRefusal::MissingQuota
-                }
-            },
-        BuildValue::DisableOptimization ->
-            |request|::Invocation::BuildUsage {
-                reason: match invalid {
-                    true -> |compile|::BuildRefusal::InvalidDisableOptimization,
-                    false -> |compile|::BuildRefusal::MissingDisableOptimization
                 }
             },
         BuildValue::Validator ->
@@ -398,25 +389,6 @@ machine accept_build_value(
                 }
             }
         },
-        kind in BuildValue::DisableOptimization -> {
-            let parsed: |rollback|::OptimizationRollbackBuildResult = |rollback|::rollback_add_exact_name(options.optimization_rollback, value);
-            match parsed.status {
-                |rollback|::ROLLBACK_OK -> {
-                    options.optimization_rollback = parsed.rollback;
-                    BuildStep::Next
-                },
-                |rollback|::ROLLBACK_ERR_DUPLICATE_RULE ->
-                    BuildStep::Stop {
-                        command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::DuplicateOptimization }
-                    },
-                _ ->
-                    BuildStep::Stop {
-                        command: |request|::Invocation::BuildUsage {
-                            reason: |compile|::BuildRefusal::UnknownOptimization { length: value.length }
-                        }
-                    }
-            }
-        },
         kind in BuildValue::BuildDirectoryMapping -> {
             let accepted: bool8 = match kind {
                 BuildValue::BuildDirectoryMapping { writable } -> |directories|::retain(mounts, value, writable),
@@ -524,7 +496,6 @@ machine build_option(
             },
         |compile|::BuildSwitchMatch::Unrecognized -> {
             match {
-                |tokens|::bytes_equal(token, "--disable-optimization") -> BuildStep::Value { kind: BuildValue::DisableOptimization },
                 |tokens|::bytes_equal(token, "--validator") -> BuildStep::Value { kind: BuildValue::Validator },
                 !options.bare && |tokens|::bytes_equal(token, "--profile") -> build_value(BuildValue::Profile, options.profile_arg_index != 0, token.length),
                 |tokens|::bytes_equal(token, "--group") -> BuildStep::TestSelector { kind: |filters|::Kind::Group },
