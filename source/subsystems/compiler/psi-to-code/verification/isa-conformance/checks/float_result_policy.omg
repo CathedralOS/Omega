@@ -352,11 +352,11 @@ public machine build_cases(
 public machine encode_reference_float_policy_stream(
     architecture: u8,
     form: FloatResultPolicyForm,
-    roster: FloatPolicyRegisterRoster
-) -> |harness|::ByteStream
+    roster: FloatPolicyRegisterRoster,
+    bytes: @mutable [u8]
+) -> u64
     reaches none
 {
-    mutable stream: |harness|::ByteStream = |harness|::byte_stream_empty();
     let expected_operands: u64 = match form_can_trap(form) {
         true -> 2u64,
         false -> 3u64
@@ -364,28 +364,26 @@ public machine encode_reference_float_policy_stream(
     let inputs_valid: bool8 = (architecture == |harness|::ARCH_X86_64 || architecture == |harness|::ARCH_AARCH64) && (form.policy == FLOAT_POLICY_TRAPPING
         || form.policy == FLOAT_POLICY_SATURATING) && (form.format == IEEE_FORMAT_BINARY32 || form.format == IEEE_FORMAT_BINARY64) && roster.count == expected_operands
         && roster.count <= 4u64;
-    let outcome: |harness|::ByteStream = match inputs_valid {
-        false -> stream,
+    let outcome: u64 = match inputs_valid && bytes.length >= 5u64 {
+        false -> 0u64,
         true -> {
             let arch_prefix: u8 = match architecture == |harness|::ARCH_X86_64 {
                 true -> 102u8, // 0x66 SSE2/x86_64 prefix
                 false -> 30u8 // 0x1e AArch64 FP prefix
             };
-            stream.bytes[0u64] = arch_prefix;
-            stream.bytes[1u64] = FLOAT_POLICY_FAMILY_TAG;
-            stream.bytes[2u64] = form_ordinal(form);
-            stream.bytes[3u64] = roster.registers[0u64];
-            stream.bytes[4u64] = roster.registers[1u64];
-            match expected_operands == 3u64 {
-                true -> {
-                    stream.bytes[5u64] = roster.registers[2u64];
-                    stream.length = 6u64;
-                },
-                false -> {
-                    stream.length = 5u64;
+            bytes[0u64] = arch_prefix;
+            bytes[1u64] = FLOAT_POLICY_FAMILY_TAG;
+            bytes[2u64] = form_ordinal(form);
+            bytes[3u64] = roster.registers[0u64];
+            bytes[4u64] = roster.registers[1u64];
+            match {
+                expected_operands == 2u64 -> 5u64,
+                bytes.length < 6u64 -> 0u64,
+                _ -> {
+                    bytes[5u64] = roster.registers[2u64];
+                    6u64
                 }
-            };
-            stream
+            }
         }
     };
     outcome
@@ -395,12 +393,14 @@ public machine validate_reference_float_policy_stream(
     architecture: u8,
     form: FloatResultPolicyForm,
     roster: FloatPolicyRegisterRoster,
-    stream: |harness|::ByteStream
+    stream: @[u8]
 ) -> bool8
     reaches none
 {
-    let expected_stream: |harness|::ByteStream = encode_reference_float_policy_stream(architecture, form, roster);
-    expected_stream.length > 0u64 && |harness|::byte_streams_equal(expected_stream, stream)
+    // Three tag bytes and up to three register operands.
+    mutable reference: [u8; 6];
+    let size: u64 = encode_reference_float_policy_stream(architecture, form, roster, @mutable reference[..]);
+    size > 0u64 && size <= reference.length && |harness|::byte_streams_equal(@reference[..size], stream)
 }
 
 // 1:1 port of `float_result_policy::exact_stream`.
@@ -408,15 +408,19 @@ public machine verify_exact_stream(
     architecture: u8,
     form: FloatResultPolicyForm,
     roster: FloatPolicyRegisterRoster,
-    expected_stream: |harness|::ByteStream
+    expected_stream: @[u8]
 ) -> |harness|::ConformanceVerdict
     reaches none
 {
-    let encoded: |harness|::ByteStream = encode_reference_float_policy_stream(architecture, form, roster);
-    let outcome: |harness|::ConformanceVerdict = match |harness|::byte_streams_equal(encoded, expected_stream) {
+    mutable reference: [u8; 6];
+    let size: u64 = encode_reference_float_policy_stream(architecture, form, roster, @mutable reference[..]);
+    let outcome: |harness|::ConformanceVerdict = match size > 0u64 && size <= reference.length && |harness|::byte_streams_equal(
+            @reference[..size],
+            expected_stream
+        ) {
         false -> |harness|::verdict_fail(FLOAT_CONFORMANCE_ERR_STREAM_MISMATCH, 0u64, 0u64, 0u8, 1u64, 0u64),
         true ->
-            match validate_reference_float_policy_stream(architecture, form, roster, encoded) {
+            match validate_reference_float_policy_stream(architecture, form, roster, expected_stream) {
                 false -> |harness|::verdict_fail(FLOAT_CONFORMANCE_ERR_SELF_VALIDATION, 0u64, 0u64, 0u8, 1u64, 0u64),
                 true -> |harness|::verdict_pass(1u64, 0u64)
             }
@@ -459,13 +463,9 @@ public machine verify_rejects_corrupted_and_substituted_streams(
             true -> {
                 let form: FloatResultPolicyForm = form_by_index(form_index);
                 let roster: FloatPolicyRegisterRoster = default_roster_for_form(form);
-                let encoded: |harness|::ByteStream = encode_reference_float_policy_stream(target_arch, form, roster);
-                match encoded.length > 0u64 && encoded.length <= |harness|::MAX_STREAM_BYTES && validate_reference_float_policy_stream(
-                        target_arch,
-                        form,
-                        roster,
-                        encoded
-                    ) {
+                mutable reference: [u8; 7];
+                let size: u64 = encode_reference_float_policy_stream(target_arch, form, roster, @mutable reference[..]);
+                match size > 0u64 && size < reference.length && validate_reference_float_policy_stream(target_arch, form, roster, @reference[..size]) {
                     false -> |harness|::verdict_fail(FLOAT_CONFORMANCE_ERR_SELF_VALIDATION, form_index, 0u64, 0u8, checked_cases, checked_mutations),
                     true -> {
                         let bit_verdict: |harness|::ConformanceVerdict = check_all_bit_flips(
@@ -473,9 +473,9 @@ public machine verify_rejects_corrupted_and_substituted_streams(
                             form,
                             form_index,
                             roster,
-                            encoded,
+                            @reference[..size],
                             0u64,
-                            encoded.length,
+                            size,
                             checked_cases,
                             checked_mutations
                         );
@@ -483,26 +483,27 @@ public machine verify_rejects_corrupted_and_substituted_streams(
                             false -> bit_verdict,
                             true -> {
                                 // Truncated last byte must be rejected
-                                let truncated: |harness|::ByteStream = |harness|::byte_stream_truncate(encoded, encoded.length - 1u64);
+                                let truncated: @[u8] = @reference[..size - 1u64];
                                 match validate_reference_float_policy_stream(target_arch, form, roster, truncated) {
                                     true ->
                                         |harness|::verdict_fail(
                                             FLOAT_CONFORMANCE_ERR_TRUNCATED_ACCEPTED,
                                             form_index,
-                                            encoded.length - 1u64,
+                                            size - 1u64,
                                             0u8,
                                             bit_verdict.checked_cases,
                                             bit_verdict.checked_mutations
                                         ),
                                     false -> {
                                         // Appended 0x90 NOP byte must be rejected
-                                        let appended: |harness|::ByteStream = |harness|::byte_stream_append(encoded, 144u8);
+                                        reference[size] = 144u8;
+                                        let appended: @[u8] = @reference[..size + 1u64];
                                         match validate_reference_float_policy_stream(target_arch, form, roster, appended) {
                                             true ->
                                                 |harness|::verdict_fail(
                                                     FLOAT_CONFORMANCE_ERR_APPENDED_ACCEPTED,
                                                     form_index,
-                                                    encoded.length,
+                                                    size,
                                                     0u8,
                                                     bit_verdict.checked_cases,
                                                     bit_verdict.checked_mutations
@@ -514,7 +515,7 @@ public machine verify_rejects_corrupted_and_substituted_streams(
                                                     form,
                                                     form_index,
                                                     roster,
-                                                    encoded,
+                                                    @reference[..size],
                                                     0u64,
                                                     bit_verdict.checked_cases,
                                                     |harness|::saturating_add_u64(bit_verdict.checked_mutations, 2u64)
@@ -524,7 +525,7 @@ public machine verify_rejects_corrupted_and_substituted_streams(
                                                     true -> {
                                                         // Swapped first and last registers must be rejected
                                                         let swapped_roster: FloatPolicyRegisterRoster = swap_first_and_last(roster);
-                                                        match validate_reference_float_policy_stream(target_arch, form, swapped_roster, encoded) {
+                                                        match validate_reference_float_policy_stream(target_arch, form, swapped_roster, @reference[..size]) {
                                                             true ->
                                                                 |harness|::verdict_fail(
                                                                     FLOAT_CONFORMANCE_ERR_SWAPPED_REGISTER_ACCEPTED,
@@ -543,7 +544,12 @@ public machine verify_rejects_corrupted_and_substituted_streams(
                                                                         false -> 0u64
                                                                     }
                                                                 };
-                                                                match validate_reference_float_policy_stream(target_arch, form, shorter_roster, encoded) {
+                                                                match validate_reference_float_policy_stream(
+                                                                        target_arch,
+                                                                        form,
+                                                                        shorter_roster,
+                                                                        @reference[..size]
+                                                                    ) {
                                                                     true ->
                                                                         |harness|::verdict_fail(
                                                                             FLOAT_CONFORMANCE_ERR_SHORT_OPERANDS_ACCEPTED,
@@ -601,14 +607,14 @@ public machine verify_rejects_corrupted_and_substituted_streams(
         form: FloatResultPolicyForm,
         form_index: u64,
         roster: FloatPolicyRegisterRoster,
-        encoded: |harness|::ByteStream,
+        encoded: @[u8],
         byte_index: u64,
         stream_length: u64,
         checked_cases: u64,
         checked_mutations: u64
     ) -> |harness|::ConformanceVerdict
         reaches none
-        requires byte_index <= stream_length && stream_length <= |harness|::MAX_STREAM_BYTES
+        requires byte_index <= stream_length && stream_length <= encoded.length
         terminates by stream_length - byte_index
     {
         let outcome: |harness|::ConformanceVerdict = match byte_index < stream_length {
@@ -650,7 +656,7 @@ public machine verify_rejects_corrupted_and_substituted_streams(
         form: FloatResultPolicyForm,
         form_index: u64,
         roster: FloatPolicyRegisterRoster,
-        encoded: |harness|::ByteStream,
+        encoded: @[u8],
         byte_index: u64,
         bit_index: u8,
         checked_cases: u64,
@@ -663,8 +669,12 @@ public machine verify_rejects_corrupted_and_substituted_streams(
         let outcome: |harness|::ConformanceVerdict = match bit_index < 8u8 {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
-                let corrupted: |harness|::ByteStream = |harness|::byte_stream_flip_bit(encoded, byte_index, bit_index);
-                match validate_reference_float_policy_stream(target_arch, form, roster, corrupted) {
+                mutable corrupted: [u8; 6];
+                match encoded.length > corrupted.length || !|harness|::copy_stream(encoded, @mutable corrupted[..]) || !|harness|::flip_stream_bit(
+                        @mutable corrupted[..encoded.length],
+                        byte_index,
+                        bit_index
+                    ) || validate_reference_float_policy_stream(target_arch, form, roster, @corrupted[..encoded.length]) {
                     true ->
                         |harness|::verdict_fail(FLOAT_CONFORMANCE_ERR_BIT_FLIP_ACCEPTED, form_index, byte_index, bit_index, checked_cases, checked_mutations),
                     false -> {
@@ -685,7 +695,7 @@ public machine verify_rejects_corrupted_and_substituted_streams(
         form: FloatResultPolicyForm,
         form_index: u64,
         roster: FloatPolicyRegisterRoster,
-        encoded: |harness|::ByteStream,
+        encoded: @[u8],
         other_index: u64,
         checked_cases: u64,
         checked_mutations: u64

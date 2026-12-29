@@ -564,15 +564,55 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
     require_true(|bindings|::validate_native_geometry_result(|bindings|::RESULT_KIND_STRUCTURAL, false, false, false, false, false) == |bindings|::RESULT_GEOM_ERR_UNERASED_STRUCTURAL);
 
     // 2. Cycle-safe structural type containment graph: 0 -> 1 -> 2 -> 0 (cycle), 2 -> 3, 4 isolated.
+    mutable query_offsets: [u32; 66];
+    mutable query_cursors: [u32; 65];
+    mutable query_targets: [u32; 10];
+    mutable query_visited: [u32; 65];
+    mutable query_queue: [u32; 65];
+    mutable call_scratch_offsets: [u32; 4];
+    mutable call_scratch_cursors: [u32; 3];
+    mutable call_scratch_targets: [u32; 10];
+    mutable call_scratch_visited: [u8; 3];
+    mutable call_scratch_queue: [u32; 3];
     let type_edges: [|prov|::StructuralTypeEdge; 4] = [
         |prov|::StructuralTypeEdge { parent_type_id: 0u32, child_type_id: 1u32 },
         |prov|::StructuralTypeEdge { parent_type_id: 1u32, child_type_id: 2u32 },
         |prov|::StructuralTypeEdge { parent_type_id: 2u32, child_type_id: 0u32 },
         |prov|::StructuralTypeEdge { parent_type_id: 2u32, child_type_id: 3u32 }
     ];
-    require_true(|prov|::structural_type_contains_in_graph(5u64, @type_edges[..], 0u32, 3u32));
-    require_true(!|prov|::structural_type_contains_in_graph(5u64, @type_edges[..], 0u32, 4u32));
-    require_true(|prov|::structural_type_contains_in_graph(5u64, @type_edges[..], 4u32, 4u32));
+    require_true(|prov|::structural_type_contains_in_graph(
+        5u64,
+        @type_edges[..],
+        0u32,
+        3u32,
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
+    ));
+    require_true(!|prov|::structural_type_contains_in_graph(
+        5u64,
+        @type_edges[..],
+        0u32,
+        4u32,
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
+    ));
+    require_true(|prov|::structural_type_contains_in_graph(
+        5u64,
+        @type_edges[..],
+        4u32,
+        4u32,
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
+    ));
 
     // 3. Multi-machine cyclic call closure: machine 0 <-> 1 calls allowed view boundary 7
     // producing carrier type 3; unreachable machine 2 has BorrowAt (ignored).
@@ -597,7 +637,7 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
             has_structural_result: false
         }
     ];
-    require_true(|prov|::wrapper_closure_only_views_input_extent_graph(
+    require_true(|prov|::wrapper_closure_only_views_input_extent_csr_u32(
         3u64,
         0u32,
         @call_edges[..],
@@ -606,7 +646,17 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
         @type_edges[..],
         3u32,
         4u32,
-        @allowed_views[..]
+        @allowed_views[..],
+        @mutable call_scratch_offsets[..],
+        @mutable call_scratch_cursors[..],
+        @mutable call_scratch_targets[..],
+        @mutable call_scratch_visited[..],
+        @mutable call_scratch_queue[..],
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
     ));
 
     // Reject if a reachable machine establishes an Extent-bearing structural value (type 4).
@@ -620,7 +670,7 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
             has_structural_result: true
         }
     ];
-    require_true(!|prov|::wrapper_closure_only_views_input_extent_graph(
+    require_true(!|prov|::wrapper_closure_only_views_input_extent_csr_u32(
         3u64,
         0u32,
         @call_edges[..],
@@ -629,7 +679,17 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
         @type_edges[..],
         3u32,
         4u32,
-        @allowed_views[..]
+        @allowed_views[..],
+        @mutable call_scratch_offsets[..],
+        @mutable call_scratch_cursors[..],
+        @mutable call_scratch_targets[..],
+        @mutable call_scratch_visited[..],
+        @mutable call_scratch_queue[..],
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
     ));
 
     // Reject if a reachable machine locally constructs the target-laid carrier record itself (type 3).
@@ -643,7 +703,7 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
             has_structural_result: true
         }
     ];
-    require_true(!|prov|::wrapper_closure_only_views_input_extent_graph(
+    require_true(!|prov|::wrapper_closure_only_views_input_extent_csr_u32(
         3u64,
         0u32,
         @call_edges[..],
@@ -652,7 +712,17 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
         @type_edges[..],
         3u32,
         4u32,
-        @allowed_views[..]
+        @allowed_views[..],
+        @mutable call_scratch_offsets[..],
+        @mutable call_scratch_cursors[..],
+        @mutable call_scratch_targets[..],
+        @mutable call_scratch_visited[..],
+        @mutable call_scratch_queue[..],
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
     ));
 
     // 4. Wrapper lifecycle plans & anti-laundering parameter checks.
@@ -683,17 +753,69 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
     require_true(|prov|::validate_wrapper_lifecycle_plans(true, true, @plans[..]).status == |prov|::WRAPPER_PLAN_NOT_ACCESS_VIEW_OR_LOCAL);
 
     let good_parameters: [|prov|::WrapperIssuerParameter; 1] = [|prov|::WrapperIssuerParameter { structural_type_id: 4u32, access_kind: |prov|::ACCESS_READING_BORROW, has_granted_domain: true, is_backed_range_carrier: false, has_projected_region_granted_domain: false, has_admitted_extent_domain: true }];
-    require_true(|prov|::validate_wrapper_issuer_parameters(5u64, @type_edges[..], 3u32, true, 1u32, 4u32, @good_parameters[..]));
+    require_true(|prov|::validate_wrapper_issuer_parameters(
+        5u64,
+        @type_edges[..],
+        3u32,
+        true,
+        1u32,
+        4u32,
+        @good_parameters[..],
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
+    ));
 
     // Positive + negative twins for BackedRange wrapper issuer parameters (commit aeb5fc202f).
     let backed_range_ok: [|prov|::WrapperIssuerParameter; 1] = [|prov|::WrapperIssuerParameter { structural_type_id: 4u32, access_kind: |prov|::ACCESS_READING_BORROW, has_granted_domain: false, is_backed_range_carrier: true, has_projected_region_granted_domain: true, has_admitted_extent_domain: true }];
-    require_true(|prov|::validate_wrapper_issuer_parameters(5u64, @type_edges[..], 3u32, true, 1u32, 4u32, @backed_range_ok[..]));
+    require_true(|prov|::validate_wrapper_issuer_parameters(
+        5u64,
+        @type_edges[..],
+        3u32,
+        true,
+        1u32,
+        4u32,
+        @backed_range_ok[..],
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
+    ));
     // Negative A: BackedRange missing projected Region::Backed grant rejects even if root has_granted_domain is true.
     let backed_range_missing_region: [|prov|::WrapperIssuerParameter; 1] = [|prov|::WrapperIssuerParameter { structural_type_id: 4u32, access_kind: |prov|::ACCESS_READING_BORROW, has_granted_domain: true, is_backed_range_carrier: true, has_projected_region_granted_domain: false, has_admitted_extent_domain: true }];
-    require_true(!|prov|::validate_wrapper_issuer_parameters(5u64, @type_edges[..], 3u32, true, 1u32, 4u32, @backed_range_missing_region[..]));
+    require_true(!|prov|::validate_wrapper_issuer_parameters(
+        5u64,
+        @type_edges[..],
+        3u32,
+        true,
+        1u32,
+        4u32,
+        @backed_range_missing_region[..],
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
+    ));
     // Negative B: BackedRange with projected Region::Backed but unsealed BackedRange domain rejects.
     let backed_range_unsealed: [|prov|::WrapperIssuerParameter; 1] = [|prov|::WrapperIssuerParameter { structural_type_id: 4u32, access_kind: |prov|::ACCESS_READING_BORROW, has_granted_domain: false, is_backed_range_carrier: true, has_projected_region_granted_domain: true, has_admitted_extent_domain: false }];
-    require_true(!|prov|::validate_wrapper_issuer_parameters(5u64, @type_edges[..], 3u32, true, 1u32, 4u32, @backed_range_unsealed[..]));
+    require_true(!|prov|::validate_wrapper_issuer_parameters(
+        5u64,
+        @type_edges[..],
+        3u32,
+        true,
+        1u32,
+        4u32,
+        @backed_range_unsealed[..],
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
+    ));
 
     // Anti-laundering: parameter type 0 contains schema type 1 and carrier type 3 -> rejected!
     let launder_parameters: [|prov|::WrapperIssuerParameter; 2] = [
@@ -707,7 +829,20 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
             has_admitted_extent_domain: false
         }
     ];
-    require_true(!|prov|::validate_wrapper_issuer_parameters(5u64, @type_edges[..], 3u32, true, 1u32, 4u32, @launder_parameters[..]));
+    require_true(!|prov|::validate_wrapper_issuer_parameters(
+        5u64,
+        @type_edges[..],
+        3u32,
+        true,
+        1u32,
+        4u32,
+        @launder_parameters[..],
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
+    ));
 
     // 5. View-extent plan, boundary qualification, checked-body authorization, and 3-tier external suppliers.
     let view_plan: |prov|::ViewExtentPlanCheck = |prov|::ViewExtentPlanCheck {
@@ -768,19 +903,105 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
         |prov|::StructuralTypeEdge { parent_type_id: 6u32, child_type_id: 1u32 },
         |prov|::StructuralTypeEdge { parent_type_id: 7u32, child_type_id: 7u32 }
     ];
-    require_true(|prov|::structural_type_contains_in_graph(8u64, @diamond_edges[..], 0u32, 6u32));
-    require_true(!|prov|::structural_type_contains_in_graph(8u64, @diamond_edges[..], 0u32, 7u32));
-    require_true(!|prov|::structural_type_contains_in_graph(8u64, @diamond_edges[..], 7u32, 6u32));
+    require_true(|prov|::structural_type_contains_in_graph(
+        8u64,
+        @diamond_edges[..],
+        0u32,
+        6u32,
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
+    ));
+    require_true(!|prov|::structural_type_contains_in_graph(
+        8u64,
+        @diamond_edges[..],
+        0u32,
+        7u32,
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
+    ));
+    require_true(!|prov|::structural_type_contains_in_graph(
+        8u64,
+        @diamond_edges[..],
+        7u32,
+        6u32,
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
+    ));
 
     // 7. Fail-closed provenance checks: oversized (>64) or corrupt graphs, OOB IDs, and unknown operation_kind must never pass.
-    require_true(!|prov|::structural_type_contains_in_graph(65u64, @type_edges[..], 4u32, 4u32));
-    require_true(!|prov|::structural_type_contains_in_graph(5u64, @type_edges[..], 9u32, 9u32));
+    require_true(|prov|::structural_type_contains_in_graph(
+        65u64,
+        @type_edges[..],
+        4u32,
+        4u32,
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
+    ));
+    require_true(!|prov|::structural_type_contains_in_graph(
+        5u64,
+        @type_edges[..],
+        9u32,
+        9u32,
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
+    ));
     let corrupt_edges: [|prov|::StructuralTypeEdge; 1] = [|prov|::StructuralTypeEdge { parent_type_id: 0u32, child_type_id: 99u32 }];
-    require_true(!|prov|::structural_type_contains_in_graph(5u64, @corrupt_edges[..], 0u32, 0u32));
+    require_true(!|prov|::structural_type_contains_in_graph(
+        5u64,
+        @corrupt_edges[..],
+        0u32,
+        0u32,
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
+    ));
 
     // Oversized type_count (65) or OOB parameter/edge must fail anti-laundering instead of bypassing containment.
-    require_true(!|prov|::validate_wrapper_issuer_parameters(65u64, @type_edges[..], 3u32, true, 1u32, 4u32, @launder_parameters[..]));
-    require_true(!|prov|::validate_wrapper_issuer_parameters(5u64, @corrupt_edges[..], 3u32, true, 1u32, 4u32, @good_parameters[..]));
+    require_true(!|prov|::validate_wrapper_issuer_parameters(
+        65u64,
+        @type_edges[..],
+        3u32,
+        true,
+        1u32,
+        4u32,
+        @launder_parameters[..],
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
+    ));
+    require_true(!|prov|::validate_wrapper_issuer_parameters(
+        5u64,
+        @corrupt_edges[..],
+        3u32,
+        true,
+        1u32,
+        4u32,
+        @good_parameters[..],
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
+    ));
     let oob_parameters: [|prov|::WrapperIssuerParameter; 2] = [
         good_parameters[0u64],
         |prov|::WrapperIssuerParameter {
@@ -792,10 +1013,23 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
             has_admitted_extent_domain: false
         }
     ];
-    require_true(!|prov|::validate_wrapper_issuer_parameters(5u64, @type_edges[..], 3u32, true, 1u32, 4u32, @oob_parameters[..]));
+    require_true(!|prov|::validate_wrapper_issuer_parameters(
+        5u64,
+        @type_edges[..],
+        3u32,
+        true,
+        1u32,
+        4u32,
+        @oob_parameters[..],
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
+    ));
 
-    // Oversized type graph, unknown operation_kind (4u8), OOB owner_machine_id, and OOB result_type_id fail closed in wrapper closure.
-    require_true(!|prov|::wrapper_closure_only_views_input_extent_graph(
+    // A 65-node graph succeeds. Unknown operation_kind (4u8), OOB owner_machine_id, and OOB result_type_id fail closed in wrapper closure.
+    require_true(|prov|::wrapper_closure_only_views_input_extent_csr_u32(
         3u64,
         0u32,
         @call_edges[..],
@@ -804,7 +1038,17 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
         @type_edges[..],
         3u32,
         4u32,
-        @allowed_views[..]
+        @allowed_views[..],
+        @mutable call_scratch_offsets[..],
+        @mutable call_scratch_cursors[..],
+        @mutable call_scratch_targets[..],
+        @mutable call_scratch_visited[..],
+        @mutable call_scratch_queue[..],
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
     ));
     let unknown_operation_kind: [|prov|::WrapperMachineOperation; 2] = [
         safe_closure_operations[0u64],
@@ -816,7 +1060,7 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
             has_structural_result: false
         }
     ];
-    require_true(!|prov|::wrapper_closure_only_views_input_extent_graph(
+    require_true(!|prov|::wrapper_closure_only_views_input_extent_csr_u32(
         3u64,
         0u32,
         @call_edges[..],
@@ -825,7 +1069,17 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
         @type_edges[..],
         3u32,
         4u32,
-        @allowed_views[..]
+        @allowed_views[..],
+        @mutable call_scratch_offsets[..],
+        @mutable call_scratch_cursors[..],
+        @mutable call_scratch_targets[..],
+        @mutable call_scratch_visited[..],
+        @mutable call_scratch_queue[..],
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
     ));
 
     let oob_owner_operation: [|prov|::WrapperMachineOperation; 2] = [
@@ -838,7 +1092,7 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
             has_structural_result: false
         }
     ];
-    require_true(!|prov|::wrapper_closure_only_views_input_extent_graph(
+    require_true(!|prov|::wrapper_closure_only_views_input_extent_csr_u32(
         3u64,
         0u32,
         @call_edges[..],
@@ -847,7 +1101,17 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
         @type_edges[..],
         3u32,
         4u32,
-        @allowed_views[..]
+        @allowed_views[..],
+        @mutable call_scratch_offsets[..],
+        @mutable call_scratch_cursors[..],
+        @mutable call_scratch_targets[..],
+        @mutable call_scratch_visited[..],
+        @mutable call_scratch_queue[..],
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
     ));
 
     let oob_result_operation: [|prov|::WrapperMachineOperation; 2] = [
@@ -860,7 +1124,7 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
             has_structural_result: true
         }
     ];
-    require_true(!|prov|::wrapper_closure_only_views_input_extent_graph(
+    require_true(!|prov|::wrapper_closure_only_views_input_extent_csr_u32(
         3u64,
         0u32,
         @call_edges[..],
@@ -869,7 +1133,17 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
         @type_edges[..],
         3u32,
         4u32,
-        @allowed_views[..]
+        @allowed_views[..],
+        @mutable call_scratch_offsets[..],
+        @mutable call_scratch_cursors[..],
+        @mutable call_scratch_targets[..],
+        @mutable call_scratch_visited[..],
+        @mutable call_scratch_queue[..],
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
     ));
 }
 
@@ -1348,9 +1622,34 @@ public machine test_wired_all_native_bindings_entrypoints()
     require_true(!|native_bindings|::nb_dense_machine_set_contains(@words[..], @overflow[..], 1u64, 3u64));
 
     // 4. provenance.omg (positive reachability vs absent target)
+    mutable query_offsets: [u32; 66];
+    mutable query_cursors: [u32; 65];
+    mutable query_targets: [u32; 10];
+    mutable query_visited: [u32; 65];
+    mutable query_queue: [u32; 65];
     let edges: [|prov|::StructuralTypeEdge; 1] = [|prov|::StructuralTypeEdge { parent_type_id: 0u32, child_type_id: 1u32 }];
-    require_true(|native_bindings|::nb_structural_type_contains_in_graph(2u64, @edges[..], 0u32, 1u32));
-    require_true(!|native_bindings|::nb_structural_type_contains_in_graph(2u64, @edges[..], 1u32, 0u32));
+    require_true(|native_bindings|::nb_structural_type_contains_in_graph(
+        2u64,
+        @edges[..],
+        0u32,
+        1u32,
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
+    ));
+    require_true(!|native_bindings|::nb_structural_type_contains_in_graph(
+        2u64,
+        @edges[..],
+        1u32,
+        0u32,
+        @mutable query_offsets[..],
+        @mutable query_cursors[..],
+        @mutable query_targets[..],
+        @mutable query_visited[..],
+        @mutable query_queue[..]
+    ));
 }
 
 machine nb_init_80_call_chain_step(

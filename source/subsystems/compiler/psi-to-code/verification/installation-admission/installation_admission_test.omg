@@ -669,14 +669,18 @@ public machine test_wired_bound_installations_conditions_control_and_expressions
         |sel_exprs|::InstrOperand { operand_index: 1u64, virtual_register: 99u64 }
     ];
 
-    mutable expression_arena: |sel_exprs|::ExprArena;
+    mutable expression_nodes: [|sel_exprs|::ExprNode; 32];
+    mutable indexed_positions: [|ctrl_spills|::InstrPos; 2];
+    mutable flow_entries: [|ctrl_spills|::SpillWriter; 2];
+    mutable left_stack: [u64; 33];
+    mutable right_stack: [u64; 33];
+    mutable depth_stack: [u64; 33];
     mutable expression_count: u64 = 0u64;
-    let p_a: |sel_exprs|::ExprRef = |sel_exprs|::expr_parameter_slice(@mutable expression_arena.nodes[..], @mutable expression_count, 3u64);
-    let c_a: |sel_exprs|::ExprRef = |sel_exprs|::expr_constant_slice(@mutable expression_arena.nodes[..], @mutable expression_count, 16u64);
-    let offset_a: |sel_exprs|::ExprRef = |sel_exprs|::expr_offset_slice(@mutable expression_arena.nodes[..], @mutable expression_count, p_a.node_id, 16u64);
-    let offset_b: |sel_exprs|::ExprRef = |sel_exprs|::expr_offset_slice(@mutable expression_arena.nodes[..], @mutable expression_count, p_a.node_id, 16u64);
-    let offset_diff: |sel_exprs|::ExprRef = |sel_exprs|::expr_offset_slice(@mutable expression_arena.nodes[..], @mutable expression_count, p_a.node_id, 32u64);
-    expression_arena.count = expression_count;
+    let p_a: |sel_exprs|::ExprRef = |sel_exprs|::expr_parameter_slice(@mutable expression_nodes[..], @mutable expression_count, 3u64);
+    let c_a: |sel_exprs|::ExprRef = |sel_exprs|::expr_constant_slice(@mutable expression_nodes[..], @mutable expression_count, 16u64);
+    let offset_a: |sel_exprs|::ExprRef = |sel_exprs|::expr_offset_slice(@mutable expression_nodes[..], @mutable expression_count, p_a.node_id, 16u64);
+    let offset_b: |sel_exprs|::ExprRef = |sel_exprs|::expr_offset_slice(@mutable expression_nodes[..], @mutable expression_count, p_a.node_id, 16u64);
+    let offset_diff: |sel_exprs|::ExprRef = |sel_exprs|::expr_offset_slice(@mutable expression_nodes[..], @mutable expression_count, p_a.node_id, 32u64);
     require_true(p_a.status == |sel_exprs|::EXPR_OK && c_a.status == |sel_exprs|::EXPR_OK && offset_a.status == |sel_exprs|::EXPR_OK && offset_b.status == |sel_exprs|::EXPR_OK
         && offset_diff.status == |sel_exprs|::EXPR_OK);
 
@@ -695,7 +699,15 @@ public machine test_wired_bound_installations_conditions_control_and_expressions
         @operands[..],
         2u64,
         0u64,
-        @expression_arena,
+        @expression_nodes[..],
+        expression_count,
+        @mutable indexed_positions[..],
+        @mutable flow_entries[..],
+        expression_count,
+        131071u64,
+        @mutable left_stack[..],
+        @mutable right_stack[..],
+        @mutable depth_stack[..],
         offset_a.node_id,
         offset_b.node_id
     );
@@ -716,7 +728,15 @@ public machine test_wired_bound_installations_conditions_control_and_expressions
         @operands[..],
         2u64,
         0u64,
-        @expression_arena,
+        @expression_nodes[..],
+        expression_count,
+        @mutable indexed_positions[..],
+        @mutable flow_entries[..],
+        expression_count,
+        131071u64,
+        @mutable left_stack[..],
+        @mutable right_stack[..],
+        @mutable depth_stack[..],
         offset_a.node_id,
         offset_diff.node_id
     );
@@ -737,7 +757,15 @@ public machine test_wired_bound_installations_conditions_control_and_expressions
         @operands[..],
         2u64,
         5u64,
-        @expression_arena,
+        @expression_nodes[..],
+        expression_count,
+        @mutable indexed_positions[..],
+        @mutable flow_entries[..],
+        expression_count,
+        131071u64,
+        @mutable left_stack[..],
+        @mutable right_stack[..],
+        @mutable depth_stack[..],
         offset_a.node_id,
         offset_b.node_id
     );

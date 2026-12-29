@@ -1170,7 +1170,10 @@ public machine test_rvv10_vector_encodings_fusion_and_loop_selection()
             op: |encoding|::VEC_BIN_ADD
         }
     ];
-    let fused: u64 = |entry|::riscv64_fuse_map_vmacc(@mutable map_expressions[..], 5u64);
+    mutable uses: [u64; 33];
+    mutable large_expressions: [|vsel|::RvVecExpr; 33];
+    require_true(|entry|::riscv64_fuse_map_vmacc(@mutable large_expressions[..], 33u64, @mutable uses[..]) == 0u64);
+    let fused: u64 = |entry|::riscv64_fuse_map_vmacc(@mutable map_expressions[..], 5u64, @mutable uses[..]);
     require_true(fused == 1u64 && map_expressions[4u64].kind == |vsel|::EXPR_MACC && map_expressions[4u64].index0 == 0u64 && map_expressions[4u64].index1 == 1u64
         && map_expressions[4u64].index2 == 2u64);
 
@@ -1204,7 +1207,7 @@ public machine test_rvv10_vector_encodings_fusion_and_loop_selection()
             op: |encoding|::VEC_BIN_ADD
         }
     ];
-    require_true(|entry|::riscv64_fuse_map_vmacc(@mutable bcast_acc_expressions[..], 4u64) == 0u64);
+    require_true(|entry|::riscv64_fuse_map_vmacc(@mutable bcast_acc_expressions[..], 4u64, @mutable uses[..]) == 0u64);
 
     // 4. `rv_select_rvv_loop_into`: E8 map loop with IntConstant(0) broadcast elides both `addi t2, x0, 0` and inner-loop `mv t2, t1`.
     let zero: |binding|::RvRegSpec = |binding|::RvRegSpec {
@@ -1303,6 +1306,41 @@ public machine test_rvv10_vector_encodings_fusion_and_loop_selection()
         iv_signed: false,
         acc_signed: false
     };
+    mutable loop_live: [bool8; 33];
+    mutable loop_registers: [u8; 33];
+    // Dead expressions consume no vector registers. A self-reference is invalid.
+    mutable large_plan: |vsel|::RvLoopPlanHeader = e8_plan;
+    large_plan.root_or_addend_expr = 32u64;
+    let large_count: u64 = |entry|::riscv64_select_rvv_loop_into(
+        @mutable output[..],
+        0u64,
+        large_plan,
+        @e8_places[..],
+        2u64,
+        @e8_bcasts[..],
+        1u64,
+        @large_expressions[..],
+        33u64,
+        @mutable loop_live[..],
+        @mutable loop_registers[..]
+    );
+    require_true(large_count > 0u64 && loop_live[32u64] && !loop_live[0u64]);
+    large_expressions[32u64] = map_expressions[3u64];
+    large_expressions[32u64].index0 = 32u64;
+    let invalid_count: u64 = |entry|::riscv64_select_rvv_loop_into(
+        @mutable output[..],
+        0u64,
+        large_plan,
+        @e8_places[..],
+        2u64,
+        @e8_bcasts[..],
+        1u64,
+        @large_expressions[..],
+        33u64,
+        @mutable loop_live[..],
+        @mutable loop_registers[..]
+    );
+    require_true(invalid_count == 0u64);
     let n_e8: u64 = |entry|::riscv64_select_rvv_loop_into(
         @mutable output[..],
         0u64,
@@ -1312,7 +1350,9 @@ public machine test_rvv10_vector_encodings_fusion_and_loop_selection()
         @e8_bcasts[..],
         1u64,
         @map_expressions[..],
-        5u64
+        5u64,
+        @mutable loop_live[..],
+        @mutable loop_registers[..]
     );
     // Guard(1) + sub/mv(2) + place0(3) + place1(2) + vsetvli/vmv.v.x x0(2) + label/vsetvli(2) + load0/load1/vmacc(3) + vse(1) + 2*add(t1)(2) + sub/bne(2) + mv/exit(2) = 22.
     require_true(n_e8 == 22u64);
@@ -1369,7 +1409,9 @@ public machine test_rvv10_vector_encodings_fusion_and_loop_selection()
         @e8_bcasts[..],
         0u64,
         @dot_expressions[..],
-        3u64
+        3u64,
+        @mutable loop_live[..],
+        @mutable loop_registers[..]
     );
     // Guard(1) + sub/slli(2) + place0(3) + place1(2) + vsetvli/v0=0(2) + label/vsetvli(2) + load0/load1(2) + vmacc v0(1) + slli+2*add(3) + sub/bne(2) + epilogue(4+2norm=6) + mv/exit(2) = 28.
     require_true(n_dot == 28u64);

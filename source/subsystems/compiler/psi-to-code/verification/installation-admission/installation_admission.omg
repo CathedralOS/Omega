@@ -42,9 +42,7 @@ public machine ia_compute_simultaneous_placements_csr(
     sim_offsets: @mutable [u32],
     sim_placements: @mutable [u64]
 ) -> u32
-    requires entries.length <= |arrival|::MAX_ARRIVAL_ENTRIES
-    requires entries.length + 1u64 <= sim_offsets.length
-    requires sim_placements.length <= |arrival|::MAX_SIMULTANEOUS_PLACEMENTS
+    requires entries.length < sim_offsets.length
 {
     |arrival|::compute_simultaneous_placements_csr(entries, sim_offsets, sim_placements)
 }

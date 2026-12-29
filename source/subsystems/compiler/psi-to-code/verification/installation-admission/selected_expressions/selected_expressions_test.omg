@@ -39,15 +39,20 @@ machine require_true(
     }
 }
 
+data ExpressionFixture [copy] {
+    count: u64;
+    nodes: [|selected_expressions|::ExprNode; 32];
+}
+
 machine test_get_node(
-    arena: @|selected_expressions|::ExprArena,
+    arena: @ExpressionFixture,
     id: u64
 ) -> |selected_expressions|::ExprNode {
     |selected_expressions|::get_node_slice(@arena.nodes[..], arena.count, id)
 }
 
 machine test_const(
-    arena: @mutable |selected_expressions|::ExprArena,
+    arena: @mutable ExpressionFixture,
     value: u64
 ) -> |selected_expressions|::ExprRef {
     mutable item_count: u64 = arena.count;
@@ -57,7 +62,7 @@ machine test_const(
 }
 
 machine test_param(
-    arena: @mutable |selected_expressions|::ExprArena,
+    arena: @mutable ExpressionFixture,
     place_id: u64
 ) -> |selected_expressions|::ExprRef {
     mutable item_count: u64 = arena.count;
@@ -67,7 +72,7 @@ machine test_param(
 }
 
 machine test_root(
-    arena: @mutable |selected_expressions|::ExprArena,
+    arena: @mutable ExpressionFixture,
     boundary_kind: u64,
     provenance_instruction: u64
 ) -> |selected_expressions|::ExprRef {
@@ -83,7 +88,7 @@ machine test_root(
 }
 
 machine test_load(
-    arena: @mutable |selected_expressions|::ExprArena,
+    arena: @mutable ExpressionFixture,
     address_id: u64,
     bytes: u64,
     provenance_instruction: u64
@@ -101,7 +106,7 @@ machine test_load(
 }
 
 machine test_bin(
-    arena: @mutable |selected_expressions|::ExprArena,
+    arena: @mutable ExpressionFixture,
     operation: u64,
     left_id: u64,
     right_id: u64
@@ -119,7 +124,7 @@ machine test_bin(
 }
 
 machine test_offset(
-    arena: @mutable |selected_expressions|::ExprArena,
+    arena: @mutable ExpressionFixture,
     base_id: u64,
     offset: u64
 ) -> |selected_expressions|::ExprRef {
@@ -130,7 +135,7 @@ machine test_offset(
 }
 
 machine test_eq(
-    arena: @|selected_expressions|::ExprArena,
+    arena: @ExpressionFixture,
     a_id: u64,
     b_id: u64,
     depth: u64
@@ -156,7 +161,7 @@ public machine test_expression_folding_canonicalization_and_identities()
     crashes? Trap
     reaches none
 {
-    mutable arena: |selected_expressions|::ExprArena;
+    mutable arena: ExpressionFixture;
 
     // Constant folding: 10 + 32 = 42.
     let constant_10: |selected_expressions|::ExprRef = test_const(@mutable arena, 10);
@@ -179,7 +184,7 @@ public machine test_expression_folding_canonicalization_and_identities()
     let full: |selected_expressions|::ExprRef = test_offset(@mutable arena, left_operand.node_id, 16);
     let direct: |selected_expressions|::ExprRef = test_offset(@mutable arena, second_expression_reference.node_id, 24);
     require_true(full.status == |selected_expressions|::EXPR_OK && direct.status == |selected_expressions|::EXPR_OK);
-    require_true(test_eq(@arena, full.node_id, direct.node_id, |selected_expressions|::MAX_EQ_DEPTH));
+    require_true(test_eq(@arena, full.node_id, direct.node_id, 16u64));
 
     // Identity elimination: param(1) + 0 returns param(1) directly, param(1) * 1 returns param(1), param(1) & U64_MAX returns param(1).
     let constant_0: |selected_expressions|::ExprRef = test_const(@mutable arena, 0);
@@ -208,21 +213,21 @@ public machine test_provenance_insensitive_eq_and_unique_operand()
     crashes? Trap
     reaches none
 {
-    mutable arena: |selected_expressions|::ExprArena;
+    mutable arena: ExpressionFixture;
 
     // Two RootBoundary nodes with different instruction provenance compare equal.
     let second_expression_reference: |selected_expressions|::ExprRef = test_root(@mutable arena, |selected_expressions|::ROOT_ACTIVATION_BASE, 100);
     let expression_reference_2: |selected_expressions|::ExprRef = test_root(@mutable arena, |selected_expressions|::ROOT_ACTIVATION_BASE, 200);
     let expression_reference_3: |selected_expressions|::ExprRef = test_root(@mutable arena, |selected_expressions|::ROOT_RETAINED_START, 100);
-    require_true(test_eq(@arena, second_expression_reference.node_id, expression_reference_2.node_id, |selected_expressions|::MAX_EQ_DEPTH));
-    require_true(!test_eq(@arena, second_expression_reference.node_id, expression_reference_3.node_id, |selected_expressions|::MAX_EQ_DEPTH));
+    require_true(test_eq(@arena, second_expression_reference.node_id, expression_reference_2.node_id, 16u64));
+    require_true(!test_eq(@arena, second_expression_reference.node_id, expression_reference_3.node_id, 16u64));
 
     // Loads with same address & width but different instruction provenance compare equal; width mismatch compares false.
     let expression_reference_1: |selected_expressions|::ExprRef = test_load(@mutable arena, second_expression_reference.node_id, 8, 501);
     let expression_reference_2_2: |selected_expressions|::ExprRef = test_load(@mutable arena, expression_reference_2.node_id, 8, 502);
     let expression_reference_3_2: |selected_expressions|::ExprRef = test_load(@mutable arena, expression_reference_2.node_id, 4, 502);
-    require_true(test_eq(@arena, expression_reference_1.node_id, expression_reference_2_2.node_id, |selected_expressions|::MAX_EQ_DEPTH));
-    require_true(!test_eq(@arena, expression_reference_1.node_id, expression_reference_3_2.node_id, |selected_expressions|::MAX_EQ_DEPTH));
+    require_true(test_eq(@arena, expression_reference_1.node_id, expression_reference_2_2.node_id, 16u64));
+    require_true(!test_eq(@arena, expression_reference_1.node_id, expression_reference_3_2.node_id, 16u64));
 
     // Unique operand lookup rejects missing or duplicate operand index.
     mutable operands: [|selected_expressions|::InstrOperand; 8];
@@ -243,32 +248,32 @@ public machine test_provenance_insensitive_eq_and_unique_operand()
     require_true(test_root(@mutable arena, 3, 1).status == |selected_expressions|::ERR_INVALID_BOUNDARY);
 
     // Corrupted unknown node kind in arena must not compare equal in expr_eq_slice.
-    mutable bad_arena: |selected_expressions|::ExprArena;
+    mutable bad_arena: ExpressionFixture;
     bad_arena.count = 2;
     bad_arena.nodes[0].kind = 99;
     bad_arena.nodes[0].imm_or_id = 7;
     bad_arena.nodes[1].kind = 99;
     bad_arena.nodes[1].imm_or_id = 7;
-    require_true(!test_eq(@bad_arena, 0, 1, |selected_expressions|::MAX_EQ_DEPTH));
-    require_true(!test_eq(@bad_arena, 0, 0, |selected_expressions|::MAX_EQ_DEPTH));
+    require_true(!test_eq(@bad_arena, 0, 1, 16u64));
+    require_true(!test_eq(@bad_arena, 0, 0, 16u64));
 
     // Over-capacity arena.count fails closed on expr_eq_slice, expr_binary_slice, expr_load_slice, expr_offset_slice.
     bad_arena.count = 33;
-    require_true(!test_eq(@bad_arena, 0, 0, |selected_expressions|::MAX_EQ_DEPTH));
+    require_true(!test_eq(@bad_arena, 0, 0, 16u64));
     require_true(test_bin(@mutable bad_arena, |selected_expressions|::BIN_ADD, 0, 1).status == |selected_expressions|::ERR_CAPACITY);
     require_true(test_load(@mutable bad_arena, 0, 8, 1).status == |selected_expressions|::ERR_CAPACITY);
     require_true(test_offset(@mutable bad_arena, 0, 4).status == |selected_expressions|::ERR_CAPACITY);
 
     // Partial arena mutation rollback: when only 1 slot remains, power-of-two mul and expr_offset_slice
     // must fail with ERR_ARENA_FULL without leaving an orphan constant node behind.
-    mutable full_arena: |selected_expressions|::ExprArena;
+    mutable full_arena: ExpressionFixture;
     let fp: |selected_expressions|::ExprRef = test_param(@mutable full_arena, 1);
     let f8: |selected_expressions|::ExprRef = test_const(@mutable full_arena, 8);
-    full_arena.count = |selected_expressions|::MAX_NODES - 1;
+    full_arena.count = 32u64 - 1;
     let r_mul: |selected_expressions|::ExprRef = test_bin(@mutable full_arena, |selected_expressions|::BIN_MUL, fp.node_id, f8.node_id);
-    require_true(r_mul.status == |selected_expressions|::ERR_ARENA_FULL && full_arena.count == |selected_expressions|::MAX_NODES - 1);
+    require_true(r_mul.status == |selected_expressions|::ERR_ARENA_FULL && full_arena.count == 32u64 - 1);
     let r_off: |selected_expressions|::ExprRef = test_offset(@mutable full_arena, fp.node_id, 16);
-    require_true(r_off.status == |selected_expressions|::ERR_ARENA_FULL && full_arena.count == |selected_expressions|::MAX_NODES - 1);
+    require_true(r_off.status == |selected_expressions|::ERR_ARENA_FULL && full_arena.count == 32u64 - 1);
     // Invalid base_id on expr_offset_slice must not leak a constant node either.
     let before_invalid: u64 = arena.count;
     require_true(test_offset(@mutable arena, 999, 16).status == |selected_expressions|::ERR_INVALID_NODE);
@@ -461,7 +466,7 @@ machine verify_pow2_mul_shifts_loop(
     match shift < 64u64 {
         false -> {},
         true -> {
-            mutable arena: |selected_expressions|::ExprArena;
+            mutable arena: ExpressionFixture;
             let first_expression_reference: |selected_expressions|::ExprRef = test_param(@mutable arena, 0u64);
             let key: |selected_expressions|::ExprRef = test_const(@mutable arena, 1u64 << shift);
             let mul_reference: |selected_expressions|::ExprRef = test_bin(
@@ -489,7 +494,7 @@ public machine test_selected_expressions_pow2_mul_all_63_shifts()
 }
 
 machine build_binary_right_spine(
-    arena: @mutable |selected_expressions|::ExprArena,
+    arena: @mutable ExpressionFixture,
     leaf_id: u64,
     current_id: u64,
     remaining: u64
@@ -516,7 +521,7 @@ public machine test_selected_expressions_depth16_modular_folding_and_zero_leak()
     reaches none
 {
     // 1. Depth-16 right-leaning binary tree requires worklist stack height 17 (`MAX_EQ_DEPTH + 1`).
-    mutable depth_arena: |selected_expressions|::ExprArena;
+    mutable depth_arena: ExpressionFixture;
     let first_expression_reference: |selected_expressions|::ExprRef = test_param(@mutable depth_arena, 0u64);
     let second_expression_reference: |selected_expressions|::ExprRef = test_param(@mutable depth_arena, 1u64);
     require_true(first_expression_reference.status == |selected_expressions|::EXPR_OK && second_expression_reference.status == |selected_expressions|::EXPR_OK);
@@ -527,11 +532,11 @@ public machine test_selected_expressions_depth16_modular_folding_and_zero_leak()
         16u64
     );
     require_true(deep_a.status == |selected_expressions|::EXPR_OK);
-    require_true(test_eq(@depth_arena, deep_a.node_id, deep_a.node_id, |selected_expressions|::MAX_EQ_DEPTH));
+    require_true(test_eq(@depth_arena, deep_a.node_id, deep_a.node_id, 16u64));
     // Negative twin: depth budget 15 cannot traverse a depth-16 binary spine.
     require_true(!test_eq(@depth_arena, deep_a.node_id, deep_a.node_id, 15u64));
     // Mismatched deepest leaf at depth 16 compares false.
-    mutable diff_arena: |selected_expressions|::ExprArena;
+    mutable diff_arena: ExpressionFixture;
     let expression_reference_0: |selected_expressions|::ExprRef = test_param(@mutable diff_arena, 0u64);
     let expression_reference_1: |selected_expressions|::ExprRef = test_param(@mutable diff_arena, 1u64);
     let spine_a: |selected_expressions|::ExprRef = build_binary_right_spine(
@@ -547,10 +552,10 @@ public machine test_selected_expressions_depth16_modular_folding_and_zero_leak()
         15u64
     );
     require_true(spine_a.status == |selected_expressions|::EXPR_OK && spine_b.status == |selected_expressions|::EXPR_OK);
-    require_true(!test_eq(@diff_arena, spine_a.node_id, spine_b.node_id, |selected_expressions|::MAX_EQ_DEPTH));
+    require_true(!test_eq(@diff_arena, spine_a.node_id, spine_b.node_id, 16u64));
 
     // 2. Full 64-bit modular constant folding matches Rust `expressions.rs`.
-    mutable fold_arena: |selected_expressions|::ExprArena;
+    mutable fold_arena: ExpressionFixture;
     let hi_address: |selected_expressions|::ExprRef = test_const(@mutable fold_arena, 4294967296u64); // 0x1_0000_0000
     let constant_16: |selected_expressions|::ExprRef = test_const(@mutable fold_arena, 16u64);
     let constant_0: |selected_expressions|::ExprRef = test_const(@mutable fold_arena, 0u64);
@@ -585,7 +590,7 @@ public machine test_selected_expressions_depth16_modular_folding_and_zero_leak()
         && test_get_node(@fold_arena, shr_66.node_id).imm_or_id == 4u64);
 
     // 3. Zero-leak `expr_offset_slice` on zero offset, constant base, and modularly cancelling associative add.
-    mutable tight_arena: |selected_expressions|::ExprArena;
+    mutable tight_arena: ExpressionFixture;
     let base_p: |selected_expressions|::ExprRef = test_param(@mutable tight_arena, 9u64);
     let base_c: |selected_expressions|::ExprRef = test_const(@mutable tight_arena, 100u64);
     let neg16: u64 = 0u64 -% 16u64;
@@ -593,17 +598,14 @@ public machine test_selected_expressions_depth16_modular_folding_and_zero_leak()
     require_true(p_minus_16.status == |selected_expressions|::EXPR_OK);
 
     // Fill arena completely (`count == MAX_NODES`): zero-offset and cancelling `+ 16` must still succeed with 0 allocations.
-    tight_arena.count = |selected_expressions|::MAX_NODES;
+    tight_arena.count = 32u64;
     let zero_offset: |selected_expressions|::ExprRef = test_offset(@mutable tight_arena, base_p.node_id, 0u64);
-    require_true(zero_offset.status == |selected_expressions|::EXPR_OK && zero_offset.node_id == base_p.node_id && tight_arena.count == |selected_expressions|::MAX_NODES);
+    require_true(zero_offset.status == |selected_expressions|::EXPR_OK && zero_offset.node_id == base_p.node_id && tight_arena.count == 32u64);
     let cancelled: |selected_expressions|::ExprRef = test_offset(@mutable tight_arena, p_minus_16.node_id, 16u64);
-    require_true(cancelled.status == |selected_expressions|::EXPR_OK && cancelled.node_id == base_p.node_id && tight_arena.count == |selected_expressions|::MAX_NODES);
+    require_true(cancelled.status == |selected_expressions|::EXPR_OK && cancelled.node_id == base_p.node_id && tight_arena.count == 32u64);
 
     // With 1 slot left (`count == MAX_NODES - 1`), offsetting a constant folds directly into 1 node.
-    tight_arena.count = |selected_expressions|::MAX_NODES - 1u64;
+    tight_arena.count = 32u64 - 1u64;
     let const_offset: |selected_expressions|::ExprRef = test_offset(@mutable tight_arena, base_c.node_id, 25u64);
-    require_true(const_offset.status == |selected_expressions|::EXPR_OK && tight_arena.count == |selected_expressions|::MAX_NODES && test_get_node(
-        @tight_arena,
-        const_offset.node_id
-    ).imm_or_id == 125u64);
+    require_true(const_offset.status == |selected_expressions|::EXPR_OK && tight_arena.count == 32u64 && test_get_node(@tight_arena, const_offset.node_id).imm_or_id == 125u64);
 }

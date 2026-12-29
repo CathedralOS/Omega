@@ -46,9 +46,14 @@ public machine nb_structural_type_contains_in_graph(
     type_count: u64,
     edges: @[|prov|::StructuralTypeEdge],
     root_type_id: u32,
-    target_type_id: u32
+    target_type_id: u32,
+    offsets: @mutable [u32],
+    cursors: @mutable [u32],
+    targets: @mutable [u32],
+    visited: @mutable [u32],
+    queue: @mutable [u32]
 ) -> bool8 {
-    |prov|::structural_type_contains_in_graph(type_count, edges, root_type_id, target_type_id)
+    |prov|::structural_type_contains_in_graph(type_count, edges, root_type_id, target_type_id, offsets, cursors, targets, visited, queue)
 }
 
 public machine nb_build_call_graph_csr_u32(

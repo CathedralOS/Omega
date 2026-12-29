@@ -1131,7 +1131,7 @@ public machine test_nested_component_and_helper_import_enforcement(
     );
     |wasm_test_support|::require_true(|component_validator_test_support|::validate_component_structure(@bufs.component_bytes[..], invalid_core_end).status == |component_validator|::COMP_VAL_ERR_INVALID_CORE_MODULE);
 
-    // 5. Negative twin: 9 nested component levels exceed bounded nesting depth (8).
+    // 5. Nine nested levels fit the supplied scratch. Truncation still fails closed.
     let base_header_length: u64 = encode_component_header_checked(@mutable bufs.section_payload[..]);
     |wasm_test_support|::require_true(base_header_length <= bufs.section_payload.length);
     let deep_length: u64 = wrap_nested_component_depth(@mutable bufs.section_payload[..], @mutable bufs.scratch_bytes[..], base_header_length, 8u64);
@@ -1142,7 +1142,11 @@ public machine test_nested_component_and_helper_import_enforcement(
         @bufs.section_payload[..],
         deep_length
     );
-    |wasm_test_support|::require_true(|component_validator_test_support|::validate_component_structure(@bufs.component_bytes[..], deep_end).status == |component_validator|::COMP_VAL_ERR_NESTING_LIMIT);
+    |wasm_test_support|::require_true(|component_validator_test_support|::validate_component_structure(@bufs.component_bytes[..], deep_end).status == |component_validator|::COMP_VAL_OK);
+    |wasm_test_support|::require_true(deep_end > 0u64 && |component_validator_test_support|::validate_component_structure(
+        @bufs.component_bytes[..],
+        deep_end - 1u64
+    ).status != |component_validator|::COMP_VAL_OK);
 
     // 6. Helper vs ambient core import enforcement under require_exact=true, allowed=[]:
     //    a) fixup helper importing strictly from "mod" passes.

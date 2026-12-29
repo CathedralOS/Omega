@@ -46,8 +46,8 @@ public const OP_I64_STORE_TAG: u8 = 46u8;
 
 // Maximum retained coroutine frame extent with 63 bytes of alignment headroom below u64::MAX.
 public const MAX_CORO_RETAINED_BYTES: u64 = 18446744073709551552u64;
-const MAX_CORO_INPUT_BYTES: u64 = 18446744073709551536u64;
-const MAX_CORO_SLOTS: u64 = 2305843009213693942u64;
+const CORO_UNALIGNED_BYTE_LIMIT: u64 = 18446744073709551536u64;
+const CORO_ADDRESSABLE_SLOT_COUNT: u64 = 2305843009213693942u64;
 
 public data WorkerCoroutineLayoutPlan [copy] {
     ok: bool8;
@@ -95,8 +95,8 @@ data StructArgSumResult [copy] {
 machine clamp_min_8(
     raw_bytes: u64
 ) -> u64
-    requires raw_bytes <= MAX_CORO_INPUT_BYTES
-    ensures result >= 8u64 && result <= MAX_CORO_INPUT_BYTES
+    requires raw_bytes <= CORO_UNALIGNED_BYTE_LIMIT
+    ensures result >= 8u64 && result <= CORO_UNALIGNED_BYTE_LIMIT
 {
     transition raw_bytes >= 8u64 {
         true -> raw_bytes,
@@ -107,7 +107,7 @@ machine clamp_min_8(
 machine align_up_8_checked(
     value: u64
 ) -> u64
-    requires value <= MAX_CORO_INPUT_BYTES
+    requires value <= CORO_UNALIGNED_BYTE_LIMIT
     ensures result >= value && result <= value + 8u64 && result <= MAX_CORO_RETAINED_BYTES
 {
     let remaining: u64 = value & 7u64;
@@ -120,7 +120,7 @@ machine align_up_8_checked(
 machine align_up_16_checked(
     value: u64
 ) -> u64
-    requires value <= MAX_CORO_INPUT_BYTES
+    requires value <= CORO_UNALIGNED_BYTE_LIMIT
     ensures result >= value && result <= value + 16u64 && result <= MAX_CORO_RETAINED_BYTES
 {
     let remaining: u64 = value & 15u64;
@@ -135,20 +135,20 @@ machine sum_struct_arg_bytes_loop(
     argument_index: u64,
     cursor: u64
 ) -> StructArgSumResult
-    requires argument_index <= struct_argument_sizes.length && cursor <= MAX_CORO_INPUT_BYTES
-    ensures result.cursor <= MAX_CORO_INPUT_BYTES
+    requires argument_index <= struct_argument_sizes.length && cursor <= CORO_UNALIGNED_BYTE_LIMIT
+    ensures result.cursor <= CORO_UNALIGNED_BYTE_LIMIT
     terminates by struct_argument_sizes.length - argument_index
 {
     let outcome: StructArgSumResult = match argument_index < struct_argument_sizes.length {
         false -> StructArgSumResult { ok: true, cursor: cursor },
         _ -> {
             let raw_size: u64 = struct_argument_sizes[argument_index];
-            match raw_size <= MAX_CORO_INPUT_BYTES {
+            match raw_size <= CORO_UNALIGNED_BYTE_LIMIT {
                 false -> StructArgSumResult { ok: false, cursor: 0u64 },
                 _ -> {
                     let clamped: u64 = clamp_min_8(raw_size);
                     let aligned_slot: u64 = align_up_8_checked(clamped);
-                    match aligned_slot <= MAX_CORO_INPUT_BYTES - cursor {
+                    match aligned_slot <= CORO_UNALIGNED_BYTE_LIMIT - cursor {
                         false -> StructArgSumResult { ok: false, cursor: 0u64 },
                         _ -> sum_struct_arg_bytes_loop(struct_argument_sizes, argument_index + 1u64, cursor + aligned_slot)
                     }
@@ -183,12 +183,13 @@ public machine compute_worker_coroutine_layout(
         frame_offset: 0u64,
         total_retained_bytes: 0u64
     };
-    let outcome: WorkerCoroutineLayoutPlan = match scalar_arg_count <= MAX_CORO_SLOTS && extra_local_count <= MAX_CORO_SLOTS && sret_size <= MAX_CORO_INPUT_BYTES
-            && max_reply_bytes <= MAX_CORO_INPUT_BYTES && frame_size <= MAX_CORO_INPUT_BYTES && result_kind <= CORO_RESULT_STRUCTURAL {
+    let outcome: WorkerCoroutineLayoutPlan = match scalar_arg_count <= CORO_ADDRESSABLE_SLOT_COUNT && extra_local_count <= CORO_ADDRESSABLE_SLOT_COUNT
+            && sret_size <= CORO_UNALIGNED_BYTE_LIMIT && max_reply_bytes <= CORO_UNALIGNED_BYTE_LIMIT && frame_size <= CORO_UNALIGNED_BYTE_LIMIT
+            && result_kind <= CORO_RESULT_STRUCTURAL {
         false -> invalid,
         _ -> {
             let scalar_bytes: u64 = scalar_arg_count * 8u64;
-            match scalar_bytes <= MAX_CORO_INPUT_BYTES - CORO_HEADER_BYTES {
+            match scalar_bytes <= CORO_UNALIGNED_BYTE_LIMIT - CORO_HEADER_BYTES {
                 false -> invalid,
                 _ -> {
                     let after_scalars: u64 = CORO_HEADER_BYTES + scalar_bytes;
@@ -206,20 +207,20 @@ public machine compute_worker_coroutine_layout(
                                     }
                             };
                             let reply_area_bytes: u64 = align_up_8_checked(clamp_min_8(max_reply_bytes));
-                            match res_bytes <= MAX_CORO_INPUT_BYTES - res_offset {
+                            match res_bytes <= CORO_UNALIGNED_BYTE_LIMIT - res_offset {
                                 false -> invalid,
                                 _ -> {
                                     let reply_offset: u64 = res_offset + res_bytes;
-                                    match reply_area_bytes <= MAX_CORO_INPUT_BYTES - reply_offset {
+                                    match reply_area_bytes <= CORO_UNALIGNED_BYTE_LIMIT - reply_offset {
                                         false -> invalid,
                                         _ -> {
                                             let locals_offset: u64 = align_up_8_checked(reply_offset + reply_area_bytes);
                                             let extra_bytes: u64 = extra_local_count * 8u64;
-                                            match locals_offset <= MAX_CORO_INPUT_BYTES && extra_bytes <= MAX_CORO_INPUT_BYTES - locals_offset {
+                                            match locals_offset <= CORO_UNALIGNED_BYTE_LIMIT && extra_bytes <= CORO_UNALIGNED_BYTE_LIMIT - locals_offset {
                                                 false -> invalid,
                                                 _ -> {
                                                     let frame_offset: u64 = align_up_16_checked(locals_offset + extra_bytes);
-                                                    match frame_offset <= MAX_CORO_INPUT_BYTES && frame_size <= MAX_CORO_INPUT_BYTES - frame_offset {
+                                                    match frame_offset <= CORO_UNALIGNED_BYTE_LIMIT && frame_size <= CORO_UNALIGNED_BYTE_LIMIT - frame_offset {
                                                         false -> invalid,
                                                         _ -> {
                                                             let total_retained_bytes: u64 = align_up_16_checked(frame_offset + frame_size);

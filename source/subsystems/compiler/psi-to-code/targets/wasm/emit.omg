@@ -7660,7 +7660,6 @@ machine summarize_one_arith_candidate(
                     match !sig.valid {
                         true -> write_pool_length,
                         false -> {
-                            mutable expression_buffer: [|atomics|::WasmOp; 6];
                             let last_slot: u64 = meta.ops_start +% (meta.ops_count - 1u64);
                             let last_is_ret: bool8 = match last_slot < operations_pool.length && last_slot >= meta.ops_start {
                                 true -> operations_pool[last_slot].kind == |atomics|::OP_RETURN,
@@ -7682,10 +7681,10 @@ machine summarize_one_arith_candidate(
                                         0u32,
                                         lookup_pool,
                                         lookup_pool_length,
-                                        @mutable expression_buffer[..]
+                                        @mutable write_pool[write_pool_length..]
                                     ),
                                 false ->
-                                    match meta.ops_count <= 249u64 && scratch_operations.length > meta.ops_count {
+                                    match scratch_operations.length > meta.ops_count {
                                         false -> |arith_expose|::ArithmeticSummaryOutcome { ok: false, len: 0u64 },
                                         true -> {
                                             copy_wasm_ops_loop(
@@ -7710,22 +7709,18 @@ machine summarize_one_arith_candidate(
                                                 0u32,
                                                 lookup_pool,
                                                 lookup_pool_length,
-                                                @mutable expression_buffer[..]
+                                                @mutable write_pool[write_pool_length..]
                                             )
                                         }
                                     }
                             };
-                            match summarized.ok && summarized.len > 0u64 {
+                            match summarized.ok && summarized.len > 0u64 && summarized.len <= write_pool.length - write_pool_length && write_pool_length + summarized.len < 4294967295u64 {
                                 false -> write_pool_length,
-                                true ->
-                                    |arithmetic|::wasm_helper_ranges_insert(
-                                        write_ranges,
-                                        write_pool,
-                                        write_pool_length,
-                                        function_index,
-                                        @expression_buffer[..],
-                                        summarized.len
-                                    ).next_pool_len
+                                true -> {
+                                    let end: u64 = write_pool_length + summarized.len;
+                                    write_ranges[function_index] = |arithmetic|::WasmHelperRange { start: write_pool_length as u32, end: end as u32 };
+                                    end
+                                }
                             }
                         }
                     }
@@ -8334,7 +8329,7 @@ machine expose_arithmetic_across_functions(
     ensures result <= operations_pool.length
     reaches |virtual_memory|::OsPageMemory
 {
-    let pool_capacity: u64 = clamped_mul2(clamped_mul2(machine_count, WASM_INDEX_LIMIT), WASM_INDEX_LIMIT);
+    let pool_capacity: u64 = clamp_u64(operations_pool.length, WASM_INDEX_LIMIT);
     let outcome: u64 = match |dynamic_buffer|::allocate_zeroed::<|arithmetic|::WasmHelperRange>(machine_count) {
         |dynamic_buffer|::CreateOutcome::Failed -> default_operations_cursor,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as ranges_init } ->
@@ -8592,12 +8587,52 @@ machine emit_component_encode_with_scratch(
 ) -> CompiledWasmComponent
     reaches |virtual_memory|::OsPageMemory
 {
-    mutable signature: |iface|::Signature;
-    mutable sig_parameters: [|iface|::Parameter; |iface|::MAX_FLAT_PARAMS];
-    let selected_outcome: CompiledWasmComponent = match {
+    let outcome: CompiledWasmComponent = match {
         core.status != WASM_COMPILE_OK -> failed_component(core.status, core.validator_status),
+        core.entry_param_count > core.entry_parameters.length -> failed_component(WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE, |comp_val|::COMP_VAL_OK),
+        _ ->
+            match |dynamic_buffer|::allocate_zeroed::<|iface|::Parameter>(max_u64(1u64, core.entry_param_count)) {
+                |dynamic_buffer|::CreateOutcome::Failed -> failed_component(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |comp_val|::COMP_VAL_OK),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as initial } -> {
+                    mutable parameters: |dynamic_buffer|::DynamicBuffer<|iface|::Parameter> = move initial;
+                    let encoded: CompiledWasmComponent = emit_component_signature(
+                        surface,
+                        command,
+                        byte_length,
+                        package_name_bytes,
+                        export_name,
+                        core,
+                        module_bytes,
+                        component_output,
+                        wit_output,
+                        |dynamic_buffer|::as_mut_slice::<|iface|::Parameter>(@mutable parameters)
+                    );
+                    |dynamic_buffer|::release::<|iface|::Parameter>(move parameters);
+                    encoded
+                }
+            }
+    };
+    outcome
+}
+
+machine emit_component_signature(
+    surface: ComponentExport,
+    command: bool8,
+    byte_length: u64,
+    package_name_bytes: @[u8],
+    export_name: @[u8],
+    core: @CompiledWasmModule,
+    module_bytes: @[u8],
+    component_output: @mutable [u8],
+    wit_output: @mutable [u8],
+    sig_parameters: @mutable [|iface|::Parameter]
+) -> CompiledWasmComponent
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable signature: |iface|::Signature;
+    let selected_outcome: CompiledWasmComponent = match {
         core.wasm_byte_length > module_bytes.length -> failed_component(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |comp_val|::COMP_VAL_OK),
-        !|iface|::describe(surface, core, @mutable signature, @mutable sig_parameters[..]) ->
+        !|iface|::describe(surface, core, @mutable signature, sig_parameters) ->
             failed_component(WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE, |comp_val|::COMP_VAL_OK),
         _ -> {
             let kebab_need: u64 = clamped_add(

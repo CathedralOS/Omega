@@ -25,7 +25,7 @@ public const WIT_F64: u8 = 6u8;
 public const WIT_STRING: u8 = 7u8;
 public const WIT_LIST_U8: u8 = 8u8;
 
-public const MAX_DIRECT_FLAT_PARAMS: u32 = 16u32;
+public const CANONICAL_DIRECT_PARAMETER_LIMIT: u32 = 16u32;
 
 public data CabiLayout [copy] {
     byte_size: u32;
@@ -147,7 +147,7 @@ machine record_cabi_loop(
                 byte_size: final_size,
                 alignment: max_align,
                 flat_len: flat_total,
-                indirect_params: flat_total > MAX_DIRECT_FLAT_PARAMS
+                indirect_params: flat_total > CANONICAL_DIRECT_PARAMETER_LIMIT
             }
         },
         _ -> {

@@ -789,15 +789,18 @@ public machine test_bounded_file_handle_release_lattice_and_refinement(
         |handle_release|::AliasFlowEdge { source_value: 4u64, target_value: 1u64 },
         |handle_release|::AliasFlowEdge { source_value: 5u64, target_value: 6u64 }
     ];
-    // Expected mask for {1, 2, 3, 4}: (1<<1)|(1<<2)|(1<<3)|(1<<4) = 2 + 4 + 8 + 16 = 30.
-    require_true(|handle_release|::collect_handle_aliases_sorted_worklist(1u64, @alias_edges[..]) == 30u64);
-    require_true(|handle_release|::collect_handle_aliases_sorted_worklist(1u64, @alias_edges[0u64..0u64]) == 2u64);
-    // Negative: unsorted alias edges fail closed to 0u64.
+    mutable members: [bool8; 66];
+    mutable worklist: [u64; 66];
+    require_true(|handle_release|::collect_handle_aliases_sorted_worklist(1u64, @alias_edges[..], @mutable members[..], @mutable worklist[..]));
+    require_true(members[1u64] && members[2u64] && members[3u64] && members[4u64] && !members[5u64] && !members[6u64]);
+    require_true(|handle_release|::collect_handle_aliases_sorted_worklist(65u64, @alias_edges[..0u64], @mutable members[..], @mutable worklist[..]));
+    require_true(members[65u64] && !members[1u64]);
+    require_true(!|handle_release|::collect_handle_aliases_sorted_worklist(1u64, @alias_edges[..], @mutable members[..], @mutable worklist[..2u64]));
     let unsorted_edges: [|handle_release|::AliasFlowEdge; 2] = [
         |handle_release|::AliasFlowEdge { source_value: 2u64, target_value: 3u64 },
         |handle_release|::AliasFlowEdge { source_value: 1u64, target_value: 2u64 }
     ];
-    require_true(|handle_release|::collect_handle_aliases_sorted_worklist(1u64, @unsorted_edges[..]) == 0u64);
+    require_true(!|handle_release|::collect_handle_aliases_sorted_worklist(1u64, @unsorted_edges[..], @mutable members[..], @mutable worklist[..]));
 
     let baseline_digest: [u8; 32] = |test_support|::empty_selected_provider_closure_digest(@mutable bufs.enc);
     require_true(!|mechanisms|::digest32_eq(@baseline_digest, @|mechanisms|::zero_digest32()));
@@ -1512,6 +1515,17 @@ public machine test_handle_release_cfg_verifier_positive(
         8u64
     );
     require_true(valid_posix_result.status == |handle_release|::HVER_OK && valid_posix_result.verified_release_count == 1u64);
+
+    // The acquired handle lives in the second bitmap word. Releasing
+    // the unrelated value in the first word must not settle it.
+    mutable wide_operations: [|handle_release|::CfgHandleOp; 7] = valid_posix_operations;
+    wide_operations[1u64].result_id = 64u64;
+    wide_operations[2u64].left_id = 64u64;
+    wide_operations[3u64].left_id = 64u64;
+    wide_operations[4u64] = |test_support|::cfg_release(5u64, 99u64, 64u64);
+    require_true(|test_support|::run_cfg_verify(@valid_posix_blocks[..], @wide_operations[..], 99u64, 65u64).status == |handle_release|::HVER_OK);
+    wide_operations[4u64] = |test_support|::cfg_release(5u64, 99u64, 0u64);
+    require_true(|test_support|::run_cfg_verify(@valid_posix_blocks[..], @wide_operations[..], 99u64, 65u64).status != |handle_release|::HVER_OK);
 
     // 2. Positive Windows CFG: flags=0 (proves DELETE_ON_CLOSE clear) -> != 0 && != -1 -> CloseHandle -> return unit.
     let valid_windows_operations: [|handle_release|::CfgHandleOp; 7] = |test_support|::make_windows_release_operations(0u64);

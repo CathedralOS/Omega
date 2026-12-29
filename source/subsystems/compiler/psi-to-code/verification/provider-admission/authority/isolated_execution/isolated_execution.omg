@@ -6,10 +6,6 @@ grant verification:
 All loops and binary searches over sorted foreign-import tables are structurally
 total (`terminates by`, zero `terminates?`).
 */
-
-public const MAX_LEAVES: u64 = 16;
-public const MAX_SCOPED_IMPORTS: u64 = 16;
-
 // Target profile tags.
 public const TARGET_LINUX_X64: u64 = 1;
 public const TARGET_LINUX_ARM64: u64 = 2;

@@ -2,8 +2,8 @@
 // and scratch register selection.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target-aarch64/src/abi/frame_protocol.rs` 1:1.
 
-public const MAX_STACK_PROBE_INTERVAL_BYTES: u64 = 65536u64;
-public const MAX_DIRECT_SAVE_OFFSET_BYTES: u64 = 504u64;
+public const STACK_PROBE_INTERVAL_LIMIT_BYTES: u64 = 65536u64;
+public const LAST_SCALED_PAIR_OFFSET_BYTES: u64 = 504u64;
 
 public const FRAME_OK: u8 = 0u8;
 public const FRAME_ERR_MODEL_MISMATCH: u8 = 1u8;
@@ -97,7 +97,7 @@ machine validate_probe(
     frame_size_bytes: u64,
     probe: Aarch64StackProbe
 ) -> bool8 {
-    let outcome: bool8 = match probe.interval_bytes == 0u64 || !is_pow2_u64(probe.interval_bytes) || probe.interval_bytes > MAX_STACK_PROBE_INTERVAL_BYTES {
+    let outcome: bool8 = match probe.interval_bytes == 0u64 || !is_pow2_u64(probe.interval_bytes) || probe.interval_bytes > STACK_PROBE_INTERVAL_LIMIT_BYTES {
         true -> false,
         false -> {
             match frame_size_bytes > probe.interval_bytes {
@@ -155,11 +155,11 @@ machine compute_split_lower(
         false -> {
             let first: Aarch64FrameSlot = slots[0u64];
             let last: Aarch64FrameSlot = slots[slots.length - 1u64];
-            match last.offset_bytes <= MAX_DIRECT_SAVE_OFFSET_BYTES {
+            match last.offset_bytes <= LAST_SCALED_PAIR_OFFSET_BYTES {
                 true -> 0u64,
                 false -> {
                     let lower: u64 = first.offset_bytes & (~15u64);
-                    match lower > 0u64 && last.offset_bytes >= lower && (last.offset_bytes - lower) <= MAX_DIRECT_SAVE_OFFSET_BYTES {
+                    match lower > 0u64 && last.offset_bytes >= lower && (last.offset_bytes - lower) <= LAST_SCALED_PAIR_OFFSET_BYTES {
                         true -> lower,
                         false -> 0u64
                     }

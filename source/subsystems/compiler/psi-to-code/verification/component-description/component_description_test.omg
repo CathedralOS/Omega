@@ -428,8 +428,8 @@ public machine test_verify_provider_claims_disjoint_and_outgoing_boundary_eviden
     |test_support|::require_true(|test_support|::verify_outgoing_boundary_evidence(@bufs.src) == |verification|::VER_INVALID_AUTHORITY_EVIDENCE);
     bufs.src.outgoing[1u64].class_tag = |records|::OUT_BOUNDARY_REQUIREMENT;
 
-    // 9. Roster count > CAP_ROSTER fails closed with VER_MALFORMED_DESCRIPTION rather than clamping.
-    bufs.src.outgoing_count = |records|::CAP_ROSTER + 1u64;
+    // 9. Roster count beyond the caller's slice fails closed with VER_MALFORMED_DESCRIPTION rather than clamping.
+    bufs.src.outgoing_count = bufs.src.outgoing.length + 1u64;
     |test_support|::require_true(|test_support|::verify_outgoing_boundary_evidence(@bufs.src) == |verification|::VER_MALFORMED_DESCRIPTION);
     bufs.src.outgoing_count = 2u64;
 
@@ -448,7 +448,7 @@ public machine test_verify_provider_claims_disjoint_and_outgoing_boundary_eviden
     |test_support|::require_true(!|test_support|::encode_description(@bufs.src, @mutable bufs.wire[..]).ok);
 
     // 12. intern_bytes_slice_checked fails closed on text pool overflow.
-    bufs.src.text_len = |records|::CAP_TEXT_POOL;
+    bufs.src.text_len = bufs.src.text_pool.length;
     |test_support|::require_true(!|test_support|::intern_bytes_checked(@mutable bufs.src, "x").ok);
 }
 
@@ -929,7 +929,7 @@ public machine test_unbounded_component_description_slices(
     let source_pool_slice: @[u8] = @source_slices.text_pool[0u64..4096u64];
     let late_span_alpha: |records|::ByteSpan = source_slices.imports[22u64].requirement_identity;
     let late_span_beta: |records|::ByteSpan = source_slices.imports[23u64].requirement_identity;
-    |test_support|::require_true((late_span_beta.start as u64) > |records|::CAP_TEXT_POOL);
+    |test_support|::require_true((late_span_beta.start as u64) > 2048u64);
     |test_support|::require_true(|component_description|::cd_span_in_bounds_slice(source_pool_slice.length, late_span_beta));
     |test_support|::require_true(!|component_description|::cd_span_in_bounds_slice(source_pool_slice.length, |records|::ByteSpan { start: 4090u32, len: 16u32 }));
     |test_support|::require_true(!|component_description|::cd_span_in_bounds_slice(

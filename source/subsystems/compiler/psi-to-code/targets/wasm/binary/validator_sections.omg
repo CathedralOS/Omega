@@ -42,7 +42,7 @@ public const VALTYPE_V128: u8 = 0x7Bu8;
 public const VALTYPE_FUNCREF: u8 = 0x70u8;
 public const VALTYPE_EXTERNREF: u8 = 0x6Fu8;
 
-const MAX_SECTION_ITEMS: u64 = 0x00000000FFFFFFFFu64;
+const WASM_U32_LIMIT: u64 = 0x00000000FFFFFFFFu64;
 
 public data LimitsDecoded [copy] {
     min_pages: u64;
@@ -123,25 +123,23 @@ public machine empty_module_section_state(
 machine clamped_inc(
     value: u64
 ) -> u64 {
-    transition value < MAX_SECTION_ITEMS {
+    transition value < WASM_U32_LIMIT {
         true -> value + 1u64,
-        false -> MAX_SECTION_ITEMS
+        false -> WASM_U32_LIMIT
     }
 }
 
 machine clamped_total_funcs(
     state: ModuleSectionState
 ) -> u64 {
-    let imp: u64 = match
-    state.imported_func_count <= MAX_SECTION_ITEMS {
-        true -> state.imported_func_count, false -> MAX_SECTION_ITEMS
-    }
-    ;
-    let definition: u64 = match
-    state.defined_func_count <= MAX_SECTION_ITEMS {
-        true -> state.defined_func_count, false -> MAX_SECTION_ITEMS
-    }
-    ;
+    let imp: u64 = match state.imported_func_count <= WASM_U32_LIMIT {
+        true -> state.imported_func_count,
+        false -> WASM_U32_LIMIT
+    };
+    let definition: u64 = match state.defined_func_count <= WASM_U32_LIMIT {
+        true -> state.defined_func_count,
+        false -> WASM_U32_LIMIT
+    };
     imp + definition
 }
 
@@ -666,13 +664,13 @@ public machine decode_type_section(
     requires end <= bytes.length && cursor <= end
     ensures result.next_cursor <= end
 {
-    let outcome: SectionDecodeResult = match
-    state.type_count > out_types.length || state.val_type_pool_len > out_val_types.length {
+    let outcome: SectionDecodeResult = match state.type_count > out_types.length || state.val_type_pool_len > out_val_types.length {
         true -> SectionDecodeResult {
-            next_cursor: cursor,
-            state: state,
-            status: SEC_ERR_BUFFER_FULL
-        }, _ -> {
+                next_cursor: cursor,
+                state: state,
+                status: SEC_ERR_BUFFER_FULL
+            },
+        _ -> {
             let count_result: |leb128|::DecodeU32Result = |leb128|::decode_u32(bytes[..end], cursor);
             match count_result.status != |leb128|::CODEC_OK || count_result.next_cursor > end {
                 true -> SectionDecodeResult {
@@ -694,8 +692,7 @@ public machine decode_type_section(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -888,11 +885,10 @@ machine decode_single_import_entry(
                                                 status: limit.status
                                             },
                                         false -> {
-                                            let is_mem64: bool8 = match
-                                            state.memory_count == 0u64 {
-                                                true -> limit.is_memory64, false -> state.memory0_is_memory64
-                                            }
-                                            ;
+                                            let is_mem64: bool8 = match state.memory_count == 0u64 {
+                                                true -> limit.is_memory64,
+                                                false -> state.memory0_is_memory64
+                                            };
                                             let next_state: ModuleSectionState = ModuleSectionState {
                                                 type_count: state.type_count,
                                                 val_type_pool_len: state.val_type_pool_len,
@@ -972,13 +968,13 @@ public machine decode_import_section(
     requires end <= bytes.length && cursor <= end
     ensures result.next_cursor <= end
 {
-    let outcome: SectionDecodeResult = match
-    state.imported_func_count > out_imported_func_types.length || state.global_count > out_globals.length {
+    let outcome: SectionDecodeResult = match state.imported_func_count > out_imported_func_types.length || state.global_count > out_globals.length {
         true -> SectionDecodeResult {
-            next_cursor: cursor,
-            state: state,
-            status: SEC_ERR_BUFFER_FULL
-        }, _ -> {
+                next_cursor: cursor,
+                state: state,
+                status: SEC_ERR_BUFFER_FULL
+            },
+        _ -> {
             let count_result: |leb128|::DecodeU32Result = |leb128|::decode_u32(bytes[..end], cursor);
             match count_result.status != |leb128|::CODEC_OK || count_result.next_cursor > end {
                 true -> SectionDecodeResult {
@@ -989,8 +985,7 @@ public machine decode_import_section(
                 _ -> decode_import_entries_loop(bytes, count_result.next_cursor, end, count_result.value as u64, state, out_imported_func_types, out_globals)
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -1067,13 +1062,13 @@ public machine decode_function_section(
     requires end <= bytes.length && cursor <= end
     ensures result.next_cursor <= end
 {
-    let outcome: SectionDecodeResult = match
-    state.defined_func_count > out_defined_func_types.length {
+    let outcome: SectionDecodeResult = match state.defined_func_count > out_defined_func_types.length {
         true -> SectionDecodeResult {
-            next_cursor: cursor,
-            state: state,
-            status: SEC_ERR_BUFFER_FULL
-        }, _ -> {
+                next_cursor: cursor,
+                state: state,
+                status: SEC_ERR_BUFFER_FULL
+            },
+        _ -> {
             let count_result: |leb128|::DecodeU32Result = |leb128|::decode_u32(bytes[..end], cursor);
             match count_result.status != |leb128|::CODEC_OK || count_result.next_cursor > end {
                 true -> SectionDecodeResult {
@@ -1094,8 +1089,7 @@ public machine decode_function_section(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -1193,11 +1187,10 @@ machine decode_memory_entries_loop(
                         status: limit.status
                     },
                 _ -> {
-                    let m64: bool8 = match
-                    state.memory_count == 0u64 {
-                        true -> limit.is_memory64, false -> state.memory0_is_memory64
-                    }
-                    ;
+                    let m64: bool8 = match state.memory_count == 0u64 {
+                        true -> limit.is_memory64,
+                        false -> state.memory0_is_memory64
+                    };
                     let ns: ModuleSectionState = ModuleSectionState {
                         type_count: state.type_count,
                         val_type_pool_len: state.val_type_pool_len,
@@ -1500,13 +1493,13 @@ public machine decode_global_section(
     requires end <= bytes.length && cursor <= end
     ensures result.next_cursor <= end
 {
-    let outcome: SectionDecodeResult = match
-    state.global_count > globals.length {
+    let outcome: SectionDecodeResult = match state.global_count > globals.length {
         true -> SectionDecodeResult {
-            next_cursor: cursor,
-            state: state,
-            status: SEC_ERR_BUFFER_FULL
-        }, _ -> {
+                next_cursor: cursor,
+                state: state,
+                status: SEC_ERR_BUFFER_FULL
+            },
+        _ -> {
             let count_result: |leb128|::DecodeU32Result = |leb128|::decode_u32(bytes[..end], cursor);
             match count_result.status != |leb128|::CODEC_OK || count_result.next_cursor > end {
                 true -> SectionDecodeResult {
@@ -1517,8 +1510,7 @@ public machine decode_global_section(
                 _ -> decode_global_entries_loop(bytes, count_result.next_cursor, end, count_result.value as u64, state, globals)
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -2141,11 +2133,10 @@ machine decode_single_data_entry(
                                         status: SEC_ERR_INDEX_OOB
                                     },
                                 false -> {
-                                    let memory_address_type: u8 = match
-                                    state.memory0_is_memory64 {
-                                        true -> VALTYPE_I64, false -> VALTYPE_I32
-                                    }
-                                    ;
+                                    let memory_address_type: u8 = match state.memory0_is_memory64 {
+                                        true -> VALTYPE_I64,
+                                        false -> VALTYPE_I32
+                                    };
                                     decode_active_data_entry(bytes, memory_result.next_cursor, end, memory_address_type, state, globals)
                                 }
                             }

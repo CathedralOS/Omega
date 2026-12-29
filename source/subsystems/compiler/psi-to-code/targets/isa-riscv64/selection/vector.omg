@@ -10,8 +10,8 @@ use selection/integer.omg as isel;
 use selection/block.omg as bsel;
 
 // Maximum base-pointer GPRs (a0..a7) and RVV vector registers (v0..v31).
-public const MAX_RVV_PLACES: u64 = 8u64;
-public const MAX_RVV_VREGS: u64 = 32u64;
+// a0 through a7 hold the loop's base pointers.
+public const RVV_POINTER_ARGUMENT_REGISTERS: u64 = 8u64;
 
 // Additional selected operand kind for fixed RVV vector registers (`v0..v31`).
 public const REG_FIXED_VECTOR: u8 = 4u8;
@@ -436,19 +436,34 @@ machine fuse_vmacc_loop(
     outcome
 }
 
+machine clear_uses(
+    counts: @mutable [u64],
+    count: u64,
+    index: u64
+)
+    requires index <= count && count <= counts.length
+    terminates by count - index
+{
+    match index < count {
+        true -> {
+            counts[index] = 0u64;
+            clear_uses(counts, count, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
 // 1:1 port of `selection/vector.rs::fuse_map_vmacc`. Returns number of fused nodes.
 public machine rv_fuse_map_vmacc(
     exprs: @mutable [RvVecExpr],
-    expr_count: u64
+    expr_count: u64,
+    use_counts: @mutable [u64]
 ) -> u64
-    requires expr_count <= exprs.length && expr_count <= MAX_RVV_VREGS
+    requires expr_count <= exprs.length && expr_count <= use_counts.length
     ensures result <= expr_count
 {
-    mutable use_counts: [u64; 32] = [
-        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
-        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
-    ];
-    count_uses_loop(exprs, expr_count, @mutable use_counts[..], 0u64);
+    clear_uses(use_counts, expr_count, 0u64);
+    count_uses_loop(exprs, expr_count, use_counts, 0u64);
     fuse_vmacc_loop(exprs, @use_counts[..], expr_count, 0u64, 0u64)
 }
 
@@ -934,7 +949,7 @@ machine emit_ptr_advance_loop(
     step_register: |binding|::RvRegSpec,
     index: u64
 ) -> u64
-    requires count <= output.length && place_count <= MAX_RVV_PLACES && index <= place_count
+    requires count <= output.length && place_count <= RVV_POINTER_ARGUMENT_REGISTERS && index <= place_count
     ensures result <= output.length
     terminates by place_count - index
 {
@@ -985,8 +1000,43 @@ machine emit_reduce_normalize(
     outcome
 }
 
-// 1:1 port of `selection/vector.rs::emit_rvv_loop` (with `shift == 0` direct
-// `VL_REG` pointer advance and `0` constant broadcast `x0` elision).
+// Register demand depends on the live DAG. No instruction can be emitted
+// until every operand refers to a previously assigned register.
+machine registers_fit(
+    expressions: @[RvVecExpr],
+    live: @[bool8],
+    count: u64,
+    index: u64,
+    places: u64,
+    broadcasts: u64,
+    remaining: u64
+) -> bool8
+    requires count <= expressions.length && count <= live.length && index <= count
+    terminates by count - index
+{
+    let fits: bool8 = match index == count {
+        true -> true,
+        false -> {
+            let node: RvVecExpr = expressions[index];
+            let valid: bool8 = match {
+                !live[index] -> true,
+                node.kind == EXPR_LOAD -> node.index0 < places,
+                node.kind == EXPR_BROADCAST -> node.index0 < broadcasts,
+                node.kind == EXPR_BINARY -> node.index0 < index && node.index1 < index,
+                node.kind == EXPR_MACC -> node.index0 < index && node.index1 < index && node.index2 < index,
+                _ -> false
+            };
+            let needs_register: bool8 = live[index] && (node.kind == EXPR_LOAD || node.kind == EXPR_BINARY);
+            match {
+                !valid || (needs_register && remaining == 0u64) -> false,
+                needs_register && remaining > 0u64 -> registers_fit(expressions, live, count, index + 1u64, places, broadcasts, remaining - 1u64),
+                _ -> registers_fit(expressions, live, count, index + 1u64, places, broadcasts, remaining)
+            }
+        }
+    };
+    fits
+}
+
 public machine rv_select_rvv_loop_into(
     out: @mutable [|binding|::RvSelectedInst],
     count: u64,
@@ -996,15 +1046,60 @@ public machine rv_select_rvv_loop_into(
     broadcasts: @[RvBroadcastSource],
     broadcast_count: u64,
     exprs: @[RvVecExpr],
-    expr_count: u64
+    expr_count: u64,
+    live: @mutable [bool8],
+    expression_virtual_registers: @mutable [u8]
 ) -> u64
     requires count <= out.length
         && place_count <= places.length
-        && place_count <= MAX_RVV_PLACES
+        && place_count <= RVV_POINTER_ARGUMENT_REGISTERS
         && broadcast_count <= broadcasts.length
         && broadcast_count <= 31u64
         && expr_count <= exprs.length
-        && expr_count <= MAX_RVV_VREGS
+        && expr_count <= live.length
+        && expr_count <= expression_virtual_registers.length
+    ensures result <= out.length
+{
+    rv_mark_live_exprs(exprs, expr_count, plan.output_kind, plan.root_or_addend_expr, plan.macc_left, plan.macc_right, live);
+    let valid_root: bool8 = match {
+        plan.output_kind == OUT_MAP -> plan.dst_place_index < place_count && plan.root_or_addend_expr < expr_count,
+        plan.output_kind == OUT_REDUCE_ADD -> plan.root_or_addend_expr < expr_count,
+        plan.output_kind == OUT_REDUCE_MACC ->
+            plan.macc_left < expr_count && plan.macc_right < expr_count && plan.macc_left < plan.root_or_addend_expr && plan.macc_right < plan.root_or_addend_expr,
+        _ -> false
+    };
+    let available: u64 = match plan.output_kind == OUT_MAP {
+        true -> 32u64 - broadcast_count,
+        false -> 31u64 - broadcast_count
+    };
+    let fits: bool8 = registers_fit(exprs, @live[..], expr_count, 0u64, place_count, broadcast_count, available);
+    transition valid_root && fits {
+        false -> count,
+        true -> emit_rvv_loop(out, count, plan, places, place_count, broadcasts, broadcast_count, exprs, expr_count, live, expression_virtual_registers)
+    }
+}
+
+machine emit_rvv_loop(
+    out: @mutable [|binding|::RvSelectedInst],
+    count: u64,
+    plan: RvLoopPlanHeader,
+    places: @[RvLoopPlace],
+    place_count: u64,
+    broadcasts: @[RvBroadcastSource],
+    broadcast_count: u64,
+    exprs: @[RvVecExpr],
+    expr_count: u64,
+    live: @mutable [bool8],
+    expression_virtual_registers: @mutable [u8]
+) -> u64
+    requires count <= out.length
+        && place_count <= places.length
+        && place_count <= RVV_POINTER_ARGUMENT_REGISTERS
+        && broadcast_count <= broadcasts.length
+        && broadcast_count <= 31u64
+        && expr_count <= exprs.length
+        && expr_count <= live.length
+        && expr_count <= expression_virtual_registers.length
     ensures result <= out.length
 {
     let zero: |binding|::RvRegSpec = fixed_int_reg(|encoding|::RV_ZERO);
@@ -1072,15 +1167,7 @@ public machine rv_select_rvv_loop_into(
     );
 
     // 6. Liveness & live expression DAG emission.
-    mutable live: [bool8; 32] = [
-        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-        false, false, false, false, false, false, false, false, false, false, false
-    ];
-    mutable expression_virtual_registers: [u8; 32] = [
-        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-        0u8, 0u8
-    ];
-    rv_mark_live_exprs(exprs, expr_count, plan.output_kind, plan.root_or_addend_expr, plan.macc_left, plan.macc_right, @mutable live[..]);
+
     let skip_root_mul: bool8 = plan.output_kind == OUT_REDUCE_MACC;
     let c8: u64 = emit_exprs_loop(
         out,
@@ -1091,7 +1178,7 @@ public machine rv_select_rvv_loop_into(
         plan.root_or_addend_expr,
         exprs,
         @live[..],
-        @mutable expression_virtual_registers[..],
+        expression_virtual_registers,
         expr_count,
         0u64,
         temporary_vbase

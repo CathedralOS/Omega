@@ -744,7 +744,7 @@ machine populate_unbounded_slices(
     fill_artifact_bytes(@mutable slices.artifact_bytes[..], 0u64);
     mutable text_length: u64 = 0u64;
     fill_rosters(slices, @mutable text_length, 0u64);
-    require_true(text_length > |records|::CAP_TEXT_POOL);
+    require_true(text_length > 2048u64);
     slices.header = |records|::ComponentDescriptionHeader {
         schema: |records|::COMPONENT_DESCRIPTION_SCHEMA,
         frontier: |records|::FRONTIER_TERMINAL_ARTIFACT_CLOSURE,

@@ -31,6 +31,7 @@ public data PermissionRow [copy] {
 
 public data HandleState [copy] {
     tag: u8;
+    // The CFG verifier stores a shared bitmap offset here. State lattice operations work on individual words.
     alias_mask: u64;
     not_zero: bool8;
     not_minus_one: bool8;
@@ -476,19 +477,33 @@ public machine handle_state_join(
     left: HandleState,
     right: HandleState
 ) -> HandleState {
+    let intersection: bool8 = left.tag == right.tag && (left.tag == HANDLE_LIVE || left.tag == HANDLE_PENDING);
+    let aliases: u64 = match intersection {
+        true -> left.alias_mask & right.alias_mask,
+        false -> left.alias_mask | right.alias_mask
+    };
+    join_handle_metadata(left, right, aliases)
+}
+
+// CFG joins pass a row offset after merging every word in the two alias sets.
+machine join_handle_metadata(
+    left: HandleState,
+    right: HandleState,
+    aliases: u64
+) -> HandleState {
     let outcome: HandleState = match {
         left.tag >= HANDLE_INVALID || right.tag >= HANDLE_INVALID -> handle_invalid(),
         handle_state_eq(left, right) -> left,
         left.tag == HANDLE_PENDING && right.tag == HANDLE_PENDING ->
-            handle_pending(left.alias_mask & right.alias_mask, left.not_zero && right.not_zero, left.not_minus_one && right.not_minus_one),
-        left.tag == HANDLE_LIVE && right.tag == HANDLE_LIVE -> handle_with_tag(HANDLE_LIVE, left.alias_mask & right.alias_mask),
-        left.tag == HANDLE_FAILED && right.tag == HANDLE_FAILED -> handle_with_tag(HANDLE_FAILED, left.alias_mask | right.alias_mask),
-        left.tag == HANDLE_RELEASED && right.tag == HANDLE_RELEASED -> handle_with_tag(HANDLE_RELEASED, left.alias_mask | right.alias_mask),
-        is_terminal_settled(left.tag) && is_terminal_settled(right.tag) -> handle_with_tag(HANDLE_DONE, left.alias_mask | right.alias_mask),
-        left.tag == HANDLE_UNACQUIRED && right.tag == HANDLE_FAILED -> handle_with_tag(HANDLE_FAILED, right.alias_mask),
-        left.tag == HANDLE_FAILED && right.tag == HANDLE_UNACQUIRED -> handle_with_tag(HANDLE_FAILED, left.alias_mask),
-        left.tag == HANDLE_UNACQUIRED && (right.tag == HANDLE_RELEASED || right.tag == HANDLE_DONE) -> handle_with_tag(HANDLE_DONE, right.alias_mask),
-        (left.tag == HANDLE_RELEASED || left.tag == HANDLE_DONE) && right.tag == HANDLE_UNACQUIRED -> handle_with_tag(HANDLE_DONE, left.alias_mask),
+            handle_pending(aliases, left.not_zero && right.not_zero, left.not_minus_one && right.not_minus_one),
+        left.tag == HANDLE_LIVE && right.tag == HANDLE_LIVE -> handle_with_tag(HANDLE_LIVE, aliases),
+        left.tag == HANDLE_FAILED && right.tag == HANDLE_FAILED -> handle_with_tag(HANDLE_FAILED, aliases),
+        left.tag == HANDLE_RELEASED && right.tag == HANDLE_RELEASED -> handle_with_tag(HANDLE_RELEASED, aliases),
+        is_terminal_settled(left.tag) && is_terminal_settled(right.tag) -> handle_with_tag(HANDLE_DONE, aliases),
+        left.tag == HANDLE_UNACQUIRED && right.tag == HANDLE_FAILED -> handle_with_tag(HANDLE_FAILED, aliases),
+        left.tag == HANDLE_FAILED && right.tag == HANDLE_UNACQUIRED -> handle_with_tag(HANDLE_FAILED, aliases),
+        left.tag == HANDLE_UNACQUIRED && (right.tag == HANDLE_RELEASED || right.tag == HANDLE_DONE) -> handle_with_tag(HANDLE_DONE, aliases),
+        (left.tag == HANDLE_RELEASED || left.tag == HANDLE_DONE) && right.tag == HANDLE_UNACQUIRED -> handle_with_tag(HANDLE_DONE, aliases),
         _ -> handle_invalid()
     };
     outcome
@@ -567,7 +582,7 @@ public data AliasFlowEdge [copy] {
 
 data AliasExpandResult [copy] {
     tail_index: u64;
-    alias_mask: u64;
+    ok: bool8;
 }
 
 machine edges_sorted_by_source(
@@ -590,27 +605,42 @@ machine edges_sorted_by_source(
 
 // Mirrors `file_handle_release.rs::collect_handle_aliases_worklist`:
 // propagates aliases of `seed_value` across `sorted_edges` (sorted by `source_value`)
-// using binary-search lower bound + worklist BFS, returning the 64-bit alias mask
-// (failing closed to `0u64` if `sorted_edges` is unsorted or `seed_value >= 64`).
+// using binary-search lower bounds and a caller-sized queue. Only a
+// successful traversal publishes a complete membership map.
 public machine collect_handle_aliases_sorted_worklist(
     seed_value: u64,
-    sorted_edges: @[AliasFlowEdge]
-) -> u64 {
-    let outcome: u64 = match seed_value < 64u64 && edges_sorted_by_source(sorted_edges, 0u64) {
-        false -> 0u64,
+    sorted_edges: @[AliasFlowEdge],
+    members: @mutable [bool8],
+    worklist: @mutable [u64]
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match seed_value < members.length && worklist.length > 0u64 && edges_sorted_by_source(sorted_edges, 0u64) {
+        false -> false,
         true -> {
-            let initial_mask: u64 = 1u64 << seed_value;
-            match sorted_edges.length == 0u64 {
-                true -> initial_mask,
-                false -> {
-                    mutable worklist: [u64; 64];
-                    worklist[0u64] = seed_value;
-                    bfs_aliases(sorted_edges, @mutable worklist[..], 0u64, 1u64, initial_mask)
-                }
-            }
+            clear_members(members, 0u64);
+            members[seed_value] = true;
+            worklist[0u64] = seed_value;
+            bfs_aliases(sorted_edges, worklist, 0u64, 1u64, members)
         }
     };
     outcome
+
+    machine clear_members(
+        members: @mutable [bool8],
+        index: u64
+    )
+        requires index <= members.length
+        terminates by members.length - index
+    {
+        match index < members.length {
+            false -> {},
+            true -> {
+                members[index] = false;
+                clear_members(members, index + 1u64)
+            }
+        };
+    }
 
     machine lower_bound_source_span(
         edges: @[AliasFlowEdge],
@@ -655,26 +685,29 @@ public machine collect_handle_aliases_sorted_worklist(
         edge_index: u64,
         worklist: @mutable [u64],
         tail_index: u64,
-        alias_mask: u64
+        members: @mutable [bool8]
     ) -> AliasExpandResult
         requires edge_index <= edges.length && tail_index <= worklist.length
         ensures result.tail_index <= worklist.length
         terminates by edges.length - edge_index
     {
         let outcome: AliasExpandResult = match edge_index < edges.length {
-            false -> AliasExpandResult { tail_index: tail_index, alias_mask: alias_mask },
+            false -> AliasExpandResult { tail_index: tail_index, ok: true },
             true -> {
                 let edge: AliasFlowEdge = edges[edge_index];
                 match edge.source_value != source_value {
-                    true -> AliasExpandResult { tail_index: tail_index, alias_mask: alias_mask },
+                    true -> AliasExpandResult { tail_index: tail_index, ok: true },
                     false -> {
                         let target: u64 = edge.target_value;
-                        match target < 64u64 && (alias_mask & (1u64 << target)) == 0u64 && tail_index < worklist.length {
-                            true -> {
+                        match {
+                            target >= members.length -> AliasExpandResult { tail_index: tail_index, ok: false },
+                            members[target] -> expand_matching_edges(edges, source_value, edge_index + 1u64, worklist, tail_index, members),
+                            tail_index >= worklist.length -> AliasExpandResult { tail_index: tail_index, ok: false },
+                            _ -> {
+                                members[target] = true;
                                 worklist[tail_index] = target;
-                                expand_matching_edges(edges, source_value, edge_index + 1u64, worklist, tail_index + 1u64, alias_mask | (1u64 << target))
-                            },
-                            false -> expand_matching_edges(edges, source_value, edge_index + 1u64, worklist, tail_index, alias_mask)
+                                expand_matching_edges(edges, source_value, edge_index + 1u64, worklist, tail_index + 1u64, members)
+                            }
                         }
                     }
                 }
@@ -688,21 +721,21 @@ public machine collect_handle_aliases_sorted_worklist(
         worklist: @mutable [u64],
         head_index: u64,
         tail_index: u64,
-        alias_mask: u64
-    ) -> u64
+        members: @mutable [bool8]
+    ) -> bool8
         requires head_index <= tail_index && tail_index <= worklist.length
         terminates by worklist.length - head_index
     {
-        let outcome: u64 = match head_index < tail_index {
-            false -> alias_mask,
+        let outcome: bool8 = match head_index < tail_index {
+            false -> true,
             true -> {
                 let source_value: u64 = worklist[head_index];
                 let start_index: u64 = lower_bound_source_span(edges, source_value, 0u64, edges.length);
-                let step: AliasExpandResult = expand_matching_edges(edges, source_value, start_index, worklist, tail_index, alias_mask);
+                let step: AliasExpandResult = expand_matching_edges(edges, source_value, start_index, worklist, tail_index, members);
                 let next_head: u64 = head_index + 1u64;
-                match next_head <= step.tail_index {
-                    true -> bfs_aliases(edges, worklist, next_head, step.tail_index, step.alias_mask),
-                    false -> step.alias_mask
+                match step.ok && next_head <= step.tail_index {
+                    true -> bfs_aliases(edges, worklist, next_head, step.tail_index, members),
+                    false -> false
                 }
             }
         };
@@ -797,8 +830,6 @@ public const HVER_ERR_UNVERIFIED_RELEASE: u8 = 14u8;
 public const HVER_ERR_STEP_LIMIT: u8 = 15u8;
 public const HVER_ERR_BAD_TARGET: u8 = 16u8;
 public const HVER_ERR_UNEXPECTED_RELEASE_ARGS: u8 = 17u8;
-
-public const MAX_HANDLE_VALUE_SLOTS: u64 = 64u64;
 
 public data HandleBoundaryDecl [copy] {
     boundary_id: u64;
@@ -1491,9 +1522,9 @@ public machine refine_handle_equality_typed(
     is_minus_one: bool8,
     is_equal: bool8
 ) -> HandleState {
-    let outcome: HandleState = match
-    state.tag > HANDLE_INVALID {
-        true -> handle_invalid(), false -> {
+    let outcome: HandleState = match state.tag > HANDLE_INVALID {
+        true -> handle_invalid(),
+        false -> {
             match state.tag != HANDLE_PENDING {
                 true -> state,
                 false -> {
@@ -1510,8 +1541,7 @@ public machine refine_handle_equality_typed(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -1522,9 +1552,9 @@ public machine refine_handle_lt(
     const_value: i64,
     is_lt: bool8
 ) -> HandleState {
-    let outcome: HandleState = match
-    state.tag > HANDLE_INVALID {
-        true -> handle_invalid(), false -> {
+    let outcome: HandleState = match state.tag > HANDLE_INVALID {
+        true -> handle_invalid(),
+        false -> {
             match state.tag != HANDLE_PENDING {
                 true -> state,
                 false -> {
@@ -1544,8 +1574,7 @@ public machine refine_handle_lt(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -1556,9 +1585,9 @@ public machine refine_handle_le(
     const_value: i64,
     is_le: bool8
 ) -> HandleState {
-    let outcome: HandleState = match
-    state.tag > HANDLE_INVALID {
-        true -> handle_invalid(), false -> {
+    let outcome: HandleState = match state.tag > HANDLE_INVALID {
+        true -> handle_invalid(),
+        false -> {
             match state.tag != HANDLE_PENDING {
                 true -> state,
                 false -> {
@@ -1581,18 +1610,104 @@ public machine refine_handle_le(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
+// Immutable alias bitmaps live in caller storage. Handle copies share a row
+// until a view, parameter transfer, or control-flow join changes membership.
+// Row zero denotes the empty set. Scratch exhaustion invalidates the proof.
+data AliasStorage [copy] {
+    value_count: u64;
+    stride: u64;
+    used: u64;
+    failed: bool8;
+}
+
+machine alias_word(
+    words: @[u64],
+    base: u64,
+    index: u64
+) -> u64 {
+    transition base > 0u64 && base < words.length && index < words.length - base {
+        true -> words[base + index],
+        false -> 0u64
+    }
+}
+
+machine update_aliases(
+    storage: @mutable AliasStorage,
+    words: @mutable [u64],
+    left: u64,
+    right: u64,
+    intersect: bool8,
+    added_value: u64
+) -> u64 {
+    let base: u64 = storage.used;
+    let stride: u64 = storage.stride;
+    let outcome: u64 = match base > words.length || stride > words.length - base || (added_value != CFG_NO_VALUE && added_value >= storage.value_count) {
+        true -> {
+            storage.failed = true;
+            0u64
+        },
+        false -> {
+            let changed: bool8 = merge_words(words, base, stride, left, right, intersect, added_value, 0u64, false);
+            match changed {
+                false -> left,
+                true -> {
+                    storage.used = base + stride;
+                    base
+                }
+            }
+        }
+    };
+    outcome
+
+    machine merge_words(
+        words: @mutable [u64],
+        base: u64,
+        stride: u64,
+        left: u64,
+        right: u64,
+        intersect: bool8,
+        added_value: u64,
+        index: u64,
+        changed: bool8
+    ) -> bool8
+        requires base <= words.length && stride <= words.length - base && index <= stride
+        terminates by stride - index
+    {
+        let outcome: bool8 = match index < stride {
+            false -> changed,
+            true -> {
+                let previous: u64 = alias_word(@words[..], left, index);
+                let incoming: u64 = alias_word(@words[..], right, index);
+                let merged: u64 = match intersect {
+                    true -> previous & incoming,
+                    false -> previous | incoming
+                };
+                let next: u64 = match added_value != CFG_NO_VALUE && index == added_value / 64u64 {
+                    true -> merged | (1u64 << (added_value % 64u64)),
+                    false -> merged
+                };
+                words[base + index] = next;
+                merge_words(words, base, stride, left, right, intersect, added_value, index + 1u64, changed || next != previous)
+            }
+        };
+        outcome
+    }
+}
+
 machine handle_state_contains(
+    storage: @AliasStorage,
+    words: @[u64],
     state: HandleState,
     value_id: u64
 ) -> bool8 {
-    transition state.tag == HANDLE_UNACQUIRED || state.tag >= HANDLE_INVALID || value_id >= MAX_HANDLE_VALUE_SLOTS {
+    let word: u64 = alias_word(words, state.alias_mask, value_id / 64u64);
+    transition state.tag == HANDLE_UNACQUIRED || state.tag >= HANDLE_INVALID || value_id >= storage.value_count {
         true -> false,
-        false -> (state.alias_mask & (1u64 << value_id)) != 0u64
+        false -> (word & (1u64 << (value_id % 64u64))) != 0u64
     }
 }
 
@@ -1751,7 +1866,7 @@ machine proves_bit_clear_step(
                     }
                 },
                 false -> {
-                    match depth > 8u8 || value_id >= MAX_HANDLE_VALUE_SLOTS || value_id >= bits_clear.length {
+                    match depth > 8u8 || value_id >= bits_clear.length {
                         true ->
                             proves_bit_clear_step(
                                 operations,
@@ -1965,14 +2080,14 @@ machine record_and_zero_fact_into(
                     let right_definition: u64 = find_value_def(operations, definition_operation.right_id, 0u64);
                     let left_definition: u64 = find_value_def(operations, definition_operation.left_id, 0u64);
                     let right_is_u64_const: bool8 = right_definition < operations.length && operations[right_definition].kind == CFG_OP_CONST_INT
-                        && !operations[right_definition].const_is_signed && definition_operation.left_id < bits_clear.length && definition_operation.left_id < MAX_HANDLE_VALUE_SLOTS;
+                        && !operations[right_definition].const_is_signed && definition_operation.left_id < bits_clear.length;
                     match right_is_u64_const {
                         true -> {
                             bits_clear[definition_operation.left_id] = bits_clear[definition_operation.left_id] | operations[right_definition].const_u64;
                         },
                         false -> {
                             let left_is_u64_const: bool8 = left_definition < operations.length && operations[left_definition].kind == CFG_OP_CONST_INT
-                                && !operations[left_definition].const_is_signed && definition_operation.right_id < bits_clear.length && definition_operation.right_id < MAX_HANDLE_VALUE_SLOTS;
+                                && !operations[left_definition].const_is_signed && definition_operation.right_id < bits_clear.length;
                             match left_is_u64_const {
                                 true -> {
                                     bits_clear[definition_operation.right_id] = bits_clear[definition_operation.right_id] | operations[left_definition].const_u64;
@@ -1988,6 +2103,8 @@ machine record_and_zero_fact_into(
 }
 
 machine refine_condition_into(
+    ledger: @mutable AliasStorage,
+    alias_words: @mutable [u64],
     operations: @[CfgHandleOp],
     acq_metadata: @[AcquireSiteInfo],
     acq_count: u64,
@@ -2010,7 +2127,18 @@ machine refine_condition_into(
                     let definition_operation: CfgHandleOp = operations[definition_index];
                     match {
                         definition_operation.kind == CFG_OP_BOOL_NOT ->
-                            refine_condition_into(operations, acq_metadata, acq_count, handles, bits_clear, definition_operation.left_id, !truth, depth + 1u8),
+                            refine_condition_into(
+                                ledger,
+                                alias_words,
+                                operations,
+                                acq_metadata,
+                                acq_count,
+                                handles,
+                                bits_clear,
+                                definition_operation.left_id,
+                                !truth,
+                                depth + 1u8
+                            ),
                         definition_operation.kind == CFG_OP_BOOL_EQ -> {
                             let left_definition: u64 = find_value_def(operations, definition_operation.left_id, 0u64);
                             let right_definition: u64 = find_value_def(operations, definition_operation.right_id, 0u64);
@@ -2018,6 +2146,8 @@ machine refine_condition_into(
                             match left_is_bool_const {
                                 true ->
                                     refine_condition_into(
+                                        ledger,
+                                        alias_words,
                                         operations,
                                         acq_metadata,
                                         acq_count,
@@ -2032,6 +2162,8 @@ machine refine_condition_into(
                                     match right_is_bool_const {
                                         true ->
                                             refine_condition_into(
+                                                ledger,
+                                                alias_words,
                                                 operations,
                                                 acq_metadata,
                                                 acq_count,
@@ -2060,20 +2192,86 @@ machine refine_condition_into(
                                 definition_operation.left_id,
                                 definition_operation.right_id
                             );
-                            refine_eq_all(acq_metadata, acq_count, handles, definition_operation.left_id, right_zero, right_neg1, truth, 0u64);
-                            refine_eq_all(acq_metadata, acq_count, handles, definition_operation.right_id, left_zero, left_neg1, truth, 0u64);
+                            refine_eq_all(
+                                ledger,
+                                alias_words,
+                                acq_metadata,
+                                acq_count,
+                                handles,
+                                definition_operation.left_id,
+                                right_zero,
+                                right_neg1,
+                                truth,
+                                0u64
+                            );
+                            refine_eq_all(
+                                ledger,
+                                alias_words,
+                                acq_metadata,
+                                acq_count,
+                                handles,
+                                definition_operation.right_id,
+                                left_zero,
+                                left_neg1,
+                                truth,
+                                0u64
+                            );
                         },
                         definition_operation.kind == CFG_OP_INT_LT -> {
                             let left_definition: u64 = find_value_def(operations, definition_operation.left_id, 0u64);
                             let right_definition: u64 = find_value_def(operations, definition_operation.right_id, 0u64);
-                            maybe_refine_lt(operations, acq_metadata, acq_count, handles, right_definition, definition_operation.left_id, false, truth);
-                            maybe_refine_lt(operations, acq_metadata, acq_count, handles, left_definition, definition_operation.right_id, true, truth);
+                            maybe_refine_lt(
+                                ledger,
+                                alias_words,
+                                operations,
+                                acq_metadata,
+                                acq_count,
+                                handles,
+                                right_definition,
+                                definition_operation.left_id,
+                                false,
+                                truth
+                            );
+                            maybe_refine_lt(
+                                ledger,
+                                alias_words,
+                                operations,
+                                acq_metadata,
+                                acq_count,
+                                handles,
+                                left_definition,
+                                definition_operation.right_id,
+                                true,
+                                truth
+                            );
                         },
                         definition_operation.kind == CFG_OP_INT_LE -> {
                             let left_definition: u64 = find_value_def(operations, definition_operation.left_id, 0u64);
                             let right_definition: u64 = find_value_def(operations, definition_operation.right_id, 0u64);
-                            maybe_refine_le(operations, acq_metadata, acq_count, handles, left_definition, definition_operation.right_id, true, truth);
-                            maybe_refine_le(operations, acq_metadata, acq_count, handles, right_definition, definition_operation.left_id, false, truth);
+                            maybe_refine_le(
+                                ledger,
+                                alias_words,
+                                operations,
+                                acq_metadata,
+                                acq_count,
+                                handles,
+                                left_definition,
+                                definition_operation.right_id,
+                                true,
+                                truth
+                            );
+                            maybe_refine_le(
+                                ledger,
+                                alias_words,
+                                operations,
+                                acq_metadata,
+                                acq_count,
+                                handles,
+                                right_definition,
+                                definition_operation.left_id,
+                                false,
+                                truth
+                            );
                         },
                         definition_operation.kind <= CFG_OP_OTHER_USE -> {},
                         definition_operation.kind > CFG_OP_OTHER_USE -> {}
@@ -2104,6 +2302,8 @@ machine refine_condition_into(
     }
 
     machine maybe_refine_lt(
+        ledger: @mutable AliasStorage,
+        alias_words: @mutable [u64],
         all_operations: @[CfgHandleOp],
         meta: @[AcquireSiteInfo],
         count: u64,
@@ -2116,12 +2316,26 @@ machine refine_condition_into(
         requires count <= meta.length && count <= st_handles.length
     {
         transition const_definition < all_operations.length && all_operations[const_definition].kind == CFG_OP_CONST_INT && all_operations[const_definition].const_is_signed {
-            true -> refine_lt_all(meta, count, st_handles, candidate_id, const_on_left, all_operations[const_definition].const_i64, is_lt, 0u64),
+            true ->
+                refine_lt_all(
+                    ledger,
+                    alias_words,
+                    meta,
+                    count,
+                    st_handles,
+                    candidate_id,
+                    const_on_left,
+                    all_operations[const_definition].const_i64,
+                    is_lt,
+                    0u64
+                ),
             false -> {}
         }
     }
 
     machine maybe_refine_le(
+        ledger: @mutable AliasStorage,
+        alias_words: @mutable [u64],
         all_operations: @[CfgHandleOp],
         meta: @[AcquireSiteInfo],
         count: u64,
@@ -2134,12 +2348,26 @@ machine refine_condition_into(
         requires count <= meta.length && count <= st_handles.length
     {
         transition const_definition < all_operations.length && all_operations[const_definition].kind == CFG_OP_CONST_INT && all_operations[const_definition].const_is_signed {
-            true -> refine_le_all(meta, count, st_handles, candidate_id, const_on_left, all_operations[const_definition].const_i64, is_le, 0u64),
+            true ->
+                refine_le_all(
+                    ledger,
+                    alias_words,
+                    meta,
+                    count,
+                    st_handles,
+                    candidate_id,
+                    const_on_left,
+                    all_operations[const_definition].const_i64,
+                    is_le,
+                    0u64
+                ),
             false -> {}
         }
     }
 
     machine refine_eq_all(
+        ledger: @mutable AliasStorage,
+        alias_words: @mutable [u64],
         meta: @[AcquireSiteInfo],
         count: u64,
         st_handles: @mutable [HandleState],
@@ -2156,16 +2384,18 @@ machine refine_condition_into(
             false -> {},
             true -> {
                 let current: HandleState = st_handles[index];
-                st_handles[index] = match handle_state_contains(current, candidate_id) {
+                st_handles[index] = match handle_state_contains(ledger, @alias_words[..], current, candidate_id) {
                     true -> refine_handle_equality_typed(current, meta[index].handle_kind, is_zero, is_minus_one, is_equal),
                     false -> current
                 };
-                refine_eq_all(meta, count, st_handles, candidate_id, is_zero, is_minus_one, is_equal, index + 1u64)
+                refine_eq_all(ledger, alias_words, meta, count, st_handles, candidate_id, is_zero, is_minus_one, is_equal, index + 1u64)
             }
         };
     }
 
     machine refine_lt_all(
+        ledger: @mutable AliasStorage,
+        alias_words: @mutable [u64],
         meta: @[AcquireSiteInfo],
         count: u64,
         st_handles: @mutable [HandleState],
@@ -2182,16 +2412,18 @@ machine refine_condition_into(
             false -> {},
             true -> {
                 let current: HandleState = st_handles[index];
-                st_handles[index] = match handle_state_contains(current, candidate_id) {
+                st_handles[index] = match handle_state_contains(ledger, @alias_words[..], current, candidate_id) {
                     true -> refine_handle_lt(current, meta[index].handle_kind, const_on_left, const_value, is_lt),
                     false -> current
                 };
-                refine_lt_all(meta, count, st_handles, candidate_id, const_on_left, const_value, is_lt, index + 1u64)
+                refine_lt_all(ledger, alias_words, meta, count, st_handles, candidate_id, const_on_left, const_value, is_lt, index + 1u64)
             }
         };
     }
 
     machine refine_le_all(
+        ledger: @mutable AliasStorage,
+        alias_words: @mutable [u64],
         meta: @[AcquireSiteInfo],
         count: u64,
         st_handles: @mutable [HandleState],
@@ -2208,11 +2440,11 @@ machine refine_condition_into(
             false -> {},
             true -> {
                 let current: HandleState = st_handles[index];
-                st_handles[index] = match handle_state_contains(current, candidate_id) {
+                st_handles[index] = match handle_state_contains(ledger, @alias_words[..], current, candidate_id) {
                     true -> refine_handle_le(current, meta[index].handle_kind, const_on_left, const_value, is_le),
                     false -> current
                 };
-                refine_le_all(meta, count, st_handles, candidate_id, const_on_left, const_value, is_le, index + 1u64)
+                refine_le_all(ledger, alias_words, meta, count, st_handles, candidate_id, const_on_left, const_value, is_le, index + 1u64)
             }
         };
     }
@@ -2389,7 +2621,7 @@ machine find_acquire_slot(
 //   `>= blocks.length * value_count`, `block_visited` of length `>= blocks.length`,
 //   `worklist` of length `>= blocks.length * 16 + 64`, `release_seen` of length
 //   `>= ops.length`, and scratch arrays sized `>= acq_count` / `>= value_count`).
-// - Fails closed on unknown op/terminator tags, buffer shortfalls, values `>= 64`,
+// - Fails closed on unknown op/terminator tags, buffer shortfalls, invalid value IDs,
 //   unproved `FILE_FLAG_DELETE_ON_CLOSE`, double/ambiguous/non-live releases,
 //   use-after-release, escaped handles, leaked handles, invalid handles, or
 //   unreached target release sites.
@@ -2411,15 +2643,26 @@ public machine verify_cfg_file_handle_releases(
     cur_bools: @mutable [u8],
     edge_handles: @mutable [HandleState],
     edge_bits: @mutable [u64],
-    edge_bools: @mutable [u8]
+    edge_bools: @mutable [u8],
+    alias_words: @mutable [u64]
 ) -> CfgVerifyResult {
+    let extra_word: u64 = match value_count % 64u64 == 0u64 {
+        true -> 0u64,
+        false -> 1u64
+    };
+    mutable ledger: AliasStorage = AliasStorage {
+        value_count: value_count,
+        stride: value_count / 64u64 + extra_word,
+        used: 1u64,
+        failed: false
+    };
     let outcome: CfgVerifyResult = match blocks.length == 0u64 {
         true -> verify_cfg_file_handle_releases_error(HVER_ERR_EMPTY_CFG, 0u64, 0u64, 0u64),
         false -> {
             match entry_block >= blocks.length {
                 true -> verify_cfg_file_handle_releases_error(HVER_ERR_BAD_TARGET, 0u64, entry_block, 0u64),
                 false -> {
-                    match value_count > MAX_HANDLE_VALUE_SLOTS {
+                    match value_count == CFG_NO_VALUE {
                         true -> verify_cfg_file_handle_releases_error(HVER_ERR_VALUE_OUT_OF_RANGE, 0u64, 0u64, 0u64),
                         false -> {
                             let counted: MechanismCollectResult = count_acquire_and_release_ops(
@@ -2468,6 +2711,8 @@ public machine verify_cfg_file_handle_releases(
                                                             block_visited[entry_block] = true;
                                                             worklist[0u64] = entry_block;
                                                             let loop_status: CfgVerifyResult = run_worklist(
+                                                                @mutable ledger,
+                                                                alias_words,
                                                                 blocks,
                                                                 ops,
                                                                 value_count,
@@ -2491,9 +2736,11 @@ public machine verify_cfg_file_handle_releases(
                                                                 edge_bits,
                                                                 edge_bools
                                                             );
-                                                            match loop_status.status != HVER_OK {
-                                                                true -> loop_status,
-                                                                false -> {
+                                                            match {
+                                                                ledger.failed ->
+                                                                    verify_cfg_file_handle_releases_error(HVER_ERR_BUFFER_TOO_SMALL, acq_count, 0u64, 0u64),
+                                                                loop_status.status != HVER_OK -> loop_status,
+                                                                _ -> {
                                                                     let verified: u64 = count_true_bools(@release_seen[..], 0u64, 0u64);
                                                                     match verified == target_release_count {
                                                                         true ->
@@ -2839,6 +3086,8 @@ public machine verify_cfg_file_handle_releases(
     }
 
     machine add_param_alias(
+        ledger: @mutable AliasStorage,
+        alias_words: @mutable [u64],
         handles: @mutable [HandleState],
         acq_count: u64,
         bits_clear: @mutable [u64],
@@ -2849,9 +3098,12 @@ public machine verify_cfg_file_handle_releases(
         requires acq_count <= handles.length && index <= acq_count
         terminates by acq_count - index
     {
-        match argument_id == CFG_NO_VALUE || parameter_id == CFG_NO_VALUE || argument_id >= MAX_HANDLE_VALUE_SLOTS || parameter_id >= MAX_HANDLE_VALUE_SLOTS {
-            true -> {},
-            false -> {
+        match {
+            argument_id == CFG_NO_VALUE && parameter_id == CFG_NO_VALUE -> {},
+            argument_id >= ledger.value_count || parameter_id >= ledger.value_count -> {
+                ledger.failed = true;
+            },
+            _ -> {
                 match index < acq_count {
                     false -> {
                         match argument_id < bits_clear.length && parameter_id < bits_clear.length {
@@ -2863,17 +3115,17 @@ public machine verify_cfg_file_handle_releases(
                     },
                     true -> {
                         let current: HandleState = handles[index];
-                        handles[index] = match handle_state_contains(current, argument_id) {
+                        handles[index] = match handle_state_contains(ledger, @alias_words[..], current, argument_id) {
                             true ->
                                 HandleState {
                                     tag: current.tag,
-                                    alias_mask: current.alias_mask | (1u64 << parameter_id),
+                                    alias_mask: update_aliases(ledger, alias_words, current.alias_mask, 0u64, false, parameter_id),
                                     not_zero: current.not_zero,
                                     not_minus_one: current.not_minus_one
                                 },
                             false -> current
                         };
-                        add_param_alias(handles, acq_count, bits_clear, argument_id, parameter_id, index + 1u64)
+                        add_param_alias(ledger, alias_words, handles, acq_count, bits_clear, argument_id, parameter_id, index + 1u64)
                     }
                 }
             }
@@ -2881,6 +3133,8 @@ public machine verify_cfg_file_handle_releases(
     }
 
     machine merge_into_block(
+        ledger: @mutable AliasStorage,
+        alias_words: @mutable [u64],
         target_block: u64,
         acq_count: u64,
         val_count: u64,
@@ -2903,7 +3157,7 @@ public machine verify_cfg_file_handle_releases(
                 true
             },
             false -> {
-                let changed_handles: bool8 = join_handles(handles_slab, target_block, acq_count, in_handles, 0u64, false);
+                let changed_handles: bool8 = join_handles(ledger, alias_words, handles_slab, target_block, acq_count, in_handles, 0u64, false);
                 let changed_bits: bool8 = join_bits(bits_slab, target_block, val_count, in_bits, 0u64, false);
                 let changed_bools: bool8 = join_bools(bools_slab, target_block, val_count, in_bools, 0u64, false);
                 changed_handles || changed_bits || changed_bools
@@ -3023,6 +3277,8 @@ public machine verify_cfg_file_handle_releases(
         }
 
         machine join_handles(
+            ledger: @mutable AliasStorage,
+            alias_words: @mutable [u64],
             slab: @mutable [HandleState],
             blk: u64,
             count: u64,
@@ -3041,7 +3297,10 @@ public machine verify_cfg_file_handle_releases(
                         false -> changed,
                         true -> {
                             let existing: HandleState = slab[base + index];
-                            let joined: HandleState = handle_state_join(existing, source[index]);
+                            let incoming: HandleState = source[index];
+                            let intersection: bool8 = existing.tag == incoming.tag && (existing.tag == HANDLE_LIVE || existing.tag == HANDLE_PENDING);
+                            let combined: u64 = update_aliases(ledger, alias_words, existing.alias_mask, incoming.alias_mask, intersection, CFG_NO_VALUE);
+                            let joined: HandleState = join_handle_metadata(existing, incoming, combined);
                             match !handle_state_eq(existing, joined) {
                                 true -> {
                                     slab[base + index] = joined;
@@ -3051,7 +3310,7 @@ public machine verify_cfg_file_handle_releases(
                             }
                         }
                     };
-                    join_handles(slab, blk, count, source, index + 1u64, next_changed)
+                    join_handles(ledger, alias_words, slab, blk, count, source, index + 1u64, next_changed)
                 }
             };
             outcome
@@ -3145,6 +3404,8 @@ public machine verify_cfg_file_handle_releases(
     }
 
     machine push_edge(
+        ledger: @mutable AliasStorage,
+        alias_words: @mutable [u64],
         all_blocks: @[CfgHandleBlock],
         target_block: u64,
         argument_id: u64,
@@ -3167,8 +3428,10 @@ public machine verify_cfg_file_handle_releases(
             false -> tail,
             true -> {
                 let parameter_id: u64 = all_blocks[target_block].param_id;
-                add_param_alias(in_handles, acq_count, in_bits, argument_id, parameter_id, 0u64);
+                add_param_alias(ledger, alias_words, in_handles, acq_count, in_bits, argument_id, parameter_id, 0u64);
                 let changed: bool8 = merge_into_block(
+                    ledger,
+                    alias_words,
                     target_block,
                     acq_count,
                     val_count,
@@ -3193,6 +3456,8 @@ public machine verify_cfg_file_handle_releases(
     }
 
     machine find_unique_matching_handle(
+        ledger: @mutable AliasStorage,
+        alias_words: @mutable [u64],
         handles: @[HandleState],
         acq_count: u64,
         value_id: u64,
@@ -3217,9 +3482,9 @@ public machine verify_cfg_file_handle_releases(
                 }
             },
             true -> {
-                match handle_state_contains(handles[index], value_id) {
-                    true -> find_unique_matching_handle(handles, acq_count, value_id, index + 1u64, index, found_count + 1u64),
-                    false -> find_unique_matching_handle(handles, acq_count, value_id, index + 1u64, found_slot, found_count)
+                match handle_state_contains(ledger, @alias_words[..], handles[index], value_id) {
+                    true -> find_unique_matching_handle(ledger, alias_words, handles, acq_count, value_id, index + 1u64, index, found_count + 1u64),
+                    false -> find_unique_matching_handle(ledger, alias_words, handles, acq_count, value_id, index + 1u64, found_slot, found_count)
                 }
             }
         };
@@ -3227,6 +3492,8 @@ public machine verify_cfg_file_handle_releases(
     }
 
     machine check_op_view(
+        ledger: @mutable AliasStorage,
+        alias_words: @mutable [u64],
         handles: @mutable [HandleState],
         acq_count: u64,
         operand_id: u64,
@@ -3242,29 +3509,29 @@ public machine verify_cfg_file_handle_releases(
             false -> HVER_OK,
             true -> {
                 let current: HandleState = handles[index];
-                match !handle_state_contains(current, operand_id) {
-                    true -> check_op_view(handles, acq_count, operand_id, operand_bits, result_id, result_bits, index + 1u64),
+                match !handle_state_contains(ledger, @alias_words[..], current, operand_id) {
+                    true -> check_op_view(ledger, alias_words, handles, acq_count, operand_id, operand_bits, result_id, result_bits, index + 1u64),
                     false -> {
                         match is_handle_released_or_done(current.tag) {
                             true -> HVER_ERR_USE_AFTER_RELEASE,
                             false -> {
-                                match operand_bits != result_bits || result_id >= MAX_HANDLE_VALUE_SLOTS {
+                                match operand_bits != result_bits || result_id >= ledger.value_count {
                                     true -> {
                                         handles[index] = handle_invalid();
-                                        check_op_view(handles, acq_count, operand_id, operand_bits, result_id, result_bits, index + 1u64)
+                                        check_op_view(ledger, alias_words, handles, acq_count, operand_id, operand_bits, result_id, result_bits, index + 1u64)
                                     },
                                     false -> {
                                         handles[index] = match current.tag == HANDLE_PENDING || current.tag == HANDLE_LIVE || current.tag == HANDLE_FAILED {
                                             true ->
                                                 HandleState {
                                                     tag: current.tag,
-                                                    alias_mask: current.alias_mask | (1u64 << result_id),
+                                                    alias_mask: update_aliases(ledger, alias_words, current.alias_mask, 0u64, false, result_id),
                                                     not_zero: current.not_zero,
                                                     not_minus_one: current.not_minus_one
                                                 },
                                             false -> handle_invalid()
                                         };
-                                        check_op_view(handles, acq_count, operand_id, operand_bits, result_id, result_bits, index + 1u64)
+                                        check_op_view(ledger, alias_words, handles, acq_count, operand_id, operand_bits, result_id, result_bits, index + 1u64)
                                     }
                                 }
                             }
@@ -3277,6 +3544,8 @@ public machine verify_cfg_file_handle_releases(
     }
 
     machine check_op_compare(
+        ledger: @mutable AliasStorage,
+        alias_words: @mutable [u64],
         handles: @[HandleState],
         acq_count: u64,
         left_id: u64,
@@ -3290,9 +3559,14 @@ public machine verify_cfg_file_handle_releases(
             false -> HVER_OK,
             true -> {
                 let current: HandleState = handles[index];
-                match is_handle_released_or_done(current.tag) && (handle_state_contains(current, left_id) || handle_state_contains(current, right_id)) {
+                match is_handle_released_or_done(current.tag) && (handle_state_contains(ledger, @alias_words[..], current, left_id) || handle_state_contains(
+                        ledger,
+                        @alias_words[..],
+                        current,
+                        right_id
+                    )) {
                     true -> HVER_ERR_USE_AFTER_RELEASE,
-                    false -> check_op_compare(handles, acq_count, left_id, right_id, index + 1u64)
+                    false -> check_op_compare(ledger, alias_words, handles, acq_count, left_id, right_id, index + 1u64)
                 }
             }
         };
@@ -3300,6 +3574,8 @@ public machine verify_cfg_file_handle_releases(
     }
 
     machine check_op_preserve(
+        ledger: @mutable AliasStorage,
+        alias_words: @mutable [u64],
         handles: @mutable [HandleState],
         acq_count: u64,
         first_arg: u64,
@@ -3313,17 +3589,22 @@ public machine verify_cfg_file_handle_releases(
             false -> HVER_OK,
             true -> {
                 let current: HandleState = handles[index];
-                match handle_state_contains(current, first_arg) || handle_state_contains(current, second_arg) {
-                    false -> check_op_preserve(handles, acq_count, first_arg, second_arg, index + 1u64),
+                match handle_state_contains(ledger, @alias_words[..], current, first_arg) || handle_state_contains(
+                        ledger,
+                        @alias_words[..],
+                        current,
+                        second_arg
+                    ) {
+                    false -> check_op_preserve(ledger, alias_words, handles, acq_count, first_arg, second_arg, index + 1u64),
                     true -> {
                         match current.tag == HANDLE_LIVE {
-                            true -> check_op_preserve(handles, acq_count, first_arg, second_arg, index + 1u64),
+                            true -> check_op_preserve(ledger, alias_words, handles, acq_count, first_arg, second_arg, index + 1u64),
                             false -> {
                                 match is_handle_released_or_done(current.tag) {
                                     true -> HVER_ERR_USE_AFTER_RELEASE,
                                     false -> {
                                         handles[index] = handle_invalid();
-                                        check_op_preserve(handles, acq_count, first_arg, second_arg, index + 1u64)
+                                        check_op_preserve(ledger, alias_words, handles, acq_count, first_arg, second_arg, index + 1u64)
                                     }
                                 }
                             }
@@ -3336,6 +3617,8 @@ public machine verify_cfg_file_handle_releases(
     }
 
     machine check_op_other_use(
+        ledger: @mutable AliasStorage,
+        alias_words: @mutable [u64],
         handles: @mutable [HandleState],
         acq_count: u64,
         first_arg: u64,
@@ -3350,14 +3633,19 @@ public machine verify_cfg_file_handle_releases(
             false -> HVER_OK,
             true -> {
                 let current: HandleState = handles[index];
-                match handle_state_contains(current, first_arg) || handle_state_contains(current, second_arg) || handle_state_contains(current, third_arg) {
-                    false -> check_op_other_use(handles, acq_count, first_arg, second_arg, third_arg, index + 1u64),
+                match handle_state_contains(ledger, @alias_words[..], current, first_arg) || handle_state_contains(
+                        ledger,
+                        @alias_words[..],
+                        current,
+                        second_arg
+                    ) || handle_state_contains(ledger, @alias_words[..], current, third_arg) {
+                    false -> check_op_other_use(ledger, alias_words, handles, acq_count, first_arg, second_arg, third_arg, index + 1u64),
                     true -> {
                         match is_handle_released_or_done(current.tag) {
                             true -> HVER_ERR_USE_AFTER_RELEASE,
                             false -> {
                                 handles[index] = handle_invalid();
-                                check_op_other_use(handles, acq_count, first_arg, second_arg, third_arg, index + 1u64)
+                                check_op_other_use(ledger, alias_words, handles, acq_count, first_arg, second_arg, third_arg, index + 1u64)
                             }
                         }
                     }
@@ -3368,6 +3656,8 @@ public machine verify_cfg_file_handle_releases(
     }
 
     machine check_return_handles(
+        ledger: @mutable AliasStorage,
+        alias_words: @mutable [u64],
         handles: @[HandleState],
         acq_count: u64,
         check_return_value: bool8,
@@ -3381,7 +3671,7 @@ public machine verify_cfg_file_handle_releases(
             false -> HVER_OK,
             true -> {
                 let current: HandleState = handles[index];
-                match check_return_value && handle_state_contains(current, return_value) {
+                match check_return_value && handle_state_contains(ledger, @alias_words[..], current, return_value) {
                     true -> HVER_ERR_ESCAPED_HANDLE,
                     false -> {
                         match current.tag == HANDLE_LIVE || current.tag == HANDLE_PENDING {
@@ -3389,7 +3679,7 @@ public machine verify_cfg_file_handle_releases(
                             false -> {
                                 match current.tag == HANDLE_INVALID || current.tag > HANDLE_INVALID {
                                     true -> HVER_ERR_HANDLE_INVALID,
-                                    false -> check_return_handles(handles, acq_count, check_return_value, return_value, index + 1u64)
+                                    false -> check_return_handles(ledger, alias_words, handles, acq_count, check_return_value, return_value, index + 1u64)
                                 }
                             }
                         }
@@ -3401,6 +3691,8 @@ public machine verify_cfg_file_handle_releases(
     }
 
     machine check_invoke_no_normal_handles(
+        ledger: @mutable AliasStorage,
+        alias_words: @mutable [u64],
         handles: @[HandleState],
         acq_count: u64,
         arg0: u64,
@@ -3414,9 +3706,9 @@ public machine verify_cfg_file_handle_releases(
             false -> HVER_OK,
             true -> {
                 let current: HandleState = handles[index];
-                match handle_state_contains(current, arg0) || handle_state_contains(current, arg1) {
+                match handle_state_contains(ledger, @alias_words[..], current, arg0) || handle_state_contains(ledger, @alias_words[..], current, arg1) {
                     true -> HVER_ERR_ESCAPED_HANDLE,
-                    false -> check_invoke_no_normal_handles(handles, acq_count, arg0, arg1, index + 1u64)
+                    false -> check_invoke_no_normal_handles(ledger, alias_words, handles, acq_count, arg0, arg1, index + 1u64)
                 }
             }
         };
@@ -3424,6 +3716,8 @@ public machine verify_cfg_file_handle_releases(
     }
 
     machine step_block_ops(
+        ledger: @mutable AliasStorage,
+        alias_words: @mutable [u64],
         all_operations: @[CfgHandleOp],
         target_boundary: u64,
         meta: @[AcquireSiteInfo],
@@ -3455,6 +3749,8 @@ public machine verify_cfg_file_handle_releases(
                 match {
                     current_operation.kind == CFG_OP_NOOP ->
                         step_block_ops(
+                            ledger,
+                            alias_words,
                             all_operations,
                             target_boundary,
                             meta,
@@ -3468,6 +3764,8 @@ public machine verify_cfg_file_handle_releases(
                         ),
                     current_operation.kind == CFG_OP_CONST_INT ->
                         step_block_ops(
+                            ledger,
+                            alias_words,
                             all_operations,
                             target_boundary,
                             meta,
@@ -3481,6 +3779,8 @@ public machine verify_cfg_file_handle_releases(
                         ),
                     current_operation.kind == CFG_OP_CONST_BOOL ->
                         step_block_ops(
+                            ledger,
+                            alias_words,
                             all_operations,
                             target_boundary,
                             meta,
@@ -3496,6 +3796,8 @@ public machine verify_cfg_file_handle_releases(
                         match current_operation.boundary_id == target_boundary {
                             false -> {
                                 let status: u8 = check_op_other_use(
+                                    ledger,
+                                    alias_words,
                                     handles,
                                     acq_count,
                                     current_operation.left_id,
@@ -3506,6 +3808,8 @@ public machine verify_cfg_file_handle_releases(
                                 match status == HVER_OK {
                                     true ->
                                         step_block_ops(
+                                            ledger,
+                                            alias_words,
                                             all_operations,
                                             target_boundary,
                                             meta,
@@ -3525,7 +3829,16 @@ public machine verify_cfg_file_handle_releases(
                                     true ->
                                         verify_cfg_file_handle_releases_error(HVER_ERR_UNEXPECTED_RELEASE_ARGS, acq_count, block_index, current_operation.op_id),
                                     false -> {
-                                        let slot: u64 = find_unique_matching_handle(@handles[..], acq_count, current_operation.left_id, 0u64, 0u64, 0u64);
+                                        let slot: u64 = find_unique_matching_handle(
+                                            ledger,
+                                            alias_words,
+                                            @handles[..],
+                                            acq_count,
+                                            current_operation.left_id,
+                                            0u64,
+                                            0u64,
+                                            0u64
+                                        );
                                         match {
                                             slot > acq_count ->
                                                 verify_cfg_file_handle_releases_error(
@@ -3546,6 +3859,8 @@ public machine verify_cfg_file_handle_releases(
                                                 handles[slot] = handle_with_tag(HANDLE_RELEASED, aliases);
                                                 rel_seen[operation_index] = true;
                                                 step_block_ops(
+                                                    ledger,
+                                                    alias_words,
                                                     all_operations,
                                                     target_boundary,
                                                     meta,
@@ -3579,7 +3894,7 @@ public machine verify_cfg_file_handle_releases(
                         }
                     },
                     current_operation.kind == CFG_OP_ACQUIRE -> {
-                        match current_operation.result_id >= MAX_HANDLE_VALUE_SLOTS {
+                        match current_operation.result_id >= ledger.value_count {
                             true -> verify_cfg_file_handle_releases_error(HVER_ERR_VALUE_OUT_OF_RANGE, acq_count, block_index, current_operation.op_id),
                             false -> {
                                 match current_operation.has_flags_value && !proves_bit_clear_in_ops(
@@ -3605,9 +3920,16 @@ public machine verify_cfg_file_handle_releases(
                                                 let existing: HandleState = handles[slot];
                                                 handles[slot] = match existing.tag == HANDLE_LIVE || existing.tag == HANDLE_PENDING {
                                                     true -> handle_invalid(),
-                                                    false -> handle_pending(1u64 << current_operation.result_id, false, false)
+                                                    false ->
+                                                        handle_pending(
+                                                            update_aliases(ledger, alias_words, 0u64, 0u64, false, current_operation.result_id),
+                                                            false,
+                                                            false
+                                                        )
                                                 };
                                                 step_block_ops(
+                                                    ledger,
+                                                    alias_words,
                                                     all_operations,
                                                     target_boundary,
                                                     meta,
@@ -3628,6 +3950,8 @@ public machine verify_cfg_file_handle_releases(
                     },
                     current_operation.kind == CFG_OP_VIEW -> {
                         let status: u8 = check_op_view(
+                            ledger,
+                            alias_words,
                             handles,
                             acq_count,
                             current_operation.left_id,
@@ -3639,6 +3963,8 @@ public machine verify_cfg_file_handle_releases(
                         match status == HVER_OK {
                             true ->
                                 step_block_ops(
+                                    ledger,
+                                    alias_words,
                                     all_operations,
                                     target_boundary,
                                     meta,
@@ -3654,10 +3980,20 @@ public machine verify_cfg_file_handle_releases(
                         }
                     },
                     current_operation.kind == CFG_OP_INT_EQ -> {
-                        let status: u8 = check_op_compare(@handles[..], acq_count, current_operation.left_id, current_operation.right_id, 0u64);
+                        let status: u8 = check_op_compare(
+                            ledger,
+                            alias_words,
+                            @handles[..],
+                            acq_count,
+                            current_operation.left_id,
+                            current_operation.right_id,
+                            0u64
+                        );
                         match status == HVER_OK {
                             true ->
                                 step_block_ops(
+                                    ledger,
+                                    alias_words,
                                     all_operations,
                                     target_boundary,
                                     meta,
@@ -3673,10 +4009,20 @@ public machine verify_cfg_file_handle_releases(
                         }
                     },
                     current_operation.kind == CFG_OP_INT_LT -> {
-                        let status: u8 = check_op_compare(@handles[..], acq_count, current_operation.left_id, current_operation.right_id, 0u64);
+                        let status: u8 = check_op_compare(
+                            ledger,
+                            alias_words,
+                            @handles[..],
+                            acq_count,
+                            current_operation.left_id,
+                            current_operation.right_id,
+                            0u64
+                        );
                         match status == HVER_OK {
                             true ->
                                 step_block_ops(
+                                    ledger,
+                                    alias_words,
                                     all_operations,
                                     target_boundary,
                                     meta,
@@ -3692,10 +4038,20 @@ public machine verify_cfg_file_handle_releases(
                         }
                     },
                     current_operation.kind == CFG_OP_INT_LE -> {
-                        let status: u8 = check_op_compare(@handles[..], acq_count, current_operation.left_id, current_operation.right_id, 0u64);
+                        let status: u8 = check_op_compare(
+                            ledger,
+                            alias_words,
+                            @handles[..],
+                            acq_count,
+                            current_operation.left_id,
+                            current_operation.right_id,
+                            0u64
+                        );
                         match status == HVER_OK {
                             true ->
                                 step_block_ops(
+                                    ledger,
+                                    alias_words,
                                     all_operations,
                                     target_boundary,
                                     meta,
@@ -3711,10 +4067,20 @@ public machine verify_cfg_file_handle_releases(
                         }
                     },
                     current_operation.kind == CFG_OP_PRESERVE -> {
-                        let status: u8 = check_op_preserve(handles, acq_count, current_operation.left_id, current_operation.extra_arg_id, 0u64);
+                        let status: u8 = check_op_preserve(
+                            ledger,
+                            alias_words,
+                            handles,
+                            acq_count,
+                            current_operation.left_id,
+                            current_operation.extra_arg_id,
+                            0u64
+                        );
                         match status == HVER_OK {
                             true ->
                                 step_block_ops(
+                                    ledger,
+                                    alias_words,
                                     all_operations,
                                     target_boundary,
                                     meta,
@@ -3731,6 +4097,8 @@ public machine verify_cfg_file_handle_releases(
                     },
                     current_operation.kind == CFG_OP_BIT_AND -> {
                         let status: u8 = check_op_other_use(
+                            ledger,
+                            alias_words,
                             handles,
                             acq_count,
                             current_operation.left_id,
@@ -3741,6 +4109,8 @@ public machine verify_cfg_file_handle_releases(
                         match status == HVER_OK {
                             true ->
                                 step_block_ops(
+                                    ledger,
+                                    alias_words,
                                     all_operations,
                                     target_boundary,
                                     meta,
@@ -3757,6 +4127,8 @@ public machine verify_cfg_file_handle_releases(
                     },
                     current_operation.kind == CFG_OP_BIT_OR -> {
                         let status: u8 = check_op_other_use(
+                            ledger,
+                            alias_words,
                             handles,
                             acq_count,
                             current_operation.left_id,
@@ -3767,6 +4139,8 @@ public machine verify_cfg_file_handle_releases(
                         match status == HVER_OK {
                             true ->
                                 step_block_ops(
+                                    ledger,
+                                    alias_words,
                                     all_operations,
                                     target_boundary,
                                     meta,
@@ -3783,6 +4157,8 @@ public machine verify_cfg_file_handle_releases(
                     },
                     current_operation.kind == CFG_OP_BOOL_NOT -> {
                         let status: u8 = check_op_other_use(
+                            ledger,
+                            alias_words,
                             handles,
                             acq_count,
                             current_operation.left_id,
@@ -3793,6 +4169,8 @@ public machine verify_cfg_file_handle_releases(
                         match status == HVER_OK {
                             true ->
                                 step_block_ops(
+                                    ledger,
+                                    alias_words,
                                     all_operations,
                                     target_boundary,
                                     meta,
@@ -3809,6 +4187,8 @@ public machine verify_cfg_file_handle_releases(
                     },
                     current_operation.kind == CFG_OP_BOOL_EQ -> {
                         let status: u8 = check_op_other_use(
+                            ledger,
+                            alias_words,
                             handles,
                             acq_count,
                             current_operation.left_id,
@@ -3819,6 +4199,8 @@ public machine verify_cfg_file_handle_releases(
                         match status == HVER_OK {
                             true ->
                                 step_block_ops(
+                                    ledger,
+                                    alias_words,
                                     all_operations,
                                     target_boundary,
                                     meta,
@@ -3835,6 +4217,8 @@ public machine verify_cfg_file_handle_releases(
                     },
                     current_operation.kind == CFG_OP_OTHER_USE -> {
                         let status: u8 = check_op_other_use(
+                            ledger,
+                            alias_words,
                             handles,
                             acq_count,
                             current_operation.left_id,
@@ -3845,6 +4229,8 @@ public machine verify_cfg_file_handle_releases(
                         match status == HVER_OK {
                             true ->
                                 step_block_ops(
+                                    ledger,
+                                    alias_words,
                                     all_operations,
                                     target_boundary,
                                     meta,
@@ -3867,6 +4253,8 @@ public machine verify_cfg_file_handle_releases(
     }
 
     machine run_worklist(
+        ledger: @mutable AliasStorage,
+        alias_words: @mutable [u64],
         all_blocks: @[CfgHandleBlock],
         all_operations: @[CfgHandleOp],
         val_count: u64,
@@ -3938,6 +4326,8 @@ public machine verify_cfg_file_handle_releases(
                                                         load_block_u64s(@bits_slab[..], block_index, val_count, cb, 0u64);
                                                         load_block_u8s(@bools_slab[..], block_index, val_count, cf, 0u64);
                                                         let operation_result: CfgVerifyResult = step_block_ops(
+                                                            ledger,
+                                                            alias_words,
                                                             all_operations,
                                                             target_boundary,
                                                             meta,
@@ -3955,6 +4345,8 @@ public machine verify_cfg_file_handle_releases(
                                                                 match {
                                                                     block.term_kind == CFG_TERM_RETURN -> {
                                                                         let ret_status: u8 = check_return_handles(
+                                                                            ledger,
+                                                                            alias_words,
                                                                             @ch[..],
                                                                             acq_count,
                                                                             true,
@@ -3964,6 +4356,8 @@ public machine verify_cfg_file_handle_releases(
                                                                         match ret_status == HVER_OK {
                                                                             true ->
                                                                                 run_worklist(
+                                                                                    ledger,
+                                                                                    alias_words,
                                                                                     all_blocks,
                                                                                     all_operations,
                                                                                     val_count,
@@ -3992,10 +4386,20 @@ public machine verify_cfg_file_handle_releases(
                                                                         }
                                                                     },
                                                                     block.term_kind == CFG_TERM_RETURN_UNIT -> {
-                                                                        let ret_status: u8 = check_return_handles(@ch[..], acq_count, false, CFG_NO_VALUE, 0u64);
+                                                                        let ret_status: u8 = check_return_handles(
+                                                                            ledger,
+                                                                            alias_words,
+                                                                            @ch[..],
+                                                                            acq_count,
+                                                                            false,
+                                                                            CFG_NO_VALUE,
+                                                                            0u64
+                                                                        );
                                                                         match ret_status == HVER_OK {
                                                                             true ->
                                                                                 run_worklist(
+                                                                                    ledger,
+                                                                                    alias_words,
                                                                                     all_blocks,
                                                                                     all_operations,
                                                                                     val_count,
@@ -4025,6 +4429,8 @@ public machine verify_cfg_file_handle_releases(
                                                                     },
                                                                     block.term_kind == CFG_TERM_CRASH ->
                                                                         run_worklist(
+                                                                            ledger,
+                                                                            alias_words,
                                                                             all_blocks,
                                                                             all_operations,
                                                                             val_count,
@@ -4050,6 +4456,8 @@ public machine verify_cfg_file_handle_releases(
                                                                         ),
                                                                     block.term_kind == CFG_TERM_INVOKE_NO_NORMAL -> {
                                                                         let inv_status: u8 = check_invoke_no_normal_handles(
+                                                                            ledger,
+                                                                            alias_words,
                                                                             @ch[..],
                                                                             acq_count,
                                                                             block.cond_or_ret_value,
@@ -4059,6 +4467,8 @@ public machine verify_cfg_file_handle_releases(
                                                                         match inv_status == HVER_OK {
                                                                             true ->
                                                                                 run_worklist(
+                                                                                    ledger,
+                                                                                    alias_words,
                                                                                     all_blocks,
                                                                                     all_operations,
                                                                                     val_count,
@@ -4091,6 +4501,8 @@ public machine verify_cfg_file_handle_releases(
                                                                         copy_u64s(@cb[..], eb, val_count, 0u64);
                                                                         copy_u8s(@cf[..], ef, val_count, 0u64);
                                                                         let next_tail: u64 = push_edge(
+                                                                            ledger,
+                                                                            alias_words,
                                                                             all_blocks,
                                                                             block.true_target,
                                                                             block.true_arg,
@@ -4107,6 +4519,8 @@ public machine verify_cfg_file_handle_releases(
                                                                             tail
                                                                         );
                                                                         run_worklist(
+                                                                            ledger,
+                                                                            alias_words,
                                                                             all_blocks,
                                                                             all_operations,
                                                                             val_count,
@@ -4137,6 +4551,8 @@ public machine verify_cfg_file_handle_releases(
                                                                         copy_u8s(@cf[..], ef, val_count, 0u64);
                                                                         set_bool_fact(ef, block.cond_or_ret_value, BOOL_FACT_TRUE);
                                                                         refine_condition_into(
+                                                                            ledger,
+                                                                            alias_words,
                                                                             all_operations,
                                                                             meta,
                                                                             acq_count,
@@ -4147,6 +4563,8 @@ public machine verify_cfg_file_handle_releases(
                                                                             0u8
                                                                         );
                                                                         let tail_after_true: u64 = push_edge(
+                                                                            ledger,
+                                                                            alias_words,
                                                                             all_blocks,
                                                                             block.true_target,
                                                                             block.true_arg,
@@ -4167,6 +4585,8 @@ public machine verify_cfg_file_handle_releases(
                                                                         copy_u8s(@cf[..], ef, val_count, 0u64);
                                                                         set_bool_fact(ef, block.cond_or_ret_value, BOOL_FACT_FALSE);
                                                                         refine_condition_into(
+                                                                            ledger,
+                                                                            alias_words,
                                                                             all_operations,
                                                                             meta,
                                                                             acq_count,
@@ -4177,6 +4597,8 @@ public machine verify_cfg_file_handle_releases(
                                                                             0u8
                                                                         );
                                                                         let next_tail: u64 = push_edge(
+                                                                            ledger,
+                                                                            alias_words,
                                                                             all_blocks,
                                                                             block.false_target,
                                                                             block.false_arg,
@@ -4193,6 +4615,8 @@ public machine verify_cfg_file_handle_releases(
                                                                             tail_after_true
                                                                         );
                                                                         run_worklist(
+                                                                            ledger,
+                                                                            alias_words,
                                                                             all_blocks,
                                                                             all_operations,
                                                                             val_count,
@@ -4224,6 +4648,8 @@ public machine verify_cfg_file_handle_releases(
                                                                         let tail_after_first: u64 = match block.true_target != CFG_NO_BLOCK {
                                                                             true ->
                                                                                 push_edge(
+                                                                                    ledger,
+                                                                                    alias_words,
                                                                                     all_blocks,
                                                                                     block.true_target,
                                                                                     CFG_NO_VALUE,
@@ -4247,6 +4673,8 @@ public machine verify_cfg_file_handle_releases(
                                                                         let next_tail: u64 = match block.false_target != CFG_NO_BLOCK {
                                                                             true ->
                                                                                 push_edge(
+                                                                                    ledger,
+                                                                                    alias_words,
                                                                                     all_blocks,
                                                                                     block.false_target,
                                                                                     CFG_NO_VALUE,
@@ -4267,6 +4695,8 @@ public machine verify_cfg_file_handle_releases(
                                                                         match head + 1u64 <= next_tail {
                                                                             true ->
                                                                                 run_worklist(
+                                                                                    ledger,
+                                                                                    alias_words,
                                                                                     all_blocks,
                                                                                     all_operations,
                                                                                     val_count,

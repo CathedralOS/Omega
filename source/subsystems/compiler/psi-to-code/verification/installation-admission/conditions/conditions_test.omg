@@ -472,6 +472,12 @@ public machine test_description_and_interrupt_stack_validation(
     require_true(|entry|::installation_conditions_validate_provenance_slice("   ") == |env|::DESC_ERR_PROVENANCE_EMPTY_OR_BLANK);
     require_true(|entry|::installation_conditions_validate_provenance_slice(@ctrl_text[..]) == |env|::DESC_ERR_PROVENANCE_CONTROL_CHAR);
 
+    mutable description: [u8; 4097];
+    fill_description(@mutable description[..], 0u64);
+    require_true(|entry|::installation_conditions_validate_provenance_slice(@description[..]) == |env|::DESC_OK);
+    description[4096u64] = 0x0au8;
+    require_true(|entry|::installation_conditions_validate_provenance_slice(@description[..]) == |env|::DESC_ERR_PROVENANCE_CONTROL_CHAR);
+
     // Interrupt stack arithmetic + overflow refusal.
     mutable requirement: |interrupt_stack|::InstalledInterruptStackRequirement;
     requirement.body_bytes = 512u64;
@@ -532,4 +538,21 @@ public machine test_wired_all_installation_conditions_entrypoints(
 
     let tag: u16 = |entry|::installation_conditions_profile_to_review_tag(|target_profile|::PROFILE_LINUX_X64);
     require_true(tag != |review|::INVALID_PROFILE_TAG);
+}
+
+machine fill_description(
+    bytes: @mutable [u8],
+    index: u64
+)
+    requires index <= bytes.length
+    reaches none
+    terminates by bytes.length - index
+{
+    match index < bytes.length {
+        true -> {
+            bytes[index] = 0x61u8;
+            fill_description(bytes, index + 1u64)
+        },
+        false -> {}
+    };
 }

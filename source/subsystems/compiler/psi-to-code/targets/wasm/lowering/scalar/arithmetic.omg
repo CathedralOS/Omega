@@ -1,14 +1,12 @@
 // WebAssembly straight-line non-trapping `i64` arithmetic policy helper
 // summarization and call-site exposure over canonical `WasmOp` streams.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/arithmetic.rs`
-// 1:1 with zero heap allocation and proved totality.
+// Scratch scales with the input DAG and the flattened expression.
 
 use lowering/atomics_and_memory64.omg;
 use integer_arithmetic.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-
-public const MAX_ARITH_SUMMARY_OPS: u64 = 4u64;
 
 const NODE_NONE: u32 = 4294967295u32;
 const NODE_LEAF: u8 = 1u8;
@@ -30,7 +28,7 @@ data ExprNode [copy] {
     op: |atomics_and_memory64|::WasmOp;
     left_node: u32;
     right_node: u32;
-    op_count: u8;
+    op_count: u64;
 }
 
 data SimResult [copy] {
@@ -68,14 +66,13 @@ public machine is_binary_arithmetic_op(
     }
 }
 
-machine sat_add_u8(
-    first_byte: u8,
-    byte: u8
-) -> u8 {
-    let sum: u64 = (first_byte as u64) + (byte as u64);
-    transition sum >= 255u64 {
-        true -> 255u8,
-        false -> sum as u8
+machine expression_size(
+    left: u64,
+    right: u64
+) -> u64 {
+    transition left >= 18446744073709551615u64 - right {
+        true -> 18446744073709551615u64,
+        false -> left + right + 1u64
     }
 }
 
@@ -327,7 +324,7 @@ machine sim_body_loop(
                                                         op: instruction,
                                                         left_node: NODE_NONE,
                                                         right_node: NODE_NONE,
-                                                        op_count: 1u8
+                                                        op_count: 1u64
                                                     };
                                                     stack[sp] = node_count as u32;
                                                     sim_body_loop(
@@ -374,9 +371,9 @@ machine sim_body_loop(
                                                                     match r_u64 < node_count && l_u64 < node_count {
                                                                         false -> SimResult { ok: false, root_node: NODE_NONE, node_count: node_count },
                                                                         true -> {
-                                                                            let combined_length: u8 = sat_add_u8(
-                                                                                sat_add_u8(nodes[l_u64].op_count, nodes[r_u64].op_count),
-                                                                                1u8
+                                                                            let combined_length: u64 = expression_size(
+                                                                                nodes[l_u64].op_count,
+                                                                                nodes[r_u64].op_count
                                                                             );
                                                                             nodes[node_count] = ExprNode {
                                                                                 kind: NODE_BINARY,
@@ -427,14 +424,14 @@ machine flatten_expr(
     nodes: @[ExprNode],
     node_count: u64,
     root_node: u32,
+    frames: @mutable [FlattenFrame],
     flat_output: @mutable [|atomics_and_memory64|::WasmOp]
 ) -> FlattenResult
-    requires node_count <= nodes.length && flat_output.length >= 6u64
+    requires node_count <= nodes.length && frames.length > 0u64 && flat_output.length <= 9223372036854775807u64
     ensures result.len <= flat_output.length
 {
-    mutable frames: [FlattenFrame; 16] = zero_value::<[FlattenFrame; 16]>();
     frames[0u64] = FlattenFrame { node_id: root_node, emit_op_only: false };
-    step(nodes, node_count, @mutable frames[..], 1u64, 24u64, flat_output, 0u64)
+    step(nodes, node_count, frames, 1u64, flat_output.length * 2u64, flat_output, 0u64)
 
     machine step(
         ns: @[ExprNode],
@@ -508,7 +505,7 @@ machine verify_and_copy_summary(
     requires flat_length <= flat.length && (arity == 1u64 || arity == 2u64)
     ensures result.len <= output_expression.length
 {
-    let outcome: ArithmeticSummaryOutcome = match flat_length > arity && flat_length <= arity + MAX_ARITH_SUMMARY_OPS {
+    let outcome: ArithmeticSummaryOutcome = match flat_length > arity {
         false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
         true -> {
             let suffix_length: u64 = flat_length - arity;
@@ -668,6 +665,7 @@ machine summarize_arithmetic_in(
     requires body_length <= operations.length && pool_length <= pool.length
     requires (parameter_count == 1u64 || parameter_count == 2u64) && local_total >= parameter_count && local_total <= locals.length
     requires nodes.length >= 2u64 && nodes.length <= 4294967294u64 && stack.length >= 2u64
+    reaches |virtual_memory|::OsPageMemory
     ensures result.len <= output_expression.length
 {
     init_locals_none(locals, 0u64, local_total);
@@ -676,7 +674,7 @@ machine summarize_arithmetic_in(
         op: |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, 0u32),
         left_node: NODE_NONE,
         right_node: NODE_NONE,
-        op_count: 1u8
+        op_count: 1u64
     };
     locals[0u64] = 0u32;
     let init_nodes: u64 = match parameter_count == 2u64 {
@@ -686,7 +684,7 @@ machine summarize_arithmetic_in(
                 op: |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, 1u32),
                 left_node: NODE_NONE,
                 right_node: NODE_NONE,
-                op_count: 1u8
+                op_count: 1u64
             };
             locals[1u64] = 1u32;
             2u64
@@ -712,11 +710,44 @@ machine summarize_arithmetic_in(
     let outcome: ArithmeticSummaryOutcome = match sim.ok && sim.node_count <= nodes.length {
         false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
         true -> {
-            mutable flat: [|atomics_and_memory64|::WasmOp; 6] = zero_value::<[|atomics_and_memory64|::WasmOp; 6]>();
-            let flattened: FlattenResult = flatten_expr(@nodes[..], sim.node_count, sim.root_node, @mutable flat[..]);
-            match flattened.ok {
+            let root: u64 = sim.root_node as u64;
+            match root < sim.node_count {
                 false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
-                true -> verify_and_copy_summary(@flat[..], flattened.len, parameter_count, output_expression)
+                true -> {
+                    let length: u64 = nodes[root].op_count;
+                    match length > parameter_count && length - parameter_count <= output_expression.length && length <= 9223372036854775807u64 {
+                        false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
+                        true ->
+                            match |dynamic_buffer|::allocate_zeroed::<FlattenFrame>(length) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as initial_frames } -> {
+                                    mutable frames: |dynamic_buffer|::DynamicBuffer<FlattenFrame> = move initial_frames;
+                                    let summary: ArithmeticSummaryOutcome = match |dynamic_buffer|::allocate_zeroed::<|atomics_and_memory64|::WasmOp>(length) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as initial_flat } -> {
+                                            mutable storage: |dynamic_buffer|::DynamicBuffer<|atomics_and_memory64|::WasmOp> = move initial_flat;
+                                            let flat: @mutable [|atomics_and_memory64|::WasmOp] = |dynamic_buffer|::as_mut_slice::<|atomics_and_memory64|::WasmOp>(@mutable storage);
+                                            let traversal: @mutable [FlattenFrame] = |dynamic_buffer|::as_mut_slice::<FlattenFrame>(@mutable frames);
+                                            let checked: ArithmeticSummaryOutcome = match traversal.length > 0u64 && flat.length <= 9223372036854775807u64 {
+                                                false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
+                                                true -> {
+                                                    let flattened: FlattenResult = flatten_expr(@nodes[..], sim.node_count, sim.root_node, traversal, flat);
+                                                    match flattened.ok && flattened.len == length {
+                                                        false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
+                                                        true -> verify_and_copy_summary(@flat[..], flattened.len, parameter_count, output_expression)
+                                                    }
+                                                }
+                                            };
+                                            |dynamic_buffer|::release::<|atomics_and_memory64|::WasmOp>(move storage);
+                                            checked
+                                        }
+                                    };
+                                    |dynamic_buffer|::release::<FlattenFrame>(move frames);
+                                    summary
+                                }
+                            }
+                    }
+                }
             }
         }
     };

@@ -41,8 +41,8 @@ public const SCALAR_LOC_INT_REG: u8 = 1u8;
 public const SCALAR_LOC_FLOAT_REG: u8 = 2u8;
 public const SCALAR_LOC_STACK: u8 = 3u8;
 
-// Maximum stack offset/size bound for overflow-free LP64D call frame math.
-public const MAX_CALL_STACK_BYTES: i64 = 1073741824i64;
+// Both the byte offset and the size of a stack location are u32.
+const ABI_STACK_END_LIMIT: i64 = 4294967295i64 + 4294967295i64;
 
 public data RvScalarLocation [copy] {
     stack_offset: i64;
@@ -132,7 +132,7 @@ machine make_selected(
 public machine rv_align_up_16(
     bytes: i64
 ) -> i64
-    requires bytes >= 0i64 && bytes <= MAX_CALL_STACK_BYTES
+    requires bytes >= 0i64 && bytes <= ABI_STACK_END_LIMIT
 {
     let remaining: i64 = bytes % 16i64;
     transition remaining == 0i64 {
@@ -233,23 +233,6 @@ public machine rv_scalar_location(
     outcome
 }
 
-machine clamp_stack_bytes(
-    value: i64
-) -> i64
-    ensures result >= 0i64 && result <= MAX_CALL_STACK_BYTES
-{
-    let outcome: i64 = match value < 0i64 {
-        true -> 0i64,
-        false -> {
-            match value > MAX_CALL_STACK_BYTES {
-                true -> MAX_CALL_STACK_BYTES,
-                false -> value
-            }
-        }
-    };
-    outcome
-}
-
 machine max_i64(
     left: i64,
     right: i64
@@ -262,11 +245,11 @@ machine max_i64(
     }
 }
 
-// 1:1 port of `selection/calls.rs::outgoing_stack_end` (clamped to MAX_CALL_STACK_BYTES).
+// 1:1 port of `selection/calls.rs::outgoing_stack_end`.
 public machine rv_outgoing_stack_end(
     loc: RvAbiLocation
 ) -> i64
-    ensures result >= 0i64 && result <= MAX_CALL_STACK_BYTES
+    ensures result >= 0i64 && result <= ABI_STACK_END_LIMIT
 {
     let outcome: i64 = match loc.kind {
         2u8 -> {
@@ -274,7 +257,7 @@ public machine rv_outgoing_stack_end(
                 true -> loc.byte_size as i64,
                 false -> 8i64
             };
-            clamp_stack_bytes((loc.stack_byte_offset as i64) + slot_size)
+            (loc.stack_byte_offset as i64) + slot_size
         },
         3u8 -> {
             let pointer_end: i64 = match loc.indirect_pointer_on_stack {
@@ -285,7 +268,7 @@ public machine rv_outgoing_stack_end(
                 true -> (loc.copy_stack_byte_offset as i64) + (loc.byte_size as i64),
                 false -> 0i64
             };
-            clamp_stack_bytes(max_i64(pointer_end, copy_end))
+            max_i64(pointer_end, copy_end)
         },
         _ -> 0i64
     };
@@ -298,8 +281,8 @@ machine outgoing_stack_area_loop(
     count: u64,
     max_end: i64
 ) -> i64
-    requires count <= locations.length && index <= count && max_end >= 0i64 && max_end <= MAX_CALL_STACK_BYTES
-    ensures result >= 0i64 && result <= MAX_CALL_STACK_BYTES
+    requires count <= locations.length && index <= count && max_end >= 0i64 && max_end <= ABI_STACK_END_LIMIT
+    ensures result >= 0i64 && result <= ABI_STACK_END_LIMIT
     terminates by count - index
 {
     let outcome: i64 = match index >= count {
@@ -357,7 +340,7 @@ machine store_chunk_bytes_loop(
     byte_index: u32,
     byte_size: u32
 ) -> u64
-    requires count <= output.length && byte_size <= 8u32 && byte_index <= byte_size && offset >= -MAX_CALL_STACK_BYTES && offset <= MAX_CALL_STACK_BYTES
+    requires count <= output.length && byte_size <= 8u32 && byte_index <= byte_size && offset <= 9223372036854775799i64
     ensures result <= output.length
     terminates by byte_size - byte_index
 {
@@ -391,7 +374,7 @@ public machine rv_select_store_chunk_from_int_into(
     source: |binding|::RvRegSpec,
     byte_size: u32
 ) -> u64
-    requires count <= out.length && byte_size <= 8u32 && offset >= -MAX_CALL_STACK_BYTES && offset <= MAX_CALL_STACK_BYTES
+    requires count <= out.length && byte_size <= 8u32 && offset <= 9223372036854775799i64
     ensures result <= out.length
 {
     let zero: |binding|::RvRegSpec = fixed_int_reg(|encoding|::RV_ZERO);
@@ -419,7 +402,7 @@ machine load_chunk_bytes_rev_loop(
     remaining: u32,
     byte_size: u32
 ) -> u64
-    requires count <= output.length && byte_size <= 8u32 && remaining <= byte_size && offset >= -MAX_CALL_STACK_BYTES && offset <= MAX_CALL_STACK_BYTES
+    requires count <= output.length && byte_size <= 8u32 && remaining <= byte_size && offset <= 9223372036854775799i64
     ensures result <= output.length
     terminates by remaining
 {
@@ -461,7 +444,7 @@ public machine rv_select_load_chunk_to_int_into(
     offset: i64,
     byte_size: u32
 ) -> u64
-    requires count <= out.length && byte_size <= 8u32 && offset >= -MAX_CALL_STACK_BYTES && offset <= MAX_CALL_STACK_BYTES
+    requires count <= out.length && byte_size <= 8u32 && offset <= 9223372036854775799i64
     ensures result <= out.length
 {
     let zero: |binding|::RvRegSpec = fixed_int_reg(|encoding|::RV_ZERO);
@@ -659,7 +642,7 @@ machine structural_param_locs_loop(
             let fp: |binding|::RvRegSpec = fixed_int_reg(|encoding|::RV_FP);
             let temporary: |binding|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
             let second: |binding|::RvRegSpec = fixed_int_reg(RV_SELECT_SECOND);
-            let value_offset: i64 = clamp_stack_bytes(location.value_byte_offset as i64);
+            let value_offset: i64 = location.value_byte_offset as i64;
             let c1: u64 = match location.kind {
                 0u8 ->
                     match location.byte_size <= 8u32 {
@@ -675,7 +658,7 @@ machine structural_param_locs_loop(
                     )
                 },
                 2u8 -> {
-                    let stack_offset: i64 = clamp_stack_bytes(location.stack_byte_offset as i64);
+                    let stack_offset: i64 = location.stack_byte_offset as i64;
                     let cld: u64 = push_selected(
                         output,
                         count,
@@ -723,7 +706,7 @@ public machine rv_select_structural_parameter_into(
                                 make_slot_selected(|binding|::OP_STORE_LOCAL, zero, zero, fixed_int_reg(first.reg_num), slot_index, 0u8, 0u8)
                             ),
                         true -> {
-                            let stack_offset: i64 = clamp_stack_bytes(first.stack_byte_offset as i64);
+                            let stack_offset: i64 = first.stack_byte_offset as i64;
                             let c1: u64 = push_selected(
                                 out,
                                 count,
@@ -784,7 +767,7 @@ machine return_structural_locs_loop(
             let location: RvAbiLocation = locations[index];
             let zero: |binding|::RvRegSpec = fixed_int_reg(|encoding|::RV_ZERO);
             let second: |binding|::RvRegSpec = fixed_int_reg(RV_SELECT_SECOND);
-            let value_offset: i64 = clamp_stack_bytes(location.value_byte_offset as i64);
+            let value_offset: i64 = location.value_byte_offset as i64;
             let c1: u64 = match location.kind {
                 0u8 ->
                     match location.byte_size <= 8u32 {
@@ -914,7 +897,7 @@ machine call_structural_arg_locs_loop(
             let sp: |binding|::RvRegSpec = fixed_int_reg(|encoding|::RV_SP);
             let temporary: |binding|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
             let second: |binding|::RvRegSpec = fixed_int_reg(RV_SELECT_SECOND);
-            let value_offset: i64 = clamp_stack_bytes(location.value_byte_offset as i64);
+            let value_offset: i64 = location.value_byte_offset as i64;
             let c1: u64 = match location.kind {
                 0u8 ->
                     match location.byte_size <= 8u32 {
@@ -930,7 +913,7 @@ machine call_structural_arg_locs_loop(
                     )
                 },
                 2u8 -> {
-                    let stack_offset: i64 = clamp_stack_bytes(location.stack_byte_offset as i64);
+                    let stack_offset: i64 = location.stack_byte_offset as i64;
                     let cld: u64 = match location.byte_size <= 8u32 {
                         true -> rv_select_load_chunk_to_int_into(output, count, temporary, second, value_offset, location.byte_size),
                         false -> count
@@ -968,7 +951,7 @@ public machine rv_select_marshal_structural_arg_into(
                 true ->
                     match first.has_copy_stack_offset {
                         true -> {
-                            let copy_offset: i64 = clamp_stack_bytes(first.copy_stack_byte_offset as i64);
+                            let copy_offset: i64 = first.copy_stack_byte_offset as i64;
                             let inline_copy: bool8 = first.byte_size <= 64u32;
                             match first.indirect_pointer_on_stack {
                                 false -> {
@@ -993,7 +976,7 @@ public machine rv_select_marshal_structural_arg_into(
                                     }
                                 },
                                 true -> {
-                                    let stack_offset: i64 = clamp_stack_bytes(first.stack_byte_offset as i64);
+                                    let stack_offset: i64 = first.stack_byte_offset as i64;
                                     let copy_destination: |binding|::RvRegSpec = match copy_offset == 0i64 {
                                         true -> sp,
                                         false -> temporary
@@ -1023,7 +1006,7 @@ public machine rv_select_marshal_structural_arg_into(
                                 false ->
                                     push_selected(out, count, make_selected(|binding|::OP_ADD_IMM, fixed_int_reg(first.reg_num), second, zero, 0i64, 0u8, 0u8)),
                                 true -> {
-                                    let stack_offset: i64 = clamp_stack_bytes(first.stack_byte_offset as i64);
+                                    let stack_offset: i64 = first.stack_byte_offset as i64;
                                     push_selected(
                                         out,
                                         count,
@@ -1048,7 +1031,7 @@ public machine rv_select_call_site_into(
     has_sret: bool8,
     sret_local_slot: u64
 ) -> u64
-    requires count <= out.length && stack_bytes >= 0i64 && stack_bytes <= MAX_CALL_STACK_BYTES
+    requires count <= out.length && stack_bytes >= 0i64
     ensures result <= out.length
 {
     let zero: |binding|::RvRegSpec = fixed_int_reg(|encoding|::RV_ZERO);
@@ -1133,7 +1116,7 @@ public machine rv_select_syscall_into(
     result_is_signed: bool8,
     bounds_label_id: u64
 ) -> u64
-    requires count <= out.length && buf_source_offset >= 0i64 && buf_source_offset <= MAX_CALL_STACK_BYTES
+    requires count <= out.length && buf_source_offset >= 0i64
     ensures result <= out.length
 {
     let expected: u8 = rv_syscall_expected_arguments(syscall_number);

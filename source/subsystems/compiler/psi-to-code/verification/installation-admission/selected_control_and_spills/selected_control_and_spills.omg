@@ -7,13 +7,9 @@ termination verification:
 - `source-rust/subsystems/compiler/psi-to-code/verification/installation-admission/src/selected/cpu_origins.rs`
 - `source-rust/subsystems/compiler/psi-to-code/verification/installation-admission/src/selected/selected.rs`
 
-All loops, bitmask fixpoints, and binary searches are structurally total
+All loops, spill fixpoints, and binary searches are structurally total
 (`terminates by`, zero `terminates?`).
 */
-
-public const MAX_BLOCKS: u64 = 16;
-public const MAX_INSTRS: u64 = 32;
-
 // Status codes.
 public const SCS_OK: u64 = 0;
 public const ERR_NONCANONICAL_BLOCK_ID: u64 = 1;
@@ -68,15 +64,6 @@ public data SelectedBlockInput [copy] {
     has_body_privileged_crash: u64;
 }
 
-public data ControlGraph [copy] {
-    status: u64;
-    block_count: u64;
-    pos_count: u64;
-    positions: [InstrPos; 32];
-    reachable_mask: u64;
-    dominators: [u64; 16];
-}
-
 public data PrecedesResult [copy] {
     status: u64;
     value: u64;
@@ -108,18 +95,6 @@ public data FunctionCpuOriginsCounts [copy] {
     indirect_call_count: u64;
     msr_count: u64;
 }
-
-machine bit_for_block(
-    right: u64
-) -> u64
-    requires right < MAX_BLOCKS
-{
-    1 << right
-}
-
-// =========================================================================
-// control.rs: Graph construction, guarded sort, reachability & dominators
-// =========================================================================
 
 machine validate_blocks_succs(
     succs: @[u64],
@@ -323,281 +298,42 @@ machine has_dup_pos(
     outcome
 }
 
-machine add_block_succs_to_mask(
-    succs: @[u64],
-    succ_n: u64,
-    block_count: u64,
-    inner_index: u64,
-    mask: u64
-) -> u64
-    requires succ_n <= succs.length && block_count <= MAX_BLOCKS && inner_index <= succ_n
-    terminates by succ_n - inner_index
-{
-    let outcome: u64 = match inner_index < succ_n {
-        true -> {
-            let nxt: u64 = succs[inner_index];
-            let next_mask: u64 = match nxt < block_count {
-                true -> mask | bit_for_block(nxt),
-                false -> mask
-            };
-            add_block_succs_to_mask(succs, succ_n, block_count, inner_index + 1, next_mask)
-        },
-        false -> mask
-    };
-    outcome
-}
-
-machine reach_step_blocks(
-    blocks: @[SelectedBlockInput],
-    block_count: u64,
-    index: u64,
-    mask: u64
-) -> u64
-    requires block_count <= MAX_BLOCKS && block_count <=
-    blocks.length && index <= block_count
-    terminates by block_count - index
-{
-    let outcome: u64 = match index < block_count {
-        true -> {
-            let next_mask: u64 = match (mask & bit_for_block(index)) != 0 {
-                true -> {
-                    let block: SelectedBlockInput = blocks[index];
-                    match block.succ_count <= 4 {
-                        true -> add_block_succs_to_mask(@block.succs[..], block.succ_count, block_count, 0, mask),
-                        false -> mask
-                    }
-                },
-                false -> mask
-            };
-            reach_step_blocks(blocks, block_count, index + 1, next_mask)
-        },
-        false -> mask
-    };
-    outcome
-}
-
-machine compute_reachable_mask(
-    blocks: @[SelectedBlockInput],
-    block_count: u64,
-    remaining_passes: u64,
-    mask: u64
-) -> u64
-    requires block_count <= MAX_BLOCKS && block_count <=
-    blocks.length && remaining_passes <= MAX_BLOCKS
-    terminates by remaining_passes
-{
-    let outcome: u64 = match remaining_passes > 0 {
-        true -> {
-            let next_mask: u64 = reach_step_blocks(blocks, block_count, 0, mask);
-            match next_mask == mask {
-                true -> mask,
-                false -> compute_reachable_mask(blocks, block_count, remaining_passes - 1, next_mask)
-            }
-        },
-        false -> mask
-    };
-    outcome
-}
-
-machine block_has_succ(
-    succs: @[u64],
-    succ_n: u64,
-    target: u64,
-    inner_index: u64
-) -> bool8
-    requires succ_n <= succs.length && inner_index <= succ_n
-    terminates by succ_n - inner_index
-{
-    let outcome: bool8 = match inner_index < succ_n {
-        true ->
-            match succs[inner_index] == target {
-                true -> true,
-                false -> block_has_succ(succs, succ_n, target, inner_index + 1)
-            },
-        false -> false
-    };
-    outcome
-}
-
-machine intersect_preds_for_block(
-    blocks: @[SelectedBlockInput],
-    block_count: u64,
-    target: u64,
-    reachable_mask: u64,
-    doms: @[u64],
-    position: u64,
-    accumulator: u64
-) -> u64
-    requires block_count <= MAX_BLOCKS && block_count <=
-    blocks.length && block_count <= doms.length && position <= block_count
-    terminates by block_count - position
-{
-    let outcome: u64 = match position < block_count {
-        true -> {
-            let next_acc: u64 = match (reachable_mask & bit_for_block(position)) != 0 {
-                true -> {
-                    let pb: SelectedBlockInput = blocks[position];
-                    match pb.succ_count <= 4 && block_has_succ(@pb.succs[..], pb.succ_count, target, 0) {
-                        true -> accumulator & doms[position],
-                        false -> accumulator
-                    }
-                },
-                false -> accumulator
-            };
-            intersect_preds_for_block(blocks, block_count, target, reachable_mask, doms, position + 1, next_acc)
-        },
-        false -> accumulator
-    };
-    outcome
-}
-
-machine init_dominators_loop(
-    doms: @mutable [u64],
-    block_count: u64,
-    entry: u64,
-    reachable_mask: u64,
-    index: u64
-)
-    requires block_count <= MAX_BLOCKS && block_count <= doms.length && entry < block_count && index <= block_count
-    terminates by block_count - index
-{
-    match index < block_count {
-        true -> {
-            doms[index] = match index == entry {
-                true -> bit_for_block(entry),
-                false -> reachable_mask
-            };
-            init_dominators_loop(doms, block_count, entry, reachable_mask, index + 1)
-        },
-        false -> {}
-    };
-}
-
-machine dom_pass_blocks(
-    blocks: @[SelectedBlockInput],
-    block_count: u64,
-    entry: u64,
-    reachable_mask: u64,
-    doms: @mutable [u64],
-    index: u64,
-    changed: bool8
-) -> bool8
-    requires block_count <= MAX_BLOCKS && block_count <=
-    blocks.length && block_count <= doms.length && entry < block_count && index <= block_count
-    terminates by block_count - index
-{
-    let outcome: bool8 = match index < block_count {
-        true -> {
-            let next_changed: bool8 = match index != entry && (reachable_mask & bit_for_block(index)) != 0 {
-                true -> {
-                    let inter: u64 = intersect_preds_for_block(blocks, block_count, index, reachable_mask, doms, 0, reachable_mask);
-                    let updated: u64 = inter | bit_for_block(index);
-                    match updated != doms[index] {
-                        true -> {
-                            doms[index] = updated;
-                            true
-                        },
-                        false -> changed
-                    }
-                },
-                false -> changed
-            };
-            dom_pass_blocks(blocks, block_count, entry, reachable_mask, doms, index + 1, next_changed)
-        },
-        false -> changed
-    };
-    outcome
-}
-
-machine compute_dominators_loop(
-    blocks: @[SelectedBlockInput],
-    block_count: u64,
-    entry: u64,
-    reachable_mask: u64,
-    doms: @mutable [u64],
-    remaining_passes: u64
-)
-    requires block_count <= MAX_BLOCKS && block_count <=
-    blocks.length && block_count <= doms.length && entry < block_count && remaining_passes <= MAX_BLOCKS
-    terminates by remaining_passes
-{
-    match remaining_passes > 0 {
-        true ->
-            match dom_pass_blocks(blocks, block_count, entry, reachable_mask, doms, 0, false) {
-                true -> compute_dominators_loop(blocks, block_count, entry, reachable_mask, doms, remaining_passes - 1),
-                false -> {}
-            },
-        false -> {}
-    };
-}
-
-public machine build_control_graph(
+// Validate the CFG and index positions in caller storage. Dominance queries
+// consume the Euler intervals built from the immediate dominator tree.
+public machine index_control_graph(
     blocks: @[SelectedBlockInput],
     block_count: u64,
     entry_block: u64,
     raw_positions: @[InstrPos],
-    pos_count: u64
-) -> ControlGraph {
-    mutable output: ControlGraph;
-    let outcome: ControlGraph = match block_count > MAX_BLOCKS || block_count > blocks.length || pos_count > MAX_INSTRS || pos_count > raw_positions.length {
-        true -> {
-            output.status = ERR_CAPACITY;
-            output
-        },
-        false -> {
-            let brc: u64 = validate_blocks_loop(blocks, block_count, 0);
-            match brc != SCS_OK {
-                true -> {
-                    output.status = brc;
-                    output
-                },
-                false ->
-                    match entry_block >= block_count {
-                        true -> {
-                            output.status = ERR_NO_ENTRY_BLOCK;
-                            output
-                        },
-                        false -> {
-                            copy_positions_loop(raw_positions, @mutable output.positions[..], pos_count, 0);
-                            match pos_count > 1 {
-                                true ->
-                                    match !is_positions_sorted(@output.positions[..], pos_count, 0) {
-                                        true -> sort_positions_heapsort(@mutable output.positions[..], pos_count),
-                                        false -> {}
-                                    },
-                                false -> {}
-                            };
-                            match pos_count > 1 && has_dup_pos(@output.positions[..], pos_count, 0) {
-                                true -> {
-                                    output.status = ERR_DUPLICATE_INSTR_ID;
-                                    output
-                                },
-                                false -> {
-                                    let prc: u64 = validate_positions_blocks(@output.positions[..], pos_count, block_count, 0u64);
-                                    match prc != SCS_OK {
-                                        true -> {
-                                            output.status = prc;
-                                            output
-                                        },
-                                        false -> {
-                                            let rmask: u64 = compute_reachable_mask(blocks, block_count, block_count, bit_for_block(entry_block));
-                                            init_dominators_loop(@mutable output.dominators[..], block_count, entry_block, rmask, 0);
-                                            compute_dominators_loop(blocks, block_count, entry_block, rmask, @mutable output.dominators[..], block_count);
-                                            output.status = SCS_OK;
-                                            output.block_count = block_count;
-                                            output.pos_count = pos_count;
-                                            output.reachable_mask = rmask;
-                                            output
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-            }
+    pos_count: u64,
+    positions: @mutable [InstrPos]
+) -> u64
+    reaches none
+{
+    transition block_count > blocks.length || pos_count > raw_positions.length || pos_count > positions.length {
+        true -> ERR_CAPACITY,
+        false -> validate_and_index(blocks, block_count, entry_block, raw_positions, pos_count, positions)
+    }
+
+    machine validate_and_index(
+        blocks: @[SelectedBlockInput],
+        block_count: u64,
+        entry_block: u64,
+        raw_positions: @[InstrPos],
+        pos_count: u64,
+        positions: @mutable [InstrPos]
+    ) -> u64
+        requires block_count <=
+        blocks.length
+        reaches none
+    {
+        let status: u64 = validate_blocks_loop(blocks, block_count, 0u64);
+        transition {
+            status != SCS_OK -> status,
+            entry_block >= block_count -> ERR_NO_ENTRY_BLOCK,
+            _ -> index_instr_positions_slice(raw_positions, pos_count, block_count, positions)
         }
-    };
-    outcome
+    }
 }
 
 machine binary_search_pos(

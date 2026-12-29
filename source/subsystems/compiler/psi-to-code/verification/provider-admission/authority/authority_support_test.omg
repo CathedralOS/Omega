@@ -688,16 +688,17 @@ machine run_cfg_verify(
     mutable acquire_metadata: [|handle_release|::AcquireSiteInfo; 8];
     mutable block_visited: [bool8; 16];
     mutable block_handles: [|handle_release|::HandleState; 128];
-    mutable block_bits: [u64; 256];
-    mutable block_bools: [u8; 256];
+    mutable block_bits: [u64; 1040];
+    mutable block_bools: [u8; 1040];
     mutable worklist: [u64; 320];
     mutable release_seen: [bool8; 32];
     mutable current_handles: [|handle_release|::HandleState; 8];
-    mutable current_bits: [u64; 16];
-    mutable current_bools: [u8; 16];
+    mutable current_bits: [u64; 65];
+    mutable current_bools: [u8; 65];
     mutable edge_handles: [|handle_release|::HandleState; 8];
-    mutable edge_bits: [u64; 16];
-    mutable edge_bools: [u8; 16];
+    mutable edge_bits: [u64; 65];
+    mutable edge_bools: [u8; 65];
+    mutable alias_words: [u64; 256];
     |handle_release|::verify_cfg_file_handle_releases(
         blocks,
         operations,
@@ -716,6 +717,7 @@ machine run_cfg_verify(
         @mutable current_bools[..],
         @mutable edge_handles[..],
         @mutable edge_bits[..],
-        @mutable edge_bools[..]
+        @mutable edge_bools[..],
+        @mutable alias_words[..]
     )
 }

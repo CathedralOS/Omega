@@ -74,10 +74,11 @@ public machine test_control_graph_dominators_and_precedes()
     position[3] = |selected_control_and_spills|::InstrPos { instr_id: 20, block_idx: 1, pos_idx: 0 };
     position[4] = |selected_control_and_spills|::InstrPos { instr_id: 50, block_idx: 4, pos_idx: 0 };
 
-    let group: |selected_control_and_spills|::ControlGraph = |selected_control_and_spills|::build_control_graph(@blocks[..], 5, 0, @position[..], 5);
-    require_true(group.status == |selected_control_and_spills|::SCS_OK);
+    mutable indexed: [|selected_control_and_spills|::InstrPos; 5];
+    let group: u64 = |selected_control_and_spills|::index_control_graph(@blocks[..], 5, 0, @position[..], 5, @mutable indexed[..]);
+    require_true(group == |selected_control_and_spills|::SCS_OK);
 
-    // O(B) Euler-tour dominators match bitset dominators on diamond + unreachable block 4.
+    // O(B) Euler-tour dominators on diamond + unreachable block 4.
     let idom: [u64; 5] = [
         0u64,
         0u64,
@@ -125,11 +126,11 @@ public machine test_control_graph_dominators_and_precedes()
     require_true(|selected_control_and_spills|::graph_block_dominates_slice(@sorted_position[..], 5u64, @dom_tin[..], @dom_tout[..], 1u64, 40u64).value == 0u64);
 
     // Over-capacity block_count, pos_count, and succ_count must fail closed.
-    require_true(|selected_control_and_spills|::build_control_graph(@blocks[..], 17, 0, @position[..], 5).status == |selected_control_and_spills|::ERR_CAPACITY);
-    require_true(|selected_control_and_spills|::build_control_graph(@blocks[..], 5, 0, @position[..], 33).status == |selected_control_and_spills|::ERR_CAPACITY);
+    require_true(|selected_control_and_spills|::index_control_graph(@blocks[..], 17, 0, @position[..], 5, @mutable indexed[..]) == |selected_control_and_spills|::ERR_CAPACITY);
+    require_true(|selected_control_and_spills|::index_control_graph(@blocks[..], 5, 0, @position[..], 33, @mutable indexed[..]) == |selected_control_and_spills|::ERR_CAPACITY);
     mutable bad_succ_blocks: [|selected_control_and_spills|::SelectedBlockInput; 16] = blocks;
     bad_succ_blocks[0].succ_count = 5;
-    require_true(|selected_control_and_spills|::build_control_graph(@bad_succ_blocks[..], 5, 0, @position[..], 5).status == |selected_control_and_spills|::ERR_CAPACITY);
+    require_true(|selected_control_and_spills|::index_control_graph(@bad_succ_blocks[..], 5, 0, @position[..], 5, @mutable indexed[..]) == |selected_control_and_spills|::ERR_CAPACITY);
 
     // Invalid Euler idom (out-of-range parent or entry not self-rooted) must fail closed (return 0 and clear intervals).
     let bad_idom_parent: [u64; 5] = [
@@ -728,17 +729,18 @@ public machine test_selected_control_and_spills_invariant_hardening()
     crashes? Trap
     reaches none
 {
-    // 1. `build_control_graph` fails closed on instruction positions referencing `block_idx >= block_count`.
+    // 1. `index_control_graph` fails closed on instruction positions referencing `block_idx >= block_count`.
     mutable blocks: [|selected_control_and_spills|::SelectedBlockInput; 4];
     blocks[0u64].block_id = 0u64;
     blocks[0u64].succ_count = 1u64;
     blocks[0u64].succs[0u64] = 1u64;
     blocks[1u64].block_id = 1u64;
     blocks[1u64].succ_count = 0u64;
+    mutable bad_index: [|selected_control_and_spills|::InstrPos; 2];
     mutable bad_position: [|selected_control_and_spills|::InstrPos; 2];
     bad_position[0u64] = |selected_control_and_spills|::InstrPos { instr_id: 10u64, block_idx: 0u64, pos_idx: 0u64 };
     bad_position[1u64] = |selected_control_and_spills|::InstrPos { instr_id: 20u64, block_idx: 2u64, pos_idx: 0u64 };
-    require_true(|selected_control_and_spills|::build_control_graph(@blocks[..], 2u64, 0u64, @bad_position[..], 2u64).status == |selected_control_and_spills|::ERR_INSTR_OUTSIDE_CFG);
+    require_true(|selected_control_and_spills|::index_control_graph(@blocks[..], 2u64, 0u64, @bad_position[..], 2u64, @mutable bad_index[..]) == |selected_control_and_spills|::ERR_INSTR_OUTSIDE_CFG);
 
     // 2. Graph precedence/dominance queries fail closed on sorted positions with duplicate instruction IDs.
     let dom_tin_ok: [u64; 2] = [1u64, 2u64];

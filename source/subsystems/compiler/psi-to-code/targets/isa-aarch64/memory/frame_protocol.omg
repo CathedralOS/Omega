@@ -252,7 +252,7 @@ machine append_pair_memory(
     requires position <= output_bytes.length && first_num < 32u8 && second_num < 32u8
     ensures result.len <= output_bytes.length
 {
-    let outcome: SmallEncodedResult = match (offset_bytes % 8u64) == 0u64 && offset_bytes <= |frame_protocol|::MAX_DIRECT_SAVE_OFFSET_BYTES {
+    let outcome: SmallEncodedResult = match (offset_bytes % 8u64) == 0u64 && offset_bytes <= |frame_protocol|::LAST_SCALED_PAIR_OFFSET_BYTES {
         true -> {
             let imm7: u32 = (offset_bytes / 8u64) as u32;
             let base: u32 = match first_kind == |frame_protocol|::REG_KIND_X && second_kind == |frame_protocol|::REG_KIND_X {

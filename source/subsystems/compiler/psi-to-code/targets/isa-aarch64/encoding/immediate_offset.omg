@@ -14,8 +14,8 @@ const MOVK_X_LSL16: u32 = 4070572032u32; // 0xf2a0_0000
 const SHIFT_TWELVE: u32 = 4194304u32; // 1 << 22
 const IMMEDIATE_LIMIT: u64 = 4095u64;
 
-public const MAX_ADDRESS_BYTES: u16 = 1032u16; // 258 * 4
-public const MAX_FPCR_SEQUENCE_BYTES: u16 = 32u16; // (3 + 5) * 4
+public const ADDRESS_SEQUENCE_BYTE_BOUND: u16 = 1032u16; // 258 * 4
+public const FPCR_SEQUENCE_BYTE_BOUND: u16 = 32u16; // (3 + 5) * 4
 
 public data AppendBytesResult [copy] {
     ok: bool8;

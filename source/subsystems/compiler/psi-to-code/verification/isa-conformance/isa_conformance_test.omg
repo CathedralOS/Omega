@@ -98,12 +98,7 @@ public machine test_float_result_policy_oracles_inputs_and_mutations()
     // Check exact stream + full bit-flip / truncation / append / substitution sweeps for x86_64 and AArch64
     let roster_sat: |float_policy|::FloatPolicyRegisterRoster = |float_policy|::default_roster_for_form(sat_f64);
     let pinned_x64_bytes: [u8; 6] = [102u8, 231u8, 7u8, 0u8, 1u8, 2u8];
-    let exact_verdict: |harness|::ConformanceVerdict = |float_policy|::verify_exact_stream(
-        |harness|::ARCH_X86_64,
-        sat_f64,
-        roster_sat,
-        |harness|::byte_stream_from_slice(pinned_x64_bytes[0u64..6u64])
-    );
+    let exact_verdict: |harness|::ConformanceVerdict = |float_policy|::verify_exact_stream(|harness|::ARCH_X86_64, sat_f64, roster_sat, @pinned_x64_bytes[..]);
     require_true(exact_verdict.passed);
 
     let x64_sweep: |harness|::ConformanceVerdict = |float_policy|::verify_rejects_corrupted_and_substituted_streams(|harness|::ARCH_X86_64);
@@ -112,24 +107,20 @@ public machine test_float_result_policy_oracles_inputs_and_mutations()
     let arm64_sweep: |harness|::ConformanceVerdict = |float_policy|::verify_rejects_corrupted_and_substituted_streams(|harness|::ARCH_AARCH64);
     require_true(arm64_sweep.passed && arm64_sweep.checked_cases == 4u64 && arm64_sweep.checked_mutations > 150u64);
 
+    mutable float_bytes: [u8; 6];
     // Negative twins: unknown architecture, policy, or format fail closed instead of encoding as AArch64/saturating/binary64.
-    require_true(|float_policy|::encode_reference_float_policy_stream(99u8, sat_f64, roster_sat).length == 0u64);
+    require_true(|float_policy|::encode_reference_float_policy_stream(99u8, sat_f64, roster_sat, @mutable float_bytes[..]) == 0u64);
     let bad_policy_form: |float_policy|::FloatResultPolicyForm = |float_policy|::FloatResultPolicyForm {
         policy: 99u8,
         format: |float_policy|::IEEE_FORMAT_BINARY64
     };
-    require_true(|float_policy|::encode_reference_float_policy_stream(|harness|::ARCH_X86_64, bad_policy_form, roster_sat).length == 0u64);
+    require_true(|float_policy|::encode_reference_float_policy_stream(|harness|::ARCH_X86_64, bad_policy_form, roster_sat, @mutable float_bytes[..]) == 0u64);
     let bad_format_form: |float_policy|::FloatResultPolicyForm = |float_policy|::FloatResultPolicyForm {
         policy: |float_policy|::FLOAT_POLICY_SATURATING,
         format: 99u8
     };
-    require_true(|float_policy|::encode_reference_float_policy_stream(|harness|::ARCH_X86_64, bad_format_form, roster_sat).length == 0u64);
-    require_true(!|float_policy|::validate_reference_float_policy_stream(
-        99u8,
-        sat_f64,
-        roster_sat,
-        |harness|::byte_stream_from_slice(pinned_x64_bytes[0u64..6u64])
-    ));
+    require_true(|float_policy|::encode_reference_float_policy_stream(|harness|::ARCH_X86_64, bad_format_form, roster_sat, @mutable float_bytes[..]) == 0u64);
+    require_true(!|float_policy|::validate_reference_float_policy_stream(99u8, sat_f64, roster_sat, @pinned_x64_bytes[..]));
 }
 
 public machine test_narrow_load_conformance_aarch64_and_x86_64()
@@ -151,8 +142,6 @@ public machine test_narrow_load_conformance_aarch64_and_x86_64()
     let arm64_header: |narrow|::NarrowLoadExactHeader = |narrow|::NarrowLoadExactHeader {
         base_operand: 1u16,
         destination_operand: 2u16,
-        expected_width1: |harness|::byte_stream_from_slice(arm64_pinned_w1[0u64..4u64]),
-        expected_width2: |harness|::byte_stream_from_slice(arm64_pinned_w2[0u64..4u64]),
         signed_opcode_index: 2u64,
         signed_opcode_width1: 128u8, // 0x80
         signed_opcode_width2: 128u8 // 0x80
@@ -171,6 +160,8 @@ public machine test_narrow_load_conformance_aarch64_and_x86_64()
         @arm64_o1[..],
         @arm64_o2[..],
         arm64_header,
+        @arm64_pinned_w1[..],
+        @arm64_pinned_w2[..],
         @arm64_invalid_views[..],
         @arm64_invalid_offsets[..]
     );
@@ -185,8 +176,6 @@ public machine test_narrow_load_conformance_aarch64_and_x86_64()
     let x64_header: |narrow|::NarrowLoadExactHeader = |narrow|::NarrowLoadExactHeader {
         base_operand: 1u16,
         destination_operand: 0u16,
-        expected_width1: |harness|::byte_stream_from_slice(x64_pinned_w1[0u64..3u64]),
-        expected_width2: |harness|::byte_stream_from_slice(x64_pinned_w2[0u64..3u64]),
         signed_opcode_index: 1u64,
         signed_opcode_width1: 190u8, // 0xbe movsx r32, r/m8
         signed_opcode_width2: 191u8 // 0xbf movsx r32, r/m16
@@ -204,6 +193,8 @@ public machine test_narrow_load_conformance_aarch64_and_x86_64()
         @x64_o1[..],
         @x64_o2[..],
         x64_header,
+        @x64_pinned_w1[..],
+        @x64_pinned_w2[..],
         @x64_invalid_views[..],
         @x64_invalid_offsets[..]
     );
@@ -251,7 +242,7 @@ public machine test_system_call_and_effect_catalog_conformance()
     require_true(arm64_syscall_verdict.passed && arm64_syscall_verdict.checked_cases == 28u64 && arm64_syscall_verdict.checked_mutations >= 250u64);
 
     // 3. Machine-effect catalog conformance + 4-way corruption rejection + non-Linux catalog check
-    let x64_clobbers: |harness|::RegisterViewList = |syscall|::canonical_linux_syscall_clobbers(|harness|::ARCH_X86_64);
+    let x64_clobbers: |harness|::RegisterViews = |syscall|::canonical_linux_syscall_clobbers(|harness|::ARCH_X86_64);
     let syscall_effects: |harness|::MachineEncodedEffects = |harness|::MachineEncodedEffects {
         control: |harness|::CONTROL_EFFECT_SUPERVISOR_CALL_V1,
         memory: |harness|::memory_effect_none(),
@@ -300,16 +291,17 @@ public machine test_system_call_and_effect_catalog_conformance()
     require_true(summary.all_passed && summary.architecture == |harness|::ARCH_X86_64);
 
     // 5. x86_64 r12 narrow load must emit mandatory SIB byte 0x24 (`41 0f b6 04 24` for offset 0).
+    mutable instruction: [u8; 9];
     let r12_fp: |narrow|::NarrowLoadFootprint = |narrow|::encode_narrow_load(
         |harness|::ARCH_X86_64,
         |narrow|::load_kind_for_width(1u16, 0u32),
         |harness|::MachineAlternativeKey { family: |harness|::ALTERNATIVE_FAMILY_LOAD8, variant: 0u16 },
         |harness|::register_view_list_two(12u16, 0u16),
-        0i64
+        0i64,
+        @mutable instruction[..]
     );
-    require_true(r12_fp.ok && r12_fp.stream.length == 5u64);
-    require_true(r12_fp.stream.bytes[0u64] == 65u8 && r12_fp.stream.bytes[1u64] == 15u8 && r12_fp.stream.bytes[2u64] == 182u8 && r12_fp.stream.bytes[3u64] == 4u8
-        && r12_fp.stream.bytes[4u64] == 36u8);
+    require_true(r12_fp.ok && r12_fp.length == 5u64);
+    require_true(instruction[0u64] == 65u8 && instruction[1u64] == 15u8 && instruction[2u64] == 182u8 && instruction[3u64] == 4u8 && instruction[4u64] == 36u8);
 
     // 6. Unknown architecture, target profile, bit index, and over-arity syscall fail closed.
     let bad_arch_fp: |narrow|::NarrowLoadFootprint = |narrow|::encode_narrow_load(
@@ -317,7 +309,8 @@ public machine test_system_call_and_effect_catalog_conformance()
         |narrow|::load_kind_for_width(1u16, 0u32),
         |harness|::MachineAlternativeKey { family: |harness|::ALTERNATIVE_FAMILY_LOAD8, variant: 0u16 },
         |harness|::register_view_list_two(1u16, 0u16),
-        0i64
+        0i64,
+        @mutable instruction[..]
     );
     require_true(!bad_arch_fp.ok);
     require_true(|harness|::target_architecture(99u8) == 0u8);
@@ -338,11 +331,17 @@ public machine test_wired_all_isa_conformance_entrypoints()
     require_true(|entry|::isa_conformance_representative_syscall_number(1u64) == 211i64);
 
     let empty_bytes: [u8; 0] = [];
-    let empty_stream: |harness|::ByteStream = |entry|::isa_conformance_byte_stream_from_slice(@empty_bytes[..]);
-    require_true(empty_stream.length == 0u64);
-    let sample_bytes: [u8; 3] = [0x0Fu8, 0xB6u8, 0x01u8];
-    let sample_stream: |harness|::ByteStream = |entry|::isa_conformance_byte_stream_from_slice(@sample_bytes[..]);
-    require_true(sample_stream.length == 3u64 && sample_stream.bytes[0u64] == 0x0Fu8 && sample_stream.bytes[2u64] == 0x01u8);
+    mutable copied: [u8; 65];
+    require_true(|entry|::isa_conformance_copy_stream(@empty_bytes[..], @mutable copied[..]));
+    mutable sample: [u8; 65];
+    sample[0u64] = 15u8;
+    sample[64u64] = 182u8;
+    require_true(|entry|::isa_conformance_copy_stream(@sample[..], @mutable copied[..]));
+    require_true(|harness|::byte_streams_equal(@sample[..], @copied[..]) && copied[64u64] == 182u8);
+    require_true(!|entry|::isa_conformance_copy_stream(@sample[..], @mutable copied[..64u64]));
+    require_true(|harness|::flip_stream_bit(@mutable copied[..], 64u64, 0u8));
+    require_true(!|harness|::byte_streams_equal(@sample[..], @copied[..]));
+    require_true(!|harness|::flip_stream_bit(@mutable copied[..], 65u64, 0u8));
 }
 
 public machine test_narrow_load_unbounded_slices()
@@ -365,8 +364,6 @@ public machine test_narrow_load_unbounded_slices()
     let exact_header: |narrow|::NarrowLoadExactHeader = |narrow|::NarrowLoadExactHeader {
         base_operand: 1u16,
         destination_operand: 2u16,
-        expected_width1: |entry|::isa_conformance_byte_stream_from_slice(arm64_pinned_w1[0u64..4u64]),
-        expected_width2: |entry|::isa_conformance_byte_stream_from_slice(arm64_pinned_w2[0u64..4u64]),
         signed_opcode_index: 2u64,
         signed_opcode_width1: 128u8,
         signed_opcode_width2: 128u8
@@ -394,6 +391,8 @@ public machine test_narrow_load_unbounded_slices()
         @offsets_w1[..],
         @offsets_w2[..],
         exact_header,
+        @arm64_pinned_w1[..],
+        @arm64_pinned_w2[..],
         @invalid_views[..],
         @invalid_offsets[..]
     );
@@ -409,6 +408,8 @@ public machine test_narrow_load_unbounded_slices()
         @offsets_w1[0u64..1u64],
         @offsets_w2[0u64..1u64],
         exact_header,
+        @arm64_pinned_w1[..],
+        @arm64_pinned_w2[..],
         @invalid_views[..],
         @invalid_offsets[..]
     );
@@ -424,6 +425,8 @@ public machine test_narrow_load_unbounded_slices()
         @offsets_w1[0u64..1u64],
         @offsets_w2[0u64..1u64],
         exact_header,
+        @arm64_pinned_w1[..],
+        @arm64_pinned_w2[..],
         @invalid_views[..],
         @invalid_offsets[..]
     );
@@ -439,6 +442,8 @@ public machine test_narrow_load_unbounded_slices()
         @offsets_w1[0u64..1u64],
         @offsets_w2[0u64..1u64],
         exact_header,
+        @arm64_pinned_w1[..],
+        @arm64_pinned_w2[..],
         @invalid_views[..],
         @invalid_offsets[..]
     );
@@ -452,6 +457,8 @@ public machine test_narrow_load_unbounded_slices()
         @offsets_w1[0u64..1u64],
         @offsets_w2[0u64..1u64],
         exact_header,
+        @arm64_pinned_w1[..],
+        @arm64_pinned_w2[..],
         @invalid_views[..],
         @invalid_offsets[..]
     );
@@ -500,7 +507,7 @@ public machine test_system_call_effects_unbounded_slices()
     mutable declarations: [|syscall|::MachineEffectDeclaration; 24];
     fill_general_effect_rows(@mutable declarations[..], 0u64);
 
-    let x64_clobbers: |harness|::RegisterViewList = |syscall|::canonical_linux_syscall_clobbers(|harness|::ARCH_X86_64);
+    let x64_clobbers: |harness|::RegisterViews = |syscall|::canonical_linux_syscall_clobbers(|harness|::ARCH_X86_64);
     let syscall_effects: |harness|::MachineEncodedEffects = |harness|::MachineEncodedEffects {
         control: |harness|::CONTROL_EFFECT_SUPERVISOR_CALL_V1,
         memory: |harness|::memory_effect_none(),
@@ -656,12 +663,14 @@ public machine test_isa_conformance_hardening_rejections()
     let bad_kind_zero: |narrow|::SelectedLoadKind = |narrow|::load_kind_for_width(0u16, 0u32);
     let bad_kind_four: |narrow|::SelectedLoadKind = |narrow|::load_kind_for_width(4u16, 0u32);
     require_true(bad_kind_zero.kind == 0u8 && bad_kind_four.kind == 0u8);
+    mutable instruction: [u8; 9];
     let bad_width_fp: |narrow|::NarrowLoadFootprint = |narrow|::encode_narrow_load(
         |harness|::ARCH_X86_64,
         bad_kind_four,
         |harness|::MachineAlternativeKey { family: |narrow|::family_for_width(4u16), variant: 0u16 },
         |harness|::register_view_list_two(1u16, 0u16),
-        0i64
+        0i64,
+        @mutable instruction[..]
     );
     require_true(!bad_width_fp.ok);
 

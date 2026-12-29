@@ -100,7 +100,7 @@ public machine test_offsets_fpcr_and_hosted_sequences(
 
     |support|::assert_length(
         |floating_control|::encode_restore_fpcr_from_sp_displacement(4294967288u32, @mutable buffers.buf_b[..]),
-        |offsets|::MAX_FPCR_SEQUENCE_BYTES as u64
+        |offsets|::FPCR_SEQUENCE_BYTE_BOUND as u64
     );
     |support|::assert_rejected(|floating_control|::encode_save_fpcr_to_sp_displacement(4u32, @mutable buffers.buf_a[..]));
 

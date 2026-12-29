@@ -1325,23 +1325,18 @@ machine read_raw_span_slice(
         false -> DecodeSpanResult { error: |records_mod|::DEC_ERR_CORRUPT, span: empty },
         true -> {
             let span_length: u64 = length_read.value as u64;
-            match span_length > |records_mod|::MAX_COMPONENT_DESCRIPTION_BYTES {
-                true -> DecodeSpanResult { error: |records_mod|::DEC_ERR_ROSTER_BOUND, span: empty },
-                false -> {
-                    let target_read: |wire_cursor|::TakeRangeResult = |wire_cursor|::cursor_take(bytes, cursor_position, span_length);
-                    match target_read.ok && target_read.start <= target_read.end && target_read.end <= bytes.length {
-                        false -> DecodeSpanResult { error: |records_mod|::DEC_ERR_CORRUPT, span: empty },
-                        true -> {
-                            let intern_result: |records_mod|::InternBytesResult = |records_mod|::intern_bytes_slice_checked(
-                                text_pool,
-                                text_length,
-                                @bytes[target_read.start..target_read.end]
-                            );
-                            match intern_result.ok {
-                                false -> DecodeSpanResult { error: |records_mod|::DEC_ERR_CAPACITY, span: empty },
-                                true -> DecodeSpanResult { error: |records_mod|::DEC_OK, span: intern_result.span }
-                            }
-                        }
+            let target_read: |wire_cursor|::TakeRangeResult = |wire_cursor|::cursor_take(bytes, cursor_position, span_length);
+            match target_read.ok && target_read.start <= target_read.end && target_read.end <= bytes.length {
+                false -> DecodeSpanResult { error: |records_mod|::DEC_ERR_CORRUPT, span: empty },
+                true -> {
+                    let intern_result: |records_mod|::InternBytesResult = |records_mod|::intern_bytes_slice_checked(
+                        text_pool,
+                        text_length,
+                        @bytes[target_read.start..target_read.end]
+                    );
+                    match intern_result.ok {
+                        false -> DecodeSpanResult { error: |records_mod|::DEC_ERR_CAPACITY, span: empty },
+                        true -> DecodeSpanResult { error: |records_mod|::DEC_OK, span: intern_result.span }
                     }
                 }
             }
@@ -1433,48 +1428,42 @@ public machine decode_component_description_slices(
     out_obligations: @mutable [|records_mod|::InstallationObligation],
     out_assumptions: @mutable [[u8; 32]]
 ) -> u8 {
-    let outcome: u8 = match bytes.length > |records_mod|::MAX_COMPONENT_DESCRIPTION_BYTES {
-        true -> |records_mod|::DEC_ERR_ROSTER_BOUND,
-        false -> {
-            mutable zero_digest: [u8; 32];
-            out_header.artifact_len = 0u64;
-            out_header.text_len = 0u64;
-            out_header.service_id_count = 0u64;
-            out_header.req_span_count = 0u64;
-            out_header.import_count = 0u64;
-            out_header.export_count = 0u64;
-            out_header.entry_count = 0u64;
-            out_header.outgoing_count = 0u64;
-            out_header.service_bound_count = 0u64;
-            out_header.custody_count = 0u64;
-            out_header.provider_count = 0u64;
-            out_header.provider_closure_digest = zero_digest;
-            out_header.obligation_count = 0u64;
-            out_header.assumption_count = 0u64;
-            out_header.has_realization_identity = false;
-            out_header.realization_identity = zero_digest;
-            mutable cursor: |wire_cursor|::Cursor = |wire_cursor|::cursor_new();
-            decode_header_and_body(
-                @mutable cursor,
-                bytes,
-                out_header,
-                out_artifact_bytes,
-                out_text_pool,
-                out_service_ids,
-                out_requirement_spans,
-                out_imports,
-                out_exports,
-                out_entries,
-                out_outgoing,
-                out_service_bounds,
-                out_custody,
-                out_providers,
-                out_obligations,
-                out_assumptions
-            )
-        }
-    };
-    outcome
+    mutable zero_digest: [u8; 32];
+    out_header.artifact_len = 0u64;
+    out_header.text_len = 0u64;
+    out_header.service_id_count = 0u64;
+    out_header.req_span_count = 0u64;
+    out_header.import_count = 0u64;
+    out_header.export_count = 0u64;
+    out_header.entry_count = 0u64;
+    out_header.outgoing_count = 0u64;
+    out_header.service_bound_count = 0u64;
+    out_header.custody_count = 0u64;
+    out_header.provider_count = 0u64;
+    out_header.provider_closure_digest = zero_digest;
+    out_header.obligation_count = 0u64;
+    out_header.assumption_count = 0u64;
+    out_header.has_realization_identity = false;
+    out_header.realization_identity = zero_digest;
+    mutable cursor: |wire_cursor|::Cursor = |wire_cursor|::cursor_new();
+    decode_header_and_body(
+        @mutable cursor,
+        bytes,
+        out_header,
+        out_artifact_bytes,
+        out_text_pool,
+        out_service_ids,
+        out_requirement_spans,
+        out_imports,
+        out_exports,
+        out_entries,
+        out_outgoing,
+        out_service_bounds,
+        out_custody,
+        out_providers,
+        out_obligations,
+        out_assumptions
+    )
 
     machine decode_header_and_body(
         cursor_position: @mutable |wire_cursor|::Cursor,
@@ -1820,13 +1809,9 @@ public machine decode_component_description_slices(
             false -> |records_mod|::DEC_ERR_CORRUPT,
             true -> {
                 let count: u64 = count_read.value as u64;
-                match count > |records_mod|::MAX_DESCRIPTION_ROSTER {
-                    true -> |records_mod|::DEC_ERR_ROSTER_BOUND,
-                    false ->
-                        match count > out_imports.length {
-                            true -> |records_mod|::DEC_ERR_CAPACITY,
-                            false -> decode_import_loop(cursor_pos, bytes, out_header, out_text_pool, out_imports, count, 0u64)
-                        }
+                match count > out_imports.length {
+                    true -> |records_mod|::DEC_ERR_CAPACITY,
+                    false -> decode_import_loop(cursor_pos, bytes, out_header, out_text_pool, out_imports, count, 0u64)
                 }
             }
         };
@@ -1916,13 +1901,9 @@ public machine decode_component_description_slices(
             false -> |records_mod|::DEC_ERR_CORRUPT,
             true -> {
                 let count: u64 = count_read.value as u64;
-                match count > |records_mod|::MAX_DESCRIPTION_ROSTER {
-                    true -> |records_mod|::DEC_ERR_ROSTER_BOUND,
-                    false ->
-                        match count > out_exports.length {
-                            true -> |records_mod|::DEC_ERR_CAPACITY,
-                            false -> decode_export_loop(cursor_pos, bytes, out_header, out_text_pool, out_exports, count, 0u64)
-                        }
+                match count > out_exports.length {
+                    true -> |records_mod|::DEC_ERR_CAPACITY,
+                    false -> decode_export_loop(cursor_pos, bytes, out_header, out_text_pool, out_exports, count, 0u64)
                 }
             }
         };
@@ -1982,13 +1963,9 @@ public machine decode_component_description_slices(
             false -> |records_mod|::DEC_ERR_CORRUPT,
             true -> {
                 let count: u64 = count_read.value as u64;
-                match count > |records_mod|::MAX_DESCRIPTION_ROSTER {
-                    true -> |records_mod|::DEC_ERR_ROSTER_BOUND,
-                    false ->
-                        match count > out_entries.length {
-                            true -> |records_mod|::DEC_ERR_CAPACITY,
-                            false -> decode_entry_loop(cursor_pos, bytes, out_header, out_text_pool, out_entries, count, 0u64)
-                        }
+                match count > out_entries.length {
+                    true -> |records_mod|::DEC_ERR_CAPACITY,
+                    false -> decode_entry_loop(cursor_pos, bytes, out_header, out_text_pool, out_entries, count, 0u64)
                 }
             }
         };
@@ -2107,13 +2084,9 @@ public machine decode_component_description_slices(
             false -> |records_mod|::DEC_ERR_CORRUPT,
             true -> {
                 let count: u64 = count_read.value as u64;
-                match count > |records_mod|::MAX_DESCRIPTION_ROSTER {
-                    true -> |records_mod|::DEC_ERR_ROSTER_BOUND,
-                    false ->
-                        match count > out_outgoing.length {
-                            true -> |records_mod|::DEC_ERR_CAPACITY,
-                            false -> decode_outgoing_loop(cursor_pos, bytes, out_header, out_text_pool, out_outgoing, count, 0u64)
-                        }
+                match count > out_outgoing.length {
+                    true -> |records_mod|::DEC_ERR_CAPACITY,
+                    false -> decode_outgoing_loop(cursor_pos, bytes, out_header, out_text_pool, out_outgoing, count, 0u64)
                 }
             }
         };
@@ -2233,13 +2206,9 @@ public machine decode_component_description_slices(
             false -> |records_mod|::DEC_ERR_CORRUPT,
             true -> {
                 let count: u64 = count_read.value as u64;
-                match count > |records_mod|::MAX_DESCRIPTION_ROSTER {
-                    true -> |records_mod|::DEC_ERR_ROSTER_BOUND,
-                    false ->
-                        match count > out_service_bounds.length {
-                            true -> |records_mod|::DEC_ERR_CAPACITY,
-                            false -> decode_service_bound_loop(cursor_pos, bytes, out_header, out_text_pool, out_service_ids, out_service_bounds, count, 0u64)
-                        }
+                match count > out_service_bounds.length {
+                    true -> |records_mod|::DEC_ERR_CAPACITY,
+                    false -> decode_service_bound_loop(cursor_pos, bytes, out_header, out_text_pool, out_service_ids, out_service_bounds, count, 0u64)
                 }
             }
         };
@@ -2313,67 +2282,62 @@ public machine decode_component_description_slices(
                                 true -> |records_mod|::DEC_ERR_CORRUPT,
                                 false -> {
                                     let bcount: u64 = bound_count_read.value as u64;
-                                    match bcount > |records_mod|::MAX_DESCRIPTION_ROSTER {
-                                        true -> |records_mod|::DEC_ERR_ROSTER_BOUND,
-                                        false -> {
-                                            let start: u64 = output_header.service_id_count;
-                                            match start <= output_service_ids.length && bcount <= output_service_ids.length - start && start <= U32_MAX_U64 {
-                                                false -> |records_mod|::DEC_ERR_CAPACITY,
-                                                true -> {
-                                                    let service_end_position: u8 = decode_service_id_loop(
-                                                        cursor_position,
-                                                        bytes,
-                                                        output_header,
-                                                        output_service_ids,
-                                                        start,
-                                                        bcount,
-                                                        0u64
-                                                    );
-                                                    match service_end_position != |records_mod|::DEC_OK {
-                                                        true -> service_end_position,
-                                                        false -> {
-                                                            let order_ok: bool8 = match bound_index > 0u64 {
-                                                                true -> {
-                                                                    let previous_item: |records_mod|::InstallationServiceBound = output_service_bounds[bound_index - 1u64];
-                                                                    let service_count: i8 = |records_mod|::span_cmp_slice(
-                                                                        @output_text_pool[..],
-                                                                        previous_item.requirement_identity,
-                                                                        identity_read.span
-                                                                    );
-                                                                    let provider_start: u64 = previous_item.bound_start as u64;
-                                                                    let provider_length: u64 = previous_item.bound_len as u64;
-                                                                    service_count < 0i8 || (service_count == 0i8 && provider_start <= output_service_ids.length
-                                                                        && provider_length <= output_service_ids.length - provider_start && compare_service_bound_slices(
-                                                                        @output_service_ids[..],
-                                                                        provider_start,
-                                                                        provider_length,
-                                                                        start,
-                                                                        bcount
-                                                                    ) < 0i8)
-                                                                },
-                                                                false -> true
+                                    let start: u64 = output_header.service_id_count;
+                                    match start <= output_service_ids.length && bcount <= output_service_ids.length - start && start <= U32_MAX_U64 {
+                                        false -> |records_mod|::DEC_ERR_CAPACITY,
+                                        true -> {
+                                            let service_end_position: u8 = decode_service_id_loop(
+                                                cursor_position,
+                                                bytes,
+                                                output_header,
+                                                output_service_ids,
+                                                start,
+                                                bcount,
+                                                0u64
+                                            );
+                                            match service_end_position != |records_mod|::DEC_OK {
+                                                true -> service_end_position,
+                                                false -> {
+                                                    let order_ok: bool8 = match bound_index > 0u64 {
+                                                        true -> {
+                                                            let previous_item: |records_mod|::InstallationServiceBound = output_service_bounds[bound_index - 1u64];
+                                                            let service_count: i8 = |records_mod|::span_cmp_slice(
+                                                                @output_text_pool[..],
+                                                                previous_item.requirement_identity,
+                                                                identity_read.span
+                                                            );
+                                                            let provider_start: u64 = previous_item.bound_start as u64;
+                                                            let provider_length: u64 = previous_item.bound_len as u64;
+                                                            service_count < 0i8 || (service_count == 0i8 && provider_start <= output_service_ids.length
+                                                                && provider_length <= output_service_ids.length - provider_start && compare_service_bound_slices(
+                                                                @output_service_ids[..],
+                                                                provider_start,
+                                                                provider_length,
+                                                                start,
+                                                                bcount
+                                                            ) < 0i8)
+                                                        },
+                                                        false -> true
+                                                    };
+                                                    match order_ok {
+                                                        false -> |records_mod|::DEC_ERR_NON_CANONICAL_ORDER,
+                                                        true -> {
+                                                            output_service_bounds[bound_index] = |records_mod|::InstallationServiceBound {
+                                                                requirement_identity: identity_read.span,
+                                                                bound_start: start as u32,
+                                                                bound_len: bcount as u32
                                                             };
-                                                            match order_ok {
-                                                                false -> |records_mod|::DEC_ERR_NON_CANONICAL_ORDER,
-                                                                true -> {
-                                                                    output_service_bounds[bound_index] = |records_mod|::InstallationServiceBound {
-                                                                        requirement_identity: identity_read.span,
-                                                                        bound_start: start as u32,
-                                                                        bound_len: bcount as u32
-                                                                    };
-                                                                    output_header.service_bound_count = bound_index + 1u64;
-                                                                    decode_service_bound_loop(
-                                                                        cursor_position,
-                                                                        bytes,
-                                                                        output_header,
-                                                                        output_text_pool,
-                                                                        output_service_ids,
-                                                                        output_service_bounds,
-                                                                        count,
-                                                                        bound_index + 1u64
-                                                                    )
-                                                                }
-                                                            }
+                                                            output_header.service_bound_count = bound_index + 1u64;
+                                                            decode_service_bound_loop(
+                                                                cursor_position,
+                                                                bytes,
+                                                                output_header,
+                                                                output_text_pool,
+                                                                output_service_ids,
+                                                                output_service_bounds,
+                                                                count,
+                                                                bound_index + 1u64
+                                                            )
                                                         }
                                                     }
                                                 }
@@ -2402,13 +2366,9 @@ public machine decode_component_description_slices(
             false -> |records_mod|::DEC_ERR_CORRUPT,
             true -> {
                 let count: u64 = count_read.value as u64;
-                match count > |records_mod|::MAX_DESCRIPTION_ROSTER {
-                    true -> |records_mod|::DEC_ERR_ROSTER_BOUND,
-                    false ->
-                        match count > out_custody.length {
-                            true -> |records_mod|::DEC_ERR_CAPACITY,
-                            false -> decode_custody_loop(cursor_pos, bytes, out_header, out_text_pool, out_custody, count, 0u64)
-                        }
+                match count > out_custody.length {
+                    true -> |records_mod|::DEC_ERR_CAPACITY,
+                    false -> decode_custody_loop(cursor_pos, bytes, out_header, out_text_pool, out_custody, count, 0u64)
                 }
             }
         };
@@ -2528,13 +2488,9 @@ public machine decode_component_description_slices(
             false -> |records_mod|::DEC_ERR_CORRUPT,
             true -> {
                 let count: u64 = count_read.value as u64;
-                match count > |records_mod|::MAX_DESCRIPTION_ROSTER {
-                    true -> |records_mod|::DEC_ERR_ROSTER_BOUND,
-                    false ->
-                        match count > out_providers.length {
-                            true -> |records_mod|::DEC_ERR_CAPACITY,
-                            false -> decode_provider_loop(cursor_pos, bytes, out_header, out_text_pool, out_requirement_spans, out_providers, count, 0u64)
-                        }
+                match count > out_providers.length {
+                    true -> |records_mod|::DEC_ERR_CAPACITY,
+                    false -> decode_provider_loop(cursor_pos, bytes, out_header, out_text_pool, out_requirement_spans, out_providers, count, 0u64)
                 }
             }
         };
@@ -2638,55 +2594,50 @@ public machine decode_component_description_slices(
                                                 false -> |records_mod|::DEC_ERR_CORRUPT,
                                                 true -> {
                                                     let rcount: u64 = requirement_count_read.value as u64;
-                                                    match rcount > |records_mod|::MAX_DESCRIPTION_ROSTER {
-                                                        true -> |records_mod|::DEC_ERR_ROSTER_BOUND,
-                                                        false -> {
-                                                            let start: u64 = output_header.req_span_count;
-                                                            match start <= output_requirement_spans.length && rcount <= output_requirement_spans.length - start
-                                                                    && start <= U32_MAX_U64 {
-                                                                false -> |records_mod|::DEC_ERR_CAPACITY,
-                                                                true -> {
-                                                                    let read_end_position: u8 = decode_requirement_span_loop(
-                                                                        cursor_position,
-                                                                        bytes,
-                                                                        output_header,
-                                                                        output_text_pool,
-                                                                        output_requirement_spans,
-                                                                        start,
-                                                                        rcount,
-                                                                        0u64
-                                                                    );
-                                                                    match read_end_position != |records_mod|::DEC_OK {
-                                                                        true -> read_end_position,
-                                                                        false -> {
-                                                                            let order_ok: bool8 = match provider_index > 0u64 {
-                                                                                true ->
-                                                                                    output_providers[provider_index - 1u64].report_identity < representation_read.value,
-                                                                                false -> true
+                                                    let start: u64 = output_header.req_span_count;
+                                                    match start <= output_requirement_spans.length && rcount <= output_requirement_spans.length - start
+                                                            && start <= U32_MAX_U64 {
+                                                        false -> |records_mod|::DEC_ERR_CAPACITY,
+                                                        true -> {
+                                                            let read_end_position: u8 = decode_requirement_span_loop(
+                                                                cursor_position,
+                                                                bytes,
+                                                                output_header,
+                                                                output_text_pool,
+                                                                output_requirement_spans,
+                                                                start,
+                                                                rcount,
+                                                                0u64
+                                                            );
+                                                            match read_end_position != |records_mod|::DEC_OK {
+                                                                true -> read_end_position,
+                                                                false -> {
+                                                                    let order_ok: bool8 = match provider_index > 0u64 {
+                                                                        true ->
+                                                                            output_providers[provider_index - 1u64].report_identity < representation_read.value,
+                                                                        false -> true
+                                                                    };
+                                                                    match order_ok {
+                                                                        false -> |records_mod|::DEC_ERR_NON_CANONICAL_ORDER,
+                                                                        true -> {
+                                                                            output_providers[provider_index] = |records_mod|::RetainedProvider {
+                                                                                report_identity: representation_read.value,
+                                                                                plan_digest: provider_digest_read.digest,
+                                                                                plan_input: provider_identity_read.span,
+                                                                                req_start: start as u32,
+                                                                                req_len: rcount as u32
                                                                             };
-                                                                            match order_ok {
-                                                                                false -> |records_mod|::DEC_ERR_NON_CANONICAL_ORDER,
-                                                                                true -> {
-                                                                                    output_providers[provider_index] = |records_mod|::RetainedProvider {
-                                                                                        report_identity: representation_read.value,
-                                                                                        plan_digest: provider_digest_read.digest,
-                                                                                        plan_input: provider_identity_read.span,
-                                                                                        req_start: start as u32,
-                                                                                        req_len: rcount as u32
-                                                                                    };
-                                                                                    output_header.provider_count = provider_index + 1u64;
-                                                                                    decode_provider_loop(
-                                                                                        cursor_position,
-                                                                                        bytes,
-                                                                                        output_header,
-                                                                                        output_text_pool,
-                                                                                        output_requirement_spans,
-                                                                                        output_providers,
-                                                                                        count,
-                                                                                        provider_index + 1u64
-                                                                                    )
-                                                                                }
-                                                                            }
+                                                                            output_header.provider_count = provider_index + 1u64;
+                                                                            decode_provider_loop(
+                                                                                cursor_position,
+                                                                                bytes,
+                                                                                output_header,
+                                                                                output_text_pool,
+                                                                                output_requirement_spans,
+                                                                                output_providers,
+                                                                                count,
+                                                                                provider_index + 1u64
+                                                                            )
                                                                         }
                                                                     }
                                                                 }
@@ -2719,13 +2670,9 @@ public machine decode_component_description_slices(
             false -> |records_mod|::DEC_ERR_CORRUPT,
             true -> {
                 let count: u64 = count_read.value as u64;
-                match count > |records_mod|::MAX_DESCRIPTION_ROSTER {
-                    true -> |records_mod|::DEC_ERR_ROSTER_BOUND,
-                    false ->
-                        match count > out_obligations.length {
-                            true -> |records_mod|::DEC_ERR_CAPACITY,
-                            false -> decode_obligation_loop(cursor_pos, bytes, out_header, out_text_pool, out_obligations, count, 0u64)
-                        }
+                match count > out_obligations.length {
+                    true -> |records_mod|::DEC_ERR_CAPACITY,
+                    false -> decode_obligation_loop(cursor_pos, bytes, out_header, out_text_pool, out_obligations, count, 0u64)
                 }
             }
         };
@@ -2830,13 +2777,9 @@ public machine decode_component_description_slices(
             false -> |records_mod|::DEC_ERR_CORRUPT,
             true -> {
                 let count: u64 = count_read.value as u64;
-                match count > |records_mod|::MAX_DESCRIPTION_ROSTER {
-                    true -> |records_mod|::DEC_ERR_ROSTER_BOUND,
-                    false ->
-                        match count > out_assumptions.length {
-                            true -> |records_mod|::DEC_ERR_CAPACITY,
-                            false -> decode_assumption_loop(cursor_pos, bytes, out_header, out_assumptions, count, 0u64)
-                        }
+                match count > out_assumptions.length {
+                    true -> |records_mod|::DEC_ERR_CAPACITY,
+                    false -> decode_assumption_loop(cursor_pos, bytes, out_header, out_assumptions, count, 0u64)
                 }
             }
         };

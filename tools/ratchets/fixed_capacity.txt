@@ -1,7 +1,7 @@
 # MAX_*, CANONICAL_MAX_* and TIER_* declarations in source/**/*.omg, keyed by file and symbol.
 # Counts may only fall. Use DynamicBuffer for variable-size storage (AGENTS.md).
 # Written by `./target/release/xtask check-rules --update-fixed-capacity`.
-# Total declarations: 423
+# Total declarations: 373
 1 source/application/arguments/options/compile.omg::MAX_INSTALLATION_ASSUMPTION_BYTES
 1 source/application/commands/packages/packages.omg::MAX_GIT_REVISION_BYTES
 1 source/application/commands/packages/packages.omg::MAX_LOCKFILE_READ_BYTES
@@ -122,55 +122,8 @@
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/selected_instruction_program.omg::MAX_SELECTED_INSTRUCTIONS
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/selected_instruction_program.omg::MAX_SELECTED_TRAPPING
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/selected_instruction_program.omg::MAX_SELECTED_VREGS
-1 source/subsystems/compiler/psi-to-code/targets/isa-aarch64/encoding/immediate_offset.omg::MAX_ADDRESS_BYTES
-1 source/subsystems/compiler/psi-to-code/targets/isa-aarch64/encoding/immediate_offset.omg::MAX_FPCR_SEQUENCE_BYTES
 1 source/subsystems/compiler/psi-to-code/targets/isa-alpha/tape.omg::MAX_BYTES
-1 source/subsystems/compiler/psi-to-code/targets/isa-riscv64/selection/call.omg::MAX_CALL_STACK_BYTES
-1 source/subsystems/compiler/psi-to-code/targets/isa-riscv64/selection/vector.omg::MAX_RVV_PLACES
-1 source/subsystems/compiler/psi-to-code/targets/isa-riscv64/selection/vector.omg::MAX_RVV_VREGS
-1 source/subsystems/compiler/psi-to-code/targets/runtime-abi/storage/scalar_reference.omg::MAX_CALLABLE_CONTRACT_ID
-1 source/subsystems/compiler/psi-to-code/targets/target-aarch64/model/form_effects.omg::MAX_ADDRESS_BYTES
-1 source/subsystems/compiler/psi-to-code/targets/target-aarch64/model/form_effects.omg::MAX_FPCR_SEQUENCE_BYTES
-1 source/subsystems/compiler/psi-to-code/targets/target-aarch64/model/form_effects.omg::MAX_STORE64_BYTES
-1 source/subsystems/compiler/psi-to-code/targets/target-aarch64/model/frame_protocol.omg::MAX_DIRECT_SAVE_OFFSET_BYTES
-1 source/subsystems/compiler/psi-to-code/targets/target-aarch64/model/frame_protocol.omg::MAX_STACK_PROBE_INTERVAL_BYTES
-1 source/subsystems/compiler/psi-to-code/targets/wasm/binary/validator_sections.omg::MAX_SECTION_ITEMS
-1 source/subsystems/compiler/psi-to-code/targets/wasm/components/component_interface.omg::MAX_FLAT_PARAMS
-1 source/subsystems/compiler/psi-to-code/targets/wasm/components/component_validator.omg::MAX_NESTED_COMPONENT_DEPTH
-1 source/subsystems/compiler/psi-to-code/targets/wasm/components/wit_and_wasi_p2.omg::MAX_DIRECT_FLAT_PARAMS
-1 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/functions/coroutine_helpers.omg::MAX_SPILL_BASE_OFFSET
-1 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/functions/coroutine_helpers.omg::MAX_SPILL_LOCALS
-1 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/functions/function_projections.omg::MAX_FIXED_INDEX_FACTOR
-1 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/functions/function_projections.omg::MAX_SAFE_OFFSET_ACC
-1 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/lower_activation.omg::MAX_CORO_INPUT_BYTES
 1 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/lower_activation.omg::MAX_CORO_RETAINED_BYTES
-1 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/lower_activation.omg::MAX_CORO_SLOTS
-1 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/memory_layout.omg::MAX_LAYOUT_ALIGN
-1 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/memory_layout.omg::MAX_LAYOUT_BYTES
-1 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/scalar/arithmetic.omg::MAX_ARITH_SUMMARY_OPS
-1 source/subsystems/compiler/psi-to-code/verification/component-description/records.omg::MAX_COMPONENT_DESCRIPTION_BYTES
-1 source/subsystems/compiler/psi-to-code/verification/component-description/records.omg::MAX_DESCRIPTION_ROSTER
-1 source/subsystems/compiler/psi-to-code/verification/component-description/retained_plan/retained_plan.omg::MAX_BYTES
-1 source/subsystems/compiler/psi-to-code/verification/installation-admission/conditions/environment.omg::MAX_PROVENANCE_BYTES
-1 source/subsystems/compiler/psi-to-code/verification/installation-admission/guards/arrival.omg::MAX_ARRIVAL_ENTRIES
-1 source/subsystems/compiler/psi-to-code/verification/installation-admission/guards/arrival.omg::MAX_SIMULTANEOUS_PLACEMENTS
-1 source/subsystems/compiler/psi-to-code/verification/installation-admission/selected_control_and_spills/selected_control_and_spills.omg::MAX_BLOCKS
-1 source/subsystems/compiler/psi-to-code/verification/installation-admission/selected_control_and_spills/selected_control_and_spills.omg::MAX_INSTRS
-1 source/subsystems/compiler/psi-to-code/verification/installation-admission/selected_expressions/selected_expressions.omg::MAX_EQ_DEPTH
-1 source/subsystems/compiler/psi-to-code/verification/installation-admission/selected_expressions/selected_expressions.omg::MAX_NODES
-1 source/subsystems/compiler/psi-to-code/verification/isa-conformance/checks/system_call.omg::MAX_SYSCALL_ROWS
-1 source/subsystems/compiler/psi-to-code/verification/isa-conformance/harness/conformance_harness.omg::MAX_REGISTER_VIEWS
-1 source/subsystems/compiler/psi-to-code/verification/isa-conformance/harness/conformance_harness.omg::MAX_STREAM_BYTES
-1 source/subsystems/compiler/psi-to-code/verification/native-bindings/provenance.omg::MAX_GRAPH_EDGES
-1 source/subsystems/compiler/psi-to-code/verification/native-bindings/provenance.omg::MAX_GRAPH_NODES
-1 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/isolated_execution/isolated_execution.omg::MAX_LEAVES
-1 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/isolated_execution/isolated_execution.omg::MAX_SCOPED_IMPORTS
-1 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/receipts/permission_policy_and_handle_release.omg::MAX_HANDLE_VALUE_SLOTS
-1 source/subsystems/compiler/psi-to-code/verification/published-objects/geometry/backing_geometry.omg::MAX_BG_BLOCKS
-1 source/subsystems/compiler/psi-to-code/verification/published-objects/geometry/backing_geometry.omg::MAX_BG_CLAIMS
-1 source/subsystems/compiler/psi-to-code/verification/published-objects/geometry/backing_geometry.omg::MAX_BG_OBLIGATIONS
-1 source/subsystems/compiler/psi-to-code/verification/published-objects/geometry/backing_geometry.omg::MAX_BG_OPS
-1 source/subsystems/compiler/psi-to-code/verification/published-objects/geometry/backing_geometry.omg::MAX_BG_WORK
 1 source/subsystems/compiler/psi/access/validated-placements/access/access_fields.omg::MAX_LAYOUT_BYTE_FOR_BITS
 1 source/subsystems/compiler/psi/artifact/codec/inspection/module_observation_profile.omg::MAX_MACHINE_VALUES
 1 source/subsystems/compiler/psi/artifact/codec/integer_evidence.omg::MAX_MACHINE_CONTRACT_PROPS

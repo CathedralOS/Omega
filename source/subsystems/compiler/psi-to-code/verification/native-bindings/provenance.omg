@@ -4,9 +4,6 @@
 
 use bindings.omg;
 
-public const MAX_GRAPH_NODES: u64 = 64u64;
-public const MAX_GRAPH_EDGES: u64 = 256u64;
-
 public const LIFECYCLE_OP_VIEW: u8 = 1u8;
 public const LIFECYCLE_OP_OTHER: u8 = 0u8;
 
@@ -120,649 +117,35 @@ public data BoundaryDomainQualification [copy] {
     normal_qualification_has_domain: bool8;
 }
 
-machine type_graph_valid(
-    type_count: u64,
-    edges: @[StructuralTypeEdge]
-) -> bool8 {
-    transition type_count == 0u64 || type_count > MAX_GRAPH_NODES {
-        true -> false,
-        false -> check_edges(type_count, edges, 0u64)
-    }
-
-    machine check_edges(
-        count: u64,
-        edge_rows: @[StructuralTypeEdge],
-        edge_index: u64
-    ) -> bool8
-        requires edge_index <= edge_rows.length
-        terminates by edge_rows.length - edge_index
-    {
-        let outcome: bool8 = match edge_index < edge_rows.length {
-            true -> {
-                let edge: StructuralTypeEdge = edge_rows[edge_index];
-                match (edge.parent_type_id as u64) < count && (edge.child_type_id as u64) < count {
-                    true -> check_edges(count, edge_rows, edge_index + 1u64),
-                    false -> false
-                }
-            },
-            false -> true
-        };
-        outcome
-    }
-}
-
-// Mirrors `function_field.rs::structural_type_contains` using O(V + E) 2-pass
-// flat CSR adjacency + persistent-visited iterative BFS over `type_count <= MAX_GRAPH_NODES`
-// (falling back to monotonic edge relaxation if `edges.length > MAX_GRAPH_EDGES`).
+// Build and validate every edge before answering even a reflexive query.
 public machine structural_type_contains_in_graph(
     type_count: u64,
     edges: @[StructuralTypeEdge],
     root_type_id: u32,
-    target_type_id: u32
-) -> bool8 {
-    let outcome: bool8 = match type_count == 0u64 || type_count > MAX_GRAPH_NODES || (root_type_id as u64) >= type_count || (target_type_id as u64) >= type_count
-            || !type_graph_valid(type_count, edges) {
-        true -> false,
-        false ->
-            match root_type_id == target_type_id {
-                true -> true,
-                false ->
-                    match edges.length <= MAX_GRAPH_EDGES {
-                        true -> {
-                            mutable edge_offsets: [u64; 65];
-                            zero_offsets(@mutable edge_offsets[..], type_count + 1u64, 0u64);
-                            count_out_degrees(edges, type_count, @mutable edge_offsets[..], 0u64);
-                            mutable write_cursors: [u64; 64];
-                            prefix_sum_offsets(@mutable edge_offsets[..], @mutable write_cursors[..], type_count, 0u64);
-                            mutable edge_targets: [u32; 256];
-                            scatter_targets(edges, type_count, @mutable write_cursors[..], @mutable edge_targets[..], 0u64);
-                            mutable visited: [bool8; 64];
-                            mutable worklist: [u32; 64];
-                            visited[root_type_id as u64] = true;
-                            worklist[0u64] = root_type_id;
-                            bfs_reach_target(
-                                type_count,
-                                @edge_offsets[..],
-                                @edge_targets[..],
-                                @mutable visited[..],
-                                @mutable worklist[..],
-                                target_type_id,
-                                0u64,
-                                1u64
-                            )
-                        },
-                        false -> {
-                            mutable reachable: [bool8; 64];
-                            reachable[root_type_id as u64] = true;
-                            relax_rounds(@mutable reachable[..], type_count, edges, target_type_id, 0u64)
-                        }
-                    }
-            }
+    target_type_id: u32,
+    offsets: @mutable [u32],
+    cursors: @mutable [u32],
+    targets: @mutable [u32],
+    visited: @mutable [u32],
+    queue: @mutable [u32]
+) -> bool8
+    reaches none
+{
+    let valid: bool8 = type_count <= visited.length && type_count <= queue.length && (target_type_id as u64) < type_count && build_type_graph_csr_u32(
+        type_count,
+        edges,
+        offsets,
+        cursors,
+        targets
+    );
+    let found: bool8 = match valid && type_count <= visited.length {
+        false -> false,
+        true -> {
+            csr_zero_u32_step(visited, type_count, 0u64);
+            structural_type_contains_csr_u32(type_count, @offsets[..], @targets[..], root_type_id, target_type_id, visited, 1u32, queue)
+        }
     };
-    outcome
-
-    machine zero_offsets(
-        offsets: @mutable [u64],
-        limit: u64,
-        slot_index: u64
-    )
-        requires limit <= offsets.length && slot_index <= limit
-        terminates by limit - slot_index
-    {
-        match slot_index < limit {
-            true -> {
-                offsets[slot_index] = 0u64;
-                zero_offsets(offsets, limit, slot_index + 1u64)
-            },
-            false -> {}
-        };
-    }
-
-    machine count_out_degrees(
-        edge_rows: @[StructuralTypeEdge],
-        count: u64,
-        offsets: @mutable [u64],
-        edge_index: u64
-    )
-        requires count <= MAX_GRAPH_NODES && count < offsets.length && edge_rows.length <= MAX_GRAPH_EDGES && edge_index <= edge_rows.length
-        terminates by edge_rows.length - edge_index
-    {
-        match edge_index < edge_rows.length {
-            true -> {
-                let parent_slot: u64 = edge_rows[edge_index].parent_type_id as u64;
-                let child_slot: u64 = edge_rows[edge_index].child_type_id as u64;
-                match parent_slot < count && parent_slot < MAX_GRAPH_NODES && child_slot < count {
-                    true -> {
-                        let offset_slot: u64 = parent_slot + 1u64;
-                        match offset_slot < offsets.length {
-                            true -> {
-                                let current_degree: u64 = offsets[offset_slot];
-                                match current_degree < MAX_GRAPH_EDGES {
-                                    true -> {
-                                        offsets[offset_slot] = current_degree + 1u64;
-                                        count_out_degrees(edge_rows, count, offsets, edge_index + 1u64)
-                                    },
-                                    false -> count_out_degrees(edge_rows, count, offsets, edge_index + 1u64)
-                                }
-                            },
-                            false -> count_out_degrees(edge_rows, count, offsets, edge_index + 1u64)
-                        }
-                    },
-                    false -> count_out_degrees(edge_rows, count, offsets, edge_index + 1u64)
-                }
-            },
-            false -> {}
-        };
-    }
-
-    machine prefix_sum_offsets(
-        offsets: @mutable [u64],
-        cursors: @mutable [u64],
-        count: u64,
-        slot_index: u64
-    )
-        requires count <= MAX_GRAPH_NODES && count < offsets.length && count <= cursors.length && slot_index <= count
-        terminates by count - slot_index
-    {
-        match slot_index < count {
-            true -> {
-                let start_offset: u64 = offsets[slot_index];
-                let degree: u64 = offsets[slot_index + 1u64];
-                cursors[slot_index] = start_offset;
-                let next_offset: u64 = match start_offset <= MAX_GRAPH_EDGES && degree <= MAX_GRAPH_EDGES - start_offset {
-                    true -> start_offset + degree,
-                    false -> MAX_GRAPH_EDGES
-                };
-                offsets[slot_index + 1u64] = next_offset;
-                prefix_sum_offsets(offsets, cursors, count, slot_index + 1u64)
-            },
-            false -> {}
-        };
-    }
-
-    machine scatter_targets(
-        edge_rows: @[StructuralTypeEdge],
-        count: u64,
-        cursors: @mutable [u64],
-        targets: @mutable [u32],
-        edge_index: u64
-    )
-        requires count <= MAX_GRAPH_NODES && count <= cursors.length && edge_rows.length <= MAX_GRAPH_EDGES && edge_index <= edge_rows.length
-        terminates by edge_rows.length - edge_index
-    {
-        match edge_index < edge_rows.length {
-            true -> {
-                let parent_slot: u64 = edge_rows[edge_index].parent_type_id as u64;
-                let child_slot: u64 = edge_rows[edge_index].child_type_id as u64;
-                match parent_slot < count && parent_slot < cursors.length && parent_slot < MAX_GRAPH_NODES && child_slot < count {
-                    true -> {
-                        let destination_index: u64 = cursors[parent_slot];
-                        match destination_index < targets.length {
-                            true -> {
-                                targets[destination_index] = child_slot as u32;
-                                cursors[parent_slot] = destination_index + 1u64;
-                                scatter_targets(edge_rows, count, cursors, targets, edge_index + 1u64)
-                            },
-                            false -> scatter_targets(edge_rows, count, cursors, targets, edge_index + 1u64)
-                        }
-                    },
-                    false -> scatter_targets(edge_rows, count, cursors, targets, edge_index + 1u64)
-                }
-            },
-            false -> {}
-        };
-    }
-
-    machine bfs_reach_target(
-        count: u64,
-        offsets: @[u64],
-        targets: @[u32],
-        visited: @mutable [bool8],
-        worklist: @mutable [u32],
-        target_id: u32,
-        head_index: u64,
-        tail_index: u64
-    ) -> bool8
-        requires count <= MAX_GRAPH_NODES
-            && count < offsets.length
-            && count <= visited.length
-            && count <= worklist.length
-            && head_index <= tail_index
-            && tail_index <= count
-        terminates by count - head_index
-    {
-        let outcome: bool8 = match head_index < tail_index {
-            true -> {
-                let current_slot: u64 = worklist[head_index] as u64;
-                match current_slot < count {
-                    true -> {
-                        let edge_start: u64 = offsets[current_slot];
-                        let edge_end: u64 = offsets[current_slot + 1u64];
-                        match edge_start <= edge_end && edge_end <= targets.length {
-                            true -> {
-                                let next_tail: u64 = expand_children(count, targets, visited, worklist, edge_start, edge_end, tail_index);
-                                match (target_id as u64) < count && visited[target_id as u64] {
-                                    true -> true,
-                                    false -> bfs_reach_target(count, offsets, targets, visited, worklist, target_id, head_index + 1u64, next_tail)
-                                }
-                            },
-                            false -> bfs_reach_target(count, offsets, targets, visited, worklist, target_id, head_index + 1u64, tail_index)
-                        }
-                    },
-                    false -> bfs_reach_target(count, offsets, targets, visited, worklist, target_id, head_index + 1u64, tail_index)
-                }
-            },
-            false -> false
-        };
-        outcome
-    }
-
-    machine expand_children(
-        count: u64,
-        targets: @[u32],
-        visited: @mutable [bool8],
-        worklist: @mutable [u32],
-        edge_index: u64,
-        edge_end: u64,
-        tail_index: u64
-    ) -> u64
-        requires count <= MAX_GRAPH_NODES
-            && count <= visited.length
-            && count <= worklist.length
-            && edge_index <= edge_end
-            && edge_end <= targets.length
-            && tail_index <= count
-        ensures result >= tail_index && result <= count
-        terminates by edge_end - edge_index
-    {
-        let outcome: u64 = match edge_index < edge_end {
-            true -> {
-                let child_slot: u64 = targets[edge_index] as u64;
-                match child_slot < count && child_slot < visited.length && !visited[child_slot] && tail_index < count && tail_index < worklist.length {
-                    true -> {
-                        visited[child_slot] = true;
-                        worklist[tail_index] = child_slot as u32;
-                        expand_children(count, targets, visited, worklist, edge_index + 1u64, edge_end, tail_index + 1u64)
-                    },
-                    false -> expand_children(count, targets, visited, worklist, edge_index + 1u64, edge_end, tail_index)
-                }
-            },
-            false -> tail_index
-        };
-        outcome
-    }
-
-    machine relax_rounds(
-        reachable: @mutable [bool8],
-        type_count: u64,
-        edges: @[StructuralTypeEdge],
-        target_type_id: u32,
-        round_index: u64
-    ) -> bool8
-        requires type_count <= reachable.length && round_index <= type_count && (target_type_id as u64) < type_count
-        terminates by type_count - round_index
-    {
-        let outcome: bool8 = match round_index < type_count {
-            true -> {
-                let changed: bool8 = relax_edges(reachable, type_count, edges, 0u64, false);
-                match reachable[target_type_id as u64] {
-                    true -> true,
-                    false ->
-                        match changed {
-                            true -> relax_rounds(reachable, type_count, edges, target_type_id, round_index + 1u64),
-                            false -> false
-                        }
-                }
-            },
-            false -> reachable[target_type_id as u64]
-        };
-        outcome
-    }
-
-    machine relax_edges(
-        reachable: @mutable [bool8],
-        type_count: u64,
-        edges: @[StructuralTypeEdge],
-        edge_index: u64,
-        changed: bool8
-    ) -> bool8
-        requires type_count <= reachable.length && edge_index <= edges.length
-        terminates by edges.length - edge_index
-    {
-        let outcome: bool8 = match edge_index < edges.length {
-            true -> {
-                let edge: StructuralTypeEdge = edges[edge_index];
-                let parent_slot: u64 = edge.parent_type_id as u64;
-                let child_slot: u64 = edge.child_type_id as u64;
-                let next_changed: bool8 = match parent_slot < type_count && child_slot < type_count && reachable[parent_slot] && !reachable[child_slot] {
-                    true -> {
-                        reachable[child_slot] = true;
-                        true
-                    },
-                    false -> changed
-                };
-                relax_edges(reachable, type_count, edges, edge_index + 1u64, next_changed)
-            },
-            false -> changed
-        };
-        outcome
-    }
-}
-
-// Mirrors `function_field.rs::wrapper_closure_only_views_input_extent` over an
-// arbitrary cyclic machine call graph (`Call` and `InvokeNoNormal` edges).
-public machine wrapper_closure_only_views_input_extent_graph(
-    machine_count: u64,
-    root_machine_id: u32,
-    call_edges: @[MachineCallEdge],
-    operations: @[WrapperMachineOperation],
-    type_count: u64,
-    type_edges: @[StructuralTypeEdge],
-    carrier_type_id: u32,
-    extent_carrier_type_id: u32,
-    allowed_view_boundaries: @[u32]
-) -> bool8 {
-    let outcome: bool8 = match machine_count == 0u64 || machine_count > MAX_GRAPH_NODES || (root_machine_id as u64) >= machine_count || !type_graph_valid(
-            type_count,
-            type_edges
-        ) || (carrier_type_id as u64) >= type_count || (extent_carrier_type_id as u64) >= type_count {
-        true -> false,
-        false ->
-            match call_edges.length <= MAX_GRAPH_EDGES && type_edges.length <= MAX_GRAPH_EDGES {
-                true -> {
-                    mutable call_offsets: [u32; 65];
-                    mutable call_cursors: [u32; 64];
-                    mutable call_targets: [u32; 256];
-                    mutable reachable_machines: [u8; 64];
-                    mutable machine_worklist: [u32; 64];
-                    mutable type_offsets: [u32; 65];
-                    mutable type_cursors: [u32; 64];
-                    mutable type_targets: [u32; 256];
-                    mutable type_visit_gen: [u32; 64];
-                    mutable type_worklist: [u32; 64];
-                    wrapper_closure_only_views_input_extent_csr_u32(
-                        machine_count,
-                        root_machine_id,
-                        call_edges,
-                        operations,
-                        type_count,
-                        type_edges,
-                        carrier_type_id,
-                        extent_carrier_type_id,
-                        allowed_view_boundaries,
-                        @mutable call_offsets[..],
-                        @mutable call_cursors[..],
-                        @mutable call_targets[..],
-                        @mutable reachable_machines[..],
-                        @mutable machine_worklist[..],
-                        @mutable type_offsets[..],
-                        @mutable type_cursors[..],
-                        @mutable type_targets[..],
-                        @mutable type_visit_gen[..],
-                        @mutable type_worklist[..]
-                    )
-                },
-                false -> {
-                    mutable reachable_machines: [bool8; 64];
-                    reachable_machines[root_machine_id as u64] = true;
-                    let all_callees_resolved: bool8 = expand_call_closure(@mutable reachable_machines[..], machine_count, call_edges, 0u64);
-                    match !all_callees_resolved {
-                        true -> false,
-                        false ->
-                            verify_reachable_operations(
-                                @reachable_machines[..],
-                                machine_count,
-                                operations,
-                                type_count,
-                                type_edges,
-                                carrier_type_id,
-                                extent_carrier_type_id,
-                                allowed_view_boundaries,
-                                0u64,
-                                false
-                            )
-                    }
-                }
-            }
-    };
-    outcome
-
-    machine expand_call_closure(
-        reachable_machines: @mutable [bool8],
-        machine_count: u64,
-        call_edges: @[MachineCallEdge],
-        round_index: u64
-    ) -> bool8
-        requires machine_count <= reachable_machines.length && round_index <= machine_count
-        terminates by machine_count - round_index
-    {
-        let outcome: bool8 = match round_index < machine_count {
-            true -> {
-                let step_status: u8 = step_call_edges(reachable_machines, machine_count, call_edges, 0u64, false);
-                match step_status {
-                    0u8 -> true,
-                    1u8 -> expand_call_closure(reachable_machines, machine_count, call_edges, round_index + 1u64),
-                    2u8 -> false,
-                    _ -> false
-                }
-            },
-            false -> true
-        };
-        outcome
-    }
-
-    // Returns 0 = unchanged & valid, 1 = changed & valid, 2 = missing callee machine.
-    machine step_call_edges(
-        reachable_machines: @mutable [bool8],
-        machine_count: u64,
-        call_edges: @[MachineCallEdge],
-        edge_index: u64,
-        changed: bool8
-    ) -> u8
-        requires machine_count <= reachable_machines.length && edge_index <= call_edges.length
-        terminates by call_edges.length - edge_index
-    {
-        let outcome: u8 = match edge_index < call_edges.length {
-            true -> {
-                let edge: MachineCallEdge = call_edges[edge_index];
-                let caller_slot: u64 = edge.caller_machine_id as u64;
-                let callee_slot: u64 = edge.callee_machine_id as u64;
-                match caller_slot >= machine_count {
-                    true -> 2u8,
-                    false ->
-                        match reachable_machines[caller_slot] {
-                            true ->
-                                match callee_slot >= machine_count {
-                                    true -> 2u8,
-                                    false -> {
-                                        let next_changed: bool8 = match !reachable_machines[callee_slot] {
-                                            true -> {
-                                                reachable_machines[callee_slot] = true;
-                                                true
-                                            },
-                                            false -> changed
-                                        };
-                                        step_call_edges(reachable_machines, machine_count, call_edges, edge_index + 1u64, next_changed)
-                                    }
-                                },
-                            false -> step_call_edges(reachable_machines, machine_count, call_edges, edge_index + 1u64, changed)
-                        }
-                }
-            },
-            false ->
-                match changed {
-                    true -> 1u8,
-                    false -> 0u8
-                }
-        };
-        outcome
-    }
-
-    machine boundary_in_allowed(
-        allowed_view_boundaries: @[u32],
-        target_boundary_id: u32,
-        boundary_index: u64
-    ) -> bool8
-        requires boundary_index <= allowed_view_boundaries.length
-        terminates by allowed_view_boundaries.length - boundary_index
-    {
-        let outcome: bool8 = match boundary_index < allowed_view_boundaries.length {
-            true ->
-                match allowed_view_boundaries[boundary_index] == target_boundary_id {
-                    true -> true,
-                    false -> boundary_in_allowed(allowed_view_boundaries, target_boundary_id, boundary_index + 1u64)
-                },
-            false -> false
-        };
-        outcome
-    }
-
-    machine verify_reachable_operations(
-        reachable_machines: @[bool8],
-        machine_count: u64,
-        operations: @[WrapperMachineOperation],
-        type_count: u64,
-        type_edges: @[StructuralTypeEdge],
-        carrier_type_id: u32,
-        extent_carrier_type_id: u32,
-        allowed_view_boundaries: @[u32],
-        operation_index: u64,
-        invoked_view_boundary: bool8
-    ) -> bool8
-        requires machine_count <= reachable_machines.length && operation_index <= operations.length
-        terminates by operations.length - operation_index
-    {
-        let outcome: bool8 = match operation_index < operations.length {
-            true -> {
-                let operation: WrapperMachineOperation = operations[operation_index];
-                let owner_slot: u64 = operation.owner_machine_id as u64;
-                match owner_slot >= machine_count {
-                    true -> false,
-                    false ->
-                        match reachable_machines[owner_slot] {
-                            false ->
-                                verify_reachable_operations(
-                                    reachable_machines,
-                                    machine_count,
-                                    operations,
-                                    type_count,
-                                    type_edges,
-                                    carrier_type_id,
-                                    extent_carrier_type_id,
-                                    allowed_view_boundaries,
-                                    operation_index + 1u64,
-                                    invoked_view_boundary
-                                ),
-                            true ->
-                                match operation.operation_kind {
-                                    0u8 ->
-                                        verify_reachable_operations(
-                                            reachable_machines,
-                                            machine_count,
-                                            operations,
-                                            type_count,
-                                            type_edges,
-                                            carrier_type_id,
-                                            extent_carrier_type_id,
-                                            allowed_view_boundaries,
-                                            operation_index + 1u64,
-                                            invoked_view_boundary
-                                        ),
-                                    1u8 -> false,
-                                    2u8 -> {
-                                        let is_allowed_view: bool8 = boundary_in_allowed(allowed_view_boundaries, operation.boundary_id, 0u64);
-                                        match operation.has_structural_result {
-                                            true ->
-                                                match (operation.result_type_id as u64) >= type_count || structural_type_contains_in_graph(
-                                                        type_count,
-                                                        type_edges,
-                                                        operation.result_type_id,
-                                                        extent_carrier_type_id
-                                                    ) {
-                                                    true -> false,
-                                                    false ->
-                                                        match structural_type_contains_in_graph(
-                                                                type_count,
-                                                                type_edges,
-                                                                operation.result_type_id,
-                                                                carrier_type_id
-                                                            ) {
-                                                            true ->
-                                                                match is_allowed_view {
-                                                                    true ->
-                                                                        verify_reachable_operations(
-                                                                            reachable_machines,
-                                                                            machine_count,
-                                                                            operations,
-                                                                            type_count,
-                                                                            type_edges,
-                                                                            carrier_type_id,
-                                                                            extent_carrier_type_id,
-                                                                            allowed_view_boundaries,
-                                                                            operation_index + 1u64,
-                                                                            true
-                                                                        ),
-                                                                    false -> false
-                                                                },
-                                                            false ->
-                                                                verify_reachable_operations(
-                                                                    reachable_machines,
-                                                                    machine_count,
-                                                                    operations,
-                                                                    type_count,
-                                                                    type_edges,
-                                                                    carrier_type_id,
-                                                                    extent_carrier_type_id,
-                                                                    allowed_view_boundaries,
-                                                                    operation_index + 1u64,
-                                                                    invoked_view_boundary
-                                                                )
-                                                        }
-                                                },
-                                            false -> {
-                                                let next_invoked: bool8 = invoked_view_boundary || is_allowed_view;
-                                                verify_reachable_operations(
-                                                    reachable_machines,
-                                                    machine_count,
-                                                    operations,
-                                                    type_count,
-                                                    type_edges,
-                                                    carrier_type_id,
-                                                    extent_carrier_type_id,
-                                                    allowed_view_boundaries,
-                                                    operation_index + 1u64,
-                                                    next_invoked
-                                                )
-                                            }
-                                        }
-                                    },
-                                    3u8 ->
-                                        match operation.has_structural_result && ((operation.result_type_id as u64) >= type_count || operation.result_type_id == carrier_type_id
-                                                || structural_type_contains_in_graph(type_count, type_edges, operation.result_type_id, extent_carrier_type_id)) {
-                                            true -> false,
-                                            false ->
-                                                verify_reachable_operations(
-                                                    reachable_machines,
-                                                    machine_count,
-                                                    operations,
-                                                    type_count,
-                                                    type_edges,
-                                                    carrier_type_id,
-                                                    extent_carrier_type_id,
-                                                    allowed_view_boundaries,
-                                                    operation_index + 1u64,
-                                                    invoked_view_boundary
-                                                )
-                                        },
-                                    _ -> false
-                                }
-                        }
-                }
-            },
-            false -> invoked_view_boundary
-        };
-        outcome
-    }
+    found
 }
 
 // Mirrors `function_field.rs::admits_view_extent_wrapper_machine` lifecycle
@@ -850,18 +233,47 @@ public machine validate_wrapper_issuer_parameters(
     has_view_schema: bool8,
     view_schema_type_id: u32,
     extent_carrier_type_id: u32,
-    parameters: @[WrapperIssuerParameter]
-) -> bool8 {
-    let outcome: bool8 = match !type_graph_valid(type_count, type_edges) || (carrier_type_id as u64) >= type_count || (extent_carrier_type_id as u64) >= type_count
-            || (has_view_schema && (view_schema_type_id as u64) >= type_count) {
+    parameters: @[WrapperIssuerParameter],
+    offsets: @mutable [u32],
+    cursors: @mutable [u32],
+    targets: @mutable [u32],
+    visited: @mutable [u32],
+    queue: @mutable [u32]
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match type_count > visited.length || type_count > queue.length || !build_type_graph_csr_u32(
+            type_count,
+            type_edges,
+            offsets,
+            cursors,
+            targets
+        ) || (carrier_type_id as u64) >= type_count || (extent_carrier_type_id as u64) >= type_count || (has_view_schema && (view_schema_type_id as u64) >= type_count) {
         true -> false,
-        false -> scan_parameters(type_count, type_edges, carrier_type_id, has_view_schema, view_schema_type_id, extent_carrier_type_id, parameters, 0u64, false)
+        false ->
+            scan_parameters(
+                type_count,
+                @offsets[..],
+                @targets[..],
+                visited,
+                queue,
+                carrier_type_id,
+                has_view_schema,
+                view_schema_type_id,
+                extent_carrier_type_id,
+                parameters,
+                0u64,
+                false
+            )
     };
     outcome
 
     machine scan_parameters(
         type_count: u64,
-        type_edges: @[StructuralTypeEdge],
+        offsets: @[u32],
+        targets: @[u32],
+        visited: @mutable [u32],
+        queue: @mutable [u32],
         carrier_type_id: u32,
         has_view_schema: bool8,
         view_schema_type_id: u32,
@@ -870,7 +282,7 @@ public machine validate_wrapper_issuer_parameters(
         parameter_index: u64,
         saw_admitted_extent: bool8
     ) -> bool8
-        requires parameter_index <= parameters.length
+        requires parameter_index <= parameters.length && type_count <= visited.length
         terminates by parameters.length - parameter_index
     {
         let outcome: bool8 = match parameter_index < parameters.length {
@@ -879,21 +291,39 @@ public machine validate_wrapper_issuer_parameters(
                 match (parameter.structural_type_id as u64) >= type_count || parameter.access_kind > ACCESS_MUTATING_BORROW {
                     true -> false,
                     false -> {
-                        let launders_carrier: bool8 = structural_type_contains_in_graph(type_count, type_edges, parameter.structural_type_id, carrier_type_id);
-                        let launders_schema: bool8 = has_view_schema && structural_type_contains_in_graph(
+                        csr_zero_u32_step(visited, type_count, 0u64);
+                        let reach: TypePairReachResult = structural_type_contains_pair_csr_u32(
                             type_count,
-                            type_edges,
+                            offsets,
+                            targets,
                             parameter.structural_type_id,
-                            view_schema_type_id
+                            carrier_type_id,
+                            extent_carrier_type_id,
+                            visited,
+                            1u32,
+                            queue
                         );
-                        match launders_carrier || launders_schema {
+                        let launders_schema: bool8 = has_view_schema && structural_type_contains_csr_u32(
+                            type_count,
+                            offsets,
+                            targets,
+                            parameter.structural_type_id,
+                            view_schema_type_id,
+                            visited,
+                            2u32,
+                            queue
+                        );
+                        match reach.contains_forbidden != 0u32 || launders_schema {
                             true -> false,
                             false ->
-                                match structural_type_contains_in_graph(type_count, type_edges, parameter.structural_type_id, extent_carrier_type_id) {
+                                match reach.contains_carrier != 0u32 {
                                     false ->
                                         scan_parameters(
                                             type_count,
-                                            type_edges,
+                                            offsets,
+                                            targets,
+                                            visited,
+                                            queue,
                                             carrier_type_id,
                                             has_view_schema,
                                             view_schema_type_id,
@@ -914,7 +344,10 @@ public machine validate_wrapper_issuer_parameters(
                                             false ->
                                                 scan_parameters(
                                                     type_count,
-                                                    type_edges,
+                                                    offsets,
+                                                    targets,
+                                                    visited,
+                                                    queue,
                                                     carrier_type_id,
                                                     has_view_schema,
                                                     view_schema_type_id,

@@ -42,8 +42,8 @@ machine require_true(
 machine valid_header(
 ) -> |retained_plan|::ProviderPlanHeader {
     |retained_plan|::ProviderPlanHeader {
-        bytes_len: 1024,
-        cursor_end: 1024,
+        bytes_len: 67108865,
+        cursor_end: 67108865,
         actual_commitment: 999111,
         expected_commitment: 999111,
         domain_tag: |retained_plan|::PROVIDER_PLAN_DOMAIN_TAG,
@@ -257,9 +257,9 @@ public machine test_refusals_for_tampering_and_schema_violations()
     mutable covered: [u8; 16];
     mutable slots: [u64; 1];
 
-    // 1. Over-budget / commitment mismatch refused.
+    // 1. Commitment mismatch refused.
     mutable bad_header: |retained_plan|::ProviderPlanHeader = valid_header();
-    bad_header.bytes_len = |retained_plan|::MAX_BYTES + 1;
+    bad_header.actual_commitment = 999112;
     let second_provider_plan_summary: |retained_plan|::ProviderPlanSummary = |retained_plan|::read_provider_plan_input_unbounded(
         bad_header,
         @methods[..],
