@@ -27,17 +27,71 @@ machine require_true(
     crashes? Trap
 {
     transition condition {
-        true -> ok(),
-        _ -> fail()
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
+}
 
-    machine ok() {
-    }
+machine run_validate_relocation_free(
+    header: |relocation_free_object|::RelocationFreeObjectHeader,
+    text_name: @[u8],
+    symbols: @[|relocation_free_object|::RelocationFreeFunctionSymbolView],
+    imports: @[|relocation_free_object|::RelocationFreeImportView],
+    foreign_calls: @[|relocation_free_object|::RelocationFreeForeignCallView],
+    pool: @[u8],
+    scratch: @mutable [bool8]
+) -> u8
+    requires imports.length <= scratch.length
+{
+    let no_fixed: [|relocation_free_object|::RelocationFreeFixedActivationView; 0] = [];
+    let no_imgs: [|relocation_free_object|::RelocationFreeImageAddressView; 0] = [];
+    |relocation_free_object|::validate_relocation_free_object(header, text_name, symbols, imports, foreign_calls, @no_fixed[..], @no_imgs[..], pool, scratch)
+}
 
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
+machine run_validate_empty_relocation_free_plan(
+    header: |relocation_free_object|::RelocationFreeObjectHeader,
+    text_name: @[u8]
+) -> u8 {
+    let no_symbols: [|relocation_free_object|::RelocationFreeFunctionSymbolView; 0] = [];
+    let no_imps: [|relocation_free_object|::RelocationFreeImportView; 0] = [];
+    let no_calls: [|relocation_free_object|::RelocationFreeForeignCallView; 0] = [];
+    let no_acts: [|relocation_free_object|::RelocationFreeFixedActivationView; 0] = [];
+    let no_addrs: [|relocation_free_object|::RelocationFreeImageAddressView; 0] = [];
+    let empty_pool: [u8; 0] = [];
+    mutable used_scratch: [bool8; 1];
+    |object_file|::validate_relocation_free_object_plan(
+        header,
+        text_name,
+        @no_symbols[..],
+        @no_imps[..],
+        @no_calls[..],
+        @no_acts[..],
+        @no_addrs[..],
+        @empty_pool[..],
+        @mutable used_scratch[..]
+    )
+}
+
+machine make_placed_import_call(
+    caller_symbol: u32,
+    site_kind: u8,
+    res_kind: u8,
+    locator_digest: [u8; 32],
+    callbacks_len: u64
+) -> |object_plan|::PlacedImportCallView {
+    |object_plan|::PlacedImportCallView {
+        caller_symbol: caller_symbol,
+        invocation_site_kind: site_kind,
+        invocation_site_id: 42u64,
+        field_section_offset: 80u64,
+        field_byte_width: 4u8,
+        addend: 0i64,
+        res_kind: res_kind,
+        locator_digest: locator_digest,
+        callbacks_start: 0u64,
+        callbacks_len: callbacks_len
     }
 }
 
@@ -50,7 +104,7 @@ public machine test_target_matrix_and_symbol_names()
     // Canonical format tags match target_profile.omg (ELF=0, MACHO=1, COFF=2, WASM_MODULE=3, WASM_COMPONENT=4).
     require_true(|target_matrix|::FMT_ELF == 0u8 && |target_matrix|::FMT_MACHO == 1u8 && |target_matrix|::FMT_COFF == 2u8);
 
-    // Target policy matrix: linux_arm64, macos_arm64, windows_arm64, linux_x64, macos_x64, wasm32.
+    // Target policy matrix: macos_arm64, windows_arm64, linux_x64, macos_x64, wasm32.
     let p_mac_a64: |target_matrix|::ObjectTargetPolicy = |target_matrix|::object_target_policy(|target_matrix|::ARCH_AARCH64, |target_matrix|::FMT_MACHO);
     require_true(p_mac_a64.text_section_alignment == 4u64 && p_mac_a64.entry_symbol == |target_matrix|::ENTRY_UNDERSCORE_MAIN);
     let p_win_a64: |target_matrix|::ObjectTargetPolicy = |target_matrix|::object_target_policy(|target_matrix|::ARCH_AARCH64, |target_matrix|::FMT_COFF);
@@ -101,12 +155,10 @@ public machine test_target_matrix_and_symbol_names()
     let too_short: |target_matrix|::WriteNameResult = |names|::write_foreign_import_symbol_name(foreign_digest, @mutable buffer[0u64..86u64]);
     require_true(!too_short.ok && too_short.len == 0u64);
 
-    // Component import symbol spelling (`__omega_component_import_<64-hex>`).
+    // Component import and private callback symbol spellings.
     let digest: [u8; 32] = "00000000000000000000000000000000";
     let w_ci: |target_matrix|::WriteNameResult = |names|::write_component_import_symbol_name(digest, @mutable buffer[..]);
-    require_true(w_ci.ok && w_ci.len == 89u64 && buffer[25u64] == 51u8 && buffer[26u64] == 48u8); // '0' = 0x30 -> "30"
-
-    // Private callback symbol spelling (`__omega_callback_v1_<64-hex>_p7`).
+    require_true(w_ci.ok && w_ci.len == 89u64 && buffer[25u64] == 51u8 && buffer[26u64] == 48u8);
     let w_cb: |target_matrix|::WriteNameResult = |names|::write_private_callback_symbol_name(1u16, digest, 7u64, @mutable buffer[..]);
     require_true(w_cb.ok && w_cb.len == 87u64 && buffer[85u64] == 112u8 && buffer[86u64] == 55u8);
 
@@ -126,10 +178,7 @@ public machine test_target_matrix_and_symbol_names()
         }
     ];
     let imp_one: [|names|::NormalizedImportRow; 1] = [|names|::NormalizedImportRow { symbol_index: 0u64, locator_digest: digest }];
-    let imp_dup: [|names|::NormalizedImportRow; 2] = [
-        |names|::NormalizedImportRow { symbol_index: 0u64, locator_digest: digest },
-        |names|::NormalizedImportRow { symbol_index: 0u64, locator_digest: digest }
-    ];
+    let imp_dup: [|names|::NormalizedImportRow; 2] = [imp_one[0u64], imp_one[0u64]];
     let hit_imp: |codec_bytes|::OptU64 = |names|::find_unique_import_symbol(@imp_one[..], @symbols[..], digest);
     require_true(hit_imp.some && hit_imp.value == 0u64);
     require_true(!|names|::find_unique_import_symbol(@imp_dup[..], @symbols[..], digest).some);
@@ -165,13 +214,11 @@ public machine test_validate_relocation_free_object()
 {
     let text_name: [u8; 5] = ".text";
     let pool: [u8; 72] = "__omega_terminal_machine_7__omega_terminal_normalized_foreign_import_9_0";
-    // "__omega_terminal_machine_7" is 26 bytes [0..26].
-    // "__omega_terminal_normalized_foreign_import_9_0" is 46 bytes [26..72].
     let symbols: [|relocation_free_object|::RelocationFreeFunctionSymbolView; 1] = [|relocation_free_object|::RelocationFreeFunctionSymbolView { symbol_id: 1u64, source_function_index: 0u64, machine_id: 7u64, name_start: 0u64, name_len: 26u64, section_offset: 0u64, byte_count: 16u64, role: |relocation_free_object|::ROLE_SEMANTIC_ENTRY_V1 }];
     let imps: [|relocation_free_object|::RelocationFreeImportView; 1] = [|relocation_free_object|::RelocationFreeImportView { symbol_id: 2u64, boundary_id: 9u64, ordinal: 0u32, name_start: 26u64, name_len: 46u64 }];
     let fcalls: [|relocation_free_object|::RelocationFreeForeignCallView; 1] = [|relocation_free_object|::RelocationFreeForeignCallView { symbol_id: 2u64, boundary_id: 9u64, ordinal: 0u32, kind: |relocation_free_object|::RES_KIND_AARCH64_BL26, field_byte_width: 4u8, field_section_offset: 4u64 }];
-    let no_fixed: [|relocation_free_object|::RelocationFreeFixedActivationView; 0] = [];
-    let no_imgs: [|relocation_free_object|::RelocationFreeImageAddressView; 0] = [];
+    let no_fcalls: [|relocation_free_object|::RelocationFreeForeignCallView; 0] = [];
+    let no_imps: [|relocation_free_object|::RelocationFreeImportView; 0] = [];
     mutable scratch: [bool8; 4];
 
     // 1. Valid relocation-free object with 1 unresolved foreign import on linux_arm64.
@@ -188,152 +235,38 @@ public machine test_validate_relocation_free_object()
         relocation_record_count: 1u64,
         relocation_requirements: |relocation_free_object|::REQ_UNRESOLVED_FOREIGN_IMPORTS_V1
     };
-    require_true(|relocation_free_object|::validate_relocation_free_object(
-        header_imp,
-        @text_name[..],
-        @symbols[..],
-        @imps[..],
-        @fcalls[..],
-        @no_fixed[..],
-        @no_imgs[..],
-        @pool[..],
-        @mutable scratch[..]
-    ) == |relocation_free_object|::ERR_OK);
+    require_true(run_validate_relocation_free(header_imp, @text_name[..], @symbols[..], @imps[..], @fcalls[..], @pool[..], @mutable scratch[..]) == |relocation_free_object|::ERR_OK);
 
-    // 2. Unused foreign import is refused (O(1) direct index check).
-    let no_fcalls: [|relocation_free_object|::RelocationFreeForeignCallView; 0] = [];
-    require_true(|relocation_free_object|::validate_relocation_free_object(
-        header_imp,
-        @text_name[..],
-        @symbols[..],
-        @imps[..],
-        @no_fcalls[..],
-        @no_fixed[..],
-        @no_imgs[..],
-        @pool[..],
-        @mutable scratch[..]
-    ) == |relocation_free_object|::ERR_UNRESOLVED_FOREIGN_CALLS_MISSING);
+    // 2. Unused foreign import and foreign call outside text section are refused.
+    require_true(run_validate_relocation_free(header_imp, @text_name[..], @symbols[..], @imps[..], @no_fcalls[..], @pool[..], @mutable scratch[..]) == |relocation_free_object|::ERR_UNRESOLVED_FOREIGN_CALLS_MISSING);
+    mutable bad_fcalls: [|relocation_free_object|::RelocationFreeForeignCallView; 1] = fcalls;
+    bad_fcalls[0u64].field_section_offset = 13u64;
+    require_true(run_validate_relocation_free(header_imp, @text_name[..], @symbols[..], @imps[..], @bad_fcalls[..], @pool[..], @mutable scratch[..]) == |relocation_free_object|::ERR_FOREIGN_FIELD_OUTSIDE_TEXT_SECTION);
 
-    // 3. Foreign call outside text section is refused.
-    let bad_fcalls: [|relocation_free_object|::RelocationFreeForeignCallView; 1] = [|relocation_free_object|::RelocationFreeForeignCallView { symbol_id: 2u64, boundary_id: 9u64, ordinal: 0u32, kind: |relocation_free_object|::RES_KIND_AARCH64_BL26, field_byte_width: 4u8, field_section_offset: 13u64 }];
-    require_true(|relocation_free_object|::validate_relocation_free_object(
-        header_imp,
-        @text_name[..],
-        @symbols[..],
-        @imps[..],
-        @bad_fcalls[..],
-        @no_fixed[..],
-        @no_imgs[..],
-        @pool[..],
-        @mutable scratch[..]
-    ) == |relocation_free_object|::ERR_FOREIGN_FIELD_OUTSIDE_TEXT_SECTION);
+    // 4. Valid fully-resolved object (0 relocations), wrong alignment, and out-of-range tags.
+    mutable header_none: |relocation_free_object|::RelocationFreeObjectHeader = header_imp;
+    header_none.relocation_record_count = 0u64;
+    header_none.relocation_requirements = |relocation_free_object|::REQ_PROVEN_NONE_V1;
+    require_true(run_validate_relocation_free(header_none, @text_name[..], @symbols[..], @no_imps[..], @no_fcalls[..], @pool[..], @mutable scratch[..]) == |relocation_free_object|::ERR_OK);
 
-    // 4. Valid fully-resolved object (0 relocations).
-    let no_imps: [|relocation_free_object|::RelocationFreeImportView; 0] = [];
-    let header_none: |relocation_free_object|::RelocationFreeObjectHeader = |relocation_free_object|::RelocationFreeObjectHeader {
-        arch: |target_matrix|::ARCH_AARCH64,
-        object_format: |target_matrix|::FMT_ELF,
-        pointer_size: 8u64,
-        pointer_alignment: 8u64,
-        text_alignment: 4u64,
-        text_byte_count: 16u64,
-        actual_text_bytes_len: 16u64,
-        semantic_entry: 7u64,
-        semantic_entry_symbol: 1u64,
-        relocation_record_count: 0u64,
-        relocation_requirements: |relocation_free_object|::REQ_PROVEN_NONE_V1
-    };
-    require_true(|relocation_free_object|::validate_relocation_free_object(
-        header_none,
-        @text_name[..],
-        @symbols[..],
-        @no_imps[..],
-        @no_fcalls[..],
-        @no_fixed[..],
-        @no_imgs[..],
-        @pool[..],
-        @mutable scratch[..]
-    ) == |relocation_free_object|::ERR_OK);
+    mutable header_mut: |relocation_free_object|::RelocationFreeObjectHeader = header_none;
+    header_mut.text_alignment = 1u64;
+    require_true(run_validate_relocation_free(header_mut, @text_name[..], @symbols[..], @no_imps[..], @no_fcalls[..], @pool[..], @mutable scratch[..]) == |relocation_free_object|::ERR_WRONG_TEXT_SECTION_ALIGNMENT);
+    header_mut = header_none;
+    header_mut.arch = 9u8;
+    require_true(run_validate_relocation_free(header_mut, @text_name[..], @symbols[..], @no_imps[..], @no_fcalls[..], @pool[..], @mutable scratch[..]) == |relocation_free_object|::ERR_NON_CANONICAL_TARGET);
+    header_mut.arch = |target_matrix|::ARCH_AARCH64;
+    header_mut.object_format = 9u8;
+    require_true(run_validate_relocation_free(header_mut, @text_name[..], @symbols[..], @no_imps[..], @no_fcalls[..], @pool[..], @mutable scratch[..]) == |relocation_free_object|::ERR_NON_CANONICAL_TARGET);
+    header_mut.object_format = |target_matrix|::FMT_ELF;
+    header_mut.relocation_requirements = 9u8;
+    require_true(run_validate_relocation_free(header_mut, @text_name[..], @symbols[..], @no_imps[..], @no_fcalls[..], @pool[..], @mutable scratch[..]) == |relocation_free_object|::ERR_NON_CANONICAL_TARGET);
 
-    // 5. Wrong text section alignment is refused.
-    let header_bad_align: |relocation_free_object|::RelocationFreeObjectHeader = |relocation_free_object|::RelocationFreeObjectHeader {
-        arch: |target_matrix|::ARCH_AARCH64,
-        object_format: |target_matrix|::FMT_ELF,
-        pointer_size: 8u64,
-        pointer_alignment: 8u64,
-        text_alignment: 1u64,
-        text_byte_count: 16u64,
-        actual_text_bytes_len: 16u64,
-        semantic_entry: 7u64,
-        semantic_entry_symbol: 1u64,
-        relocation_record_count: 0u64,
-        relocation_requirements: |relocation_free_object|::REQ_PROVEN_NONE_V1
-    };
-    require_true(|relocation_free_object|::validate_relocation_free_object(
-        header_bad_align,
-        @text_name[..],
-        @symbols[..],
-        @no_imps[..],
-        @no_fcalls[..],
-        @no_fixed[..],
-        @no_imgs[..],
-        @pool[..],
-        @mutable scratch[..]
-    ) == |relocation_free_object|::ERR_WRONG_TEXT_SECTION_ALIGNMENT);
-
-    // 6. Out-of-range arch, object_format, and relocation_requirements tags are refused.
-    mutable header_bad_tag: |relocation_free_object|::RelocationFreeObjectHeader = header_none;
-    header_bad_tag.arch = 9u8;
-    require_true(|relocation_free_object|::validate_relocation_free_object(
-        header_bad_tag,
-        @text_name[..],
-        @symbols[..],
-        @no_imps[..],
-        @no_fcalls[..],
-        @no_fixed[..],
-        @no_imgs[..],
-        @pool[..],
-        @mutable scratch[..]
-    ) == |relocation_free_object|::ERR_NON_CANONICAL_TARGET);
-    header_bad_tag.arch = |target_matrix|::ARCH_AARCH64;
-    header_bad_tag.object_format = 9u8;
-    require_true(|relocation_free_object|::validate_relocation_free_object(
-        header_bad_tag,
-        @text_name[..],
-        @symbols[..],
-        @no_imps[..],
-        @no_fcalls[..],
-        @no_fixed[..],
-        @no_imgs[..],
-        @pool[..],
-        @mutable scratch[..]
-    ) == |relocation_free_object|::ERR_NON_CANONICAL_TARGET);
-    header_bad_tag.object_format = |target_matrix|::FMT_ELF;
-    header_bad_tag.relocation_requirements = 9u8;
-    require_true(|relocation_free_object|::validate_relocation_free_object(
-        header_bad_tag,
-        @text_name[..],
-        @symbols[..],
-        @no_imps[..],
-        @no_fcalls[..],
-        @no_fixed[..],
-        @no_imgs[..],
-        @pool[..],
-        @mutable scratch[..]
-    ) == |relocation_free_object|::ERR_NON_CANONICAL_TARGET);
     // 7. Unknown foreign call resolution kind with zero byte width must fail closed.
-    let bad_kind_fcalls: [|relocation_free_object|::RelocationFreeForeignCallView; 1] = [|relocation_free_object|::RelocationFreeForeignCallView { symbol_id: 2u64, boundary_id: 9u64, ordinal: 0u32, kind: 9u8, field_byte_width: 0u8, field_section_offset: 4u64 }];
-    require_true(|relocation_free_object|::validate_relocation_free_object(
-        header_imp,
-        @text_name[..],
-        @symbols[..],
-        @imps[..],
-        @bad_kind_fcalls[..],
-        @no_fixed[..],
-        @no_imgs[..],
-        @pool[..],
-        @mutable scratch[..]
-    ) == |relocation_free_object|::ERR_FOREIGN_FIELD_BYTE_WIDTH_MISMATCH);
+    bad_fcalls = fcalls;
+    bad_fcalls[0u64].kind = 9u8;
+    bad_fcalls[0u64].field_byte_width = 0u8;
+    require_true(run_validate_relocation_free(header_imp, @text_name[..], @symbols[..], @imps[..], @bad_fcalls[..], @pool[..], @mutable scratch[..]) == |relocation_free_object|::ERR_FOREIGN_FIELD_BYTE_WIDTH_MISMATCH);
 }
 
 public machine test_object_plan_origins_bindings_and_relocations()
@@ -341,7 +274,7 @@ public machine test_object_plan_origins_bindings_and_relocations()
     crashes? Trap
 {
     // 1. SemanticOperation and SemanticEdge keep disjoint identities; unknown site/resolution tags fail closed.
-    let operation_origin: |object_plan|::RelocationOrigin = |object_plan|::invocation_relocation_origin(
+    let op_origin: |object_plan|::RelocationOrigin = |object_plan|::invocation_relocation_origin(
         |object_plan|::INVALID_SYMBOL_HANDLE,
         |object_plan|::INVOCATION_SITE_OPERATION,
         7u64
@@ -351,11 +284,10 @@ public machine test_object_plan_origins_bindings_and_relocations()
         |object_plan|::INVOCATION_SITE_CLEANUP,
         7u64
     );
-    let bad_origin: |object_plan|::RelocationOrigin = |object_plan|::invocation_relocation_origin(0u32, 9u8, 7u64);
-    require_true(|object_plan|::relocation_origin_symbol_handle(operation_origin) == |object_plan|::INVALID_SYMBOL_HANDLE);
+    require_true(|object_plan|::relocation_origin_symbol_handle(op_origin) == |object_plan|::INVALID_SYMBOL_HANDLE);
     require_true(|object_plan|::relocation_origin_symbol_handle(edge_origin) == |object_plan|::INVALID_SYMBOL_HANDLE);
-    require_true(!|object_plan|::relocation_origin_eq(operation_origin, edge_origin));
-    require_true(bad_origin.kind == |object_plan|::RELOC_ORIGIN_INVALID);
+    require_true(!|object_plan|::relocation_origin_eq(op_origin, edge_origin));
+    require_true(|object_plan|::invocation_relocation_origin(0u32, 9u8, 7u64).kind == |object_plan|::RELOC_ORIGIN_INVALID);
     require_true(|object_plan|::relocation_kind_from_foreign_resolution(9u8) == |object_plan|::RELOC_KIND_INVALID);
 
     // 2. check_bindings: single-import fast path, unsorted multi-import match, duplicate rejection, and private-ref sorting.
@@ -370,56 +302,56 @@ public machine test_object_plan_origins_bindings_and_relocations()
     let symbol_dup: [[u8; 32]; 2] = [d_a, d_a];
     mutable sc_enc: [[u8; 32]; 4];
     mutable sc_symbol: [[u8; 32]; 4];
-    mutable sc_references: [u64; 4];
+    mutable sc_refs: [u64; 4];
 
-    let references_sorted: [u64; 2] = [10u64, 20u64];
-    let references_unsorted: [u64; 2] = [20u64, 10u64];
-    let references_wrong: [u64; 2] = [10u64, 99u64];
+    let refs_sorted: [u64; 2] = [10u64, 20u64];
+    let refs_unsorted: [u64; 2] = [20u64, 10u64];
+    let refs_wrong: [u64; 2] = [10u64, 99u64];
 
     require_true(|object_plan|::check_bindings(
         @enc_one[..],
         @symbol_one[..],
         @mutable sc_enc[..],
         @mutable sc_symbol[..],
-        @references_sorted[..],
-        @references_sorted[..],
-        @mutable sc_references[..]
+        @refs_sorted[..],
+        @refs_sorted[..],
+        @mutable sc_refs[..]
     ) == |object_plan|::BINDINGS_OK);
     require_true(|object_plan|::check_bindings(
         @enc_one[..],
         @symbol_one_bad[..],
         @mutable sc_enc[..],
         @mutable sc_symbol[..],
-        @references_sorted[..],
-        @references_sorted[..],
-        @mutable sc_references[..]
+        @refs_sorted[..],
+        @refs_sorted[..],
+        @mutable sc_refs[..]
     ) == |object_plan|::BINDINGS_ERR_IMPORTS_MISMATCH);
     require_true(|object_plan|::check_bindings(
         @enc_two[..],
         @symbol_two[..],
         @mutable sc_enc[..],
         @mutable sc_symbol[..],
-        @references_unsorted[..],
-        @references_sorted[..],
-        @mutable sc_references[..]
+        @refs_unsorted[..],
+        @refs_sorted[..],
+        @mutable sc_refs[..]
     ) == |object_plan|::BINDINGS_OK);
     require_true(|object_plan|::check_bindings(
         @enc_dup[..],
         @symbol_dup[..],
         @mutable sc_enc[..],
         @mutable sc_symbol[..],
-        @references_sorted[..],
-        @references_sorted[..],
-        @mutable sc_references[..]
+        @refs_sorted[..],
+        @refs_sorted[..],
+        @mutable sc_refs[..]
     ) == |object_plan|::BINDINGS_ERR_IMPORTS_MISMATCH);
     require_true(|object_plan|::check_bindings(
         @enc_one[..],
         @symbol_one[..],
         @mutable sc_enc[..],
         @mutable sc_symbol[..],
-        @references_wrong[..],
-        @references_sorted[..],
-        @mutable sc_references[..]
+        @refs_wrong[..],
+        @refs_sorted[..],
+        @mutable sc_refs[..]
     ) == |object_plan|::BINDINGS_ERR_PRIVATE_REFS_MISMATCH);
 
     // 3. emit_import_relocations: caller text offset + AArch64 callback Page21/PageOffset12 + call relocation.
@@ -445,8 +377,8 @@ public machine test_object_plan_origins_bindings_and_relocations()
     ];
     let function_symbols: [|names|::FunctionSymbolRow; 1] = [|names|::FunctionSymbolRow { symbol_index: 1u64, identity_valid: true, identity_hash: 55u64 }];
     let imps: [|names|::NormalizedImportRow; 1] = [|names|::NormalizedImportRow { symbol_index: 2u64, locator_digest: d_a }];
-    let cbs: [|object_plan|::PlacedCallbackArg; 1] = [|object_plan|::PlacedCallbackArg { callback_identity_valid: true, callback_identity_hash: 55u64, encoding_kind: |object_plan|::CB_ENC_AARCH64_PAGE_ADDR, reloc_offset_a: 8u64, reloc_offset_b: 12u64 }];
-    let calls: [|object_plan|::PlacedImportCallView; 1] = [|object_plan|::PlacedImportCallView { caller_symbol: 0u32, invocation_site_kind: |object_plan|::INVOCATION_SITE_OPERATION, invocation_site_id: 42u64, field_section_offset: 80u64, field_byte_width: 4u8, addend: 0i64, res_kind: |object_plan|::FOREIGN_RES_AARCH64_BL26, locator_digest: d_a, callbacks_start: 0u64, callbacks_len: 1u64 }];
+    mutable cbs: [|object_plan|::PlacedCallbackArg; 1] = [|object_plan|::PlacedCallbackArg { callback_identity_valid: true, callback_identity_hash: 55u64, encoding_kind: |object_plan|::CB_ENC_AARCH64_PAGE_ADDR, reloc_offset_a: 8u64, reloc_offset_b: 12u64 }];
+    let calls: [|object_plan|::PlacedImportCallView; 1] = [make_placed_import_call(0u32, |object_plan|::INVOCATION_SITE_OPERATION, |object_plan|::FOREIGN_RES_AARCH64_BL26, d_a, 1u64)];
     mutable output_recs: [|object_plan|::RelocationRecord; 4];
     let rel_result: |object_plan|::ImportRelocationsResult = |object_plan|::emit_import_relocations(
         @calls[..],
@@ -461,25 +393,15 @@ public machine test_object_plan_origins_bindings_and_relocations()
     require_true(output_recs[1u64].offset == 76u64 && output_recs[1u64].kind == |object_plan|::RELOC_KIND_AARCH64_PAGE_OFFSET12 && output_recs[1u64].symbol_handle == 1u32);
     require_true(output_recs[2u64].offset == 80u64 && output_recs[2u64].kind == |object_plan|::RELOC_KIND_AARCH64_BRANCH26 && output_recs[2u64].symbol_handle == 2u32);
 
-    // Missing caller function must fail closed.
-    let bad_calls: [|object_plan|::PlacedImportCallView; 1] = [|object_plan|::PlacedImportCallView { caller_symbol: 2u32, invocation_site_kind: |object_plan|::INVOCATION_SITE_OPERATION, invocation_site_id: 42u64, field_section_offset: 80u64, field_byte_width: 4u8, addend: 0i64, res_kind: |object_plan|::FOREIGN_RES_AARCH64_BL26, locator_digest: d_a, callbacks_start: 0u64, callbacks_len: 0u64 }];
-    let invalid_result: |object_plan|::ImportRelocationsResult = |object_plan|::emit_import_relocations(
-        @bad_calls[..],
-        @cbs[..],
-        @symbols[..],
-        @function_symbols[..],
-        @imps[..],
-        @mutable output_recs[..]
-    );
-    require_true(invalid_result.code == |object_plan|::IMPORT_RELOC_ERR_MISMATCH);
-
-    // Unknown site_kind, res_kind, and callback encoding_kind must fail closed.
-    let bad_site_calls: [|object_plan|::PlacedImportCallView; 1] = [|object_plan|::PlacedImportCallView { caller_symbol: 0u32, invocation_site_kind: 9u8, invocation_site_id: 42u64, field_section_offset: 80u64, field_byte_width: 4u8, addend: 0i64, res_kind: |object_plan|::FOREIGN_RES_AARCH64_BL26, locator_digest: d_a, callbacks_start: 0u64, callbacks_len: 0u64 }];
+    // Missing caller function and unknown site_kind, res_kind, callback encoding_kind fail closed.
+    let bad_calls: [|object_plan|::PlacedImportCallView; 1] = [make_placed_import_call(2u32, |object_plan|::INVOCATION_SITE_OPERATION, |object_plan|::FOREIGN_RES_AARCH64_BL26, d_a, 0u64)];
+    require_true(|object_plan|::emit_import_relocations(@bad_calls[..], @cbs[..], @symbols[..], @function_symbols[..], @imps[..], @mutable output_recs[..]).code == |object_plan|::IMPORT_RELOC_ERR_MISMATCH);
+    let bad_site_calls: [|object_plan|::PlacedImportCallView; 1] = [make_placed_import_call(0u32, 9u8, |object_plan|::FOREIGN_RES_AARCH64_BL26, d_a, 0u64)];
     require_true(|object_plan|::emit_import_relocations(@bad_site_calls[..], @cbs[..], @symbols[..], @function_symbols[..], @imps[..], @mutable output_recs[..]).code == |object_plan|::IMPORT_RELOC_ERR_MISMATCH);
-    let bad_res_calls: [|object_plan|::PlacedImportCallView; 1] = [|object_plan|::PlacedImportCallView { caller_symbol: 0u32, invocation_site_kind: |object_plan|::INVOCATION_SITE_OPERATION, invocation_site_id: 42u64, field_section_offset: 80u64, field_byte_width: 4u8, addend: 0i64, res_kind: 9u8, locator_digest: d_a, callbacks_start: 0u64, callbacks_len: 0u64 }];
+    let bad_res_calls: [|object_plan|::PlacedImportCallView; 1] = [make_placed_import_call(0u32, |object_plan|::INVOCATION_SITE_OPERATION, 9u8, d_a, 0u64)];
     require_true(|object_plan|::emit_import_relocations(@bad_res_calls[..], @cbs[..], @symbols[..], @function_symbols[..], @imps[..], @mutable output_recs[..]).code == |object_plan|::IMPORT_RELOC_ERR_MISMATCH);
-    let bad_cbs: [|object_plan|::PlacedCallbackArg; 1] = [|object_plan|::PlacedCallbackArg { callback_identity_valid: true, callback_identity_hash: 55u64, encoding_kind: 9u8, reloc_offset_a: 8u64, reloc_offset_b: 12u64 }];
-    require_true(|object_plan|::emit_import_relocations(@calls[..], @bad_cbs[..], @symbols[..], @function_symbols[..], @imps[..], @mutable output_recs[..]).code == |object_plan|::IMPORT_RELOC_ERR_MISMATCH);
+    cbs[0u64].encoding_kind = 9u8;
+    require_true(|object_plan|::emit_import_relocations(@calls[..], @cbs[..], @symbols[..], @function_symbols[..], @imps[..], @mutable output_recs[..]).code == |object_plan|::IMPORT_RELOC_ERR_MISMATCH);
 }
 
 public machine test_wired_published_object_entrypoints()
@@ -546,7 +468,7 @@ public machine test_wired_object_file_direct_modules_entrypoints()
             require_true(|object_file|::matches_canonical_private_machine_symbol(@name_buffer[0u64..wr.len], 77u64));
             require_true(!|object_file|::matches_canonical_private_machine_symbol(@name_buffer[0u64..wr.len], 78u64));
         },
-        _ -> {
+        false -> {
             crash Trap;
         }
     };
@@ -561,94 +483,41 @@ public machine test_wired_object_file_direct_modules_entrypoints()
     let symbol_bad: [[u8; 32]; 1] = [d2];
     mutable sc_enc: [[u8; 32]; 1];
     mutable sc_symbol: [[u8; 32]; 1];
-    let references_empty: [u64; 0] = [];
-    mutable sc_references: [u64; 1];
+    let refs_empty: [u64; 0] = [];
+    mutable sc_refs: [u64; 1];
     require_true(|object_file|::check_object_plan_bindings(
         @enc_ok[..],
         @symbol_ok[..],
         @mutable sc_enc[..],
         @mutable sc_symbol[..],
-        @references_empty[..],
-        @references_empty[..],
-        @mutable sc_references[..]
+        @refs_empty[..],
+        @refs_empty[..],
+        @mutable sc_refs[..]
     ) == |object_plan|::BINDINGS_OK);
     require_true(|object_file|::check_object_plan_bindings(
         @enc_ok[..],
         @symbol_bad[..],
         @mutable sc_enc[..],
         @mutable sc_symbol[..],
-        @references_empty[..],
-        @references_empty[..],
-        @mutable sc_references[..]
+        @refs_empty[..],
+        @refs_empty[..],
+        @mutable sc_refs[..]
     ) == |object_plan|::BINDINGS_ERR_IMPORTS_MISMATCH);
 
     // 4. relocation_free_object via facade: fail-closed non-canonical target + wrong text section rejection.
-    let bad_header: |relocation_free_object|::RelocationFreeObjectHeader = |relocation_free_object|::RelocationFreeObjectHeader {
+    mutable header: |relocation_free_object|::RelocationFreeObjectHeader = |relocation_free_object|::RelocationFreeObjectHeader {
         arch: 9u8,
         object_format: |target_matrix|::FMT_ELF,
         pointer_size: 8u64,
         pointer_alignment: 8u64,
         text_alignment: 16u64,
-        text_byte_count: 0u64,
-        actual_text_bytes_len: 0u64,
-        semantic_entry: 0u64,
-        semantic_entry_symbol: 0u64,
-        relocation_record_count: 0u64,
-        relocation_requirements: |relocation_free_object|::REQ_PROVEN_NONE_V1
+        relocation_requirements: |relocation_free_object|::REQ_PROVEN_NONE_V1,
+        ..
     };
-    let good_header: |relocation_free_object|::RelocationFreeObjectHeader = |relocation_free_object|::RelocationFreeObjectHeader {
-        arch: |target_matrix|::ARCH_X86_64,
-        object_format: |target_matrix|::FMT_ELF,
-        pointer_size: 8u64,
-        pointer_alignment: 8u64,
-        text_alignment: 16u64,
-        text_byte_count: 0u64,
-        actual_text_bytes_len: 0u64,
-        semantic_entry: 0u64,
-        semantic_entry_symbol: 0u64,
-        relocation_record_count: 0u64,
-        relocation_requirements: |relocation_free_object|::REQ_PROVEN_NONE_V1
-    };
-    let no_symbols: [|relocation_free_object|::RelocationFreeFunctionSymbolView; 0] = [];
-    let no_imps: [|relocation_free_object|::RelocationFreeImportView; 0] = [];
-    let no_calls: [|relocation_free_object|::RelocationFreeForeignCallView; 0] = [];
-    let no_acts: [|relocation_free_object|::RelocationFreeFixedActivationView; 0] = [];
-    let no_addrs: [|relocation_free_object|::RelocationFreeImageAddressView; 0] = [];
-    let empty_pool: [u8; 0] = [];
-    mutable used_sc: [bool8; 1];
-    require_true(|object_file|::validate_relocation_free_object_plan(
-        bad_header,
-        @elf_text[..],
-        @no_symbols[..],
-        @no_imps[..],
-        @no_calls[..],
-        @no_acts[..],
-        @no_addrs[..],
-        @empty_pool[..],
-        @mutable used_sc[..]
-    ) == |relocation_free_object|::ERR_NON_CANONICAL_TARGET);
-    require_true(|object_file|::validate_relocation_free_object_plan(
-        good_header,
-        @bad_text[..],
-        @no_symbols[..],
-        @no_imps[..],
-        @no_calls[..],
-        @no_acts[..],
-        @no_addrs[..],
-        @empty_pool[..],
-        @mutable used_sc[..]
-    ) == |relocation_free_object|::ERR_WRONG_TEXT_SECTION_NAME);
-    require_true(|object_file|::validate_relocation_free_object_plan(
-        good_header,
-        @elf_text[..],
-        @no_symbols[..],
-        @no_imps[..],
-        @no_calls[..],
-        @no_acts[..],
-        @no_addrs[..],
-        @empty_pool[..],
-        @mutable used_sc[..]
-    ) == |relocation_free_object|::ERR_EMPTY_SYMBOL_TABLE);
+    require_true(run_validate_empty_relocation_free_plan(header, @elf_text[..]) == |relocation_free_object|::ERR_NON_CANONICAL_TARGET);
+    header.arch = |target_matrix|::ARCH_X86_64;
+    require_true(run_validate_empty_relocation_free_plan(header, @bad_text[..]) == |relocation_free_object|::ERR_WRONG_TEXT_SECTION_NAME);
+    require_true(run_validate_empty_relocation_free_plan(header, @elf_text[..]) == |relocation_free_object|::ERR_EMPTY_SYMBOL_TABLE);
 
     // FunctionUnwindPlan mirrors Rust `FunctionFrameUnwind` (prologue/epilogue steps + epilogue offsets).
     let unwind_steps: [|frame_unwind|::FrameProtocolStep; 2] = [
@@ -660,36 +529,20 @@ public machine test_wired_object_file_direct_modules_entrypoints()
     ];
     let frameless_plan: |object_plan|::FunctionUnwindPlan = |object_plan|::FunctionUnwindPlan {
         symbol: 0u32,
-        frame: |object_plan|::FunctionFrameUnwindView {
-            prologue_start: 0u64,
-            prologue_len: 1u64,
-            epilogue_start: 0u64,
-            epilogue_len: 0u64,
-            epilogue_offsets_start: 0u64,
-            epilogue_offsets_len: 0u64
-        }
+        frame: |object_plan|::FunctionFrameUnwindView { prologue_len: 1u64, .. }
     };
     let framed_plan: |object_plan|::FunctionUnwindPlan = |object_plan|::FunctionUnwindPlan {
         symbol: 1u32,
         frame: |object_plan|::FunctionFrameUnwindView {
-            prologue_start: 0u64,
             prologue_len: 2u64,
-            epilogue_start: 0u64,
             epilogue_len: 1u64,
-            epilogue_offsets_start: 0u64,
-            epilogue_offsets_len: 1u64
+            epilogue_offsets_len: 1u64,
+            ..
         }
     };
     let oob_plan: |object_plan|::FunctionUnwindPlan = |object_plan|::FunctionUnwindPlan {
         symbol: 2u32,
-        frame: |object_plan|::FunctionFrameUnwindView {
-            prologue_start: 1u64,
-            prologue_len: 3u64,
-            epilogue_start: 0u64,
-            epilogue_len: 0u64,
-            epilogue_offsets_start: 0u64,
-            epilogue_offsets_len: 0u64
-        }
+        frame: |object_plan|::FunctionFrameUnwindView { prologue_start: 1u64, prologue_len: 3u64, .. }
     };
     require_true(|object_file|::check_function_unwind_plan_ranges(frameless_plan, 2u64, 1u64, 1u64));
     require_true(|object_file|::check_function_unwind_plan_frameless(frameless_plan, @unwind_steps[..]));

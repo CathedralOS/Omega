@@ -5,7 +5,7 @@ use frame/protocol.omg;
 use frame/layout.omg;
 use frame_admission.omg;
 use lifetimes/local_lifetimes.omg;
-use lifetimes/address_uses.omg as llau;
+use lifetimes/address_uses.omg;
 
 public trait FrameAdmissionTests {
     machine run()
@@ -28,7 +28,7 @@ machine require_true(
 {
     transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
@@ -57,12 +57,64 @@ machine check_target_pin(
         && ok_c.contract.entry_residue_bytes == expected_residue && !bad_c.supported
 }
 
+machine target_fails_closed(
+    target: |protocol|::NativeTargetSpec
+) -> bool8 {
+    !|layout|::frame_unwind_policy(target).supported && |protocol|::stack_commit_granule_bytes(target) == 0u64 && |protocol|::frame_protocol_codec(target) == |protocol|::CODEC_NONE
+}
+
+machine make_callee_save_slot(
+    abstract_slot: u16,
+    storage_view: u32,
+    offset_bytes: u64
+) -> |layout|::CalleeSaveSlotSpec {
+    |layout|::CalleeSaveSlotSpec {
+        abstract_slot: abstract_slot,
+        storage_view: storage_view,
+        abstract_offset_bytes: offset_bytes,
+        frame_offset_bytes: offset_bytes,
+        size_bytes: 8u64,
+        alignment_bytes: 8u64
+    }
+}
+
+machine make_storage_group(
+    group_id: u16,
+    storage_view: u16,
+    size_bytes: u64,
+    alignment_bytes: u64,
+    preserved_units_mask: u64
+) -> |frame_admission|::StorageGroupSpec {
+    |frame_admission|::StorageGroupSpec {
+        group_id: group_id,
+        storage_view: storage_view,
+        size_bytes: size_bytes,
+        alignment_bytes: alignment_bytes,
+        preserved_units_mask: preserved_units_mask
+    }
+}
+
+machine make_outgoing_span(
+    invocation_site: u64,
+    argument_index: u32,
+    start_byte: u64,
+    end_byte: u64
+) -> |layout|::OutgoingArgumentSpan {
+    |layout|::OutgoingArgumentSpan {
+        invocation_site: invocation_site,
+        argument_index: argument_index,
+        role: 0u8,
+        start_byte: start_byte,
+        end_byte: end_byte
+    }
+}
+
 // 1:1 port of `all_six_hosted_targets_and_uefi_pin_exact_frame_abi_and_granule`.
 public machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
     satisfies FrameAdmissionTests::run
     crashes? Trap
 {
-    let t1: bool8 = check_target_pin(
+    require_true(check_target_pin(
         |protocol|::target_linux_x64(),
         |protocol|::ABI_SYSTEM_V_AMD64,
         |layout|::VIEW_RSP,
@@ -72,8 +124,8 @@ public machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
         8u64,
         |protocol|::CODEC_X86_64,
         |protocol|::ABI_AAPCS64
-    );
-    let t2: bool8 = check_target_pin(
+    ));
+    require_true(check_target_pin(
         |protocol|::target_linux_arm64(),
         |protocol|::ABI_AAPCS64,
         |layout|::VIEW_SP,
@@ -83,8 +135,8 @@ public machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
         0u64,
         |protocol|::CODEC_AARCH64,
         |protocol|::ABI_SYSTEM_V_AMD64
-    );
-    let t3: bool8 = check_target_pin(
+    ));
+    require_true(check_target_pin(
         |protocol|::target_macos_arm64(),
         |protocol|::ABI_DARWIN_AAPCS64,
         |layout|::VIEW_SP,
@@ -94,8 +146,8 @@ public machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
         0u64,
         |protocol|::CODEC_AARCH64,
         |protocol|::ABI_SYSTEM_V_AMD64
-    );
-    let t4: bool8 = check_target_pin(
+    ));
+    require_true(check_target_pin(
         |protocol|::target_macos_x64(),
         |protocol|::ABI_SYSTEM_V_AMD64,
         |layout|::VIEW_RSP,
@@ -105,8 +157,8 @@ public machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
         8u64,
         |protocol|::CODEC_X86_64,
         |protocol|::ABI_AAPCS64
-    );
-    let t5: bool8 = check_target_pin(
+    ));
+    require_true(check_target_pin(
         |protocol|::target_windows_x64(),
         |protocol|::ABI_MICROSOFT_X64,
         |layout|::VIEW_RSP,
@@ -116,8 +168,8 @@ public machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
         8u64,
         |protocol|::CODEC_X86_64,
         |protocol|::ABI_AAPCS64
-    );
-    let t6: bool8 = check_target_pin(
+    ));
+    require_true(check_target_pin(
         |protocol|::target_windows_arm64(),
         |protocol|::ABI_DARWIN_AAPCS64,
         |layout|::VIEW_SP,
@@ -127,8 +179,8 @@ public machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
         0u64,
         |protocol|::CODEC_AARCH64,
         |protocol|::ABI_SYSTEM_V_AMD64
-    );
-    let t7: bool8 = check_target_pin(
+    ));
+    require_true(check_target_pin(
         |protocol|::target_uefi_x64(),
         |protocol|::ABI_MICROSOFT_X64,
         |layout|::VIEW_RSP,
@@ -138,9 +190,7 @@ public machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
         8u64,
         |protocol|::CODEC_X86_64,
         |protocol|::ABI_AAPCS64
-    );
-
-    require_true(t1 && t2 && t3 && t4 && t5 && t6 && t7);
+    ));
 }
 
 // 1:1 port of `wasm_and_mismatched_target_pairs_fail_closed`.
@@ -148,8 +198,6 @@ public machine test_wasm_and_mismatched_target_pairs_fail_closed()
     satisfies FrameAdmissionTests::run
     crashes? Trap
 {
-    let w32: |protocol|::NativeTargetSpec = |protocol|::target_wasm32_wasi();
-    let w64: |protocol|::NativeTargetSpec = |protocol|::target_wasm64_wasi();
     let x64_wasm: |protocol|::NativeTargetSpec = |protocol|::NativeTargetSpec {
         arch: |protocol|::ARCH_X86_64,
         object_format: |protocol|::FMT_WASM_MODULE,
@@ -162,11 +210,8 @@ public machine test_wasm_and_mismatched_target_pairs_fail_closed()
         pointer_size: 8u8,
         pointer_alignment: 8u8
     };
-
-    require_true(!|layout|::frame_unwind_policy(w32).supported && |protocol|::stack_commit_granule_bytes(w32) == 0u64 && |protocol|::frame_protocol_codec(w32) == |protocol|::CODEC_NONE
-        && !|layout|::frame_unwind_policy(w64).supported && |protocol|::stack_commit_granule_bytes(w64) == 0u64 && |protocol|::frame_protocol_codec(w64) == |protocol|::CODEC_NONE
-        && !|layout|::frame_unwind_policy(x64_wasm).supported && |protocol|::stack_commit_granule_bytes(x64_wasm) == 0u64 && |protocol|::frame_protocol_codec(x64_wasm) == |protocol|::CODEC_NONE
-        && !|layout|::frame_unwind_policy(arm_comp).supported && |protocol|::stack_commit_granule_bytes(arm_comp) == 0u64 && |protocol|::frame_protocol_codec(arm_comp) == |protocol|::CODEC_NONE);
+    require_true(target_fails_closed(|protocol|::target_wasm32_wasi()) && target_fails_closed(|protocol|::target_wasm64_wasi()) && target_fails_closed(x64_wasm)
+        && target_fails_closed(arm_comp));
 }
 
 public machine test_minimal_aligned_extent_disjoint_and_stack_probe()
@@ -174,24 +219,20 @@ public machine test_minimal_aligned_extent_disjoint_and_stack_probe()
     crashes? Trap
 {
     // Used=16, align=16, residue=8 -> minimal extent is 24 (padding=8 < 16, 24 % 16 == 8).
-    // Extent 40 has padding=24 >= 16 -> non-minimal!
-    let ext_ok: bool8 = |layout|::minimal_aligned_extent(16u64, 24u64, 16u64, 8u64);
-    let ext_non_min: bool8 = !|layout|::minimal_aligned_extent(16u64, 40u64, 16u64, 8u64);
-    let ext_bad_res: bool8 = !|layout|::minimal_aligned_extent(16u64, 32u64, 16u64, 8u64);
+    require_true(|layout|::minimal_aligned_extent(16u64, 24u64, 16u64, 8u64));
+    require_true(!|layout|::minimal_aligned_extent(16u64, 40u64, 16u64, 8u64));
+    require_true(!|layout|::minimal_aligned_extent(16u64, 32u64, 16u64, 8u64));
 
-    let disj_ok: bool8 = |layout|::save_region_is_disjoint(32u64, 8u64, 8u64, 32u64, 48u64);
-    let disj_unaligned: bool8 = !|layout|::save_region_is_disjoint(36u64, 8u64, 8u64, 32u64, 48u64);
-    let disj_past_end: bool8 = !|layout|::save_region_is_disjoint(48u64, 8u64, 8u64, 32u64, 48u64);
+    require_true(|layout|::save_region_is_disjoint(32u64, 8u64, 8u64, 32u64, 48u64));
+    require_true(!|layout|::save_region_is_disjoint(36u64, 8u64, 8u64, 32u64, 48u64));
+    require_true(!|layout|::save_region_is_disjoint(48u64, 8u64, 8u64, 32u64, 48u64));
 
     // Probe granule 4096: committed=4096 -> 0 touches; committed=4097 -> 2 touches; committed=8192 -> 2 touches.
-    let p_exact: bool8 = |layout|::validate_stack_probe_plan(4096u64, 4096u64, 4096u64, 0u32);
-    let p_one_over_zero: bool8 = !|layout|::validate_stack_probe_plan(4097u64, 4096u64, 4096u64, 0u32);
-    let p_one_over_two: bool8 = |layout|::validate_stack_probe_plan(4097u64, 4096u64, 4096u64, 2u32);
-    let p_one_over_three: bool8 = !|layout|::validate_stack_probe_plan(4097u64, 4096u64, 4096u64, 3u32);
-    let p_exact_two: bool8 = |layout|::validate_stack_probe_plan(8192u64, 4096u64, 4096u64, 2u32);
-
-    require_true(ext_ok && ext_non_min && ext_bad_res && disj_ok && disj_unaligned && disj_past_end && p_exact && p_one_over_zero && p_one_over_two
-        && p_one_over_three && p_exact_two);
+    require_true(|layout|::validate_stack_probe_plan(4096u64, 4096u64, 4096u64, 0u32));
+    require_true(!|layout|::validate_stack_probe_plan(4097u64, 4096u64, 4096u64, 0u32));
+    require_true(|layout|::validate_stack_probe_plan(4097u64, 4096u64, 4096u64, 2u32));
+    require_true(!|layout|::validate_stack_probe_plan(4097u64, 4096u64, 4096u64, 3u32));
+    require_true(|layout|::validate_stack_probe_plan(8192u64, 4096u64, 4096u64, 2u32));
 }
 
 public machine test_committed_extent_red_zone_and_unwind_restores()
@@ -200,13 +241,13 @@ public machine test_committed_extent_red_zone_and_unwind_restores()
 {
     // Leaf spill-only SysV frame of 64 bytes resident in 128-byte red zone -> committed = 0.
     let rz_leaf: |layout|::CommittedExtentResult = |layout|::committed_extent(64u64, 64u64, false, 0u64, true);
-    let rz_valid: bool8 = |layout|::validate_red_zone(|protocol|::ABI_SYSTEM_V_AMD64, false, 0u64, 64u64, 64u64, 128u64);
-    // Partial red-zone residency (32 of 64) or non-spill local rejected.
-    let rz_partial: |layout|::CommittedExtentResult = |layout|::committed_extent(64u64, 32u64, false, 0u64, true);
-    let rz_non_spill: |layout|::CommittedExtentResult = |layout|::committed_extent(64u64, 64u64, false, 0u64, false);
-    // Windows x64 has no red zone; SysV over 128-byte capacity rejected.
-    let rz_win: bool8 = !|layout|::validate_red_zone(|protocol|::ABI_MICROSOFT_X64, false, 0u64, 64u64, 64u64, 128u64);
-    let rz_over: bool8 = !|layout|::validate_red_zone(|protocol|::ABI_SYSTEM_V_AMD64, false, 0u64, 136u64, 136u64, 128u64);
+    require_true(rz_leaf.valid && rz_leaf.committed_bytes == 0u64);
+    require_true(|layout|::validate_red_zone(|protocol|::ABI_SYSTEM_V_AMD64, false, 0u64, 64u64, 64u64, 128u64));
+    // Partial red-zone residency (32 of 64), non-spill local, Windows x64, and over-capacity SysV rejected.
+    require_true(!|layout|::committed_extent(64u64, 32u64, false, 0u64, true).valid);
+    require_true(!|layout|::committed_extent(64u64, 64u64, false, 0u64, false).valid);
+    require_true(!|layout|::validate_red_zone(|protocol|::ABI_MICROSOFT_X64, false, 0u64, 64u64, 64u64, 128u64));
+    require_true(!|layout|::validate_red_zone(|protocol|::ABI_SYSTEM_V_AMD64, false, 0u64, 136u64, 136u64, 128u64));
 
     // Zero-allocation unwind restore verification: SavedLinkRegister first, then callee saves in reverse order!
     let ret: |layout|::ReturnAddressSpec = |layout|::ReturnAddressSpec {
@@ -215,35 +256,20 @@ public machine test_committed_extent_red_zone_and_unwind_restores()
         frame_offset_bytes: 16u64,
         size_bytes: 8u16
     };
-    mutable saves: [|layout|::CalleeSaveSlotSpec; 2];
-    saves[0] = |layout|::CalleeSaveSlotSpec {
-        abstract_slot: 0u16,
-        storage_view: 19u32,
-        abstract_offset_bytes: 0u64,
-        frame_offset_bytes: 0u64,
-        size_bytes: 8u64,
-        alignment_bytes: 8u64
-    };
-    saves[1] = |layout|::CalleeSaveSlotSpec {
-        abstract_slot: 1u16,
-        storage_view: 20u32,
-        abstract_offset_bytes: 8u64,
-        frame_offset_bytes: 8u64,
-        size_bytes: 8u64,
-        alignment_bytes: 8u64
-    };
-    mutable restores: [|layout|::UnwindRestoreSpec; 3];
-    restores[0] = |layout|::UnwindRestoreSpec { view: 30u32, frame_offset_bytes: 16u64, size_bytes: 8u64 };
-    restores[1] = |layout|::UnwindRestoreSpec { view: 20u32, frame_offset_bytes: 8u64, size_bytes: 8u64 };
-    restores[2] = |layout|::UnwindRestoreSpec { view: 19u32, frame_offset_bytes: 0u64, size_bytes: 8u64 };
+    let saves: [|layout|::CalleeSaveSlotSpec; 2] = [
+        make_callee_save_slot(0u16, 19u32, 0u64),
+        make_callee_save_slot(1u16, 20u32, 8u64)
+    ];
+    mutable restores: [|layout|::UnwindRestoreSpec; 3] = [
+        |layout|::UnwindRestoreSpec { view: 30u32, frame_offset_bytes: 16u64, size_bytes: 8u64 },
+        |layout|::UnwindRestoreSpec { view: 20u32, frame_offset_bytes: 8u64, size_bytes: 8u64 },
+        |layout|::UnwindRestoreSpec { view: 19u32, frame_offset_bytes: 0u64, size_bytes: 8u64 }
+    ];
 
-    let match_ok: bool8 = |layout|::unwind_restores_match(ret, @saves[..], @restores[..]);
+    require_true(|layout|::unwind_restores_match(ret, @saves[..], @restores[..]));
     // Swapping order fails closed.
     restores[1].view = 19u32;
-    let match_bad: bool8 = !|layout|::unwind_restores_match(ret, @saves[..], @restores[..]);
-
-    require_true(rz_leaf.valid && rz_leaf.committed_bytes == 0u64 && rz_valid && !rz_partial.valid && !rz_non_spill.valid && rz_win && rz_over
-        && match_ok && match_bad);
+    require_true(!|layout|::unwind_restores_match(ret, @saves[..], @restores[..]));
 }
 
 public machine test_above_and_below_locals_frame_geometry_and_storage_usage()
@@ -258,48 +284,30 @@ public machine test_above_and_below_locals_frame_geometry_and_storage_usage()
         frame_offset_bytes: 16u64,
         size_bytes: 8u16
     };
-    mutable saves: [|layout|::CalleeSaveSlotSpec; 2];
-    saves[0] = |layout|::CalleeSaveSlotSpec {
-        abstract_slot: 0u16,
-        storage_view: 19u32,
-        abstract_offset_bytes: 0u64,
-        frame_offset_bytes: 0u64,
-        size_bytes: 8u64,
-        alignment_bytes: 8u64
-    };
-    saves[1] = |layout|::CalleeSaveSlotSpec {
-        abstract_slot: 1u16,
-        storage_view: 20u32,
-        abstract_offset_bytes: 8u64,
-        frame_offset_bytes: 8u64,
-        size_bytes: 8u64,
-        alignment_bytes: 8u64
-    };
-    mutable restores: [|layout|::UnwindRestoreSpec; 3];
-    restores[0] = |layout|::UnwindRestoreSpec { view: 30u32, frame_offset_bytes: 16u64, size_bytes: 8u64 };
-    restores[1] = |layout|::UnwindRestoreSpec { view: 20u32, frame_offset_bytes: 8u64, size_bytes: 8u64 };
-    restores[2] = |layout|::UnwindRestoreSpec { view: 19u32, frame_offset_bytes: 0u64, size_bytes: 8u64 };
+    let saves: [|layout|::CalleeSaveSlotSpec; 2] = [
+        make_callee_save_slot(0u16, 19u32, 0u64),
+        make_callee_save_slot(1u16, 20u32, 8u64)
+    ];
+    let restores: [|layout|::UnwindRestoreSpec; 3] = [
+        |layout|::UnwindRestoreSpec { view: 30u32, frame_offset_bytes: 16u64, size_bytes: 8u64 },
+        |layout|::UnwindRestoreSpec { view: 20u32, frame_offset_bytes: 8u64, size_bytes: 8u64 },
+        |layout|::UnwindRestoreSpec { view: 19u32, frame_offset_bytes: 0u64, size_bytes: 8u64 }
+    ];
 
     let win_arm_spec: |layout|::FrameGeometrySpec = |layout|::FrameGeometrySpec {
         target: |protocol|::target_windows_arm64(),
         contains_call: true,
-        writes_link_register: false,
-        canonical_saved_ret_policy: false,
-        outgoing_bytes: 0u64,
         local_area_bytes: 32u64,
         callee_save_area_bytes: 16u64,
         callee_save_alignment: 8u64,
         callee_save_count: 2u64,
         all_locals_are_spills: true,
-        locals_need_aligned_activation: false,
-        red_zone_resident_bytes: 0u64,
-        red_zone_capacity_bytes: 0u64,
         frame_size_bytes: 64u64,
         probe_interval_bytes: 4096u64,
-        probe_touches: 0u32,
-        return_address: win_arm_ret
+        return_address: win_arm_ret,
+        ..
     };
-    let win_arm_ok: u8 = |layout|::validate_function_frame_geometry(win_arm_spec, @saves[..], @restores[..]);
+    require_true(|layout|::validate_function_frame_geometry(win_arm_spec, @saves[..], @restores[..]) == |layout|::FRAME_OK);
 
     // Microsoft x64 with a call requires >= 32 bytes shadow space in outgoing_bytes.
     let win_x64_ret: |layout|::ReturnAddressSpec = |layout|::ReturnAddressSpec {
@@ -308,54 +316,27 @@ public machine test_above_and_below_locals_frame_geometry_and_storage_usage()
         frame_offset_bytes: 40u64,
         size_bytes: 8u16
     };
-    let win_x64_ok_spec: |layout|::FrameGeometrySpec = |layout|::FrameGeometrySpec {
+    mutable win_x64_spec: |layout|::FrameGeometrySpec = |layout|::FrameGeometrySpec {
         target: |protocol|::target_windows_x64(),
         contains_call: true,
-        writes_link_register: false,
-        canonical_saved_ret_policy: false,
         outgoing_bytes: 32u64,
-        local_area_bytes: 0u64,
-        callee_save_area_bytes: 0u64,
         callee_save_alignment: 8u64,
-        callee_save_count: 0u64,
         all_locals_are_spills: true,
-        locals_need_aligned_activation: false,
-        red_zone_resident_bytes: 0u64,
-        red_zone_capacity_bytes: 0u64,
         frame_size_bytes: 40u64,
         probe_interval_bytes: 4096u64,
-        probe_touches: 0u32,
-        return_address: win_x64_ret
+        return_address: win_x64_ret,
+        ..
     };
-    let win_x64_ok: u8 = |layout|::validate_function_frame_geometry(win_x64_ok_spec, @saves[0..0], @restores[0..0]);
+    require_true(|layout|::validate_function_frame_geometry(win_x64_spec, @saves[0..0], @restores[0..0]) == |layout|::FRAME_OK);
 
-    let win_x64_missing_shadow: |layout|::FrameGeometrySpec = |layout|::FrameGeometrySpec {
-        target: |protocol|::target_windows_x64(),
-        contains_call: true,
-        writes_link_register: false,
-        canonical_saved_ret_policy: false,
-        outgoing_bytes: 16u64,
-        local_area_bytes: 0u64,
-        callee_save_area_bytes: 0u64,
-        callee_save_alignment: 8u64,
-        callee_save_count: 0u64,
-        all_locals_are_spills: true,
-        locals_need_aligned_activation: false,
-        red_zone_resident_bytes: 0u64,
-        red_zone_capacity_bytes: 0u64,
-        frame_size_bytes: 24u64,
-        probe_interval_bytes: 4096u64,
-        probe_touches: 0u32,
-        return_address: win_x64_ret
-    };
-    let win_x64_bad: u8 = |layout|::validate_function_frame_geometry(win_x64_missing_shadow, @saves[0..0], @restores[0..0]);
+    win_x64_spec.outgoing_bytes = 16u64;
+    win_x64_spec.frame_size_bytes = 24u64;
+    require_true(|layout|::validate_function_frame_geometry(win_x64_spec, @saves[0..0], @restores[0..0]) == |layout|::FRAME_ERR_NON_CANONICAL_LAYOUT);
 
     // Storage work usage exact equations.
     let usage: |layout|::StorageWorkUsage = |layout|::compute_storage_work_usage(3u64, 4u64, 8u64, 5u64, 6u64, 2u64);
-    let usage_ok: bool8 = usage.ok && usage.rule_evaluations == 9u64 && usage.candidates == 9u64 && usage.validation_steps == 29u64 && usage.commits == 17u64
-        && usage.iterations == 27u64;
-
-    require_true(win_arm_ok == |layout|::FRAME_OK && win_x64_ok == |layout|::FRAME_OK && win_x64_bad == |layout|::FRAME_ERR_NON_CANONICAL_LAYOUT && usage_ok);
+    require_true(usage.ok && usage.rule_evaluations == 9u64 && usage.candidates == 9u64 && usage.validation_steps == 29u64 && usage.commits == 17u64
+        && usage.iterations == 27u64);
 }
 
 public machine test_callee_save_storage_reconstruction_and_alignment()
@@ -363,67 +344,12 @@ public machine test_callee_save_storage_reconstruction_and_alignment()
     crashes? Trap
 {
     let groups: [|frame_admission|::StorageGroupSpec; 3] = [
-        |frame_admission|::StorageGroupSpec {
-            group_id: 10u16,
-            storage_view: 100u16,
-            size_bytes: 8u64,
-            alignment_bytes: 8u64,
-            preserved_units_mask: |frame_admission|::unit_bit(3u16)
-        },
-        |frame_admission|::StorageGroupSpec {
-            group_id: 20u16,
-            storage_view: 200u16,
-            size_bytes: 8u64,
-            alignment_bytes: 8u64,
-            preserved_units_mask: |frame_admission|::unit_bit(5u16)
-        },
-        |frame_admission|::StorageGroupSpec {
-            group_id: 30u16,
-            storage_view: 300u16,
-            size_bytes: 16u64,
-            alignment_bytes: 16u64,
-            preserved_units_mask: |frame_admission|::unit_bit(16u16) | |frame_admission|::unit_bit(17u16)
-        }
+        make_storage_group(10u16, 100u16, 8u64, 8u64, |frame_admission|::unit_bit(3u16)),
+        make_storage_group(20u16, 200u16, 8u64, 8u64, |frame_admission|::unit_bit(5u16)),
+        make_storage_group(30u16, 300u16, 16u64, 16u64, |frame_admission|::unit_bit(16u16) | |frame_admission|::unit_bit(17u16))
     ];
     let modified: [u16; 2] = [17u16, 3u16];
-    mutable slots: [|frame_admission|::CalleeSaveSlotOut; 4] = [
-        |frame_admission|::CalleeSaveSlotOut {
-            slot_id: 0u16,
-            storage_group: 0u16,
-            storage_view: 0u16,
-            abstract_offset_bytes: 0u64,
-            size_bytes: 0u64,
-            alignment_bytes: 0u64,
-            modified_units_mask: 0u64
-        },
-        |frame_admission|::CalleeSaveSlotOut {
-            slot_id: 0u16,
-            storage_group: 0u16,
-            storage_view: 0u16,
-            abstract_offset_bytes: 0u64,
-            size_bytes: 0u64,
-            alignment_bytes: 0u64,
-            modified_units_mask: 0u64
-        },
-        |frame_admission|::CalleeSaveSlotOut {
-            slot_id: 0u16,
-            storage_group: 0u16,
-            storage_view: 0u16,
-            abstract_offset_bytes: 0u64,
-            size_bytes: 0u64,
-            alignment_bytes: 0u64,
-            modified_units_mask: 0u64
-        },
-        |frame_admission|::CalleeSaveSlotOut {
-            slot_id: 0u16,
-            storage_group: 0u16,
-            storage_view: 0u16,
-            abstract_offset_bytes: 0u64,
-            size_bytes: 0u64,
-            alignment_bytes: 0u64,
-            modified_units_mask: 0u64
-        }
-    ];
+    mutable slots: [|frame_admission|::CalleeSaveSlotOut; 4];
     let outcome: |frame_admission|::StorageLayoutResult = |frame_admission|::reconstruct_callee_save_storage(
         @groups[..],
         3u64,
@@ -431,49 +357,31 @@ public machine test_callee_save_storage_reconstruction_and_alignment()
         2u64,
         @mutable slots[..]
     );
-    let ok_layout: bool8 = outcome.status == |frame_admission|::FA_OK && outcome.slot_count == 2u64 && outcome.abstract_area_bytes == 32u64 && outcome.abstract_area_alignment == 16u64
-        && slots[0].storage_group == 10u16 && slots[0].abstract_offset_bytes == 0u64 && slots[1].storage_group == 30u16 && slots[1].abstract_offset_bytes == 16u64;
+    require_true(outcome.status == |frame_admission|::FA_OK && outcome.slot_count == 2u64 && outcome.abstract_area_bytes == 32u64 && outcome.abstract_area_alignment == 16u64);
+    require_true(slots[0].storage_group == 10u16 && slots[0].abstract_offset_bytes == 0u64 && slots[1].storage_group == 30u16 && slots[1].abstract_offset_bytes == 16u64);
 
     let bad_mod: [u16; 1] = [9u16];
-    let unk: |frame_admission|::StorageLayoutResult = |frame_admission|::reconstruct_callee_save_storage(
+    let unknown_unit: |frame_admission|::StorageLayoutResult = |frame_admission|::reconstruct_callee_save_storage(
         @groups[..],
         3u64,
         @bad_mod[..],
         1u64,
         @mutable slots[..]
     );
+    require_true(unknown_unit.status == |frame_admission|::FA_ERR_UNKNOWN_UNIT && unknown_unit.bad_unit == 9u16);
 
     let dup_groups: [|frame_admission|::StorageGroupSpec; 2] = [
-        |frame_admission|::StorageGroupSpec {
-            group_id: 1u16,
-            storage_view: 1u16,
-            size_bytes: 8u64,
-            alignment_bytes: 8u64,
-            preserved_units_mask: |frame_admission|::unit_bit(3u16)
-        },
-        |frame_admission|::StorageGroupSpec {
-            group_id: 2u16,
-            storage_view: 2u16,
-            size_bytes: 8u64,
-            alignment_bytes: 8u64,
-            preserved_units_mask: |frame_admission|::unit_bit(3u16)
-        }
+        make_storage_group(1u16, 1u16, 8u64, 8u64, |frame_admission|::unit_bit(3u16)),
+        make_storage_group(2u16, 2u16, 8u64, 8u64, |frame_admission|::unit_bit(3u16))
     ];
-    let dup: |frame_admission|::StorageLayoutResult = |frame_admission|::reconstruct_callee_save_storage(
-        @dup_groups[..],
-        2u64,
-        @modified[..],
-        1u64,
-        @mutable slots[..]
-    );
-    require_true(ok_layout && unk.status == |frame_admission|::FA_ERR_UNKNOWN_UNIT && unk.bad_unit == 9u16 && dup.status == |frame_admission|::FA_ERR_NON_CANONICAL_STORAGE);
+    require_true(|frame_admission|::reconstruct_callee_save_storage(@dup_groups[..], 2u64, @modified[..], 1u64, @mutable slots[..]).status == |frame_admission|::FA_ERR_NON_CANONICAL_STORAGE);
 }
 
 public machine test_unwind_restore_ordering_with_saved_link()
     satisfies FrameAdmissionTests::run
     crashes? Trap
 {
-    let cs: [|frame_admission|::FrameCalleeSaveRow; 2] = [
+    let callee_saves: [|frame_admission|::FrameCalleeSaveRow; 2] = [
         |frame_admission|::FrameCalleeSaveRow {
             storage_view: 10u16,
             frame_offset_bytes: 16u64,
@@ -496,18 +404,9 @@ public machine test_unwind_restore_ordering_with_saved_link()
         |frame_admission|::UnwindRestoreRow { view: 11u16, frame_offset_bytes: 24u64, size_bytes: 8u64 },
         |frame_admission|::UnwindRestoreRow { view: 10u16, frame_offset_bytes: 16u64, size_bytes: 8u64 }
     ];
-    let bad_restores: [|frame_admission|::UnwindRestoreRow; 3] = [
-        |frame_admission|::UnwindRestoreRow { view: 30u16, frame_offset_bytes: 8u64, size_bytes: 8u64 },
-        |frame_admission|::UnwindRestoreRow { view: 10u16, frame_offset_bytes: 16u64, size_bytes: 8u64 },
-        |frame_admission|::UnwindRestoreRow { view: 11u16, frame_offset_bytes: 24u64, size_bytes: 8u64 }
-    ];
-    require_true(|frame_admission|::unwind_restores_match(aarch64_custody, @cs[..], 2u64, @good_restores[..], 3u64) && !|frame_admission|::unwind_restores_match(
-        aarch64_custody,
-        @cs[..],
-        2u64,
-        @bad_restores[..],
-        3u64
-    ));
+    let bad_restores: [|frame_admission|::UnwindRestoreRow; 3] = [good_restores[0u64], good_restores[2u64], good_restores[1u64]];
+    require_true(|frame_admission|::unwind_restores_match(aarch64_custody, @callee_saves[..], 2u64, @good_restores[..], 3u64));
+    require_true(!|frame_admission|::unwind_restores_match(aarch64_custody, @callee_saves[..], 2u64, @bad_restores[..], 3u64));
 }
 
 public machine test_committed_extent_and_red_zone_rules()
@@ -524,9 +423,9 @@ public machine test_committed_extent_and_red_zone_rules()
     ];
     let normal: |frame_admission|::CommittedExtentResult = |frame_admission|::committed_extent(48u64, 0u64, true, 2u64, @with_struct[..], 2u64);
     let rz_ok: |frame_admission|::CommittedExtentResult = |frame_admission|::committed_extent(32u64, 32u64, false, 0u64, @spills_only[..], 2u64);
-    let rz_call: |frame_admission|::CommittedExtentResult = |frame_admission|::committed_extent(32u64, 32u64, true, 0u64, @spills_only[..], 2u64);
-    let rz_struct: |frame_admission|::CommittedExtentResult = |frame_admission|::committed_extent(32u64, 32u64, false, 0u64, @with_struct[..], 2u64);
-    require_true(normal.valid && normal.committed_bytes == 48u64 && rz_ok.valid && rz_ok.committed_bytes == 0u64 && !rz_call.valid && !rz_struct.valid);
+    require_true(normal.valid && normal.committed_bytes == 48u64 && rz_ok.valid && rz_ok.committed_bytes == 0u64);
+    require_true(!|frame_admission|::committed_extent(32u64, 32u64, true, 0u64, @spills_only[..], 2u64).valid);
+    require_true(!|frame_admission|::committed_extent(32u64, 32u64, false, 0u64, @with_struct[..], 2u64).valid);
 }
 
 // 1:1 port of oversized-frame diagnostic attribution from `frame-admission/src/frame_layout.rs`.
@@ -536,8 +435,8 @@ public machine test_oversized_frame_diagnostic_reports_machine_outgoing_and_larg
 {
     let empty_slots: [|layout|::LocalStorageFrameSlotSpec; 0] = [];
     let empty_diag: |layout|::OversizedFrameDiagnostic = |layout|::oversized_frame_diagnostic(281u64, 2869402232u64, 64u64, @empty_slots[..]);
-    let empty_ok: bool8 = empty_diag.has_diagnostic && empty_diag.machine_id == 281u64 && empty_diag.frame_size_bytes == 2869402232u64 && empty_diag.outgoing_bytes == 64u64
-        && !empty_diag.has_largest_local;
+    require_true(empty_diag.has_diagnostic && empty_diag.machine_id == 281u64 && empty_diag.frame_size_bytes == 2869402232u64 && empty_diag.outgoing_bytes == 64u64
+        && !empty_diag.has_largest_local);
 
     let locals: [|layout|::LocalStorageFrameSlotSpec; 3] = [
         |layout|::LocalStorageFrameSlotSpec { slot_id: 10u64, size_bytes: 128u32 },
@@ -546,27 +445,18 @@ public machine test_oversized_frame_diagnostic_reports_machine_outgoing_and_larg
     ];
     let spec: |layout|::FrameGeometrySpec = |layout|::FrameGeometrySpec {
         target: |protocol|::target_linux_x64(),
-        contains_call: false,
-        writes_link_register: false,
-        canonical_saved_ret_policy: false,
-        outgoing_bytes: 0u64,
         local_area_bytes: 2869402232u64,
-        callee_save_area_bytes: 0u64,
         callee_save_alignment: 8u64,
-        callee_save_count: 0u64,
-        all_locals_are_spills: false,
-        locals_need_aligned_activation: false,
-        red_zone_resident_bytes: 0u64,
         red_zone_capacity_bytes: 128u64,
         frame_size_bytes: 2869402232u64,
         probe_interval_bytes: 4096u64,
-        probe_touches: 0u32,
         return_address: |layout|::ReturnAddressSpec {
             kind: |layout|::RET_CALLER_ACTIVATION_STACK,
             view: 0u32,
             frame_offset_bytes: 2869402232u64,
             size_bytes: 8u16
-        }
+        },
+        ..
     };
     let empty_cs: [|layout|::CalleeSaveSlotSpec; 0] = [];
     let empty_restores: [|layout|::UnwindRestoreSpec; 0] = [];
@@ -577,11 +467,9 @@ public machine test_oversized_frame_diagnostic_reports_machine_outgoing_and_larg
         @empty_cs[..],
         @empty_restores[..]
     );
-    let oversized_ok: bool8 = outcome.status == |layout|::FRAME_ERR_EXCEEDS_ADDRESSABLE_EXTENT && outcome.oversized.has_diagnostic && outcome.oversized.machine_id == 281u64
-        && outcome.oversized.frame_size_bytes == 2869402232u64 && outcome.oversized.outgoing_bytes == 0u64 && outcome.oversized.has_largest_local
-        && outcome.oversized.largest_local_slot_id == 407u64 && outcome.oversized.largest_local_size_bytes == 956452632u32;
-
-    require_true(empty_ok && oversized_ok);
+    require_true(outcome.status == |layout|::FRAME_ERR_EXCEEDS_ADDRESSABLE_EXTENT && outcome.oversized.has_diagnostic && outcome.oversized.machine_id == 281u64);
+    require_true(outcome.oversized.frame_size_bytes == 2869402232u64 && outcome.oversized.outgoing_bytes == 0u64 && outcome.oversized.has_largest_local);
+    require_true(outcome.oversized.largest_local_slot_id == 407u64 && outcome.oversized.largest_local_size_bytes == 956452632u32);
 }
 
 public machine test_outgoing_argument_disjointness_and_sorted_loan_membership()
@@ -590,65 +478,23 @@ public machine test_outgoing_argument_disjointness_and_sorted_loan_membership()
 {
     // Disjoint across same site (10: [0,8) & [8,16)) and overlapping bytes on different site (20: [0,8)) -> valid!
     mutable ok_spans: [|layout|::OutgoingArgumentSpan; 3] = [
-        |layout|::OutgoingArgumentSpan {
-            invocation_site: 10u64,
-            argument_index: 1u32,
-            role: 0u8,
-            start_byte: 8u64,
-            end_byte: 16u64
-        },
-        |layout|::OutgoingArgumentSpan {
-            invocation_site: 20u64,
-            argument_index: 0u32,
-            role: 0u8,
-            start_byte: 0u64,
-            end_byte: 8u64
-        },
-        |layout|::OutgoingArgumentSpan {
-            invocation_site: 10u64,
-            argument_index: 0u32,
-            role: 0u8,
-            start_byte: 0u64,
-            end_byte: 8u64
-        }
+        make_outgoing_span(10u64, 1u32, 8u64, 16u64),
+        make_outgoing_span(20u64, 0u32, 0u64, 8u64),
+        make_outgoing_span(10u64, 0u32, 0u64, 8u64)
     ];
     require_true(|layout|::outgoing_arguments_are_disjoint_and_unique(@mutable ok_spans[..], 3u64));
 
     // Same site overlapping bytes [0, 8) and [4, 12) -> rejected!
     mutable overlap_spans: [|layout|::OutgoingArgumentSpan; 2] = [
-        |layout|::OutgoingArgumentSpan {
-            invocation_site: 10u64,
-            argument_index: 0u32,
-            role: 0u8,
-            start_byte: 0u64,
-            end_byte: 8u64
-        },
-        |layout|::OutgoingArgumentSpan {
-            invocation_site: 10u64,
-            argument_index: 1u32,
-            role: 0u8,
-            start_byte: 4u64,
-            end_byte: 12u64
-        }
+        make_outgoing_span(10u64, 0u32, 0u64, 8u64),
+        make_outgoing_span(10u64, 1u32, 4u64, 12u64)
     ];
     require_true(!|layout|::outgoing_arguments_are_disjoint_and_unique(@mutable overlap_spans[..], 2u64));
 
     // Duplicate slot id even with non-overlapping offsets -> rejected!
     mutable dup_spans: [|layout|::OutgoingArgumentSpan; 2] = [
-        |layout|::OutgoingArgumentSpan {
-            invocation_site: 10u64,
-            argument_index: 0u32,
-            role: 0u8,
-            start_byte: 0u64,
-            end_byte: 8u64
-        },
-        |layout|::OutgoingArgumentSpan {
-            invocation_site: 10u64,
-            argument_index: 0u32,
-            role: 0u8,
-            start_byte: 16u64,
-            end_byte: 24u64
-        }
+        make_outgoing_span(10u64, 0u32, 0u64, 8u64),
+        make_outgoing_span(10u64, 0u32, 16u64, 24u64)
     ];
     require_true(!|layout|::outgoing_arguments_are_disjoint_and_unique(@mutable dup_spans[..], 2u64));
 
@@ -668,7 +514,7 @@ public machine test_frame_admission_sentinel_and_count_fail_closed()
     satisfies FrameAdmissionTests::run
     crashes? Trap
 {
-    let groups: [|frame_admission|::StorageGroupSpec; 1] = [|frame_admission|::StorageGroupSpec { group_id: 0u16, storage_view: 19u16, size_bytes: 8u64, alignment_bytes: 8u64, preserved_units_mask: |frame_admission|::unit_bit(1u16) }];
+    let groups: [|frame_admission|::StorageGroupSpec; 1] = [make_storage_group(0u16, 19u16, 8u64, 8u64, |frame_admission|::unit_bit(1u16))];
     mutable slots_output: [|frame_admission|::CalleeSaveSlotOut; 2];
 
     // Positive twin: known unit 1 produces 1 callee-save slot.
@@ -694,22 +540,8 @@ public machine test_frame_admission_sentinel_and_count_fail_closed()
     require_true(sentinel_result.status == |frame_admission|::FA_ERR_UNKNOWN_UNIT && sentinel_result.bad_unit == 65535u16);
 
     // Negative twin: oversized group_count or mod_count fails closed with FA_ERR_CAPACITY.
-    let bad_group_count: |frame_admission|::StorageLayoutResult = |frame_admission|::reconstruct_callee_save_storage(
-        @groups[..],
-        2u64,
-        @ok_mods[..],
-        1u64,
-        @mutable slots_output[..]
-    );
-    require_true(bad_group_count.status == |frame_admission|::FA_ERR_CAPACITY);
-    let bad_mod_count: |frame_admission|::StorageLayoutResult = |frame_admission|::reconstruct_callee_save_storage(
-        @groups[..],
-        1u64,
-        @ok_mods[..],
-        2u64,
-        @mutable slots_output[..]
-    );
-    require_true(bad_mod_count.status == |frame_admission|::FA_ERR_CAPACITY);
+    require_true(|frame_admission|::reconstruct_callee_save_storage(@groups[..], 2u64, @ok_mods[..], 1u64, @mutable slots_output[..]).status == |frame_admission|::FA_ERR_CAPACITY);
+    require_true(|frame_admission|::reconstruct_callee_save_storage(@groups[..], 1u64, @ok_mods[..], 2u64, @mutable slots_output[..]).status == |frame_admission|::FA_ERR_CAPACITY);
 
     // Negative twin: red-zone committed_extent with local_slot_count > slice length fails closed.
     let spill_kinds: [u8; 1] = [|frame_admission|::LOCAL_SLOT_SPILL];
@@ -729,29 +561,24 @@ public machine test_local_frame_padding_reuse()
     let miss_align: |layout|::LocalPaddingTakeResult = |layout|::local_frame_padding_take(pad, 4u32, 8u16, 16u16);
     require_true(!miss_align.taken && miss_align.next.end == 16u64);
 
-    // First 4-byte 4-aligned slot claims [12, 16), shrinking gap to [8, 12).
-    let local_padding_take_result_1: |layout|::LocalPaddingTakeResult = |layout|::local_frame_padding_take(pad, 4u32, 4u16, 16u16);
-    require_true(local_padding_take_result_1.taken && local_padding_take_result_1.offset == 12u64 && local_padding_take_result_1.next.start == 8u64
-        && local_padding_take_result_1.next.end == 12u64);
-
-    // Second 4-byte 4-aligned slot claims [8, 12), exhausting the gap.
-    let local_padding_take_result_2: |layout|::LocalPaddingTakeResult = |layout|::local_frame_padding_take(local_padding_take_result_1.next, 4u32, 4u16, 16u16);
-    require_true(local_padding_take_result_2.taken && local_padding_take_result_2.offset == 8u64 && local_padding_take_result_2.next.start == 8u64
-        && local_padding_take_result_2.next.end == 8u64);
-
-    // Third slot sees empty gap and does not take.
-    let local_padding_take_result_3: |layout|::LocalPaddingTakeResult = |layout|::local_frame_padding_take(local_padding_take_result_2.next, 4u32, 4u16, 16u16);
-    require_true(!local_padding_take_result_3.taken);
+    // First 4-byte 4-aligned slot claims [12, 16), second claims [8, 12), third sees empty gap.
+    let take_1: |layout|::LocalPaddingTakeResult = |layout|::local_frame_padding_take(pad, 4u32, 4u16, 16u16);
+    require_true(take_1.taken && take_1.offset == 12u64 && take_1.next.start == 8u64 && take_1.next.end == 12u64);
+    let take_2: |layout|::LocalPaddingTakeResult = |layout|::local_frame_padding_take(take_1.next, 4u32, 4u16, 16u16);
+    require_true(take_2.taken && take_2.offset == 8u64 && take_2.next.start == 8u64 && take_2.next.end == 8u64);
+    require_true(!|layout|::local_frame_padding_take(take_2.next, 4u32, 4u16, 16u16).taken);
 
     // Wide slots (>= 16 bytes) promote placement alignment to ABI stack alignment (16 bytes).
     require_true(|layout|::local_slot_placement_alignment(8u32, 4u16, 16u16) == 4u64);
     require_true(|layout|::local_slot_placement_alignment(16u32, 1u16, 16u16) == 16u64);
     require_true(|layout|::local_slot_placement_alignment(65600u32, 4u16, 16u16) == 16u64);
-    let misaligned_wide_gap: |layout|::LocalFramePadding = |layout|::local_frame_padding_record(empty_pad, 8u64, 24u64);
-    let wide_reject: |layout|::LocalPaddingTakeResult = |layout|::local_frame_padding_take(misaligned_wide_gap, 16u32, 1u16, 16u16);
-    require_true(!wide_reject.taken);
-    let aligned_wide_gap: |layout|::LocalFramePadding = |layout|::local_frame_padding_record(empty_pad, 16u64, 32u64);
-    let wide_take: |layout|::LocalPaddingTakeResult = |layout|::local_frame_padding_take(aligned_wide_gap, 16u32, 1u16, 16u16);
+    require_true(!|layout|::local_frame_padding_take(|layout|::local_frame_padding_record(empty_pad, 8u64, 24u64), 16u32, 1u16, 16u16).taken);
+    let wide_take: |layout|::LocalPaddingTakeResult = |layout|::local_frame_padding_take(
+        |layout|::local_frame_padding_record(empty_pad, 16u64, 32u64),
+        16u32,
+        1u16,
+        16u16
+    );
     require_true(wide_take.taken && wide_take.offset == 16u64);
 }
 
@@ -760,13 +587,10 @@ public machine test_wired_all_frame_admission_entrypoints()
     crashes? Trap
 {
     // 1. frame_admission.omg (positive bit vs fail-closed out-of-range unit)
-    require_true(|frame_admission|::unit_bit(0u16) == 1u64);
-    require_true(|frame_admission|::unit_bit(64u16) == 0u64);
+    require_true(|frame_admission|::unit_bit(0u16) == 1u64 && |frame_admission|::unit_bit(64u16) == 0u64);
 
     // 2. frame_layout.omg (positive power of two vs fail-closed non-power)
-    require_true(|frame_admission|::fa_is_power_of_two(16u64));
-    require_true(!|frame_admission|::fa_is_power_of_two(0u64));
-    require_true(!|frame_admission|::fa_is_power_of_two(12u64));
+    require_true(|frame_admission|::fa_is_power_of_two(16u64) && !|frame_admission|::fa_is_power_of_two(0u64) && !|frame_admission|::fa_is_power_of_two(12u64));
 
     // 3. frame_protocol.omg
     let linux_x64: |protocol|::NativeTargetSpec = |frame_admission|::fa_target_linux_x64();
@@ -777,15 +601,15 @@ public machine test_wired_all_frame_admission_entrypoints()
     let right_ranges: [|local_lifetimes|::OccupiedRange; 1] = [|local_lifetimes|::OccupiedRange { start_point: 3u64, end_point: 5u64 }];
     require_true(|frame_admission|::fa_ranges_disjoint_slices(@left_ranges[..], 1u64, @right_ranges[..], 1u64));
 
-    // 5. local_lifetimes_address_uses.omg
-    let empty_blocks: [|llau|::CsrAddressBlock; 0] = [];
-    let empty_instructions: [|llau|::CsrAddressInstruction; 0] = [];
-    let empty_operands: [|llau|::CsrAddressOperand; 0] = [];
-    let empty_edges: [|llau|::CsrAddressEdge; 0] = [];
+    // 5. address_uses.omg
+    let empty_blocks: [|address_uses|::CsrAddressBlock; 0] = [];
+    let empty_instructions: [|address_uses|::CsrAddressInstruction; 0] = [];
+    let empty_operands: [|address_uses|::CsrAddressOperand; 0] = [];
+    let empty_edges: [|address_uses|::CsrAddressEdge; 0] = [];
     mutable output_reads: [u64; 0] = [];
     mutable visited: [u8; 0] = [];
     mutable pending: [u64; 0] = [];
-    let csr_empty: |llau|::CsrConfinedReadsResult = |frame_admission|::fa_analyze_confined_address_reads_csr(
+    let csr_empty: |address_uses|::CsrConfinedReadsResult = |frame_admission|::fa_analyze_confined_address_reads_csr(
         @empty_blocks[..],
         @empty_instructions[..],
         @empty_operands[..],
@@ -797,5 +621,5 @@ public machine test_wired_all_frame_admission_entrypoints()
         @mutable visited[..],
         @mutable pending[..]
     );
-    require_true(csr_empty.status == |llau|::CSR_ADDR_ESCAPED && csr_empty.read_count == 0u64);
+    require_true(csr_empty.status == |address_uses|::CSR_ADDR_ESCAPED && csr_empty.read_count == 0u64);
 }

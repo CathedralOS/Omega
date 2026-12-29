@@ -2,10 +2,10 @@
 // Mirrors all 3 Rust tests in `value_ranges.rs` plus `encode_value_definition_site_identity`,
 // `CompletionClaimSource`, negated comparison tightening, and `ProvedValueRanges` lookup.
 
-use {boundary_applications}/realization.omg as real;
+use {boundary_applications}/realization.omg;
 use completion_claims.omg;
 use operation_evidence.omg;
-use provenance.omg as prov;
+use provenance.omg;
 use value_ranges.omg;
 
 public data EvidenceTestBufs {
@@ -33,23 +33,64 @@ public machine with_evidence_bufs<const Test: EvidenceTestFn>()
 }
 
 machine require_true(
-    ok: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition ok {
-        true -> pass(),
-        _ -> fail()
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
+}
 
-    machine pass() {
-    }
+machine make_i64_range(
+    lo: i64,
+    hi: i64
+) -> |value_ranges|::OptValueRange {
+    |value_ranges|::value_range_new(|value_ranges|::i128_from_i64(lo), |value_ranges|::i128_from_i64(hi))
+}
 
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
+machine make_range_constraint(
+    op: u8,
+    lhs_is_val: bool8,
+    value_id: u64,
+    constant: |value_ranges|::I128
+) -> |value_ranges|::RangeConstraint {
+    |value_ranges|::RangeConstraint {
+        op: op,
+        negated: false,
+        lhs_is_val: lhs_is_val,
+        value_id: value_id,
+        constant: constant
     }
+}
+
+machine make_sealed_order(
+    machine_id: u64,
+    operation_id: u64,
+    obligation_id: u64,
+    accepted_fact: [u8; 32],
+    index_value_id: u64,
+    length_value_id: u64
+) -> |value_ranges|::SealedIndexOrder {
+    |value_ranges|::SealedIndexOrder {
+        machine_id: machine_id,
+        operation_id: operation_id,
+        obligation_id: obligation_id,
+        accepted_fact: accepted_fact,
+        index_value_id: index_value_id,
+        length_value_id: length_value_id
+    }
+}
+
+machine run_verify_transport(
+    bufs: @mutable EvidenceTestBufs,
+    sealed: @[|value_ranges|::SealedIndexOrder],
+    sealed_count: u64
+) -> |value_ranges|::TransportIntegrityCheck {
+    |value_ranges|::verify_proved_ranges_transport_integrity(@bufs.proved, @bufs.proved_rows[..], sealed, sealed_count)
 }
 
 public machine test_provenance_and_completion_claims(
@@ -59,21 +100,16 @@ public machine test_provenance_and_completion_claims(
     crashes? Trap
 {
     // FunctionParameter -> 5 bytes [0, pos_le4]; BlockParameter -> 13 bytes [1, blk_le8, pos_le4]; Node -> 13 bytes [2, blk_le8, node_le4].
-    let e0: |prov|::EncodedSiteIdentity = |prov|::encode_value_definition_site_identity(|prov|::site_function_parameter(0x0102u32));
+    let e0: |provenance|::EncodedSiteIdentity = |provenance|::encode_value_definition_site_identity(|provenance|::site_function_parameter(0x0102u32));
     require_true(e0.len == 5u64 && e0.bytes[0] == 0u8 && e0.bytes[1] == 2u8 && e0.bytes[2] == 1u8);
 
-    let e1: |prov|::EncodedSiteIdentity = |prov|::encode_value_definition_site_identity(|prov|::site_block_parameter(7u64, 3u32));
+    let e1: |provenance|::EncodedSiteIdentity = |provenance|::encode_value_definition_site_identity(|provenance|::site_block_parameter(7u64, 3u32));
     require_true(e1.len == 13u64 && e1.bytes[0] == 1u8 && e1.bytes[1] == 7u8 && e1.bytes[9] == 3u8);
 
-    let e2: |prov|::EncodedSiteIdentity = |prov|::encode_value_definition_site_identity(|prov|::site_node(9u64, 11u32));
+    let e2: |provenance|::EncodedSiteIdentity = |provenance|::encode_value_definition_site_identity(|provenance|::site_node(9u64, 11u32));
     require_true(e2.len == 13u64 && e2.bytes[0] == 2u8 && e2.bytes[1] == 9u8 && e2.bytes[9] == 11u8);
 
-    let e_bad: |prov|::EncodedSiteIdentity = |prov|::encode_value_definition_site_identity(|prov|::ValueDefinitionSite {
-        kind: 99u8,
-        block: 9u64,
-        position_or_node: 11u32
-    });
-    require_true(e_bad.len == 0u64);
+    require_true(|provenance|::encode_value_definition_site_identity(|provenance|::ValueDefinitionSite { kind: 99u8, block: 9u64, position_or_node: 11u32 }).len == 0u64);
 
     // CompletionClaimSource prefers `entry_input` over `content_root`, falls back to `content_root`.
     let c_both: |completion_claims|::CompletionClaimSource = |completion_claims|::CompletionClaimSource {
@@ -90,8 +126,7 @@ public machine test_provenance_and_completion_claims(
         has_content: true,
         content_root: 20u64
     };
-    require_true(|completion_claims|::completion_claim_input(c_both) == 10u64);
-    require_true(|completion_claims|::completion_claim_input(c_content) == 20u64);
+    require_true(|completion_claims|::completion_claim_input(c_both) == 10u64 && |completion_claims|::completion_claim_input(c_content) == 20u64);
     |value_ranges|::machine_ranges_init(@mutable bufs.m_ranges_empty);
     require_true(|value_ranges|::machine_ranges_is_empty(@bufs.m_ranges_empty));
 }
@@ -102,53 +137,38 @@ public machine test_value_range_bit_widths_and_scalar_types(
     satisfies OperationEvidenceTests::run
     crashes? Trap
 {
-    let first_option_value_range: |value_ranges|::OptValueRange = |value_ranges|::value_range_new(
-        |value_ranges|::i128_from_i64(0i64),
-        |value_ranges|::i128_from_i64(0i64)
-    );
-    require_true(first_option_value_range.some);
-    let u0: |value_ranges|::OptWidth = |value_ranges|::value_range_unsigned_bit_width(first_option_value_range.value);
-    let s0: |value_ranges|::OptWidth = |value_ranges|::value_range_signed_bit_width(first_option_value_range.value);
+    let range_0: |value_ranges|::OptValueRange = make_i64_range(0i64, 0i64);
+    require_true(range_0.some);
+    let u0: |value_ranges|::OptWidth = |value_ranges|::value_range_unsigned_bit_width(range_0.value);
+    let s0: |value_ranges|::OptWidth = |value_ranges|::value_range_signed_bit_width(range_0.value);
     require_true(u0.some && u0.bits == 0u8 && s0.some && s0.bits == 1u8);
 
-    let option_value_range_15: |value_ranges|::OptValueRange = |value_ranges|::value_range_new(
-        |value_ranges|::i128_from_i64(0i64),
-        |value_ranges|::i128_from_i64(15i64)
-    );
-    require_true(option_value_range_15.some);
-    let u15: |value_ranges|::OptWidth = |value_ranges|::value_range_unsigned_bit_width(option_value_range_15.value);
-    let s15: |value_ranges|::OptWidth = |value_ranges|::value_range_signed_bit_width(option_value_range_15.value);
+    let range_15: |value_ranges|::OptValueRange = make_i64_range(0i64, 15i64);
+    require_true(range_15.some);
+    let u15: |value_ranges|::OptWidth = |value_ranges|::value_range_unsigned_bit_width(range_15.value);
+    let s15: |value_ranges|::OptWidth = |value_ranges|::value_range_signed_bit_width(range_15.value);
     require_true(u15.some && u15.bits == 4u8 && s15.some && s15.bits == 5u8);
 
-    let option_value_range_255: |value_ranges|::OptValueRange = |value_ranges|::value_range_new(
-        |value_ranges|::i128_from_i64(0i64),
-        |value_ranges|::i128_from_i64(255i64)
-    );
-    require_true(option_value_range_255.some);
-    let u255: |value_ranges|::OptWidth = |value_ranges|::value_range_unsigned_bit_width(option_value_range_255.value);
-    let s255: |value_ranges|::OptWidth = |value_ranges|::value_range_signed_bit_width(option_value_range_255.value);
+    let range_255: |value_ranges|::OptValueRange = make_i64_range(0i64, 255i64);
+    require_true(range_255.some);
+    let u255: |value_ranges|::OptWidth = |value_ranges|::value_range_unsigned_bit_width(range_255.value);
+    let s255: |value_ranges|::OptWidth = |value_ranges|::value_range_signed_bit_width(range_255.value);
     require_true(u255.some && u255.bits == 8u8 && s255.some && s255.bits == 9u8);
 
-    let option_value_range_8: |value_ranges|::OptValueRange = |value_ranges|::value_range_new(
-        |value_ranges|::i128_from_i64(-128i64),
-        |value_ranges|::i128_from_i64(127i64)
-    );
-    require_true(option_value_range_8.some);
-    require_true(!|value_ranges|::value_range_unsigned_bit_width(option_value_range_8.value).some);
-    let sw8: |value_ranges|::OptWidth = |value_ranges|::value_range_signed_bit_width(option_value_range_8.value);
+    let range_i8: |value_ranges|::OptValueRange = make_i64_range(-128i64, 127i64);
+    require_true(range_i8.some && !|value_ranges|::value_range_unsigned_bit_width(range_i8.value).some);
+    let sw8: |value_ranges|::OptWidth = |value_ranges|::value_range_signed_bit_width(range_i8.value);
     require_true(sw8.some && sw8.bits == 8u8);
 
-    let neg1: |value_ranges|::OptValueRange = |value_ranges|::value_range_new(|value_ranges|::i128_from_i64(-1i64), |value_ranges|::i128_from_i64(0i64));
-    require_true(neg1.some);
-    require_true(!|value_ranges|::value_range_unsigned_bit_width(neg1.value).some);
-    let swn1: |value_ranges|::OptWidth = |value_ranges|::value_range_signed_bit_width(neg1.value);
+    let range_neg1: |value_ranges|::OptValueRange = make_i64_range(-1i64, 0i64);
+    require_true(range_neg1.some && !|value_ranges|::value_range_unsigned_bit_width(range_neg1.value).some);
+    let swn1: |value_ranges|::OptWidth = |value_ranges|::value_range_signed_bit_width(range_neg1.value);
     require_true(swn1.some && swn1.bits == 1u8);
 
     // Inverted range must be rejected; u64 full range has unsigned width 64 and no signed width.
-    require_true(!|value_ranges|::value_range_new(|value_ranges|::i128_from_i64(10i64), |value_ranges|::i128_from_i64(5i64)).some);
+    require_true(!make_i64_range(10i64, 5i64).some);
     let full_u64: |value_ranges|::OptValueRange = |value_ranges|::value_range_from_scalar_type(|value_ranges|::SCALAR_UINT, 64u8);
-    require_true(full_u64.some && |value_ranges|::value_range_unsigned_bit_width(full_u64.value).bits == 64u8);
-    require_true(!|value_ranges|::value_range_signed_bit_width(full_u64.value).some);
+    require_true(full_u64.some && |value_ranges|::value_range_unsigned_bit_width(full_u64.value).bits == 64u8 && !|value_ranges|::value_range_signed_bit_width(full_u64.value).some);
 
     |value_ranges|::machine_ranges_init(@mutable bufs.m_ranges_empty);
     require_true(|value_ranges|::machine_ranges_is_empty(@bufs.m_ranges_empty));
@@ -169,60 +189,30 @@ public machine test_proposition_tightening_and_contradiction(
     require_true(|value_ranges|::machine_ranges_push_param(@mutable bufs.m_ranges_a, 1u64, full_u64));
     |value_ranges|::machine_ranges_sort_params(@mutable bufs.m_ranges_a);
 
-    let cs: [|value_ranges|::RangeConstraint; 3] = [
-        |value_ranges|::RangeConstraint {
-            op: |value_ranges|::CMP_LT,
-            negated: false,
-            lhs_is_val: true,
-            value_id: 1u64,
-            constant: |value_ranges|::i128_from_u64(16u64)
-        },
-        |value_ranges|::RangeConstraint {
-            op: |value_ranges|::CMP_LE,
-            negated: false,
-            lhs_is_val: false,
-            value_id: 2u64,
-            constant: |value_ranges|::i128_from_i64(0i64)
-        },
-        |value_ranges|::RangeConstraint {
-            op: |value_ranges|::CMP_LE,
-            negated: false,
-            lhs_is_val: true,
-            value_id: 2u64,
-            constant: |value_ranges|::i128_from_i64(255i64)
-        }
+    let constraints: [|value_ranges|::RangeConstraint; 3] = [
+        make_range_constraint(|value_ranges|::CMP_LT, true, 1u64, |value_ranges|::i128_from_u64(16u64)),
+        make_range_constraint(|value_ranges|::CMP_LE, false, 2u64, |value_ranges|::i128_from_i64(0i64)),
+        make_range_constraint(|value_ranges|::CMP_LE, true, 2u64, |value_ranges|::i128_from_i64(255i64))
     ];
-    |value_ranges|::apply_constraints(@mutable bufs.m_ranges_a, @cs[..]);
+    |value_ranges|::apply_constraints(@mutable bufs.m_ranges_a, @constraints[..]);
 
-    let second_option_value_range: |value_ranges|::OptValueRange = |value_ranges|::machine_ranges_parameter(@bufs.m_ranges_a, 1u64);
-    let option_value_range_2: |value_ranges|::OptValueRange = |value_ranges|::machine_ranges_parameter(@bufs.m_ranges_a, 2u64);
-    require_true(second_option_value_range.some && |value_ranges|::i128_eq(second_option_value_range.value.min, |value_ranges|::i128_from_u64(0u64))
-        && |value_ranges|::i128_eq(second_option_value_range.value.max, |value_ranges|::i128_from_u64(15u64)));
-    require_true(|value_ranges|::value_range_unsigned_bit_width(second_option_value_range.value).bits == 4u8);
-    require_true(option_value_range_2.some && |value_ranges|::i128_eq(option_value_range_2.value.min, |value_ranges|::i128_from_i64(0i64)) && |value_ranges|::i128_eq(
-        option_value_range_2.value.max,
+    let param_1: |value_ranges|::OptValueRange = |value_ranges|::machine_ranges_parameter(@bufs.m_ranges_a, 1u64);
+    let param_2: |value_ranges|::OptValueRange = |value_ranges|::machine_ranges_parameter(@bufs.m_ranges_a, 2u64);
+    require_true(param_1.some && |value_ranges|::i128_eq(param_1.value.min, |value_ranges|::i128_from_u64(0u64)) && |value_ranges|::i128_eq(
+        param_1.value.max,
+        |value_ranges|::i128_from_u64(15u64)
+    ) && |value_ranges|::value_range_unsigned_bit_width(param_1.value).bits == 4u8);
+    require_true(param_2.some && |value_ranges|::i128_eq(param_2.value.min, |value_ranges|::i128_from_i64(0i64)) && |value_ranges|::i128_eq(
+        param_2.value.max,
         |value_ranges|::i128_from_i64(255i64)
-    ));
-    require_true(|value_ranges|::value_range_unsigned_bit_width(option_value_range_2.value).bits == 8u8);
+    ) && |value_ranges|::value_range_unsigned_bit_width(param_2.value).bits == 8u8);
 
     // Contradictory requires (v1 < 5 && 10 <= v1) drops interval safely.
     |value_ranges|::machine_ranges_init(@mutable bufs.m_ranges_b);
     require_true(|value_ranges|::machine_ranges_push_param(@mutable bufs.m_ranges_b, 1u64, full_u64));
     let contra: [|value_ranges|::RangeConstraint; 2] = [
-        |value_ranges|::RangeConstraint {
-            op: |value_ranges|::CMP_LT,
-            negated: false,
-            lhs_is_val: true,
-            value_id: 1u64,
-            constant: |value_ranges|::i128_from_u64(5u64)
-        },
-        |value_ranges|::RangeConstraint {
-            op: |value_ranges|::CMP_LE,
-            negated: false,
-            lhs_is_val: false,
-            value_id: 1u64,
-            constant: |value_ranges|::i128_from_u64(10u64)
-        }
+        make_range_constraint(|value_ranges|::CMP_LT, true, 1u64, |value_ranges|::i128_from_u64(5u64)),
+        make_range_constraint(|value_ranges|::CMP_LE, false, 1u64, |value_ranges|::i128_from_u64(10u64))
     ];
     |value_ranges|::apply_constraints(@mutable bufs.m_ranges_b, @contra[..]);
     require_true(!|value_ranges|::machine_ranges_parameter(@bufs.m_ranges_b, 1u64).some);
@@ -237,8 +227,7 @@ public machine test_proposition_tightening_and_contradiction(
     |value_ranges|::proved_ranges_from_entries(@rows[..], @mutable bufs.proved, @mutable bufs.proved_rows[..]);
     require_true(bufs.proved.count == 2u64);
     require_true(|value_ranges|::proved_ranges_find_machine_idx(@bufs.proved, @bufs.proved_rows[..], 10u64) == bufs.proved_rows.length);
-    let idx20: u64 = |value_ranges|::proved_ranges_find_machine_idx(@bufs.proved, @bufs.proved_rows[..], 20u64);
-    require_true(idx20 == 1u64);
+    require_true(|value_ranges|::proved_ranges_find_machine_idx(@bufs.proved, @bufs.proved_rows[..], 20u64) == 1u64);
 }
 
 public machine test_value_range_comparisons_and_saturating_word_overflow(
@@ -248,14 +237,12 @@ public machine test_value_range_comparisons_and_saturating_word_overflow(
     crashes? Trap
 {
     let zero: |value_ranges|::ValueRange = |value_ranges|::value_range_from_signed(0i64);
-    let byte_range: |value_ranges|::ValueRange = |value_ranges|::value_range_new(|value_ranges|::i128_from_i64(0i64), |value_ranges|::i128_from_i64(255i64)).value;
-    let signed_range: |value_ranges|::ValueRange = |value_ranges|::value_range_new(|value_ranges|::i128_from_i64(-10i64), |value_ranges|::i128_from_i64(255i64)).value;
-    let high_range: |value_ranges|::ValueRange = |value_ranges|::value_range_new(|value_ranges|::i128_from_i64(256i64), |value_ranges|::i128_from_i64(512i64)).value;
+    let byte_range: |value_ranges|::ValueRange = make_i64_range(0i64, 255i64).value;
+    let signed_range: |value_ranges|::ValueRange = make_i64_range(-10i64, 255i64).value;
+    let high_range: |value_ranges|::ValueRange = make_i64_range(256i64, 512i64).value;
     let point_255: |value_ranges|::ValueRange = |value_ranges|::value_range_from_signed(255i64);
 
-    require_true(|value_ranges|::value_range_is_non_negative(byte_range));
-    require_true(|value_ranges|::value_range_is_non_negative(zero));
-    require_true(!|value_ranges|::value_range_is_non_negative(signed_range));
+    require_true(|value_ranges|::value_range_is_non_negative(byte_range) && |value_ranges|::value_range_is_non_negative(zero) && !|value_ranges|::value_range_is_non_negative(signed_range));
 
     require_true(|value_ranges|::value_range_compare_less_than(byte_range, zero) == |value_ranges|::ORDER_DECISION_FALSE);
     require_true(|value_ranges|::value_range_compare_less_or_equal(zero, byte_range) == |value_ranges|::ORDER_DECISION_TRUE);
@@ -273,8 +260,7 @@ public machine test_value_range_comparisons_and_saturating_word_overflow(
     let unsigned_carrier: |value_ranges|::ValueRange = |value_ranges|::value_range_from_scalar_type(|value_ranges|::SCALAR_UINT, 64u8).value;
     let signed_carrier: |value_ranges|::ValueRange = |value_ranges|::value_range_from_scalar_type(|value_ranges|::SCALAR_SINT, 64u8).value;
     let umax_point: |value_ranges|::ValueRange = |value_ranges|::value_range_from_unsigned(18446744073709551615u64);
-    let umax_sq: |value_ranges|::ValueRange = |value_ranges|::value_range_saturating_mul(umax_point, umax_point, unsigned_carrier);
-    require_true(|value_ranges|::value_range_eq(umax_sq, umax_point));
+    require_true(|value_ranges|::value_range_eq(|value_ranges|::value_range_saturating_mul(umax_point, umax_point, unsigned_carrier), umax_point));
 
     let imin_point: |value_ranges|::ValueRange = |value_ranges|::ValueRange { min: signed_carrier.min, max: signed_carrier.min };
     let imax_point: |value_ranges|::ValueRange = |value_ranges|::ValueRange { min: signed_carrier.max, max: signed_carrier.max };
@@ -358,79 +344,35 @@ public machine test_parameter_orders_extraction_dedup_lookup_and_sealed_integrit
     require_true(|value_ranges|::value_order_negated(possible).bits == |value_ranges|::value_order_reversed(|value_ranges|::value_order_less()).bits);
 
     // SealedIndexOrder canonical sorting and O(log N) machine span lookup.
-    let zero_fact: [u8; 32] = [
-        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-        0u8, 0u8
-    ];
-    let non_zero_fact: [u8; 32] = [
-        7u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-        0u8, 0u8
-    ];
+    mutable zero_fact: [u8; 32];
+    mutable non_zero_fact: [u8; 32];
+    non_zero_fact[0u64] = 7u8;
     mutable sealed: [|value_ranges|::SealedIndexOrder; 3] = [
-        |value_ranges|::SealedIndexOrder {
-            machine_id: 20u64,
-            operation_id: 9u64,
-            obligation_id: 1u64,
-            accepted_fact: non_zero_fact,
-            index_value_id: 2u64,
-            length_value_id: 1u64
-        },
-        |value_ranges|::SealedIndexOrder {
-            machine_id: 5u64,
-            operation_id: 4u64,
-            obligation_id: 2u64,
-            accepted_fact: non_zero_fact,
-            index_value_id: 3u64,
-            length_value_id: 4u64
-        },
-        |value_ranges|::SealedIndexOrder {
-            machine_id: 20u64,
-            operation_id: 2u64,
-            obligation_id: 1u64,
-            accepted_fact: non_zero_fact,
-            index_value_id: 2u64,
-            length_value_id: 1u64
-        }
+        make_sealed_order(20u64, 9u64, 1u64, non_zero_fact, 2u64, 1u64),
+        make_sealed_order(5u64, 4u64, 2u64, non_zero_fact, 3u64, 4u64),
+        make_sealed_order(20u64, 2u64, 1u64, non_zero_fact, 2u64, 1u64)
     ];
     |value_ranges|::canonicalize_sealed_index_orders(@mutable sealed[..], 3u64);
     require_true(sealed[0].machine_id == 5u64 && sealed[1].machine_id == 20u64 && sealed[1].operation_id == 2u64);
     let span20: |value_ranges|::OrderSpan = |value_ranges|::sealed_index_orders_span(@sealed[..], 3u64, 20u64);
     require_true(span20.start_index == 1u64 && span20.count == 2u64);
-    let span99: |value_ranges|::OrderSpan = |value_ranges|::sealed_index_orders_span(@sealed[..], 3u64, 99u64);
-    require_true(span99.count == 0u64);
+    require_true(|value_ranges|::sealed_index_orders_span(@sealed[..], 3u64, 99u64).count == 0u64);
 
     // Transport integrity checks: clean pass + duplicate machine + duplicate param + invalid ranges + invalid sealed order.
     let valid_rows: [|value_ranges|::MachineRangesRow; 1] = [|value_ranges|::MachineRangesRow { machine_id: 1u64, ranges: bufs.m_ranges_a }];
     |value_ranges|::proved_ranges_from_entries(@valid_rows[..], @mutable bufs.proved, @mutable bufs.proved_rows[..]);
-    let ok_check: |value_ranges|::TransportIntegrityCheck = |value_ranges|::verify_proved_ranges_transport_integrity(
-        @bufs.proved,
-        @bufs.proved_rows[..],
-        @sealed[..],
-        3u64
-    );
-    require_true(ok_check.status == |value_ranges|::TRANSPORT_INTEGRITY_OK);
+    require_true(run_verify_transport(bufs, @sealed[..], 3u64).status == |value_ranges|::TRANSPORT_INTEGRITY_OK);
 
     // Duplicate machine ID.
     bufs.proved_rows[1] = |value_ranges|::MachineRangesRow { machine_id: 1u64, ranges: bufs.m_ranges_a };
     bufs.proved.count = 2u64;
-    let dup_m: |value_ranges|::TransportIntegrityCheck = |value_ranges|::verify_proved_ranges_transport_integrity(
-        @bufs.proved,
-        @bufs.proved_rows[..],
-        @sealed[..],
-        3u64
-    );
+    let dup_m: |value_ranges|::TransportIntegrityCheck = run_verify_transport(bufs, @sealed[..], 3u64);
     require_true(dup_m.status == |value_ranges|::TRANSPORT_INTEGRITY_DUPLICATE_MACHINE && dup_m.machine_id == 1u64);
 
     // Duplicate parameter ID.
     bufs.proved.count = 1u64;
     bufs.proved_rows[0].ranges.params[1].value_id = bufs.proved_rows[0].ranges.params[0].value_id;
-    let dup_p: |value_ranges|::TransportIntegrityCheck = |value_ranges|::verify_proved_ranges_transport_integrity(
-        @bufs.proved,
-        @bufs.proved_rows[..],
-        @sealed[..],
-        3u64
-    );
-    require_true(dup_p.status == |value_ranges|::TRANSPORT_INTEGRITY_DUPLICATE_PARAMETER);
+    require_true(run_verify_transport(bufs, @sealed[..], 3u64).status == |value_ranges|::TRANSPORT_INTEGRITY_DUPLICATE_PARAMETER);
 
     // Inverted parameter range.
     bufs.proved_rows[0].ranges.params[1].value_id = index_id;
@@ -438,12 +380,7 @@ public machine test_parameter_orders_extraction_dedup_lookup_and_sealed_integrit
         min: |value_ranges|::i128_from_i64(10i64),
         max: |value_ranges|::i128_from_i64(2i64)
     };
-    let bad_p: |value_ranges|::TransportIntegrityCheck = |value_ranges|::verify_proved_ranges_transport_integrity(
-        @bufs.proved,
-        @bufs.proved_rows[..],
-        @sealed[..],
-        3u64
-    );
+    let bad_p: |value_ranges|::TransportIntegrityCheck = run_verify_transport(bufs, @sealed[..], 3u64);
     require_true(bad_p.status == |value_ranges|::TRANSPORT_INTEGRITY_INVALID_PARAMETER_RANGE && bad_p.value_id == index_id);
 
     // Inverted return range.
@@ -453,73 +390,33 @@ public machine test_parameter_orders_extraction_dedup_lookup_and_sealed_integrit
         min: |value_ranges|::i128_from_i64(5i64),
         max: |value_ranges|::i128_from_i64(1i64)
     };
-    let bad_ret: |value_ranges|::TransportIntegrityCheck = |value_ranges|::verify_proved_ranges_transport_integrity(
-        @bufs.proved,
-        @bufs.proved_rows[..],
-        @sealed[..],
-        3u64
-    );
-    require_true(bad_ret.status == |value_ranges|::TRANSPORT_INTEGRITY_INVALID_RETURN_RANGE);
+    require_true(run_verify_transport(bufs, @sealed[..], 3u64).status == |value_ranges|::TRANSPORT_INTEGRITY_INVALID_RETURN_RANGE);
 
     // Invalid sealed index order (zero digest, then equal index & length).
     bufs.proved_rows[0].ranges.has_return_range = false;
     sealed[0].accepted_fact = zero_fact;
-    let bad_s0: |value_ranges|::TransportIntegrityCheck = |value_ranges|::verify_proved_ranges_transport_integrity(
-        @bufs.proved,
-        @bufs.proved_rows[..],
-        @sealed[..],
-        3u64
-    );
+    let bad_s0: |value_ranges|::TransportIntegrityCheck = run_verify_transport(bufs, @sealed[..], 3u64);
     require_true(bad_s0.status == |value_ranges|::TRANSPORT_INTEGRITY_INVALID_SEALED_INDEX_ORDER && bad_s0.machine_id == 5u64);
     sealed[0].accepted_fact = non_zero_fact;
     sealed[0].index_value_id = 4u64;
-    let bad_s1: |value_ranges|::TransportIntegrityCheck = |value_ranges|::verify_proved_ranges_transport_integrity(
-        @bufs.proved,
-        @bufs.proved_rows[..],
-        @sealed[..],
-        3u64
-    );
+    let bad_s1: |value_ranges|::TransportIntegrityCheck = run_verify_transport(bufs, @sealed[..], 3u64);
     require_true(bad_s1.status == |value_ranges|::TRANSPORT_INTEGRITY_INVALID_SEALED_INDEX_ORDER && bad_s1.operation_id == 4u64);
 
     // Oversized counts and unsorted machine/param IDs fail closed.
     sealed[0].index_value_id = 3u64;
-    let over_sealed: |value_ranges|::TransportIntegrityCheck = |value_ranges|::verify_proved_ranges_transport_integrity(
-        @bufs.proved,
-        @bufs.proved_rows[..],
-        @sealed[..],
-        4u64
-    );
-    require_true(over_sealed.status == |value_ranges|::TRANSPORT_INTEGRITY_CAPACITY_EXCEEDED);
+    require_true(run_verify_transport(bufs, @sealed[..], 4u64).status == |value_ranges|::TRANSPORT_INTEGRITY_CAPACITY_EXCEEDED);
     bufs.proved.count = bufs.proved_rows.length + 1u64;
-    let over_m: |value_ranges|::TransportIntegrityCheck = |value_ranges|::verify_proved_ranges_transport_integrity(
-        @bufs.proved,
-        @bufs.proved_rows[..],
-        @sealed[..],
-        3u64
-    );
-    require_true(over_m.status == |value_ranges|::TRANSPORT_INTEGRITY_CAPACITY_EXCEEDED);
+    require_true(run_verify_transport(bufs, @sealed[..], 3u64).status == |value_ranges|::TRANSPORT_INTEGRITY_CAPACITY_EXCEEDED);
     bufs.proved.count = 1u64;
     let saved_pc: u64 = bufs.proved_rows[0].ranges.param_count;
     bufs.proved_rows[0].ranges.param_count = |value_ranges|::VR_MAX_PARAMS + 1u64;
-    let over_p: |value_ranges|::TransportIntegrityCheck = |value_ranges|::verify_proved_ranges_transport_integrity(
-        @bufs.proved,
-        @bufs.proved_rows[..],
-        @sealed[..],
-        3u64
-    );
-    require_true(over_p.status == |value_ranges|::TRANSPORT_INTEGRITY_CAPACITY_EXCEEDED);
+    require_true(run_verify_transport(bufs, @sealed[..], 3u64).status == |value_ranges|::TRANSPORT_INTEGRITY_CAPACITY_EXCEEDED);
     bufs.proved_rows[0].ranges.param_count = saved_pc;
 
     bufs.proved.count = 2u64;
     bufs.proved_rows[0].machine_id = 5u64;
     bufs.proved_rows[1] = |value_ranges|::MachineRangesRow { machine_id: 2u64, ranges: bufs.m_ranges_a };
-    let unsort_m: |value_ranges|::TransportIntegrityCheck = |value_ranges|::verify_proved_ranges_transport_integrity(
-        @bufs.proved,
-        @bufs.proved_rows[..],
-        @sealed[..],
-        3u64
-    );
-    require_true(unsort_m.status == |value_ranges|::TRANSPORT_INTEGRITY_UNSORTED_ORDER);
+    require_true(run_verify_transport(bufs, @sealed[..], 3u64).status == |value_ranges|::TRANSPORT_INTEGRITY_UNSORTED_ORDER);
 
     // Invalid shift carrier_bits (0 and >64) fail closed instead of silently skipping shift.
     let small_value: |value_ranges|::ValueRange = |value_ranges|::ValueRange {
@@ -532,14 +429,12 @@ public machine test_parameter_orders_extraction_dedup_lookup_and_sealed_integrit
     };
     require_true(!|value_ranges|::value_range_shift_right(small_value, shift_64, 128u8, false).some);
     require_true(!|value_ranges|::value_range_shift_right(small_value, small_value, 0u8, false).some);
-    let shl_over: |value_ranges|::ValueRange = |value_ranges|::value_range_shift_left_checked(small_value, shift_64, full_u64, 128u8);
-    require_true(|value_ranges|::value_range_eq(shl_over, full_u64));
+    require_true(|value_ranges|::value_range_eq(|value_ranges|::value_range_shift_left_checked(small_value, shift_64, full_u64, 128u8), full_u64));
 
     // Bitwise OR upper bound never under-approximates values above u64::MAX.
     let big_max: |value_ranges|::I128 = |value_ranges|::I128 { hi: 1i64, lo: 0u64 };
     let big_carrier: |value_ranges|::ValueRange = |value_ranges|::ValueRange { min: |value_ranges|::i128_from_u64(0u64), max: big_max };
-    let big_or: |value_ranges|::ValueRange = |value_ranges|::value_range_bitwise_or(big_carrier, big_carrier, big_carrier);
-    require_true(|value_ranges|::i128_eq(big_or.max, big_max));
+    require_true(|value_ranges|::i128_eq(|value_ranges|::value_range_bitwise_or(big_carrier, big_carrier, big_carrier).max, big_max));
 
     // Out-of-range ValueOrder bitsets fail closed to ORDER_DECISION_NONE.
     require_true(|value_ranges|::value_order_decides(|value_ranges|::ValueOrder { bits: 8u8 }, |value_ranges|::value_order_less()) == |value_ranges|::ORDER_DECISION_NONE);
@@ -581,14 +476,12 @@ public machine test_value_range_refine_word_preserves_wrapped_words(
     let below_wrap: |value_ranges|::ValueRange = |value_ranges|::ValueRange { min: zero, max: last_m1 };
     let zero_to_one: |value_ranges|::ValueRange = |value_ranges|::ValueRange { min: zero, max: one };
 
-    // Span is `u64::MAX + 1 > u64::MAX`: wrapped `-1` and `u64::MAX` collide,
-    // so refinement must preserve `current` in both argument orders.
+    // Span is `u64::MAX + 1 > u64::MAX`: wrapped `-1` and `u64::MAX` collide.
     require_true(|value_ranges|::value_range_eq(|value_ranges|::value_range_refine_word(signed, unsigned), signed));
     require_true(|value_ranges|::value_range_eq(|value_ranges|::value_range_refine_word(unsigned, signed), unsigned));
     require_true(|value_ranges|::value_range_eq(|value_ranges|::value_range_refine_word(mask_signed, unsigned), mask_signed));
 
-    // Span is `u64::MAX` (exactly at the modulus boundary): every 64-bit word has
-    // a unique representative, so intersection narrows cleanly to `[0, 1]` in both orders.
+    // Span is `u64::MAX` (exactly at the modulus boundary): intersection narrows cleanly to `[0, 1]`.
     require_true(|value_ranges|::value_range_eq(|value_ranges|::value_range_refine_word(signed, below_wrap), zero_to_one));
     require_true(|value_ranges|::value_range_eq(|value_ranges|::value_range_refine_word(below_wrap, signed), zero_to_one));
 }
@@ -608,16 +501,15 @@ public machine test_wired_boundary_applications_entrypoints(
     require_true(!|operation_evidence|::realization_digest_is_nonzero(@zero_digest));
     require_true(|operation_evidence|::realization_digest_is_nonzero(@nz_digest));
 
-    let id_a: |real|::TerminalPsiIdentity = |real|::TerminalPsiIdentity { vocabulary_marker: 3u16, program_fingerprint: nz_digest };
-    let id_same: |real|::TerminalPsiIdentity = |real|::TerminalPsiIdentity { vocabulary_marker: 3u16, program_fingerprint: nz_digest };
-    let id_diff_marker: |real|::TerminalPsiIdentity = |real|::TerminalPsiIdentity { vocabulary_marker: 4u16, program_fingerprint: nz_digest };
-    let id_diff_fp: |real|::TerminalPsiIdentity = |real|::TerminalPsiIdentity { vocabulary_marker: 3u16, program_fingerprint: zero_digest };
-    require_true(|operation_evidence|::terminal_psi_identities_match(@id_a, @id_same));
+    let id_a: |realization|::TerminalPsiIdentity = |realization|::TerminalPsiIdentity { vocabulary_marker: 3u16, program_fingerprint: nz_digest };
+    let id_diff_marker: |realization|::TerminalPsiIdentity = |realization|::TerminalPsiIdentity { vocabulary_marker: 4u16, program_fingerprint: nz_digest };
+    let id_diff_fp: |realization|::TerminalPsiIdentity = |realization|::TerminalPsiIdentity { vocabulary_marker: 3u16, program_fingerprint: zero_digest };
+    require_true(|operation_evidence|::terminal_psi_identities_match(@id_a, @id_a));
     require_true(!|operation_evidence|::terminal_psi_identities_match(@id_a, @id_diff_marker));
     require_true(!|operation_evidence|::terminal_psi_identities_match(@id_a, @id_diff_fp));
 
-    let range_value: |real|::BoundaryApplicationRealization = |operation_evidence|::build_nongeneric_realization(11u32, 22u32, nz_digest);
-    require_true(range_value.role == 0u8 && range_value.machine_decl == 11u32 && range_value.state_decl == 22u32 && |operation_evidence|::realization_digest_is_nonzero(@range_value.commitment_a));
+    let built: |realization|::BoundaryApplicationRealization = |operation_evidence|::build_nongeneric_realization(11u32, 22u32, nz_digest);
+    require_true(built.role == 0u8 && built.machine_decl == 11u32 && built.state_decl == 22u32 && |operation_evidence|::realization_digest_is_nonzero(@built.commitment_a));
 }
 
 public machine test_wired_all_operation_evidence_direct_modules(
@@ -643,8 +535,7 @@ public machine test_wired_all_operation_evidence_direct_modules(
         has_content: true,
         content_root: 99u64
     };
-    require_true(|operation_evidence|::op_evidence_completion_claim_input(c_entry) == 17u64);
-    require_true(|operation_evidence|::op_evidence_completion_claim_input(c_content) == 99u64);
+    require_true(|operation_evidence|::op_evidence_completion_claim_input(c_entry) == 17u64 && |operation_evidence|::op_evidence_completion_claim_input(c_content) == 99u64);
 
     // 2. fact_transport.omg (positive match vs fail-closed mismatch and length mismatch)
     let d1: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
@@ -652,12 +543,11 @@ public machine test_wired_all_operation_evidence_direct_modules(
     let d3: [u8; 4] = [1u8, 2u8, 3u8, 5u8];
     let d_short: [u8; 3] = [1u8, 2u8, 3u8];
     require_true(|operation_evidence|::op_evidence_digests_equal(@d1[..], @d2[..]));
-    require_true(!|operation_evidence|::op_evidence_digests_equal(@d1[..], @d3[..]));
-    require_true(!|operation_evidence|::op_evidence_digests_equal(@d1[..], @d_short[..]));
+    require_true(!|operation_evidence|::op_evidence_digests_equal(@d1[..], @d3[..]) && !|operation_evidence|::op_evidence_digests_equal(@d1[..], @d_short[..]));
 
     // 3. provenance.omg
-    let p_op: |prov|::PsiProvenance = |operation_evidence|::op_evidence_prov_operation(42u64);
-    require_true(p_op.kind == |prov|::PROV_OPERATION && p_op.id == 42u64);
+    let p_op: |provenance|::PsiProvenance = |operation_evidence|::op_evidence_prov_operation(42u64);
+    require_true(p_op.kind == |provenance|::PROV_OPERATION && p_op.id == 42u64);
 
     // 4. value_ranges.omg
     let v_big: |value_ranges|::I128 = |operation_evidence|::op_evidence_i128_from_u64(123456789u64);
@@ -696,8 +586,7 @@ public machine test_value_ranges_heapsort_32_reverse(
             true -> {
                 let vid: u64 = 32u64 - index;
                 let value: |value_ranges|::I128 = |value_ranges|::i128_from_u64(vid * 10u64);
-                let range_value: |value_ranges|::ValueRange = |value_ranges|::ValueRange { min: value, max: value };
-                _ = |value_ranges|::machine_ranges_push_param(destination, vid, range_value);
+                _ = |value_ranges|::machine_ranges_push_param(destination, vid, |value_ranges|::ValueRange { min: value, max: value });
                 fill_rev_params(destination, index + 1u64)
             }
         };
@@ -751,9 +640,7 @@ public machine test_value_ranges_heapsort_32_reverse(
         match index < 65u64 {
             false -> {},
             true -> {
-                let mid: u64 = index + 1u64;
-                let found: u64 = |value_ranges|::proved_ranges_find_machine_idx(prv, sorted, mid);
-                require_true(found == index);
+                require_true(|value_ranges|::proved_ranges_find_machine_idx(prv, sorted, index + 1u64) == index);
                 verify_asc_machines(prv, sorted, index + 1u64)
             }
         };

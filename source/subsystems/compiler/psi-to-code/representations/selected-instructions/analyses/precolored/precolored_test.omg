@@ -1,7 +1,7 @@
 use fixed_precolored_intervals.omg;
-use fixed_precolored_split_requirements.omg as fpsr;
-use fixed_precolored_segment_homes.omg as fpsh;
-use precolored.omg as entry;
+use fixed_precolored_split_requirements.omg;
+use fixed_precolored_segment_homes.omg;
+use precolored.omg;
 
 public data PrecoloredTestBufs {
     constraints: [|fixed_precolored_intervals|::FixedConstraintRow; 8];
@@ -10,13 +10,13 @@ public data PrecoloredTestBufs {
     cand_pool: [u16; 32];
     early: [|fixed_precolored_intervals|::EarlyClobberRow; 4];
     intervals: [|fixed_precolored_intervals|::FixedPrecoloredInterval; 8];
-    transitions: [|fpsr|::EntryTransitionRow; 8];
+    transitions: [|fixed_precolored_split_requirements|::EntryTransitionRow; 8];
     shared_scratch: [u16; 16];
-    segments: [|fpsr|::SourceSegment; 8];
+    segments: [|fixed_precolored_split_requirements|::SourceSegment; 8];
     seg_pool: [u16; 32];
-    domains: [|fpsh|::HomeDomain; 8];
+    domains: [|fixed_precolored_segment_homes|::HomeDomain; 8];
     view_masks: [u64; 8];
-    affinities: [|fpsh|::AffinityEdge; 8];
+    affinities: [|fixed_precolored_segment_homes|::AffinityEdge; 8];
     assigned_flags: [bool8; 8];
     assigned_views: [u16; 8];
 }
@@ -44,10 +44,157 @@ machine require_true(
 {
     transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
+}
+
+machine make_legality_span(
+    start: u32,
+    end: u32,
+    cands_start: u64,
+    cands_len: u64
+) -> |fixed_precolored_intervals|::LegalitySpanRow {
+    |fixed_precolored_intervals|::LegalitySpanRow {
+        virtual_register: 1u32,
+        block: 0u32,
+        start: start,
+        end: end,
+        cands_start: cands_start,
+        cands_len: cands_len
+    }
+}
+
+machine make_fixed_constraint(
+    site_tag: u8,
+    position: u32,
+    point: u32,
+    instruction: u32,
+    access: u8,
+    view: u16
+) -> |fixed_precolored_intervals|::FixedConstraintRow {
+    |fixed_precolored_intervals|::FixedConstraintRow {
+        virtual_register: 1u32,
+        class_id: 0u16,
+        site_tag: site_tag,
+        position: position,
+        point: point,
+        instruction: instruction,
+        operand: 0u16,
+        access: access,
+        view: view
+    }
+}
+
+machine make_home_domain(
+    id: u32,
+    virtual_register: u32,
+    start: u32,
+    end: u32,
+    first_segment: u32,
+    cands_start: u64,
+    cands_len: u64
+) -> |fixed_precolored_segment_homes|::HomeDomain {
+    |fixed_precolored_segment_homes|::HomeDomain {
+        id: id,
+        virtual_register: virtual_register,
+        class_id: 0u16,
+        block: 0u32,
+        start: start,
+        end: end,
+        first_segment: first_segment,
+        cands_start: cands_start,
+        cands_len: cands_len
+    }
+}
+
+machine run_derive_intervals(
+    bufs: @mutable PrecoloredTestBufs,
+    constraints_slice_len: u64,
+    constraint_count: u64,
+    early_count: u64
+) -> |fixed_precolored_intervals|::DeriveIntervalsResult
+    requires constraints_slice_len <= 8u64
+{
+    |fixed_precolored_intervals|::derive_fixed_precolored_intervals(
+        @bufs.constraints[0u64..constraints_slice_len],
+        constraint_count,
+        @bufs.frags[..],
+        1u64,
+        @bufs.spans[..],
+        2u64,
+        @bufs.cand_pool[..],
+        @bufs.early[..],
+        early_count,
+        @mutable bufs.intervals[..]
+    )
+}
+
+machine run_partition_spans(
+    bufs: @mutable PrecoloredTestBufs,
+    scratch_len: u64
+) -> |fixed_precolored_split_requirements|::PartitionResult
+    requires scratch_len <= 16u64
+{
+    |fixed_precolored_split_requirements|::partition_fragment_spans(
+        0u32,
+        0u32,
+        10u32,
+        @bufs.spans[..],
+        0u64,
+        3u64,
+        @bufs.cand_pool[..],
+        @bufs.intervals[..],
+        1u64,
+        @mutable bufs.shared_scratch[0u64..scratch_len],
+        @mutable bufs.segments[..],
+        @mutable bufs.seg_pool[..]
+    )
+}
+
+machine run_assign_homes(
+    bufs: @mutable PrecoloredTestBufs,
+    domain_count: u64,
+    affinity_count: u64,
+    views_len: u64
+) -> |fixed_precolored_segment_homes|::AssignResult
+    requires views_len <= 8u64
+{
+    |fixed_precolored_segment_homes|::assign_segment_homes(
+        @bufs.domains[..],
+        domain_count,
+        @bufs.cand_pool[..],
+        @bufs.view_masks[..],
+        @bufs.affinities[..],
+        affinity_count,
+        @mutable bufs.assigned_flags[..],
+        @mutable bufs.assigned_views[0u64..views_len]
+    )
+}
+
+data AffinityCsrScratch {
+    domain_offsets: [u64; 5];
+    write_cursors: [u64; 4];
+    flat_incident: [|fixed_precolored_segment_homes|::AffinityEdge; 6];
+}
+
+machine run_build_affinity_csr(
+    edges: @[|fixed_precolored_segment_homes|::AffinityEdge],
+    edge_count: u64,
+    flat_len: u64,
+    scratch: @mutable AffinityCsrScratch
+) -> |fixed_precolored_segment_homes|::AffinityCsrResult
+    requires edge_count <= edges.length && flat_len <= 6u64
+{
+    |fixed_precolored_segment_homes|::build_affinity_adjacency_csr(
+        4u64,
+        edges,
+        edge_count,
+        @mutable scratch.domain_offsets[..],
+        @mutable scratch.write_cursors[..],
+        @mutable scratch.flat_incident[0u64..flat_len]
+    )
 }
 
 public machine test_fixed_precolored_intervals_derivation_and_ordering(
@@ -59,70 +206,27 @@ public machine test_fixed_precolored_intervals_derivation_and_ordering(
     bufs.frags[0u64] = |fixed_precolored_intervals|::LiveFragmentRow { virtual_register: 1u32, block: 0u32, start: 0u32, end: 10u32 };
     bufs.cand_pool[0u64] = 3u16;
     bufs.cand_pool[1u64] = 1u16;
-    bufs.spans[0u64] = |fixed_precolored_intervals|::LegalitySpanRow {
-        virtual_register: 1u32,
-        block: 0u32,
-        start: 0u32,
-        end: 5u32,
-        cands_start: 0u64,
-        cands_len: 1u64
-    };
-    bufs.spans[1u64] = |fixed_precolored_intervals|::LegalitySpanRow {
-        virtual_register: 1u32,
-        block: 0u32,
-        start: 5u32,
-        end: 10u32,
-        cands_start: 1u64,
-        cands_len: 1u64
-    };
+    bufs.spans[0u64] = make_legality_span(0u32, 5u32, 0u64, 1u64);
+    bufs.spans[1u64] = make_legality_span(5u32, 10u32, 1u64, 1u64);
 
     // Unsorted constraints: Operand at point 6 first, Entry second
-    bufs.constraints[0u64] = |fixed_precolored_intervals|::FixedConstraintRow {
-        virtual_register: 1u32,
-        class_id: 0u16,
-        site_tag: |fixed_precolored_intervals|::SITE_OPERAND,
-        position: 2u32,
-        point: 6u32,
-        instruction: 10u32,
-        operand: 0u16,
-        access: |fixed_precolored_intervals|::ACCESS_USE,
-        view: 1u16
-    };
-    bufs.constraints[1u64] = |fixed_precolored_intervals|::FixedConstraintRow {
-        virtual_register: 1u32,
-        class_id: 0u16,
-        site_tag: |fixed_precolored_intervals|::SITE_ENTRY,
-        position: 0u32,
-        point: 0u32,
-        instruction: 0u32,
-        operand: 0u16,
-        access: |fixed_precolored_intervals|::ACCESS_USE,
-        view: 3u16
-    };
-
-    let outcome: |fixed_precolored_intervals|::DeriveIntervalsResult = |fixed_precolored_intervals|::derive_fixed_precolored_intervals(
-        @bufs.constraints[..],
-        2u64,
-        @bufs.frags[..],
-        1u64,
-        @bufs.spans[..],
-        2u64,
-        @bufs.cand_pool[..],
-        @bufs.early[..],
-        0u64,
-        @mutable bufs.intervals[..]
+    bufs.constraints[0u64] = make_fixed_constraint(
+        |fixed_precolored_intervals|::SITE_OPERAND,
+        2u32,
+        6u32,
+        10u32,
+        |fixed_precolored_intervals|::ACCESS_USE,
+        1u16
     );
-    require_true(outcome.status == |fixed_precolored_intervals|::INTERVAL_OK);
-    require_true(outcome.count == 2u64);
+    bufs.constraints[1u64] = make_fixed_constraint(|fixed_precolored_intervals|::SITE_ENTRY, 0u32, 0u32, 0u32, |fixed_precolored_intervals|::ACCESS_USE, 3u16);
+
+    let outcome: |fixed_precolored_intervals|::DeriveIntervalsResult = run_derive_intervals(bufs, 8u64, 2u64, 0u64);
+    require_true(outcome.status == |fixed_precolored_intervals|::INTERVAL_OK && outcome.count == 2u64);
     // Entry must sort before Operand
-    require_true(bufs.intervals[0u64].site_tag == |fixed_precolored_intervals|::SITE_ENTRY);
-    require_true(bufs.intervals[0u64].start == 0u32);
-    require_true(bufs.intervals[0u64].end == 1u32);
-    require_true(bufs.intervals[0u64].view == 3u16);
-    require_true(bufs.intervals[1u64].site_tag == |fixed_precolored_intervals|::SITE_OPERAND);
-    require_true(bufs.intervals[1u64].start == 6u32);
-    require_true(bufs.intervals[1u64].end == 7u32);
-    require_true(bufs.intervals[1u64].view == 1u16);
+    require_true(bufs.intervals[0u64].site_tag == |fixed_precolored_intervals|::SITE_ENTRY && bufs.intervals[0u64].start == 0u32 && bufs.intervals[0u64].end == 1u32
+        && bufs.intervals[0u64].view == 3u16);
+    require_true(bufs.intervals[1u64].site_tag == |fixed_precolored_intervals|::SITE_OPERAND && bufs.intervals[1u64].start == 6u32 && bufs.intervals[1u64].end == 7u32
+        && bufs.intervals[1u64].view == 1u16);
 
     // Reject early-clobber Def fixed constraint
     bufs.early[0u64] = |fixed_precolored_intervals|::EarlyClobberRow {
@@ -130,79 +234,28 @@ public machine test_fixed_precolored_intervals_derivation_and_ordering(
         def_operand: 0u16,
         def_virtual_register: 1u32
     };
-    bufs.constraints[2u64] = |fixed_precolored_intervals|::FixedConstraintRow {
-        virtual_register: 1u32,
-        class_id: 0u16,
-        site_tag: |fixed_precolored_intervals|::SITE_OPERAND,
-        position: 2u32,
-        point: 6u32,
-        instruction: 10u32,
-        operand: 0u16,
-        access: |fixed_precolored_intervals|::ACCESS_DEF,
-        view: 1u16
-    };
-    let ec_result: |fixed_precolored_intervals|::DeriveIntervalsResult = |fixed_precolored_intervals|::derive_fixed_precolored_intervals(
-        @bufs.constraints[..],
-        3u64,
-        @bufs.frags[..],
-        1u64,
-        @bufs.spans[..],
-        2u64,
-        @bufs.cand_pool[..],
-        @bufs.early[..],
-        1u64,
-        @mutable bufs.intervals[..]
+    bufs.constraints[2u64] = make_fixed_constraint(
+        |fixed_precolored_intervals|::SITE_OPERAND,
+        2u32,
+        6u32,
+        10u32,
+        |fixed_precolored_intervals|::ACCESS_DEF,
+        1u16
     );
-    require_true(ec_result.status == |fixed_precolored_intervals|::INTERVAL_ERR_UNSUPPORTED_EARLY_CLOBBER);
+    require_true(run_derive_intervals(bufs, 8u64, 3u64, 1u64).status == |fixed_precolored_intervals|::INTERVAL_ERR_UNSUPPORTED_EARLY_CLOBBER);
 
     // Negative twin: unknown site_tag rejected
     bufs.constraints[0u64].site_tag = 99u8;
-    let bad_site: |fixed_precolored_intervals|::DeriveIntervalsResult = |fixed_precolored_intervals|::derive_fixed_precolored_intervals(
-        @bufs.constraints[..],
-        1u64,
-        @bufs.frags[..],
-        1u64,
-        @bufs.spans[..],
-        2u64,
-        @bufs.cand_pool[..],
-        @bufs.early[..],
-        0u64,
-        @mutable bufs.intervals[..]
-    );
-    require_true(bad_site.status == |fixed_precolored_intervals|::INTERVAL_ERR_CONSTRAINT_POINT_MISSING);
+    require_true(run_derive_intervals(bufs, 8u64, 1u64, 0u64).status == |fixed_precolored_intervals|::INTERVAL_ERR_CONSTRAINT_POINT_MISSING);
 
     // Negative twin: unknown access rejected
     bufs.constraints[0u64].site_tag = |fixed_precolored_intervals|::SITE_OPERAND;
     bufs.constraints[0u64].access = 99u8;
-    let bad_access: |fixed_precolored_intervals|::DeriveIntervalsResult = |fixed_precolored_intervals|::derive_fixed_precolored_intervals(
-        @bufs.constraints[..],
-        1u64,
-        @bufs.frags[..],
-        1u64,
-        @bufs.spans[..],
-        2u64,
-        @bufs.cand_pool[..],
-        @bufs.early[..],
-        0u64,
-        @mutable bufs.intervals[..]
-    );
-    require_true(bad_access.status == |fixed_precolored_intervals|::INTERVAL_ERR_CONSTRAINT_POINT_MISSING);
+    require_true(run_derive_intervals(bufs, 8u64, 1u64, 0u64).status == |fixed_precolored_intervals|::INTERVAL_ERR_CONSTRAINT_POINT_MISSING);
 
     // Negative twin: OOB c_len rejected instead of clamped
     bufs.constraints[0u64].access = |fixed_precolored_intervals|::ACCESS_USE;
-    let oob_length: |fixed_precolored_intervals|::DeriveIntervalsResult = |fixed_precolored_intervals|::derive_fixed_precolored_intervals(
-        @bufs.constraints[0..1],
-        2u64,
-        @bufs.frags[..],
-        1u64,
-        @bufs.spans[..],
-        2u64,
-        @bufs.cand_pool[..],
-        @bufs.early[..],
-        0u64,
-        @mutable bufs.intervals[..]
-    );
-    require_true(oob_length.status == |fixed_precolored_intervals|::INTERVAL_ERR_CAPACITY);
+    require_true(run_derive_intervals(bufs, 1u64, 2u64, 0u64).status == |fixed_precolored_intervals|::INTERVAL_ERR_CAPACITY);
 }
 
 public machine test_split_requirements_partition_and_unique_transition(
@@ -217,30 +270,9 @@ public machine test_split_requirements_partition_and_unique_transition(
     bufs.cand_pool[2u64] = 2u16;
     bufs.cand_pool[3u64] = 3u16;
 
-    bufs.spans[0u64] = |fixed_precolored_intervals|::LegalitySpanRow {
-        virtual_register: 1u32,
-        block: 0u32,
-        start: 0u32,
-        end: 4u32,
-        cands_start: 0u64,
-        cands_len: 2u64
-    };
-    bufs.spans[1u64] = |fixed_precolored_intervals|::LegalitySpanRow {
-        virtual_register: 1u32,
-        block: 0u32,
-        start: 4u32,
-        end: 7u32,
-        cands_start: 2u64,
-        cands_len: 1u64
-    };
-    bufs.spans[2u64] = |fixed_precolored_intervals|::LegalitySpanRow {
-        virtual_register: 1u32,
-        block: 0u32,
-        start: 7u32,
-        end: 10u32,
-        cands_start: 3u64,
-        cands_len: 1u64
-    };
+    bufs.spans[0u64] = make_legality_span(0u32, 4u32, 0u64, 2u64);
+    bufs.spans[1u64] = make_legality_span(4u32, 7u32, 2u64, 1u64);
+    bufs.spans[2u64] = make_legality_span(7u32, 10u32, 3u64, 1u64);
 
     bufs.intervals[0u64] = |fixed_precolored_intervals|::FixedPrecoloredInterval {
         virtual_register: 1u32,
@@ -256,34 +288,15 @@ public machine test_split_requirements_partition_and_unique_transition(
         view: 3u16
     };
 
-    let part: |fpsr|::PartitionResult = |fpsr|::partition_fragment_spans(
-        0u32,
-        0u32,
-        10u32,
-        @bufs.spans[..],
-        0u64,
-        3u64,
-        @bufs.cand_pool[..],
-        @bufs.intervals[..],
-        1u64,
-        @mutable bufs.shared_scratch[..],
-        @mutable bufs.segments[..],
-        @mutable bufs.seg_pool[..]
-    );
-    require_true(part.status == |fpsr|::SPLIT_OK);
-    require_true(part.segment_count == 2u64);
-    require_true(bufs.segments[0u64].start == 0u32);
-    require_true(bufs.segments[0u64].end == 7u32);
-    require_true(bufs.segments[0u64].cands_len == 1u64);
-    require_true(bufs.segments[0u64].cands_start == 0u64);
-    require_true(bufs.seg_pool[0u64] == 2u16);
-    require_true(bufs.segments[1u64].start == 7u32);
-    require_true(bufs.segments[1u64].end == 10u32);
-    require_true(bufs.segments[1u64].opening == |fpsr|::OPEN_INCOMPATIBLE_FIXED_USE_BOUNDARY_V1);
-    require_true(bufs.segments[1u64].dest_view == 3u16);
+    let part: |fixed_precolored_split_requirements|::PartitionResult = run_partition_spans(bufs, 16u64);
+    require_true(part.status == |fixed_precolored_split_requirements|::SPLIT_OK && part.segment_count == 2u64);
+    require_true(bufs.segments[0u64].start == 0u32 && bufs.segments[0u64].end == 7u32 && bufs.segments[0u64].cands_len == 1u64 && bufs.segments[0u64].cands_start == 0u64
+        && bufs.seg_pool[0u64] == 2u16);
+    require_true(bufs.segments[1u64].start == 7u32 && bufs.segments[1u64].end == 10u32 && bufs.segments[1u64].opening == |fixed_precolored_split_requirements|::OPEN_INCOMPATIBLE_FIXED_USE_BOUNDARY_V1
+        && bufs.segments[1u64].dest_view == 3u16);
 
     // Unique incoming transition check: transitions from {1, 2} -> 3
-    bufs.transitions[0u64] = |fpsr|::EntryTransitionRow {
+    bufs.transitions[0u64] = |fixed_precolored_split_requirements|::EntryTransitionRow {
         from_view: 1u16,
         to_site_tag: |fixed_precolored_intervals|::SITE_OPERAND,
         to_position: 4u32,
@@ -293,64 +306,57 @@ public machine test_split_requirements_partition_and_unique_transition(
         to_access: |fixed_precolored_intervals|::ACCESS_USE,
         to_view: 3u16
     };
-    bufs.transitions[1u64] = |fpsr|::EntryTransitionRow {
-        from_view: 2u16,
-        to_site_tag: |fixed_precolored_intervals|::SITE_OPERAND,
-        to_position: 4u32,
-        to_point: 7u32,
-        to_instruction: 20u32,
-        to_operand: 0u16,
-        to_access: |fixed_precolored_intervals|::ACCESS_USE,
-        to_view: 3u16
-    };
+    bufs.transitions[1u64] = bufs.transitions[0u64];
+    bufs.transitions[1u64].from_view = 2u16;
     // Source [1, 4] has exactly 1 matching view (1) -> true
     bufs.cand_pool[10u64] = 1u16;
     bufs.cand_pool[11u64] = 4u16;
-    require_true(|fpsr|::require_unique_transition(@bufs.transitions[..], 2u64, @bufs.cand_pool[..], 10u64, 2u64, bufs.intervals[0u64], 3u16));
+    require_true(|fixed_precolored_split_requirements|::require_unique_transition(
+        @bufs.transitions[..],
+        2u64,
+        @bufs.cand_pool[..],
+        10u64,
+        2u64,
+        bufs.intervals[0u64],
+        3u16
+    ));
     // Source [1, 2] has 2 matching views -> false
-    require_true(!|fpsr|::require_unique_transition(@bufs.transitions[..], 2u64, @bufs.cand_pool[..], 0u64, 2u64, bufs.intervals[0u64], 3u16));
+    require_true(!|fixed_precolored_split_requirements|::require_unique_transition(
+        @bufs.transitions[..],
+        2u64,
+        @bufs.cand_pool[..],
+        0u64,
+        2u64,
+        bufs.intervals[0u64],
+        3u16
+    ));
 
     // Negative twin: OOB t_len rejected in require_unique_transition
-    require_true(!|fpsr|::require_unique_transition(@bufs.transitions[0..1], 2u64, @bufs.cand_pool[..], 10u64, 2u64, bufs.intervals[0u64], 3u16));
+    require_true(!|fixed_precolored_split_requirements|::require_unique_transition(
+        @bufs.transitions[0..1],
+        2u64,
+        @bufs.cand_pool[..],
+        10u64,
+        2u64,
+        bufs.intervals[0u64],
+        3u16
+    ));
 
     // Negative twin: OOB fixed_len rejected in check_cut_boundary
-    let bad_cut: |fpsr|::CutBoundaryResult = |fpsr|::check_cut_boundary(@bufs.intervals[0..1], 2u64, bufs.spans[2u64], @bufs.cand_pool[..]);
-    require_true(bad_cut.status == |fpsr|::SPLIT_ERR_CAPACITY);
+    let bad_cut: |fixed_precolored_split_requirements|::CutBoundaryResult = |fixed_precolored_split_requirements|::check_cut_boundary(
+        @bufs.intervals[0..1],
+        2u64,
+        bufs.spans[2u64],
+        @bufs.cand_pool[..]
+    );
+    require_true(bad_cut.status == |fixed_precolored_split_requirements|::SPLIT_ERR_CAPACITY);
 
     // Negative twin: undersized shared_scratch fails closed with SPLIT_ERR_CAPACITY instead of truncating candidates
-    let small_scratch: |fpsr|::PartitionResult = |fpsr|::partition_fragment_spans(
-        0u32,
-        0u32,
-        10u32,
-        @bufs.spans[..],
-        0u64,
-        3u64,
-        @bufs.cand_pool[..],
-        @bufs.intervals[..],
-        1u64,
-        @mutable bufs.shared_scratch[0..1],
-        @mutable bufs.segments[..],
-        @mutable bufs.seg_pool[..]
-    );
-    require_true(small_scratch.status == |fpsr|::SPLIT_ERR_CAPACITY);
+    require_true(run_partition_spans(bufs, 1u64).status == |fixed_precolored_split_requirements|::SPLIT_ERR_CAPACITY);
 
     // Negative twin: gap between spans fails closed with SPLIT_ERR_NON_CANONICAL_DOMAIN
     bufs.spans[1u64].start = 5u32;
-    let gap_part: |fpsr|::PartitionResult = |fpsr|::partition_fragment_spans(
-        0u32,
-        0u32,
-        10u32,
-        @bufs.spans[..],
-        0u64,
-        3u64,
-        @bufs.cand_pool[..],
-        @bufs.intervals[..],
-        1u64,
-        @mutable bufs.shared_scratch[..],
-        @mutable bufs.segments[..],
-        @mutable bufs.seg_pool[..]
-    );
-    require_true(gap_part.status == |fpsr|::SPLIT_ERR_NON_CANONICAL_DOMAIN);
+    require_true(run_partition_spans(bufs, 16u64).status == |fixed_precolored_split_requirements|::SPLIT_ERR_NON_CANONICAL_DOMAIN);
 }
 
 public machine test_segment_homes_placement_avoids_stranding_and_coalesces(
@@ -371,151 +377,40 @@ public machine test_segment_homes_placement_avoids_stranding_and_coalesces(
     bufs.cand_pool[1u64] = 1u16;
     bufs.cand_pool[2u64] = 0u16;
 
-    bufs.domains[0u64] = |fpsh|::HomeDomain {
-        id: 0u32,
-        virtual_register: 1u32,
-        class_id: 0u16,
-        block: 0u32,
-        start: 0u32,
-        end: 10u32,
-        first_segment: 0u32,
-        cands_start: 0u64,
-        cands_len: 2u64
-    };
-    bufs.domains[1u64] = |fpsh|::HomeDomain {
-        id: 1u32,
-        virtual_register: 2u32,
-        class_id: 0u16,
-        block: 0u32,
-        start: 0u32,
-        end: 10u32,
-        first_segment: 1u32,
-        cands_start: 2u64,
-        cands_len: 1u64
-    };
-    bufs.domains[2u64] = |fpsh|::HomeDomain {
-        id: 2u32,
-        virtual_register: 3u32,
-        class_id: 0u16,
-        block: 0u32,
-        start: 10u32,
-        end: 20u32,
-        first_segment: 2u32,
-        cands_start: 0u64,
-        cands_len: 2u64
-    };
-    bufs.affinities[0u64] = |fpsh|::AffinityEdge { lower: 0u64, upper: 2u64 };
+    bufs.domains[0u64] = make_home_domain(0u32, 1u32, 0u32, 10u32, 0u32, 0u64, 2u64);
+    bufs.domains[1u64] = make_home_domain(1u32, 2u32, 0u32, 10u32, 1u32, 2u64, 1u64);
+    bufs.domains[2u64] = make_home_domain(2u32, 3u32, 10u32, 20u32, 2u32, 0u64, 2u64);
+    bufs.affinities[0u64] = |fixed_precolored_segment_homes|::AffinityEdge { lower: 0u64, upper: 2u64 };
 
-    let outcome: |fpsh|::AssignResult = |fpsh|::assign_segment_homes(
-        @bufs.domains[..],
-        3u64,
-        @bufs.cand_pool[..],
-        @bufs.view_masks[..],
-        @bufs.affinities[..],
-        1u64,
-        @mutable bufs.assigned_flags[..],
-        @mutable bufs.assigned_views[..]
-    );
-    require_true(outcome.status == |fpsh|::HOME_OK);
+    require_true(run_assign_homes(bufs, 3u64, 1u64, 8u64).status == |fixed_precolored_segment_homes|::HOME_OK);
     // Domain 1 gets view 0 (MRV = 1); Domain 0 must get view 1 (conflicts with 1);
     // Domain 2 coalesces with Domain 0 -> gets view 1!
-    require_true(bufs.assigned_views[1u64] == 0u16);
-    require_true(bufs.assigned_views[0u64] == 1u16);
-    require_true(bufs.assigned_views[2u64] == 1u16);
+    require_true(bufs.assigned_views[1u64] == 0u16 && bufs.assigned_views[0u64] == 1u16 && bufs.assigned_views[2u64] == 1u16);
 
     // Pressure test: 2 interfering domains both restricted to [0] -> HOME_ERR_PRESSURE
-    bufs.domains[0u64] = |fpsh|::HomeDomain {
-        id: 0u32,
-        virtual_register: 1u32,
-        class_id: 0u16,
-        block: 0u32,
-        start: 0u32,
-        end: 10u32,
-        first_segment: 0u32,
-        cands_start: 2u64,
-        cands_len: 1u64
-    };
-    let press: |fpsh|::AssignResult = |fpsh|::assign_segment_homes(
-        @bufs.domains[..],
-        2u64,
-        @bufs.cand_pool[..],
-        @bufs.view_masks[..],
-        @bufs.affinities[..],
-        0u64,
-        @mutable bufs.assigned_flags[..],
-        @mutable bufs.assigned_views[..]
-    );
-    require_true(press.status == |fpsh|::HOME_ERR_PRESSURE);
+    bufs.domains[0u64].cands_start = 2u64;
+    bufs.domains[0u64].cands_len = 1u64;
+    require_true(run_assign_homes(bufs, 2u64, 0u64, 8u64).status == |fixed_precolored_segment_homes|::HOME_ERR_PRESSURE);
 
     // Negative twin: empty candidate domain returns HOME_ERR_EMPTY_DOMAIN
     bufs.domains[0u64].cands_len = 0u64;
-    let empty_dom: |fpsh|::AssignResult = |fpsh|::assign_segment_homes(
-        @bufs.domains[..],
-        2u64,
-        @bufs.cand_pool[..],
-        @bufs.view_masks[..],
-        @bufs.affinities[..],
-        0u64,
-        @mutable bufs.assigned_flags[..],
-        @mutable bufs.assigned_views[..]
-    );
-    require_true(empty_dom.status == |fpsh|::HOME_ERR_EMPTY_DOMAIN);
+    require_true(run_assign_homes(bufs, 2u64, 0u64, 8u64).status == |fixed_precolored_segment_homes|::HOME_ERR_EMPTY_DOMAIN);
 
     // Negative twin: undersized output slice returns HOME_ERR_CAPACITY instead of HOME_OK
     bufs.domains[0u64].cands_len = 1u64;
-    let capacity_dom: |fpsh|::AssignResult = |fpsh|::assign_segment_homes(
-        @bufs.domains[..],
-        2u64,
-        @bufs.cand_pool[..],
-        @bufs.view_masks[..],
-        @bufs.affinities[..],
-        0u64,
-        @mutable bufs.assigned_flags[..],
-        @mutable bufs.assigned_views[0..1]
-    );
-    require_true(capacity_dom.status == |fpsh|::HOME_ERR_CAPACITY);
+    require_true(run_assign_homes(bufs, 2u64, 0u64, 1u64).status == |fixed_precolored_segment_homes|::HOME_ERR_CAPACITY);
 
     // Negative twin: self-loop affinity edge returns HOME_ERR_INVALID_INPUT
-    bufs.affinities[0u64] = |fpsh|::AffinityEdge { lower: 0u64, upper: 0u64 };
-    let bad_aff: |fpsh|::AssignResult = |fpsh|::assign_segment_homes(
-        @bufs.domains[..],
-        2u64,
-        @bufs.cand_pool[..],
-        @bufs.view_masks[..],
-        @bufs.affinities[..],
-        1u64,
-        @mutable bufs.assigned_flags[..],
-        @mutable bufs.assigned_views[..]
-    );
-    require_true(bad_aff.status == |fpsh|::HOME_ERR_INVALID_INPUT);
+    bufs.affinities[0u64] = |fixed_precolored_segment_homes|::AffinityEdge { lower: 0u64, upper: 0u64 };
+    require_true(run_assign_homes(bufs, 2u64, 1u64, 8u64).status == |fixed_precolored_segment_homes|::HOME_ERR_INVALID_INPUT);
 
     // Negative twin: empty half-open interval does not interfere with enclosing domain
-    let empty_interval: |fpsh|::HomeDomain = |fpsh|::HomeDomain {
-        id: 5u32,
-        virtual_register: 9u32,
-        class_id: 0u16,
-        block: 0u32,
-        start: 5u32,
-        end: 5u32,
-        first_segment: 5u32,
-        cands_start: 0u64,
-        cands_len: 1u64
-    };
-    require_true(!|fpsh|::domains_interfere(empty_interval, bufs.domains[1u64]));
+    let empty_interval: |fixed_precolored_segment_homes|::HomeDomain = make_home_domain(5u32, 9u32, 5u32, 5u32, 5u32, 0u64, 1u64);
+    require_true(!|fixed_precolored_segment_homes|::domains_interfere(empty_interval, bufs.domains[1u64]));
 
     // Negative twin: candidate view index outside view_masks fails closed with HOME_ERR_INVALID_INPUT
     bufs.cand_pool[2u64] = 99u16;
-    let oob_view: |fpsh|::AssignResult = |fpsh|::assign_segment_homes(
-        @bufs.domains[..],
-        2u64,
-        @bufs.cand_pool[..],
-        @bufs.view_masks[..],
-        @bufs.affinities[..],
-        0u64,
-        @mutable bufs.assigned_flags[..],
-        @mutable bufs.assigned_views[..]
-    );
-    require_true(oob_view.status == |fpsh|::HOME_ERR_INVALID_INPUT);
+    require_true(run_assign_homes(bufs, 2u64, 0u64, 8u64).status == |fixed_precolored_segment_homes|::HOME_ERR_INVALID_INPUT);
 }
 
 public machine test_flat_csr_affinity_adjacency(
@@ -527,76 +422,36 @@ public machine test_flat_csr_affinity_adjacency(
     let _touch: u16 = bufs.cand_pool[0u64];
     // 4 domains; sorted undirected edges (0, 2), (0, 3), (2, 3) -> domain 1 has degree 0,
     // domains 0, 2, 3 each have degree 2 (total incident = 6).
-    let edges: [|fpsh|::AffinityEdge; 3] = [
-        |fpsh|::AffinityEdge { lower: 0u64, upper: 2u64 },
-        |fpsh|::AffinityEdge { lower: 0u64, upper: 3u64 },
-        |fpsh|::AffinityEdge { lower: 2u64, upper: 3u64 }
+    let edges: [|fixed_precolored_segment_homes|::AffinityEdge; 3] = [
+        |fixed_precolored_segment_homes|::AffinityEdge { lower: 0u64, upper: 2u64 },
+        |fixed_precolored_segment_homes|::AffinityEdge { lower: 0u64, upper: 3u64 },
+        |fixed_precolored_segment_homes|::AffinityEdge { lower: 2u64, upper: 3u64 }
     ];
-    mutable domain_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable write_cursors: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable flat_incident: [|fpsh|::AffinityEdge; 6] = [
-        |fpsh|::AffinityEdge { lower: 0u64, upper: 0u64 },
-        |fpsh|::AffinityEdge { lower: 0u64, upper: 0u64 },
-        |fpsh|::AffinityEdge { lower: 0u64, upper: 0u64 },
-        |fpsh|::AffinityEdge { lower: 0u64, upper: 0u64 },
-        |fpsh|::AffinityEdge { lower: 0u64, upper: 0u64 },
-        |fpsh|::AffinityEdge { lower: 0u64, upper: 0u64 }
-    ];
-    let csr_result: |fpsh|::AffinityCsrResult = |fpsh|::build_affinity_adjacency_csr(
-        4u64,
-        @edges[..],
-        3u64,
-        @mutable domain_offsets[..],
-        @mutable write_cursors[..],
-        @mutable flat_incident[..]
-    );
+    mutable scratch: AffinityCsrScratch;
+    let csr_result: |fixed_precolored_segment_homes|::AffinityCsrResult = run_build_affinity_csr(@edges[..], 3u64, 6u64, @mutable scratch);
     require_true(csr_result.ok && csr_result.total_incident == 6u64);
-    require_true(domain_offsets[0u64] == 0u64 && domain_offsets[1u64] == 2u64 && domain_offsets[2u64] == 2u64);
-    require_true(domain_offsets[3u64] == 4u64 && domain_offsets[4u64] == 6u64);
+    require_true(scratch.domain_offsets[0u64] == 0u64 && scratch.domain_offsets[1u64] == 2u64 && scratch.domain_offsets[2u64] == 2u64);
+    require_true(scratch.domain_offsets[3u64] == 4u64 && scratch.domain_offsets[4u64] == 6u64);
     // Domain 0 incident: (0, 2), (0, 3)
-    require_true(flat_incident[0u64].lower == 0u64 && flat_incident[0u64].upper == 2u64);
-    require_true(flat_incident[1u64].lower == 0u64 && flat_incident[1u64].upper == 3u64);
+    require_true(scratch.flat_incident[0u64].lower == 0u64 && scratch.flat_incident[0u64].upper == 2u64);
+    require_true(scratch.flat_incident[1u64].lower == 0u64 && scratch.flat_incident[1u64].upper == 3u64);
     // Domain 2 incident: (0, 2), (2, 3)
-    require_true(flat_incident[2u64].lower == 0u64 && flat_incident[2u64].upper == 2u64);
-    require_true(flat_incident[3u64].lower == 2u64 && flat_incident[3u64].upper == 3u64);
+    require_true(scratch.flat_incident[2u64].lower == 0u64 && scratch.flat_incident[2u64].upper == 2u64);
+    require_true(scratch.flat_incident[3u64].lower == 2u64 && scratch.flat_incident[3u64].upper == 3u64);
     // Domain 3 incident: (0, 3), (2, 3)
-    require_true(flat_incident[4u64].lower == 0u64 && flat_incident[4u64].upper == 3u64);
-    require_true(flat_incident[5u64].lower == 2u64 && flat_incident[5u64].upper == 3u64);
+    require_true(scratch.flat_incident[4u64].lower == 0u64 && scratch.flat_incident[4u64].upper == 3u64);
+    require_true(scratch.flat_incident[5u64].lower == 2u64 && scratch.flat_incident[5u64].upper == 3u64);
 
     // Negative twin 1: undersized flat_incident fails closed instead of dropping affinity edges.
-    let csr_ov: |fpsh|::AffinityCsrResult = |fpsh|::build_affinity_adjacency_csr(
-        4u64,
-        @edges[..],
-        3u64,
-        @mutable domain_offsets[..],
-        @mutable write_cursors[..],
-        @mutable flat_incident[0..5]
-    );
-    require_true(!csr_ov.ok);
+    require_true(!run_build_affinity_csr(@edges[..], 3u64, 5u64, @mutable scratch).ok);
 
     // Negative twin 2: OOB domain endpoint fails closed instead of silently dropping the edge.
-    let bad_edges: [|fpsh|::AffinityEdge; 1] = [|fpsh|::AffinityEdge { lower: 0u64, upper: 4u64 }];
-    let csr_oob: |fpsh|::AffinityCsrResult = |fpsh|::build_affinity_adjacency_csr(
-        4u64,
-        @bad_edges[..],
-        1u64,
-        @mutable domain_offsets[..],
-        @mutable write_cursors[..],
-        @mutable flat_incident[..]
-    );
-    require_true(!csr_oob.ok);
+    let bad_edges: [|fixed_precolored_segment_homes|::AffinityEdge; 1] = [|fixed_precolored_segment_homes|::AffinityEdge { lower: 0u64, upper: 4u64 }];
+    require_true(!run_build_affinity_csr(@bad_edges[..], 1u64, 6u64, @mutable scratch).ok);
 
     // Negative twin 3: self-loop affinity edge fails closed instead of duplicating incidence.
-    let self_edges: [|fpsh|::AffinityEdge; 1] = [|fpsh|::AffinityEdge { lower: 1u64, upper: 1u64 }];
-    let csr_self: |fpsh|::AffinityCsrResult = |fpsh|::build_affinity_adjacency_csr(
-        4u64,
-        @self_edges[..],
-        1u64,
-        @mutable domain_offsets[..],
-        @mutable write_cursors[..],
-        @mutable flat_incident[..]
-    );
-    require_true(!csr_self.ok);
+    let self_edges: [|fixed_precolored_segment_homes|::AffinityEdge; 1] = [|fixed_precolored_segment_homes|::AffinityEdge { lower: 1u64, upper: 1u64 }];
+    require_true(!run_build_affinity_csr(@self_edges[..], 1u64, 6u64, @mutable scratch).ok);
 }
 
 public machine test_wired_segment_placement_and_split_requirements(
@@ -608,19 +463,19 @@ public machine test_wired_segment_placement_and_split_requirements(
     bufs.view_masks[0u64] = 2u64;
     bufs.view_masks[1u64] = 1u64;
     // Positive + negative twin for wired `precolored_segment_placement`.
-    require_true(|fpsh|::segment_placement_domains_conflict(@bufs.view_masks[0..2], 0u32, 1u32));
-    require_true(!|fpsh|::segment_placement_domains_conflict(@bufs.view_masks[0..2], 0u32, 0u32));
-    require_true(!|fpsh|::segment_placement_domains_conflict(@bufs.view_masks[0..2], 9u32, 0u32));
-    require_true(|fpsh|::segment_placement_lowest_view(12u64) == 2u16);
-    require_true(|fpsh|::segment_placement_lowest_view(0u64) == 64u16);
+    require_true(|fixed_precolored_segment_homes|::segment_placement_domains_conflict(@bufs.view_masks[0..2], 0u32, 1u32));
+    require_true(!|fixed_precolored_segment_homes|::segment_placement_domains_conflict(@bufs.view_masks[0..2], 0u32, 0u32));
+    require_true(!|fixed_precolored_segment_homes|::segment_placement_domains_conflict(@bufs.view_masks[0..2], 9u32, 0u32));
+    require_true(|fixed_precolored_segment_homes|::segment_placement_lowest_view(12u64) == 2u16);
+    require_true(|fixed_precolored_segment_homes|::segment_placement_lowest_view(0u64) == 64u16);
 
     // Positive + negative twin for wired `precolored_split_requirements`.
-    let mask: u64 = |fpsr|::precolored_split_view_bit(2u16);
+    let mask: u64 = |fixed_precolored_split_requirements|::precolored_split_view_bit(2u16);
     require_true(mask == 4u64);
-    require_true(|fpsr|::precolored_split_view_bit(64u16) == 0u64);
-    require_true(|fpsr|::validate_precolored_single_block_topology(1u32, 0u32, 4u32, 0u32, 4u32, mask, 1u64) == 0u8);
+    require_true(|fixed_precolored_split_requirements|::precolored_split_view_bit(64u16) == 0u64);
+    require_true(|fixed_precolored_split_requirements|::validate_precolored_single_block_topology(1u32, 0u32, 4u32, 0u32, 4u32, mask, 1u64) == 0u8);
     // Missing fragment count fails closed.
-    require_true(|fpsr|::validate_precolored_single_block_topology(1u32, 0u32, 4u32, 0u32, 4u32, mask, 0u64) != 0u8);
+    require_true(|fixed_precolored_split_requirements|::validate_precolored_single_block_topology(1u32, 0u32, 4u32, 0u32, 4u32, mask, 0u64) != 0u8);
 }
 
 public machine test_wired_all_precolored_entrypoints(
@@ -631,12 +486,12 @@ public machine test_wired_all_precolored_entrypoints(
 {
     mutable count: |fixed_precolored_intervals|::FixedConstraintRow;
     count.site_tag = 99u8;
-    let rp: |fixed_precolored_intervals|::ResolvedPoint = |entry|::precolored_resolve_point(count, @bufs.frags[..0], 0u64);
+    let rp: |fixed_precolored_intervals|::ResolvedPoint = |precolored|::precolored_resolve_point(count, @bufs.frags[..0], 0u64);
     require_true(rp.status == |fixed_precolored_intervals|::INTERVAL_ERR_CONSTRAINT_POINT_MISSING);
 
-    require_true(|entry|::precolored_segment_placement_lowest_view(12u64) == 2u16);
+    require_true(|precolored|::precolored_segment_placement_lowest_view(12u64) == 2u16);
 
     let vals: [u16; 3] = [2u16, 5u16, 9u16];
-    require_true(|entry|::precolored_binary_search_u16_slice(@vals[..], 0u64, 3u64, 5u16));
-    require_true(!|entry|::precolored_binary_search_u16_slice(@vals[..], 0u64, 3u64, 6u16));
+    require_true(|precolored|::precolored_binary_search_u16_slice(@vals[..], 0u64, 3u64, 5u16));
+    require_true(!|precolored|::precolored_binary_search_u16_slice(@vals[..], 0u64, 3u64, 6u16));
 }

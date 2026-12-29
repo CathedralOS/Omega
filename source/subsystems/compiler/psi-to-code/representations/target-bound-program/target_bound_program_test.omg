@@ -1,7 +1,7 @@
 use {target_bound_program_native_execution_scope}/provider_identity.omg;
 use {native_execution_reach}/reach.omg;
 use {target_bound_program_native_execution_scope}/native_execution_scope.omg;
-use {target_bound_proposal}/native_proposal.omg as prop;
+use {target_bound_proposal}/native_proposal.omg;
 use {target_bound_proposal}/proposal.omg;
 use entry/entry_settlement.omg;
 use entry/execution_preparation.omg;
@@ -9,7 +9,7 @@ use reach_and_bindings/prepared_execution.omg;
 use reach_and_bindings/builtins.omg;
 use reach_and_bindings/provider_bindings.omg;
 use reach_and_bindings/scalar_demand.omg;
-use target_bound_program.omg as tbpe;
+use target_bound_program.omg;
 
 machine selection(
     last: u8
@@ -46,7 +46,7 @@ public data TbpTestBufs {
     sd_reads: [|scalar_demand|::ScalarReadRow; 4];
     sd_catalog: [|scalar_demand|::CatalogConditionRow; 4];
     sd_out_apps: [u64; 8];
-    perm_rows: [|prop|::AuthorityPermissionRow; 3];
+    perm_rows: [|native_proposal|::AuthorityPermissionRow; 3];
 }
 
 public trait TargetBoundProgramTests {
@@ -72,10 +72,116 @@ machine require_true(
 {
     transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
+}
+
+machine make_adapter_input(
+    plan_last: u8,
+    provider_type_id: u32,
+    provider_declaration_id: u32,
+    requirement_id: u32,
+    machine_identity_id: u32
+) -> |provider_bindings|::AdapterPlanRowInput {
+    |provider_bindings|::AdapterPlanRowInput {
+        is_checked_adapter: true,
+        provider_plan_digest: plan(plan_last),
+        provider_type_id: provider_type_id,
+        has_provider_declaration: true,
+        provider_declaration_id: provider_declaration_id,
+        has_origin_package: true,
+        origin_package_id: 5u32,
+        has_machine_package: true,
+        machine_package_id: 5u32,
+        selected_requirement_id: requirement_id,
+        requirement_id: requirement_id,
+        machine_identity_id: machine_identity_id
+    }
+}
+
+machine make_reached_activation(
+    boundary_id: u32,
+    op_kind: u8,
+    has_first_owner_param: bool8,
+    first_owner_type_id: u32,
+    lease_or_suspended_owner_type_id: u32
+) -> |execution_preparation|::ReachedBoundaryActivation {
+    |execution_preparation|::ReachedBoundaryActivation {
+        boundary_id: boundary_id,
+        op_kind: op_kind,
+        has_first_owner_param: has_first_owner_param,
+        first_owner_type_id: first_owner_type_id,
+        matched_prep_boundary_id: 10u32,
+        lease_or_suspended_owner_type_id: lease_or_suspended_owner_type_id
+    }
+}
+
+machine run_compute_owner_homes(
+    bufs: @mutable TbpTestBufs,
+    act_start: u64,
+    act_end: u64
+) -> |execution_preparation|::OwnerHomesOutcome
+    requires act_start <= act_end && act_end <= 4u64
+{
+    |execution_preparation|::compute_owner_homes(
+        @bufs.workers[0u64..1u64],
+        @bufs.act_boundaries[act_start..act_end],
+        false,
+        @mutable bufs.out_homes[..],
+        0u64,
+        @mutable bufs.out_steps[..]
+    )
+}
+
+machine make_structural_param_row(
+    place_id: u32,
+    structural_type_id: u32,
+    access: u8
+) -> |scalar_demand|::StructuralParameterRow {
+    |scalar_demand|::StructuralParameterRow {
+        machine_id: 7u32,
+        place_id: place_id,
+        structural_type_id: structural_type_id,
+        access: access,
+        shape_kind: |scalar_demand|::SHAPE_BORROWED_SLICE
+    }
+}
+
+machine make_structural_arg_row(
+    place_id: u32,
+    path_start: u64,
+    path_len: u64,
+    access: u8,
+    is_checked_borrow: bool8
+) -> |scalar_demand|::StructuralArgumentRow {
+    |scalar_demand|::StructuralArgumentRow {
+        place_id: place_id,
+        path_start: path_start,
+        path_len: path_len,
+        access: access,
+        is_checked_borrow: is_checked_borrow
+    }
+}
+
+machine run_collect_scalar_demand(
+    bufs: @mutable TbpTestBufs,
+    emitted_start: u64,
+    emitted_end: u64,
+    use_scope: bool8,
+    out_len: u64
+) -> |scalar_demand|::DemandCountOutcome
+    requires emitted_start <= emitted_end && emitted_end <= 4u64 && out_len <= 8u64
+{
+    |scalar_demand|::collect_scalar_application_demand(
+        @bufs.emitted_machines[emitted_start..emitted_end],
+        use_scope,
+        @bufs.sd_extents[0u64..2u64],
+        @bufs.sd_reads[0u64..3u64],
+        @bufs.sd_catalog[0u64..3u64],
+        @mutable bufs.sd_out_apps[0u64..out_len]
+    )
 }
 
 // Test 1: provider_bindings retention, deduplication/duplicate rejection, without_imports, and builtins.
@@ -85,51 +191,24 @@ public machine test_provider_adapters_and_builtins(
     satisfies TargetBoundProgramTests::run
     crashes? Trap
 {
-    bufs.adapter_inputs[0u64] = |provider_bindings|::AdapterPlanRowInput {
-        is_checked_adapter: true,
-        provider_plan_digest: plan(200),
-        provider_type_id: 10u32,
-        has_provider_declaration: true,
-        provider_declaration_id: 1u32,
-        has_origin_package: true,
-        origin_package_id: 5u32,
-        has_machine_package: true,
-        machine_package_id: 5u32,
-        selected_requirement_id: 50u32,
-        requirement_id: 50u32,
-        machine_identity_id: 90u32
-    };
-    bufs.adapter_inputs[1u64] = |provider_bindings|::AdapterPlanRowInput {
-        is_checked_adapter: true,
-        provider_plan_digest: plan(100),
-        provider_type_id: 11u32,
-        has_provider_declaration: true,
-        provider_declaration_id: 2u32,
-        has_origin_package: true,
-        origin_package_id: 5u32,
-        has_machine_package: true,
-        machine_package_id: 5u32,
-        selected_requirement_id: 40u32,
-        requirement_id: 40u32,
-        machine_identity_id: 91u32
-    };
+    bufs.adapter_inputs[0u64] = make_adapter_input(200u8, 10u32, 1u32, 50u32, 90u32);
+    bufs.adapter_inputs[1u64] = make_adapter_input(100u8, 11u32, 2u32, 40u32, 91u32);
 
-    let ret: |provider_bindings|::RetainAdaptersOutcome = |provider_bindings|::retain_selected_provider_adapters(
+    let retained: |provider_bindings|::RetainAdaptersOutcome = |provider_bindings|::retain_selected_provider_adapters(
         selection(3),
         @bufs.adapter_inputs[0u64..2u64],
         @mutable bufs.adapter_rows[..],
         0
     );
-    require_true(ret.status == |provider_bindings|::PB_OK && ret.adapters.count == 2u64);
+    require_true(retained.status == |provider_bindings|::PB_OK && retained.adapters.count == 2u64);
     // Sorted by (requirement_id, provider_plan_digest): 40 before 50.
-    require_true(bufs.adapter_rows[0u64].requirement_id == 40u32);
-    require_true(bufs.adapter_rows[1u64].requirement_id == 50u32);
+    require_true(bufs.adapter_rows[0u64].requirement_id == 40u32 && bufs.adapter_rows[1u64].requirement_id == 50u32);
 
     // Exclude imported plan 100.
     bufs.imported_digests[0u64] = plan(100);
     let remaining: |provider_bindings|::RetainAdaptersOutcome = |provider_bindings|::adapters_without_imports(
         @mutable bufs.adapter_rows[..],
-        ret.adapters,
+        retained.adapters,
         @bufs.imported_digests[0u64..1u64]
     );
     require_true(remaining.status == |provider_bindings|::PB_OK && remaining.adapters.count == 1u64 && |provider_identity|::same_selection(
@@ -153,13 +232,7 @@ public machine test_provider_adapters_and_builtins(
 
     // Duplicate (requirement_id, provider_plan_digest) rejected.
     bufs.adapter_inputs[1u64] = bufs.adapter_inputs[0u64];
-    let dup: |provider_bindings|::RetainAdaptersOutcome = |provider_bindings|::retain_selected_provider_adapters(
-        selection(3),
-        @bufs.adapter_inputs[0u64..2u64],
-        @mutable bufs.adapter_rows[..],
-        0
-    );
-    require_true(dup.status == |provider_bindings|::PB_ERR_DUPLICATE_ADAPTER);
+    require_true(|provider_bindings|::retain_selected_provider_adapters(selection(3), @bufs.adapter_inputs[0u64..2u64], @mutable bufs.adapter_rows[..], 0).status == |provider_bindings|::PB_ERR_DUPLICATE_ADAPTER);
 
     // Builtins: direct boundary leaf validation and belongs_to.
     bufs.direct_leaves[0u64] = |builtins|::DirectBoundaryLeafSummary {
@@ -188,10 +261,8 @@ public machine test_provider_adapters_and_builtins(
     };
     let missing: |builtins|::ExternalExecution = |builtins|::ExternalExecution { resolved: false, .. };
     let blt_ok: |builtins|::SelectOneBuiltinOutcome = |builtins|::select_one_compiler_builtin(demand, @bufs.direct_leaves[..1], missing);
-    require_true(blt_ok.status == |builtins|::BLT_OK);
-    require_true(blt_ok.builtin.has_override_schema);
-    require_true(|builtins|::builtin_belongs_to(blt_ok.builtin, selection(10)));
-    require_true(!|builtins|::builtin_belongs_to(blt_ok.builtin, selection(11)));
+    require_true(blt_ok.status == |builtins|::BLT_OK && blt_ok.builtin.has_override_schema);
+    require_true(|builtins|::builtin_belongs_to(blt_ok.builtin, selection(10)) && !|builtins|::builtin_belongs_to(blt_ok.builtin, selection(11)));
     bufs.direct_leaves[1] = bufs.direct_leaves[0];
     require_true(|builtins|::select_one_compiler_builtin(demand, @bufs.direct_leaves[..2], missing).status == |builtins|::BLT_ERR_COMPETING_DIRECT);
     bufs.direct_leaves[0].satisfied_schema_digest[31] = 8;
@@ -225,8 +296,7 @@ public machine test_entry_settlement_and_physical_admission(
         requirement_identity_id: 11u32,
         has_result: false
     };
-    let miss: |entry_settlement|::MethodSelectOutcome = |entry_settlement|::select_entry_method(@bufs.methods[0u64..2u64], 1u32, 1u32);
-    require_true(miss.status == |entry_settlement|::SETTLE_ERR_CALLING_PLAN_DRIFT);
+    require_true(|entry_settlement|::select_entry_method(@bufs.methods[0u64..2u64], 1u32, 1u32).status == |entry_settlement|::SETTLE_ERR_CALLING_PLAN_DRIFT);
 
     bufs.methods[2u64] = |entry_settlement|::ServiceMethodRecord {
         owner_id: 1u32,
@@ -239,8 +309,7 @@ public machine test_entry_settlement_and_physical_admission(
 
     // Duplicate method rejected.
     bufs.methods[3u64] = bufs.methods[2u64];
-    let dup_m: |entry_settlement|::MethodSelectOutcome = |entry_settlement|::select_entry_method(@bufs.methods[0u64..4u64], 1u32, 1u32);
-    require_true(dup_m.status == |entry_settlement|::SETTLE_ERR_CALLING_PLAN_DRIFT);
+    require_true(|entry_settlement|::select_entry_method(@bufs.methods[0u64..4u64], 1u32, 1u32).status == |entry_settlement|::SETTLE_ERR_CALLING_PLAN_DRIFT);
 
     // Validate program storage settlement and physical entry admission.
     bufs.machine_ids[0u64] = 7u32;
@@ -270,58 +339,42 @@ public machine test_entry_settlement_and_physical_admission(
         erased_inputs_ok: true,
         has_direct_physical_ordinals: false
     };
-    let value: |entry_settlement|::ValidateSettlementOutcome = |entry_settlement|::validate_native_program_entry_settlement(
+    let validated: |entry_settlement|::ValidateSettlementOutcome = |entry_settlement|::validate_native_program_entry_settlement(
         inp,
         @bufs.machine_ids[0u64..2u64],
         99u32
     );
-    require_true(value.status == |entry_settlement|::SETTLE_OK);
+    require_true(validated.status == |entry_settlement|::SETTLE_OK);
 
-    mutable wrong_sig: |entry_settlement|::EntrySettlementInput = inp;
-    wrong_sig.source_sig_digest[31] = 14;
-    require_true(|entry_settlement|::validate_native_program_entry_settlement(wrong_sig, @bufs.machine_ids[..2], 99).status == |entry_settlement|::SETTLE_ERR_SIGNATURE_SUBSTITUTION);
+    mutable mutated_inp: |entry_settlement|::EntrySettlementInput = inp;
+    mutated_inp.source_sig_digest[31] = 14;
+    require_true(|entry_settlement|::validate_native_program_entry_settlement(mutated_inp, @bufs.machine_ids[..2], 99).status == |entry_settlement|::SETTLE_ERR_SIGNATURE_SUBSTITUTION);
 
     // Unknown slot_schema fails closed.
-    mutable bad_schema_inp: |entry_settlement|::EntrySettlementInput = inp;
-    bad_schema_inp.slot_schema = 99u8;
-    let bad_schema_value: |entry_settlement|::ValidateSettlementOutcome = |entry_settlement|::validate_native_program_entry_settlement(
-        bad_schema_inp,
-        @bufs.machine_ids[0u64..2u64],
-        99u32
-    );
-    require_true(bad_schema_value.status == |entry_settlement|::SETTLE_ERR_TARGET_DRIFT);
+    mutated_inp = inp;
+    mutated_inp.slot_schema = 99u8;
+    require_true(|entry_settlement|::validate_native_program_entry_settlement(mutated_inp, @bufs.machine_ids[0u64..2u64], 99u32).status == |entry_settlement|::SETTLE_ERR_TARGET_DRIFT);
 
-    let adm: |entry_settlement|::AdmittedPhysicalEntryOutcome = |entry_settlement|::admit_physical_entry(value.validated, 99u32, 8000u64, 8u32);
-    require_true(adm.status == |entry_settlement|::SETTLE_OK && adm.adapter_machine == 8u32 && adm.semantic_entry == 7u32);
+    let admitted: |entry_settlement|::AdmittedPhysicalEntryOutcome = |entry_settlement|::admit_physical_entry(validated.validated, 99u32, 8000u64, 8u32);
+    require_true(admitted.status == |entry_settlement|::SETTLE_OK && admitted.adapter_machine == 8u32 && admitted.semantic_entry == 7u32);
 
     // 0-arg HostedApplication pairing (positive + negative twins) and unknown schema rejection.
     let hosted_ok: |entry_settlement|::PairedCallingPlanCheckInput = |entry_settlement|::PairedCallingPlanCheckInput {
         slot_schema: |entry_settlement|::SCHEMA_HOSTED_APP,
         declared_type_sig_matches: true,
-        visible_parameter_count: 0u64,
         semantic_shapes_match_visible: true,
-        semantic_method_param_count: 0u64,
-        semantic_method_param_identities_len: 0u64,
-        semantic_plan_param_count: 0u64,
-        semantic_sig_param_count: 0u64,
-        semantic_sig_has_result: false,
-        semantic_method_has_result: false,
-        semantic_method_result_type_valid: false,
-        semantic_plan_has_result: false,
-        physical_method_has_result: false,
-        physical_method_result_type_valid: false,
-        physical_plan_has_result: false
+        ..
     };
     require_true(|entry_settlement|::validate_semantic_source_pairing(hosted_ok));
-    mutable hosted_bad_parameter: |entry_settlement|::PairedCallingPlanCheckInput = hosted_ok;
-    hosted_bad_parameter.visible_parameter_count = 1u64;
-    require_true(!|entry_settlement|::validate_semantic_source_pairing(hosted_bad_parameter));
-    mutable hosted_bad_res: |entry_settlement|::PairedCallingPlanCheckInput = hosted_ok;
-    hosted_bad_res.semantic_sig_has_result = true;
-    require_true(!|entry_settlement|::validate_semantic_source_pairing(hosted_bad_res));
-    mutable unknown_schema_pair: |entry_settlement|::PairedCallingPlanCheckInput = hosted_ok;
-    unknown_schema_pair.slot_schema = 99u8;
-    require_true(!|entry_settlement|::validate_semantic_source_pairing(unknown_schema_pair));
+    mutable hosted_mut: |entry_settlement|::PairedCallingPlanCheckInput = hosted_ok;
+    hosted_mut.visible_parameter_count = 1u64;
+    require_true(!|entry_settlement|::validate_semantic_source_pairing(hosted_mut));
+    hosted_mut = hosted_ok;
+    hosted_mut.semantic_sig_has_result = true;
+    require_true(!|entry_settlement|::validate_semantic_source_pairing(hosted_mut));
+    hosted_mut = hosted_ok;
+    hosted_mut.slot_schema = 99u8;
+    require_true(!|entry_settlement|::validate_semantic_source_pairing(hosted_mut));
 }
 
 // Test 3: execution_preparation owner homes + bound_reach + PreparedNativeExecution.
@@ -337,70 +390,17 @@ public machine test_execution_preparation_and_bound_reach(
         entry_machine_id: 7u32,
         owner_type_id: 50u32
     };
-    bufs.act_boundaries[0u64] = |execution_preparation|::ReachedBoundaryActivation {
-        boundary_id: 11u32,
-        op_kind: |execution_preparation|::ACT_OP_OPEN_LEASE,
-        has_first_owner_param: false,
-        first_owner_type_id: 0u32,
-        matched_prep_boundary_id: 10u32,
-        lease_or_suspended_owner_type_id: 30u32
-    };
-    bufs.act_boundaries[1u64] = |execution_preparation|::ReachedBoundaryActivation {
-        boundary_id: 12u32,
-        op_kind: |execution_preparation|::ACT_OP_STEP,
-        has_first_owner_param: true,
-        first_owner_type_id: 50u32,
-        matched_prep_boundary_id: 10u32,
-        lease_or_suspended_owner_type_id: 40u32
-    };
-    let oh: |execution_preparation|::OwnerHomesOutcome = |execution_preparation|::compute_owner_homes(
-        @bufs.workers[0u64..1u64],
-        @bufs.act_boundaries[0u64..2u64],
-        false,
-        @mutable bufs.out_homes[..],
-        0u64,
-        @mutable bufs.out_steps[..]
-    );
-    require_true(oh.status == |execution_preparation|::PREP_OK && oh.homes_len == 3u64 && oh.steps_len == 1u64);
-    require_true(bufs.out_homes[0u64] == 30u32 && bufs.out_homes[1u64] == 40u32 && bufs.out_homes[2u64] == 50u32);
-    require_true(bufs.out_steps[0u64] == 12u32);
+    bufs.act_boundaries[0u64] = make_reached_activation(11u32, |execution_preparation|::ACT_OP_OPEN_LEASE, false, 0u32, 30u32);
+    bufs.act_boundaries[1u64] = make_reached_activation(12u32, |execution_preparation|::ACT_OP_STEP, true, 50u32, 40u32);
+    let homes: |execution_preparation|::OwnerHomesOutcome = run_compute_owner_homes(bufs, 0u64, 2u64);
+    require_true(homes.status == |execution_preparation|::PREP_OK && homes.homes_len == 3u64 && homes.steps_len == 1u64);
+    require_true(bufs.out_homes[0u64] == 30u32 && bufs.out_homes[1u64] == 40u32 && bufs.out_homes[2u64] == 50u32 && bufs.out_steps[0u64] == 12u32);
 
     // Unknown op_kind and zero lease/suspended owner type ID both fail closed.
-    bufs.act_boundaries[2u64] = |execution_preparation|::ReachedBoundaryActivation {
-        boundary_id: 13u32,
-        op_kind: 99u8,
-        has_first_owner_param: false,
-        first_owner_type_id: 0u32,
-        matched_prep_boundary_id: 10u32,
-        lease_or_suspended_owner_type_id: 30u32
-    };
-    let bad_operation: |execution_preparation|::OwnerHomesOutcome = |execution_preparation|::compute_owner_homes(
-        @bufs.workers[0u64..1u64],
-        @bufs.act_boundaries[2u64..3u64],
-        false,
-        @mutable bufs.out_homes[..],
-        0u64,
-        @mutable bufs.out_steps[..]
-    );
-    require_true(bad_operation.status == |execution_preparation|::PREP_ERR_INVALID_OP_KIND);
-
-    bufs.act_boundaries[3u64] = |execution_preparation|::ReachedBoundaryActivation {
-        boundary_id: 14u32,
-        op_kind: |execution_preparation|::ACT_OP_OPEN_LEASE,
-        has_first_owner_param: false,
-        first_owner_type_id: 0u32,
-        matched_prep_boundary_id: 10u32,
-        lease_or_suspended_owner_type_id: 0u32
-    };
-    let zero_owner: |execution_preparation|::OwnerHomesOutcome = |execution_preparation|::compute_owner_homes(
-        @bufs.workers[0u64..1u64],
-        @bufs.act_boundaries[3u64..4u64],
-        false,
-        @mutable bufs.out_homes[..],
-        0u64,
-        @mutable bufs.out_steps[..]
-    );
-    require_true(zero_owner.status == |execution_preparation|::PREP_ERR_NO_OWNER_GEOMETRY);
+    bufs.act_boundaries[2u64] = make_reached_activation(13u32, 99u8, false, 0u32, 30u32);
+    require_true(run_compute_owner_homes(bufs, 2u64, 3u64).status == |execution_preparation|::PREP_ERR_INVALID_OP_KIND);
+    bufs.act_boundaries[3u64] = make_reached_activation(14u32, |execution_preparation|::ACT_OP_OPEN_LEASE, false, 0u32, 0u32);
+    require_true(run_compute_owner_homes(bufs, 3u64, 4u64).status == |execution_preparation|::PREP_ERR_NO_OWNER_GEOMETRY);
 
     // Bound reach and prepared execution share one scope.
     bufs.cand_positions[0] = 2;
@@ -476,8 +476,8 @@ public machine test_execution_preparation_and_bound_reach(
         adm_source.adapters.selection
     ));
 
-    // Invalid issuer token fails closed.
-    let exec_bad_issuer: |prepared_execution|::PreparedExecutionOutcome = |prepared_execution|::prepared_native_execution_from_binding(
+    // Invalid issuer token and mismatched coverage demands digest fail closed.
+    require_true(|prepared_execution|::prepared_native_execution_from_binding(
         |prepared_execution|::TargetBindingIssuer { token: 0u32 },
         8001u64,
         8000u64,
@@ -486,11 +486,8 @@ public machine test_execution_preparation_and_bound_reach(
         false,
         0u64,
         true
-    );
-    require_true(exec_bad_issuer.status == |prepared_execution|::TBP_ERR_INVALID_ISSUER);
-
-    // Mismatched coverage demands digest rejected.
-    let exec_bad: |prepared_execution|::PreparedExecutionOutcome = |prepared_execution|::prepared_native_execution_from_binding(
+    ).status == |prepared_execution|::TBP_ERR_INVALID_ISSUER);
+    require_true(|prepared_execution|::prepared_native_execution_from_binding(
         |prepared_execution|::STAGE_01_TARGET_BINDING_ISSUER,
         8001u64,
         8000u64,
@@ -499,8 +496,7 @@ public machine test_execution_preparation_and_bound_reach(
         false,
         0u64,
         true
-    );
-    require_true(exec_bad.status == |prepared_execution|::TBP_ERR_COVERAGE_SCOPE_MISMATCH)
+    ).status == |prepared_execution|::TBP_ERR_COVERAGE_SCOPE_MISMATCH);
 }
 
 // Test 4: scalar_demand borrow transport exclusion, argument storage filtering, and checked-borrow referent stripping.
@@ -517,43 +513,20 @@ public machine test_scalar_demand_borrow_transport_and_argument_storage(
     require_true(!|scalar_demand|::transports_borrow_without_inline_storage(|scalar_demand|::SHAPE_OPAQUE_BORROW, 99u8));
     require_true(!|scalar_demand|::transports_borrow_without_inline_storage(|scalar_demand|::SHAPE_PLAIN, |scalar_demand|::ACCESS_SHARED_BORROW));
 
-    bufs.sd_formals[0u64] = |scalar_demand|::StructuralParameterRow {
-        machine_id: 7u32,
-        place_id: 20u32,
-        structural_type_id: 100u32,
-        access: |scalar_demand|::ACCESS_SHARED_BORROW,
-        shape_kind: |scalar_demand|::SHAPE_BORROWED_SLICE
-    };
-    bufs.sd_formals[1u64] = |scalar_demand|::StructuralParameterRow {
-        machine_id: 7u32,
-        place_id: 10u32,
-        structural_type_id: 101u32,
-        access: |scalar_demand|::ACCESS_MUTABLE_BORROW,
-        shape_kind: |scalar_demand|::SHAPE_BORROWED_SLICE
-    };
-    bufs.sd_formals[2u64] = |scalar_demand|::StructuralParameterRow {
-        machine_id: 7u32,
-        place_id: 30u32,
-        structural_type_id: 102u32,
-        access: |scalar_demand|::ACCESS_OWNED,
-        shape_kind: |scalar_demand|::SHAPE_BORROWED_SLICE
-    };
-    bufs.sd_formals[3u64] = |scalar_demand|::StructuralParameterRow {
-        machine_id: 7u32,
-        place_id: 40u32,
-        structural_type_id: 100u32,
-        access: 99u8,
-        shape_kind: |scalar_demand|::SHAPE_BORROWED_SLICE
-    };
-    let bs: |scalar_demand|::DemandCountOutcome = |scalar_demand|::collect_borrowed_slice_places(
+    bufs.sd_formals[0u64] = make_structural_param_row(20u32, 100u32, |scalar_demand|::ACCESS_SHARED_BORROW);
+    bufs.sd_formals[1u64] = make_structural_param_row(10u32, 101u32, |scalar_demand|::ACCESS_MUTABLE_BORROW);
+    bufs.sd_formals[2u64] = make_structural_param_row(30u32, 102u32, |scalar_demand|::ACCESS_OWNED);
+    bufs.sd_formals[3u64] = make_structural_param_row(40u32, 100u32, 99u8);
+    let borrowed: |scalar_demand|::DemandCountOutcome = |scalar_demand|::collect_borrowed_slice_places(
         7u32,
         @bufs.sd_formals[0u64..4u64],
         @mutable bufs.sd_places[..]
     );
-    require_true(bs.status == |scalar_demand|::DEMAND_OK && bs.count == 2u64);
-    require_true(bufs.sd_places[0u64] == 10u32 && bufs.sd_places[1u64] == 20u32);
-    require_true(|scalar_demand|::contains_sorted_u32(@bufs.sd_places[0u64..2u64], 10u32));
-    require_true(!|scalar_demand|::contains_sorted_u32(@bufs.sd_places[0u64..2u64], 30u32));
+    require_true(borrowed.status == |scalar_demand|::DEMAND_OK && borrowed.count == 2u64 && bufs.sd_places[0u64] == 10u32 && bufs.sd_places[1u64] == 20u32);
+    require_true(|scalar_demand|::contains_sorted_u32(@bufs.sd_places[0u64..2u64], 10u32) && !|scalar_demand|::contains_sorted_u32(
+        @bufs.sd_places[0u64..2u64],
+        30u32
+    ));
 
     // Unsorted slice rejected by contains_sorted_u32.
     bufs.sd_places[2u64] = 20u32;
@@ -561,30 +534,15 @@ public machine test_scalar_demand_borrow_transport_and_argument_storage(
     require_true(!|scalar_demand|::contains_sorted_u32(@bufs.sd_places[2u64..4u64], 10u32));
 
     // Direct borrowed slice argument needs no storage; owned or unknown access argument does.
-    let direct_borrow_argument: |scalar_demand|::StructuralArgumentRow = |scalar_demand|::StructuralArgumentRow {
-        place_id: 20u32,
-        path_start: 0u64,
-        path_len: 0u64,
-        access: |scalar_demand|::ACCESS_SHARED_BORROW,
-        is_checked_borrow: false
-    };
-    require_true(!|scalar_demand|::needs_argument_storage(direct_borrow_argument, @bufs.sd_formals[0u64..3u64]));
-    let bad_access_argument: |scalar_demand|::StructuralArgumentRow = |scalar_demand|::StructuralArgumentRow {
-        place_id: 20u32,
-        path_start: 0u64,
-        path_len: 0u64,
-        access: 99u8,
-        is_checked_borrow: false
-    };
-    require_true(|scalar_demand|::needs_argument_storage(bad_access_argument, @bufs.sd_formals[0u64..3u64]));
-    let owned_argument: |scalar_demand|::StructuralArgumentRow = |scalar_demand|::StructuralArgumentRow {
-        place_id: 20u32,
-        path_start: 0u64,
-        path_len: 0u64,
-        access: |scalar_demand|::ACCESS_OWNED,
-        is_checked_borrow: false
-    };
-    require_true(|scalar_demand|::needs_argument_storage(owned_argument, @bufs.sd_formals[0u64..3u64]));
+    require_true(!|scalar_demand|::needs_argument_storage(
+        make_structural_arg_row(20u32, 0u64, 0u64, |scalar_demand|::ACCESS_SHARED_BORROW, false),
+        @bufs.sd_formals[0u64..3u64]
+    ));
+    require_true(|scalar_demand|::needs_argument_storage(make_structural_arg_row(20u32, 0u64, 0u64, 99u8, false), @bufs.sd_formals[0u64..3u64]));
+    require_true(|scalar_demand|::needs_argument_storage(
+        make_structural_arg_row(20u32, 0u64, 0u64, |scalar_demand|::ACCESS_OWNED, false),
+        @bufs.sd_formals[0u64..3u64]
+    ));
 
     // Checked hidden borrow strips trailing Referent segment so caller only needs carrier geometry;
     // unknown access tags are not treated as checked borrows.
@@ -592,40 +550,20 @@ public machine test_scalar_demand_borrow_transport_and_argument_storage(
     bufs.sd_segs[1u64] = |scalar_demand|::SEG_REFERENT;
     bufs.sd_segs[2u64] = |scalar_demand|::SEG_FIELD;
     bufs.sd_segs[3u64] = |scalar_demand|::SEG_REFERENT;
-    bufs.sd_args[0u64] = |scalar_demand|::StructuralArgumentRow {
-        place_id: 40u32,
-        path_start: 2u64,
-        path_len: 2u64,
-        access: |scalar_demand|::ACCESS_SHARED_BORROW,
-        is_checked_borrow: true
-    };
-    bufs.sd_args[1u64] = |scalar_demand|::StructuralArgumentRow {
-        place_id: 40u32,
-        path_start: 2u64,
-        path_len: 2u64,
-        access: 99u8,
-        is_checked_borrow: true
-    };
-    let proj_in: |scalar_demand|::ProjectionUse = |scalar_demand|::ProjectionUse {
+    bufs.sd_args[0u64] = make_structural_arg_row(40u32, 2u64, 2u64, |scalar_demand|::ACCESS_SHARED_BORROW, true);
+    bufs.sd_args[1u64] = make_structural_arg_row(40u32, 2u64, 2u64, 99u8, true);
+    mutable proj: |scalar_demand|::ProjectionUse = |scalar_demand|::ProjectionUse {
         root_place: 40u32,
         path_start: 0u64,
         path_len: 2u64,
         has_field: false
     };
-    let proj_output: |scalar_demand|::ProjectionUse = |scalar_demand|::call_argument_storage(proj_in, @bufs.sd_segs[0u64..4u64], @bufs.sd_args[0u64..1u64]);
-    require_true(proj_output.path_len == 1u64);
-    let proj_bad_acc: |scalar_demand|::ProjectionUse = |scalar_demand|::call_argument_storage(proj_in, @bufs.sd_segs[0u64..4u64], @bufs.sd_args[1u64..2u64]);
-    require_true(proj_bad_acc.path_len == 2u64);
+    require_true(|scalar_demand|::call_argument_storage(proj, @bufs.sd_segs[0u64..4u64], @bufs.sd_args[0u64..1u64]).path_len == 1u64);
+    require_true(|scalar_demand|::call_argument_storage(proj, @bufs.sd_segs[0u64..4u64], @bufs.sd_args[1u64..2u64]).path_len == 2u64);
 
     // If a field is projected past the referent, do not strip.
-    let proj_field: |scalar_demand|::ProjectionUse = |scalar_demand|::ProjectionUse {
-        root_place: 40u32,
-        path_start: 0u64,
-        path_len: 2u64,
-        has_field: true
-    };
-    let proj_kept: |scalar_demand|::ProjectionUse = |scalar_demand|::call_argument_storage(proj_field, @bufs.sd_segs[0u64..4u64], @bufs.sd_args[0u64..1u64]);
-    require_true(proj_kept.path_len == 2u64)
+    proj.has_field = true;
+    require_true(|scalar_demand|::call_argument_storage(proj, @bufs.sd_segs[0u64..4u64], @bufs.sd_args[0u64..1u64]).path_len == 2u64);
 }
 
 // Test 5: scalar_demand application collection, deduplication, and execution scope filtering.
@@ -658,65 +596,23 @@ public machine test_scalar_demand_application_collection_and_scope_filter(
         has_condition: true
     };
 
-    let scoped: |scalar_demand|::DemandCountOutcome = |scalar_demand|::collect_scalar_application_demand(
-        @bufs.emitted_machines[0u64..2u64],
-        true,
-        @bufs.sd_extents[0u64..2u64],
-        @bufs.sd_reads[0u64..3u64],
-        @bufs.sd_catalog[0u64..3u64],
-        @mutable bufs.sd_out_apps[..]
-    );
+    let scoped: |scalar_demand|::DemandCountOutcome = run_collect_scalar_demand(bufs, 0u64, 2u64, true, 8u64);
     require_true(scoped.status == |scalar_demand|::DEMAND_OK && scoped.count == 4u64);
-    require_true(bufs.sd_out_apps[0u64] == 10u64);
-    require_true(bufs.sd_out_apps[1u64] == 15u64);
-    require_true(bufs.sd_out_apps[2u64] == 20u64);
-    require_true(bufs.sd_out_apps[3u64] == 30u64);
+    require_true(bufs.sd_out_apps[0u64] == 10u64 && bufs.sd_out_apps[1u64] == 15u64 && bufs.sd_out_apps[2u64] == 20u64 && bufs.sd_out_apps[3u64] == 30u64);
 
     // Unsorted execution scope fails closed instead of silently dropping reads.
     bufs.emitted_machines[2u64] = 12u32;
     bufs.emitted_machines[3u64] = 7u32;
-    let bad_scope: |scalar_demand|::DemandCountOutcome = |scalar_demand|::collect_scalar_application_demand(
-        @bufs.emitted_machines[2u64..4u64],
-        true,
-        @bufs.sd_extents[0u64..2u64],
-        @bufs.sd_reads[0u64..3u64],
-        @bufs.sd_catalog[0u64..3u64],
-        @mutable bufs.sd_out_apps[..]
-    );
-    require_true(bad_scope.status == |scalar_demand|::DEMAND_ERR_UNSORTED_SCOPE);
+    require_true(run_collect_scalar_demand(bufs, 2u64, 4u64, true, 8u64).status == |scalar_demand|::DEMAND_ERR_UNSORTED_SCOPE);
 
     // Without an execution scope filter, machine 99's read (50) and conditioned catalog entry (60) are included too.
-    let unscoped: |scalar_demand|::DemandCountOutcome = |scalar_demand|::collect_scalar_application_demand(
-        @bufs.emitted_machines[0u64..2u64],
-        false,
-        @bufs.sd_extents[0u64..2u64],
-        @bufs.sd_reads[0u64..3u64],
-        @bufs.sd_catalog[0u64..3u64],
-        @mutable bufs.sd_out_apps[..]
-    );
-    require_true(unscoped.status == |scalar_demand|::DEMAND_OK && unscoped.count == 6u64);
-    require_true(bufs.sd_out_apps[4u64] == 50u64 && bufs.sd_out_apps[5u64] == 60u64);
+    let unscoped: |scalar_demand|::DemandCountOutcome = run_collect_scalar_demand(bufs, 0u64, 2u64, false, 8u64);
+    require_true(unscoped.status == |scalar_demand|::DEMAND_OK && unscoped.count == 6u64 && bufs.sd_out_apps[4u64] == 50u64 && bufs.sd_out_apps[5u64] == 60u64);
 
-    // Compact-on-full: 4 unique apps from 5 inputs fit cleanly into a 4-slot output slice;
-    // a 3-slot slice refuses with DEMAND_ERR_CAPACITY.
-    let tight_ok: |scalar_demand|::DemandCountOutcome = |scalar_demand|::collect_scalar_application_demand(
-        @bufs.emitted_machines[0u64..2u64],
-        true,
-        @bufs.sd_extents[0u64..2u64],
-        @bufs.sd_reads[0u64..3u64],
-        @bufs.sd_catalog[0u64..3u64],
-        @mutable bufs.sd_out_apps[0u64..4u64]
-    );
+    // Compact-on-full: 4 unique apps fit into a 4-slot slice; 3-slot slice refuses with DEMAND_ERR_CAPACITY.
+    let tight_ok: |scalar_demand|::DemandCountOutcome = run_collect_scalar_demand(bufs, 0u64, 2u64, true, 4u64);
     require_true(tight_ok.status == |scalar_demand|::DEMAND_OK && tight_ok.count == 4u64);
-    let tight_error: |scalar_demand|::DemandCountOutcome = |scalar_demand|::collect_scalar_application_demand(
-        @bufs.emitted_machines[0u64..2u64],
-        true,
-        @bufs.sd_extents[0u64..2u64],
-        @bufs.sd_reads[0u64..3u64],
-        @bufs.sd_catalog[0u64..3u64],
-        @mutable bufs.sd_out_apps[0u64..3u64]
-    );
-    require_true(tight_error.status == |scalar_demand|::DEMAND_ERR_CAPACITY)
+    require_true(run_collect_scalar_demand(bufs, 0u64, 2u64, true, 3u64).status == |scalar_demand|::DEMAND_ERR_CAPACITY);
 }
 
 public machine test_entry_reach_and_authority_order(
@@ -729,23 +625,23 @@ public machine test_entry_reach_and_authority_order(
     mutable reached_machines: [u64; 2] = [20u64, 10u64];
     mutable reached_boundaries: [u64; 1] = [500u64];
     let reached_callbacks: [|reach|::ReachedCallback; 0] = [];
-    let reach: |reach|::ExecutionReach = |reach|::finish_reach(@mutable reached_machines[..], @mutable reached_boundaries[..], @reached_callbacks[..]);
-    require_true(|tbpe|::execution_reach_contains_entry(reach, @reached_machines[..], @reached_boundaries[..], 20u64, 500u64));
-    require_true(!|tbpe|::execution_reach_contains_entry(reach, @reached_machines[..], @reached_boundaries[..], 99u64, 500u64));
-    require_true(!|tbpe|::execution_reach_contains_entry(reach, @reached_machines[..], @reached_boundaries[..], 20u64, 501u64));
+    let reach_val: |reach|::ExecutionReach = |reach|::finish_reach(@mutable reached_machines[..], @mutable reached_boundaries[..], @reached_callbacks[..]);
+    require_true(|target_bound_program|::execution_reach_contains_entry(reach_val, @reached_machines[..], @reached_boundaries[..], 20u64, 500u64));
+    require_true(!|target_bound_program|::execution_reach_contains_entry(reach_val, @reached_machines[..], @reached_boundaries[..], 99u64, 500u64));
+    require_true(!|target_bound_program|::execution_reach_contains_entry(reach_val, @reached_machines[..], @reached_boundaries[..], 20u64, 501u64));
 
     // Positive + ordering twin for proposal authority permission sorting.
-    bufs.perm_rows[0] = |prop|::AuthorityPermissionRow {
+    bufs.perm_rows[0] = |native_proposal|::AuthorityPermissionRow {
         service_schema_key: 20u64,
         requirement_key: 1u64,
         permission_bits: 3u32
     };
-    bufs.perm_rows[1] = |prop|::AuthorityPermissionRow {
+    bufs.perm_rows[1] = |native_proposal|::AuthorityPermissionRow {
         service_schema_key: 10u64,
         requirement_key: 5u64,
         permission_bits: 1u32
     };
-    bufs.perm_rows[2] = |prop|::AuthorityPermissionRow {
+    bufs.perm_rows[2] = |native_proposal|::AuthorityPermissionRow {
         service_schema_key: 10u64,
         requirement_key: 2u64,
         permission_bits: 2u32
@@ -768,8 +664,7 @@ public machine test_comparison_scope_and_empty_bindings(
     require_true(|proposal|::prop_validate_comparison_scope(@mods[..], 2u64, @mods[..], 2u64));
     require_true(!|proposal|::prop_validate_comparison_scope(@mods[..], 2u64, @bad_scope[..], 2u64));
 
-    let empty_set: |entry_settlement|::ValidatedEntrySettlement = |entry_settlement|::empty_validated_settlement();
-    require_true(empty_set.checked_terminal_entry == 0u32);
+    require_true(|entry_settlement|::empty_validated_settlement().checked_terminal_entry == 0u32);
     let hosted_pair: |entry_settlement|::PairedCallingPlanCheckInput = |entry_settlement|::PairedCallingPlanCheckInput {
         slot_schema: |entry_settlement|::SCHEMA_HOSTED_APP,
         ..
@@ -778,9 +673,9 @@ public machine test_comparison_scope_and_empty_bindings(
 
     let empty_w: [|execution_preparation|::PreparedWorkerRecord; 0] = [];
     let empty_bnds: [|execution_preparation|::ReachedBoundaryActivation; 0] = [];
-    mutable output_h: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    mutable output_s: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let oh: |execution_preparation|::OwnerHomesOutcome = |execution_preparation|::compute_owner_homes(
+    mutable output_h: [u32; 4];
+    mutable output_s: [u32; 4];
+    let homes: |execution_preparation|::OwnerHomesOutcome = |execution_preparation|::compute_owner_homes(
         @empty_w[..],
         @empty_bnds[..],
         false,
@@ -788,7 +683,7 @@ public machine test_comparison_scope_and_empty_bindings(
         0u64,
         @mutable output_s[..]
     );
-    require_true(oh.status == |execution_preparation|::PREP_OK && oh.homes_len == 0u64);
+    require_true(homes.status == |execution_preparation|::PREP_OK && homes.homes_len == 0u64);
 
     require_true(|scalar_demand|::transports_borrow_without_inline_storage(|scalar_demand|::SHAPE_BORROWED_SLICE, |scalar_demand|::ACCESS_SHARED_BORROW));
     require_true(!|scalar_demand|::transports_borrow_without_inline_storage(|scalar_demand|::SHAPE_BORROWED_SLICE, |scalar_demand|::ACCESS_OWNED));

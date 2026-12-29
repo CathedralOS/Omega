@@ -5,7 +5,7 @@
 use {wire}/hashes/digest_encoder.omg;
 use coverage.omg;
 use opaque_applications.omg;
-use realization.omg as real;
+use realization.omg;
 use boundary_applications.omg;
 
 public data BoundaryAppTestBufs {
@@ -29,34 +29,27 @@ public machine with_boundary_app_bufs<const Test: BoundaryAppTestFn>()
 }
 
 machine require_true(
-    ok: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition ok {
-        true -> pass(),
-        _ -> fail()
-    }
-
-    machine pass() {
-    }
-
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
 }
 
-machine fill32(
+machine fill_digest(
     value: u8
 ) -> [u8; 32] {
-    mutable depth: [u8; 32];
-    go(@mutable depth, value, 0u64);
-    depth
+    mutable digest: [u8; 32];
+    fill_bytes(@mutable digest, value, 0u64);
+    digest
 
-    machine go(
-        depth: @mutable [u8; 32],
+    machine fill_bytes(
+        destination: @mutable [u8; 32],
         value: u8,
         index: u64
     )
@@ -65,17 +58,130 @@ machine fill32(
     {
         match index < 32u64 {
             true -> {
-                depth[index] = value;
-                go(depth, value, index + 1u64)
+                destination[index] = value;
+                fill_bytes(destination, value, index + 1u64)
             },
-            _ -> {}
+            false -> {}
         };
     }
 }
 
 machine sample_terminal(
-) -> |real|::TerminalPsiIdentity {
-    |real|::TerminalPsiIdentity { vocabulary_marker: 1u16, program_fingerprint: fill32(7u8) }
+) -> |realization|::TerminalPsiIdentity {
+    |realization|::TerminalPsiIdentity {
+        vocabulary_marker: 1u16,
+        program_fingerprint: fill_digest(7u8)
+    }
+}
+
+machine make_opaque_application(
+    abi_requirement: |opaque_applications|::TextSpan,
+    abi_declaring_app: |opaque_applications|::TextSpan,
+    requirement_identity: u32,
+    shape_root: u16,
+    commitment_seed: u8
+) -> |opaque_applications|::BoundaryOpaqueRepresentationApplication {
+    |opaque_applications|::BoundaryOpaqueRepresentationApplication {
+        abi_requirement: abi_requirement,
+        abi_declaring_app: abi_declaring_app,
+        requirement_identity: requirement_identity,
+        shape_root: shape_root,
+        application_report_fingerprint: 17u64,
+        selected_application_commitment: fill_digest(commitment_seed)
+    }
+}
+
+machine run_coverage_build(
+    term: |realization|::TerminalPsiIdentity,
+    demands: @[|coverage|::TerminalBoundaryApplicationDemand],
+    demand_ops: @[u64],
+    pool: @[u8],
+    pool_len: u64,
+    reals: @[|realization|::BoundaryApplicationRealizationCompanion],
+    out_refs: @mutable [|coverage|::OperatorApplicationCoverageRef],
+    bufs: @mutable BoundaryAppTestBufs
+) -> u8 {
+    let empty_arguments: [|coverage|::BoundaryApplicationArgument; 0] = [];
+    |coverage|::coverage_build_references_slices(term, demands, demand_ops, @empty_arguments[..], pool, pool_len, @term, reals, out_refs, @mutable bufs.enc)
+}
+
+machine run_coverage_validate(
+    term: |realization|::TerminalPsiIdentity,
+    demands: @[|coverage|::TerminalBoundaryApplicationDemand],
+    demand_ops: @[u64],
+    pool: @[u8],
+    pool_len: u64,
+    reals: @[|realization|::BoundaryApplicationRealizationCompanion],
+    refs: @[|coverage|::OperatorApplicationCoverageRef],
+    bufs: @mutable BoundaryAppTestBufs,
+    expected_term: |realization|::TerminalPsiIdentity
+) -> u8 {
+    let empty_arguments: [|coverage|::BoundaryApplicationArgument; 0] = [];
+    |coverage|::coverage_validate_for_terminal_slices(
+        @term,
+        demands,
+        demand_ops,
+        @empty_arguments[..],
+        pool,
+        pool_len,
+        @term,
+        reals,
+        refs,
+        @mutable bufs.enc,
+        expected_term
+    )
+}
+
+machine run_facade_coverage_build(
+    term: |realization|::TerminalPsiIdentity,
+    demands: @[|coverage|::TerminalBoundaryApplicationDemand],
+    demand_ops: @[u64],
+    args: @[|coverage|::BoundaryApplicationArgument],
+    pool: @[u8],
+    pool_len: u64,
+    reals: @[|realization|::BoundaryApplicationRealizationCompanion],
+    out_refs: @mutable [|coverage|::OperatorApplicationCoverageRef],
+    bufs: @mutable BoundaryAppTestBufs
+) -> u8 {
+    |boundary_applications|::boundary_applications_coverage_build_references_slices(
+        term,
+        demands,
+        demand_ops,
+        args,
+        pool,
+        pool_len,
+        @term,
+        reals,
+        out_refs,
+        @mutable bufs.enc
+    )
+}
+
+machine run_facade_coverage_validate(
+    term: |realization|::TerminalPsiIdentity,
+    demands: @[|coverage|::TerminalBoundaryApplicationDemand],
+    demand_ops: @[u64],
+    args: @[|coverage|::BoundaryApplicationArgument],
+    pool: @[u8],
+    pool_len: u64,
+    reals: @[|realization|::BoundaryApplicationRealizationCompanion],
+    refs: @[|coverage|::OperatorApplicationCoverageRef],
+    bufs: @mutable BoundaryAppTestBufs,
+    expected_term: |realization|::TerminalPsiIdentity
+) -> u8 {
+    |boundary_applications|::boundary_applications_coverage_validate_for_terminal_slices(
+        @term,
+        demands,
+        demand_ops,
+        args,
+        pool,
+        pool_len,
+        @term,
+        reals,
+        refs,
+        @mutable bufs.enc,
+        expected_term
+    )
 }
 
 // Mirrors `opaque_applications::tests::conflicting_opaque_uses_cannot_hide_behind_another_requirement`.
@@ -86,42 +192,21 @@ public machine test_opaque_applications_canonicalize_and_conflict(
     crashes? Trap
 {
     mutable pool: [u8; 64];
-    let r_req: |opaque_applications|::OpaqueTextPushResult = |opaque_applications|::opaque_apps_push_text_slice(@mutable pool[..], 0u64, "service::send");
-    require_true(r_req.ok);
-    let r_app: |opaque_applications|::OpaqueTextPushResult = |opaque_applications|::opaque_apps_push_text_slice(
+    let req_push: |opaque_applications|::OpaqueTextPushResult = |opaque_applications|::opaque_apps_push_text_slice(@mutable pool[..], 0u64, "service::send");
+    require_true(req_push.ok);
+    let app_push: |opaque_applications|::OpaqueTextPushResult = |opaque_applications|::opaque_apps_push_text_slice(
         @mutable pool[..],
-        r_req.next_pool_len,
+        req_push.next_pool_len,
         "service"
     );
-    require_true(r_app.ok);
-    let pool_length: u64 = r_app.next_pool_len;
-    let req: |opaque_applications|::TextSpan = r_req.span;
-    let app: |opaque_applications|::TextSpan = r_app.span;
+    require_true(app_push.ok);
+    let pool_length: u64 = app_push.next_pool_len;
+    let req: |opaque_applications|::TextSpan = req_push.span;
+    let app: |opaque_applications|::TextSpan = app_push.span;
 
-    let first: |opaque_applications|::BoundaryOpaqueRepresentationApplication = |opaque_applications|::BoundaryOpaqueRepresentationApplication {
-        abi_requirement: req,
-        abi_declaring_app: app,
-        requirement_identity: 1u32,
-        shape_root: 4u16,
-        application_report_fingerprint: 17u64,
-        selected_application_commitment: fill32(1u8)
-    };
-    let other: |opaque_applications|::BoundaryOpaqueRepresentationApplication = |opaque_applications|::BoundaryOpaqueRepresentationApplication {
-        abi_requirement: req,
-        abi_declaring_app: app,
-        requirement_identity: 2u32,
-        shape_root: 8u16,
-        application_report_fingerprint: 17u64,
-        selected_application_commitment: fill32(2u8)
-    };
-    let conflict: |opaque_applications|::BoundaryOpaqueRepresentationApplication = |opaque_applications|::BoundaryOpaqueRepresentationApplication {
-        abi_requirement: req,
-        abi_declaring_app: app,
-        requirement_identity: 3u32,
-        shape_root: 4u16,
-        application_report_fingerprint: 17u64,
-        selected_application_commitment: fill32(3u8)
-    };
+    let first: |opaque_applications|::BoundaryOpaqueRepresentationApplication = make_opaque_application(req, app, 1u32, 4u16, 1u8);
+    let other: |opaque_applications|::BoundaryOpaqueRepresentationApplication = make_opaque_application(req, app, 2u32, 8u16, 2u8);
+    let conflict: |opaque_applications|::BoundaryOpaqueRepresentationApplication = make_opaque_application(req, app, 3u32, 4u16, 3u8);
 
     mutable output_rows: [|opaque_applications|::BoundaryOpaqueRepresentationApplication; 4];
     mutable scratch_roots: [u16; 4];
@@ -133,10 +218,8 @@ public machine test_opaque_applications_canonicalize_and_conflict(
         @mutable output_rows[..],
         @mutable scratch_roots[..]
     );
-    require_true(res_ok.status == |opaque_applications|::OPAQUE_OK);
-    require_true(res_ok.count == 2u64);
-    require_true(output_rows[0u64].requirement_identity == 1u32);
-    require_true(output_rows[1u64].requirement_identity == 2u32);
+    require_true(res_ok.status == |opaque_applications|::OPAQUE_OK && res_ok.count == 2u64);
+    require_true(output_rows[0u64].requirement_identity == 1u32 && output_rows[1u64].requirement_identity == 2u32);
 
     let conflict_in: [|opaque_applications|::BoundaryOpaqueRepresentationApplication; 3] = [first, other, conflict];
     let res_conflict: |opaque_applications|::OpaqueCanonicalizeResult = |opaque_applications|::opaque_apps_canonicalize_slices(
@@ -146,19 +229,10 @@ public machine test_opaque_applications_canonicalize_and_conflict(
         @mutable output_rows[..],
         @mutable scratch_roots[..]
     );
-    require_true(res_conflict.status == |opaque_applications|::OPAQUE_ERR_CONFLICT);
-    require_true(res_conflict.count == 0u64);
+    require_true(res_conflict.status == |opaque_applications|::OPAQUE_ERR_CONFLICT && res_conflict.count == 0u64);
 
     // Invalid (empty) ABI requirement is rejected.
-    let bad: |opaque_applications|::BoundaryOpaqueRepresentationApplication = |opaque_applications|::BoundaryOpaqueRepresentationApplication {
-        abi_requirement: |opaque_applications|::TextSpan { start: 0u32, len: 0u32 },
-        abi_declaring_app: app,
-        requirement_identity: 4u32,
-        shape_root: 9u16,
-        application_report_fingerprint: 17u64,
-        selected_application_commitment: fill32(4u8)
-    };
-    let bad_in: [|opaque_applications|::BoundaryOpaqueRepresentationApplication; 1] = [bad];
+    let bad_in: [|opaque_applications|::BoundaryOpaqueRepresentationApplication; 1] = [make_opaque_application(|opaque_applications|::TextSpan { start: 0u32, len: 0u32 }, app, 4u32, 9u16, 4u8)];
     require_true(|opaque_applications|::opaque_apps_canonicalize_slices(
         @pool[..],
         pool_length,
@@ -168,15 +242,10 @@ public machine test_opaque_applications_canonicalize_and_conflict(
     ).status == |opaque_applications|::OPAQUE_ERR_INVALID_ABI);
 
     // Out-of-bounds ABI spans (past pool_len or past pool.length) fail closed with OPAQUE_ERR_INVALID_ABI.
-    let oob_span_row: |opaque_applications|::BoundaryOpaqueRepresentationApplication = |opaque_applications|::BoundaryOpaqueRepresentationApplication {
-        abi_requirement: |opaque_applications|::TextSpan { start: 500u32, len: 4u32 },
-        abi_declaring_app: app,
-        requirement_identity: 5u32,
-        shape_root: 4u16,
-        application_report_fingerprint: 17u64,
-        selected_application_commitment: fill32(5u8)
-    };
-    let oob_in: [|opaque_applications|::BoundaryOpaqueRepresentationApplication; 2] = [first, oob_span_row];
+    let oob_in: [|opaque_applications|::BoundaryOpaqueRepresentationApplication; 2] = [
+        first,
+        make_opaque_application(|opaque_applications|::TextSpan { start: 500u32, len: 4u32 }, app, 5u32, 4u16, 5u8)
+    ];
     let res_oob: |opaque_applications|::OpaqueCanonicalizeResult = |opaque_applications|::opaque_apps_canonicalize_slices(
         @pool[..],
         pool_length,
@@ -186,15 +255,7 @@ public machine test_opaque_applications_canonicalize_and_conflict(
     );
     require_true(res_oob.status == |opaque_applications|::OPAQUE_ERR_INVALID_ABI && res_oob.count == 0u64);
 
-    let past_max_row: |opaque_applications|::BoundaryOpaqueRepresentationApplication = |opaque_applications|::BoundaryOpaqueRepresentationApplication {
-        abi_requirement: req,
-        abi_declaring_app: |opaque_applications|::TextSpan { start: 2048u32, len: 4u32 },
-        requirement_identity: 6u32,
-        shape_root: 4u16,
-        application_report_fingerprint: 17u64,
-        selected_application_commitment: fill32(6u8)
-    };
-    let past_max_in: [|opaque_applications|::BoundaryOpaqueRepresentationApplication; 1] = [past_max_row];
+    let past_max_in: [|opaque_applications|::BoundaryOpaqueRepresentationApplication; 1] = [make_opaque_application(req, |opaque_applications|::TextSpan { start: 2048u32, len: 4u32 }, 6u32, 4u16, 6u8)];
     require_true(|opaque_applications|::opaque_apps_canonicalize_slices(
         @pool[..],
         pool_length,
@@ -211,48 +272,40 @@ public machine test_realization_commitments_and_native_binding(
     satisfies BoundaryApplicationsTests::run
     crashes? Trap
 {
-    let z32: [u8; 32] = fill32(0u8);
-    let ones: [u8; 32] = fill32(1u8);
-    let twos: [u8; 32] = fill32(2u8);
-    let threes: [u8; 32] = fill32(3u8);
+    let zeros: [u8; 32] = fill_digest(0u8);
+    let ones: [u8; 32] = fill_digest(1u8);
+    let twos: [u8; 32] = fill_digest(2u8);
+    let threes: [u8; 32] = fill_digest(3u8);
 
-    // Empty selected-plan digest rejected.
-    let r_ng: |real|::BoundaryApplicationRealization = |real|::realization_nongeneric(6u32, 6u32, ones);
-    let companion_result_0: |real|::CompanionResult = |real|::companion_new(1u64, z32, r_ng);
-    require_true(companion_result_0.status == |real|::REAL_ERR_EMPTY_PLAN);
+    // Empty selected-plan digest and empty specialization commitment rejected.
+    let nongeneric: |realization|::BoundaryApplicationRealization = |realization|::realization_nongeneric(6u32, 6u32, ones);
+    require_true(|realization|::companion_new(1u64, zeros, nongeneric).status == |realization|::REAL_ERR_EMPTY_PLAN);
+    let specialized_bad: |realization|::BoundaryApplicationRealization = |realization|::realization_specialized(6u32, 6u32, 6u32, zeros, ones);
+    require_true(|realization|::companion_new(1u64, ones, specialized_bad).status == |realization|::REAL_ERR_EMPTY_COMMITMENT);
 
-    // Empty specialization commitment rejected.
-    let r_sp_bad: |real|::BoundaryApplicationRealization = |real|::realization_specialized(6u32, 6u32, 6u32, z32, ones);
-    let companion_result_1: |real|::CompanionResult = |real|::companion_new(1u64, ones, r_sp_bad);
-    require_true(companion_result_1.status == |real|::REAL_ERR_EMPTY_COMMITMENT);
-
-    // NativeBinding cannot carry provider-plan custody via `companion_new`.
-    let nb_ok: |real|::CompanionResult = |real|::companion_native_binding(1u64, ones, twos, threes);
-    require_true(nb_ok.status == |real|::REAL_OK && !nb_ok.companion.has_selected_plan);
-    let nb_via_new: |real|::CompanionResult = |real|::companion_new(1u64, ones, nb_ok.companion.realization);
-    require_true(nb_via_new.status == |real|::REAL_ERR_NATIVE_PLAN);
-
-    // NativeBinding with any zero digest is rejected.
-    let nb_bad: |real|::CompanionResult = |real|::companion_native_binding(1u64, ones, z32, threes);
-    require_true(nb_bad.status == |real|::REAL_ERR_EMPTY_COMMITMENT);
+    // NativeBinding cannot carry provider-plan custody via `companion_new`; any zero digest is rejected.
+    let native_ok: |realization|::CompanionResult = |realization|::companion_native_binding(1u64, ones, twos, threes);
+    require_true(native_ok.status == |realization|::REAL_OK && !native_ok.companion.has_selected_plan);
+    require_true(|realization|::companion_new(1u64, ones, native_ok.companion.realization).status == |realization|::REAL_ERR_NATIVE_PLAN);
+    require_true(|realization|::companion_native_binding(1u64, ones, zeros, threes).status == |realization|::REAL_ERR_EMPTY_COMMITMENT);
 
     // Alignment rejects wrong operation set, duplicate demand_ops, and forged zero-commitment companions.
-    let c_ok: |real|::CompanionResult = |real|::companion_new(2u64, ones, r_ng);
-    require_true(c_ok.status == |real|::REAL_OK);
-    mutable real_output: [|real|::BoundaryApplicationRealizationCompanion; 4];
-    let ops: [u64; 1] = [1u64];
-    let comps: [|real|::BoundaryApplicationRealizationCompanion; 1] = [c_ok.companion];
-    require_true(|real|::realizations_new_slices(@ops[..], @comps[..], @mutable real_output[..]) == |real|::REAL_ERR_DEMAND_MISMATCH);
+    let companion_ok: |realization|::CompanionResult = |realization|::companion_new(2u64, ones, nongeneric);
+    require_true(companion_ok.status == |realization|::REAL_OK);
+    mutable real_output: [|realization|::BoundaryApplicationRealizationCompanion; 4];
+    let ops_one: [u64; 1] = [1u64];
+    let comps: [|realization|::BoundaryApplicationRealizationCompanion; 1] = [companion_ok.companion];
+    require_true(|realization|::realizations_new_slices(@ops_one[..], @comps[..], @mutable real_output[..]) == |realization|::REAL_ERR_DEMAND_MISMATCH);
 
-    let dup_operations: [u64; 2] = [2u64, 2u64];
-    let dup_comps: [|real|::BoundaryApplicationRealizationCompanion; 2] = [c_ok.companion, c_ok.companion];
-    require_true(|real|::realizations_new_slices(@dup_operations[..], @dup_comps[..], @mutable real_output[..]) == |real|::REAL_ERR_DEMAND_MISMATCH);
+    let dup_ops: [u64; 2] = [2u64, 2u64];
+    let dup_comps: [|realization|::BoundaryApplicationRealizationCompanion; 2] = [companion_ok.companion, companion_ok.companion];
+    require_true(|realization|::realizations_new_slices(@dup_ops[..], @dup_comps[..], @mutable real_output[..]) == |realization|::REAL_ERR_DEMAND_MISMATCH);
 
-    mutable forged_comp: |real|::BoundaryApplicationRealizationCompanion = c_ok.companion;
-    forged_comp.selected_plan_digest = z32;
-    let ops2: [u64; 1] = [2u64];
-    let forged_comps: [|real|::BoundaryApplicationRealizationCompanion; 1] = [forged_comp];
-    require_true(|real|::realizations_new_slices(@ops2[..], @forged_comps[..], @mutable real_output[..]) == |real|::REAL_ERR_EMPTY_COMMITMENT);
+    mutable forged_comp: |realization|::BoundaryApplicationRealizationCompanion = companion_ok.companion;
+    forged_comp.selected_plan_digest = zeros;
+    let ops_two: [u64; 1] = [2u64];
+    let forged_comps: [|realization|::BoundaryApplicationRealizationCompanion; 1] = [forged_comp];
+    require_true(|realization|::realizations_new_slices(@ops_two[..], @forged_comps[..], @mutable real_output[..]) == |realization|::REAL_ERR_EMPTY_COMMITMENT);
 }
 
 // Mirrors `coverage::tests::{coverage_identity_binds_operation_plan_and_role,
@@ -264,217 +317,109 @@ public machine test_coverage_identities_intrinsics_and_replay(
     satisfies BoundaryApplicationsTests::run
     crashes? Trap
 {
-    let term: |real|::TerminalPsiIdentity = sample_terminal();
-    let r_ng: |real|::BoundaryApplicationRealization = |real|::realization_nongeneric(2u32, 3u32, fill32(3u8));
-    let c_plan1: |real|::CompanionResult = |real|::companion_new(1u64, fill32(1u8), r_ng);
-    let c_plan2: |real|::CompanionResult = |real|::companion_new(1u64, fill32(2u8), r_ng);
-    require_true(c_plan1.status == |real|::REAL_OK && c_plan2.status == |real|::REAL_OK);
+    let term: |realization|::TerminalPsiIdentity = sample_terminal();
+    let nongeneric: |realization|::BoundaryApplicationRealization = |realization|::realization_nongeneric(2u32, 3u32, fill_digest(3u8));
+    let plan_1: |realization|::CompanionResult = |realization|::companion_new(1u64, fill_digest(1u8), nongeneric);
+    let plan_2: |realization|::CompanionResult = |realization|::companion_new(1u64, fill_digest(2u8), nongeneric);
+    require_true(plan_1.status == |realization|::REAL_OK && plan_2.status == |realization|::REAL_OK);
 
     mutable pool: [u8; 64];
-    let ov: |opaque_applications|::OpaqueTextPushResult = |opaque_applications|::opaque_apps_push_text_slice(@mutable pool[..], 0u64, "operator::call()->unit");
-    require_true(ov.ok);
-    let pool_length: u64 = ov.next_pool_len;
+    let overload: |opaque_applications|::OpaqueTextPushResult = |opaque_applications|::opaque_apps_push_text_slice(
+        @mutable pool[..],
+        0u64,
+        "operator::call()->unit"
+    );
+    require_true(overload.ok);
+    let pool_length: u64 = overload.next_pool_len;
     let empty_arguments: [|coverage|::BoundaryApplicationArgument; 0] = [];
-    mutable demand_rows_a: [|coverage|::TerminalBoundaryApplicationDemand; 1] = [|coverage|::TerminalBoundaryApplicationDemand { terminal_operation: 1u64, declaration_identity: 1u32, overload: ov.span, application_kind: |coverage|::APP_EMPTY, args_start: 0u32, args_len: 0u32 }];
+    mutable demand_rows_a: [|coverage|::TerminalBoundaryApplicationDemand; 1] = [|coverage|::TerminalBoundaryApplicationDemand { terminal_operation: 1u64, declaration_identity: 1u32, overload: overload.span, application_kind: |coverage|::APP_EMPTY, args_start: 0u32, args_len: 0u32 }];
     let demand_operations: [u64; 1] = [1u64];
 
-    mutable reals_a: [|real|::BoundaryApplicationRealizationCompanion; 1];
+    mutable reals_a: [|realization|::BoundaryApplicationRealizationCompanion; 1];
     mutable references_a: [|coverage|::OperatorApplicationCoverageRef; 1];
-    let arr1: [|real|::BoundaryApplicationRealizationCompanion; 1] = [c_plan1.companion];
-    require_true(|real|::realizations_new_slices(@demand_operations[..], @arr1[..], @mutable reals_a[..]) == |real|::REAL_OK);
-    require_true(|coverage|::coverage_build_references_slices(
-        term,
-        @demand_rows_a[..],
-        @demand_operations[..],
-        @empty_arguments[..],
-        @pool[..],
-        pool_length,
-        @term,
-        @reals_a[..],
-        @mutable references_a[..],
-        @mutable bufs.enc
-    ) == |coverage|::COV_OK);
-    require_true(|coverage|::coverage_validate_for_terminal_slices(
-        @term,
-        @demand_rows_a[..],
-        @demand_operations[..],
-        @empty_arguments[..],
-        @pool[..],
-        pool_length,
-        @term,
-        @reals_a[..],
-        @references_a[..],
-        @mutable bufs.enc,
-        term
-    ) == |coverage|::COV_OK);
+    let comps_1: [|realization|::BoundaryApplicationRealizationCompanion; 1] = [plan_1.companion];
+    require_true(|realization|::realizations_new_slices(@demand_operations[..], @comps_1[..], @mutable reals_a[..]) == |realization|::REAL_OK);
+    require_true(run_coverage_build(term, @demand_rows_a[..], @demand_operations[..], @pool[..], pool_length, @reals_a[..], @mutable references_a[..], bufs) == |coverage|::COV_OK);
+    require_true(run_coverage_validate(term, @demand_rows_a[..], @demand_operations[..], @pool[..], pool_length, @reals_a[..], @references_a[..], bufs, term) == |coverage|::COV_OK);
 
     mutable demand_rows_b: [|coverage|::TerminalBoundaryApplicationDemand; 1] = demand_rows_a;
-    mutable reals_b: [|real|::BoundaryApplicationRealizationCompanion; 1];
+    mutable reals_b: [|realization|::BoundaryApplicationRealizationCompanion; 1];
     mutable references_b: [|coverage|::OperatorApplicationCoverageRef; 1];
-    let arr2: [|real|::BoundaryApplicationRealizationCompanion; 1] = [c_plan2.companion];
-    require_true(|real|::realizations_new_slices(@demand_operations[..], @arr2[..], @mutable reals_b[..]) == |real|::REAL_OK);
-    require_true(|coverage|::coverage_build_references_slices(
-        term,
-        @demand_rows_b[..],
-        @demand_operations[..],
-        @empty_arguments[..],
-        @pool[..],
-        pool_length,
-        @term,
-        @reals_b[..],
-        @mutable references_b[..],
-        @mutable bufs.enc
-    ) == |coverage|::COV_OK);
-    require_true(!|real|::digest32_eq(@references_a[0u64].coverage, @references_b[0u64].coverage));
+    let comps_2: [|realization|::BoundaryApplicationRealizationCompanion; 1] = [plan_2.companion];
+    require_true(|realization|::realizations_new_slices(@demand_operations[..], @comps_2[..], @mutable reals_b[..]) == |realization|::REAL_OK);
+    require_true(run_coverage_build(term, @demand_rows_b[..], @demand_operations[..], @pool[..], pool_length, @reals_b[..], @mutable references_b[..], bufs) == |coverage|::COV_OK);
+    require_true(!|realization|::digest32_eq(@references_a[0u64].coverage, @references_b[0u64].coverage));
 
     // Tampering with stored coverage reference fails replay.
     references_a[0u64].coverage[0u64] = references_a[0u64].coverage[0u64] ^ 1u8;
-    require_true(|coverage|::coverage_validate_for_terminal_slices(
-        @term,
-        @demand_rows_a[..],
-        @demand_operations[..],
-        @empty_arguments[..],
-        @pool[..],
-        pool_length,
-        @term,
-        @reals_a[..],
-        @references_a[..],
-        @mutable bufs.enc,
-        term
-    ) == |coverage|::COV_ERR_REPLAY_MISMATCH);
+    require_true(run_coverage_validate(term, @demand_rows_a[..], @demand_operations[..], @pool[..], pool_length, @reals_a[..], @references_a[..], bufs, term) == |coverage|::COV_ERR_REPLAY_MISMATCH);
 
     // Unknown application kind, out-of-pool_len overload span, and desynced row/ops fail closed with COV_ERR_INVALID_DATA.
     demand_rows_b[0u64].application_kind = 99u8;
-    require_true(|coverage|::coverage_build_references_slices(
-        term,
-        @demand_rows_b[..],
-        @demand_operations[..],
-        @empty_arguments[..],
-        @pool[..],
-        pool_length,
-        @term,
-        @reals_b[..],
-        @mutable references_b[..],
-        @mutable bufs.enc
-    ) == |coverage|::COV_ERR_INVALID_DATA);
-    require_true(|coverage|::coverage_validate_for_terminal_slices(
-        @term,
-        @demand_rows_b[..],
-        @demand_operations[..],
-        @empty_arguments[..],
-        @pool[..],
-        pool_length,
-        @term,
-        @reals_b[..],
-        @references_b[..],
-        @mutable bufs.enc,
-        term
-    ) == |coverage|::COV_ERR_INVALID_DATA);
+    require_true(run_coverage_build(term, @demand_rows_b[..], @demand_operations[..], @pool[..], pool_length, @reals_b[..], @mutable references_b[..], bufs) == |coverage|::COV_ERR_INVALID_DATA);
+    require_true(run_coverage_validate(term, @demand_rows_b[..], @demand_operations[..], @pool[..], pool_length, @reals_b[..], @references_b[..], bufs, term) == |coverage|::COV_ERR_INVALID_DATA);
     demand_rows_b[0u64].application_kind = |coverage|::APP_EMPTY;
+
     let saved_overload: |opaque_applications|::TextSpan = demand_rows_b[0u64].overload;
     demand_rows_b[0u64].overload = |opaque_applications|::TextSpan { start: 100u32, len: 4u32 };
-    require_true(|coverage|::coverage_build_references_slices(
-        term,
-        @demand_rows_b[..],
-        @demand_operations[..],
-        @empty_arguments[..],
-        @pool[..],
-        pool_length,
-        @term,
-        @reals_b[..],
-        @mutable references_b[..],
-        @mutable bufs.enc
-    ) == |coverage|::COV_ERR_INVALID_DATA);
+    require_true(run_coverage_build(term, @demand_rows_b[..], @demand_operations[..], @pool[..], pool_length, @reals_b[..], @mutable references_b[..], bufs) == |coverage|::COV_ERR_INVALID_DATA);
     demand_rows_b[0u64].overload = saved_overload;
+
     demand_rows_b[0u64].terminal_operation = 99u64;
-    require_true(|coverage|::coverage_build_references_slices(
-        term,
-        @demand_rows_b[..],
-        @demand_operations[..],
-        @empty_arguments[..],
-        @pool[..],
-        pool_length,
-        @term,
-        @reals_b[..],
-        @mutable references_b[..],
-        @mutable bufs.enc
-    ) == |coverage|::COV_ERR_INVALID_DATA);
+    require_true(run_coverage_build(term, @demand_rows_b[..], @demand_operations[..], @pool[..], pool_length, @reals_b[..], @mutable references_b[..], bufs) == |coverage|::COV_ERR_INVALID_DATA);
     demand_rows_b[0u64].terminal_operation = 1u64;
 
     // Exhausted text pool refuses further appends rather than returning an empty span.
     let pool_capacity: u64 = pool.length;
-    let ov_overflow: |opaque_applications|::OpaqueTextPushResult = |opaque_applications|::opaque_apps_push_text_slice(@mutable pool[..], pool_capacity, "x");
-    require_true(!ov_overflow.ok);
+    require_true(!|opaque_applications|::opaque_apps_push_text_slice(@mutable pool[..], pool_capacity, "x").ok);
 
     // Distinct compiler intrinsics yield distinct coverage digests.
     let intr_a_bytes: [u8; 8] = [1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     let intr_b_bytes: [u8; 8] = [18u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    let c_intr_a: |real|::CompanionResult = |real|::companion_new(1u64, fill32(1u8), |real|::realization_intrinsic(@intr_a_bytes[..]));
-    let c_intr_b: |real|::CompanionResult = |real|::companion_new(1u64, fill32(1u8), |real|::realization_intrinsic(@intr_b_bytes[..]));
-    require_true(c_intr_a.status == |real|::REAL_OK && c_intr_b.status == |real|::REAL_OK);
-    let d_intr_a: [u8; 32] = |coverage|::coverage_identity_slices(
+    let intr_a: |realization|::CompanionResult = |realization|::companion_new(1u64, fill_digest(1u8), |realization|::realization_intrinsic(@intr_a_bytes[..]));
+    let intr_b: |realization|::CompanionResult = |realization|::companion_new(1u64, fill_digest(1u8), |realization|::realization_intrinsic(@intr_b_bytes[..]));
+    require_true(intr_a.status == |realization|::REAL_OK && intr_b.status == |realization|::REAL_OK);
+    let digest_a: [u8; 32] = |coverage|::coverage_identity_slices(
         @mutable bufs.enc,
         term,
         @demand_rows_a[0u64],
         @empty_arguments[..],
         @pool[..],
-        @c_intr_a.companion
+        @intr_a.companion
     );
-    let d_intr_b: [u8; 32] = |coverage|::coverage_identity_slices(
+    let digest_b: [u8; 32] = |coverage|::coverage_identity_slices(
         @mutable bufs.enc,
         term,
         @demand_rows_a[0u64],
         @empty_arguments[..],
         @pool[..],
-        @c_intr_b.companion
+        @intr_b.companion
     );
-    require_true(!|real|::digest32_eq(@d_intr_a, @d_intr_b));
+    require_true(!|realization|::digest32_eq(@digest_a, @digest_b));
 
     // Exact empty coverage validates for the matching terminal and rejects a different terminal.
     let empty_demands: [|coverage|::TerminalBoundaryApplicationDemand; 0] = [];
     let empty_operations: [u64; 0] = [];
-    let empty_comps: [|real|::BoundaryApplicationRealizationCompanion; 0] = [];
-    mutable empty_reals: [|real|::BoundaryApplicationRealizationCompanion; 0];
+    let empty_comps: [|realization|::BoundaryApplicationRealizationCompanion; 0] = [];
+    mutable empty_reals: [|realization|::BoundaryApplicationRealizationCompanion; 0];
     mutable empty_references: [|coverage|::OperatorApplicationCoverageRef; 0];
-    require_true(|real|::realizations_new_slices(@empty_operations[..], @empty_comps[..], @mutable empty_reals[..]) == |real|::REAL_OK);
-    require_true(|coverage|::coverage_build_references_slices(
+    require_true(|realization|::realizations_new_slices(@empty_operations[..], @empty_comps[..], @mutable empty_reals[..]) == |realization|::REAL_OK);
+    require_true(run_coverage_build(term, @empty_demands[..], @empty_operations[..], @pool[..], 0u64, @empty_reals[..], @mutable empty_references[..], bufs) == |coverage|::COV_OK);
+    require_true(run_coverage_validate(term, @empty_demands[..], @empty_operations[..], @pool[..], 0u64, @empty_reals[..], @empty_references[..], bufs, term) == |coverage|::COV_OK);
+
+    let other_term: |realization|::TerminalPsiIdentity = |realization|::TerminalPsiIdentity {
+        vocabulary_marker: 2u16,
+        program_fingerprint: fill_digest(7u8)
+    };
+    require_true(run_coverage_validate(
         term,
         @empty_demands[..],
         @empty_operations[..],
-        @empty_arguments[..],
         @pool[..],
         0u64,
-        @term,
-        @empty_reals[..],
-        @mutable empty_references[..],
-        @mutable bufs.enc
-    ) == |coverage|::COV_OK);
-    require_true(|coverage|::coverage_validate_for_terminal_slices(
-        @term,
-        @empty_demands[..],
-        @empty_operations[..],
-        @empty_arguments[..],
-        @pool[..],
-        0u64,
-        @term,
         @empty_reals[..],
         @empty_references[..],
-        @mutable bufs.enc,
-        term
-    ) == |coverage|::COV_OK);
-
-    let other_term: |real|::TerminalPsiIdentity = |real|::TerminalPsiIdentity { vocabulary_marker: 2u16, program_fingerprint: fill32(7u8) };
-    require_true(|coverage|::coverage_validate_for_terminal_slices(
-        @term,
-        @empty_demands[..],
-        @empty_operations[..],
-        @empty_arguments[..],
-        @pool[..],
-        0u64,
-        @term,
-        @empty_reals[..],
-        @empty_references[..],
-        @mutable bufs.enc,
+        bufs,
         other_term
     ) == |coverage|::COV_ERR_TERMINAL_MISMATCH);
 }
@@ -485,58 +430,55 @@ public machine test_wired_boundary_applications_entrypoints(
     satisfies BoundaryApplicationsTests::run
     crashes? Trap
 {
-    mutable zero_d: [u8; 32];
-    mutable nz_d: [u8; 32];
-    nz_d[0u64] = 1u8;
-    require_true(!|boundary_applications|::boundary_applications_digest32_is_nonzero(@zero_d));
-    require_true(|boundary_applications|::boundary_applications_digest32_is_nonzero(@nz_d));
+    mutable zero_digest: [u8; 32];
+    mutable nonzero_digest: [u8; 32];
+    nonzero_digest[0u64] = 1u8;
+    require_true(!|boundary_applications|::boundary_applications_digest32_is_nonzero(@zero_digest));
+    require_true(|boundary_applications|::boundary_applications_digest32_is_nonzero(@nonzero_digest));
 
-    let term: |real|::TerminalPsiIdentity = |real|::TerminalPsiIdentity { vocabulary_marker: 1u16, program_fingerprint: nz_d };
-    let other: |real|::TerminalPsiIdentity = |real|::TerminalPsiIdentity { vocabulary_marker: 2u16, program_fingerprint: nz_d };
+    let term: |realization|::TerminalPsiIdentity = |realization|::TerminalPsiIdentity { vocabulary_marker: 1u16, program_fingerprint: nonzero_digest };
+    let other: |realization|::TerminalPsiIdentity = |realization|::TerminalPsiIdentity { vocabulary_marker: 2u16, program_fingerprint: nonzero_digest };
     let empty_demands: [|coverage|::TerminalBoundaryApplicationDemand; 0] = [];
     let empty_operations: [u64; 0] = [];
     let empty_arguments: [|coverage|::BoundaryApplicationArgument; 0] = [];
     let empty_pool: [u8; 0] = [];
-    let empty_comps: [|real|::BoundaryApplicationRealizationCompanion; 0] = [];
-    mutable empty_reals: [|real|::BoundaryApplicationRealizationCompanion; 0];
+    let empty_comps: [|realization|::BoundaryApplicationRealizationCompanion; 0] = [];
+    mutable empty_reals: [|realization|::BoundaryApplicationRealizationCompanion; 0];
     mutable empty_references: [|coverage|::OperatorApplicationCoverageRef; 0];
-    require_true(|boundary_applications|::boundary_applications_realizations_new_slices(@empty_operations[..], @empty_comps[..], @mutable empty_reals[..]) == |real|::REAL_OK);
-    require_true(|boundary_applications|::boundary_applications_coverage_build_references_slices(
+    require_true(|boundary_applications|::boundary_applications_realizations_new_slices(@empty_operations[..], @empty_comps[..], @mutable empty_reals[..]) == |realization|::REAL_OK);
+    require_true(run_facade_coverage_build(
         term,
         @empty_demands[..],
         @empty_operations[..],
         @empty_arguments[..],
         @empty_pool[..],
         0u64,
-        @term,
         @empty_reals[..],
         @mutable empty_references[..],
-        @mutable bufs.enc
+        bufs
     ) == |coverage|::COV_OK);
-    require_true(|boundary_applications|::boundary_applications_coverage_validate_for_terminal_slices(
-        @term,
+    require_true(run_facade_coverage_validate(
+        term,
         @empty_demands[..],
         @empty_operations[..],
         @empty_arguments[..],
         @empty_pool[..],
         0u64,
-        @term,
         @empty_reals[..],
         @empty_references[..],
-        @mutable bufs.enc,
+        bufs,
         term
     ) == |coverage|::COV_OK);
-    require_true(|boundary_applications|::boundary_applications_coverage_validate_for_terminal_slices(
-        @term,
+    require_true(run_facade_coverage_validate(
+        term,
         @empty_demands[..],
         @empty_operations[..],
         @empty_arguments[..],
         @empty_pool[..],
         0u64,
-        @term,
         @empty_reals[..],
         @empty_references[..],
-        @mutable bufs.enc,
+        bufs,
         other
     ) == |coverage|::COV_ERR_TERMINAL_MISMATCH);
 }
@@ -549,27 +491,30 @@ public machine test_unbounded_boundary_applications_slices_above_caps(
 {
     // 1. Opaque applications: 48 rows (> OPAQUE_MAX_ROWS = 32) in a single ABI chunk + duplicate + conflict + undersized scratch.
     mutable opaque_pool: [u8; 128];
-    let r_req: |opaque_applications|::OpaqueTextPushResult = |opaque_applications|::opaque_apps_push_text_slice(@mutable opaque_pool[..], 0u64, "service::bulk");
-    require_true(r_req.ok);
-    let r_app: |opaque_applications|::OpaqueTextPushResult = |opaque_applications|::opaque_apps_push_text_slice(
+    let req_push: |opaque_applications|::OpaqueTextPushResult = |opaque_applications|::opaque_apps_push_text_slice(
         @mutable opaque_pool[..],
-        r_req.next_pool_len,
+        0u64,
+        "service::bulk"
+    );
+    require_true(req_push.ok);
+    let app_push: |opaque_applications|::OpaqueTextPushResult = |opaque_applications|::opaque_apps_push_text_slice(
+        @mutable opaque_pool[..],
+        req_push.next_pool_len,
         "service"
     );
-    require_true(r_app.ok);
+    require_true(app_push.ok);
 
     mutable opaque_in: [|opaque_applications|::BoundaryOpaqueRepresentationApplication; 49];
     mutable opaque_output: [|opaque_applications|::BoundaryOpaqueRepresentationApplication; 49];
     mutable scratch_roots: [u16; 49];
     mutable small_roots: [u16; 16];
-    fill_opaque_rows(@mutable opaque_in[..], r_req.span, r_app.span, 0u64);
-    // Reverse order plus one exact duplicate of row 0 at index 48.
+    fill_opaque_rows(@mutable opaque_in[..], req_push.span, app_push.span, 0u64);
     opaque_in[48u64] = opaque_in[0u64];
 
     // Undersized scratch_roots fails closed with OPAQUE_ERR_CAPACITY for >32-row ABI chunk.
     let res_small_scratch: |opaque_applications|::OpaqueCanonicalizeResult = |boundary_applications|::boundary_applications_opaque_apps_canonicalize_slices(
         @opaque_pool[..],
-        r_app.next_pool_len,
+        app_push.next_pool_len,
         @opaque_in[..],
         @mutable opaque_output[..],
         @mutable small_roots[..]
@@ -579,7 +524,7 @@ public machine test_unbounded_boundary_applications_slices_above_caps(
     // Full scratch_roots sorts, deduplicates 49 -> 48, and accepts distinct shape roots.
     let res_ok: |opaque_applications|::OpaqueCanonicalizeResult = |boundary_applications|::boundary_applications_opaque_apps_canonicalize_slices(
         @opaque_pool[..],
-        r_app.next_pool_len,
+        app_push.next_pool_len,
         @opaque_in[..],
         @mutable opaque_output[..],
         @mutable scratch_roots[..]
@@ -589,10 +534,10 @@ public machine test_unbounded_boundary_applications_slices_above_caps(
 
     // Conflicting shape_root in >32-row chunk fails closed with OPAQUE_ERR_CONFLICT.
     opaque_in[48u64].requirement_identity = 999u32;
-    opaque_in[48u64].selected_application_commitment = fill32(9u8);
+    opaque_in[48u64].selected_application_commitment = fill_digest(9u8);
     let res_conflict: |opaque_applications|::OpaqueCanonicalizeResult = |boundary_applications|::boundary_applications_opaque_apps_canonicalize_slices(
         @opaque_pool[..],
-        r_app.next_pool_len,
+        app_push.next_pool_len,
         @opaque_in[..],
         @mutable opaque_output[..],
         @mutable scratch_roots[..]
@@ -600,82 +545,85 @@ public machine test_unbounded_boundary_applications_slices_above_caps(
     require_true(res_conflict.status == |opaque_applications|::OPAQUE_ERR_CONFLICT && res_conflict.count == 0u64);
 
     // 2. Realizations & coverage: 48 demands (> 32) and 72 arguments (> 64) with reversed companions.
-    let term: |real|::TerminalPsiIdentity = sample_terminal();
+    let term: |realization|::TerminalPsiIdentity = sample_terminal();
     mutable cov_pool: [u8; 256];
-    let ov: |opaque_applications|::OpaqueTextPushResult = |opaque_applications|::opaque_apps_push_text_slice(
+    let overload: |opaque_applications|::OpaqueTextPushResult = |opaque_applications|::opaque_apps_push_text_slice(
         @mutable cov_pool[..],
         0u64,
         "operator::bulk()->unit"
     );
-    require_true(ov.ok);
-    let vt: |opaque_applications|::OpaqueTextPushResult = |opaque_applications|::opaque_apps_push_text_slice(@mutable cov_pool[..], ov.next_pool_len, "u64");
-    require_true(vt.ok);
-    let ve: |opaque_applications|::OpaqueTextPushResult = |opaque_applications|::opaque_apps_push_text_slice(@mutable cov_pool[..], vt.next_pool_len, "42");
-    require_true(ve.ok);
+    require_true(overload.ok);
+    let value_type: |opaque_applications|::OpaqueTextPushResult = |opaque_applications|::opaque_apps_push_text_slice(
+        @mutable cov_pool[..],
+        overload.next_pool_len,
+        "u64"
+    );
+    require_true(value_type.ok);
+    let value_encoding: |opaque_applications|::OpaqueTextPushResult = |opaque_applications|::opaque_apps_push_text_slice(
+        @mutable cov_pool[..],
+        value_type.next_pool_len,
+        "42"
+    );
+    require_true(value_encoding.ok);
 
     mutable demand_rows: [|coverage|::TerminalBoundaryApplicationDemand; 48];
     mutable demand_ops: [u64; 48];
     mutable args: [|coverage|::BoundaryApplicationArgument; 72];
-    mutable comps_in: [|real|::BoundaryApplicationRealizationCompanion; 48];
-    mutable comps_output: [|real|::BoundaryApplicationRealizationCompanion; 48];
+    mutable comps_in: [|realization|::BoundaryApplicationRealizationCompanion; 48];
+    mutable comps_output: [|realization|::BoundaryApplicationRealizationCompanion; 48];
     mutable references_output: [|coverage|::OperatorApplicationCoverageRef; 48];
     mutable references_small: [|coverage|::OperatorApplicationCoverageRef; 16];
 
-    fill_bulk_args(@mutable args[..], vt.span, ve.span, 0u64);
-    fill_bulk_demands_and_companions(@mutable demand_rows[..], @mutable demand_ops[..], @mutable comps_in[..], ov.span, 0u64);
+    fill_bulk_args(@mutable args[..], value_type.span, value_encoding.span, 0u64);
+    fill_bulk_demands_and_companions(@mutable demand_rows[..], @mutable demand_ops[..], @mutable comps_in[..], overload.span, 0u64);
 
     // Undersized realizations output fails closed with REAL_ERR_CAPACITY.
-    require_true(|boundary_applications|::boundary_applications_realizations_new_slices(@demand_ops[..], @comps_in[..], @mutable comps_output[0u64..16u64]) == |real|::REAL_ERR_CAPACITY);
-    require_true(|boundary_applications|::boundary_applications_realizations_new_slices(@demand_ops[..], @comps_in[..], @mutable comps_output[..]) == |real|::REAL_OK);
+    require_true(|boundary_applications|::boundary_applications_realizations_new_slices(@demand_ops[..], @comps_in[..], @mutable comps_output[0u64..16u64]) == |realization|::REAL_ERR_CAPACITY);
+    require_true(|boundary_applications|::boundary_applications_realizations_new_slices(@demand_ops[..], @comps_in[..], @mutable comps_output[..]) == |realization|::REAL_OK);
     require_true(comps_output[0u64].terminal_operation == 1u64 && comps_output[47u64].terminal_operation == 48u64);
 
-    // Undersized coverage output fails closed with COV_ERR_CAPACITY.
-    require_true(|boundary_applications|::boundary_applications_coverage_build_references_slices(
+    // Undersized coverage output fails closed; full build and streaming replay validation pass.
+    require_true(run_facade_coverage_build(
         term,
         @demand_rows[..],
         @demand_ops[..],
         @args[..],
         @cov_pool[..],
-        ve.next_pool_len,
-        @term,
+        value_encoding.next_pool_len,
         @comps_output[..],
         @mutable references_small[..],
-        @mutable bufs.enc
+        bufs
     ) == |coverage|::COV_ERR_CAPACITY);
-
-    // Full unbounded coverage build and streaming replay validation pass.
-    require_true(|boundary_applications|::boundary_applications_coverage_build_references_slices(
+    require_true(run_facade_coverage_build(
         term,
         @demand_rows[..],
         @demand_ops[..],
         @args[..],
         @cov_pool[..],
-        ve.next_pool_len,
-        @term,
+        value_encoding.next_pool_len,
         @comps_output[..],
         @mutable references_output[..],
-        @mutable bufs.enc
+        bufs
     ) == |coverage|::COV_OK);
-    require_true(|boundary_applications|::boundary_applications_coverage_validate_for_terminal_slices(
-        @term,
+    require_true(run_facade_coverage_validate(
+        term,
         @demand_rows[..],
         @demand_ops[..],
         @args[..],
         @cov_pool[..],
-        ve.next_pool_len,
-        @term,
+        value_encoding.next_pool_len,
         @comps_output[..],
         @references_output[..],
-        @mutable bufs.enc,
+        bufs,
         term
     ) == |coverage|::COV_OK);
-    require_true(|boundary_applications|::boundary_applications_realizations_validate_for_demands_slices(@term, @comps_output[..], @term, @demand_ops[..]) == |real|::REAL_OK);
+    require_true(|boundary_applications|::boundary_applications_realizations_validate_for_demands_slices(@term, @comps_output[..], @term, @demand_ops[..]) == |realization|::REAL_OK);
     require_true(|boundary_applications|::boundary_applications_realizations_validate_for_demands_slices(
         @term,
         @comps_output[0u64..47u64],
         @term,
         @demand_ops[..]
-    ) == |real|::REAL_ERR_DEMAND_MISMATCH);
+    ) == |realization|::REAL_ERR_DEMAND_MISMATCH);
     let cov_id0: [u8; 32] = |boundary_applications|::boundary_applications_coverage_identity_slices(
         @mutable bufs.enc,
         term,
@@ -684,21 +632,20 @@ public machine test_unbounded_boundary_applications_slices_above_caps(
         @cov_pool[..],
         @comps_output[0u64]
     );
-    require_true(|real|::digest32_eq(@cov_id0, @references_output[0u64].coverage));
+    require_true(|realization|::digest32_eq(@cov_id0, @references_output[0u64].coverage));
 
     // Tampering with the 48th reference fails replay.
     references_output[47u64].coverage[0u64] = references_output[47u64].coverage[0u64] ^ 1u8;
-    require_true(|boundary_applications|::boundary_applications_coverage_validate_for_terminal_slices(
-        @term,
+    require_true(run_facade_coverage_validate(
+        term,
         @demand_rows[..],
         @demand_ops[..],
         @args[..],
         @cov_pool[..],
-        ve.next_pool_len,
-        @term,
+        value_encoding.next_pool_len,
         @comps_output[..],
         @references_output[..],
-        @mutable bufs.enc,
+        bufs,
         term
     ) == |coverage|::COV_ERR_REPLAY_MISMATCH);
 
@@ -713,25 +660,17 @@ public machine test_unbounded_boundary_applications_slices_above_caps(
     {
         match index < 48u64 {
             true -> {
-                let rev: u64 = 48u64 - index;
-                rows[index] = |opaque_applications|::BoundaryOpaqueRepresentationApplication {
-                    abi_requirement: req,
-                    abi_declaring_app: app,
-                    requirement_identity: rev as u32,
-                    shape_root: (100u64 - index) as u16,
-                    application_report_fingerprint: 17u64,
-                    selected_application_commitment: fill32(1u8)
-                };
+                rows[index] = make_opaque_application(req, app, (48u64 - index) as u32, (100u64 - index) as u16, 1u8);
                 fill_opaque_rows(rows, req, app, index + 1u64)
             },
-            _ -> {}
+            false -> {}
         };
     }
 
     machine fill_bulk_args(
         arguments: @mutable [|coverage|::BoundaryApplicationArgument],
-        vt: |opaque_applications|::TextSpan,
-        ve: |opaque_applications|::TextSpan,
+        value_type: |opaque_applications|::TextSpan,
+        value_encoding: |opaque_applications|::TextSpan,
         index: u64
     )
         requires index <= 72u64 && 72u64 <= arguments.length
@@ -745,29 +684,28 @@ public machine test_unbounded_boundary_applications_slices_above_caps(
                             kind: |coverage|::ARG_TYPE,
                             binder_ordinal: index as u32,
                             type_or_carrier_identity: (index + 1u64) as u32,
-                            value_type: |opaque_applications|::TextSpan { start: 0u32, len: 0u32 },
-                            value_encoding: |opaque_applications|::TextSpan { start: 0u32, len: 0u32 }
+                            ..
                         },
-                    _ ->
+                    false ->
                         |coverage|::BoundaryApplicationArgument {
                             kind: |coverage|::ARG_CONST,
                             binder_ordinal: index as u32,
                             type_or_carrier_identity: (index + 1u64) as u32,
-                            value_type: vt,
-                            value_encoding: ve
+                            value_type: value_type,
+                            value_encoding: value_encoding
                         }
                 };
-                fill_bulk_args(arguments, vt, ve, index + 1u64)
+                fill_bulk_args(arguments, value_type, value_encoding, index + 1u64)
             },
-            _ -> {}
+            false -> {}
         };
     }
 
     machine fill_bulk_demands_and_companions(
         demand_rows: @mutable [|coverage|::TerminalBoundaryApplicationDemand],
         demand_operations: @mutable [u64],
-        comps_in: @mutable [|real|::BoundaryApplicationRealizationCompanion],
-        ov: |opaque_applications|::TextSpan,
+        comps_in: @mutable [|realization|::BoundaryApplicationRealizationCompanion],
+        overload: |opaque_applications|::TextSpan,
         index: u64
     )
         requires index <= 48u64 && 48u64 <= demand_rows.length && 48u64 <= demand_operations.length && 48u64 <= comps_in.length
@@ -782,26 +720,29 @@ public machine test_unbounded_boundary_applications_slices_above_caps(
                 demand_rows[index] = |coverage|::TerminalBoundaryApplicationDemand {
                     terminal_operation: operation,
                     declaration_identity: operation as u32,
-                    overload: ov,
+                    overload: overload,
                     application_kind: match has_exact_arguments {
                         true -> |coverage|::APP_EXACT,
-                        _ -> |coverage|::APP_EMPTY
+                        false -> |coverage|::APP_EMPTY
                     },
                     args_start: match has_exact_arguments {
                         true -> (index * 2u64) as u32,
-                        _ -> 0u32
+                        false -> 0u32
                     },
                     args_len: match has_exact_arguments {
                         true -> 2u32,
-                        _ -> 0u32
+                        false -> 0u32
                     }
                 };
-                let r_ng: |real|::BoundaryApplicationRealization = |real|::realization_nongeneric(rev_operation as u32, rev_operation as u32, fill32(3u8));
-                let c_res: |real|::CompanionResult = |real|::companion_new(rev_operation, fill32(1u8), r_ng);
-                comps_in[index] = c_res.companion;
-                fill_bulk_demands_and_companions(demand_rows, demand_operations, comps_in, ov, index + 1u64)
+                let nongeneric: |realization|::BoundaryApplicationRealization = |realization|::realization_nongeneric(
+                    rev_operation as u32,
+                    rev_operation as u32,
+                    fill_digest(3u8)
+                );
+                comps_in[index] = |realization|::companion_new(rev_operation, fill_digest(1u8), nongeneric).companion;
+                fill_bulk_demands_and_companions(demand_rows, demand_operations, comps_in, overload, index + 1u64)
             },
-            _ -> {}
+            false -> {}
         };
     }
 }
