@@ -167,11 +167,19 @@ public machine enclosing_generic_owner(
                 ).count > 0u32;
                 match has_own_generics {
                     true -> current_symbol,
-                    false ->
-                        match |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1u64) == |resolved_syntax_side_table|::KIND_STATE {
-                            true -> walk_owner(resolved, |resolved_syntax_side_table|::symbol_parent_get(resolved, symbol_id - 1u64), remaining_steps - 1u64),
+                    false -> {
+                        let parent_symbol: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, symbol_id - 1u64);
+                        let parent_id: u64 = parent_symbol as u64;
+                        let parent_is_trait_or_conf: bool8 = parent_id > 0u64 && parent_id <= |resolved_syntax_side_table|::MAX_SYMBOLS && parent_id <= (resolved.symbol_count as u64)
+                            && (|resolved_syntax_side_table|::symbol_kind_get(resolved, parent_id - 1u64) == |resolved_syntax_side_table|::KIND_TRAIT
+                            || |resolved_syntax_side_table|::symbol_kind_get(resolved, parent_id - 1u64) == |resolved_syntax_side_table|::KIND_CONFORMANCE);
+                        match |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1u64) == |resolved_syntax_side_table|::KIND_STATE
+                                || (|resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1u64) == |resolved_syntax_side_table|::KIND_MACHINE
+                                && parent_is_trait_or_conf) {
+                            true -> walk_owner(resolved, parent_symbol, remaining_steps - 1u64),
                             false -> |resolved_syntax_side_table|::SYMBOL_NONE
                         }
+                    }
                 }
             }
         };
@@ -207,7 +215,7 @@ public machine static_structure(
 ) -> u32 {
     let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, supplied);
     let outcome: u32 = match {
-        enclosing_generic_owner(resolved, caller) != |resolved_syntax_side_table|::SYMBOL_NONE && (kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || kind == |typed_syntax_side_table|::TY_KIND_ARRAY || kind == |typed_syntax_side_table|::TY_KIND_ATOMIC || kind == |typed_syntax_side_table|::TY_KIND_REFERENCE || kind == |typed_syntax_side_table|::TY_KIND_SLICE) ->
+        enclosing_generic_owner(resolved, caller) != |resolved_syntax_side_table|::SYMBOL_NONE && (kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || kind == |typed_syntax_side_table|::TY_KIND_ARRAY || kind == |typed_syntax_side_table|::TY_KIND_ATOMIC || kind == |typed_syntax_side_table|::TY_KIND_REFERENCE || kind == |typed_syntax_side_table|::TY_KIND_SLICE || kind == |typed_syntax_side_table|::TY_KIND_POLICY_INTEGER) ->
             supplied,
         _ -> |typed_syntax_side_table|::structured_argument(resolved, @typed.pool, supplied)
     };

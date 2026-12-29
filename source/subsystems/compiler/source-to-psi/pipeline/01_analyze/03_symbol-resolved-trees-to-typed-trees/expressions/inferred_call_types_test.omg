@@ -597,3 +597,112 @@ machine apply(
     let arguments: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan { start: start, count: 3 };
     |inference|::complete_arguments(tables, resolved, owner, parameters, signature, 0, 0, arguments, typed)
 }
+
+// Positive and fail-closed negative twins for inferring const u64 array
+// extents (`[u8; Count]` matched against `[u8; 4]`) and closed structured
+// arguments (`TY_KIND_POLICY_INTEGER` and `TY_KIND_CONST_IMPLEMENTATION`).
+public machine test_const_array_extent_inference_and_closed_policy_arguments()
+    satisfies InferredArgumentTests::run
+    crashes? Trap
+{
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
+            |symbols|::init_side_table(@mutable resolved);
+            |symbols|::begin_page(@mutable resolved, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |symbols|::ensure_symbol_len(@mutable resolved, 256u64);
+            let count_name: u32 = |symbols|::intern_name(@mutable resolved.names, "Count");
+            let other_name: u32 = |symbols|::intern_name(@mutable resolved.names, "Other");
+            let owner: u32 = declare(@mutable resolved, |symbols|::KIND_STATE, |symbols|::ROOT_SYMBOL, 0u32);
+            let count_binder: u32 = declare(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner, count_name);
+            let other_binder: u32 = declare(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner, other_name);
+            let domain_symbol: u32 = declare(@mutable resolved, |symbols|::KIND_DOMAIN, |symbols|::ROOT_SYMBOL, 0u32);
+            let trait_symbol: u32 = declare(@mutable resolved, |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, 0u32);
+            let conformance_symbol: u32 = declare(@mutable resolved, |symbols|::KIND_CONFORMANCE, |symbols|::ROOT_SYMBOL, 0u32);
+            let data_symbol: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, 0u32);
+            check(owner != 0u32 && count_binder != 0u32 && other_binder != 0u32 && domain_symbol != 0u32 && trait_symbol != 0u32 && conformance_symbol != 0u32
+                && data_symbol != 0u32);
+            |symbols|::type_parameters_set(
+                @mutable resolved,
+                (data_symbol -| 1u32) as u64,
+                |relocation|::PageHandleSpan {
+                    start: |relocation|::PageHandle { generation: 1u32, arena_index: 1u32 },
+                    count: 1u32
+                }
+            );
+            match |types|::typed_syntax_side_table_create() {
+                |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                    mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
+                    |types|::init_typed_side_table(@mutable typed);
+                    |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+
+                    let formal_array: u32 = |types|::intern_array(
+                        @mutable typed.pool,
+                        |types|::TYPE_U8,
+                        |types|::FixedArrayLength::ConstParameter { symbol: count_binder }
+                    );
+                    let literal_array: u32 = |types|::intern_array(@mutable typed.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 4u64 });
+                    let open_array: u32 = |types|::intern_array(
+                        @mutable typed.pool,
+                        |types|::TYPE_U8,
+                        |types|::FixedArrayLength::ConstParameter { symbol: other_binder }
+                    );
+                    let formal_ref: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, formal_array, |types|::REF_ACCESS_SHARED, 0u32);
+                    let literal_ref: u32 = |types|::intern_type(
+                        @mutable typed.pool,
+                        |types|::TY_KIND_REFERENCE,
+                        literal_array,
+                        |types|::REF_ACCESS_SHARED,
+                        0u32
+                    );
+                    let open_ref: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, open_array, |types|::REF_ACCESS_SHARED, 0u32);
+
+                    // Positive twin: @[u8; Count] matched against @[u8; 4] infers Count = 4.
+                    let matched: |inference|::BindingOutcome = |inference|::binding_with_extent(@typed.pool, count_binder, formal_ref, literal_ref);
+                    check(matched.has_u64_extent && matched.u64_extent == 4u64 && matched.type_id == |types|::TYPE_NONE);
+
+                    // Negative twin A: open const parameter extent fails closed.
+                    let unclosed: |inference|::BindingOutcome = |inference|::binding_with_extent(@typed.pool, count_binder, formal_ref, open_ref);
+                    check(!unclosed.has_u64_extent && unclosed.type_id == |types|::TYPE_NONE);
+
+                    // Negative twin B: mismatched non-array actual fails closed.
+                    let wrong_kind: |inference|::BindingOutcome = |inference|::binding_with_extent(@typed.pool, count_binder, formal_array, |types|::TYPE_U64);
+                    check(!wrong_kind.has_u64_extent && wrong_kind.type_id == |results|::RESULT_ABSENT);
+
+                    // Policy integer structured argument: valid domain admitted, non-domain refused.
+                    let valid_policy: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_U64, domain_symbol, 0u32);
+                    let invalid_policy: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_U64, trait_symbol, 0u32);
+                    check(|types|::structured_argument(@resolved, @typed.pool, valid_policy) == valid_policy);
+                    check(|types|::structured_argument(@resolved, @typed.pool, invalid_policy) == |types|::TYPE_NONE);
+                    check(!|types|::portable_boundary_receiver(@resolved, @typed.pool, valid_policy));
+
+                    // Nested TY_KIND_CONST_IMPLEMENTATION inside a generic data instance:
+                    // valid conformance+trait admitted for non-boundary, invalid kind or boundary refused.
+                    let valid_const_impl: u32 = |types|::intern_type(
+                        @mutable typed.pool,
+                        |types|::TY_KIND_CONST_IMPLEMENTATION,
+                        conformance_symbol,
+                        trait_symbol,
+                        0u32
+                    );
+                    let bad_const_impl: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_CONST_IMPLEMENTATION, data_symbol, trait_symbol, 0u32);
+                    let good_wrapper: u32 = wide(data_symbol, 1u32, valid_const_impl, @mutable typed);
+                    let bad_wrapper: u32 = wide(data_symbol, 1u32, bad_const_impl, @mutable typed);
+                    check(|types|::structured_argument(@resolved, @typed.pool, good_wrapper) == good_wrapper);
+                    check(|types|::structured_argument(@resolved, @typed.pool, bad_wrapper) == |types|::TYPE_NONE);
+                    check(!|types|::portable_boundary_receiver(@resolved, @typed.pool, good_wrapper));
+
+                    |types|::typed_syntax_side_table_release(move typed);
+                }
+            };
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+}

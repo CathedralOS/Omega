@@ -351,28 +351,54 @@ data PendingArguments [copy] {
     remaining: u32;
 }
 
+public data BindingOutcome [copy] {
+    type_id: u32;
+    has_u64_extent: bool8;
+    u64_extent: u64;
+}
+
 machine binding(
     pool: @|types|::TypePool,
     binder: u32,
     formal: u32,
     actual: u32
 ) -> u32 {
+    binding_with_extent(pool, binder, formal, actual).type_id
+}
+
+public machine binding_with_extent(
+    pool: @|types|::TypePool,
+    binder: u32,
+    formal: u32,
+    actual: u32
+) -> BindingOutcome {
     let kind: u8 = |types|::type_kind(pool, formal);
     let count: u64 = pool.count as u64;
     let arguments: u64 = pool.args_count as u64;
-    let outcome: u32 = match {
-        formal == 0 || actual == 0 || count > |types|::MAX_TYPES || arguments > |types|::MAX_TYPE_ARGS -> |types|::TYPE_NONE,
-        kind == |types|::TY_KIND_GENERIC_PARAM && |types|::type_data_a(pool, formal) == binder -> actual,
-        kind != |types|::type_kind(pool, actual) -> |results|::RESULT_ABSENT,
+    let none: BindingOutcome = BindingOutcome {
+        type_id: |types|::TYPE_NONE,
+        has_u64_extent: false,
+        u64_extent: 0u64
+    };
+    let absent: BindingOutcome = BindingOutcome {
+        type_id: |results|::RESULT_ABSENT,
+        has_u64_extent: false,
+        u64_extent: 0u64
+    };
+    let outcome: BindingOutcome = match {
+        formal == 0 || actual == 0 || count > |types|::MAX_TYPES || arguments > |types|::MAX_TYPE_ARGS -> none,
+        kind == |types|::TY_KIND_GENERIC_PARAM && |types|::type_data_a(pool, formal) == binder ->
+            BindingOutcome { type_id: actual, has_u64_extent: false, u64_extent: 0u64 },
+        kind != |types|::type_kind(pool, actual) -> absent,
         kind != |types|::TY_KIND_GENERIC_INSTANCE && kind != |types|::TY_KIND_REFERENCE && kind != |types|::TY_KIND_SLICE && kind != |types|::TY_KIND_ARRAY ->
-            |results|::RESULT_ABSENT,
+            absent,
         _ -> {
             match |dynamic_buffer|::allocate::<InferenceRow>(0) {
-                |dynamic_buffer|::CreateOutcome::Failed -> |types|::TYPE_NONE,
+                |dynamic_buffer|::CreateOutcome::Failed -> none,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as storage } -> {
                     mutable rows: |dynamic_buffer|::DynamicBuffer<InferenceRow> = move storage;
                     let steps: u64 = (count *| count) *| (arguments + 2) +| 1;
-                    let found: u32 = walk(pool, binder, formal, actual, @mutable rows, 0, steps);
+                    let found: BindingOutcome = walk(pool, binder, formal, actual, @mutable rows, 0, steps);
                     |dynamic_buffer|::release::<InferenceRow>(move rows);
                     found
                 }
@@ -391,14 +417,24 @@ machine binding(
         rows: @mutable |dynamic_buffer|::DynamicBuffer<InferenceRow>,
         depth: u64,
         fuel: u64
-    ) -> u32
+    ) -> BindingOutcome
         terminates by fuel
     {
         let top: u64 = depth -| 1u64;
-        let outcome: u32 = match {
-            fuel == 0u64 -> |types|::TYPE_NONE,
-            formal == |types|::TYPE_NONE && depth == 0u64 -> |results|::RESULT_ABSENT,
-            formal == |types|::TYPE_NONE && top >= rows.length -> |types|::TYPE_NONE,
+        let none: BindingOutcome = BindingOutcome {
+            type_id: |types|::TYPE_NONE,
+            has_u64_extent: false,
+            u64_extent: 0u64
+        };
+        let absent: BindingOutcome = BindingOutcome {
+            type_id: |results|::RESULT_ABSENT,
+            has_u64_extent: false,
+            u64_extent: 0u64
+        };
+        let outcome: BindingOutcome = match {
+            fuel == 0u64 -> none,
+            formal == |types|::TYPE_NONE && depth == 0u64 -> absent,
+            formal == |types|::TYPE_NONE && top >= rows.length -> none,
             formal == |types|::TYPE_NONE -> {
                 let rest: PendingArguments = |dynamic_buffer|::as_slice::<InferenceRow>(rows)[top].pending;
                 let formal_slot: u64 = rest.formal;
@@ -406,7 +442,7 @@ machine binding(
                 let used: u64 = pool.args_count as u64;
                 match {
                     rest.remaining == 0u32 -> walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, rows, top, fuel - 1u64),
-                    formal_slot >= used || actual_slot >= used || formal_slot >= pool.args.length || actual_slot >= pool.args.length -> |types|::TYPE_NONE,
+                    formal_slot >= used || actual_slot >= used || formal_slot >= pool.args.length || actual_slot >= pool.args.length -> none,
                     _ -> {
                         let next_formal: u32 = |types|::pool_args_get(pool, formal_slot);
                         let next_actual: u32 = |types|::pool_args_get(pool, actual_slot);
@@ -420,19 +456,35 @@ machine binding(
                     }
                 }
             },
-            formal > pool.count || actual > pool.count -> |types|::TYPE_NONE,
+            formal > pool.count || actual > pool.count -> none,
             already_seen(|dynamic_buffer|::as_slice::<InferenceRow>(rows), rows.length, formal, actual) ->
                 walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, rows, depth, fuel - 1u64),
-            !|dynamic_buffer|::push_in_place::<InferenceRow>(rows, InferenceRow { formal: formal, actual: actual,.. }) -> |types|::TYPE_NONE,
+            !|dynamic_buffer|::push_in_place::<InferenceRow>(rows, InferenceRow { formal: formal, actual: actual,.. }) -> none,
             _ -> {
                 let kind: u8 = |types|::type_kind(pool, formal);
                 let formal_base: u32 = |types|::type_data_a(pool, formal);
                 let actual_base: u32 = |types|::type_data_a(pool, actual);
+                let array_extent_matched: bool8 = kind == |types|::TY_KIND_ARRAY && |types|::type_kind(pool, actual) == |types|::TY_KIND_ARRAY
+                    && match |types|::array_length(pool, formal) {
+                    |types|::FixedArrayLength::ConstParameter { symbol } -> symbol == binder,
+                    _ -> false
+                };
                 match {
-                    kind == |types|::TY_KIND_GENERIC_PARAM && formal_base == binder -> actual,
+                    kind == |types|::TY_KIND_GENERIC_PARAM && formal_base == binder ->
+                        BindingOutcome { type_id: actual, has_u64_extent: false, u64_extent: 0u64 },
+                    array_extent_matched ->
+                        match |types|::array_length(pool, actual) {
+                            |types|::FixedArrayLength::Literal { value } ->
+                                BindingOutcome {
+                                    type_id: |types|::TYPE_NONE,
+                                    has_u64_extent: true,
+                                    u64_extent: value
+                                },
+                            _ -> none
+                        },
                     kind == |types|::type_kind(pool, actual) && (kind == |types|::TY_KIND_REFERENCE || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY) ->
                         walk(pool, binder, formal_base, actual_base, rows, depth, fuel - 1u64),
-                    depth >= rows.length -> |types|::TYPE_NONE,
+                    depth >= rows.length -> none,
                     kind == |types|::TY_KIND_GENERIC_INSTANCE && kind == |types|::type_kind(pool, actual) && formal_base == actual_base -> {
                         let formal_count: u32 = |types|::type_data_c(pool, formal);
                         let actual_count: u32 = |types|::type_data_c(pool, actual);
@@ -472,7 +524,7 @@ machine binding(
 
 machine infer(
     tables: @|trees|::SyntaxTreeTables,
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @mutable |types|::TypedSyntaxSideTable,
     signature: u32,
     binder: u32,
     arguments: |relocation|::PageHandleSpan,
@@ -494,9 +546,10 @@ machine infer(
                         false -> |types|::TYPE_NONE,
                         true -> {
                             let type_id: u32 = argument_type(tables, typed, argument_value.arena_index);
-                            let found: u32 = binding(@typed.pool, binder, formal, type_id);
+                            let found: BindingOutcome = binding_with_extent(@typed.pool, binder, formal, type_id);
                             match {
-                                found != |results|::RESULT_ABSENT -> found,
+                                found.has_u64_extent -> |types|::intern_u64_argument(@mutable typed.pool, found.u64_extent),
+                                found.type_id != |results|::RESULT_ABSENT -> found.type_id,
                                 _ -> infer(tables, typed, signature, binder, arguments, offset + 1)
                             }
                         }
