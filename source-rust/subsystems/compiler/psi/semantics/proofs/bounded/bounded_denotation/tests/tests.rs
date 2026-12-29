@@ -1846,7 +1846,7 @@ fn abstract_source_integer_cannot_resume_as_an_inductive_model() {
         numeral_odd: numerals.odd,
         numeral_negate: numerals.negate,
     };
-    let (mut arena, mut declarations) = (legacy.arena, legacy.declarations);
+    let (mut arena, mut declarations) = (legacy.arena, legacy.declarations.into_vec());
     assert!(SourceIntegerTheory::resume(&mut arena, &mut declarations, positions).is_err());
     assert!(SourceIntegerTheory::set_proof(&mut arena, &declarations, carrier).is_none());
 }
@@ -3423,7 +3423,7 @@ fn checked_bytes_are_distinct_and_share_one_definition_per_large_literal() {
 
 #[test]
 fn repeated_equality_schema_is_closed_and_rejects_body_and_argument_forgery() {
-    use mathematical_kernel::arithmetic::{CheckedIntegerPrefix, IntegerTheoryTier};
+    use mathematical_kernel::arithmetic::CheckedIntegerPrefix;
     let carrier = unsigned_type(8);
     let context = slot_int_context(&[0, 1, 2, 3, 4, 5], carrier);
     let mut assumptions = Vec::new();
@@ -3492,6 +3492,67 @@ fn repeated_equality_schema_is_closed_and_rejects_body_and_argument_forgery() {
         panic!("expected schema");
     };
     assert!(declaration as usize >= prefix.signature_len());
+    // Independently recheck the same pair with direct applications and with
+    // the original identity eliminator, removing the schema from the signature.
+    let core = prefix.theory().core().unwrap();
+    let integer = arena.insert_constant(core.int);
+    for inline in [false, true] {
+        let mut ordinary = evidence.clone();
+        let mut rebuild = |mut term| {
+            let mut arguments = Vec::new();
+            while let Term::Apply { function, argument } = arena.get(term) {
+                arguments.push(argument);
+                term = function;
+            }
+            assert_eq!(term, head);
+            let mut body = evidence.signature[declaration as usize].body.unwrap();
+            for arg in arguments.into_iter().rev() {
+                let Term::Lambda { body: inner, .. } = arena.get(body) else {
+                    panic!("schema binder");
+                };
+                body = substitute(arena, inner, arg);
+            }
+            if !inline {
+                return body;
+            }
+            let mut spine = Vec::new();
+            while let Term::Apply { function, argument } = arena.get(body) {
+                spine.push(argument);
+                body = function;
+            }
+            assert_eq!(body, arena.insert_constant(core.int_eq_trans));
+            let [proof, base, endpoint, middle, left] = spine[..] else {
+                panic!("transitivity arguments");
+            };
+            let bound = arena.insert_variable(0);
+            let domain = arena.insert(Term::Id {
+                ty: integer,
+                left: middle,
+                right: bound,
+            });
+            let right = arena.insert_variable(1);
+            let result = arena.insert(Term::Id {
+                ty: integer,
+                left,
+                right,
+            });
+            let inner = arena.insert_lambda(domain, result);
+            let motive = arena.insert_lambda(integer, inner);
+            arena.insert(Term::IdElim {
+                motive,
+                base,
+                endpoint,
+                proof,
+            })
+        };
+        let pair = (rebuild(first), rebuild(second));
+        ordinary.term = arena.insert_pair(pair.0, pair.1);
+        ordinary.signature.truncate(declaration as usize);
+        let closure = prefix
+            .verify_proof_evidence_with_assumption_count(arena, &ordinary, &mut budget())
+            .unwrap();
+        assert_eq!(closure, receipt.assumption_closure as usize);
+    }
     let mut forged = evidence.clone();
     forged.signature[declaration as usize].body = Some(arena.insert_two_zero());
     assert!(

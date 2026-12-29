@@ -418,62 +418,24 @@ impl ClosedMathValues {
     }
 }
 
-#[derive(Default)]
-pub(super) struct DenotationTables {
-    dirty_mask: u64,
-    pub(super) byte_literals: FlatIndexMap<u128, u32>,
-    meaning_carriers: FlatIndexMap<IeeeFloatFormat, u32>,
-    projections: FlatIndexMap<IeeeFloatFormat, u32>,
-    projected_terms: FlatIndexMap<ScalarTerm, TermHandle>,
-    comparisons: FlatIndexMap<(IeeeFloatFormat, IeeeFloatComparisonKind), u32>,
-    integer_float_exact: FlatIndexMap<IeeeFloatFormat, u32>,
-    float_integer_exact_core: FlatIndexMap<(IeeeFloatFormat, IntegerType), u32>,
-    float_integer_exact: FlatIndexMap<(IeeeFloatFormat, IntegerType), u32>,
-    pub(super) atoms: FlatIndexMap<Proposition, u32>,
-    pub(super) declaration_identity_predicates: FlatIndexMap<DeclarationIdentityKey, u32>,
-    pub(super) float_integer_conversion_predicates: FlatIndexMap<FloatIntegerConversionKey, u32>,
-    pub(super) binary_scalar_predicates: FlatIndexMap<BinaryScalarPredicateKey, u32>,
-    pub(super) carriers: FlatIndexMap<ScalarType, u32>,
-    pub(super) terms: FlatIndexMap<ScalarTerm, u32>,
-    pub(super) content_carriers: FlatIndexMap<ContentAlgebra, TermHandle>,
-    pub(super) content_families: [Option<u32>; 2],
-    pub(super) content_parameters: FlatIndexMap<std::sync::Arc<str>, u32>,
-    pub(super) content_terms: FlatIndexMap<(ContentAlgebra, ContentTerm), u32>,
-    pub(super) integer: Option<u32>,
-    pub(super) integer_theory: mathematical_kernel::arithmetic::IntegerTheory,
-    pub(super) integer_less_than: Option<u32>,
-    pub(super) integer_less_or_equal: Option<u32>,
-    pub(super) binary_ops: [Option<u32>; 3],
-    pub(super) numeral_zero: Option<u32>,
-    pub(super) numeral_ctors: [Option<u32>; 3],
-    pub(super) numeral_prefixes: FlatIndexMap<(NumeralCtor, u32), u32>,
-    pub(super) laws: FlatIndexMap<CoreLaw, u32>,
-    pub(super) numeral_equations: FlatIndexMap<(BinaryOp, BigInt, BigInt, BigInt), u32>,
-    pub(super) numeral_quotients:
-        FlatIndexMap<(IntegerType, IntegerValue, IntegerValue, IntegerValue), u32>,
-    pub(super) positive_orders: FlatIndexMap<(u128, u128), (TermHandle, TermHandle, TermHandle)>,
-    pub(super) pow2_literal_eqs:
-        FlatIndexMap<u64, (TermHandle, TermHandle, TermHandle, TermHandle)>,
-    pub(super) math_terms: FlatIndexMap<MathTermKey, u32>,
-    pub(super) closed_math_values: ClosedMathValues,
-    pub(super) scalar_integer_terms: FlatIndexMap<ScalarTerm, u32>,
-    pub(super) indexed_reads: FlatIndexMap<
-        (
-            semantic_vocabulary::PlaceId,
-            ScalarType,
-            Vec<IndexedReadStep>,
-        ),
-        u32,
-    >,
-    pub(super) integer_operations: FlatIndexMap<IntegerOperation, u32>,
-    pub(super) integer_operation_by_decl: FlatIndexMap<u32, IntegerOperation>,
-
-    pub(super) carrier_bounds: FlatIndexMap<(ScalarTerm, bool), u32>,
-}
-
 // Keep each mutation accessor and its reset bit in the same row.
 macro_rules! dirty_tables {
     ($($bit:literal $field:ident $access:ident : $ty:ty;)+) => {
+        #[derive(Default)]
+        pub(super) struct DenotationTables {
+            dirty_mask:u64,
+            $(pub(super) $field:$ty,)+
+            pub(super) content_families: [Option<u32>; 2],
+            pub(super) integer: Option<u32>,
+            pub(super) integer_theory: mathematical_kernel::arithmetic::IntegerTheory,
+            pub(super) integer_less_than: Option<u32>,
+            pub(super) integer_less_or_equal: Option<u32>,
+            pub(super) binary_ops: [Option<u32>; 3],
+            pub(super) numeral_zero: Option<u32>,
+            pub(super) numeral_ctors: [Option<u32>; 3],
+            pub(super) closed_math_values: ClosedMathValues,
+        }
+        impl DenotationTables {
         $(pub(super) fn $access(&mut self)->&mut $ty {
             self.dirty_mask |= 1 << $bit;
             &mut self.$field
@@ -485,44 +447,41 @@ macro_rules! dirty_tables {
                 _ => unreachable!("unknown denotation table"),
             }
         }
+        }
     };
 }
+dirty_tables! {
+    0 meaning_carriers meaning_carriers_mut: FlatIndexMap<IeeeFloatFormat, u32>;
+    1 projections projections_mut: FlatIndexMap<IeeeFloatFormat, u32>;
+    2 projected_terms projected_terms_mut: FlatIndexMap<ScalarTerm, TermHandle>;
+    3 comparisons comparisons_mut: FlatIndexMap<(IeeeFloatFormat, IeeeFloatComparisonKind), u32>;
+    4 integer_float_exact integer_float_exact_mut: FlatIndexMap<IeeeFloatFormat, u32>;
+    5 float_integer_exact_core float_integer_exact_core_mut: FlatIndexMap<(IeeeFloatFormat, IntegerType), u32>;
+    6 float_integer_exact float_integer_exact_mut: FlatIndexMap<(IeeeFloatFormat, IntegerType), u32>;
+    7 atoms atoms_mut: FlatIndexMap<Proposition, u32>;
+    8 declaration_identity_predicates declaration_identity_predicates_mut: FlatIndexMap<DeclarationIdentityKey, u32>;
+    9 float_integer_conversion_predicates float_integer_conversion_predicates_mut: FlatIndexMap<FloatIntegerConversionKey, u32>;
+    10 binary_scalar_predicates binary_scalar_predicates_mut: FlatIndexMap<BinaryScalarPredicateKey, u32>;
+    11 carriers carriers_mut: FlatIndexMap<ScalarType, u32>;
+    12 terms terms_mut: FlatIndexMap<ScalarTerm, u32>;
+    13 content_carriers content_carriers_mut: FlatIndexMap<ContentAlgebra, TermHandle>;
+    14 content_parameters content_parameters_mut: FlatIndexMap<std::sync::Arc<str>, u32>;
+    15 content_terms content_terms_mut: FlatIndexMap<(ContentAlgebra, ContentTerm), u32>;
+    16 numeral_prefixes numeral_prefixes_mut: FlatIndexMap<(NumeralCtor, u32), u32>;
+    17 laws laws_mut: FlatIndexMap<CoreLaw, u32>;
+    18 numeral_equations numeral_equations_mut: FlatIndexMap<(BinaryOp, BigInt, BigInt, BigInt), u32>;
+    19 numeral_quotients numeral_quotients_mut: FlatIndexMap<(IntegerType, IntegerValue, IntegerValue, IntegerValue), u32>;
+    20 positive_orders positive_orders_mut: FlatIndexMap<(u128, u128), (TermHandle, TermHandle, TermHandle)>;
+    21 pow2_literal_eqs pow2_literal_eqs_mut: FlatIndexMap<u64, (TermHandle, TermHandle, TermHandle, TermHandle)>;
+    22 math_terms math_terms_mut: FlatIndexMap<MathTermKey, u32>;
+    23 scalar_integer_terms scalar_integer_terms_mut: FlatIndexMap<ScalarTerm, u32>;
+    24 indexed_reads indexed_reads_mut: FlatIndexMap<(semantic_vocabulary::PlaceId, ScalarType, Vec<IndexedReadStep>), u32>;
+    25 integer_operations integer_operations_mut: FlatIndexMap<IntegerOperation, u32>;
+    26 integer_operation_by_decl integer_operation_by_decl_mut: FlatIndexMap<u32, IntegerOperation>;
+    27 carrier_bounds carrier_bounds_mut: FlatIndexMap<(ScalarTerm, bool), u32>;
+    28 byte_literals byte_literals_mut: FlatIndexMap<u128,u32>;
+}
 impl DenotationTables {
-    dirty_tables! {
-        0 meaning_carriers meaning_carriers_mut: FlatIndexMap<IeeeFloatFormat, u32>;
-        1 projections projections_mut: FlatIndexMap<IeeeFloatFormat, u32>;
-        2 projected_terms projected_terms_mut: FlatIndexMap<ScalarTerm, TermHandle>;
-        3 comparisons comparisons_mut: FlatIndexMap<(IeeeFloatFormat, IeeeFloatComparisonKind), u32>;
-        4 integer_float_exact integer_float_exact_mut: FlatIndexMap<IeeeFloatFormat, u32>;
-        5 float_integer_exact_core float_integer_exact_core_mut: FlatIndexMap<(IeeeFloatFormat, IntegerType), u32>;
-        6 float_integer_exact float_integer_exact_mut: FlatIndexMap<(IeeeFloatFormat, IntegerType), u32>;
-        7 atoms atoms_mut: FlatIndexMap<Proposition, u32>;
-        8 declaration_identity_predicates declaration_identity_predicates_mut: FlatIndexMap<DeclarationIdentityKey, u32>;
-        9 float_integer_conversion_predicates float_integer_conversion_predicates_mut: FlatIndexMap<FloatIntegerConversionKey, u32>;
-        10 binary_scalar_predicates binary_scalar_predicates_mut: FlatIndexMap<BinaryScalarPredicateKey, u32>;
-        11 carriers carriers_mut: FlatIndexMap<ScalarType, u32>;
-        12 terms terms_mut: FlatIndexMap<ScalarTerm, u32>;
-        13 content_carriers content_carriers_mut: FlatIndexMap<ContentAlgebra, TermHandle>;
-        14 content_parameters content_parameters_mut: FlatIndexMap<std::sync::Arc<str>, u32>;
-        15 content_terms content_terms_mut: FlatIndexMap<(ContentAlgebra, ContentTerm), u32>;
-        16 numeral_prefixes numeral_prefixes_mut: FlatIndexMap<(NumeralCtor, u32), u32>;
-        17 laws laws_mut: FlatIndexMap<CoreLaw, u32>;
-        18 numeral_equations numeral_equations_mut: FlatIndexMap<(BinaryOp, BigInt, BigInt, BigInt), u32>;
-        19 numeral_quotients numeral_quotients_mut: FlatIndexMap<(IntegerType, IntegerValue, IntegerValue, IntegerValue), u32>;
-        20 positive_orders positive_orders_mut: FlatIndexMap<(u128, u128), (TermHandle, TermHandle, TermHandle)>;
-        21 pow2_literal_eqs pow2_literal_eqs_mut: FlatIndexMap<u64, (TermHandle, TermHandle, TermHandle, TermHandle)>;
-        22 math_terms math_terms_mut: FlatIndexMap<MathTermKey, u32>;
-        23 scalar_integer_terms scalar_integer_terms_mut: FlatIndexMap<ScalarTerm, u32>;
-        24 indexed_reads indexed_reads_mut: FlatIndexMap<
-        (
-            semantic_vocabulary::PlaceId,
-            ScalarType,
-            Vec<IndexedReadStep>),u32>;
-        25 integer_operations integer_operations_mut: FlatIndexMap<IntegerOperation, u32>;
-        26 integer_operation_by_decl integer_operation_by_decl_mut: FlatIndexMap<u32, IntegerOperation>;
-        27 carrier_bounds carrier_bounds_mut: FlatIndexMap<(ScalarTerm, bool), u32>;
-        28 byte_literals byte_literals_mut: FlatIndexMap<u128,u32>;
-    }
     fn closed_math_values_mut(&mut self) -> &mut ClosedMathValues {
         self.dirty_mask |= 1 << 63;
         &mut self.closed_math_values
@@ -710,12 +669,18 @@ impl Denotation {
 
     pub(super) fn reset_for_checked_integer_prefix(
         &mut self,
-        _same_tier: bool,
+        retain_owned: bool,
         prefix: &'static mathematical_kernel::arithmetic::CheckedIntegerPrefix,
     ) {
         let prefix_len = prefix.signature_len();
-        self.declarations
-            .reset_to_prefix(prefix.signature_declarations());
+        if retain_owned {
+            self.declarations.local.truncate(prefix_len);
+            self.declarations.base = prefix.signature_declarations();
+            self.declarations.materialized = true;
+        } else {
+            self.declarations
+                .reset_to_prefix(prefix.signature_declarations());
+        }
         self.arena
             .reset_to_static_frozen_prefix(prefix.frozen_prefix());
         let base_len = u32::try_from(prefix_len).unwrap_or(u32::MAX);
@@ -1829,20 +1794,20 @@ impl Denotation {
         to: TermHandle,
         proof: TermHandle,
     ) -> TermHandle {
-        if let Some(core) = self.tables.integer_theory.core() {
-            if carrier == self.constant(core.int) {
-                return if fixed_on_left {
-                    self.app_const(
-                        core.int_cong2_right,
-                        &[function_term, fixed_operand, from, to, proof],
-                    )
-                } else {
-                    self.app_const(
-                        core.int_cong2_left,
-                        &[function_term, from, to, fixed_operand, proof],
-                    )
-                };
-            }
+        if let Some(core) = self.tables.integer_theory.core()
+            && carrier == self.constant(core.int)
+        {
+            return if fixed_on_left {
+                self.app_const(
+                    core.int_cong2_right,
+                    &[function_term, fixed_operand, from, to, proof],
+                )
+            } else {
+                self.app_const(
+                    core.int_cong2_left,
+                    &[function_term, from, to, fixed_operand, proof],
+                )
+            };
         }
 
         let start_image = if fixed_on_left {
