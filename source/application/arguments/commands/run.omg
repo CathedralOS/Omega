@@ -25,9 +25,16 @@ data RunParseState {
 }
 
 machine finalize_run(
-    state: @RunParseState,
-    inputs: @|capture|::Inventory
+    state: @mutable RunParseState,
+    inputs: @|capture|::Inventory,
+    arguments: @|cursor|::Arguments,
+    guest_first: u64
 ) -> |request|::Invocation {
+    state.options.guest_first = guest_first;
+    state.options.guest_end = match guest_first == 0 {
+        true -> 0u64,
+        false -> arguments.index
+    };
     let issue: |capture|::Issue = |capture|::finish(inputs);
     let outcome: |request|::Invocation = match {
         state.help -> |request|::Invocation::RunHelp,
@@ -39,7 +46,7 @@ machine finalize_run(
         _ ->
             match |policies|::validate_run_flag_combinations(
                     state.root_is_psi_ext,
-                    state.options.build_dir_mapping_count > 0u64,
+                    arguments.build_directories.header.count != 0u64,
                     inputs.count > 0u64,
                     state.has_trusted_artifact,
                     state.has_max_bytes,
@@ -76,17 +83,6 @@ machine finalize_run(
             }
     };
     outcome
-}
-
-machine finish_arguments(
-    state: @mutable RunParseState,
-    inputs: @|capture|::Inventory,
-    first: u64,
-    end: u64
-) -> |request|::Invocation {
-    state.options.guest_first = first;
-    state.options.guest_end = end;
-    finalize_run(state, inputs)
 }
 
 machine take_run_build_input(
@@ -168,11 +164,7 @@ machine take_run_directory_mapping(
                     };
                     match accepted {
                         false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidDirectoryMapping },
-                        true -> {
-                            state.options.build_dir_mapping_count = arguments.build_directories.header.count;
-                            state.options.run_dir_mapping_count = arguments.product_directories.header.count;
-                            parse_run_loop(arguments, output, scratch, inputs, state)
-                        }
+                        true -> parse_run_loop(arguments, output, scratch, inputs, state)
                     }
                 }
             }
@@ -398,7 +390,7 @@ machine parse_run_loop(
 {
     let next: |argv|::ArgumentRead = |cursor|::next_argument(arguments, scratch, false);
     let outcome: |request|::Invocation = match next {
-        |argv|::ArgumentRead::End -> finalize_run(state, inputs),
+        |argv|::ArgumentRead::End -> finalize_run(state, inputs, arguments, 0),
         |argv|::ArgumentRead::Ok { length } -> {
             match length <= scratch.length {
                 false -> |request|::Invocation::ReadError,
@@ -419,14 +411,14 @@ machine parse_run_loop(
                                         |cursor|::SectionRead::Complete { guest_first } ->
                                             match state.root_is_psi_ext && !state.help {
                                                 true -> |request|::Invocation::SectionUsage { issue: |section|::Issue::Saved, run: true },
-                                                false -> finish_arguments(state, inputs, guest_first, arguments.index)
+                                                false -> finalize_run(state, inputs, arguments, guest_first)
                                             }
                                     }
                             }
                         },
                         |tokens|::RunOptionToken::GuestArgsSeparator ->
                             match |cursor|::take_guest_arguments(arguments, scratch) {
-                                |cursor|::SectionRead::Complete { guest_first } -> finish_arguments(state, inputs, guest_first, arguments.index),
+                                |cursor|::SectionRead::Complete { guest_first } -> finalize_run(state, inputs, arguments, guest_first),
                                 |cursor|::SectionRead::Failed { command } -> command
                             },
                         |tokens|::RunOptionToken::Help -> {

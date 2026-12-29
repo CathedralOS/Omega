@@ -392,7 +392,7 @@ public machine test_wired_build_flags_and_refusal_twins()
     assert_true(|compile_options|::validator_flag_bit("UnknownValidator") == 0u8);
 
     // Positive: all newly wired build flags propagate into ProjectBuildRequest.
-    mutable options: |compile_options|::BuildOptions = |compile_options|::BuildOptions {
+    let options: |compile_options|::BuildOptions = |compile_options|::BuildOptions {
         root_arg_index: 2,
         timings: true,
         validator_mask: 5u8,
@@ -412,18 +412,8 @@ public machine test_wired_build_flags_and_refusal_twins()
             assert_true(request.validator_mask == 5u8 && request.every_validator && request.profile_arg_index == 4);
             assert_true(request.tests && !request.compare_tests);
             assert_true(request.has_psi_work_budget && request.psi_work_budget == 5000u64);
-            assert_true(request.build_dir_mapping_count == 1 && request.grants.allow_network && request.grants.allow_program_launch);
-            assert_true(|compile_options|::hosted_build_support(request) in |compile_options|::HostedBuildSupport::DirectoryMappings);
+            assert_true(request.grants.allow_network && request.grants.allow_program_launch);
         },
-        _ -> assert_true(false)
-    };
-
-    options.validator_mask = 0;
-    options.every_validator = false;
-    options.build_dir_mapping_count = 0;
-    match |compile_options|::finish_build_arguments(@options) {
-        |compile_options|::BuildDecision::Build { request } ->
-            assert_true(|compile_options|::hosted_build_support(request) in |compile_options|::HostedBuildSupport::Supported),
         _ -> assert_true(false)
     };
 

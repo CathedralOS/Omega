@@ -1,3 +1,4 @@
+use {compiler_foundation}/native_bindings.omg as descriptors;
 use {compiler_build_inputs_build_value}/optimization.omg;
 use activation/returned_optimizations.omg;
 use activation/returned_settings.omg as settings_read;
@@ -33,6 +34,7 @@ use activation/returned_groups.omg as groups;
 use activation/returned_providers.omg as providers;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use host/bindings/installed_requests.omg as installed;
+use host/dependencies/dependency_requests.omg as issued;
 
 public data Invocation [copy] {
     case InvalidPublication(reason: u8);
@@ -41,6 +43,7 @@ public data Invocation [copy] {
     case InvalidArgument(index: u64);
     case Capacity;
     case Stopped(event: |engine|::RunEvent);
+    case Filesystem;
     case ZeroProofLimit;
     case MissingQueryProduct;
     case PackageRoot;
@@ -272,53 +275,9 @@ public machine invoke_compiled_build(
     fingerprint: [u8; 32],
     selected: u64,
     companion: @|source|::Companions,
-    session: @mutable |installed|::Session,
-    buffers: @mutable |installed|::SessionBuffers,
-    spans: @[|views|::FieldSpan],
-    bytes: @[u8],
-    work_budget: u64,
-    identities: @mutable [|prefix|::IdentitySlot],
-    declaration_scratch: @mutable [u8],
-    metadata: @mutable |inspection|::EntryMetadataBuffer,
-    tables: @mutable |catalog|::ModuleCatalogTables,
-    vm: @mutable |storage|::InterpreterState,
-    product_text: @mutable [u8]
-) -> Invocation
-    reaches |virtual_memory|::OsPageMemory
-    terminates?
-{
-    let install_code: u8 = |installed|::install_reason(companion, selected, @fingerprint, session, buffers);
-    let outcome: Invocation = match install_code == 0u8 {
-        false -> Invocation::InvalidPublication { reason: install_code },
-        true -> {
-            let result: Invocation = launch(
-                artifact,
-                fingerprint,
-                selected,
-                companion,
-                session,
-                buffers,
-                spans,
-                bytes,
-                work_budget,
-                identities,
-                declaration_scratch,
-                metadata,
-                tables,
-                vm,
-                product_text
-            );
-            retain(session, buffers, result, @product_text[..], vm)
-        }
-    };
-    outcome
-}
-
-machine launch(
-    artifact: @[u8],
-    fingerprint: [u8; 32],
-    selected: u64,
-    companion: @|source|::Companions,
+    target: @[u8],
+    descriptor_names: @[u8],
+    bindings: @[|descriptors|::Published],
     session: @mutable |installed|::Session,
     buffers: @mutable |installed|::SessionBuffers,
     spans: @[|views|::FieldSpan],
@@ -334,125 +293,136 @@ machine launch(
     reaches |virtual_memory|::OsPageMemory
     terminates?
 {
-    let outcome: Invocation = match |engine|::prepare_bound_record(
-            artifact,
-            fingerprint,
-            selected,
-            identities,
-            declaration_scratch,
-            metadata,
-            tables,
-            @mutable buffers.catalog_bufs,
-            interpreter
-        ) {
-        |engine|::RecordPreparation::Stopped { event } ->
-            match event {
-                |engine|::RunEvent::NoTargetEntry -> Invocation::InvalidPublication { reason: 20u8 },
-                |engine|::RunEvent::ManifestMismatch -> Invocation::InvalidPublication { reason: 21u8 },
-                _ -> Invocation::InvalidPublication { reason: 23u8 }
-            },
-        |engine|::RecordPreparation::InvalidInput -> Invocation::InvalidPublication { reason: 23u8 },
-        |engine|::RecordPreparation::Ready { summary } -> {
-            let start: u64 = summary.sections.semantic_start;
-            let size: u64 = summary.sections.semantic_len;
-            let count: u64 = summary.counts.machine_count;
-            let types: u64 = summary.counts.structural_type_count;
-            let names: u64 = summary.identity_count;
-            let m_rows: @[|storage|::CatalogMachineRow] = |storage|::catalog_machines(@buffers.catalog_bufs);
-            let st_rows: @[|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types(@buffers.catalog_bufs);
-            match {
-                start > artifact.length || size > artifact.length - start -> Invocation::InvalidPublication { reason: 20u8 },
-                count > m_rows.length || types > st_rows.length || names > identities.length -> Invocation::InvalidPublication { reason: 22u8 },
-                _ -> {
-                    session.program = summary.identity;
-                    session.work_budget = work_budget;
-                    let semantic: @[u8] = |catalog|::semantic(tables);
-                    let receiver: u64 = receiver_type(semantic, @m_rows[..count], selected);
-                    mutable initial: InitialRecord = InitialRecord { .. };
-                    let supplied: |arguments|::InitialValues = initial_contents(
-                        semantic,
-                        @identities[..names],
-                        @st_rows[..types],
-                        receiver,
-                        spans,
-                        bytes,
-                        @mutable initial
-                    );
-                    match supplied {
-                        |arguments|::InitialValues::MissingField -> Invocation::MissingArguments,
-                        |arguments|::InitialValues::InvalidArgument { index } -> Invocation::InvalidArgument { index: index },
-                        |arguments|::InitialValues::Capacity -> Invocation::Capacity,
-                        |arguments|::InitialValues::Elements { argument_index, field_id, length, byte_count } -> {
-                            initial.fields.sequence_field_id = field_id;
-                            let calls_view: @[|requests|::Site] = |installed|::calls_slice(buffers);
-                            match {
-                                receiver == 0 || argument_index != 0 || length != spans.length || byte_count != bytes.length -> Invocation::InvalidReceiver,
-                                session.call_count > calls_view.length -> Invocation::Capacity,
-                                _ -> {
-                                    let request_count: u64 = session.call_count;
-                                    session.host.receiver_type = receiver;
-                                    mutable verified_binding: [u8; 32];
-                                    let step: |engine|::RecordStart = |engine|::start_prepared_record_with_requests(
-                                        artifact,
-                                        selected,
-                                        receiver,
-                                        initial.fields,
-                                        spans,
-                                        bytes,
-                                        @calls_view[..request_count],
-                                        work_budget,
-                                        tables,
-                                        @buffers.catalog_bufs,
-                                        interpreter,
-                                        @mutable verified_binding
-                                    );
-                                    // Only the interpreter knows the receiver root, even
-                                    // if the first pause belongs to a helper. Consume a
-                                    // refused pause before retiring this activation.
-                                    let started: bool8 = |selections|::start(
-                                        companion,
-                                        @buffers.published_names,
-                                        @mutable session.host,
-                                        @mutable buffers.native_site_names,
-                                        @mutable buffers.activation,
-                                        @mutable buffers.native_sites,
-                                        step,
-                                        @summary,
-                                        tables,
-                                        @buffers.catalog_bufs,
-                                        semantic,
-                                        @identities[..names]
-                                    );
-                                    let requested: bool8 = step in |engine|::RecordStart::Requested;
-                                    match started && requested {
-                                        true -> {
-                                            session.request_binding = verified_binding;
-                                            session.request_binding_ready = true;
-                                        },
-                                        false -> {}
-                                    };
-                                    session.proof_path = initial.proof_path;
-                                    launch_advance(
-                                        artifact,
-                                        companion,
-                                        session,
-                                        buffers,
-                                        request_count,
-                                        started,
-                                        step,
-                                        summary,
-                                        identities,
-                                        tables,
-                                        interpreter,
-                                        product_text
-                                    )
-                                }
+    let install_code: u8 = |installed|::install_reason(companion, selected, @fingerprint, session, buffers);
+    let outcome: Invocation = match install_code == 0 {
+        false -> Invocation::InvalidPublication { reason: install_code },
+        true -> {
+            let result: Invocation = match |engine|::prepare_bound_record(
+                    artifact,
+                    fingerprint,
+                    selected,
+                    target,
+                    descriptor_names,
+                    bindings,
+                    identities,
+                    declaration_scratch,
+                    metadata,
+                    tables,
+                    @mutable buffers.catalog_bufs,
+                    interpreter
+                ) {
+                |engine|::RecordPreparation::Stopped { event } ->
+                    match event {
+                        |engine|::RunEvent::NoTargetEntry -> Invocation::InvalidPublication { reason: 20u8 },
+                        |engine|::RunEvent::ManifestMismatch -> Invocation::InvalidPublication { reason: 21u8 },
+                        _ -> Invocation::InvalidPublication { reason: 23u8 }
+                    },
+                |engine|::RecordPreparation::InvalidInput -> Invocation::InvalidPublication { reason: 23u8 },
+                |engine|::RecordPreparation::Ready { summary } -> {
+                    let start: u64 = summary.sections.semantic_start;
+                    let size: u64 = summary.sections.semantic_len;
+                    let count: u64 = summary.counts.machine_count;
+                    let types: u64 = summary.counts.structural_type_count;
+                    let names: u64 = summary.identity_count;
+                    let m_rows: @[|storage|::CatalogMachineRow] = |storage|::catalog_machines(@buffers.catalog_bufs);
+                    let st_rows: @[|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types(@buffers.catalog_bufs);
+                    match {
+                        start > artifact.length || size > artifact.length - start -> Invocation::InvalidPublication { reason: 20u8 },
+                        count > m_rows.length || types > st_rows.length || names > identities.length -> Invocation::InvalidPublication { reason: 22u8 },
+                        _ -> {
+                            session.program = summary.identity;
+                            session.work_budget = work_budget;
+                            let semantic: @[u8] = |catalog|::semantic(tables);
+                            let receiver: u64 = receiver_type(semantic, @m_rows[..count], selected);
+                            mutable initial: InitialRecord = InitialRecord { .. };
+                            let supplied: |arguments|::InitialValues = initial_contents(
+                                semantic,
+                                @identities[..names],
+                                @st_rows[..types],
+                                receiver,
+                                spans,
+                                bytes,
+                                @mutable initial
+                            );
+                            match supplied {
+                                |arguments|::InitialValues::MissingField -> Invocation::MissingArguments,
+                                |arguments|::InitialValues::InvalidArgument { index } -> Invocation::InvalidArgument { index: index },
+                                |arguments|::InitialValues::Capacity -> Invocation::Capacity,
+                                |arguments|::InitialValues::Elements { argument_index, field_id, length, byte_count } -> {
+                                    initial.fields.sequence_field_id = field_id;
+                                    let calls_view: @[|requests|::Site] = |installed|::calls_slice(buffers);
+                                    match {
+                                        receiver == 0 || argument_index != 0 || length != spans.length || byte_count != bytes.length ->
+                                            Invocation::InvalidReceiver,
+                                        session.call_count > calls_view.length -> Invocation::Capacity,
+                                        _ -> {
+                                            let request_count: u64 = session.call_count;
+                                            session.host.receiver_type = receiver;
+                                            mutable verified_binding: [u8; 32];
+                                            let step: |engine|::RecordStart = |engine|::start_prepared_record_with_requests(
+                                                artifact,
+                                                selected,
+                                                receiver,
+                                                initial.fields,
+                                                spans,
+                                                bytes,
+                                                @calls_view[..request_count],
+                                                work_budget,
+                                                tables,
+                                                @buffers.catalog_bufs,
+                                                interpreter,
+                                                @mutable verified_binding
+                                            );
+                                            // Only the interpreter knows the receiver root, even
+                                            // if the first pause belongs to a helper. Consume a
+                                            // refused pause before retiring this activation.
+                                            let started: bool8 = |selections|::start(
+                                                companion,
+                                                @buffers.published_names,
+                                                @mutable session.host,
+                                                @mutable buffers.native_site_names,
+                                                @mutable buffers.activation,
+                                                @mutable buffers.native_sites,
+                                                step,
+                                                @summary,
+                                                tables,
+                                                @buffers.catalog_bufs,
+                                                semantic,
+                                                @identities[..names]
+                                            );
+                                            let requested: bool8 = |engine|::paused_receiver(step) != 0;
+                                            match started && requested {
+                                                true -> {
+                                                    session.request_binding = verified_binding;
+                                                    session.request_binding_ready = true;
+                                                },
+                                                false -> {}
+                                            };
+                                            session.proof_path = initial.proof_path;
+                                            launch_advance(
+                                                artifact,
+                                                companion,
+                                                session,
+                                                buffers,
+                                                request_count,
+                                                started,
+                                                step,
+                                                summary,
+                                                identities,
+                                                tables,
+                                                interpreter,
+                                                product_text
+                                            )
+                                        }
+                                    }
+                                },
+                                _ -> Invocation::InvalidReceiver
                             }
-                        },
-                        _ -> Invocation::InvalidReceiver
+                        }
                     }
                 }
-            }
+            };
+            retain(session, buffers, result, @product_text[..], interpreter)
         }
     };
     outcome
@@ -551,6 +521,11 @@ machine advance(
                 interpreter
             );
             match result {
+                |engine|::RecordStart::Filesystem { receiver as root } ->
+                    match root != 0 && root == interpreter.waiting.file_receiver && session.request_binding_ready {
+                        true -> Invocation::Filesystem,
+                        false -> Invocation::InvalidReceiver
+                    },
                 |engine|::RecordStart::Finished { invocation } -> {
                     let completed: Invocation = finish(
                         interpreter,
@@ -565,8 +540,24 @@ machine advance(
                         @st_rows[..types],
                         product_text
                     );
+                    session.directory_list = match session.host.build_path_count == 0 || !(completed in Invocation::Completed) {
+                        true -> 0u64,
+                        false ->
+                            |issued|::directory_prefix(
+                                interpreter,
+                                |product|::directories(semantic, @identities[..names], @st_rows[..types], receiver, invocation.root_id),
+                                @buffers.host_deps,
+                                session.host.build_path_count
+                            )
+                    };
+                    let accepts_directories: bool8 = match completed {
+                        Invocation::Completed { destination,.. } -> destination in |product|::Destination::Successor,
+                        _ -> false
+                    };
                     match {
                         !(completed in Invocation::Completed) -> completed,
+                        session.directory_list > session.host.build_path_count || (session.directory_list != 0 && !accepts_directories) ->
+                            Invocation::InvalidReceiver,
                         !|providers|::retain(companion, @buffers.published_names.providers, @session.host.roots, session.last_activation, invocation.root_id, receiver, @mutable session.providers, @mutable buffers.provider_names, @mutable buffers.returned_providers) ->
                             Invocation::InvalidPublication { reason: 25u8 },
                         !|groups|::retain(companion, @buffers.published_names.groups, @session.host.roots, @buffers.activation.streams, session.last_activation, invocation.root_id, receiver, @mutable session.groups, @mutable buffers.group_names, @mutable buffers.groups_streams) ->
@@ -668,6 +659,7 @@ machine retain(
     match outcome {
         Invocation::Completed { .. } -> {},
         Invocation::Query { .. } -> {},
+        Invocation::Filesystem -> {},
         _ -> {
             interpreter.waiting.call.available = false;
             interpreter.prepared_record.machine_id = 0u64;
@@ -697,7 +689,7 @@ public machine after_query(
 {
     let consumed: bool8 = match next {
         |engine|::RecordStart::Requested { call } -> vm.waiting.call.available && call.serial == vm.waiting.serial && call.serial > serial,
-        |engine|::RecordStart::Finished { .. } -> !vm.waiting.call.available && vm.waiting.serial == serial
+        _ -> !vm.waiting.call.available && vm.waiting.serial == serial
     };
     let summary: |inspection|::ModuleSummary = vm.waiting.summary;
     let valid: bool8 = serial != 0 && serial == session.query_serial && serial == session.host.last_serial && activation != 0 && activation == session.last_activation
@@ -712,6 +704,42 @@ public machine after_query(
             Invocation::InvalidPublication { reason: 28u8 }
         },
         true -> advance(artifact, companion, session, buffers, next, summary, identities, tables, vm, product_text)
+    };
+    retain(session, buffers, outcome, @product_text[..], vm)
+}
+
+// The host answers exactly one file operation. Continue with the original
+// receiver, source sites and proof path, including across a Product query.
+public machine after_file(
+    artifact: @[u8],
+    companion: @|source|::Companions,
+    session: @mutable |installed|::Session,
+    buffers: @mutable |installed|::SessionBuffers,
+    identities: @[|prefix|::IdentitySlot],
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |storage|::InterpreterState,
+    product_text: @mutable [u8]
+) -> Invocation
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+{
+    let summary: |inspection|::ModuleSummary = vm.waiting.summary;
+    let calls: @[|requests|::Site] = |installed|::calls_slice(buffers);
+    let count: u64 = session.call_count;
+    let outcome: Invocation = match {
+        !session.request_binding_ready || count > calls.length || session.query_serial != 0 || !|closed|::digest32_eq(@companion.fingerprint, @summary.identity.program_fingerprint) ->
+            Invocation::InvalidReceiver,
+        _ -> {
+            let next: |engine|::RecordStart = |engine|::resume_verified_file(
+                artifact,
+                @calls[..count],
+                @session.request_binding,
+                tables,
+                @buffers.catalog_bufs,
+                vm
+            );
+            advance(artifact, companion, session, buffers, next, summary, identities, tables, vm, product_text)
+        }
     };
     retain(session, buffers, outcome, @product_text[..], vm)
 }

@@ -622,6 +622,58 @@ public machine test_bundled_acquisition_rejects_stale_markers_and_other_sources(
     check(acquire(@host, @buffers.session_buffers.host_bufs, issued, 3, @mutable output[..]) in |bundled|::Acquisition::InvalidRequest);
 }
 
+machine is_forward(
+    row: |dependency_buffers|::IssuedBuildPath,
+    prefix: u64,
+    write_access: bool8
+) -> bool8 {
+    transition row.purpose {
+        |dependency_buffers|::PathUse::Forward { previous, guest_len, writable } -> previous == prefix && guest_len == 3 && writable == write_access,
+        _ -> false
+    }
+}
+
+public machine test_forwarded_directories_preserve_the_returned_prefix(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies DependencyRequestTests::run
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    mutable host: |adapter|::Host;
+    stage(@mutable host, @mutable buffers.session_buffers.host_bufs, @mutable buffers.vm);
+    host.roots.active = true;
+    host.roots.owner.invocation = 41;
+    host.roots.original = |tickets|::Receiver { root: 7, record_type: 7 };
+    buffers.vm.waiting.summary.identity.program_fingerprint = host.roots.owner.fingerprint;
+    buffers.vm.frame_depth = 1;
+    buffers.vm.cell_count = 0;
+    |fixtures|::set_frame_places(@mutable buffers.vm, 0, 0, 0);
+    buffers.vm.waiting.call.structural_count = 3;
+    buffers.vm.waiting.call.result_type = 8;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, home(8, |tags|::ACCESS_OWNED));
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 1, text(0, 3));
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 2, text(3, 3));
+    let first: |requests|::Reply = |adapter|::forward_directory(@mutable host, @mutable buffers.session_buffers.host_deps, "/in/ro", @buffers.vm);
+    check(first.identity != 0 && host.build_path_count == 1 && host.build_path_name_used == 6);
+    check(|storage|::bind_opaque_result(@mutable buffers.vm, 11, 8, first.identity));
+    let prefix: |storage|::PlaceBinding = |storage|::frame_get_place(@buffers.vm, 11).binding;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, prefix);
+    |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::bool_val(true));
+    next_request(@mutable buffers.vm);
+    let second: |requests|::Reply = |adapter|::forward_directory(@mutable host, @mutable buffers.session_buffers.host_deps, "/db/rw", @buffers.vm);
+    check(second.identity != 0 && second.identity != first.identity && host.build_path_count == 2);
+    check(|adapter|::directory_prefix(@buffers.vm, prefix, @buffers.session_buffers.host_deps, 2) == 1);
+    check(|adapter|::directory_prefix(@buffers.vm, prefix, @buffers.session_buffers.host_deps, 0) > 2);
+    let rows: @[|dependency_buffers|::IssuedBuildPath] = |dependency_buffers|::build_paths_slice(@buffers.session_buffers.host_deps);
+    check(rows.length >= 2);
+    check(is_forward(rows[0], 0, false) && is_forward(rows[1], 1, true));
+    next_request(@mutable buffers.vm);
+    check(|adapter|::forward_directory(@mutable host, @mutable buffers.session_buffers.host_deps, "/dbrel", @buffers.vm).identity == 0);
+    check(host.build_path_count == 2 && host.build_path_name_used == 12);
+}
+
 public machine test_aud5_delegated_network_programs_and_remaps_require_parent_grants(
     buffers: @mutable |fixtures|::Buffers
 )

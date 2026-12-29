@@ -69,21 +69,24 @@ use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 public const DEFAULT_PSI_WORK_BUDGET: u64 = |exec_policy|::DEFAULT_PSI_WORK_ALLOWANCE;
 const RUN_ARTIFACT_INITIAL_BYTES: u64 = |executable|::INITIAL_ARTIFACT_BYTES;
 
-// Keep invocation options and their owned Product scope together through
-// selection and publication. Only guest entry may install its directories.
+// Keep both scopes alive through source preparation. Each installation
+// consumes only its own scope and leaves the other guest's roots untouched.
 public data ProductRun {
     options: |invocation|::RunOptions;
+    build_directories: |inputs|::Scope;
     directories: |inputs|::Scope;
 }
 
 public machine take_product(
     options: |invocation|::RunOptions,
-    scope: @mutable |inputs|::Scope
+    build: @mutable |inputs|::Scope,
+    product: @mutable |inputs|::Scope
 ) -> ProductRun {
-    let windows: bool8 = scope.windows;
-    let product: |inputs|::Scope = move $scope;
-    $scope = |inputs|::empty(windows);
-    ProductRun { options: options, directories: move product }
+    ProductRun {
+        options: options,
+        build_directories: |inputs|::take(build),
+        directories: |inputs|::take(product)
+    }
 }
 
 public machine release_product(
@@ -91,7 +94,8 @@ public machine release_product(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { options as _, directories } = move runtime;
+    let { options as _, build_directories, directories } = move runtime;
+    |inputs|::release(move build_directories);
     |inputs|::release(move directories);
 }
 
@@ -705,10 +709,6 @@ public machine run_artifact(
     crashes? Abort
 {
     match {
-        product_run.options.build_dir_mapping_count > 0u64 -> {
-            |stderr|::ErrorConsole::write_line("Psi execution FAILED: the hosted Build cannot install live directory mappings");
-            |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
-        },
         product_run.options.run_allow_program_launch -> {
             |stderr|::ErrorConsole::write_line("Psi execution FAILED: --run-allow ProgramLaunch is not yet wired in the hosted compiler");
             |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
@@ -1181,19 +1181,17 @@ machine execute_guest(
                 },
                 |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
                     mutable interpreter: |storage|::InterpreterState = move live_vm;
-                    let enabled: bool8 = default_directory_mappings_enabled(|hosted|::HostTarget::profile(), product_run.options.run_dir_mapping_count);
-                    let active: |mounts|::Installation = blocks? |mounts|::install(@mutable product_run.directories, enabled);
-                    match enabled && active in |mounts|::Installation::Absent {
+                    // Only an unmapped Product receives the caller's working directory.
+                    let ready: bool8 = product_run.directories.header.count != 0 || |inputs|::retain(@mutable product_run.directories, ".::/", true);
+                    let active: |mounts|::Installation = blocks? |mounts|::install(@mutable product_run.directories);
+                    match !ready || active in |mounts|::Installation::Absent {
                         true -> {
                             |mounts|::finish(move active);
                             |storage|::release_interpreter_state(move interpreter);
                             guest_failure("could not install Product directory mappings")
                         },
                         false -> {
-                            interpreter.filesystem = match enabled {
-                                true -> |storage|::FilesystemMode::Product,
-                                false -> |storage|::FilesystemMode::Disabled
-                            };
+                            interpreter.filesystem = |storage|::FilesystemMode::Mapped;
                             interpreter.live_stdin = true;
                             let first_event: |engine|::RunEvent = launch_guest(
                                 program,
@@ -1224,18 +1222,6 @@ machine execute_guest(
             }
     };
     outcome
-}
-
-// `source/library/system/filesystem/mapping_bindings.omg` currently supplies
-// a live `DirectoryHost` anchor provider only on Linux hosts (non-Linux hosts
-// bind `Unavailable`, whose `anchor` returns `-95`). Explicit `--run-dir`
-// mappings always enter `|mounts|::install` so unsupported hosts fail closed,
-// while implicit `/` mounting stays gated to hosts with a live provider.
-machine default_directory_mappings_enabled(
-    host_profile: u8,
-    run_dir_mapping_count: u64
-) -> bool8 {
-    run_dir_mapping_count != 0u64 || host_profile == |targets|::PROFILE_LINUX_X64 || host_profile == |targets|::PROFILE_LINUX_ARM64
 }
 
 machine run_guest(
@@ -1568,150 +1554,158 @@ machine run_build_with_library_bytes(
         |project|::BuildBuffersOutcome::Failed -> |run_policy|::compile_failure_exit_status(true, false),
         |project|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
             mutable build_buffers: |project|::BuildBuffers = move owned_buffers;
-            match |frontend|::application_publication_workspace_create() {
-                |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> {
+            match blocks? |project|::install_directories(@mutable build_buffers.directories, @mutable product_run.build_directories) {
+                false -> {
                     |project|::release_build_buffers(move build_buffers);
+                    |stderr|::ErrorConsole::write_line("Psi execution FAILED: could not open the requested Build directories");
                     |run_policy|::compile_failure_exit_status(true, false)
                 },
-                |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace as owned_pub } -> {
-                    mutable pub_ws: |frontend|::ApplicationPublicationWorkspace = move owned_pub;
-                    |bundled|::reset(@mutable scratch.children, @mutable build_buffers.bundled_buffers);
-                    let outcome: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
-                        plan,
-                        logical_path,
-                        inventory,
-                        @mutable scratch.build_inputs,
-                        @mutable slabs.root,
-                        frontend_workspace,
-                        @mutable pub_ws,
-                        artifact_bytes,
-                        @mutable scratch.execution.runtime,
-                        |project|::SourceCommand::Run,
-                        display_path,
-                        root,
-                        @mutable scratch.children,
-                        library_bytes,
-                        @mutable scratch.child,
-                        @mutable slabs.child,
-                        @mutable slabs.query,
-                        @mutable build_buffers
-                    );
-                    let build_code: i32 = match tests {
-                        true -> {
-                            let build: |project|::RegisteredBuild = |project|::RegisteredBuild {
-                                command: |project|::SourceCommand::Run,
-                                display_path: display_path,
-                                logical_path: logical_path,
-                                prefix: prefix,
-                                root: root,
-                                target: target,
-                                work_budget: budget,
-                                request: request,
-                                outcome: outcome
-                            };
-                            let test_outcome: |project|::TestGroupOutcome = blocks? |project|::run_registered_test_groups(
-                                build,
-                                @scratch.build_inputs,
-                                frontend_workspace,
+                true ->
+                    match |frontend|::application_publication_workspace_create() {
+                        |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> {
+                            |project|::release_build_buffers(move build_buffers);
+                            |run_policy|::compile_failure_exit_status(true, false)
+                        },
+                        |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace as owned_pub } -> {
+                            mutable pub_ws: |frontend|::ApplicationPublicationWorkspace = move owned_pub;
+                            |bundled|::reset(@mutable scratch.children, @mutable build_buffers.bundled_buffers);
+                            let outcome: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
+                                plan,
+                                logical_path,
                                 inventory,
-                                @mutable scratch.execution.runtime,
+                                @mutable scratch.build_inputs,
+                                @mutable slabs.root,
+                                frontend_workspace,
                                 @mutable pub_ws,
                                 artifact_bytes,
-                                @mutable scratch.children,
-                                library_bytes,
-                                @mutable scratch.child,
-                                slabs,
-                                @mutable scratch.bound,
-                                @mutable build_buffers
-                            );
-                            match test_outcome in |project|::TestGroupOutcome::Failed {
-                                true -> {
-                                    |project|::release_build_buffers(move build_buffers);
-                                    |run_policy|::compile_failure_exit_status(true, false)
-                                },
-                                false -> {
-                                    |project|::report_test_notes(
-                                        test_outcome,
-                                        @scratch.execution.runtime.dependencies.groups,
-                                        @build_buffers.root_session.group_names,
-                                        target,
-                                        false,
-                                        ""
-                                    );
-                                    |project|::release_build_buffers(move build_buffers);
-                                    blocks? present(|engine|::RunEvent::CompleteUnit, target, 0u64)
-                                }
-                            }
-                        },
-                        false -> {
-                            let ready: bool8 = blocks? |project|::prepare_application(
+                                @mutable scratch.execution.runtime,
                                 |project|::SourceCommand::Run,
                                 display_path,
-                                logical_path,
-                                request,
-                                outcome,
-                                @scratch.build_inputs,
-                                @mutable slabs.root,
-                                @frontend_workspace.parsed,
-                                @mutable scratch.execution.runtime,
-                                @pub_ws,
-                                inventory,
-                                prefix,
-                                target,
+                                root,
                                 @mutable scratch.children,
                                 library_bytes,
-                                root,
                                 @mutable scratch.child,
                                 @mutable slabs.child,
                                 @mutable slabs.query,
-                                @mutable scratch.bound,
-                                @mutable build_buffers,
-                                @mutable slabs.bound_checked
+                                @mutable build_buffers
                             );
-                            |project|::release_build_buffers(move build_buffers);
-                            match ready {
-                                false -> |run_policy|::compile_failure_exit_status(true, false),
+                            let build_code: i32 = match tests {
                                 true -> {
-                                    match scratch.bound.slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP {
-                                        true ->
-                                            blocks? run_cli_entry(
-                                                target,
-                                                budget,
-                                                product_run,
-                                                scratch,
-                                                |page_slabs|::slice_bytes(@slabs.root.bound_pool),
-                                                @mutable slabs.root.dec_scratch,
-                                                @slabs.bound_checked,
-                                                artifact_bytes
-                                            ),
+                                    let build: |project|::RegisteredBuild = |project|::RegisteredBuild {
+                                        command: |project|::SourceCommand::Run,
+                                        display_path: display_path,
+                                        logical_path: logical_path,
+                                        prefix: prefix,
+                                        root: root,
+                                        target: target,
+                                        work_budget: budget,
+                                        request: request,
+                                        outcome: outcome
+                                    };
+                                    let test_outcome: |project|::TestGroupOutcome = blocks? |project|::run_registered_test_groups(
+                                        build,
+                                        @scratch.build_inputs,
+                                        frontend_workspace,
+                                        inventory,
+                                        @mutable scratch.execution.runtime,
+                                        @mutable pub_ws,
+                                        artifact_bytes,
+                                        @mutable scratch.children,
+                                        library_bytes,
+                                        @mutable scratch.child,
+                                        slabs,
+                                        @mutable scratch.bound,
+                                        @mutable build_buffers
+                                    );
+                                    match test_outcome in |project|::TestGroupOutcome::Failed {
+                                        true -> {
+                                            |project|::release_build_buffers(move build_buffers);
+                                            |run_policy|::compile_failure_exit_status(true, false)
+                                        },
                                         false -> {
-                                            let published: |frontend|::ApplicationPublication = publish_bound_with_pool(
-                                                @slabs.bound_checked,
-                                                @scratch.bound,
-                                                |page_slabs|::slice_bytes(@slabs.root.bound_pool),
-                                                @mutable pub_ws,
-                                                artifact_bytes
-                                            );
-                                            blocks? execute_source(
-                                                published,
-                                                @pub_ws,
-                                                false,
-                                                product_run,
+                                            |project|::report_test_notes(
+                                                test_outcome,
+                                                @scratch.execution.runtime.dependencies.groups,
+                                                @build_buffers.root_session.group_names,
                                                 target,
-                                                budget,
-                                                @mutable scratch.execution,
-                                                @mutable slabs.root.dec_scratch,
-                                                artifact_bytes
-                                            )
+                                                false,
+                                                ""
+                                            );
+                                            |project|::release_build_buffers(move build_buffers);
+                                            blocks? present(|engine|::RunEvent::CompleteUnit, target, 0u64)
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let ready: bool8 = blocks? |project|::prepare_application(
+                                        |project|::SourceCommand::Run,
+                                        display_path,
+                                        logical_path,
+                                        request,
+                                        outcome,
+                                        @scratch.build_inputs,
+                                        @mutable slabs.root,
+                                        @frontend_workspace.parsed,
+                                        @mutable scratch.execution.runtime,
+                                        @pub_ws,
+                                        inventory,
+                                        prefix,
+                                        target,
+                                        @mutable scratch.children,
+                                        library_bytes,
+                                        root,
+                                        @mutable scratch.child,
+                                        @mutable slabs.child,
+                                        @mutable slabs.query,
+                                        @mutable scratch.bound,
+                                        @mutable build_buffers,
+                                        @mutable slabs.bound_checked
+                                    );
+                                    |project|::release_build_buffers(move build_buffers);
+                                    match ready {
+                                        false -> |run_policy|::compile_failure_exit_status(true, false),
+                                        true -> {
+                                            match scratch.bound.slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP {
+                                                true ->
+                                                    blocks? run_cli_entry(
+                                                        target,
+                                                        budget,
+                                                        product_run,
+                                                        scratch,
+                                                        |page_slabs|::slice_bytes(@slabs.root.bound_pool),
+                                                        @mutable slabs.root.dec_scratch,
+                                                        @slabs.bound_checked,
+                                                        artifact_bytes
+                                                    ),
+                                                false -> {
+                                                    let published: |frontend|::ApplicationPublication = publish_bound_with_pool(
+                                                        @slabs.bound_checked,
+                                                        @scratch.bound,
+                                                        |page_slabs|::slice_bytes(@slabs.root.bound_pool),
+                                                        @mutable pub_ws,
+                                                        artifact_bytes
+                                                    );
+                                                    blocks? execute_source(
+                                                        published,
+                                                        @pub_ws,
+                                                        false,
+                                                        product_run,
+                                                        target,
+                                                        budget,
+                                                        @mutable scratch.execution,
+                                                        @mutable slabs.root.dec_scratch,
+                                                        artifact_bytes
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
-                            }
+                            };
+                            |frontend|::application_publication_workspace_release(move pub_ws);
+                            build_code
                         }
-                    };
-                    |frontend|::application_publication_workspace_release(move pub_ws);
-                    build_code
-                }
+                    }
             }
         }
     };
@@ -1827,10 +1821,6 @@ public machine run_source(
     crashes? Abort
 {
     match {
-        product_run.options.build_dir_mapping_count > 0u64 -> {
-            |stderr|::ErrorConsole::write_line("Psi execution FAILED: the hosted Build cannot install live directory mappings");
-            |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
-        },
         product_run.options.run_allow_program_launch -> {
             |stderr|::ErrorConsole::write_line("Psi execution FAILED: --run-allow ProgramLaunch is not yet wired in the hosted compiler");
             |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);

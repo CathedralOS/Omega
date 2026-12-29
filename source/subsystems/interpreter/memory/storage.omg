@@ -891,7 +891,7 @@ machine allocate_cell_arena_buffers(
 public data FilesystemMode [copy] {
     case Disabled;
     case Private;
-    case Product;
+    case Mapped;
 }
 
 public data ClockRead [copy] {
@@ -1027,7 +1027,6 @@ public data InterpreterState [linear] {
 
     // Host-installed boundary adapter slots keyed by canonical BoundaryMachineId.
     // Configured by the embedding before launch; never matched by name substring.
-    host_adapter_count: u64;
     host_adapters: OptionalBuffer<HostAdapterSlot>;
 
     // Host-supplied closed scalar applications for `ReadScalarApplication` (tag 132).
@@ -1575,42 +1574,6 @@ public machine write_out_buf_to_place(
     outcome
 }
 
-public machine stage_place_bytes_into_buffer(
-    semantic: @[u8],
-    vm: @mutable InterpreterState,
-    binding: PlaceBinding,
-    destination: @mutable |dynamic_buffer|::DynamicBuffer<u8>
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: bool8 = match stage_place_bytes_to_out(semantic, vm, binding, false) {
-        false -> false,
-        true -> {
-            let count: u64 = vm.out_len;
-            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(destination, count) {
-                false -> false,
-                true -> {
-                    let destination_value: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(destination);
-                    match @vm.out_buf.inner {
-                        OptionalBufferInner::Empty -> count == 0u64,
-                        OptionalBufferInner::Live { buffer } -> {
-                            let source: @[u8] = |dynamic_buffer|::as_slice::<u8>(buffer);
-                            match count <= source.length && count <= destination_value.length {
-                                false -> false,
-                                true -> {
-                                    copy_region_words(destination_value, 0u64, source, 0u64, count);
-                                    true
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
 public machine reset_interpreter_state(
     vm: @mutable InterpreterState
 )
@@ -1626,7 +1589,6 @@ public machine reset_interpreter_state(
     vm.cell_compaction_epoch = 0u64;
     vm.case_compaction_epoch = 0u64;
     vm.byte_field_compaction_epoch = 0u64;
-    vm.host_adapter_count = 0u64;
     vm.scalar_app_count = 0u64;
     retire_process(vm);
     vm.remaining_wait_ms = 0;
@@ -1673,7 +1635,7 @@ public machine reset_interpreter_state(
     vm.next_root_id = 0u64;
     vm.owned_provider_candidate_count = 0u64;
     opt_clear::<OwnedProviderCandidate>(@mutable vm.owned_provider_candidates);
-    opt_clear::<HostAdapterSlot>(@mutable vm.host_adapters);
+    clear_host_boundary_slots(vm);
     opt_clear::<ScalarAppEntry>(@mutable vm.scalar_apps);
     opt_clear::<u8>(@mutable vm.stdin_buf);
     vm.vm_memory_budget_bounded = false;
@@ -5246,25 +5208,6 @@ machine copy_subtree_cases_loop(
     outcome
 }
 
-public machine copy_subtree_cases(
-    vm: @mutable InterpreterState,
-    src_root: u64,
-    src_prefix: PathKey,
-    dst_root: u64,
-    dst_prefix: PathKey
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    let original_count: u64 = vm.case_count;
-    let case_span: FieldRange = root_case_span(vm, src_root, original_count);
-    let outcome: bool8 = match original_count <= opt_len::<CaseCell>(@vm.cases) && (src_prefix.len as u64) <= CANONICAL_PATH_SEGMENTS {
-        false -> false,
-        true ->
-            case_span.start == case_span.end || copy_subtree_cases_loop(vm, src_root, @src_prefix, dst_root, @dst_prefix, false, case_span.start, case_span.end)
-    };
-    outcome
-}
-
 machine stage_elem_view_loop(
     semantic: @[u8],
     vm: @mutable InterpreterState,
@@ -8178,24 +8121,6 @@ machine copy_subtree_byte_fields_loop(
     outcome
 }
 
-public machine copy_subtree_byte_fields(
-    vm: @mutable InterpreterState,
-    src_root: u64,
-    src_prefix: PathKey,
-    dst_root: u64,
-    dst_prefix: PathKey
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    let original_count: u64 = vm.byte_field_count;
-    let span: FieldRange = root_view_span(vm, src_root, original_count);
-    let outcome: bool8 = match original_count <= |dynamic_buffer|::len::<ByteFieldCell>(@vm.byte_fields) && (src_prefix.len as u64) <= CANONICAL_PATH_SEGMENTS {
-        false -> false,
-        true -> span.start == span.end || copy_subtree_byte_fields_loop(vm, src_root, @src_prefix, dst_root, @dst_prefix, false, span.start, span.end)
-    };
-    outcome
-}
-
 // Validate and account for stdout (descriptor 1) / stderr (descriptor 2) stream writes.
 public machine record_stream_output(
     vm: @mutable InterpreterState,
@@ -9367,7 +9292,7 @@ public machine byte_field_remove(
 public machine clear_host_boundary_slots(
     vm: @mutable InterpreterState
 ) {
-    vm.host_adapter_count = 0u64;
+    opt_clear::<HostAdapterSlot>(@mutable vm.host_adapters);
 }
 
 machine find_host_boundary_slot_loop(
@@ -9394,11 +9319,10 @@ public machine find_host_boundary_slot(
     vm: @InterpreterState,
     boundary_id: u64
 ) -> IndexLookupResult {
-    let count: u64 = vm.host_adapter_count;
     let adapters: @[HostAdapterSlot] = opt_as_slice::<HostAdapterSlot>(@vm.host_adapters);
-    transition boundary_id == 0u64 || count > adapters.length {
+    transition boundary_id == 0u64 {
         true -> IndexLookupResult { .. },
-        false -> find_host_boundary_slot_loop(adapters, boundary_id, 0u64, count)
+        false -> find_host_boundary_slot_loop(adapters, boundary_id, 0u64, adapters.length)
     }
 }
 
@@ -9632,19 +9556,7 @@ machine append_host_adapter_slot(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let count: u64 = vm.host_adapter_count;
-    let outcome: bool8 = match slot.boundary_id == 0u64 || count == MAX_U64 || find_host_boundary_slot(vm, slot.boundary_id).found {
-        true -> false,
-        false ->
-            match opt_append_at::<HostAdapterSlot>(@mutable vm.host_adapters, count, slot) {
-                false -> false,
-                true -> {
-                    vm.host_adapter_count = count + 1u64;
-                    true
-                }
-            }
-    };
-    outcome
+    slot.boundary_id != 0 && !find_host_boundary_slot(vm, slot.boundary_id).found && opt_push_in_place::<HostAdapterSlot>(@mutable vm.host_adapters, slot)
 }
 
 public machine install_host_boundary_slot(
@@ -9706,15 +9618,6 @@ public machine install_host_c_numeric_slot(
             )
     };
     outcome
-}
-
-public machine clear_owned_provider_candidates(
-    vm: @mutable InterpreterState
-)
-    reaches none
-{
-    vm.owned_provider_candidate_count = 0u64;
-    opt_clear::<OwnedProviderCandidate>(@mutable vm.owned_provider_candidates);
 }
 
 public machine clear_guest_arguments(
@@ -11204,24 +11107,6 @@ public machine catalog_boundary_machines_prefix(
     reaches none
 {
     dynamic_buffer_prefix::<|access_catalog|::BoundaryMachineRow>(@buffers.boundary_machines, count)
-}
-
-public machine catalog_callable_contracts_prefix(
-    buffers: @CatalogBuffers,
-    count: u64
-) -> @[|callable_catalog|::CallableContractRow]
-    reaches none
-{
-    dynamic_buffer_prefix::<|callable_catalog|::CallableContractRow>(@buffers.callable_contracts, count)
-}
-
-public machine catalog_callable_descriptors_prefix(
-    buffers: @CatalogBuffers,
-    count: u64
-) -> @[|callable_catalog|::MachineDescriptorRow]
-    reaches none
-{
-    dynamic_buffer_prefix::<|callable_catalog|::MachineDescriptorRow>(@buffers.callable_descriptors, count)
 }
 
 public machine catalog_machines_prefix(

@@ -692,6 +692,7 @@ machine accepts_structural_entry(
     entry: |catalog|::MachineEntryRow,
     boundaries: @[|access_calling|::BoundaryMachineRow],
     calls: @[|requests|::Site],
+    vm: @|storage|::InterpreterState,
     with_context: bool8
 ) -> bool8 {
     let parameters: u64 = match with_context {
@@ -706,7 +707,7 @@ machine accepts_structural_entry(
         // No caller proofs or ambient services are supplied by this launcher.
         entry.contract.requires_count != 0 || entry.contract.source_checked_requires_count != 0 || entry.contract.membership_requires_count != 0 -> false,
         entry.contract.entry_claim_count != 0 || entry.contract.content_entry_claim_count != 0 || entry.contract.termination_premise_count != 0 -> false,
-        !|requests|::supplies_services(semantic, @entry.contract, boundaries, calls) -> false,
+        !|requests|::supplies_services(semantic, @entry.contract, boundaries, calls, vm) -> false,
         _ -> {
             mutable order: |wire|::WireReader = |wire|::WireReader { offset: entry.contract.parameter_order_start };
             let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable order, semantic);
@@ -1051,8 +1052,7 @@ machine begin_launch(
     |storage|::retire_process(interpreter);
     interpreter.remaining_wait_ms = |host_clock|::CONTAINED_WAIT_MS;
     // Boundary IDs are local to the admitted artifact.
-    interpreter.host_adapter_count = 0;
-    |storage|::opt_clear::<|storage|::HostAdapterSlot>(@mutable interpreter.host_adapters);
+    |storage|::clear_host_boundary_slots(interpreter);
     retire_entry(interpreter);
 }
 
@@ -1061,6 +1061,7 @@ machine retire_entry(
 ) {
     interpreter.waiting.call.available = false;
     interpreter.waiting.process_stream = false;
+    interpreter.waiting.file_receiver = 0;
     interpreter.pending_clock.active = false;
     interpreter.pending_file.host_kind = 0;
     interpreter.pending_read.count = 0;
@@ -1222,6 +1223,7 @@ machine index_entry(
                                                 entry_m,
                                                 |storage|::catalog_boundary_machines_prefix(catalog_buffers, count),
                                                 calls,
+                                                interpreter,
                                                 input.context_type != 0
                                             ),
                                         false -> false
@@ -1251,7 +1253,7 @@ machine index_entry(
                                                 false -> {}
                                             };
                                             mutable seen: u64 = 0;
-                                            let index_status: u8 = match calls.length == 0u64 {
+                                            let index_status: u8 = match calls.length == 0 && (input.record_type == 0 || |storage|::opt_len::<|storage|::HostAdapterSlot>(@interpreter.host_adapters) == 0) {
                                                 true -> |indexing|::init_lazy_machine_index(semantic, machines, found.index, interpreter),
                                                 false ->
                                                     |indexing|::init_lazy_machine_index_with_calls(
@@ -1498,7 +1500,7 @@ machine exec_with_requests_mode(
                 frame_operations_remaining == 0u64 -> yield_op(RunEvent::Malformed { code: 2u8 }),
                 site.error != |codec|::CODEC_OK -> yield_op(RunEvent::Malformed { code: 6u8 }),
                 !use_indexed && !frame_contains(@frames_read_only[frame_index], machines, vm, reader.offset) -> yield_op(RunEvent::Malformed { code: 6u8 }),
-                site.tag == 35u8 && calls.length != 0 ->
+                site.tag == 35u8 && calls.length != 0 && !|indexing|::mapped_call(semantic, site, vm) ->
                     |calls_and_control|::stage_request(
                         semantic,
                         |storage|::catalog_boundary_machines(catalog_bufs),
@@ -1511,7 +1513,7 @@ machine exec_with_requests_mode(
                         calls,
                         pending
                     ),
-                site.tag == 35u8 && ((vm.provider_count == 0u64 && vm.host_adapter_count == 0u64) || site.crossing) ->
+                site.tag == 35u8 && ((vm.provider_count == 0u64 && |storage|::opt_len::<|storage|::HostAdapterSlot>(@vm.host_adapters) == 0u64) || site.crossing) ->
                     yield_op(RunEvent::SynchronizationRefused),
                 site.tag != 35u8 && !use_indexed && !|indexing|::admitted_operation(site, semantic, machines) -> yield_op(RunEvent::SynchronizationRefused),
                 _ -> {
@@ -3472,7 +3474,6 @@ public machine execute_compilation(
     terminates?
 {
     mutable input: EntryInput = EntryInput { isolated_process: true, linux_cli: linux_cli, .. };
-    let calls: [|requests|::Site; 0] = [];
     first_event(execute_bound(
         artifact,
         fingerprint,
@@ -3487,7 +3488,6 @@ public machine execute_compilation(
         @mutable input,
         spans,
         bytes,
-        @calls[..],
         native_bytes,
         published,
         vm
@@ -3532,7 +3532,6 @@ public machine execute_compilation_capturing(
         @mutable input,
         @empty[..0],
         "",
-        @calls[..],
         "",
         @no_bindings[..],
         vm
@@ -3812,64 +3811,6 @@ machine bind_record_value(
     outcome
 }
 
-// Execute a closed function with an owned record and a separate empty or
-// opaque context. Use the compiled entry's type IDs, never source symbols.
-// Only CompleteNonUnit publishes a value in vm.entry_result.
-public machine execute_record_function(
-    artifact: @[u8],
-    fingerprint: [u8; 32],
-    bound_entry: u64,
-    record_type: u64,
-    context_type: u64,
-    fields: RecordInputs,
-    spans: @[|views|::FieldSpan],
-    bytes: @[u8],
-    work_budget: u64,
-    identities: @mutable [|prefix|::IdentitySlot],
-    declaration_scratch: @mutable [u8],
-    metadata: @mutable |module_inspection|::EntryMetadataBuffer,
-    tables: @mutable |catalog|::ModuleCatalogTables,
-    catalog_bufs: @mutable |storage|::CatalogBuffers,
-    vm: @mutable |storage|::InterpreterState
-) -> RunEvent
-    terminates?
-{
-    begin_launch(vm);
-    let outcome: RunEvent = match record_type == 0 || context_type == 0 {
-        true -> RunEvent::NoTargetEntry,
-        false -> {
-            mutable input: EntryInput = EntryInput {
-                record_type: record_type,
-                context_type: context_type,
-                contents: fields,
-                ..
-            };
-            let calls: [|requests|::Site; 0] = [];
-            let no_bindings: [|native|::Published; 0] = [];
-            first_event(execute_bound(
-                artifact,
-                fingerprint,
-                bound_entry,
-                "",
-                work_budget,
-                identities,
-                declaration_scratch,
-                metadata,
-                tables,
-                catalog_bufs,
-                @mutable input,
-                spans,
-                bytes,
-                @calls[..],
-                "",
-                @no_bindings[..],
-                vm
-            ))
-        }
-    };
-    outcome
-}
-
 // The returned root belongs to this run's workspace. Only normal completion
 // exposes it to the caller. Reusing the workspace ends its lifetime.
 public data RecordInvocation [copy] {
@@ -3877,87 +3818,20 @@ public data RecordInvocation [copy] {
     root_id: u64;
 }
 
-public machine execute_record_compilation(
-    artifact: @[u8],
-    fingerprint: [u8; 32],
-    bound_entry: u64,
-    receiver_type_id: u64,
-    work_budget: u64,
-    identities: @mutable [|prefix|::IdentitySlot],
-    declaration_scratch: @mutable [u8],
-    metadata: @mutable |module_inspection|::EntryMetadataBuffer,
-    tables: @mutable |catalog|::ModuleCatalogTables,
-    catalog_bufs: @mutable |storage|::CatalogBuffers,
-    vm: @mutable |storage|::InterpreterState
-) -> RecordInvocation
-    terminates?
-{
-    mutable empty: [|views|::FieldSpan; 1];
-    execute_record_with_contents(
-        artifact,
-        fingerprint,
-        bound_entry,
-        receiver_type_id,
-        RecordInputs { .. },
-        @empty[..0],
-        "",
-        work_budget,
-        identities,
-        declaration_scratch,
-        metadata,
-        tables,
-        catalog_bufs,
-        vm
-    )
-}
-
-// Only compiled entries can receive initial contents. Keep caller storage
-// borrowed through admission and copy the selected bytes before dispatch.
-public machine execute_record_with_contents(
-    artifact: @[u8],
-    fingerprint: [u8; 32],
-    bound_entry: u64,
-    receiver_type_id: u64,
-    fields: RecordInputs,
-    spans: @[|views|::FieldSpan],
-    bytes: @[u8],
-    work_budget: u64,
-    identities: @mutable [|prefix|::IdentitySlot],
-    declaration_scratch: @mutable [u8],
-    metadata: @mutable |module_inspection|::EntryMetadataBuffer,
-    tables: @mutable |catalog|::ModuleCatalogTables,
-    catalog_bufs: @mutable |storage|::CatalogBuffers,
-    vm: @mutable |storage|::InterpreterState
-) -> RecordInvocation
-    terminates?
-{
-    let calls: [|requests|::Site; 0] = [];
-    let outcome: RecordInvocation = match start_record_with_requests(
-            artifact,
-            fingerprint,
-            bound_entry,
-            receiver_type_id,
-            fields,
-            spans,
-            bytes,
-            @calls[..],
-            work_budget,
-            identities,
-            declaration_scratch,
-            metadata,
-            tables,
-            catalog_bufs,
-            vm
-        ) {
-        RecordStart::Finished { invocation } -> invocation,
-        RecordStart::Requested { .. } -> RecordInvocation { event: RunEvent::SynchronizationRefused, root_id: 0 }
-    };
-    outcome
-}
-
 public data RecordStart [copy] {
     case Finished(invocation: RecordInvocation);
     case Requested(call: |requests|::Pending);
+    case Filesystem(receiver: u64);
+}
+
+public machine paused_receiver(
+    step: RecordStart
+) -> u64 {
+    transition step {
+        RecordStart::Requested { call } -> call.receiver_root,
+        RecordStart::Filesystem { receiver } -> receiver,
+        RecordStart::Finished { .. } -> 0
+    }
 }
 
 // Reopen the source host's exact artifact. A request is an observation,
@@ -3969,6 +3843,9 @@ public machine prepare_bound_record(
     artifact: @[u8],
     fingerprint: [u8; 32],
     bound_entry: u64,
+    target: @[u8],
+    names: @[u8],
+    published: @[|native|::Published],
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
     metadata: @mutable |module_inspection|::EntryMetadataBuffer,
@@ -3983,7 +3860,16 @@ public machine prepare_bound_record(
         BoundEntry::Selected { summary } -> {
             let start: u64 = summary.sections.semantic_start;
             let length: u64 = summary.sections.semantic_len;
-            match start > artifact.length || length > artifact.length - start || summary.identity_count > identities.length {
+            match start > artifact.length || length > artifact.length - start || summary.identity_count > identities.length || !|hosted|::install_published(
+                    |catalog|::semantic(tables),
+                    @summary.counts,
+                    catalog_bufs,
+                    target,
+                    names,
+                    published,
+                    true,
+                    vm
+                ) {
                 true -> RecordPreparation::Stopped { event: RunEvent::InvalidArtifact },
                 false -> {
                     vm.waiting.summary = summary;
@@ -4031,7 +3917,8 @@ public machine start_prepared_record_with_requests(
         prepared.machine_id == 0u64 || prepared.machine_id != bound_entry || prepared.record_type != artifact.length || receiver_type_id == 0u64 || vm.frame_depth != 0u64 ->
             finished(RunEvent::NoTargetEntry, 0u64),
         start > artifact.length || length > artifact.length - start -> finished(RunEvent::InvalidArtifact, 0u64),
-        summary.counts.boundary_machine_count != 0u64 && calls.length == 0u64 -> finished(RunEvent::NoTargetEntry, 0u64),
+        summary.counts.boundary_machine_count != 0u64 && calls.length == 0u64 && |storage|::opt_len::<|storage|::HostAdapterSlot>(@vm.host_adapters) == 0 ->
+            finished(RunEvent::NoTargetEntry, 0u64),
         calls.length != 0u64 && summary.counts.boundary_machine_count == 0u64 -> finished(RunEvent::NoTargetEntry, 0u64),
         _ -> {
             mutable input: EntryInput = EntryInput { record_type: receiver_type_id, contents: fields, .. };
@@ -4049,64 +3936,16 @@ public machine start_prepared_record_with_requests(
                 vm
             ));
             let result: RecordStart = finish_record(artifact, calls, input.root_id, input.pending, event, vm);
-            match result {
-                RecordStart::Requested { .. } -> {
+            match paused_receiver(result) != 0 {
+                true -> {
                     $out_binding = vm.waiting.binding;
                 },
-                RecordStart::Finished { .. } -> {}
+                false -> {}
             };
             result
         }
     };
     outcome
-}
-
-public machine start_record_with_requests(
-    artifact: @[u8],
-    fingerprint: [u8; 32],
-    bound_entry: u64,
-    receiver_type_id: u64,
-    fields: RecordInputs,
-    spans: @[|views|::FieldSpan],
-    bytes: @[u8],
-    calls: @[|requests|::Site],
-    work_budget: u64,
-    identities: @mutable [|prefix|::IdentitySlot],
-    declaration_scratch: @mutable [u8],
-    metadata: @mutable |module_inspection|::EntryMetadataBuffer,
-    tables: @mutable |catalog|::ModuleCatalogTables,
-    catalog_bufs: @mutable |storage|::CatalogBuffers,
-    vm: @mutable |storage|::InterpreterState
-) -> RecordStart
-    terminates?
-{
-    mutable input: EntryInput = EntryInput { record_type: receiver_type_id, contents: fields, .. };
-    let no_bindings: [|native|::Published; 0] = [];
-    begin_launch(vm);
-    let event: RunEvent = match receiver_type_id == 0 {
-        true -> RunEvent::NoTargetEntry,
-        false ->
-            first_event(execute_bound(
-                artifact,
-                fingerprint,
-                bound_entry,
-                "",
-                work_budget,
-                identities,
-                declaration_scratch,
-                metadata,
-                tables,
-                catalog_bufs,
-                @mutable input,
-                spans,
-                bytes,
-                calls,
-                "",
-                @no_bindings[..],
-                vm
-            ))
-    };
-    finish_record(artifact, calls, input.root_id, input.pending, event, vm)
 }
 
 machine finished(
@@ -4133,21 +3972,33 @@ machine finish_record_with_binding(
 ) -> RecordStart {
     let depth: u64 = interpreter.frame_depth;
     let serial: u64 = interpreter.waiting.serial;
+    let file: bool8 = event in RunEvent::Filesystem;
     let outcome: RecordStart = match {
-        !pending.available -> finished(event, receiver),
-        receiver == 0 || depth == 0 || depth > |dynamic_buffer|::len::<|storage|::CallFrame>(@interpreter.frames) || serial == 18446744073709551615u64 ->
-            finished(RunEvent::Unavailable, 0),
+        !pending.available && !file -> finished(event, receiver),
+        receiver == 0 || depth == 0 || depth > |dynamic_buffer|::len::<|storage|::CallFrame>(@interpreter.frames) -> finished(RunEvent::Unavailable, 0),
+        file && (pending.available || interpreter.pending_file.host_kind == 0 || !(interpreter.filesystem in |storage|::FilesystemMode::Mapped)) ->
+            finished(RunEvent::SynchronizationRefused, 0),
+        !file && serial == 18446744073709551615u64 -> finished(RunEvent::Unavailable, 0),
         _ -> {
-            mutable call: |requests|::Pending = pending;
-            call.serial = serial + 1;
-            call.receiver_root = receiver;
-            interpreter.waiting.serial = call.serial;
             interpreter.waiting.binding = binding;
             interpreter.waiting.depth = depth;
             interpreter.waiting.offset = |dynamic_buffer|::as_slice::<|storage|::CallFrame>(@interpreter.frames)[depth - 1u64].op_offset;
             interpreter.waiting.used = interpreter.work.usage.total_units;
-            interpreter.waiting.call = call;
-            RecordStart::Requested { call: call }
+            match file {
+                true -> {
+                    interpreter.waiting.file_receiver = receiver;
+                    interpreter.waiting.process_stream = true;
+                    RecordStart::Filesystem { receiver: receiver }
+                },
+                false -> {
+                    mutable call: |requests|::Pending = pending;
+                    call.serial = serial + 1;
+                    call.receiver_root = receiver;
+                    interpreter.waiting.serial = call.serial;
+                    interpreter.waiting.call = call;
+                    RecordStart::Requested { call: call }
+                }
+            }
         }
     };
     outcome
@@ -4161,13 +4012,9 @@ machine finish_record(
     event: RunEvent,
     interpreter: @mutable |storage|::InterpreterState
 ) -> RecordStart {
-    let depth: u64 = interpreter.frame_depth;
-    let serial: u64 = interpreter.waiting.serial;
-    let outcome: RecordStart = match {
-        !pending.available -> finished(event, receiver),
-        receiver == 0 || depth == 0 || depth > |dynamic_buffer|::len::<|storage|::CallFrame>(@interpreter.frames) || serial == 18446744073709551615u64 ->
-            finished(RunEvent::Unavailable, 0),
-        _ -> finish_record_with_binding(|requests|::binding(artifact, calls), receiver, pending, event, interpreter)
+    let outcome: RecordStart = match pending.available || event in RunEvent::Filesystem {
+        true -> finish_record_with_binding(|requests|::binding(artifact, calls), receiver, pending, event, interpreter),
+        false -> finished(event, receiver)
     };
     outcome
 }
@@ -4369,32 +4216,77 @@ machine resume_reply_with_binding(
 {
     let call: |requests|::Pending = interpreter.waiting.call;
     interpreter.waiting.call.available = false;
-    let depth: u64 = interpreter.frame_depth;
     let summary: |module_inspection|::ModuleSummary = interpreter.waiting.summary;
-    let start: u64 = summary.sections.semantic_start;
-    let length: u64 = summary.sections.semantic_len;
     let refused: RecordStart = finished(RunEvent::SynchronizationRefused, 0);
     let selected_outcome: RecordStart = match {
         !call.available || call.serial == 0 || !|requests|::answers(call, response) || call.aggregate != (fields.length != 0) -> refused,
-        depth == 0 || depth > |dynamic_buffer|::len::<|storage|::CallFrame>(@interpreter.frames) || depth != interpreter.waiting.depth || interpreter.work.usage.total_units != interpreter.waiting.used ->
-            refused,
-        |dynamic_buffer|::as_slice::<|storage|::CallFrame>(@interpreter.frames)[depth - 1u64].machine_id != call.site.machine_id || |dynamic_buffer|::as_slice::<|storage|::CallFrame>(@interpreter.frames)[depth - 1u64].op_offset != interpreter.waiting.offset ->
-            refused,
-        start > artifact.length || length > artifact.length - start -> refused,
-        !|storage|::same_fingerprint(@binding, @interpreter.waiting.binding, 0) -> refused,
+        interpreter.waiting.file_receiver != 0 || !valid_record_pause(artifact, @binding, interpreter) -> refused,
         _ -> {
             let outcome: OpOutcome = supply_result(|catalog|::semantic(tables), fields, bytes, @summary, tables, catalog_buffers, interpreter, call, response);
             match outcome.kind != 0 {
                 true -> finished(outcome.event, 0),
-                false -> {
-                    mutable pending: |requests|::Pending;
-                    let next: RunEvent = step_until_event(|catalog|::semantic(tables), @summary, tables, catalog_buffers, interpreter, calls, @mutable pending);
-                    finish_record_with_binding(binding, call.receiver_root, pending, next, interpreter)
-                }
+                false -> continue_record(binding, call.receiver_root, calls, tables, catalog_buffers, interpreter)
             }
         }
     };
     selected_outcome
+}
+
+// File calls and source requests share the same bound receiver and admitted
+// artifact. A file completion consumes no source request serial.
+machine valid_record_pause(
+    artifact: @[u8],
+    binding: @[u8; 32],
+    vm: @|storage|::InterpreterState
+) -> bool8 {
+    let depth: u64 = vm.frame_depth;
+    let start: u64 = vm.waiting.summary.sections.semantic_start;
+    let length: u64 = vm.waiting.summary.sections.semantic_len;
+    let frames: @[|storage|::CallFrame] = |dynamic_buffer|::as_slice::<|storage|::CallFrame>(@vm.frames);
+    depth != 0 && depth <= frames.length && depth == vm.waiting.depth && vm.work.usage.total_units == vm.waiting.used && start <= artifact.length
+        && length <= artifact.length - start && frames[depth - 1u64].op_offset == vm.waiting.offset && (vm.waiting.file_receiver != 0 || frames[depth - 1u64].machine_id == vm.waiting.call.site.machine_id)
+        && |storage|::same_fingerprint(binding, @vm.waiting.binding, 0)
+}
+
+machine continue_record(
+    binding: [u8; 32],
+    receiver: u64,
+    calls: @[|requests|::Site],
+    tables: @|catalog|::ModuleCatalogTables,
+    catalog_buffers: @|storage|::CatalogBuffers,
+    vm: @mutable |storage|::InterpreterState
+) -> RecordStart
+    terminates?
+{
+    let summary: |module_inspection|::ModuleSummary = vm.waiting.summary;
+    mutable pending: |requests|::Pending;
+    let next: RunEvent = step_until_event(|catalog|::semantic(tables), @summary, tables, catalog_buffers, vm, calls, @mutable pending);
+    finish_record_with_binding(binding, receiver, pending, next, vm)
+}
+
+public machine resume_verified_file(
+    artifact: @[u8],
+    calls: @[|requests|::Site],
+    binding: @[u8; 32],
+    tables: @|catalog|::ModuleCatalogTables,
+    catalog_buffers: @|storage|::CatalogBuffers,
+    vm: @mutable |storage|::InterpreterState
+) -> RecordStart
+    terminates?
+{
+    let receiver: u64 = vm.waiting.file_receiver;
+    let ready: bool8 = receiver != 0 && vm.waiting.process_stream && !vm.waiting.call.available && vm.pending_file.host_kind == 0 && vm.filesystem in |storage|::FilesystemMode::Mapped
+        && valid_record_pause(artifact, binding, vm);
+    vm.waiting.file_receiver = 0;
+    vm.waiting.process_stream = false;
+    let outcome: RecordStart = match ready {
+        false -> finished(RunEvent::SynchronizationRefused, 0),
+        true -> {
+            vm.out_len = 0;
+            continue_record($binding, receiver, calls, tables, catalog_buffers, vm)
+        }
+    };
+    outcome
 }
 
 machine resume_reply(
@@ -4409,19 +4301,7 @@ machine resume_reply(
 ) -> RecordStart
     terminates?
 {
-    let call: |requests|::Pending = interpreter.waiting.call;
-    let depth: u64 = interpreter.frame_depth;
-    let summary: |module_inspection|::ModuleSummary = interpreter.waiting.summary;
-    let start: u64 = summary.sections.semantic_start;
-    let length: u64 = summary.sections.semantic_len;
-    let outcome: RecordStart = match {
-        !call.available || call.serial == 0 || !|requests|::answers(call, response) || call.aggregate != (fields.length != 0) || depth == 0 || depth > |dynamic_buffer|::len::<|storage|::CallFrame>(@interpreter.frames) || depth != interpreter.waiting.depth || interpreter.work.usage.total_units != interpreter.waiting.used || |dynamic_buffer|::as_slice::<|storage|::CallFrame>(@interpreter.frames)[depth - 1u64].machine_id != call.site.machine_id || |dynamic_buffer|::as_slice::<|storage|::CallFrame>(@interpreter.frames)[depth - 1u64].op_offset != interpreter.waiting.offset || start > artifact.length || length > artifact.length - start -> {
-            interpreter.waiting.call.available = false;
-            finished(RunEvent::SynchronizationRefused, 0)
-        },
-        _ -> resume_reply_with_binding(artifact, calls, |requests|::binding(artifact, calls), response, fields, bytes, tables, catalog_buffers, interpreter)
-    };
-    outcome
+    resume_reply_with_binding(artifact, calls, |requests|::binding(artifact, calls), response, fields, bytes, tables, catalog_buffers, interpreter)
 }
 
 // Only an admitted bound entry can retain the inspected module for
@@ -4454,13 +4334,13 @@ machine execute_bound(
     input: @mutable EntryInput,
     spans: @[|views|::FieldSpan],
     bytes: @[u8],
-    calls: @[|requests|::Site],
     native_bytes: @[u8],
     published: @[|native|::Published],
     interpreter: @mutable |storage|::InterpreterState
 ) -> BoundStart
     terminates?
 {
+    let calls: [|requests|::Site; 0] = [];
     begin_launch(interpreter);
     interpreter.contained = false;
     let name: |views|::FieldSpan = |views|::FieldSpan { offset: 0, length: target.length };
@@ -4478,11 +4358,7 @@ machine execute_bound(
                     let length: u64 = summary.sections.semantic_len;
                     match {
                         start > artifact.length || length > artifact.length - start -> BoundStart::Refused { event: RunEvent::InvalidArtifact },
-                        input.record_type != 0 && summary.counts.boundary_machine_count != 0 && calls.length == 0 ->
-                            BoundStart::Refused { event: RunEvent::NoTargetEntry },
-                        calls.length != 0 && (input.record_type == 0 || summary.counts.boundary_machine_count == 0) ->
-                            BoundStart::Refused { event: RunEvent::NoTargetEntry },
-                        !|hosted|::install_published(|catalog|::semantic(tables), @summary.counts, catalog_buffers, target, native_bytes, published, interpreter) ->
+                        !|hosted|::install_published(|catalog|::semantic(tables), @summary.counts, catalog_buffers, target, native_bytes, published, false, interpreter) ->
                             BoundStart::Refused { event: RunEvent::SynchronizationRefused },
                         _ ->
                             execute_selected(
@@ -4495,7 +4371,7 @@ machine execute_bound(
                                 input,
                                 spans,
                                 bytes,
-                                calls,
+                                @calls[..],
                                 interpreter
                             )
                     }
@@ -4601,16 +4477,24 @@ machine execute_selected(
 ) -> BoundStart
     terminates?
 {
+    // A record with mapped files verifies the full set of operations
+    // against both tables during indexing. A request count alone cannot
+    // describe repeated calls to the same descriptor.
+    let mapped_record: bool8 = input.record_type != 0 && |storage|::opt_len::<|storage|::HostAdapterSlot>(@interpreter.host_adapters) != 0;
+    let direct: u64 = match mapped_record {
+        true -> 0,
+        false -> calls.length
+    };
     let review: |report|::ExecutionReview = |report|::execution_review(
         semantic,
         selected,
         |storage|::catalog_callable_descriptors(catalog_buffers),
         |storage|::catalog_machines(catalog_buffers),
-        calls.length,
+        direct,
         input.isolated_process
     );
     let dispatch: |report|::ExecutionCalls = review.dispatch;
-    let needs_providers: bool8 = review.can_exit || dispatch in |report|::ExecutionCalls::NeedsProviders;
+    let needs_providers: bool8 = review.can_exit || (!mapped_record && dispatch in |report|::ExecutionCalls::NeedsProviders);
     // Only the Linux CLI contract takes process arguments. Embedded
     // record calls carry their own sequence through these same views.
     let plain_process: bool8 = input.isolated_process && !input.linux_cli;
@@ -4649,7 +4533,7 @@ machine execute_selected(
                 false -> step_until_event(semantic, selected, tables, catalog_buffers, interpreter, calls, @mutable input.pending)
             };
             interpreter.waiting.process_stream = input.isolated_process && calls.length == 0 && stream_event(event);
-            match input.pending.available || interpreter.waiting.process_stream {
+            match input.pending.available || interpreter.waiting.process_stream || event in RunEvent::Filesystem {
                 true -> {
                     interpreter.waiting.summary = $selected;
                 },
@@ -4679,7 +4563,7 @@ public machine resume_stream(
 ) -> RunEvent
     terminates?
 {
-    let ready: bool8 = vm.waiting.process_stream;
+    let ready: bool8 = vm.waiting.process_stream && vm.waiting.file_receiver == 0;
     vm.waiting.process_stream = false;
     let summary: |module_inspection|::ModuleSummary = vm.waiting.summary;
     let start: u64 = summary.sections.semantic_start;

@@ -188,7 +188,7 @@ public machine begin(
     reaches |virtual_memory|::OsPageMemory
 {
     vm.posix_errno_root = 0;
-    let outcome: bool8 = match vm.filesystem in |storage|::FilesystemMode::Product {
+    let outcome: bool8 = match vm.filesystem in |storage|::FilesystemMode::Mapped {
         false -> true,
         true -> {
             let root: u64 = |storage|::fresh_root_id(vm);
@@ -223,7 +223,7 @@ public machine borrow_errno(
     place.access = |tags|::ACCESS_SHARED_BORROW;
     place.type_id = target;
     place.root_id = vm.posix_errno_root;
-    vm.filesystem in |storage|::FilesystemMode::Product && target != 0 && place.root_id != 0 && |storage|::frame_set_place(vm, id, place)
+    vm.filesystem in |storage|::FilesystemMode::Mapped && target != 0 && place.root_id != 0 && |storage|::frame_set_place(vm, id, place)
 }
 
 // A fixed array carries its extent on the declaration. A byte slice
@@ -328,7 +328,7 @@ public machine prepare(
     let place: |storage|::PlaceBinding = transfer_place(vm, pending);
     let kind: u8 = pending.host_kind;
     let outcome: Operation = match {
-        !(vm.filesystem in |storage|::FilesystemMode::Product) || !vm.waiting.process_stream -> Operation::Refused,
+        !(vm.filesystem in |storage|::FilesystemMode::Mapped) || !vm.waiting.process_stream -> Operation::Refused,
         length != semantic.length -> Operation::Refused,
         kind == |bounds|::HOST_BOUNDARY_FS_CLOSE && pending.scalar_count == 1 && pending.structural_count == 0 -> Operation::Close { fd: file_descriptor },
         kind == |bounds|::HOST_BOUNDARY_FS_LSEEK && pending.scalar_count == 3 && pending.structural_count == 0 ->
@@ -410,7 +410,7 @@ public machine complete_metadata(
     let dest: |storage|::PlaceBinding = bytes_at(vm, index);
     let outcome: bool8 = match {
         kind != |bounds|::HOST_BOUNDARY_FS_FSTAT && kind != |bounds|::HOST_BOUNDARY_FS_NEWFSTATAT -> false,
-        !(vm.filesystem in |storage|::FilesystemMode::Product) || !vm.waiting.process_stream -> false,
+        !(vm.filesystem in |storage|::FilesystemMode::Mapped) || !vm.waiting.process_stream -> false,
         result < 0 -> complete(vm, result as i64),
         result != 0 || !stat_buffer(vm, index) || record.length > dest.len -> false,
         record.length != 128 && record.length != 144 -> false,
@@ -454,7 +454,7 @@ public machine complete(
     let destination: |storage|::PlaceBinding = transfer_place(vm, pending);
     vm.pending_file.host_kind = 0;
     let outcome: bool8 = match {
-        pending.host_kind == 0 || !(vm.filesystem in |storage|::FilesystemMode::Product) || !vm.waiting.process_stream -> false,
+        pending.host_kind == 0 || !(vm.filesystem in |storage|::FilesystemMode::Mapped) || !vm.waiting.process_stream -> false,
         pending.host_kind == |bounds|::HOST_BOUNDARY_FS_REALPATH -> {
             let output: |storage|::PlaceBinding = bytes_at(vm, 1);
             match {

@@ -328,12 +328,7 @@ public machine test_scoped_reply_executes_the_indexed_release_once(
     let cost: u64 = b.vm.work.usage.total_units;
     |fixtures|::require_ok(|storage|::scoped_result_root(@b.vm) == 42);
     let reply: |requests|::Response = |requests|::Response::ScopedReference { serial: first.serial, result_type: 22 };
-    match |tests|::respond(b, @calls[..], reply) {
-        |engine|::RecordStart::Requested { .. } -> {
-            crash Trap;
-        },
-        |engine|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(|fixtures|::is_complete_unit(invocation.event) && invocation.root_id == 41)
-    };
+    |tests|::require_complete(|tests|::respond(b, @calls[..], reply), 41);
     |fixtures|::require_ok(b.vm.work.usage.total_units > cost && b.vm.next_root_id == 42 && !|storage|::frame_get_place(@b.vm, 9).found);
     |fixtures|::require_ok(|tests|::refused(|tests|::respond(b, @calls[..], reply)));
 }
@@ -384,12 +379,7 @@ public machine test_consumer_borrows_the_issued_record_until_its_release(
     |fixtures|::require_ok(carrier.found && carrier.binding.type_id == 22 && carrier.binding.root_id == 42);
     |fixtures|::require_ok(operand.root_id == carrier.binding.root_id && operand.type_id == 21 && operand.path.len == 0 && operand.access == |tags|::ACCESS_MUTABLE_BORROW);
     let cost: u64 = b.vm.work.usage.total_units;
-    match |tests|::respond(b, @calls[..], |requests|::Response::Unit { serial: second.serial }) {
-        |engine|::RecordStart::Requested { .. } -> {
-            crash Trap;
-        },
-        |engine|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(|fixtures|::is_complete_unit(invocation.event) && invocation.root_id == 41)
-    };
+    |tests|::require_complete(|tests|::respond(b, @calls[..], |requests|::Response::Unit { serial: second.serial }), 41);
     |fixtures|::require_ok(b.vm.work.usage.total_units > cost && b.vm.next_root_id == 42 && !|storage|::frame_get_place(@b.vm, 9).found);
 }
 

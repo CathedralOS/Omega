@@ -20,39 +20,30 @@ public data Installation {
 }
 
 public machine install(
-    scope: @mutable |inputs|::Scope,
-    enabled: bool8
+    scope: @mutable |inputs|::Scope
 ) -> Installation
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
-    let outcome: Installation = match {
-        !enabled -> Installation::Absent,
-        scope.header.count == 0 && !|inputs|::retain(scope, ".::/", true) -> Installation::Absent,
-        _ -> {
-            let windows: bool8 = scope.windows;
-            let saved: |inputs|::Scope = move $scope;
-            $scope = |inputs|::empty(windows);
-            let { windows as _, header, storage } = move saved;
-            match move storage {
-                |inputs|::Storage::Empty -> Installation::Absent,
-                |inputs|::Storage::Mapped { entries as buffered, names as paths } -> {
-                    mutable entries: |dynamic_buffer|::DynamicBuffer<|mounts|::MountEntry> = move buffered;
-                    let opened: u64 = blocks? pin(
-                        |dynamic_buffer|::as_mut_slice::<|mounts|::MountEntry>(@mutable entries),
-                        |dynamic_buffer|::as_slice::<u8>(@paths),
-                        header.count,
-                        0
-                    );
-                    let roots: Roots = Roots { header: header, entries: move entries, paths: move paths };
-                    match opened == header.count {
-                        true -> Installation::Ready { roots: move roots },
-                        false -> {
-                            release_prefix(move roots, opened);
-                            Installation::Absent
-                        }
-                    }
+    let saved: |inputs|::Scope = |inputs|::take(scope);
+    let { windows as _, header, storage } = move saved;
+    let outcome: Installation = match move storage {
+        |inputs|::Storage::Empty -> Installation::Absent,
+        |inputs|::Storage::Mapped { entries as buffered, names as paths } -> {
+            mutable entries: |dynamic_buffer|::DynamicBuffer<|mounts|::MountEntry> = move buffered;
+            let opened: u64 = blocks? pin(
+                |dynamic_buffer|::as_mut_slice::<|mounts|::MountEntry>(@mutable entries),
+                |dynamic_buffer|::as_slice::<u8>(@paths),
+                header.count,
+                0
+            );
+            let roots: Roots = Roots { header: header, entries: move entries, paths: move paths };
+            match opened == header.count {
+                true -> Installation::Ready { roots: move roots },
+                false -> {
+                    release_prefix(move roots, opened);
+                    Installation::Absent
                 }
             }
         }
@@ -198,6 +189,17 @@ machine resolve(
     }
 }
 
+public machine replace(
+    destination: @mutable Installation,
+    installed: Installation
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let previous: Installation = move $destination;
+    $destination = move installed;
+    finish(move previous);
+}
+
 public machine finish(
     active: Installation
 )
@@ -207,4 +209,161 @@ public machine finish(
         Installation::Absent -> {},
         Installation::Ready { roots } -> release(move roots)
     }
+}
+
+// Each successor owns its descriptors. A mount inherited beneath a wider
+// forward stays pinned even after the parent's descriptor table is closed.
+public machine begin_successor(
+) -> Installation
+    reaches |virtual_memory|::OsPageMemory
+{
+    let allocated: |inputs|::Storage = |inputs|::allocate(0, 0);
+    let outcome: Installation = match move allocated {
+        |inputs|::Storage::Empty -> Installation::Absent,
+        |inputs|::Storage::Mapped { entries, names } ->
+            Installation::Ready {
+                roots: Roots {
+                    header: |mounts|::mappings_empty_header(),
+                    entries: move entries,
+                    paths: move names
+                }
+            }
+    };
+    move outcome
+}
+
+machine transfer(
+    child: @mutable Roots,
+    entries: @[|mounts|::MountEntry],
+    names: @[u8],
+    index: u64
+) -> bool8
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+{
+    let outcome: bool8 = match index >= entries.length {
+        true -> true,
+        false -> {
+            let row: |mounts|::MountEntry = entries[index];
+            match row.backing_id > 2147483647 || row.guest_start > names.length || row.guest_len > names.length - row.guest_start {
+                true -> false,
+                false -> {
+                    let fd: i32 = blocks? |live|::DirectoryHost::open(row.backing_id as i32, ".", 65536, 0);
+                    match {
+                        fd < 0 -> false,
+                        |mounts|::mappings_insert_slice(@mutable child.header, |dynamic_buffer|::as_mut_slice::<|mounts|::MountEntry>(@mutable child.entries), |dynamic_buffer|::as_mut_slice::<u8>(@mutable child.paths), @names[row.guest_start..row.guest_start + row.guest_len], fd as u64, row.access, false) != |mounts|::MAP_OK -> {
+                            _ = |live|::DirectoryHost::close(fd);
+                            false
+                        },
+                        _ -> blocks? transfer(child, entries, names, index + 1)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine rebase_tree(
+    parent: @Roots,
+    child: @mutable Roots,
+    from: @[u8],
+    guest: @[u8],
+    access: u8,
+    entries: @mutable [|mounts|::MountEntry],
+    names: @mutable [u8],
+    scratch: @mutable [u8]
+) -> bool8
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+{
+    let path: |mounts|::ResolveResult = locate(parent, from);
+    let outcome: bool8 = match path.status != |mounts|::MAP_OK || (access == |mounts|::ACCESS_READ_WRITE && path.access != access) {
+        true -> false,
+        false -> {
+            let directory: Opened = blocks? open(path, from, 65536, 0);
+            match directory.fd < 0 {
+                true -> false,
+                false -> {
+                    mutable header: |mounts|::DirectoryMappingsHeader = |mounts|::mappings_empty_header();
+                    let status: u8 = |mounts|::mappings_remount_slice(
+                        @parent.header,
+                        |dynamic_buffer|::as_slice::<|mounts|::MountEntry>(@parent.entries),
+                        |dynamic_buffer|::as_slice::<u8>(@parent.paths),
+                        from,
+                        guest,
+                        access,
+                        directory.fd as u64,
+                        false,
+                        @mutable header,
+                        entries,
+                        names,
+                        scratch
+                    );
+                    let copied: bool8 = status == |mounts|::MAP_OK && header.count <= entries.length && header.pool_used <= names.length && |dynamic_buffer|::ensure_len_zeroed_in_place::<|mounts|::MountEntry>(
+                        @mutable child.entries,
+                        child.header.count +| header.count
+                    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable child.paths, child.header.pool_used +| header.pool_used)
+                        && blocks? transfer(child, @entries[..header.count], @names[..header.pool_used], 0);
+                    _ = |live|::DirectoryHost::close(directory.fd);
+                    copied
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Materialize one forward under the caller's existing confinement. The
+// remount algorithm keeps nested mounts and attenuates access recursively.
+public machine forward(
+    parent: @Roots,
+    child: @mutable Roots,
+    from: @[u8],
+    guest: @[u8],
+    writable: bool8
+) -> bool8
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+{
+    let access: u8 = match writable {
+        true -> |mounts|::ACCESS_READ_WRITE,
+        false -> |mounts|::ACCESS_READ_ONLY
+    };
+    let slots: u64 = parent.header.count +| 1u64;
+    let prefix: u64 = guest.length +| 1u64;
+    let capacity: u64 = parent.header.pool_used +| (slots *| prefix);
+    let storage: |inputs|::Storage = |inputs|::allocate(slots, capacity);
+    let outcome: bool8 = match move storage {
+        |inputs|::Storage::Empty -> false,
+        |inputs|::Storage::Mapped { entries as issued, names as paths } -> {
+            mutable entries: |dynamic_buffer|::DynamicBuffer<|mounts|::MountEntry> = move issued;
+            mutable names: |dynamic_buffer|::DynamicBuffer<u8> = move paths;
+            let result: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(parent.header.pool_used +| prefix) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                    mutable scratch: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
+                    let copied: bool8 = blocks? rebase_tree(
+                        parent,
+                        child,
+                        from,
+                        guest,
+                        access,
+                        |dynamic_buffer|::as_mut_slice::<|mounts|::MountEntry>(@mutable entries),
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable names),
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch)
+                    );
+                    |dynamic_buffer|::release::<u8>(move scratch);
+                    copied
+                }
+            };
+            |dynamic_buffer|::release::<u8>(move names);
+            |dynamic_buffer|::release::<|mounts|::MountEntry>(move entries);
+            result
+        }
+    };
+    outcome
 }

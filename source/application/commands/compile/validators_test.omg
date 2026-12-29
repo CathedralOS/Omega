@@ -90,7 +90,7 @@ public machine test_validator_bridge_formatting_and_modes()
     // 3. Non-native `--every-validator` emits 3 inapplicable rows for --check and targetless Psi.
     let every_only: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 0u8, every: true };
     let one_linux: [u8; 1] = [|profile|::PROFILE_LINUX_X64];
-    let check_ok: |validators|::BridgeOutcome = |validators|::evaluate_non_native(
+    let check_ok: |validators|::BridgeOutcome = |validators|::evaluate_build(
         every_only,
         @one_linux[..],
         1u64,
@@ -98,6 +98,14 @@ public machine test_validator_bridge_formatting_and_modes()
         @mutable rows[..]
     );
     require_true(check_ok.status == |validators|::BRIDGE_OK && check_ok.row_count == 3u64);
+    let oversized: |validators|::BridgeOutcome = |validators|::evaluate_build(
+        every_only,
+        @one_linux[..],
+        2u64,
+        |validators|::MODE_REASON_CHECK,
+        @mutable rows[..]
+    );
+    require_true(oversized.status == |validators|::BRIDGE_ERR_INVALID && oversized.row_count == 0);
     let check_line_len: u64 = |validators|::format_validation_row(rows[0], |validators|::MODE_REASON_CHECK, @mutable line_buf[..]);
     require_true(bytes_eq(
         @line_buf[..check_line_len],
@@ -105,7 +113,7 @@ public machine test_validator_bridge_formatting_and_modes()
     ));
 
     let no_targets: [u8; 0] = [];
-    let psi_ok: |validators|::BridgeOutcome = |validators|::evaluate_non_native(
+    let psi_ok: |validators|::BridgeOutcome = |validators|::evaluate_build(
         every_only,
         @no_targets[..],
         0u64,
@@ -121,7 +129,7 @@ public machine test_validator_bridge_formatting_and_modes()
 
     // 4. Non-native explicit `--validator` fails closed as unavailable.
     let named_fact: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 4u8, every: true };
-    let check_unavail: |validators|::BridgeOutcome = |validators|::evaluate_non_native(
+    let check_unavail: |validators|::BridgeOutcome = |validators|::evaluate_build(
         named_fact,
         @one_linux[..],
         1u64,
@@ -150,7 +158,6 @@ public machine test_validator_bridge_native_targets_and_fail_closed()
     mutable line_buf: [u8; 512];
     mutable rows: [|sv|::StageValidationRow; 6];
     let no_comps: [|sv|::ComponentProductCheck; 0] = [];
-    let unavail_retained: |validators|::RetainedTargetVerdicts = |validators|::unavailable_retained_verdicts();
     let every_only: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 0u8, every: true };
 
     // 1. Wasm + Alpha `--every-validator` succeed with inapplicable rows even without retained inputs.
@@ -158,15 +165,7 @@ public machine test_validator_bridge_native_targets_and_fail_closed()
         |profile|::PROFILE_WASM32_WASI,
         |profile|::PROFILE_ALPHA_BOOTSTRAP
     ];
-    let wa_ok: |validators|::BridgeOutcome = |validators|::evaluate_native_targets(
-        every_only,
-        @wasm_alpha[..],
-        2u64,
-        unavail_retained,
-        @no_comps[..],
-        0u64,
-        @mutable rows[..]
-    );
+    let wa_ok: |validators|::BridgeOutcome = |validators|::evaluate_build(every_only, @wasm_alpha[..], 2u64, |validators|::MODE_REASON_NONE, @mutable rows[..]);
     require_true(wa_ok.status == |validators|::BRIDGE_OK && wa_ok.row_count == 6u64);
     let wasm_len: u64 = |validators|::format_validation_row(rows[0], |validators|::MODE_REASON_NONE, @mutable line_buf[..]);
     require_true(bytes_eq(
@@ -181,13 +180,11 @@ public machine test_validator_bridge_native_targets_and_fail_closed()
 
     // 2. Explicit `--validator` on Wasm fails closed with BRIDGE_ERR_UNAVAILABLE.
     let named_op: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 1u8, every: false };
-    let wasm_unavail: |validators|::BridgeOutcome = |validators|::evaluate_native_targets(
+    let wasm_unavail: |validators|::BridgeOutcome = |validators|::evaluate_build(
         named_op,
         @wasm_alpha[..],
         1u64,
-        unavail_retained,
-        @no_comps[..],
-        0u64,
+        |validators|::MODE_REASON_NONE,
         @mutable rows[..]
     );
     require_true(wasm_unavail.status == |validators|::BRIDGE_ERR_UNAVAILABLE);
@@ -195,13 +192,11 @@ public machine test_validator_bridge_native_targets_and_fail_closed()
 
     // 3. Direct native target without retained inputs fails closed (never fakes Passed).
     let linux_only: [u8; 1] = [|profile|::PROFILE_LINUX_X64];
-    let linux_missing: |validators|::BridgeOutcome = |validators|::evaluate_native_targets(
+    let linux_missing: |validators|::BridgeOutcome = |validators|::evaluate_build(
         every_only,
         @linux_only[..],
         1u64,
-        unavail_retained,
-        @no_comps[..],
-        0u64,
+        |validators|::MODE_REASON_NONE,
         @mutable rows[..]
     );
     require_true(linux_missing.status == |validators|::BRIDGE_ERR_UNAVAILABLE);
@@ -222,26 +217,22 @@ public machine test_validator_bridge_native_targets_and_fail_closed()
 
     // 4. RISC-V without retained inputs: TargetOperationCorrespondence unavailable; FixedFrame-only reports RISC-V no-object reason.
     let rv_only: [u8; 1] = [|profile|::PROFILE_LINUX_RISCV64];
-    let rv_missing: |validators|::BridgeOutcome = |validators|::evaluate_native_targets(
+    let rv_missing: |validators|::BridgeOutcome = |validators|::evaluate_build(
         every_only,
         @rv_only[..],
         1u64,
-        unavail_retained,
-        @no_comps[..],
-        0u64,
+        |validators|::MODE_REASON_NONE,
         @mutable rows[..]
     );
     require_true(rv_missing.status == |validators|::BRIDGE_ERR_UNAVAILABLE);
     require_true(rv_missing.unavailable_reason_code == |validators|::UNAVAIL_REASON_RETAINED_MISSING);
 
     let named_fixed: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 2u8, every: false };
-    let rv_fixed_unavail: |validators|::BridgeOutcome = |validators|::evaluate_native_targets(
+    let rv_fixed_unavail: |validators|::BridgeOutcome = |validators|::evaluate_build(
         named_fixed,
         @rv_only[..],
         1u64,
-        unavail_retained,
-        @no_comps[..],
-        0u64,
+        |validators|::MODE_REASON_NONE,
         @mutable rows[..]
     );
     require_true(rv_fixed_unavail.status == |validators|::BRIDGE_ERR_UNAVAILABLE);
@@ -396,7 +387,7 @@ public machine test_validator_report_file_formatting()
     require_true(wrong_target_rows.ok && wrong_target_rows.length == 0u64);
 
     // 2. Inapplicable `--check --every-validator`: roster + inapplicable rows, never contains "passed".
-    let check_out: |validators|::BridgeOutcome = |validators|::evaluate_non_native(
+    let check_out: |validators|::BridgeOutcome = |validators|::evaluate_build(
         every_only,
         @linux_only[..],
         1u64,
@@ -423,7 +414,7 @@ public machine test_validator_report_file_formatting()
 
     // Targetless `--emit-psi` rows match when `has_target_filter == false`.
     let no_targets: [u8; 0] = [];
-    let psi_out: |validators|::BridgeOutcome = |validators|::evaluate_non_native(
+    let psi_out: |validators|::BridgeOutcome = |validators|::evaluate_build(
         every_only,
         @no_targets[..],
         0u64,
@@ -485,7 +476,7 @@ public machine test_validator_report_file_formatting()
 
     // 4. Unavailable `--check --every-validator --validator TargetOperationCorrespondence`: matches stage_validator_requests.rs:368-390.
     let named_and_every: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 1u8, every: true };
-    let unavail_out: |validators|::BridgeOutcome = |validators|::evaluate_non_native(
+    let unavail_out: |validators|::BridgeOutcome = |validators|::evaluate_build(
         named_and_every,
         @linux_only[..],
         1u64,

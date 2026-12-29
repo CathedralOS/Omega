@@ -50,8 +50,6 @@ public data RunOptions [copy] {
     work_budget: u64;
     target_arg_index: u64;
     profile_arg_index: u64;
-    build_dir_mapping_count: u64;
-    run_dir_mapping_count: u64;
     run_allow_program_launch: bool8;
 }
 

@@ -805,6 +805,7 @@ machine request_member(
         name == names.member_fail -> |frozen|::RequestMember::FilesystemFail,
         name == names.member_resolve_source -> |frozen|::RequestMember::FilesystemResolveSource,
         name == names.member_resolve_output -> |frozen|::RequestMember::FilesystemResolveOutput,
+        name == names.member_forward_directory -> |frozen|::RequestMember::FilesystemForwardDirectory,
         name == names.member_can_complete -> |frozen|::RequestMember::FilesystemCanComplete,
         name == names.member_write_log -> |frozen|::RequestMember::WriteLog,
         _ -> |frozen|::RequestMember::Other
@@ -842,6 +843,7 @@ machine build_role(
         name == resolved.build_names.type_child_filesystem -> |frozen|::ROLE_CHILD_FILESYSTEM,
         name == resolved.build_names.type_package_binding -> |frozen|::ROLE_PACKAGE_BINDING,
         name == resolved.build_names.type_required_output -> |frozen|::ROLE_REQUIRED_OUTPUT,
+        name == resolved.build_names.type_build_directories -> |frozen|::ROLE_BUILD_DIRECTORIES,
         name == resolved.build_names.type_build_path -> |frozen|::ROLE_BUILD_PATH,
         name == resolved.build_names.type_output_receipt -> |frozen|::ROLE_OUTPUT_RECEIPT,
         name == resolved.build_names.type_build_log -> |frozen|::ROLE_BUILD_LOG,

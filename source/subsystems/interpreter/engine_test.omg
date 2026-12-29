@@ -2299,7 +2299,7 @@ machine fixture_operation(
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: frame.op_offset };
     let site: |operations|::Operation = |operations|::read_operation(@mutable reader, semantic);
     let ordinary: |engine|::OpOutcome = |engine|::exec_one_op(semantic, summary, tables, catalog_bufs, vm);
-    let outcome: |engine|::OpOutcome = match site.tag == 35u8 && vm.host_adapter_count == 0u64 {
+    let outcome: |engine|::OpOutcome = match site.tag == 35u8 && |storage|::opt_len::<|storage|::HostAdapterSlot>(@vm.host_adapters) == 0u64 {
         false -> ordinary,
         true -> {
             require_refused(ordinary);
@@ -8232,7 +8232,7 @@ public machine test_published_descriptor_uses_its_exact_boundary(
     items[0].parameter_count = 1;
     items[0].provider = |native|::Provider::Native { locator: |native|::Locator::Syscall { number: 3 } };
     check_install(bufs, @items[..], false);
-    bufs.vm.filesystem = |storage|::FilesystemMode::Product;
+    bufs.vm.filesystem = |storage|::FilesystemMode::Mapped;
     check_install(bufs, @items[..], true);
     writer.offset = row.structural_parameters_start;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
@@ -8273,6 +8273,7 @@ public machine test_published_descriptor_uses_its_exact_boundary(
             "linux_x86_64",
             "",
             published,
+            false,
             @mutable workspace.vm
         );
         require_ok(ok == expected && |storage|::find_host_boundary_slot(@workspace.vm, 37).found == expected);
@@ -8302,7 +8303,7 @@ public machine test_file_read_commits_only_the_returned_prefix(
         let request: |storage|::PendingFilesystem = make_pending_fs(|boundaries|::HOST_BOUNDARY_FS_READ, 1, 1, scalar_i64_type());
         interpreter.pending_file = request;
         require_ok(|filesystem_io|::prepare("", interpreter) in |filesystem_io|::Operation::Refused);
-        interpreter.filesystem = |storage|::FilesystemMode::Product;
+        interpreter.filesystem = |storage|::FilesystemMode::Mapped;
         match |filesystem_io|::prepare("", interpreter) {
             |filesystem_io|::Operation::Read { fd, length } -> require_ok(fd == 3 && length == 2),
             _ -> {
@@ -8353,7 +8354,7 @@ public machine test_metadata_writes_only_the_checked_output(
     {
         reset_single_frame(interpreter);
         interpreter.waiting.process_stream = true;
-        interpreter.filesystem = |storage|::FilesystemMode::Product;
+        interpreter.filesystem = |storage|::FilesystemMode::Mapped;
         mutable name: |storage|::PlaceBinding = make_home_place(|storage|::fresh_root_id(interpreter), 0, |tags|::ACCESS_MUTABLE_BORROW);
         name.len = 3;
         mutable output: |storage|::PlaceBinding = make_home_place(|storage|::fresh_root_id(interpreter), 0, |tags|::ACCESS_MUTABLE_BORROW);
@@ -8417,7 +8418,7 @@ public machine test_realpath_errors_update_one_guest_cell(
         crashes? Trap
     {
         |storage|::reset_interpreter_state(interpreter);
-        interpreter.filesystem = |storage|::FilesystemMode::Product;
+        interpreter.filesystem = |storage|::FilesystemMode::Mapped;
         require_ok(|filesystem_io|::begin(interpreter));
         interpreter.frame_depth = 1;
         set_vm_frame(interpreter, 0, |storage|::CallFrame { .. });

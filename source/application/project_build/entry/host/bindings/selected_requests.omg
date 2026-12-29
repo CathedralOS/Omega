@@ -163,14 +163,14 @@ machine start(
                                 receiver
                             )
                     },
-                |engine|::RecordStart::Requested { call } -> {
+                _ -> {
                     match companion.roots.count == 0 {
                         true ->
                             |tickets|::begin(
                                 @mutable host.roots,
                                 buffers,
                                 |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint },
-                                |tickets|::Receiver { root: call.receiver_root, record_type: receiver }
+                                |tickets|::Receiver { root: |engine|::paused_receiver(step), record_type: receiver }
                             ),
                         false -> {}
                     };
@@ -611,6 +611,12 @@ machine structural_at(
                     host.last_serial = call.serial;
                     |requests|::Response::Opaque { reply: |dependencies|::inherit_network(host, interpreter) }
                 },
+                row.request in |source|::Request::FilesystemForwardDirectory -> {
+                    host.last_serial = call.serial;
+                    |requests|::Response::Opaque {
+                        reply: |dependencies|::forward_directory(host, dependency_buffers, semantic, interpreter)
+                    }
+                },
                 row.request in |source|::Request::FilesystemResolveSource -> {
                     host.last_serial = call.serial;
                     |requests|::Response::Opaque {
@@ -853,6 +859,7 @@ machine drive_verified(
     terminates?
 {
     let outcome: |engine|::RecordStart = match step {
+        |engine|::RecordStart::Filesystem { .. } -> step,
         |engine|::RecordStart::Finished { invocation } -> finish_step(host, buffers, semantic, identities, types, invocation, interpreter),
         |engine|::RecordStart::Requested { call } -> {
             match call.serial == interpreter.waiting.serial && can_pause(companion, service_names, host, calls, @interpreter.waiting) {
@@ -936,6 +943,7 @@ public machine drive_session(
     terminates?
 {
     let outcome: |engine|::RecordStart = match step {
+        |engine|::RecordStart::Filesystem { .. } -> step,
         |engine|::RecordStart::Finished { invocation } -> finish_step(host, buffers, semantic, identities, types, invocation, vm),
         |engine|::RecordStart::Requested { call } -> {
             match call.serial == vm.waiting.serial && can_pause(companion, service_names, host, calls, @vm.waiting) {

@@ -16,6 +16,15 @@ public data Storage {
     case Mapped(entries: |dynamic_buffer|::DynamicBuffer<|mounts|::MountEntry>, names: |dynamic_buffer|::DynamicBuffer<u8>);
 }
 
+public machine take(
+    scope: @mutable Scope
+) -> Scope {
+    let windows: bool8 = scope.windows;
+    let owned: Scope = move $scope;
+    $scope = empty(windows);
+    move owned
+}
+
 public machine release(
     scope: Scope
 )
@@ -49,35 +58,24 @@ public machine empty(
     }
 }
 
-machine allocate(
-    scope: @mutable Scope,
+public machine allocate(
+    count: u64,
     bytes: u64
-) -> bool8
+) -> Storage
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match |dynamic_buffer|::allocate::<|mounts|::MountEntry>(1) {
-        |dynamic_buffer|::CreateOutcome::Failed -> false,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } -> {
-            match |dynamic_buffer|::allocate::<u8>(bytes) {
+    let outcome: Storage = match |dynamic_buffer|::allocate_zeroed::<|mounts|::MountEntry>(count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> Storage::Empty,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
+            match |dynamic_buffer|::allocate_zeroed::<u8>(bytes) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|mounts|::MountEntry>(move entries);
-                    false
+                    Storage::Empty
                 },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as names } -> {
-                    let windows: bool8 = scope.windows;
-                    let old: Scope = move $scope;
-                    $scope = Scope {
-                        windows: windows,
-                        header: |mounts|::mappings_empty_header(),
-                        storage: Storage::Mapped { entries: move entries, names: move names }
-                    };
-                    release(move old);
-                    true
-                }
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as names } -> Storage::Mapped { entries: move entries, names: move names }
             }
-        }
     };
-    outcome
+    move outcome
 }
 
 public machine retain(
@@ -87,14 +85,16 @@ public machine retain(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let ready: bool8 = match scope.header.count == 0 {
-        true -> allocate(scope, mapping.length),
-        false -> true
+    match scope.storage in Storage::Empty {
+        true -> {
+            let fresh: Storage = allocate(1, mapping.length);
+            let old: Storage = move scope.storage;
+            scope.storage = move fresh;
+            release_storage(move old);
+        },
+        false -> {}
     };
-    transition ready {
-        false -> false,
-        true -> append(@mutable scope.header, @mutable scope.storage, mapping, writable, scope.windows)
-    }
+    append(@mutable scope.header, @mutable scope.storage, mapping, writable, scope.windows)
 }
 
 machine append(

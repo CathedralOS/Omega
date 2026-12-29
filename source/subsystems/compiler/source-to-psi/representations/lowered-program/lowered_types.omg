@@ -353,15 +353,6 @@ public machine ensure_type_args_capacity(
     |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable pool.args, args_count)
 }
 
-public machine pool_standalone_slice(
-    pool: @TypePool
-) -> @[PrimitiveGeometry]
-    reaches none
-    ensures result.length == pool.standalone.length
-{
-    |dynamic_buffer|::as_slice::<PrimitiveGeometry>(@pool.standalone)
-}
-
 public machine pool_standalone_mut_slice(
     pool: @mutable TypePool
 ) -> @mutable [PrimitiveGeometry]
@@ -369,15 +360,6 @@ public machine pool_standalone_mut_slice(
     ensures result.length == pool.standalone.length
 {
     |dynamic_buffer|::as_mut_slice::<PrimitiveGeometry>(@mutable pool.standalone)
-}
-
-public machine pool_fields_slice(
-    pool: @TypePool
-) -> @[PrimitiveGeometry]
-    reaches none
-    ensures result.length == pool.fields.length
-{
-    |dynamic_buffer|::as_slice::<PrimitiveGeometry>(@pool.fields)
 }
 
 public machine pool_fields_mut_slice(
@@ -569,6 +551,7 @@ public data RequestMember [copy] {
     case FilesystemResolveSource;
     case FilesystemResolveOutput;
     case FilesystemCanComplete;
+    case FilesystemForwardDirectory;
     case WriteLog;
 }
 
@@ -602,6 +585,7 @@ public const ROLE_BUILD_PATH: u8 = 17u8;
 public const ROLE_OUTPUT_RECEIPT: u8 = 18u8;
 public const ROLE_BUILD_LOG: u8 = 19u8;
 public const ROLE_LOG: u8 = 20u8;
+public const ROLE_BUILD_DIRECTORIES: u8 = 21u8;
 
 public data CallRoute [copy] {
     kind: u8;
@@ -4720,39 +4704,6 @@ public machine pool_arg_at(
     transition slot < arguments_slice.length {
         true -> arguments_slice[slot],
         false -> 0u32
-    }
-}
-
-public machine pool_standalone_at(
-    pool: @TypePool,
-    slot: u64
-) -> PrimitiveGeometry {
-    let standalone_slice: @[PrimitiveGeometry] = |dynamic_buffer|::as_slice::<PrimitiveGeometry>(@pool.standalone);
-    transition slot < standalone_slice.length {
-        true -> standalone_slice[slot],
-        false -> PrimitiveGeometry::Unknown
-    }
-}
-
-public machine pool_fields_at(
-    pool: @TypePool,
-    slot: u64
-) -> PrimitiveGeometry {
-    let fields_slice: @[PrimitiveGeometry] = |dynamic_buffer|::as_slice::<PrimitiveGeometry>(@pool.fields);
-    transition slot < fields_slice.length {
-        true -> fields_slice[slot],
-        false -> PrimitiveGeometry::Unknown
-    }
-}
-
-public machine pool_length_at(
-    pool: @TypePool,
-    slot: u64
-) -> FixedArrayLength {
-    let lengths_slice: @[FixedArrayLength] = |dynamic_buffer|::as_slice::<FixedArrayLength>(@pool.lengths);
-    transition slot < lengths_slice.length {
-        true -> lengths_slice[slot],
-        false -> FixedArrayLength::Missing
     }
 }
 

@@ -599,7 +599,12 @@ machine install_rows(
     let outcome: bool8 = match index == rows.length {
         true -> true,
         false -> {
-            let admitted: bool8 = install_slot(interpreter, rows[index].boundary_id, bind(semantic, names, types, @rows[index], target, storage, supplies));
+            let admitted: bool8 = install_slot(
+                interpreter,
+                rows[index].boundary_id,
+                bind(semantic, names, types, @rows[index], target, storage, supplies),
+                false
+            );
             match admitted {
                 false -> false,
                 true -> install_rows(semantic, names, types, rows, target, storage, supplies, interpreter, index + 1)
@@ -612,17 +617,18 @@ machine install_rows(
 machine install_slot(
     interpreter: @mutable |storage|::InterpreterState,
     id: u64,
-    binding: Binding
+    binding: Binding,
+    files_only: bool8
 ) -> bool8 {
     let outcome: bool8 = match binding {
         Binding::Missing -> true,
         Binding::Refused -> false,
         Binding::Filesystem { kind } ->
-            interpreter.filesystem in |storage|::FilesystemMode::Product && |storage|::install_host_boundary_slot(interpreter, id, kind, true),
-        Binding::ClockRead -> |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_CLOCK_READ, true),
-        Binding::Timer -> |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_TIMER_WAIT, true),
-        Binding::Input -> |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_POSIX_READ_FD, true),
-        Binding::Output -> |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD, true)
+            interpreter.filesystem in |storage|::FilesystemMode::Mapped && |storage|::install_host_boundary_slot(interpreter, id, kind, true),
+        Binding::ClockRead -> files_only || |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_CLOCK_READ, true),
+        Binding::Timer -> files_only || |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_TIMER_WAIT, true),
+        Binding::Input -> files_only || |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_POSIX_READ_FD, true),
+        Binding::Output -> files_only || |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD, true)
     };
     outcome
 }
@@ -634,6 +640,7 @@ public machine install_published(
     target: @[u8],
     storage: @[u8],
     published: @[|native|::Published],
+    files_only: bool8,
     vm: @mutable |storage|::InterpreterState
 ) -> bool8 {
     let rows: @[|calling|::BoundaryMachineRow] = |storage|::catalog_boundary_machines(buffers);
@@ -650,6 +657,7 @@ public machine install_published(
                 |products|::product_target_from_canonical_name(target),
                 storage,
                 published,
+                files_only,
                 vm,
                 0,
                 0
@@ -666,6 +674,7 @@ machine published_rows(
     product: u8,
     storage: @[u8],
     published: @[|native|::Published],
+    files_only: bool8,
     interpreter: @mutable |storage|::InterpreterState,
     previous: u64,
     index: u64
@@ -681,8 +690,8 @@ machine published_rows(
             let found: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(rows, id);
             match {
                 id <= previous || !found.found || found.index >= rows.length -> false,
-                !install_slot(interpreter, id, bind_published(semantic, types, @rows[found.index], target, product, storage, source)) -> false,
-                _ -> published_rows(semantic, types, rows, target, product, storage, published, interpreter, id, index + 1)
+                !install_slot(interpreter, id, bind_published(semantic, types, @rows[found.index], target, product, storage, source), files_only) -> false,
+                _ -> published_rows(semantic, types, rows, target, product, storage, published, files_only, interpreter, id, index + 1)
             }
         }
     };
