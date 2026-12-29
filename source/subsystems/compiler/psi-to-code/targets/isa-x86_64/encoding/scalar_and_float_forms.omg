@@ -818,9 +818,9 @@ machine append_trapping_division(
             // operators trap on MIN, including the zero-remainder case.
             let cmp: |selected_form_encoding|::AppendResult = p4(output_bytes, nonzero.next_len, rex, 131, |selected_form_encoding|::modrm(3, 7, divisor), 255);
             let skip: |selected_form_encoding|::AppendResult = p2(output_bytes, cmp.next_len, 117, |effects|::div_guard_bytes(shape.div_guard) as u8);
-            let minimum: |selected_form_encoding|::AppendResult = match shape.div_guard {
-                |effects|::DIV_GUARD_MIN8 -> p4(output_bytes, skip.next_len, 72, 131, 248, 128),
-                |effects|::DIV_GUARD_MIN32 -> {
+            let minimum: |selected_form_encoding|::AppendResult = match {
+                shape.div_guard == |effects|::DIV_GUARD_MIN8 -> p4(output_bytes, skip.next_len, 72, 131, 248, 128),
+                shape.div_guard == |effects|::DIV_GUARD_MIN32 -> {
                     let prefix: |selected_form_encoding|::AppendResult = p2(output_bytes, skip.next_len, 72, 61);
                     let immediate_value: u32 = match shape.width == 16 {
                         true -> 4294934528u32,
@@ -862,9 +862,9 @@ machine append_trapping_arithmetic(
         1 -> |selected_form_encoding|::append_rr64(output_bytes, copied.next_len, 41, right_operand, destination),
         _ -> append_imul(output_bytes, copied.next_len, right_operand, destination)
     };
-    transition shape.kind {
-        |effects|::TRAP_SHAPE_NARROW_RANGE -> append_range_check(output_bytes, result_operation.next_len, shape, destination, scratch),
-        |effects|::TRAP_SHAPE_CARRY_FLAG -> p4(output_bytes, result_operation.next_len, 115, 2, 15, 11),
+    transition {
+        shape.kind == |effects|::TRAP_SHAPE_NARROW_RANGE -> append_range_check(output_bytes, result_operation.next_len, shape, destination, scratch),
+        shape.kind == |effects|::TRAP_SHAPE_CARRY_FLAG -> p4(output_bytes, result_operation.next_len, 115, 2, 15, 11),
         _ -> p4(output_bytes, result_operation.next_len, 113, 2, 15, 11)
     }
 }
@@ -907,9 +907,9 @@ machine append_trapping_shift(
         211,
         |selected_form_encoding|::modrm(3, digit, destination)
     );
-    let outcome: |selected_form_encoding|::AppendResult = match shape.kind {
-        |effects|::TRAP_SHAPE_SHR -> shifted,
-        |effects|::TRAP_SHAPE_SHL_ROUND_TRIP -> {
+    let outcome: |selected_form_encoding|::AppendResult = match {
+        shape.kind == |effects|::TRAP_SHAPE_SHR -> shifted,
+        shape.kind == |effects|::TRAP_SHAPE_SHL_ROUND_TRIP -> {
             let keep: |selected_form_encoding|::AppendResult = |selected_form_encoding|::append_rr64(output_bytes, shifted.next_len, 137, destination, scratch);
             let back: |selected_form_encoding|::AppendResult = p3(
                 output_bytes,
@@ -936,8 +936,8 @@ machine append_range_check(
     requires position <= output_bytes.length && destination < 16 && scratch < 16
     ensures result.next_len <= output_bytes.length
 {
-    let checked: |selected_form_encoding|::AppendResult = match shape.range_kind {
-        |effects|::RANGE_HIGH_BITS -> {
+    let checked: |selected_form_encoding|::AppendResult = match {
+        shape.range_kind == |effects|::RANGE_HIGH_BITS -> {
             match shape.range_param < 64 {
                 true -> {
                     let keep: |selected_form_encoding|::AppendResult = |selected_form_encoding|::append_rr64(output_bytes, position, 137, destination, scratch);
@@ -946,7 +946,7 @@ machine append_range_check(
                 false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0 }
             }
         },
-        |effects|::RANGE_SIGN_EXT -> {
+        shape.range_kind == |effects|::RANGE_SIGN_EXT -> {
             let rex: u8 = |selected_form_encoding|::rex64(scratch, 0, destination);
             let operand: u8 = |selected_form_encoding|::modrm(3, scratch, destination);
             let ext: |selected_form_encoding|::AppendResult = match shape.range_param {

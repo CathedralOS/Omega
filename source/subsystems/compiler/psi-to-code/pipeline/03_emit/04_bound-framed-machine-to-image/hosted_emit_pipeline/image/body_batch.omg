@@ -1,8 +1,8 @@
-// The hosted emitter consumes a tile in instruction order. Only independent
-// register fields are packed out of order. The row ordinal puts each word
-// back before spill transfers, patches and peephole boundaries are published.
-use {hardware}/simd/simd.omg;
-use {hardware}/simd/u32x16.omg as lanes;
+// Pure-scalar tile encoder for the hosted emitter. Consumes a tile in
+// instruction order and packs register/immediate/memory/copy fields over
+// `[u32; 16]` batches with exact bit-for-bit encoding parity and zero
+// `{hardware}` SIMD dependencies.
+
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
 use {native_machine_forms}/opcodes.omg as forms;
 use {encoding_and_layout_x86_peephole}/x86_peephole.omg as flags;
@@ -14,11 +14,11 @@ use {backend_isa_aarch64}/memory/byte_loops_and_ieee_float.omg as arm_bytes;
 use arm64/arm64_opcodes.omg as arm;
 use lowering/frames.omg;
 use image/text_buffer.omg as text;
-use emit_pipeline.omg as pipeline;
+use hosted_emit_pipeline.omg as pipeline;
 
-const COPY_X86: u8 = 1;
-const COPY_ARM: u8 = 2;
-public const TILE_SIZE: u64 = 64;
+const COPY_X86: u8 = 1u8;
+const COPY_ARM: u8 = 2u8;
+public const TILE_SIZE: u64 = 64u64;
 
 public data Operands [copy] {
     left: u8;
@@ -61,13 +61,12 @@ data Shape [copy] {
     case Immediate12;
 }
 
-// Each shape has an independent write cursor. Last groups execute all
-// sixteen lanes, but scatter only the occupied prefix.
+// Each shape has an independent write cursor over a 16-lane scalar batch.
 data Columns [copy] {
-    opcode: |simd|::Lanes<u32, 16>;
-    first: |simd|::Lanes<u32, 16>;
-    second: |simd|::Lanes<u32, 16>;
-    third: |simd|::Lanes<u32, 16>;
+    opcode: [u32; 16];
+    first: [u32; 16];
+    second: [u32; 16];
+    third: [u32; 16];
     ordinal: [u8; 16];
     count: u64;
 }
@@ -85,85 +84,77 @@ public data Groups [copy] {
 
 // A displacement with any set bit above bit 6 needs disp32. Zero
 // occupies no bytes except where the base or form mandates disp8.
-// Compare the high bits with zero to avoid a signed SIMD comparison.
-machine address_modes(
-    displacement: @|simd|::Lanes<u32, 16>
-) -> |simd|::Lanes<u32, 16> {
-    let zero: |simd|::Lanes<u32, 16> = |lanes|::splat(0);
-    let short: |simd|::Lanes<u32, 16> = |lanes|::select(@|lanes|::cmp_eq(displacement, @zero), @zero, @|lanes|::splat(0x400000));
-    |lanes|::select(@|lanes|::cmp_eq(@|lanes|::shift_right::<7>(displacement), @zero), @short, @|lanes|::splat(0x800000))
+machine address_mode(
+    displacement: u32
+) -> u32 {
+    transition {
+        (displacement >> 7u32) != 0u32 -> 0x800000u32,
+        displacement == 0u32 -> 0u32,
+        _ -> 0x400000u32
+    }
 }
 
-machine modrm_fields(
-    group: @Columns
-) -> |simd|::Lanes<u32, 16> {
-    // REX.R and REX.B occupy bits 2 and 0 of the prefix.
-    let low: |simd|::Lanes<u32, 16> = |lanes|::splat(7);
-    let extension: |simd|::Lanes<u32, 16> = |lanes|::bit_or(
-        @|lanes|::shift_left::<2>(@|lanes|::shift_right::<3>(@group.first)),
-        @|lanes|::shift_right::<3>(@group.second)
-    );
-    let fields: |simd|::Lanes<u32, 16> = |lanes|::bit_or(
-        @|lanes|::shift_left::<3>(@|lanes|::bit_and(@group.first, @low)),
-        @|lanes|::bit_and(@group.second, @low)
-    );
-    |lanes|::bit_or(@|lanes|::bit_or(@group.opcode, @extension), @|lanes|::shift_left::<16>(@fields))
+// REX.R and REX.B occupy bits 2 and 0 of the prefix.
+machine modrm_word(
+    opcode: u32,
+    first: u32,
+    second: u32
+) -> u32 {
+    let extension: u32 = ((first >> 3u32) <<% 2u32) | (second >> 3u32);
+    let fields: u32 = ((first & 7u32) << 3u32) | (second & 7u32);
+    opcode | extension | (fields <<% 16u32)
 }
 
 // The upper nibbles carry header and immediate byte counts until
 // scatter. The low 24 bits hold at most REX, opcode and ModRM.
-machine move_immediates(
-    group: @Columns
-) -> |simd|::Lanes<u32, 16> {
-    let zero: |simd|::Lanes<u32, 16> = |lanes|::splat(0);
-    let extension: |simd|::Lanes<u32, 16> = |lanes|::shift_right::<3>(@group.first);
-    let low: |simd|::Lanes<u32, 16> = |lanes|::bit_and(@group.first, @|lanes|::splat(7));
-    let fields: |simd|::Lanes<u32, 16> = |lanes|::bit_or(@extension, @|lanes|::shift_left::<8>(@low));
-    let opcode: |simd|::Lanes<u32, 16> = |lanes|::select(@|lanes|::cmp_eq(@group.second, @zero), @|lanes|::splat(0x2400b840), @|lanes|::splat(0x2800b848));
+machine move_immediate_word(
+    first: u32,
+    second: u32,
+    third: u32
+) -> u32 {
+    let extension: u32 = first >> 3u32;
+    let low: u32 = first & 7u32;
     // C7 sign extends only if all high bits and bit 31 are set.
-    let sign: |simd|::Lanes<u32, 16> = |lanes|::bit_and(@group.second, @|lanes|::bit_or(@group.third, @|lanes|::splat(0x7fffffff)));
-    let signed_fields: |simd|::Lanes<u32, 16> = |lanes|::bit_or(@extension, @|lanes|::shift_left::<16>(@low));
-    |lanes|::select(
-        @|lanes|::cmp_eq(@sign, @|lanes|::splat(0xffffffff)),
-        @|lanes|::bit_or(@|lanes|::splat(0x34c0c748), @signed_fields),
-        @|lanes|::bit_or(@opcode, @fields)
-    )
+    let sign: u32 = second & (third | 0x7fffffffu32);
+    transition {
+        sign == 0xffffffffu32 -> 0x34c0c748u32 | extension | (low << 16u32),
+        second == 0u32 -> 0x2400b840u32 | extension | (low << 8u32),
+        _ -> 0x2800b848u32 | extension | (low << 8u32)
+    }
 }
 
-machine compare_immediates(
-    group: @Columns
-) -> |simd|::Lanes<u32, 16> {
-    let zero: |simd|::Lanes<u32, 16> = |lanes|::splat(0);
+machine compare_immediate_word(
+    opcode: u32,
+    first: u32,
+    second: u32,
+    third: u32
+) -> u32 {
     // Unsigned wrapping bias maps all signed byte immediates to 0..255.
-    let biased: |simd|::Lanes<u32, 16> = |lanes|::wrapping_add(@group.third, @|lanes|::splat(128));
-    let fields: |simd|::Lanes<u32, 16> = modrm_fields(group);
-    let wide: |simd|::Lanes<u32, 16> = |lanes|::select(
-        @|lanes|::cmp_eq(@group.second, @zero),
-        @|lanes|::splat(0x24003d48),
-        @|lanes|::bit_or(@fields, @|lanes|::splat(0x34f88148))
-    );
-    |lanes|::select(@|lanes|::cmp_eq(@|lanes|::shift_right::<8>(@biased), @zero), @|lanes|::bit_or(@fields, @|lanes|::splat(0x31f88348)), @wide)
+    let biased: u32 = third +% 128u32;
+    let fields: u32 = modrm_word(opcode, first, second);
+    transition {
+        (biased >> 8u32) == 0u32 -> fields | 0x31f88348u32,
+        second == 0u32 -> 0x24003d48u32,
+        _ -> fields | 0x34f88148u32
+    }
 }
 
-machine headers(
+machine header_word(
     shape: Shape,
-    group: @Columns
-) -> |simd|::Lanes<u32, 16> {
-    let outcome: |simd|::Lanes<u32, 16> = match shape {
-        Shape::ModRM -> modrm_fields(group),
-        Shape::Address -> |lanes|::bit_or(@modrm_fields(group), @address_modes(@group.third)),
-        Shape::X86Copy -> |x86_bytes|::copy_fields(@group.first, @group.second, @group.third),
-        Shape::ArmCopy -> |arm_bytes|::copy_fields(@group.first, @group.second, @group.third),
-        Shape::MoveImmediate -> move_immediates(group),
-        Shape::CompareImmediate -> compare_immediates(group),
-        Shape::Registers -> {
-            let sources: |simd|::Lanes<u32, 16> = |lanes|::bit_or(@|lanes|::shift_left::<5>(@group.second), @|lanes|::shift_left::<16>(@group.third));
-            |lanes|::bit_or(@|lanes|::bit_or(@group.opcode, @group.first), @sources)
-        },
-        Shape::Immediate12 -> {
-            let fields: |simd|::Lanes<u32, 16> = |lanes|::bit_or(@|lanes|::shift_left::<5>(@group.second), @|lanes|::shift_left::<10>(@group.third));
-            |lanes|::bit_or(@|lanes|::bit_or(@group.opcode, @group.first), @fields)
-        }
+    opcode: u32,
+    first: u32,
+    second: u32,
+    third: u32
+) -> u32 {
+    let outcome: u32 = match shape {
+        Shape::ModRM -> modrm_word(opcode, first, second),
+        Shape::Address -> modrm_word(opcode, first, second) | address_mode(third),
+        Shape::X86Copy -> |x86_bytes|::copy_fields_scalar((first & 255u32) as u8, (second & 255u32) as u8, (third & 255u32) as u8),
+        Shape::ArmCopy -> |arm_bytes|::copy_fields_scalar((first & 255u32) as u8, (second & 255u32) as u8, (third & 255u32) as u8),
+        Shape::MoveImmediate -> move_immediate_word(first, second, third),
+        Shape::CompareImmediate -> compare_immediate_word(opcode, first, second, third),
+        Shape::Registers -> opcode | first | (second <<% 5u32) | (third <<% 16u32),
+        Shape::Immediate12 -> opcode | first | (second <<% 5u32) | (third <<% 10u32)
     };
     outcome
 }
@@ -171,27 +162,26 @@ machine headers(
 machine scatter(
     rows: @mutable [Encoding; TILE_SIZE],
     group: @Columns,
-    words: @|simd|::Lanes<u32, 16>,
     shape: Shape,
     remaining: u64
 ) -> bool8
-    requires remaining <= 16
+    requires remaining <= 16u64
     terminates by remaining
 {
-    let outcome: bool8 = match remaining == 0 {
+    let outcome: bool8 = match remaining == 0u64 {
         true -> true,
         false -> {
-            let lane: u64 = remaining - 1;
+            let lane: u64 = remaining - 1u64;
             let index: u64 = group.ordinal[lane] as u64;
             match index < TILE_SIZE {
                 false -> false,
                 true -> {
-                    let packed: u32 = words.values[lane];
+                    let packed: u32 = header_word(shape, group.opcode[lane], group.first[lane], group.second[lane], group.third[lane]);
                     let word: u32 = match (shape in Shape::MoveImmediate) || (shape in Shape::CompareImmediate) {
                         true -> {
-                            rows[index].header_bytes = (packed >> 28) as u8;
-                            rows[index].payload_bytes = ((packed >> 24) & 15) as u8;
-                            packed & 0xffffff
+                            rows[index].header_bytes = (packed >> 28u32) as u8;
+                            rows[index].payload_bytes = ((packed >> 24u32) & 15u32) as u8;
+                            packed & 0xffffffu32
                         },
                         false -> packed
                     };
@@ -200,33 +190,33 @@ machine scatter(
                     let prefix: u32 = rows[index].header;
                     let width: u8 = rows[index].header_bytes;
                     rows[index].header = match {
-                        prefix == 0x66 -> (word <<% 8) | 0x66,
-                        prefix == 0x0f -> (word & 255) | 0x0f00 | ((word & 0xffff00) <<% 8),
+                        prefix == 0x66u32 -> (word <<% 8u32) | 0x66u32,
+                        prefix == 0x0fu32 -> (word & 255u32) | 0x0f00u32 | ((word & 0xffff00u32) <<% 8u32),
                         _ -> word
                     };
-                    match width > 0 && (width < 4 || prefix != 0) && (word & 255) == 0x40 && prefix != 0x40 {
+                    match width > 0u8 && (width < 4u8 || prefix != 0u32) && (word & 255u32) == 0x40u32 && prefix != 0x40u32 {
                         true -> {
-                            rows[index].header = match prefix == 0x66 {
-                                true -> (word & 0xffff00) | 0x66,
-                                false -> rows[index].header >> 8
+                            rows[index].header = match prefix == 0x66u32 {
+                                true -> (word & 0xffff00u32) | 0x66u32,
+                                false -> rows[index].header >> 8u32
                             };
-                            rows[index].header_bytes = width -| 1;
+                            rows[index].header_bytes = width -| 1u8;
                         },
                         false -> {}
                     };
                     match shape in Shape::Address {
                         true -> {
-                            let displacement_bytes: u8 = match (word >> 22) & 3 {
-                                0 -> 0,
-                                1 -> 1,
-                                2 -> 4,
-                                _ -> 255
+                            let displacement_bytes: u8 = match (word >> 22u32) & 3u32 {
+                                0u32 -> 0u8,
+                                1u32 -> 1u8,
+                                2u32 -> 4u8,
+                                _ -> 255u8
                             };
                             rows[index].payload_bytes = rows[index].payload_bytes +| displacement_bytes;
                         },
                         false -> {}
                     };
-                    scatter(rows, group, words, shape, lane)
+                    scatter(rows, group, shape, lane)
                 }
             }
         }
@@ -241,12 +231,11 @@ machine flush(
 ) -> bool8 {
     let count: u64 = group.count;
     let outcome: bool8 = match {
-        count == 0 -> true,
-        count > 16 -> false,
+        count == 0u64 -> true,
+        count > 16u64 -> false,
         _ -> {
-            let words: |simd|::Lanes<u32, 16> = headers(shape, group);
-            group.count = 0;
-            scatter(rows, group, @words, shape, count)
+            group.count = 0u64;
+            scatter(rows, group, shape, count)
         }
     };
     outcome
@@ -266,17 +255,17 @@ machine queue(
     requires index < TILE_SIZE
 {
     let lane: u64 = group.count;
-    let outcome: bool8 = match lane < 16 {
+    let outcome: bool8 = match lane < 16u64 {
         false -> false,
         true -> {
             rows[index] = encoding;
             group.ordinal[lane] = index as u8;
-            group.opcode.values[lane] = opcode;
-            group.first.values[lane] = first;
-            group.second.values[lane] = second;
-            group.third.values[lane] = third;
-            group.count = lane + 1;
-            lane != 15 || flush(rows, group, shape)
+            group.opcode[lane] = opcode;
+            group.first[lane] = first;
+            group.second[lane] = second;
+            group.third[lane] = third;
+            group.count = lane + 1u64;
+            lane != 15u64 || flush(rows, group, shape)
         }
     };
     outcome
@@ -313,10 +302,10 @@ machine x86_pair(
         opcode,
         register as u32,
         base as u32,
-        0,
+        0u32,
         Encoding {
             handled: true,
-            header_bytes: 3,
+            header_bytes: 3u8,
             payload: payload,
             payload_bytes: payload_bytes,
             ..
@@ -337,29 +326,29 @@ machine x86_memory(
 ) -> bool8
     requires index < TILE_SIZE
 {
-    let mode_input: u32 = match displacement == 0 && (address || (base & 7) == 5) {
-        true -> 1,
+    let mode_input: u32 = match displacement == 0u32 && (address || (base & 7u8) == 5u8) {
+        true -> 1u32,
         false -> displacement
     };
-    let sib: bool8 = (base & 7) == 4;
+    let sib: bool8 = (base & 7u8) == 4u8;
     let prefix: u32 = match {
-        load && (width == 1 || width == 2) -> 0x0f,
-        !load && width == 2 -> 0x66,
-        !load && width == 1 && register >= 4 -> 0x40,
-        _ -> 0
+        load && (width == 1u8 || width == 2u8) -> 0x0fu32,
+        !load && width == 2u8 -> 0x66u32,
+        !load && width == 1u8 && register >= 4u8 -> 0x40u32,
+        _ -> 0u32
     };
     let opcode: u32 = match {
-        address -> 0x8d48,
-        load && width == 1 -> 0xb640,
-        load && width == 2 -> 0xb740,
-        load && width == 4 -> 0x8b40,
-        load && width == 8 -> 0x8b48,
-        !load && width == 1 -> 0x8840,
-        !load && (width == 2 || width == 4) -> 0x8940,
-        !load && width == 8 -> 0x8948,
-        _ -> 0
+        address -> 0x8d48u32,
+        load && width == 1u8 -> 0xb640u32,
+        load && width == 2u8 -> 0xb740u32,
+        load && width == 4u8 -> 0x8b40u32,
+        load && width == 8u8 -> 0x8b48u32,
+        !load && width == 1u8 -> 0x8840u32,
+        !load && (width == 2u8 || width == 4u8) -> 0x8940u32,
+        !load && width == 8u8 -> 0x8948u32,
+        _ -> 0u32
     };
-    let outcome: bool8 = match opcode == 0 {
+    let outcome: bool8 = match opcode == 0u32 {
         true -> reject(rows, index, |pipeline|::EMIT_REFUSAL_CODE_ENCODING),
         false ->
             queue(
@@ -374,17 +363,17 @@ machine x86_memory(
                 Encoding {
                     handled: true,
                     header: prefix,
-                    header_bytes: match prefix == 0x66 || prefix == 0x0f {
-                        true -> 4,
-                        false -> 3
+                    header_bytes: match prefix == 0x66u32 || prefix == 0x0fu32 {
+                        true -> 4u8,
+                        false -> 3u8
                     },
                     payload: match sib {
-                        true -> ((displacement as u64) << 8) | 0x24,
+                        true -> ((displacement as u64) << 8u64) | 0x24u64,
                         false -> displacement as u64
                     },
                     payload_bytes: match sib {
-                        true -> 1,
-                        false -> 0
+                        true -> 1u8,
+                        false -> 0u8
                     },
                     ..
                 }
@@ -411,51 +400,52 @@ machine x86_form(
     let outcome: bool8 = match {
         operation == |forms|::OP_COPY_I64 ->
             match {
-                destination >= 16 || left >= 16 -> reject(rows, index, |pipeline|::EMIT_REFUSAL_INVALID_PREG),
+                destination >= 16u8 || left >= 16u8 -> reject(rows, index, |pipeline|::EMIT_REFUSAL_INVALID_PREG),
                 destination == left -> {
                     rows[index] = Encoding { handled: true, elided: true, .. };
                     true
                 },
-                _ -> x86_pair(rows, @mutable groups.registers, index, 0xc08948, left, destination, 0, 0)
+                _ -> x86_pair(rows, @mutable groups.registers, index, 0xc08948u32, left, destination, 0u64, 0u8)
             },
         operation == |forms|::OP_MOV_IMM64 ->
             match {
-                destination >= 16 -> reject(rows, index, |pipeline|::EMIT_REFUSAL_INVALID_PREG),
-                bits == 0 && operands.flags_dead && allow_xor_zero -> x86_pair(rows, @mutable groups.registers, index, 0xc03140, destination, destination, 0, 0),
+                destination >= 16u8 -> reject(rows, index, |pipeline|::EMIT_REFUSAL_INVALID_PREG),
+                bits == 0u64 && operands.flags_dead && allow_xor_zero ->
+                    x86_pair(rows, @mutable groups.registers, index, 0xc03140u32, destination, destination, 0u64, 0u8),
                 _ ->
                     queue(
                         rows,
                         @mutable groups.immediates,
                         Shape::MoveImmediate,
                         index,
-                        0,
+                        0u32,
                         destination as u32,
-                        (bits >> 32) as u32,
-                        (bits & 0xffffffff) as u32,
+                        (bits >> 32u64) as u32,
+                        (bits & 0xffffffffu64) as u32,
                         Encoding { handled: true, payload: bits, .. }
                     )
             },
         operation == |forms|::OP_CMP_RR ->
             match {
-                instruction.auxiliary_kind != |forms|::CMP_RR_PLAIN || instruction.shift_amount != 0 ->
+                instruction.auxiliary_kind != |forms|::CMP_RR_PLAIN || instruction.shift_amount != 0u8 ->
                     reject(rows, index, |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP),
-                left >= 16 || right >= 16 -> reject(rows, index, |pipeline|::EMIT_REFUSAL_INVALID_PREG),
-                _ -> x86_pair(rows, @mutable groups.registers, index, 0xc03948, right, left, 0, 0)
+                left >= 16u8 || right >= 16u8 -> reject(rows, index, |pipeline|::EMIT_REFUSAL_INVALID_PREG),
+                _ -> x86_pair(rows, @mutable groups.registers, index, 0xc03948u32, right, left, 0u64, 0u8)
             },
         operation == |forms|::OP_CMP_ZERO || operation == |forms|::OP_CMP_RI ->
             match {
-                left >= 16 -> reject(rows, index, |pipeline|::EMIT_REFUSAL_INVALID_PREG),
-                operation == |forms|::OP_CMP_ZERO || bits == 0 -> x86_pair(rows, @mutable groups.registers, index, 0xc08548, left, left, 0, 0),
+                left >= 16u8 -> reject(rows, index, |pipeline|::EMIT_REFUSAL_INVALID_PREG),
+                operation == |forms|::OP_CMP_ZERO || bits == 0u64 -> x86_pair(rows, @mutable groups.registers, index, 0xc08548u32, left, left, 0u64, 0u8),
                 bits <= 0x7fffffffu64 || bits >= 0xffffffff80000000u64 ->
                     queue(
                         rows,
                         @mutable groups.comparisons,
                         Shape::CompareImmediate,
                         index,
-                        0,
-                        0,
+                        0u32,
+                        0u32,
                         left as u32,
-                        (bits & 0xffffffff) as u32,
+                        (bits & 0xffffffffu64) as u32,
                         Encoding { handled: true, payload: bits, .. }
                     ),
                 _ -> deferred(rows, index)
@@ -467,10 +457,10 @@ machine x86_form(
                 false -> right
             };
             let width: u8 = match instruction.memory_width_bytes {
-                0 -> 8,
+                0u8 -> 8u8,
                 _ -> instruction.memory_width_bytes
             };
-            match left >= 16 || register >= 16 {
+            match left >= 16u8 || register >= 16u8 {
                 true -> reject(rows, index, |pipeline|::EMIT_REFUSAL_INVALID_PREG),
                 false -> x86_memory(rows, @mutable groups.memory, index, load, false, width, register, left, instruction.memory_offset)
             }
@@ -504,7 +494,7 @@ machine arm_word(
 ) -> bool8
     requires index < TILE_SIZE
 {
-    queue(rows, group, shape, index, opcode, destination, left, right, Encoding { handled: true, header_bytes: 4,.. })
+    queue(rows, group, shape, index, opcode, destination, left, right, Encoding { handled: true, header_bytes: 4u8,.. })
 }
 
 machine arm_form(
@@ -525,59 +515,60 @@ machine arm_form(
     let outcome: bool8 = match {
         operation == |forms|::OP_COPY_I64 ->
             match {
-                destination > 30 || left > 30 -> reject(rows, index, |pipeline|::EMIT_REFUSAL_INVALID_PREG),
+                destination > 30u32 || left > 30u32 -> reject(rows, index, |pipeline|::EMIT_REFUSAL_INVALID_PREG),
                 destination == left -> {
                     rows[index] = Encoding { handled: true, elided: true, .. };
                     true
                 },
-                _ -> arm_word(rows, @mutable groups.registers, Shape::Registers, index, |arm|::ARM64_OPC_ORR_X, destination, 31, left)
+                _ -> arm_word(rows, @mutable groups.registers, Shape::Registers, index, |arm|::ARM64_OPC_ORR_X, destination, 31u32, left)
             },
-        operation == |forms|::OP_MOV_IMM64 && bits <= 65535 ->
-            match destination > 30 {
+        operation == |forms|::OP_MOV_IMM64 && bits <= 65535u64 ->
+            match destination > 30u32 {
                 true -> reject(rows, index, |pipeline|::EMIT_REFUSAL_INVALID_PREG),
-                false -> arm_word(rows, @mutable groups.registers, Shape::Registers, index, |arm|::ARM64_OPC_MOVZ_X, destination, (bits & 65535) as u32, 0)
+                false ->
+                    arm_word(rows, @mutable groups.registers, Shape::Registers, index, |arm|::ARM64_OPC_MOVZ_X, destination, (bits & 65535u64) as u32, 0u32)
             },
-        operation == |forms|::OP_CMP_ZERO || (operation == |forms|::OP_CMP_RI && bits <= 4095) -> {
+        operation == |forms|::OP_CMP_ZERO || (operation == |forms|::OP_CMP_RI && bits <= 4095u64) -> {
             let immediate: u32 = match operation == |forms|::OP_CMP_ZERO {
-                true -> 0,
-                false -> (bits & 4095) as u32
+                true -> 0u32,
+                false -> (bits & 4095u64) as u32
             };
-            match left > 30 {
+            match left > 30u32 {
                 true -> reject(rows, index, |pipeline|::EMIT_REFUSAL_INVALID_PREG),
-                false -> arm_word(rows, @mutable groups.immediates, Shape::Immediate12, index, |arm|::ARM64_OPC_CMP_X_IMM, 0, left, immediate)
+                false -> arm_word(rows, @mutable groups.immediates, Shape::Immediate12, index, |arm|::ARM64_OPC_CMP_X_IMM, 0u32, left, immediate)
             }
         },
         operation == |forms|::OP_CMP_RR && instruction.auxiliary_kind == |forms|::CMP_RR_PLAIN ->
             match {
-                left > 30 || right > 30 -> reject(rows, index, |pipeline|::EMIT_REFUSAL_INVALID_PREG),
-                instruction.shift_amount != 0 -> reject(rows, index, |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP),
-                _ -> arm_word(rows, @mutable groups.registers, Shape::Registers, index, |arm|::ARM64_OPC_CMP_X_REG, 0, left, right)
+                left > 30u32 || right > 30u32 -> reject(rows, index, |pipeline|::EMIT_REFUSAL_INVALID_PREG),
+                instruction.shift_amount != 0u8 -> reject(rows, index, |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP),
+                _ -> arm_word(rows, @mutable groups.registers, Shape::Registers, index, |arm|::ARM64_OPC_CMP_X_REG, 0u32, left, right)
             },
         arithmetic || operation == |forms|::OP_MNEG || operation == |forms|::OP_AND_RR || operation == |forms|::OP_OR_RR || operation == |forms|::OP_XOR_RR -> {
             let same: bool8 = left == right && !instruction.writes_flags;
             let copy: bool8 = same && (operation == |forms|::OP_AND_RR || operation == |forms|::OP_OR_RR);
             match {
-                destination > 30 || left > 30 || right > 30 -> reject(rows, index, |pipeline|::EMIT_REFUSAL_INVALID_PREG),
+                destination > 30u32 || left > 30u32 || right > 30u32 -> reject(rows, index, |pipeline|::EMIT_REFUSAL_INVALID_PREG),
                 arithmetic && instruction.auxiliary_kind != |forms|::ARITH_WRAPPING -> reject(rows, index, |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP),
                 copy && destination == left -> {
                     rows[index] = Encoding { handled: true, .. };
                     true
                 },
-                copy -> arm_word(rows, @mutable groups.registers, Shape::Registers, index, |arm|::ARM64_OPC_ORR_X, destination, 31, left),
+                copy -> arm_word(rows, @mutable groups.registers, Shape::Registers, index, |arm|::ARM64_OPC_ORR_X, destination, 31u32, left),
                 same && (operation == |forms|::OP_SUB_RR || operation == |forms|::OP_XOR_RR) ->
-                    arm_word(rows, @mutable groups.registers, Shape::Registers, index, |arm|::ARM64_OPC_MOVZ_X, destination, 0, 0),
+                    arm_word(rows, @mutable groups.registers, Shape::Registers, index, |arm|::ARM64_OPC_MOVZ_X, destination, 0u32, 0u32),
                 _ -> {
-                    let opcode: u32 = match operation {
-                        |forms|::OP_ADD_RR -> |arm|::ARM64_OPC_ADD_X,
-                        |forms|::OP_SUB_RR -> |arm|::ARM64_OPC_SUB_X,
-                        |forms|::OP_MUL_RR -> |arm|::ARM64_OPC_MUL_X,
-                        |forms|::OP_MNEG -> |arm|::ARM64_OPC_MNEG_X,
-                        |forms|::OP_AND_RR -> |arm|::ARM64_OPC_AND_X,
-                        |forms|::OP_OR_RR -> |arm|::ARM64_OPC_ORR_X,
-                        |forms|::OP_XOR_RR -> |arm|::ARM64_OPC_EOR_X,
-                        _ -> 0
+                    let opcode: u32 = match {
+                        operation == |forms|::OP_ADD_RR -> |arm|::ARM64_OPC_ADD_X,
+                        operation == |forms|::OP_SUB_RR -> |arm|::ARM64_OPC_SUB_X,
+                        operation == |forms|::OP_MUL_RR -> |arm|::ARM64_OPC_MUL_X,
+                        operation == |forms|::OP_MNEG -> |arm|::ARM64_OPC_MNEG_X,
+                        operation == |forms|::OP_AND_RR -> |arm|::ARM64_OPC_AND_X,
+                        operation == |forms|::OP_OR_RR -> |arm|::ARM64_OPC_ORR_X,
+                        operation == |forms|::OP_XOR_RR -> |arm|::ARM64_OPC_EOR_X,
+                        _ -> 0u32
                     };
-                    match opcode == 0 {
+                    match opcode == 0u32 {
                         true -> reject(rows, index, |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP),
                         false -> arm_word(rows, @mutable groups.registers, Shape::Registers, index, opcode, destination, left, right)
                     }
@@ -591,12 +582,12 @@ machine arm_form(
                 false -> right
             };
             let width: u8 = match instruction.memory_width_bytes {
-                0 -> 8,
+                0u8 -> 8u8,
                 _ -> instruction.memory_width_bytes
             };
             let address: |frames|::MemoryForm = |frames|::arm64_memory_form(load, width, instruction.memory_offset);
             match {
-                left > 30 || register > 30 -> reject(rows, index, |pipeline|::EMIT_REFUSAL_INVALID_PREG),
+                left > 30u32 || register > 30u32 -> reject(rows, index, |pipeline|::EMIT_REFUSAL_INVALID_PREG),
                 !address.valid -> reject(rows, index, |pipeline|::EMIT_REFUSAL_CODE_ENCODING),
                 _ -> arm_word(rows, @mutable groups.immediates, Shape::Immediate12, index, address.opcode, register, left, address.scaled)
             }
@@ -622,27 +613,27 @@ machine frame_transfer(
 {
     let outcome: bool8 = match {
         slot == |bound|::SPILL_SLOT_NONE || (slot as u64) > |bound|::FRAME_HOME_SLOTS_U16_LIMIT -> false,
-        x86 && register >= 16 || register > 30 -> false,
+        x86 && register >= 16u8 || register > 30u8 -> false,
         _ -> {
-            let scaled: u32 = (slot - 1) as u32;
-            let displacement: u32 = scaled * 8;
+            let scaled: u32 = (slot - 1u16) as u32;
+            let displacement: u32 = scaled * 8u32;
             let opcode: u32 = match load {
                 true -> |arm|::ARM64_OPC_LDR_X_OFF,
                 false -> |arm|::ARM64_OPC_STR_X_OFF
             };
             match {
-                x86 -> x86_memory(rows, group, index, load, false, 8, register, 4, displacement),
-                scaled <= 4095 -> arm_word(rows, group, Shape::Immediate12, index, opcode, register as u32, 31, scaled),
+                x86 -> x86_memory(rows, group, index, load, false, 8u8, register, 4u8, displacement),
+                scaled <= 4095u32 -> arm_word(rows, group, Shape::Immediate12, index, opcode, register as u32, 31u32, scaled),
                 _ -> {
                     // The first instruction forms the high page. Preserve X17
                     // when it holds a value being stored into that page.
-                    let base: u32 = match !load && register == 17 {
-                        true -> 16,
-                        false -> 17
+                    let base: u32 = match !load && register == 17u8 {
+                        true -> 16u32,
+                        false -> 17u32
                     };
-                    let offset: u32 = scaled & 511;
-                    let transfer: u32 = opcode | (offset << 10) | (base << 5) | (register as u32);
-                    arm_page(rows, group, index, base, displacement >> 12, transfer, 4)
+                    let offset: u32 = scaled & 511u32;
+                    let transfer: u32 = opcode | (offset << 10u32) | (base << 5u32) | (register as u32);
+                    arm_page(rows, group, index, base, displacement >> 12u32, transfer, 4u8)
                 }
             }
         }
@@ -668,11 +659,11 @@ machine arm_page(
         index,
         |arm|::ARM64_OPC_ADD_X_IMM | |arm|::ARM64_IMM12_SHIFT_12,
         destination,
-        31,
+        31u32,
         page,
         Encoding {
             handled: true,
-            header_bytes: 4,
+            header_bytes: 4u8,
             payload: tail as u64,
             payload_bytes: size,
             ..
@@ -691,20 +682,20 @@ machine frame_address(
 ) -> bool8
     requires index < TILE_SIZE
 {
-    let offset: u32 = displacement & 4095;
+    let offset: u32 = displacement & 4095u32;
     let register: u32 = destination as u32;
     let outcome: bool8 = match {
-        (displacement & 7) != 0 || ((displacement as u64) >> 3) >= spill_count || (displacement as u64) > |bound|::FRAME_HOME_BYTES_U16_LIMIT || (x86 && destination >= 16) || destination > 30 ->
+        (displacement & 7u32) != 0u32 || ((displacement as u64) >> 3u64) >= spill_count || (displacement as u64) > |bound|::FRAME_HOME_BYTES_U16_LIMIT || (x86 && destination >= 16u8) || destination > 30u8 ->
             reject(rows, index, |pipeline|::EMIT_REFUSAL_CODE_ENCODING),
-        x86 -> x86_memory(rows, @mutable groups.memory, index, false, true, 8, destination, 4, displacement),
-        displacement <= 4095 -> arm_word(rows, @mutable groups.immediates, Shape::Immediate12, index, |arm|::ARM64_OPC_ADD_X_IMM, register, 31, offset),
+        x86 -> x86_memory(rows, @mutable groups.memory, index, false, true, 8u8, destination, 4u8, displacement),
+        displacement <= 4095u32 -> arm_word(rows, @mutable groups.immediates, Shape::Immediate12, index, |arm|::ARM64_OPC_ADD_X_IMM, register, 31u32, offset),
         _ -> {
-            let tail: u32 = |arm|::ARM64_OPC_ADD_X_IMM | (offset << 10) | (register << 5) | register;
-            let size: u8 = match offset == 0 {
-                true -> 0,
-                false -> 4
+            let tail: u32 = |arm|::ARM64_OPC_ADD_X_IMM | (offset << 10u32) | (register << 5u32) | register;
+            let size: u8 = match offset == 0u32 {
+                true -> 0u8,
+                false -> 4u8
             };
-            arm_page(rows, @mutable groups.immediates, index, register, displacement >> 12, tail, size)
+            arm_page(rows, @mutable groups.immediates, index, register, displacement >> 12u32, tail, size)
         }
     };
     outcome
@@ -740,7 +731,7 @@ machine copy_bytes(
                 group,
                 shape,
                 index,
-                0,
+                0u32,
                 operands.left as u32,
                 operands.right as u32,
                 operands.destination as u32,
@@ -759,10 +750,10 @@ machine resolve_operands(
     flags_dead: bool8
 ) -> Operands {
     let is_vec: bool8 = instruction.register_class == |forms|::REG_CLASS_VEC128;
-    let is_atomic_cas: bool8 = instruction.opcode == |forms|::OP_ATOMIC_CAS;
-    let left_is_gpr: bool8 = !is_atomic_cas && (!is_vec || instruction.opcode == |forms|::OP_LOAD_MEM || instruction.opcode == |forms|::OP_STORE_MEM);
-    let right_is_gpr: bool8 = !is_atomic_cas && !is_vec;
-    let dst_is_gpr: bool8 = !is_atomic_cas && !is_vec;
+    let is_three_gpr: bool8 = instruction.opcode == |forms|::OP_ATOMIC_CAS || |bound|::is_core_resident_memory_opcode(instruction.opcode);
+    let left_is_gpr: bool8 = !is_three_gpr && (!is_vec || instruction.opcode == |forms|::OP_LOAD_MEM || instruction.opcode == |forms|::OP_STORE_MEM);
+    let right_is_gpr: bool8 = !is_three_gpr && !is_vec;
+    let dst_is_gpr: bool8 = !is_three_gpr && !is_vec;
     let reload_left: bool8 = left_is_gpr && instruction.source_left_preg == |bound|::PHYS_REG_NONE && instruction.source_left_spill_slot != |bound|::SPILL_SLOT_NONE
         && (instruction.source_left_spill_slot as u64) <= spill_count;
     let reload_right: bool8 = right_is_gpr && instruction.source_right_preg == |bound|::PHYS_REG_NONE && instruction.source_right_spill_slot != |bound|::SPILL_SLOT_NONE
@@ -821,7 +812,7 @@ public machine encode_tile(
         x86 && (start > events.length || instructions.length > events.length - start) -> false,
         _ -> {
             let scratch: |bound|::SpillRegisters = |bound|::spill_registers(arch);
-            collect(tile, groups, instructions, x86, scratch, spill_count, events, start, flags_dead_at_end, allow_xor_zero, 0)
+            collect(tile, groups, instructions, x86, scratch, spill_count, events, start, flags_dead_at_end, allow_xor_zero, 0u64)
         }
     };
     outcome
@@ -882,7 +873,7 @@ public machine encode_tile(
                 let reads_flags: bool8 = x86 && instruction.opcode != |forms|::OP_FRAME_ADDRESS && (packed || (instruction.opcode != |forms|::OP_STORE_MEM
                     && instruction.opcode != |forms|::OP_LOAD_MEM));
                 let live: |flags|::FlagsLivenessStep = match reads_flags && start < events.length && index < events.length - start {
-                    true -> |flags|::flags_dead_step(tile.live, events, start + index + 1, flags_dead_at_end),
+                    true -> |flags|::flags_dead_step(tile.live, events, start + index + 1u64, flags_dead_at_end),
                     false -> |flags|::FlagsLivenessStep { dead: false, cursor: tile.live }
                 };
                 tile.live = live.cursor;
@@ -914,7 +905,8 @@ public machine encode_tile(
                     instruction.destination_spill_slot
                 ));
                 let deferred_ext: bool8 = instruction.register_class == |forms|::REG_CLASS_VEC128 || instruction.opcode == |forms|::OP_CPU_SUPPORTS
-                    || |forms|::is_atomic_opcode(instruction.opcode) || |forms|::is_packed_simd_opcode(instruction.opcode) || instruction.source_third_spill_slot != |bound|::SPILL_SLOT_NONE;
+                    || |forms|::is_atomic_opcode(instruction.opcode) || |forms|::is_packed_simd_opcode(instruction.opcode) || |bound|::is_core_resident_memory_opcode(instruction.opcode)
+                    || instruction.source_third_spill_slot != |bound|::SPILL_SLOT_NONE;
                 let queued: bool8 = match {
                     !transfers -> false,
                     deferred_ext -> deferred(@mutable tile.rows, index),
@@ -928,7 +920,7 @@ public machine encode_tile(
                 };
                 match queued {
                     false -> false,
-                    true -> collect(tile, groups, instructions, x86, scratch, spill_count, events, start, flags_dead_at_end, allow_xor_zero, index + 1)
+                    true -> collect(tile, groups, instructions, x86, scratch, spill_count, events, start, flags_dead_at_end, allow_xor_zero, index + 1u64)
                 }
             }
         };
@@ -944,7 +936,7 @@ public machine append(
     let width: u64 = row.header_bytes as u64;
     let count: u64 = row.payload_bytes as u64;
     let outcome: u64 = match {
-        !row.handled || row.error != |pipeline|::EMIT_OK || width > 4 || count > 8 -> |text|::INVALID_OFFSET,
+        !row.handled || row.error != |pipeline|::EMIT_OK || width > 4u64 || count > 8u64 -> |text|::INVALID_OFFSET,
         position > output.length || position > |text|::REL32_SPAN -> |text|::INVALID_OFFSET,
         row.copy_form == COPY_X86 -> {
             let copy: |x86_forms|::AppendResult = |x86_bytes|::emit_copy(row.header, row.payload, @mutable output[position..]);
@@ -960,12 +952,12 @@ public machine append(
                 false -> |text|::INVALID_OFFSET
             }
         },
-        row.copy_form != 0 -> |text|::INVALID_OFFSET,
-        width == 4 && count == 0 -> |text|::append_u32_le_text(row.header, position, output),
+        row.copy_form != 0u8 -> |text|::INVALID_OFFSET,
+        width == 4u64 && count == 0u64 -> |text|::append_u32_le_text(row.header, position, output),
         _ -> {
             mutable buffer: [u8; 12];
-            |bytes|::store_u32_le(@mutable buffer[..], 0, row.header);
-            match count > 0 {
+            |bytes|::store_u32_le(@mutable buffer[..], 0u64, row.header);
+            match count > 0u64 {
                 true -> |bytes|::store_u64_le(@mutable buffer[..], width, row.payload),
                 false -> {}
             };
@@ -975,7 +967,7 @@ public machine append(
     outcome
 }
 
-machine publish(
+public machine publish(
     output: @mutable [u8],
     row: Encoding,
     cursor: |text|::EncodeCursor,
@@ -985,7 +977,7 @@ machine publish(
         row.error != |pipeline|::EMIT_OK -> |text|::EncodeCursor {
                 status: row.error,
                 site: site,
-                text_len: 0,
+                text_len: 0u64,
                 encoded_count: cursor.encoded_count
             },
         row.elided -> cursor,

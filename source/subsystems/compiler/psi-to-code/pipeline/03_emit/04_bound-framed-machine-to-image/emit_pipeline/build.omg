@@ -9,9 +9,9 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "emit_native_pipeline" };
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
     let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../hosted_emit_pipeline" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/machine-forms" }));
     // hosted_stack.omg composes stack demand with the entry shim.
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/runtime-abi" }));

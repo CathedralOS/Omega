@@ -1,4 +1,4 @@
-use emit_pipeline.omg as pipeline;
+use hosted_emit_pipeline.omg as pipeline;
 use image/text_buffer.omg as text;
 use arm64/arm64_opcodes.omg as opcodes;
 use lowering/frames.omg;
@@ -877,7 +877,7 @@ machine frame_address(
     }
 }
 
-machine prepare_result_address(
+public machine prepare_result_address(
     text: @mutable [u8],
     arch: u8,
     layout: |bound_ir|::ScalarCallLayout,
@@ -900,7 +900,7 @@ machine prepare_result_address(
     outcome
 }
 
-machine emit_call_arg_marshaling(
+public machine emit_call_arg_marshaling(
     text_store: @mutable [u8],
     target_arch: u8,
     layout: |bound_ir|::ScalarCallLayout,
@@ -1176,7 +1176,7 @@ machine emit_call_arg_marshaling(
 // X0/X1) and allocated homes. A return may repeat a source. A call
 // defines two distinct homes. Load spills before, and store after,
 // the parallel move so neither register can clobber an incoming word.
-machine transfer_result_pair(
+public machine transfer_result_pair(
     text: @mutable [u8],
     arch: u8,
     returning: bool8,

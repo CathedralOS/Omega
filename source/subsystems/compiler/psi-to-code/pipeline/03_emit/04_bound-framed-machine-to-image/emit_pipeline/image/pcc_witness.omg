@@ -14,7 +14,8 @@ use {native_pcc_witness}/native_pcc_witness.omg as witness;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_machine_forms}/opcodes.omg as machine_forms;
-use lowering/frames.omg;
+use {emit_hosted_native_pipeline}/lowering/frames.omg;
+use {emit_hosted_native_pipeline}/lowering/terminators.omg;
 
 const MAX_U32_U64: u64 = 4294967295u64;
 const MAX_U32_SENTINEL: u32 = 4294967295u32;
@@ -26,30 +27,6 @@ const X86_SYSV_CALLEE_SAVED_GPR_MASK: u32 = 0xf028u32;
 const X86_WIN64_CALLEE_SAVED_GPR_MASK: u32 = 0xf0e8u32;
 const X86_WIN64_CALLEE_SAVED_VEC_MASK: u32 = 0xffc0u32;
 const AARCH64_CALLEE_SAVED_VEC_MASK: u32 = 0xff00u32;
-
-public data TerminatorPccMarks [copy] {
-    is_return_or_exit: bool8;
-    is_linux_exit_group: bool8;
-    is_crash_trap: bool8;
-    epilogue_start: u64;
-    epilogue_end: u64;
-    term_end: u64;
-}
-
-public machine empty_terminator_marks(
-    term_end: u64
-) -> TerminatorPccMarks
-    reaches none
-{
-    TerminatorPccMarks {
-        is_return_or_exit: false,
-        is_linux_exit_group: false,
-        is_crash_trap: false,
-        epilogue_start: term_end,
-        epilogue_end: term_end,
-        term_end: term_end
-    }
-}
 
 public data PccWitnessCapture [linear] {
     builder: |witness|::WitnessBuilder;
@@ -1063,7 +1040,7 @@ public machine pcc_record_span_control(
 public machine pcc_record_terminator(
     capture: @mutable PccWitnessCapture,
     term_start: u64,
-    marks: TerminatorPccMarks
+    marks: |terminators|::TerminatorMarks
 )
     reaches |virtual_memory|::OsPageMemory
 {

@@ -1,16 +1,16 @@
 use {native_stack_demand}/model/physical_stack.omg as physical;
-use emit_pipeline.omg as pipeline;
+use hosted_emit_pipeline.omg as pipeline;
 use image/text_buffer.omg as text;
 use arm64/arm64_opcodes.omg as opcodes;
 use image/hosted_stack.omg;
 use {backend_image_emission}/image_emission.omg;
 
 const PATCH_X86_REL32: u8 = 1u8;
-const PATCH_ARM64_B26: u8 = 2u8;
-const PATCH_ARM64_BCOND19: u8 = 3u8;
-const PATCH_ARM64_CBZ19: u8 = 6u8;
-const PATCH_ARM64_CBNZ19: u8 = 7u8;
-const PATCH_ARM64_TB14: u8 = 8u8;
+public const PATCH_ARM64_B26: u8 = 2u8;
+public const PATCH_ARM64_BCOND19: u8 = 3u8;
+public const PATCH_ARM64_CBZ19: u8 = 6u8;
+public const PATCH_ARM64_CBNZ19: u8 = 7u8;
+public const PATCH_ARM64_TB14: u8 = 8u8;
 
 const ARM64_B26_REACH: u64 = 134217728u64;
 const ARM64_COND19_REACH: u64 = 1048576u64;
@@ -158,7 +158,7 @@ machine arm64_needs_relaxation(
     outcome
 }
 
-machine branch_fits(
+public machine branch_fits(
     kind: u8,
     site: u64,
     target: u64
@@ -172,7 +172,7 @@ machine branch_fits(
     }
 }
 
-machine apply_branch_patches(
+public machine apply_branch_patches(
     text_store: @mutable [u8],
     workspace: @mutable |pipeline|::EmitScratch,
     block_ids: @[u64],
@@ -303,7 +303,7 @@ machine apply_branch_patches(
     }
 }
 
-machine record_call_patch(
+public machine record_call_patch(
     workspace: @mutable |pipeline|::EmitScratch,
     call_patch_offsets: @mutable [u32],
     calls: @mutable [|physical|::PhysicalStackCall],
@@ -329,7 +329,7 @@ machine record_call_patch(
     outcome
 }
 
-machine find_function_text_offset(
+public machine find_function_text_offset(
     functions: @[|physical|::PhysicalStackFunction],
     offsets: @[u32],
     count: u64,
@@ -376,7 +376,7 @@ machine find_function_text_offset(
     }
 }
 
-machine apply_call_patches(
+public machine apply_call_patches(
     text_store: @mutable [u8],
     workspace: @|pipeline|::EmitScratch,
     functions: @[|physical|::PhysicalStackFunction],

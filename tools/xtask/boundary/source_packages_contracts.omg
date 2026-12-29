@@ -208,14 +208,6 @@ machine permits_non_compiler_provider(
                 "|psi-to-code/driver/canonical_native_pipeline|psi-to-code/driver/alpha_native_pipeline|psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/select_pipeline|psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/rewrite_pipeline|psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline|psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment|",
                 consumer
             ),
-        |byte_buffer|::bytes_equal(provider, "source/library/hardware") ->
-            match {
-                |byte_buffer|::bytes_equal(consumer, "psi-to-code/targets/isa-x86_64") ->
-                    reads_any(has_imported, imported, "|simd/simd.omg|simd/u32x16.omg|simd/u32x4.omg|"),
-                |byte_buffer|::bytes_equal(consumer, "psi-to-code/targets/isa-aarch64") || |byte_buffer|::bytes_equal(consumer, "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline") ->
-                    reads_any(has_imported, imported, "|simd/simd.omg|simd/u32x16.omg|"),
-                _ -> false
-            },
         _ -> false
     };
     outcome
@@ -309,6 +301,35 @@ machine permits_facade_contracts(
                     reads_one(has_imported, imported, "structural_field_wire.omg"),
                 |byte_buffer|::bytes_equal(input, "psi/artifact/wire/codecs/structural/type_wire") ->
                     reads_one(has_imported, imported, "structural_type_wire.omg"),
+                _ -> false
+            },
+        |byte_buffer|::bytes_equal(consumer, "facade/lowered_to_admitted_input") ->
+            match {
+                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/lowered-program") ->
+                    reads_any(has_imported, imported, "|lowered_program_ir.omg|lowered_types.omg|publication_facts.omg|lowered_program.omg|"),
+                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/checked-program") ->
+                    reads_one(has_imported, imported, "checked_program_verdict.omg"),
+                |byte_buffer|::bytes_equal(input, "foundation") ->
+                    reads_any(
+                        has_imported,
+                        imported,
+                        "|semantic-records/storage/record_layouts.omg|language-core/source_semantics.omg|language-core/byte_predicates.omg|language-core/native_bindings.omg|language-core/intrinsics/float_operations.omg|native_bindings.omg|"
+                    ),
+                |byte_buffer|::bytes_equal(input, "psi-to-code/representations/abstract-operations") ->
+                    reads_any(has_imported, imported, "|abstract_operation_program.omg|operations/calls.omg|operations/control_flow.omg|"),
+                |byte_buffer|::bytes_equal(input, "psi-to-code/representations/abstract-operations/optimization-unit") ->
+                    reads_one(has_imported, imported, "graph/proof_and_graph.omg"),
+                |byte_buffer|::bytes_equal(input, "psi-to-code/representations/operation-operands") ->
+                    reads_one(has_imported, imported, "integer_arithmetic.omg"),
+                |byte_buffer|::bytes_equal(input, "psi-to-code/representations/machine-forms") ->
+                    reads_any(has_imported, imported, "|entry.omg|literals.omg|opcodes.omg|"),
+                |byte_buffer|::bytes_equal(input, "psi-to-code/representations/function-identity") -> reads_one(has_imported, imported, "function_identity.omg"),
+                |byte_buffer|::bytes_equal(input, "psi-to-code/targets/calling-conventions") ->
+                    reads_any(has_imported, imported, "|vocabulary.omg|layout/terminal_layout.omg|"),
+                |byte_buffer|::bytes_equal(input, "psi-to-code/targets/runtime-abi") -> reads_one(has_imported, imported, "hosted_imports.omg"),
+                |byte_buffer|::bytes_equal(input, "psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline") ->
+                    reads_one(has_imported, imported, "external_imports.omg"),
+                |byte_buffer|::bytes_equal(input, "psi-to-code/driver/lean_native_pipeline") -> reads_one(has_imported, imported, "lean_native_pipeline.omg"),
                 _ -> false
             },
         _ -> false
@@ -601,7 +622,7 @@ machine permits_native_contracts(
                     reads_from(owner, file_path, has_imported, imported, "|/entry.omg|", "|hosted_imports.omg|"),
                 |byte_buffer|::bytes_equal(consumer, "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image") ->
                     fixture_reads(file_path, has_imported, imported, "|hosted_imports.omg|"),
-                |byte_buffer|::bytes_equal(consumer, "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline") ->
+                |byte_buffer|::bytes_equal(consumer, "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline") || |byte_buffer|::bytes_equal(consumer, "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/hosted_emit_pipeline") ->
                     fixture_reads(file_path, has_imported, imported, "|hosted_imports.omg|") || reads_from(
                         owner,
                         file_path,

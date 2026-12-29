@@ -1,17 +1,17 @@
 use {system}/virtual_memory/dynamic_buffer.omg;
 use image/alpha_image.omg;
-use image/body_batch.omg as batch;
-use image/container.omg;
-use image/pcc_witness.omg;
-use lowering/terminators.omg;
-use arm64/arm64_opcodes.omg;
-use image/patches.omg;
+use {emit_hosted_native_pipeline}/hosted_emit_pipeline.omg as hosted_pipe;
+use {emit_hosted_native_pipeline}/image/body_batch.omg as batch;
+use {emit_hosted_native_pipeline}/image/container.omg;
+use {emit_hosted_native_pipeline}/lowering/terminators.omg;
+use {emit_hosted_native_pipeline}/arm64/arm64_opcodes.omg;
+use {emit_hosted_native_pipeline}/image/patches.omg;
 use {native_stack_demand}/model/physical_stack.omg as physical;
 use {native_stack_demand}/stack_demand.omg as demand;
 use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 use {native_image}/imports_and_thunks.omg;
-use arm64/arm64_instructions.omg as arm64;
-use image/hosted_stack.omg;
+use {emit_hosted_native_pipeline}/arm64/arm64_instructions.omg as arm64;
+use {emit_hosted_native_pipeline}/image/hosted_stack.omg;
 // Positive and negative twin tests for Stage 04 `emit_native_pipeline`
 // (`BoundFramedMachineProgram` -> ELF64, PE64, and ad-hoc signed Mach-O images).
 
@@ -25,18 +25,19 @@ use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {backend_isa_alpha}/encoding.omg as alpha;
 use emit_pipeline.omg as emitter;
-use x86/x86_flags.omg;
+use {emit_hosted_native_pipeline}/x86/x86_flags.omg;
 use emit_pipeline_test_support.omg as test_support;
-use x86/x86_instructions.omg;
-use image/text_buffer.omg as text;
+use {emit_hosted_native_pipeline}/x86/x86_instructions.omg;
+use {emit_hosted_native_pipeline}/image/text_buffer.omg as text;
 use image/hosted_image.omg as hosted;
-use lowering/frames.omg;
+use {emit_hosted_native_pipeline}/lowering/frames.omg;
 use {image_pe}/unwind/records.omg;
 
 // The longest fixture crosses one 4 KiB text page. Keep a second page for
 // the patched branch and its destination, independent of the image buffer.
 public data TestEmitWorkspace {
     state: |emitter|::EmitScratch;
+    hosted_state: |hosted_pipe|::EmitScratch;
     text_bytes: [u8; 8192];
     functions: [|physical|::PhysicalStackFunction; 32];
     function_offsets: [u32; 32];
@@ -366,7 +367,7 @@ machine encode_x86_64_test_instruction(
         instruction,
         site_index,
         cursor,
-        @mutable buffers.workspace.state,
+        @mutable buffers.workspace.hosted_state,
         @mutable buffers.workspace.slot_calls[..],
         @mutable buffers.workspace.call_patch_offsets[..],
         @mutable buffers.workspace.calls[..]
@@ -391,7 +392,7 @@ machine encode_aarch64_test_instruction(
         instruction,
         site_index,
         cursor,
-        @mutable buffers.workspace.state,
+        @mutable buffers.workspace.hosted_state,
         @mutable buffers.workspace.slot_calls[..],
         @mutable buffers.workspace.call_patch_offsets[..],
         @mutable buffers.workspace.calls[..]
@@ -767,7 +768,7 @@ public machine test_arm64_external_calls(
     satisfies EmitExternalImportTests::run
     crashes? Trap
 {
-    let state: @mutable |emitter|::EmitScratch = @mutable bufs.workspace.state;
+    let state: @mutable |hosted_pipe|::EmitScratch = @mutable bufs.workspace.hosted_state;
     bufs.bound.external_imports.count = 1;
     bufs.bound.external_imports.param_len = 3;
     bufs.import_params[0] = |publication|::EXTERNAL_PARAM_SCALAR;
@@ -897,16 +898,16 @@ machine test_linux_syscall_arguments(
     buffers.bound.external_imports.count = 1;
     buffers.import_entries[0].is_linux_syscall = true;
     mutable bytes: [u8; 12];
-    let read: u64 = |x86_instructions|::emit_linux_syscall(@mutable bytes[..], 0u32, false, 3, 0, @mutable buffers.workspace.state);
+    let read: u64 = |x86_instructions|::emit_linux_syscall(@mutable bytes[..], 0u32, false, 3, 0, @mutable buffers.workspace.hosted_state);
     require_ok(read == 7 && bytes[0] == 184 && bytes[1] == 0 && bytes[5] == 15 && bytes[6] == 5);
-    let four: u64 = |x86_instructions|::emit_linux_syscall(@mutable bytes[..], 257u32, false, 4, 0, @mutable buffers.workspace.state);
+    let four: u64 = |x86_instructions|::emit_linux_syscall(@mutable bytes[..], 257u32, false, 4, 0, @mutable buffers.workspace.hosted_state);
     require_ok(four == 10 && bytes[0] == 73 && bytes[1] == 137 && bytes[2] == 202);
     require_ok(bytes[3] == 184 && bytes[4] == 1 && bytes[5] == 1 && bytes[8] == 15 && bytes[9] == 5);
-    let excess: u64 = |x86_instructions|::emit_linux_syscall(@mutable bytes[..], 1u32, false, 7, 0, @mutable buffers.workspace.state);
+    let excess: u64 = |x86_instructions|::emit_linux_syscall(@mutable bytes[..], 1u32, false, 7, 0, @mutable buffers.workspace.hosted_state);
     require_ok(excess == |text|::INVALID_OFFSET);
-    let short: u64 = |x86_instructions|::emit_linux_syscall(@mutable bytes[..6], 1u32, false, 3, 0, @mutable buffers.workspace.state);
+    let short: u64 = |x86_instructions|::emit_linux_syscall(@mutable bytes[..6], 1u32, false, 3, 0, @mutable buffers.workspace.hosted_state);
     require_ok(short == |text|::INVALID_OFFSET);
-    let exit: u64 = |x86_instructions|::emit_linux_syscall(@mutable bytes[..], 0u32, true, 1, 0, @mutable buffers.workspace.state);
+    let exit: u64 = |x86_instructions|::emit_linux_syscall(@mutable bytes[..], 0u32, true, 1, 0, @mutable buffers.workspace.hosted_state);
     require_ok(exit == 12 && bytes[4] == 231 && bytes[8] == 15 && bytes[9] == 5 && bytes[10] == 15 && bytes[11] == 11);
     // A zero-argument getpid call must survive the whole ELF path without an IAT patch.
     buffers.import_entries[0].boundary_id = 1;
@@ -4885,7 +4886,7 @@ public machine test_caller_sized_hosted_rows(
     mutable stack: [|demand|::DfsFrame; 257];
     mutable path: [u64; 257];
     mutable contributors: [u64; 257];
-    let scratch: @mutable |emitter|::EmitScratch = @mutable bufs.workspace.state;
+    let scratch: @mutable |hosted_pipe|::EmitScratch = @mutable bufs.workspace.hosted_state;
     let code: @mutable [u8] = @mutable bufs.workspace.text_bytes[..];
     leaves(@mutable functions[..], @mutable offsets[..], 0);
     require_ok(!|hosted_stack|::insert_function(@mutable functions[..], @mutable offsets[..], 256, |hosted_stack|::frame(257, 32, 0), 64));
@@ -5002,7 +5003,7 @@ public machine test_caller_sized_hosted_rows(
         2u64,
         6u64,
         init_current,
-        @mutable bufs.workspace.state
+        @mutable bufs.workspace.hosted_state
     );
     require_ok(a64_eq.status == |emitter|::EMIT_OK && a64_eq.text_len > 64u64 && a64_eq.encoded_count == 1u64);
     let a64_eq_sp: |text|::EncodeCursor = |arm64|::encode_aarch64_byte_sequence_equal(
@@ -5015,7 +5016,7 @@ public machine test_caller_sized_hosted_rows(
         2u64,
         7u64,
         init_current,
-        @mutable bufs.workspace.state
+        @mutable bufs.workspace.hosted_state
     );
     require_ok(a64_eq_sp.status == |emitter|::EMIT_OK && a64_eq_sp.text_len > a64_eq.text_len);
     let a64_eq_bad: |text|::EncodeCursor = |arm64|::encode_aarch64_byte_sequence_equal(
@@ -5028,7 +5029,7 @@ public machine test_caller_sized_hosted_rows(
         2u64,
         8u64,
         init_current,
-        @mutable bufs.workspace.state
+        @mutable bufs.workspace.hosted_state
     );
     require_ok(a64_eq_bad.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
     let x86_eq: |text|::EncodeCursor = |x86_instructions|::encode_x86_64_byte_sequence_equal(
@@ -5041,7 +5042,7 @@ public machine test_caller_sized_hosted_rows(
         2u64,
         9u64,
         init_current,
-        @mutable bufs.workspace.state
+        @mutable bufs.workspace.hosted_state
     );
     require_ok(x86_eq.status == |emitter|::EMIT_OK && x86_eq.text_len > 64u64 && x86_eq.encoded_count == 1u64);
     let x86_eq_sp: |text|::EncodeCursor = |x86_instructions|::encode_x86_64_byte_sequence_equal(
@@ -5054,7 +5055,7 @@ public machine test_caller_sized_hosted_rows(
         2u64,
         10u64,
         init_current,
-        @mutable bufs.workspace.state
+        @mutable bufs.workspace.hosted_state
     );
     require_ok(x86_eq_sp.status == |emitter|::EMIT_OK && x86_eq_sp.text_len > x86_eq.text_len);
     let x86_eq_bad: |text|::EncodeCursor = |x86_instructions|::encode_x86_64_byte_sequence_equal(
@@ -5067,7 +5068,7 @@ public machine test_caller_sized_hosted_rows(
         2u64,
         11u64,
         init_current,
-        @mutable bufs.workspace.state
+        @mutable bufs.workspace.hosted_state
     );
     require_ok(x86_eq_bad.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
     let a64_utf8_scan: |bound_ir|::BoundInstructionEntry = |test_support|::binary_auxiliary_instruction(
@@ -5109,7 +5110,7 @@ public machine test_caller_sized_hosted_rows(
     }
 
     machine forward_calls(
-        state: @mutable |emitter|::EmitScratch,
+        state: @mutable |hosted_pipe|::EmitScratch,
         code: @mutable [u8],
         sites: @mutable [u32],
         calls: @mutable [|physical|::PhysicalStackCall],
@@ -5414,7 +5415,7 @@ public machine test_large_frame_slots_x64_and_aarch64_with_refusals(
     satisfies EmitPipelineTests::run
     crashes? Trap
 {
-    let scratch: @mutable |emitter|::EmitScratch = @mutable bufs.workspace.state;
+    let scratch: @mutable |hosted_pipe|::EmitScratch = @mutable bufs.workspace.hosted_state;
     // 1. AArch64 slot 4096 (offset 32760, max imm12) stays a single 4-byte LDR/STR.
     let arm64_imm12_load_offset: u64 = |frames|::emit_spill_load(
         @mutable bufs.workspace.text_bytes[..],
@@ -7403,8 +7404,8 @@ public machine test_elf_container_refuses_slot_calls_and_non_syscall_imports(
         syscall_number: 39u32,
         ..
     };
-    bufs.workspace.state.slot_call_count = 0u64;
-    let x64_static_ok: |emitter|::EmittedNativeImage = |container|::emit_container(
+    bufs.workspace.hosted_state.slot_call_count = 0u64;
+    let x64_static_ok: |hosted_pipe|::EmittedNativeImage = |container|::emit_container(
         @bufs.workspace.functions[..1],
         @bufs.workspace.function_offsets[..1],
         @bufs.workspace.slot_calls[..],
@@ -7418,7 +7419,7 @@ public machine test_elf_container_refuses_slot_calls_and_non_syscall_imports(
         4u64,
         0u64,
         65536u64,
-        @mutable bufs.workspace.state,
+        @mutable bufs.workspace.hosted_state,
         @mutable bufs.workspace.signature_scratch[..],
         @mutable bufs.workspace.container_scratch[..],
         @mutable bufs.image_output[..]
@@ -7426,7 +7427,7 @@ public machine test_elf_container_refuses_slot_calls_and_non_syscall_imports(
     require_ok(x64_static_ok.admitted && x64_static_ok.object_format == |target_profile_mod|::FMT_ELF && bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8
         && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
 
-    let arm64_static_ok: |emitter|::EmittedNativeImage = |container|::emit_container(
+    let arm64_static_ok: |hosted_pipe|::EmittedNativeImage = |container|::emit_container(
         @bufs.workspace.functions[..1],
         @bufs.workspace.function_offsets[..1],
         @bufs.workspace.slot_calls[..],
@@ -7440,7 +7441,7 @@ public machine test_elf_container_refuses_slot_calls_and_non_syscall_imports(
         4u64,
         0u64,
         65536u64,
-        @mutable bufs.workspace.state,
+        @mutable bufs.workspace.hosted_state,
         @mutable bufs.workspace.signature_scratch[..],
         @mutable bufs.workspace.container_scratch[..],
         @mutable bufs.image_output[..]
@@ -7450,8 +7451,8 @@ public machine test_elf_container_refuses_slot_calls_and_non_syscall_imports(
 
     // Negative twin 1: unresolved indirect slot call (`slot_call_count == 1`) fails closed on x86-64 & AArch64 ELF.
     bufs.workspace.slot_calls[0] = |imports_and_thunks|::SlotCallSite { text_offset: 0u32, import_index: 0u32 };
-    bufs.workspace.state.slot_call_count = 1u64;
-    let x64_slot_refused: |emitter|::EmittedNativeImage = |container|::emit_container(
+    bufs.workspace.hosted_state.slot_call_count = 1u64;
+    let x64_slot_refused: |hosted_pipe|::EmittedNativeImage = |container|::emit_container(
         @bufs.workspace.functions[..1],
         @bufs.workspace.function_offsets[..1],
         @bufs.workspace.slot_calls[..],
@@ -7465,14 +7466,14 @@ public machine test_elf_container_refuses_slot_calls_and_non_syscall_imports(
         4u64,
         0u64,
         65536u64,
-        @mutable bufs.workspace.state,
+        @mutable bufs.workspace.hosted_state,
         @mutable bufs.workspace.signature_scratch[..],
         @mutable bufs.workspace.container_scratch[..],
         @mutable bufs.image_output[..]
     );
     require_ok(!x64_slot_refused.admitted && x64_slot_refused.status == |emitter|::EMIT_REFUSAL_IMAGE_EMISSION);
 
-    let arm64_slot_refused: |emitter|::EmittedNativeImage = |container|::emit_container(
+    let arm64_slot_refused: |hosted_pipe|::EmittedNativeImage = |container|::emit_container(
         @bufs.workspace.functions[..1],
         @bufs.workspace.function_offsets[..1],
         @bufs.workspace.slot_calls[..],
@@ -7486,7 +7487,7 @@ public machine test_elf_container_refuses_slot_calls_and_non_syscall_imports(
         4u64,
         0u64,
         65536u64,
-        @mutable bufs.workspace.state,
+        @mutable bufs.workspace.hosted_state,
         @mutable bufs.workspace.signature_scratch[..],
         @mutable bufs.workspace.container_scratch[..],
         @mutable bufs.image_output[..]
@@ -7509,8 +7510,8 @@ public machine test_elf_container_refuses_slot_calls_and_non_syscall_imports(
         ..
     };
     bufs.bound.external_imports.count = 1u64;
-    bufs.workspace.state.slot_call_count = 0u64;
-    let x64_nonsys_refused: |emitter|::EmittedNativeImage = |container|::emit_container(
+    bufs.workspace.hosted_state.slot_call_count = 0u64;
+    let x64_nonsys_refused: |hosted_pipe|::EmittedNativeImage = |container|::emit_container(
         @bufs.workspace.functions[..1],
         @bufs.workspace.function_offsets[..1],
         @bufs.workspace.slot_calls[..],
@@ -7524,14 +7525,14 @@ public machine test_elf_container_refuses_slot_calls_and_non_syscall_imports(
         4u64,
         0u64,
         65536u64,
-        @mutable bufs.workspace.state,
+        @mutable bufs.workspace.hosted_state,
         @mutable bufs.workspace.signature_scratch[..],
         @mutable bufs.workspace.container_scratch[..],
         @mutable bufs.image_output[..]
     );
     require_ok(!x64_nonsys_refused.admitted && x64_nonsys_refused.status == |emitter|::EMIT_REFUSAL_IMAGE_EMISSION);
 
-    let arm64_nonsys_refused: |emitter|::EmittedNativeImage = |container|::emit_container(
+    let arm64_nonsys_refused: |hosted_pipe|::EmittedNativeImage = |container|::emit_container(
         @bufs.workspace.functions[..1],
         @bufs.workspace.function_offsets[..1],
         @bufs.workspace.slot_calls[..],
@@ -7545,7 +7546,7 @@ public machine test_elf_container_refuses_slot_calls_and_non_syscall_imports(
         4u64,
         0u64,
         65536u64,
-        @mutable bufs.workspace.state,
+        @mutable bufs.workspace.hosted_state,
         @mutable bufs.workspace.signature_scratch[..],
         @mutable bufs.workspace.container_scratch[..],
         @mutable bufs.image_output[..]
@@ -7554,7 +7555,7 @@ public machine test_elf_container_refuses_slot_calls_and_non_syscall_imports(
 
     // Negative twin 3: out-of-bounds `imports.count` fails closed on ELF container emission.
     bufs.bound.external_imports.count = bufs.import_entries.length + 1u64;
-    let elf_oob_refused: |emitter|::EmittedNativeImage = |container|::emit_container(
+    let elf_oob_refused: |hosted_pipe|::EmittedNativeImage = |container|::emit_container(
         @bufs.workspace.functions[..1],
         @bufs.workspace.function_offsets[..1],
         @bufs.workspace.slot_calls[..],
@@ -7568,7 +7569,7 @@ public machine test_elf_container_refuses_slot_calls_and_non_syscall_imports(
         4u64,
         0u64,
         65536u64,
-        @mutable bufs.workspace.state,
+        @mutable bufs.workspace.hosted_state,
         @mutable bufs.workspace.signature_scratch[..],
         @mutable bufs.workspace.container_scratch[..],
         @mutable bufs.image_output[..]
@@ -7640,10 +7641,10 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
     {
         mutable epi_offsets: [u32; 4];
         mutable epi_cursor: |frames|::PeEpilogueCursor = |frames|::PeEpilogueCursor { .. };
-        mutable pcc_marks: |pcc_witness|::TerminatorPccMarks = |pcc_witness|::empty_terminator_marks(0u64);
-        state.workspace.state.selections = |test_support|::all_optimization_selections();
-        state.workspace.state.block_base = 0u64;
-        state.workspace.state.dense_prefix = true;
+        mutable pcc_marks: |terminators|::TerminatorMarks = |terminators|::empty_terminator_marks(0u64);
+        state.workspace.hosted_state.selections = |test_support|::all_optimization_selections();
+        state.workspace.hosted_state.block_base = 0u64;
+        state.workspace.hosted_state.dense_prefix = true;
 
         // Place Block 1 at 0, Block 2 at 36,000 (> 32 KiB), Block 3 at 1,056,000 (> 1 MiB).
         state.workspace.block_ids[0] = 1u64;
@@ -7655,7 +7656,7 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
 
         // 1. Forward `TB14` (`TBNZ X3, #35, B3` from offset 0 -> 36,000 in 40 KiB text slice):
         //    emits 8B `TBZ X3, #35, .+8` (0xB618_0043) + `B B2` (patched to +35,996 B = +8999 words).
-        state.workspace.state.patch_count = 0u64;
+        state.workspace.hosted_state.patch_count = 0u64;
         let tb_fwd_term: |bound_ir|::BoundTerminatorEntry = |test_support|::test_bit_branch_terminator(3u8, 99u64, 2u64, 3u64);
         let tb_fwd_cur: |text|::EncodeCursor = |terminators|::encode_terminator(
             @mutable text_slice[..40960u64],
@@ -7674,7 +7675,7 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
             @tb_fwd_term,
             0u64,
             initial_encode_cursor(),
-            @mutable state.workspace.state,
+            @mutable state.workspace.hosted_state,
             @state.workspace.block_ids[..],
             @state.workspace.block_offsets[..],
             @mutable state.workspace.patch_text_offsets[..],
@@ -7685,11 +7686,11 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
             @mutable epi_cursor,
             @mutable pcc_marks
         );
-        require_ok(tb_fwd_cur.status == |emitter|::EMIT_OK && tb_fwd_cur.text_len == 8u64 && state.workspace.state.patch_count == 1u64 && state.workspace.patch_kinds[0] == |patches|::PATCH_ARM64_B26
-            && state.workspace.patch_text_offsets[0] == 4u64);
+        require_ok(tb_fwd_cur.status == |emitter|::EMIT_OK && tb_fwd_cur.text_len == 8u64 && state.workspace.hosted_state.patch_count == 1u64
+            && state.workspace.patch_kinds[0] == |patches|::PATCH_ARM64_B26 && state.workspace.patch_text_offsets[0] == 4u64);
         let tb_fwd_patched: bool8 = |patches|::apply_branch_patches(
             @mutable text_slice[..40960u64],
-            @mutable state.workspace.state,
+            @mutable state.workspace.hosted_state,
             @state.workspace.block_ids[..],
             @state.workspace.block_offsets[..],
             @state.workspace.patch_text_offsets[..],
@@ -7704,7 +7705,7 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
 
         // 2. Backward `TB14` (`TBZ X5, #7, B1` from offset 36,000 -> 0, distance = 36,000 > 32 KiB):
         //    emits 8B `TBNZ X5, #7, .+8` (0x3738_0045) + `B B1` (delta = -9001 words).
-        state.workspace.state.patch_count = 0u64;
+        state.workspace.hosted_state.patch_count = 0u64;
         let tb_back_term: |bound_ir|::BoundTerminatorEntry = |test_support|::test_bit_branch_terminator(5u8, 7u64, 1u64, 3u64);
         let tb_back_start: |text|::EncodeCursor = |text|::EncodeCursor {
             status: |emitter|::EMIT_OK,
@@ -7729,7 +7730,7 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
             @tb_back_term,
             1u64,
             tb_back_start,
-            @mutable state.workspace.state,
+            @mutable state.workspace.hosted_state,
             @state.workspace.block_ids[..],
             @state.workspace.block_offsets[..],
             @mutable state.workspace.patch_text_offsets[..],
@@ -7740,10 +7741,11 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
             @mutable epi_cursor,
             @mutable pcc_marks
         );
-        require_ok(tb_back_cur.status == |emitter|::EMIT_OK && tb_back_cur.text_len == 36008u64 && state.workspace.state.patch_count == 1u64 && state.workspace.patch_kinds[0] == |patches|::PATCH_ARM64_B26);
+        require_ok(tb_back_cur.status == |emitter|::EMIT_OK && tb_back_cur.text_len == 36008u64 && state.workspace.hosted_state.patch_count == 1u64
+            && state.workspace.patch_kinds[0] == |patches|::PATCH_ARM64_B26);
         require_ok(|patches|::apply_branch_patches(
             @mutable text_slice[..40960u64],
-            @mutable state.workspace.state,
+            @mutable state.workspace.hosted_state,
             @state.workspace.block_ids[..],
             @state.workspace.block_offsets[..],
             @state.workspace.patch_text_offsets[..],
@@ -7757,7 +7759,7 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
 
         // 3. Forward `CBZ19` (`CBZ X2, B3` from offset 0 -> 1,056,000 > 1 MiB):
         //    emits 8B `CBNZ X2, .+8` (0xB500_0042) + `B B3` (+263,999 words = 0x1404_073f).
-        state.workspace.state.patch_count = 0u64;
+        state.workspace.hosted_state.patch_count = 0u64;
         let cbz_fwd_term: |bound_ir|::BoundTerminatorEntry = |test_support|::conditional_branch_terminator(2u8, 3u64, 3u64, 2u64);
         let cbz_fwd_cur: |text|::EncodeCursor = |terminators|::encode_terminator(
             text_slice,
@@ -7776,7 +7778,7 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
             @cbz_fwd_term,
             0u64,
             initial_encode_cursor(),
-            @mutable state.workspace.state,
+            @mutable state.workspace.hosted_state,
             @state.workspace.block_ids[..],
             @state.workspace.block_offsets[..],
             @mutable state.workspace.patch_text_offsets[..],
@@ -7787,10 +7789,11 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
             @mutable epi_cursor,
             @mutable pcc_marks
         );
-        require_ok(cbz_fwd_cur.status == |emitter|::EMIT_OK && cbz_fwd_cur.text_len == 8u64 && state.workspace.state.patch_count == 1u64 && state.workspace.patch_kinds[0] == |patches|::PATCH_ARM64_B26);
+        require_ok(cbz_fwd_cur.status == |emitter|::EMIT_OK && cbz_fwd_cur.text_len == 8u64 && state.workspace.hosted_state.patch_count == 1u64
+            && state.workspace.patch_kinds[0] == |patches|::PATCH_ARM64_B26);
         require_ok(|patches|::apply_branch_patches(
             text_slice,
-            @mutable state.workspace.state,
+            @mutable state.workspace.hosted_state,
             @state.workspace.block_ids[..],
             @state.workspace.block_offsets[..],
             @state.workspace.patch_text_offsets[..],
@@ -7803,7 +7806,7 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
         |test_support|::require_word_at(@text_slice[..], 4u64, 0x1404073fu32);
 
         // 4. Backward `CBNZ19` (`CBNZ X4, B1` from 1,056,000 -> 0 > 1 MiB) and `BCOND19` (`I64_LT` [11] -> `B.GE .+8` [10]):
-        state.workspace.state.patch_count = 0u64;
+        state.workspace.hosted_state.patch_count = 0u64;
         let cbnz_back_term: |bound_ir|::BoundTerminatorEntry = |test_support|::conditional_branch_terminator(4u8, 2u64, 1u64, 2u64);
         let cbnz_back_start: |text|::EncodeCursor = |text|::EncodeCursor {
             status: |emitter|::EMIT_OK,
@@ -7828,7 +7831,7 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
             @cbnz_back_term,
             2u64,
             cbnz_back_start,
-            @mutable state.workspace.state,
+            @mutable state.workspace.hosted_state,
             @state.workspace.block_ids[..],
             @state.workspace.block_offsets[..],
             @mutable state.workspace.patch_text_offsets[..],
@@ -7839,10 +7842,10 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
             @mutable epi_cursor,
             @mutable pcc_marks
         );
-        require_ok(cbnz_back_cur.status == |emitter|::EMIT_OK && cbnz_back_cur.text_len == 1056008u64 && state.workspace.state.patch_count == 1u64);
+        require_ok(cbnz_back_cur.status == |emitter|::EMIT_OK && cbnz_back_cur.text_len == 1056008u64 && state.workspace.hosted_state.patch_count == 1u64);
         require_ok(|patches|::apply_branch_patches(
             text_slice,
-            @mutable state.workspace.state,
+            @mutable state.workspace.hosted_state,
             @state.workspace.block_ids[..],
             @state.workspace.block_offsets[..],
             @state.workspace.patch_text_offsets[..],
@@ -7854,7 +7857,7 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
         |test_support|::require_word_at(@text_slice[..], 1056000u64, 0xb4000044u32);
         |test_support|::require_word_at(@text_slice[..], 1056004u64, 0x17fbf8bfu32);
 
-        state.workspace.state.patch_count = 0u64;
+        state.workspace.hosted_state.patch_count = 0u64;
         let bcond_fwd_term: |bound_ir|::BoundTerminatorEntry = |test_support|::fused_compare_branch_terminator(5u64, 3u64, 2u64);
         let bcond_fwd_cur: |text|::EncodeCursor = |terminators|::encode_terminator(
             text_slice,
@@ -7873,7 +7876,7 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
             @bcond_fwd_term,
             0u64,
             initial_encode_cursor(),
-            @mutable state.workspace.state,
+            @mutable state.workspace.hosted_state,
             @state.workspace.block_ids[..],
             @state.workspace.block_offsets[..],
             @mutable state.workspace.patch_text_offsets[..],
@@ -7884,10 +7887,10 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
             @mutable epi_cursor,
             @mutable pcc_marks
         );
-        require_ok(bcond_fwd_cur.status == |emitter|::EMIT_OK && bcond_fwd_cur.text_len == 8u64 && state.workspace.state.patch_count == 1u64);
+        require_ok(bcond_fwd_cur.status == |emitter|::EMIT_OK && bcond_fwd_cur.text_len == 8u64 && state.workspace.hosted_state.patch_count == 1u64);
         require_ok(|patches|::apply_branch_patches(
             text_slice,
-            @mutable state.workspace.state,
+            @mutable state.workspace.hosted_state,
             @state.workspace.block_ids[..],
             @state.workspace.block_offsets[..],
             @state.workspace.patch_text_offsets[..],
@@ -7901,7 +7904,7 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
         |test_support|::require_word_at(@text_slice[..], 4u64, 0x1404073fu32);
 
         // 5. Compact negative-relaxation twin: backward `CBZ19` over 36,000 B (<= 1 MiB) stays 4B compact.
-        state.workspace.state.patch_count = 0u64;
+        state.workspace.hosted_state.patch_count = 0u64;
         let cbz_near_term: |bound_ir|::BoundTerminatorEntry = |test_support|::conditional_branch_terminator(2u8, 3u64, 1u64, 3u64);
         let cbz_near_cur: |text|::EncodeCursor = |terminators|::encode_terminator(
             text_slice,
@@ -7920,7 +7923,7 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
             @cbz_near_term,
             1u64,
             tb_back_start,
-            @mutable state.workspace.state,
+            @mutable state.workspace.hosted_state,
             @state.workspace.block_ids[..],
             @state.workspace.block_offsets[..],
             @mutable state.workspace.patch_text_offsets[..],
@@ -7934,14 +7937,14 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
         require_ok(cbz_near_cur.status == |emitter|::EMIT_OK && cbz_near_cur.text_len == 36004u64 && state.workspace.patch_kinds[0] == |patches|::PATCH_ARM64_CBZ19);
 
         // 6. Fail-closed patcher negative twins: unrelaxed TB14 (> 32 KiB) and CBZ19 (> 1 MiB) are refused.
-        state.workspace.state.patch_count = 1u64;
+        state.workspace.hosted_state.patch_count = 1u64;
         state.workspace.patch_text_offsets[0] = 0u64;
         state.workspace.patch_target_blocks[0] = 2u64;
         state.workspace.patch_kinds[0] = |patches|::PATCH_ARM64_TB14;
         state.workspace.patch_cond_codes[0] = 0u8;
         require_ok(!|patches|::apply_branch_patches(
             text_slice,
-            @mutable state.workspace.state,
+            @mutable state.workspace.hosted_state,
             @state.workspace.block_ids[..],
             @state.workspace.block_offsets[..],
             @state.workspace.patch_text_offsets[..],
@@ -7954,7 +7957,7 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
         state.workspace.patch_kinds[0] = |patches|::PATCH_ARM64_CBZ19;
         require_ok(!|patches|::apply_branch_patches(
             text_slice,
-            @mutable state.workspace.state,
+            @mutable state.workspace.hosted_state,
             @state.workspace.block_ids[..],
             @state.workspace.block_offsets[..],
             @state.workspace.patch_text_offsets[..],
@@ -8029,8 +8032,8 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
     ) -> bool8
         requires huge_slice.length == 134217744u64
     {
-        state.workspace.state.block_base = 0u64;
-        state.workspace.state.dense_prefix = true;
+        state.workspace.hosted_state.block_base = 0u64;
+        state.workspace.hosted_state.dense_prefix = true;
         state.workspace.block_ids[0] = 1u64;
         state.workspace.block_ids[1] = 2u64;
         state.workspace.block_ids[2] = 3u64;
@@ -8038,14 +8041,14 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
         state.workspace.block_offsets[1] = 134217724u64; // Exact max forward B26 (+128 MiB - 4 B)
         state.workspace.block_offsets[2] = 134217728u64; // Out-of-range forward B26 (+128 MiB)
 
-        state.workspace.state.patch_count = 1u64;
+        state.workspace.hosted_state.patch_count = 1u64;
         state.workspace.patch_text_offsets[0] = 0u64;
         state.workspace.patch_target_blocks[0] = 2u64;
         state.workspace.patch_kinds[0] = |patches|::PATCH_ARM64_B26;
         state.workspace.patch_cond_codes[0] = 0u8;
         let max_b26_ok: bool8 = |patches|::apply_branch_patches(
             huge_slice,
-            @mutable state.workspace.state,
+            @mutable state.workspace.hosted_state,
             @state.workspace.block_ids[..],
             @state.workspace.block_offsets[..],
             @state.workspace.patch_text_offsets[..],
@@ -8058,7 +8061,7 @@ public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
         state.workspace.patch_target_blocks[0] = 3u64;
         let over_b26_refused: bool8 = !|patches|::apply_branch_patches(
             huge_slice,
-            @mutable state.workspace.state,
+            @mutable state.workspace.hosted_state,
             @state.workspace.block_ids[..],
             @state.workspace.block_offsets[..],
             @state.workspace.patch_text_offsets[..],

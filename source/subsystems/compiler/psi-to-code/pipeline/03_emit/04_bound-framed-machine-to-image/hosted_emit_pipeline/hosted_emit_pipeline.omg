@@ -1,0 +1,704 @@
+// Pure-hosted Stage 04 native image emitter supporting the 6 hosted profiles
+// (Linux/Windows/macOS x x86-64/AArch64) with zero PCC witness capture, zero
+// `{hardware}` SIMD imports, and zero Alpha bootstrap encoding.
+
+use image/hosted_image.omg;
+use image/hosted_blocks.omg;
+use image/text_buffer.omg as text;
+use {native_stack_demand}/model/physical_stack.omg as physical;
+use {native_stack_demand}/stack_demand.omg as demand;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {native_machine_forms}/entry.omg as publication;
+use {omega}/language/core/cryptography/sha256.omg;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use {native_image}/imports_and_thunks.omg;
+use {image_pe}/unwind/unwind.omg as pe_unwind;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const EMIT_OK: u32 = 0u32;
+public const EMIT_REFUSAL_NOT_ADMITTED: u32 = 400u32;
+public const EMIT_REFUSAL_UNSUPPORTED_TARGET: u32 = 401u32;
+public const EMIT_REFUSAL_ARCH_MISMATCH: u32 = 402u32;
+public const EMIT_REFUSAL_EMPTY_PROGRAM: u32 = 403u32;
+public const EMIT_REFUSAL_INVALID_SPAN: u32 = 404u32;
+public const EMIT_REFUSAL_UNSUPPORTED_OP: u32 = 405u32;
+public const EMIT_REFUSAL_INVALID_PREG: u32 = 406u32;
+public const EMIT_REFUSAL_CODE_ENCODING: u32 = 407u32;
+public const EMIT_REFUSAL_IMAGE_EMISSION: u32 = 408u32;
+public const EMIT_REFUSAL_BUFFER_TOO_SMALL: u32 = 409u32;
+public const EMIT_BATCH_PENDING: u32 = 410u32;
+
+// Minimum Mach-O ad-hoc signature buffer floor required by `emit_container`.
+public const DEFAULT_SIGNATURE_SCRATCH_CAPACITY: u64 = 1024u64;
+
+// Scales Mach-O ad-hoc CodeDirectory scratch to cover 32-byte SHA-256 page
+// hashes across multi-megabyte binaries (smallest Mach-O page is 4096 bytes)
+// while keeping small builds compact and saturating safely at `u32::MAX`.
+public machine signature_scratch_capacity(
+    container_bytes: u64
+) -> u64
+    ensures result >= DEFAULT_SIGNATURE_SCRATCH_CAPACITY && result <= 4294967295u64
+    reaches none
+{
+    let page_count: u64 = (container_bytes >> 12u64) +| 2u64;
+    let estimated: u64 = page_count *| 32u64 +| 4096u64;
+    transition {
+        estimated < DEFAULT_SIGNATURE_SCRATCH_CAPACITY -> DEFAULT_SIGNATURE_SCRATCH_CAPACITY,
+        estimated > 4294967295u64 -> 4294967295u64,
+        _ -> estimated
+    }
+}
+
+public data EmitScratch {
+    selections: |selections|::OptimizationSelections;
+    current_frame: |physical|::PhysicalStackFunction;
+    current_outgoing_bytes: u64;
+    pending_functions: u64;
+    pending_total: u64;
+    pending_profile: u8;
+    pending_entry: u64;
+    pending_facts: |publication|::AdmittedEntry;
+    pending_length: u64;
+    pending_encoded: u64;
+    instruction_scratch: [u8; 64];
+    sha_state: |sha256|::Sha256;
+    block_base: u64;
+    dense_prefix: bool8;
+    patch_count: u64;
+    call_patch_count: u64;
+    pending_imports: |publication|::ExternalImportTable;
+    pending_imports_fingerprint: [u64; 2];
+    slot_call_count: u64;
+}
+
+public data EmitPipelineWorkspace {
+    state: EmitScratch;
+}
+
+public data EmittedNativeImage [copy] {
+    admitted: bool8;
+    status: u32;
+    refusal_site: u64;
+    target_profile: u8;
+    object_format: u8;
+    architecture: u8;
+    encoded_instruction_count: u64;
+    text_byte_length: u64;
+    text_file_offset: u64;
+    entry_address: u64;
+    image_byte_length: u64;
+}
+
+public machine failed_emit(
+    status: u32,
+    site: u64,
+    selected_profile: u8
+) -> EmittedNativeImage {
+    EmittedNativeImage {
+        admitted: false,
+        status: status,
+        refusal_site: site,
+        target_profile: selected_profile,
+        object_format: 0u8,
+        architecture: 0u8,
+        encoded_instruction_count: 0u64,
+        text_byte_length: 0u64,
+        text_file_offset: 0u64,
+        entry_address: 0u64,
+        image_byte_length: 0u64
+    }
+}
+
+public machine is_hosted_profile(
+    profile: u8
+) -> bool8
+    reaches none
+{
+    profile == |target_profile_mod|::PROFILE_LINUX_X64 || profile == |target_profile_mod|::PROFILE_LINUX_ARM64 || profile == |target_profile_mod|::PROFILE_WINDOWS_X64
+        || profile == |target_profile_mod|::PROFILE_WINDOWS_ARM64 || profile == |target_profile_mod|::PROFILE_MACOS_X64 || profile == |target_profile_mod|::PROFILE_MACOS_ARM64
+}
+
+// A stream owns the block-encoding scratch and PE unwind buffers. Only the PE
+// unwind rows and the caller's text, call sites, and frame summaries survive
+// across function boundaries.
+public data HostedStorage [linear] {
+    blocks: |hosted_blocks|::BlockStorage;
+    cfg_live: |hosted_blocks|::CfgLiveOutStorage;
+    flag_events: |dynamic_buffer|::DynamicBuffer<u8>;
+    spans: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::PeFunctionUnwindSpan>;
+    prologues: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::FrameProtocolStep>;
+    epilogues: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::FrameProtocolStep>;
+    offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    capture_unwind: bool8;
+}
+
+public data HostedStorageOutcome {
+    case Failed;
+    case Ok(storage: HostedStorage);
+}
+
+public data HostedUnwindTables [linear] {
+    spans: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::PeFunctionUnwindSpan>;
+    prologues: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::FrameProtocolStep>;
+    epilogues: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::FrameProtocolStep>;
+    offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+public machine create_hosted_storage(
+    capture_unwind: bool8
+) -> HostedStorageOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: HostedStorageOutcome = match |hosted_blocks|::create_cfg_live_out_storage() {
+        |hosted_blocks|::CfgLiveOutStorageOutcome::Failed -> HostedStorageOutcome::Failed,
+        |hosted_blocks|::CfgLiveOutStorageOutcome::Ok { storage as cfg_live } -> create_hosted_storage_with_cfg(capture_unwind, move cfg_live)
+    };
+    outcome
+
+    machine create_hosted_storage_with_cfg(
+        capture_pe: bool8,
+        cfg_live: |hosted_blocks|::CfgLiveOutStorage
+    ) -> HostedStorageOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let created: HostedStorageOutcome = match |hosted_blocks|::create_block_storage() {
+            |hosted_blocks|::BlockStorageOutcome::Failed -> {
+                |hosted_blocks|::release_cfg_live_out_storage(move cfg_live);
+                HostedStorageOutcome::Failed
+            },
+            |hosted_blocks|::BlockStorageOutcome::Ok { storage as blocks } ->
+                match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |hosted_blocks|::release_block_storage(move blocks);
+                        |hosted_blocks|::release_cfg_live_out_storage(move cfg_live);
+                        HostedStorageOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as flag_events } ->
+                        match |dynamic_buffer|::allocate_zeroed::<|pe_unwind|::PeFunctionUnwindSpan>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u8>(move flag_events);
+                                |hosted_blocks|::release_block_storage(move blocks);
+                                |hosted_blocks|::release_cfg_live_out_storage(move cfg_live);
+                                HostedStorageOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as spans } ->
+                                match |dynamic_buffer|::allocate_zeroed::<|pe_unwind|::FrameProtocolStep>(0u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<|pe_unwind|::PeFunctionUnwindSpan>(move spans);
+                                        |dynamic_buffer|::release::<u8>(move flag_events);
+                                        |hosted_blocks|::release_block_storage(move blocks);
+                                        |hosted_blocks|::release_cfg_live_out_storage(move cfg_live);
+                                        HostedStorageOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as prologues } ->
+                                        match |dynamic_buffer|::allocate_zeroed::<|pe_unwind|::FrameProtocolStep>(0u64) {
+                                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move prologues);
+                                                |dynamic_buffer|::release::<|pe_unwind|::PeFunctionUnwindSpan>(move spans);
+                                                |dynamic_buffer|::release::<u8>(move flag_events);
+                                                |hosted_blocks|::release_block_storage(move blocks);
+                                                |hosted_blocks|::release_cfg_live_out_storage(move cfg_live);
+                                                HostedStorageOutcome::Failed
+                                            },
+                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as epilogues } ->
+                                                match |dynamic_buffer|::allocate_zeroed::<u32>(0u64) {
+                                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                        |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move epilogues);
+                                                        |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move prologues);
+                                                        |dynamic_buffer|::release::<|pe_unwind|::PeFunctionUnwindSpan>(move spans);
+                                                        |dynamic_buffer|::release::<u8>(move flag_events);
+                                                        |hosted_blocks|::release_block_storage(move blocks);
+                                                        |hosted_blocks|::release_cfg_live_out_storage(move cfg_live);
+                                                        HostedStorageOutcome::Failed
+                                                    },
+                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as offsets } ->
+                                                        HostedStorageOutcome::Ok {
+                                                            storage: HostedStorage {
+                                                                blocks: move blocks,
+                                                                cfg_live: move cfg_live,
+                                                                flag_events: move flag_events,
+                                                                spans: move spans,
+                                                                prologues: move prologues,
+                                                                epilogues: move epilogues,
+                                                                offsets: move offsets,
+                                                                capture_unwind: capture_pe
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        };
+        created
+    }
+}
+
+public machine release_hosted_storage(
+    storage: HostedStorage
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let HostedStorage {
+        blocks,
+        cfg_live,
+        flag_events,
+        spans,
+        prologues,
+        epilogues,
+        offsets,
+        capture_unwind as _
+    } = move storage;
+    |dynamic_buffer|::release::<u32>(move offsets);
+    |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move epilogues);
+    |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move prologues);
+    |dynamic_buffer|::release::<|pe_unwind|::PeFunctionUnwindSpan>(move spans);
+    |dynamic_buffer|::release::<u8>(move flag_events);
+    |hosted_blocks|::release_cfg_live_out_storage(move cfg_live);
+    |hosted_blocks|::release_block_storage(move blocks);
+}
+
+public machine finish_hosted_encode_storage(
+    storage: HostedStorage
+) -> HostedUnwindTables
+    reaches |virtual_memory|::OsPageMemory
+{
+    let HostedStorage {
+        blocks,
+        cfg_live,
+        flag_events,
+        spans,
+        prologues,
+        epilogues,
+        offsets,
+        capture_unwind as _
+    } = move storage;
+    |dynamic_buffer|::release::<u8>(move flag_events);
+    |hosted_blocks|::release_cfg_live_out_storage(move cfg_live);
+    |hosted_blocks|::release_block_storage(move blocks);
+    HostedUnwindTables {
+        spans: move spans,
+        prologues: move prologues,
+        epilogues: move epilogues,
+        offsets: move offsets
+    }
+}
+
+public machine release_hosted_unwind_tables(
+    tables: HostedUnwindTables
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let HostedUnwindTables { spans, prologues, epilogues, offsets } = move tables;
+    |dynamic_buffer|::release::<u32>(move offsets);
+    |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move epilogues);
+    |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move prologues);
+    |dynamic_buffer|::release::<|pe_unwind|::PeFunctionUnwindSpan>(move spans);
+}
+
+machine imports_match_profile(
+    table: @|publication|::ExternalImportTable,
+    entries: @[|publication|::ExternalImportEntry],
+    name_pool: @[u8],
+    param_pool: @[u8],
+    profile: u8,
+    index: u64
+) -> bool8
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match {
+        table.count > entries.length || table.name_len > name_pool.length || table.param_len > param_pool.length -> false,
+        table.has_process_exit && table.process_exit_import_index >= table.count -> false,
+        index == table.count -> true,
+        index >= table.count || index >= entries.length -> false,
+        (entries[index].param_start as u64) > table.param_len || (entries[index].param_count as u64) > table.param_len - (entries[index].param_start as u64) ->
+            false,
+        entries[index].is_linux_syscall && profile != |target_profile_mod|::PROFILE_LINUX_X64 && profile != |target_profile_mod|::PROFILE_LINUX_ARM64 -> false,
+        !entries[index].is_linux_syscall && !|target_profile_mod|::profile_imports_through_pe(profile) && |target_profile_mod|::profile_macho_platform(profile) == |target_profile_mod|::MACHO_PLATFORM_NONE ->
+            false,
+        _ -> imports_match_profile(table, entries, name_pool, param_pool, profile, index + 1u64)
+    };
+    outcome
+}
+
+// Keep the full hosted text span representable by relative displacements.
+machine hosted_text_length(
+    capacity: u64
+) -> u64
+    ensures result <= capacity && result <= |text|::REL32_SPAN
+{
+    transition capacity > |text|::REL32_SPAN {
+        true -> |text|::REL32_SPAN,
+        false -> capacity
+    }
+}
+
+public machine emit_batch_with_storage(
+    storage: @mutable HostedStorage,
+    text_store: @mutable [u8],
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable EmitScratch,
+    functions: @mutable [|physical|::PhysicalStackFunction],
+    function_offsets: @mutable [u32],
+    slot_calls: @mutable [|imports_and_thunks|::SlotCallSite],
+    call_patch_offsets: @mutable [u32],
+    calls: @mutable [|physical|::PhysicalStackCall],
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
+    block_ids: @mutable [u64],
+    block_offsets: @mutable [u64],
+    patch_text_offsets: @mutable [u64],
+    patch_target_blocks: @mutable [u64],
+    patch_kinds: @mutable [u8],
+    patch_cond_codes: @mutable [u8],
+    flags_dead_after_cache: @mutable [u8],
+    signature_scratch: @mutable [u8],
+    container_scratch: @mutable [u8],
+    image_output: @mutable [u8],
+    first: u64,
+    total: u64
+) -> EmittedNativeImage
+    reaches |virtual_memory|::OsPageMemory
+{
+    let hosted_capacity: u64 = hosted_text_length(text_store.length);
+    let current_imports_fp: [u64; 2] = |publication|::external_imports_fingerprint(@bound.external_imports, import_entries, import_names, import_params);
+    let same_pending_imports: bool8 = bound.external_imports.count == workspace.pending_imports.count && bound.external_imports.name_len == workspace.pending_imports.name_len
+        && bound.external_imports.param_len == workspace.pending_imports.param_len && bound.external_imports.has_process_exit == workspace.pending_imports.has_process_exit
+        && bound.external_imports.process_exit_import_index == workspace.pending_imports.process_exit_import_index && current_imports_fp[0] == workspace.pending_imports_fingerprint[0]
+        && current_imports_fp[1] == workspace.pending_imports_fingerprint[1];
+    let ready: bool8 = first == 0u64 || (first == workspace.pending_functions && total == workspace.pending_total && selected_profile == workspace.pending_profile
+        && |selections|::opt_selections_eq(selections, workspace.selections) && bound.entry_machine_id == workspace.pending_entry && |publication|::same_entry(
+        bound.entry,
+        workspace.pending_facts
+    ) && workspace.pending_length <= text_store.length && same_pending_imports);
+    workspace.pending_functions = 0u64;
+    match first == 0u64 {
+        true -> {
+            workspace.selections = selections;
+            |publication|::copy_external_imports(@mutable workspace.pending_imports, @bound.external_imports);
+            workspace.pending_imports_fingerprint = current_imports_fp;
+        },
+        false -> {}
+    };
+    let outcome: EmittedNativeImage = match {
+        !ready -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, first, selected_profile),
+        !is_hosted_profile(selected_profile) -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
+        !imports_match_profile(@bound.external_imports, import_entries, import_names, import_params, selected_profile, 0u64) ->
+            failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, first, selected_profile),
+        !bound.admitted -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, 0u64, selected_profile),
+        !|publication|::entry_matches_profile(bound.entry, selected_profile) || !|target_profile_mod|::profile_has_native_realization(selected_profile) ->
+            failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
+        _ ->
+            |hosted_image|::emit_hosted_image(
+                storage,
+                @mutable text_store[..hosted_capacity],
+                bound,
+                import_entries,
+                import_names,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                selected_profile,
+                workspace,
+                functions,
+                function_offsets,
+                slot_calls,
+                call_patch_offsets,
+                calls,
+                nodes,
+                stack,
+                path,
+                contributors,
+                block_ids,
+                block_offsets,
+                patch_text_offsets,
+                patch_target_blocks,
+                patch_kinds,
+                patch_cond_codes,
+                flags_dead_after_cache,
+                signature_scratch,
+                container_scratch,
+                image_output,
+                first,
+                total
+            )
+    };
+    outcome
+}
+
+public machine emit_into_mapped_slice(
+    text_store: @mutable [u8],
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable EmitScratch,
+    functions: @mutable [|physical|::PhysicalStackFunction],
+    function_offsets: @mutable [u32],
+    slot_calls: @mutable [|imports_and_thunks|::SlotCallSite],
+    call_patch_offsets: @mutable [u32],
+    calls: @mutable [|physical|::PhysicalStackCall],
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
+    block_ids: @mutable [u64],
+    block_offsets: @mutable [u64],
+    patch_text_offsets: @mutable [u64],
+    patch_target_blocks: @mutable [u64],
+    patch_kinds: @mutable [u8],
+    patch_cond_codes: @mutable [u8],
+    flags_dead_after_cache: @mutable [u8],
+    signature_scratch: @mutable [u8],
+    container_scratch: @mutable [u8],
+    mapped_output: @mutable [u8]
+) -> EmittedNativeImage
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: EmittedNativeImage = match mapped_output.length == 0u64 {
+        true -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
+        false ->
+            match create_hosted_storage(true) {
+                HostedStorageOutcome::Failed -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
+                HostedStorageOutcome::Ok { storage as initial } -> {
+                    mutable storage: HostedStorage = move initial;
+                    let result: EmittedNativeImage = emit_batch_with_storage(
+                        @mutable storage,
+                        text_store,
+                        bound,
+                        import_entries,
+                        import_names,
+                        import_params,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        selected_profile,
+                        selections,
+                        workspace,
+                        functions,
+                        function_offsets,
+                        slot_calls,
+                        call_patch_offsets,
+                        calls,
+                        nodes,
+                        stack,
+                        path,
+                        contributors,
+                        block_ids,
+                        block_offsets,
+                        patch_text_offsets,
+                        patch_target_blocks,
+                        patch_kinds,
+                        patch_cond_codes,
+                        flags_dead_after_cache,
+                        signature_scratch,
+                        container_scratch,
+                        mapped_output,
+                        0u64,
+                        bound.function_count
+                    );
+                    release_hosted_storage(move storage);
+                    result
+                }
+            }
+    };
+    outcome
+}
+
+// Hosted single-function streaming encoder: encodes one bound function at
+// `emit_seq` in wave order, appends its `(frame, text_offset)` in O(1),
+// captures PE unwind spans in ascending text-offset order, and does not link.
+public machine emit_streamed_function_with_storage(
+    storage: @mutable HostedStorage,
+    text_store: @mutable [u8],
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable EmitScratch,
+    functions: @mutable [|physical|::PhysicalStackFunction],
+    function_offsets: @mutable [u32],
+    slot_calls: @mutable [|imports_and_thunks|::SlotCallSite],
+    call_patch_offsets: @mutable [u32],
+    calls: @mutable [|physical|::PhysicalStackCall],
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
+    block_ids: @mutable [u64],
+    block_offsets: @mutable [u64],
+    patch_text_offsets: @mutable [u64],
+    patch_target_blocks: @mutable [u64],
+    patch_kinds: @mutable [u8],
+    patch_cond_codes: @mutable [u8],
+    flags_dead_after_cache: @mutable [u8],
+    image_output: @mutable [u8],
+    emit_seq: u64,
+    total_fns: u64
+) -> EmittedNativeImage
+    reaches |virtual_memory|::OsPageMemory
+{
+    workspace.selections = selections;
+    let hosted_capacity: u64 = hosted_text_length(text_store.length);
+    let outcome: EmittedNativeImage = match {
+        !is_hosted_profile(selected_profile) -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
+        !imports_match_profile(@bound.external_imports, import_entries, import_names, import_params, selected_profile, 0u64) ->
+            failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, emit_seq, selected_profile),
+        !bound.admitted -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, emit_seq, selected_profile),
+        bound.function_count != 1u64 -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, emit_seq, selected_profile),
+        !|publication|::entry_matches_profile(bound.entry, selected_profile) || !|target_profile_mod|::profile_has_native_realization(selected_profile) ->
+            failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
+        _ ->
+            |hosted_image|::emit_streamed_function_raw(
+                storage,
+                @mutable text_store[..hosted_capacity],
+                bound,
+                import_entries,
+                import_names,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                selected_profile,
+                workspace,
+                functions,
+                function_offsets,
+                slot_calls,
+                call_patch_offsets,
+                calls,
+                nodes,
+                stack,
+                path,
+                contributors,
+                block_ids,
+                block_offsets,
+                patch_text_offsets,
+                patch_target_blocks,
+                patch_kinds,
+                patch_cond_codes,
+                flags_dead_after_cache,
+                image_output,
+                emit_seq,
+                total_fns
+            )
+    };
+    outcome
+}
+
+// Hosted streamed image linker: sorts wave-emitted `(functions, offsets)` by
+// `machine_id` in O(N log N), patches cross-function calls, verifies physical
+// stack demand, and emits the container with retained PE unwind tables.
+public machine link_streamed_image_with_storage(
+    unwind: @mutable HostedUnwindTables,
+    text_store: @mutable [u8],
+    text_len: u64,
+    total_fns: u64,
+    encoded_count: u64,
+    entry_machine_id: u64,
+    external_imports: @|publication|::ExternalImportTable,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    selected_profile: u8,
+    workspace: @mutable EmitScratch,
+    functions: @mutable [|physical|::PhysicalStackFunction],
+    function_offsets: @mutable [u32],
+    slot_calls: @[|imports_and_thunks|::SlotCallSite],
+    call_patch_offsets: @[u32],
+    calls: @[|physical|::PhysicalStackCall],
+    call_patch_count: u64,
+    slot_call_count: u64,
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
+    signature_scratch: @mutable [u8],
+    container_scratch: @mutable [u8],
+    image_output: @mutable [u8]
+) -> EmittedNativeImage
+    reaches |virtual_memory|::OsPageMemory
+{
+    let hosted_capacity: u64 = hosted_text_length(text_store.length);
+    let outcome: EmittedNativeImage = match {
+        !is_hosted_profile(selected_profile) -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
+        !imports_match_profile(external_imports, import_entries, import_names, import_params, selected_profile, 0u64) ->
+            failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, total_fns, selected_profile),
+        !|target_profile_mod|::profile_has_native_realization(selected_profile) ->
+            failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
+        _ ->
+            |hosted_image|::link_streamed_hosted_image(
+                unwind,
+                @mutable text_store[..hosted_capacity],
+                text_len,
+                total_fns,
+                encoded_count,
+                entry_machine_id,
+                external_imports,
+                import_entries,
+                import_names,
+                selected_profile,
+                workspace,
+                functions,
+                function_offsets,
+                slot_calls,
+                call_patch_offsets,
+                calls,
+                call_patch_count,
+                slot_call_count,
+                nodes,
+                stack,
+                path,
+                contributors,
+                signature_scratch,
+                container_scratch,
+                image_output
+            )
+    };
+    outcome
+}

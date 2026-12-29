@@ -1,4 +1,4 @@
-use emit_pipeline.omg as pipeline;
+use hosted_emit_pipeline.omg as pipeline;
 use image/text_buffer.omg as text;
 use arm64/arm64_opcodes.omg as opcodes;
 use x86/x86_memory_forms.omg as x86_bytes;
@@ -8,7 +8,7 @@ use {native_machine_forms}/arithmetic.omg;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {image_pe}/unwind/unwind.omg as pe_unwind;
 
-data PePrologueCursor [copy] {
+public data PePrologueCursor [copy] {
     enabled: bool8;
     no_arm64_pair: bool8;
     base_text_len: u64;
@@ -61,7 +61,7 @@ machine record_prologue_step(
     };
 }
 
-data PeEpilogueCursor [copy] {
+public data PeEpilogueCursor [copy] {
     enabled: bool8;
     fn_start: u64;
     count: u64;
@@ -94,7 +94,7 @@ machine record_epilogue_offset(
 // by 8 bytes (max 504). Frames above 512 bytes with saved registers allocate a
 // 16-byte-aligned upper save area first (<= 256 bytes, all offsets <= 248),
 // save registers there, and then allocate the lower remainder.
-machine arm64_split_saved_bytes(
+public machine arm64_split_saved_bytes(
     frame_bytes: u64,
     saved_count: u64
 ) -> u64
@@ -117,7 +117,7 @@ machine arm64_split_saved_bytes(
 // saved-register restores in forward order followed by `arm64_adjust_sp`, or
 // `rest_bytes` -> saved-register restores -> `saved_bytes` for split frames
 // above 512 bytes. Returns `18446744073709551615u64` on invalid bounds or overflow.
-machine build_arm64_epilogue_steps(
+public machine build_arm64_epilogue_steps(
     pro_steps: @[|pe_unwind|::FrameProtocolStep],
     pro_start: u64,
     pro_end: u64,
@@ -275,13 +275,13 @@ machine build_arm64_epilogue_steps(
     }
 }
 
-machine vec_spill_base_bytes(
+public machine vec_spill_base_bytes(
     spill_slot_count: u64
 ) -> u64 {
     ((spill_slot_count +| 1u64) >> 1u64) *| 16u64
 }
 
-machine count_callee_saved_vec_regs(
+public machine count_callee_saved_vec_regs(
     target_arch: u8,
     callee_saved_vec_mask: u32
 ) -> u64
@@ -318,7 +318,7 @@ machine count_callee_saved_vec_regs(
     }
 }
 
-machine count_prologue_step_budget(
+public machine count_prologue_step_budget(
     target_arch: u8,
     frame_bytes: u64,
     probe_interval: u64,
@@ -358,7 +358,7 @@ machine callee_saved_reg_limit(
     }
 }
 
-machine count_callee_saved_regs(
+public machine count_callee_saved_regs(
     target_arch: u8,
     callee_saved_mask: u32
 ) -> u64
@@ -854,7 +854,7 @@ machine arm64_sp_memory(
     outcome
 }
 
-machine arm64_stack_parameter(
+public machine arm64_stack_parameter(
     text: @mutable [u8],
     parameter: |bound_ir|::ParameterMove,
     frame: |bound_ir|::BoundFunctionEntry,
@@ -924,7 +924,7 @@ machine load_stack_parameter(
 }
 
 // Place incoming parameters once, outside the block offsets used for backedges.
-machine emit_parameter_moves(
+public machine emit_parameter_moves(
     text_store: @mutable [u8],
     program: @|bound_ir|::BoundFramedMachineProgram,
     function: @|bound_ir|::BoundFunctionEntry,
@@ -1408,7 +1408,7 @@ machine emit_vec128_spill_transfer(
     outcome
 }
 
-machine emit_vec128_spill_load(
+public machine emit_vec128_spill_load(
     text_store: @mutable [u8],
     target_arch: u8,
     destination_register: u8,
@@ -1420,7 +1420,7 @@ machine emit_vec128_spill_load(
     emit_vec128_spill_transfer(text_store, target_arch, true, destination_register, spill_slot_count, vec_spill_slot, text_length, workspace)
 }
 
-machine emit_vec128_spill_store(
+public machine emit_vec128_spill_store(
     text_store: @mutable [u8],
     target_arch: u8,
     source_register: u8,
@@ -1653,7 +1653,7 @@ machine emit_arm64_split_prologue(
     outcome
 }
 
-machine emit_function_prologue_recorded(
+public machine emit_function_prologue_recorded(
     text_store: @mutable [u8],
     target_arch: u8,
     frame_bytes: u64,
@@ -2171,7 +2171,7 @@ machine emit_function_epilogue(
     )
 }
 
-machine emit_spill_load(
+public machine emit_spill_load(
     text_store: @mutable [u8],
     target_arch: u8,
     destination_register: u8,
@@ -2235,7 +2235,7 @@ machine emit_spill_load(
     outcome
 }
 
-machine emit_spill_store(
+public machine emit_spill_store(
     text_store: @mutable [u8],
     target_arch: u8,
     source_register: u8,
@@ -2329,7 +2329,7 @@ machine arm64_stack_immediate(
     outcome
 }
 
-machine arm64_adjust_sp(
+public machine arm64_adjust_sp(
     text: @mutable [u8],
     restore: bool8,
     bytes: u64,

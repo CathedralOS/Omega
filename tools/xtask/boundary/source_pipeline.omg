@@ -954,12 +954,12 @@ machine aligned_bucket_allowlist_text(
         "body, callables, compilation, components, core, declare, elaboration, lower, publication, read, references",
         "borrows, bounds, calls, control_flow, dataflow, discharge, effects, engine, invocations, obligations, proofs, publication, reports, results, storage, verdict",
         "build, production, provider_supply, source",
-        "alpha_native_pipeline, canonical_native_pipeline, front_half_pipeline, psiart_to_admitted_input, saved_psi_to_native",
+        "alpha_native_pipeline, canonical_native_pipeline, front_half_pipeline, lean_native_pipeline, psiart_to_admitted_input, saved_psi_to_native",
         "abstract_lowering, admit_pipeline, calling_policy_plans, execution-scope, native_bindings, native_execution, program_entry, providers, published_application, scalar-applications, target_supply",
         "bytes, call_abi, construction, edge_transfers, inputs, passes, scalar_graph, structural, transport",
         "aegraph, pressure_order, rewrite_pipeline, selected_rewrites",
         "allocate_pipeline, allocation, entry-planning, frame_planning, post_allocation, traffic",
-        "emit_pipeline, encoding-and-layout, image, image-elf, image-emission, image-macho, image-pe, native-artifact",
+        "emit_pipeline, encoding-and-layout, hosted_emit_pipeline, image, image-elf, image-emission, image-macho, image-pe, native-artifact",
         "entries, function_fragments, image, object, object_artifact, published_entry_bytes",
         "authority, bindings, cohorts, entries, installation, same-stack"
     ];

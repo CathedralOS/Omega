@@ -1,19 +1,19 @@
-use emit_pipeline.omg as pipeline;
+use hosted_emit_pipeline.omg as pipeline;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 // A rel32 can reach every byte of a span this long. The actual
 // allocation is supplied by the caller. Reserve a distinct failure offset.
-const REL32_SPAN: u64 = 2147483647u64;
-const INVALID_OFFSET: u64 = 2147483648u64;
+public const REL32_SPAN: u64 = 2147483647u64;
+public const INVALID_OFFSET: u64 = 2147483648u64;
 
-data EncodeCursor [copy] {
+public data EncodeCursor [copy] {
     status: u32;
     site: u64;
     text_len: u64;
     encoded_count: u64;
 }
 
-machine append_text_slice(
+public machine append_text_slice(
     source: @[u8],
     count: u64,
     text_length: u64,
@@ -77,7 +77,7 @@ machine append_text_slice(
     }
 }
 
-machine append_u32_le_text(
+public machine append_u32_le_text(
     word: u32,
     text_length: u64,
     destination: @mutable [u8]
@@ -93,7 +93,7 @@ machine append_u32_le_text(
     outcome
 }
 
-machine finish_instruction(
+public machine finish_instruction(
     end: u64,
     cursor: EncodeCursor,
     site: u64

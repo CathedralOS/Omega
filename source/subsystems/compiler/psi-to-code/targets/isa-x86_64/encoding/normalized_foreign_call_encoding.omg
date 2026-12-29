@@ -1,8 +1,6 @@
 // Selected x86-64 normalized foreign call template encoding and validation.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/calls/normalized_foreign_call/normalized_foreign_call.rs` 1:1.
 
-use {hardware}/simd/simd.omg;
-use {hardware}/simd/u32x16.omg as lanes;
 use {wire}/codec_bytes.omg as codec;
 use {compiler_foundation}/language-core/machine/native_arch.omg;
 use {psi_layouts_geometry}/scalar_fragments.omg;
@@ -177,45 +175,35 @@ machine image_address_register(
     outcome
 }
 
-machine image_address_headers(
-    registers: @|simd|::Lanes<u32, 16>
-) -> |simd|::Lanes<u32, 16> {
-    let extension: |simd|::Lanes<u32, 16> = |lanes|::shift_left::<2>(@|lanes|::shift_right::<3>(registers));
-    let fields: |simd|::Lanes<u32, 16> = |lanes|::shift_left::<19>(@|lanes|::bit_and(registers, @|lanes|::splat(7)));
-    |lanes|::bit_or(@|lanes|::splat(0x058d48), @|lanes|::bit_or(@extension, @fields))
+machine image_address_header(
+    register: u32
+) -> u32 {
+    0x058d48u32 | ((register >> 3u32) << 2u32) | ((register & 7u32) << 19u32)
 }
 
 machine address_group(
     destinations: @[X86CallbackDestination],
-    headers: @mutable |simd|::Lanes<u32, 16>
+    headers: @mutable [u32; 16]
 ) -> bool8 {
-    mutable registers: |simd|::Lanes<u32, 16>;
-    let outcome: bool8 = match gather(destinations, @mutable registers, 0) {
-        false -> false,
-        true -> {
-            $headers = image_address_headers(@registers);
-            true
-        }
-    };
-    outcome
+    gather(destinations, headers, 0u64)
 
     machine gather(
         destinations: @[X86CallbackDestination],
-        registers: @mutable |simd|::Lanes<u32, 16>,
+        headers: @mutable [u32; 16],
         lane: u64
     ) -> bool8
-        requires lane <= 16
-        terminates by 16 - lane
+        requires lane <= 16u64
+        terminates by 16u64 - lane
     {
         let outcome: bool8 = match {
-            lane == 16 || lane >= destinations.length -> true,
+            lane == 16u64 || lane >= destinations.length -> true,
             _ -> {
                 let register: u32 = image_address_register(destinations[lane]);
-                match register < 16 {
+                match register < 16u32 {
                     false -> false,
                     true -> {
-                        registers.values[lane] = register;
-                        gather(destinations, registers, lane + 1)
+                        headers[lane] = image_address_header(register);
+                        gather(destinations, headers, lane + 1u64)
                     }
                 }
             }
@@ -290,12 +278,9 @@ public machine append_x86_64_callback_group_bytes(
     ensures result.next_len <= output.length
 {
     let register: u32 = image_address_register(destination);
-    let outcome: |selected_form|::AppendResult = match register < 16 {
+    let outcome: |selected_form|::AppendResult = match register < 16u32 {
         false -> |selected_form|::AppendResult { ok: false, next_len: position },
-        true -> {
-            let headers: |simd|::Lanes<u32, 16> = image_address_headers(@|lanes|::splat(register));
-            append_callback(output, position, destination, placements, headers.values[0])
-        }
+        true -> append_callback(output, position, destination, placements, image_address_header(register))
     };
     outcome
 }
@@ -458,7 +443,7 @@ machine build_bytes_and_fixup(
 ) -> X86NormalizedForeignCallTemplateResult
     ensures result.byte_length <= output.length
 {
-    mutable headers: |simd|::Lanes<u32, 16>;
+    mutable headers: [u32; 16];
     transition (is_fixed_activation && destinations.length != 0u64) || destinations.length > materializations.length {
         true -> template_error(TEMPLATE_ERR_MALFORMED_TEMPLATE),
         false ->
@@ -484,7 +469,7 @@ machine build_bytes_and_fixup(
         destination_placements: @[|scalar_fragments|::LayoutPlacementReport],
         output: @mutable [u8],
         materializations: @mutable [X86CallbackMaterialization],
-        headers: @mutable |simd|::Lanes<u32, 16>,
+        headers: @mutable [u32; 16],
         callback_index: u64,
         position: u64
     ) -> X86NormalizedForeignCallTemplateResult
@@ -495,10 +480,10 @@ machine build_bytes_and_fixup(
         let outcome: X86NormalizedForeignCallTemplateResult = match callback_index < destinations.length {
             true -> {
                 let destination: X86CallbackDestination = destinations[callback_index];
-                let lane: u64 = callback_index % 16;
-                let ready: bool8 = lane != 0 || address_group(@destinations[callback_index..], headers);
+                let lane: u64 = callback_index % 16u64;
+                let ready: bool8 = lane != 0u64 || address_group(@destinations[callback_index..], headers);
                 let step: |selected_form|::AppendResult = match ready {
-                    true -> append_callback(output, position, destination, destination_placements, headers.values[lane]),
+                    true -> append_callback(output, position, destination, destination_placements, headers[lane]),
                     false -> |selected_form|::AppendResult { ok: false, next_len: position }
                 };
                 match !step.ok || step.next_len < position || position > 65530u64 || step.next_len > 65530u64 {

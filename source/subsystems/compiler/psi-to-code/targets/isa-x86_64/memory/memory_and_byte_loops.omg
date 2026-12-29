@@ -3,9 +3,6 @@
 // `scan_byte_sequence`, `encoded_scalar` fast-path) encoders.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/{memory/,byte_loops/}`.
 
-use {hardware}/simd/simd.omg;
-use {hardware}/simd/u32x4.omg as pairs;
-use {hardware}/simd/u32x16.omg as lanes;
 use {wire}/codec_bytes.omg;
 use encoding/selected_form_encoding.omg;
 
@@ -825,34 +822,44 @@ machine copy_loop(
 ) -> CopyLoop
     requires source < 16 && destination < 16 && count < 16 && cursor < 16 && scratch < 16
 {
-    let registers: |simd|::Lanes<u32, 4> = |simd|::Lanes { values: [count as u32, scratch as u32, scratch as u32, 0] };
-    let bases: |simd|::Lanes<u32, 4> = |simd|::Lanes {
-        values: [
-            cursor as u32,
-            source as u32,
-            destination as u32,
-            cursor as u32
-        ]
-    };
-    let low: |simd|::Lanes<u32, 4> = |pairs|::splat(7);
-    let extensions: |simd|::Lanes<u32, 4> = |pairs|::bit_or(
-        @|pairs|::shift_left::<2>(@|pairs|::shift_right::<3>(@registers)),
-        @|pairs|::shift_right::<3>(@bases)
-    );
-    let prefixes: |simd|::Lanes<u32, 4> = |pairs|::bit_or(@|pairs|::splat(0x48), @extensions);
-    let fields: |simd|::Lanes<u32, 4> = |pairs|::bit_or(@|pairs|::shift_left::<3>(@|pairs|::bit_and(@registers, @low)), @|pairs|::bit_and(@bases, @low));
-    let index: u8 = (cursor >> 3) << 1;
-    let scale: u8 = (cursor & 7) << 3;
+    let compare_prefix: u8 = rex_pair(count, cursor);
+    let load_prefix: u8 = rex_pair(scratch, source);
+    let store_prefix: u8 = rex_pair(scratch, destination);
+    let cursor_prefix: u8 = rex_pair(0u8, cursor);
+    let compare_fields: u8 = modrm_pair(count, cursor);
+    let load_fields: u8 = modrm_pair(scratch, source);
+    let store_fields: u8 = modrm_pair(scratch, destination);
+    let cursor_fields: u8 = modrm_pair(0u8, cursor);
+    let index: u8 = (cursor >> 3u8) << 1u8;
+    let scale: u8 = (cursor & 7u8) << 3u8;
     CopyLoop {
-        compare_rex: (prefixes.values[0] & 255) as u8,
-        compare_modrm: 0xc0 | ((fields.values[0] & 63) as u8),
-        load_rex: index | ((prefixes.values[1] & 255) as u8),
-        store_rex: index | ((prefixes.values[2] & 255) as u8),
-        memory_modrm: 0x44 | ((fields.values[1] & 56) as u8),
-        source_sib: scale | ((fields.values[1] & 7) as u8),
-        destination_sib: scale | ((fields.values[2] & 7) as u8),
-        cursor_rex: (prefixes.values[3] & 255) as u8,
-        cursor_modrm: 0xc0 | ((fields.values[3] & 7) as u8)
+        compare_rex: compare_prefix,
+        compare_modrm: 0xc0u8 | (compare_fields & 63u8),
+        load_rex: index | load_prefix,
+        store_rex: index | store_prefix,
+        memory_modrm: 0x44u8 | (load_fields & 56u8),
+        source_sib: scale | (load_fields & 7u8),
+        destination_sib: scale | (store_fields & 7u8),
+        cursor_rex: cursor_prefix,
+        cursor_modrm: 0xc0u8 | (cursor_fields & 7u8)
+    }
+
+    machine rex_pair(
+        register: u8,
+        base: u8
+    ) -> u8
+        requires register < 16u8 && base < 16u8
+    {
+        0x48u8 | ((register >> 3u8) << 2u8) | (base >> 3u8)
+    }
+
+    machine modrm_pair(
+        register: u8,
+        base: u8
+    ) -> u8
+        requires register < 16u8 && base < 16u8
+    {
+        ((register & 7u8) << 3u8) | (base & 7u8)
     }
 }
 
@@ -2944,29 +2951,19 @@ public machine encode_const_zero_bytes_x64(
 // and REX `0x40` for 8-bit `spl/bpl/sil/dil`. Zero branches, zero XMM/YMM.
 // Each row holds REX and ModRM bytes for a load in its low half
 // and a store in its high half. The offset changes for every chunk.
-public machine copy_fields(
-    source: @|simd|::Lanes<u32, 16>,
-    destination: @|simd|::Lanes<u32, 16>,
-    temporary: @|simd|::Lanes<u32, 16>
-) -> |simd|::Lanes<u32, 16> {
-    let low: |simd|::Lanes<u32, 16> = |lanes|::splat(7);
-    let register: |simd|::Lanes<u32, 16> = |lanes|::bit_or(
-        @|lanes|::shift_left::<2>(@|lanes|::shift_right::<3>(temporary)),
-        @|lanes|::shift_left::<11>(@|lanes|::bit_and(temporary, @low))
-    );
-    let common: |simd|::Lanes<u32, 16> = |lanes|::bit_or(@|lanes|::splat(0x4040), @register);
-    let load: |simd|::Lanes<u32, 16> = address(@common, source, @low);
-    let store: |simd|::Lanes<u32, 16> = address(@common, destination, @low);
-    |lanes|::bit_or(@load, @|lanes|::shift_left::<16>(@store))
-
-    machine address(
-        common: @|simd|::Lanes<u32, 16>,
-        base: @|simd|::Lanes<u32, 16>,
-        low: @|simd|::Lanes<u32, 16>
-    ) -> |simd|::Lanes<u32, 16> {
-        let fields: |simd|::Lanes<u32, 16> = |lanes|::bit_or(@|lanes|::shift_right::<3>(base), @|lanes|::shift_left::<8>(@|lanes|::bit_and(base, low)));
-        |lanes|::bit_or(common, @fields)
-    }
+public machine copy_fields_scalar(
+    source: u8,
+    destination: u8,
+    temporary: u8
+) -> u32 {
+    let source_word: u32 = (source & 15u8) as u32;
+    let destination_word: u32 = (destination & 15u8) as u32;
+    let temporary_word: u32 = (temporary & 15u8) as u32;
+    let register: u32 = ((temporary_word >> 3u32) << 2u32) | ((temporary_word & 7u32) << 11u32);
+    let common: u32 = 0x4040u32 | register;
+    let load: u32 = common | (source_word >> 3u32) | ((source_word & 7u32) << 8u32);
+    let store: u32 = common | (destination_word >> 3u32) | ((destination_word & 7u32) << 8u32);
+    load | ((store & 0xffffu32) << 16u32)
 }
 
 public machine valid_copy(
@@ -2989,14 +2986,7 @@ public machine encode_const_copy_bytes_x64(
     ensures result.next_len <= out.length
 {
     let outcome: |selected_form_encoding|::AppendResult = match valid_copy(source, destination, temporary, byte_count) {
-        true -> {
-            let fields: |simd|::Lanes<u32, 16> = copy_fields(
-                @|lanes|::splat(source as u32),
-                @|lanes|::splat(destination as u32),
-                @|lanes|::splat(temporary as u32)
-            );
-            emit_copy(fields.values[0], byte_count, out)
-        },
+        true -> emit_copy(copy_fields_scalar(source, destination, temporary), byte_count, out),
         false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0 }
     };
     outcome

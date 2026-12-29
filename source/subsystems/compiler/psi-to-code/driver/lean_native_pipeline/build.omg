@@ -1,0 +1,50 @@
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use lean_native_pipeline_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "lean_native_pipeline" };
+    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_services[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/machine-forms" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/function-identity" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/abstract-operations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/abstract-operations/optimization-unit" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/selected-instructions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/bound-framed-machine" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/machine-code/stack-demand" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../front_half_pipeline" }), @vm_services[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline" }),
+        @vm_services[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../pipeline/01_select/01_abstract-operations-to-selected-instructions/select_pipeline" }),
+        @vm_services[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline" }),
+        @vm_services[..]
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-protocol"
+        })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/image" }));
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/hosted_emit_pipeline" }),
+        @vm_services[..]
+    );
+    _ = builder.tests.group::<|test|::LeanNativePipelineTests::run>();
+}

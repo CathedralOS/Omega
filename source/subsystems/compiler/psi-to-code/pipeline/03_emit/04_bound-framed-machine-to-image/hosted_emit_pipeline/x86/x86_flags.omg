@@ -12,8 +12,9 @@ machine event(
     let operation: u8 = row.opcode;
     let is_atomic: bool8 = |machine_forms|::is_atomic_opcode(operation);
     let is_packed: bool8 = |machine_forms|::is_packed_simd_opcode(operation);
+    let is_resident_memory: bool8 = |bound|::is_core_resident_memory_opcode(operation);
     transition {
-        row.reads_flags || row.register_class == |machine_forms|::REG_CLASS_VEC128 || operation == |machine_forms|::OP_MAT_BOOL || operation == |machine_forms|::OP_CSEL || operation == |machine_forms|::OP_CPU_SUPPORTS || is_atomic || is_packed ->
+        row.reads_flags || row.register_class == |machine_forms|::REG_CLASS_VEC128 || operation == |machine_forms|::OP_MAT_BOOL || operation == |machine_forms|::OP_CSEL || operation == |machine_forms|::OP_CPU_SUPPORTS || is_atomic || is_packed || is_resident_memory ->
             |flags|::FLAG_EVENT_READ_OR_BARRIER,
         operation == |machine_forms|::OP_CMP_RR || operation == |machine_forms|::OP_CMP_RI || operation == |machine_forms|::OP_CMP_ZERO || operation == |machine_forms|::OP_TEST_RR || operation == |machine_forms|::OP_TEST_RI ->
             |flags|::FLAG_EVENT_WRITE,

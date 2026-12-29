@@ -6,7 +6,7 @@
 // keep $body_sp == 0 across every branch and OpSpan boundary for Native PCC, and
 // fail closed on any invalid selector, width, ordering, arch, or register.
 
-use emit_pipeline.omg as pipeline;
+use hosted_emit_pipeline.omg as pipeline;
 use image/text_buffer.omg as text;
 use x86/x86_memory_forms.omg as x86_bytes;
 use {native_machine_forms}/opcodes.omg as machine_forms;
