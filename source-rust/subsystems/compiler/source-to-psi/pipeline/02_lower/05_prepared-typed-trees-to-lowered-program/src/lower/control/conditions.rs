@@ -123,13 +123,6 @@ impl Lowering<'_> {
         } else {
             None
         };
-        let continuation = |condition| {
-            if joined.is_some() {
-                (rest, vec![condition])
-            } else {
-                (rest, Vec::new())
-            }
-        };
         let remaining = joined.unwrap_or(condition);
         let not_taken = self.decision(remaining, !required)?;
         let path_len = self.path.len();
@@ -139,15 +132,15 @@ impl Lowering<'_> {
             arm: source.into(),
             condition: guard.source.into(),
         };
+        let mut arrivals = ShortCircuitArrivals::new(self, rest, required);
         loop {
-            let proceed = (destination, Vec::new());
-            let stop = continuation(condition);
-            let (yes, no) = if required {
-                (proceed, stop)
-            } else {
-                (stop, proceed)
-            };
-            self.branch(condition, yes, no, test.source)?;
+            arrivals.branch(
+                self,
+                condition,
+                destination,
+                joined.map(|_| condition),
+                test.source,
+            )?;
             self.enter(destination);
             self.path.push(self.decision(condition, required)?);
             let Some(next_test) = next else {
@@ -167,7 +160,7 @@ impl Lowering<'_> {
             destination = self.block(destination_source(next.is_some()));
         }
         self.path.truncate(path_len);
-        self.enter(rest);
+        self.finish_short_circuit(arrivals, None, guard.source)?;
         self.path.push(not_taken);
         Ok(Reached::Value(RemainingCondition {
             value: remaining,

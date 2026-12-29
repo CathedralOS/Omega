@@ -1892,23 +1892,21 @@ impl Lowering<'_> {
     fn joined_owners(
         &mut self,
         join: BlockId,
-        before: &BeforeArms,
-        arrivals: &Arrivals,
+        outer_roots: usize,
+        changes: std::ops::Range<usize>,
+        arrivals: usize,
     ) -> Checked<Vec<(PlaceId, PlaceId)>> {
         use super::places::OwnerChange;
         let mut owners = Vec::new();
-        if arrivals.values.len() < 2 {
+        if arrivals < 2 {
             return Ok(owners);
         }
-        let changes = self.owner_changes[before.owner_changes..].iter().copied();
         let mut candidates = Vec::new();
-        for change in changes {
+        for &change in &self.owner_changes[changes.clone()] {
             let OwnerChange::Returned(home) = change else {
                 continue;
             };
-            if home.get() > arrivals.outer_roots as u64
-                || candidates.iter().any(|&(id, _)| id == home)
-            {
+            if home.get() > outer_roots as u64 || candidates.iter().any(|&(id, _)| id == home) {
                 continue;
             }
             let Some(&(_, record)) = self.roots.get(home) else {
@@ -1923,7 +1921,7 @@ impl Lowering<'_> {
         // Each arm must still hold the whole owner. A move or a pattern
         // decomposition already transfers its obligation at the source.
         for (home, record) in candidates {
-            if self.owner_changes[before.owner_changes..]
+            if self.owner_changes[changes.clone()]
                 .iter()
                 .any(|change| matches!(change, OwnerChange::Consumed(id) if *id == home))
             {
@@ -1976,7 +1974,12 @@ impl Lowering<'_> {
                 Value::Record(place)
             }
         };
-        let owners = self.joined_owners(join, &before, &arrivals)?;
+        let owners = self.joined_owners(
+            join,
+            arrivals.outer_roots,
+            before.owner_changes..self.owner_changes.len(),
+            arrivals.values.len(),
+        )?;
         let join_reads = JoinReads::new(
             join,
             before,
@@ -2003,13 +2006,20 @@ impl Lowering<'_> {
                 }
                 _ => return Err(self.internal("a match arm does not supply its join's value lane")),
             };
-            structures.extend(
-                owners
-                    .iter()
-                    .map(|&(home, _)| StructuralArgument::whole(home, StructuralAccess::Owned)),
-            );
+            structures.extend(owner_arguments(&owners));
             self.jump_with_structural(join, scalars, structures, source)?;
         }
+        self.enter_join(join, owners, source)?;
+        self.join_reads = join_reads;
+        Ok(Reached::Value(result))
+    }
+
+    fn enter_join(
+        &mut self,
+        join: BlockId,
+        owners: Vec<(PlaceId, PlaceId)>,
+        source: SourceOrigin,
+    ) -> Checked<()> {
         self.enter(join);
         for (home, parameter) in owners {
             let operation = self.operation_identity(source);
@@ -2027,8 +2037,7 @@ impl Lowering<'_> {
             )?;
             self.unknown_contents(self.exact_root(home)?, operation)?;
         }
-        self.join_reads = join_reads;
-        Ok(Reached::Value(result))
+        Ok(())
     }
 
     /// Jumps to a new block whose invariant proves `clauses` for `operand` on
@@ -2233,40 +2242,137 @@ impl Lowering<'_> {
             },
         );
         self.parameter(join, result, carrier)?;
-        loop {
-            let continuing = (evaluate_right, Vec::new());
-            let short = (
-                join,
-                vec![self.logical_result(decided, carrier, decision_source)?],
-            );
-            let (when_true, when_false) = if conjunction {
-                (continuing, short)
-            } else {
-                (short, continuing)
-            };
-            self.branch(decided, when_true, when_false, decision_source)?;
+        let mut arrivals = ShortCircuitArrivals::new(self, join, conjunction);
+        let last = loop {
+            let short = self.logical_result(decided, carrier, decision_source)?;
+            arrivals.branch(self, decided, evaluate_right, Some(short), decision_source)?;
             self.enter(evaluate_right);
             // A non-returning operand ends only the continuing path.
             let Reached::Value(value) = self.scalar(operand)? else {
-                break;
+                break None;
             };
             let Some(next) = operands.next() else {
-                let value = self.logical_result(value, carrier, operand.source)?;
-                self.jump(
-                    join,
-                    vec![value],
-                    SourceOrigin::Unpositioned(Unpositioned::ShortCircuitJoin),
-                )?;
-                break;
+                break Some(self.logical_result(value, carrier, operand.source)?);
             };
             decided = value;
             decision_source = operand.source;
             operand = next;
             evaluate_right =
                 self.block(SourceOrigin::Unpositioned(Unpositioned::ShortCircuitRight));
-        }
-        self.enter(join);
+        };
+        self.finish_short_circuit(
+            arrivals,
+            last,
+            SourceOrigin::Unpositioned(Unpositioned::ShortCircuitJoin),
+        )?;
         Ok(Reached::Value(Value::Scalar(result)))
+    }
+
+    /// A later operand may have returned a different linear obligation.
+    /// Transfer each affected owner only on a deciding edge. The other
+    /// edge still needs the original home to evaluate the next operand.
+    fn finish_short_circuit(
+        &mut self,
+        mut arrivals: ShortCircuitArrivals,
+        last: Option<ValueId>,
+        source: SourceOrigin,
+    ) -> Checked<()> {
+        let join = arrivals.join;
+        if last.is_some() {
+            arrivals.changes.end = self.owner_changes.len();
+        }
+        let owners = self.joined_owners(
+            join,
+            arrivals.outer_roots,
+            arrivals.changes,
+            arrivals.branches.len() + usize::from(last.is_some()),
+        )?;
+        if !owners.is_empty() {
+            let arguments: terminal_psi::ThinList<_> = owner_arguments(&owners).collect();
+            for block in arrivals.branches {
+                let Some(Terminator::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                }) = self
+                    .blocks
+                    .get_mut(block)
+                    .and_then(|draft| draft.terminator.as_mut())
+                else {
+                    return Err(self.internal("missing short-circuit branch"));
+                };
+                let stop = if arrivals.required {
+                    when_false
+                } else {
+                    when_true
+                };
+                if stop.target != join || !stop.structural_arguments.is_empty() {
+                    return Err(self.internal("invalid short-circuit arrival"));
+                }
+                stop.structural_arguments = arguments.clone();
+            }
+        }
+        if let Some(value) = last {
+            self.jump_with_structural(
+                join,
+                vec![value],
+                owner_arguments(&owners).collect(),
+                source,
+            )?;
+        }
+        self.enter_join(join, owners, source)
+    }
+}
+
+fn owner_arguments(owners: &[(PlaceId, PlaceId)]) -> impl Iterator<Item = StructuralArgument> {
+    owners
+        .iter()
+        .map(|&(home, _)| StructuralArgument::whole(home, StructuralAccess::Owned))
+}
+
+/// Only normally completed operands contribute changes. The selected
+/// guard arm and a non-returning RHS never arrive at this continuation.
+struct ShortCircuitArrivals {
+    join: BlockId,
+    required: bool,
+    outer_roots: usize,
+    changes: std::ops::Range<usize>,
+    branches: Vec<BlockId>,
+}
+
+impl ShortCircuitArrivals {
+    fn new(lowering: &Lowering<'_>, join: BlockId, required: bool) -> Self {
+        let start = lowering.owner_changes.len();
+        Self {
+            join,
+            required,
+            outer_roots: lowering.roots.len(),
+            changes: start..start,
+            branches: Vec::new(),
+        }
+    }
+
+    fn branch(
+        &mut self,
+        lowering: &mut Lowering<'_>,
+        condition: ValueId,
+        next: BlockId,
+        result: Option<ValueId>,
+        source: SourceOrigin,
+    ) -> Checked<()> {
+        // A one-operand guard has no join parameter or competing arrivals.
+        if result.is_some() && self.outer_roots != 0 {
+            self.branches.push(lowering.current()?);
+            self.changes.end = lowering.owner_changes.len();
+        }
+        let proceed = (next, Vec::new());
+        let stop = (self.join, result.into_iter().collect());
+        let (yes, no) = if self.required {
+            (proceed, stop)
+        } else {
+            (stop, proceed)
+        };
+        lowering.branch(condition, yes, no, source)
     }
 }
 

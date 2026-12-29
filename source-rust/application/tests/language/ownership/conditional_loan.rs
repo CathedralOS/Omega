@@ -11,10 +11,18 @@ fn an_exclusive_call_on_one_arm_returns_the_outer_owner() {
 
 #[test]
 fn the_join_does_not_duplicate_the_returned_owner() {
-    let consume = "let { number } = move ticket;";
+    assert_second_move_refused("let { number } = move ticket;", "ticket");
+}
+
+#[test]
+fn short_circuit_arrivals_do_not_duplicate_a_returned_owner() {
+    assert_second_move_refused("let { number as first } = move a;", "a");
+}
+
+fn assert_second_move_refused(consume: &str, home: &str) {
     let twice = SOURCE.replacen(
         consume,
-        &format!("{consume} let {{ number as repeated }} = move ticket;"),
+        &format!("{consume} let {{ number as repeated }} = move {home};"),
         1,
     );
     let (output, report) = program::invoke(&twice, &["--check"]);
