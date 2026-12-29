@@ -8,10 +8,11 @@
 
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use {native_pcc_witness}/native_pcc_witness.omg as witness;
-use psi_extract.omg as psi;
+use {native_pcc_witness}/native_pcc_witness.omg;
+use aarch64_decode.omg;
+use psi_extract.omg;
+use red_team_native_pcc_support_test.omg as test_support;
 use verify.omg;
-use aarch64_decode.omg as a64;
 
 public trait RedTeamNativePccTests {
     machine run()
@@ -19,406 +20,17 @@ public trait RedTeamNativePccTests {
         crashes? Trap;
 }
 
-const MAX_U32_SENTINEL: u32 = 4294967295u32;
-
-machine require_ok(
-    cond: bool8
+machine require_true(
+    condition: bool8
 )
-    ensures cond
     crashes? Trap
 {
-    match cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
         }
-    };
-}
-
-machine test_fingerprint(
-) -> [u8; 32]
-    reaches none
-{
-    [
-        0x10u8, 0x21u8, 0x32u8, 0x43u8, 0x54u8, 0x65u8, 0x76u8, 0x87u8, 0x98u8, 0xa9u8, 0xbau8, 0xcbu8, 0xdcu8, 0xedu8, 0xfeu8, 0x0fu8, 0x11u8, 0x22u8, 0x33u8,
-        0x44u8, 0x55u8, 0x66u8, 0x77u8, 0x88u8, 0x99u8, 0xaau8, 0xbbu8, 0xccu8, 0xddu8, 0xeeu8, 0xffu8, 0x01u8
-    ]
-}
-
-machine push_u32_le(
-    buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
-    word: u32
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    let raw: [u8; 4] = [
-        (word & 255u32) as u8,
-        ((word >> 8u32) & 255u32) as u8,
-        ((word >> 16u32) & 255u32) as u8,
-        ((word >> 24u32) & 255u32) as u8
-    ];
-    |dynamic_buffer|::extend_from_slice_in_place::<u8>(buf, @raw[..])
-}
-
-machine write_u32_le_at(
-    slice: @mutable [u8],
-    offset: u64,
-    word: u32
-)
-    reaches none
-{
-    let slice_len: u64 = slice.length;
-    match offset <= slice_len {
-        true -> {
-            let slot: @mutable [u8] = @mutable slice[offset..slice_len];
-            match slot.length >= 4u64 {
-                true -> {
-                    slot[0u64] = (word & 255u32) as u8;
-                    slot[1u64] = ((word >> 8u32) & 255u32) as u8;
-                    slot[2u64] = ((word >> 16u32) & 255u32) as u8;
-                    slot[3u64] = ((word >> 24u32) & 255u32) as u8;
-                },
-                false -> {}
-            };
-        },
-        false -> {}
-    };
-}
-
-// Builds the exact two-machine checked PsiVerificationIndex matching `build_two_machine_artifact`:
-//   Machine 1: values [1, 2, 3, 4], obligations [1], ops:
-//     op 1 (exact add, obligation 1, no trap)
-//     op 2 (trapping add, requires_runtime_trap = true)
-//   Machine 2: values [10, 11, 12], obligations [20], ops:
-//     op 10 (exact sub, obligation 20, no trap)
-machine build_two_machine_index(
-    with_certificates: bool8,
-    damaged_m1_seal: bool8
-) -> |psi|::PsiVerificationIndex
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    let out: |psi|::PsiExtractOutcome = |psi|::psi_index_new(143u16, test_fingerprint());
-    let built: |psi|::PsiVerificationIndex = match out {
-        |psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } -> {
-            crash Trap;
-        },
-        |psi|::PsiExtractOutcome::Ok { index as raw } -> {
-            mutable idx: |psi|::PsiVerificationIndex = move raw;
-            let m1_vals: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
-            let m1_obls: [u32; 1] = [1u32];
-            let m1_op_ids: [u64; 2] = [1u64, 2u64];
-            let m1_op_callees: [u64; 2] = [0u64, 0u64];
-            let m1_op_traps: [bool8; 2] = [false, true];
-            let m1_op_obl_starts: [u32; 2] = [0u32, 1u32];
-            let m1_op_obl_lens: [u32; 2] = [1u32, 0u32];
-            let m1_op_obls: [u64; 1] = [1u64];
-            let ok1: bool8 = |psi|::psi_index_push_machine(
-                @mutable idx,
-                1u64,
-                false,
-                @m1_vals[..],
-                @m1_obls[..],
-                @m1_op_ids[..],
-                @m1_op_callees[..],
-                @m1_op_traps[..],
-                @m1_op_obl_starts[..],
-                @m1_op_obl_lens[..],
-                @m1_op_obls[..]
-            );
-            let m2_vals: [u32; 3] = [10u32, 11u32, 12u32];
-            let m2_obls: [u32; 1] = [20u32];
-            let m2_op_ids: [u64; 1] = [10u64];
-            let m2_op_callees: [u64; 1] = [0u64];
-            let m2_op_traps: [bool8; 1] = [false];
-            let m2_op_obl_starts: [u32; 1] = [0u32];
-            let m2_op_obl_lens: [u32; 1] = [1u32];
-            let m2_op_obls: [u64; 1] = [20u64];
-            let ok2: bool8 = |psi|::psi_index_push_machine(
-                @mutable idx,
-                2u64,
-                false,
-                @m2_vals[..],
-                @m2_obls[..],
-                @m2_op_ids[..],
-                @m2_op_callees[..],
-                @m2_op_traps[..],
-                @m2_op_obl_starts[..],
-                @m2_op_obl_lens[..],
-                @m2_op_obls[..]
-            );
-            mutable ok3: bool8 = true;
-            match with_certificates {
-                true -> {
-                    let s1: bool8 = |psi|::psi_index_push_ledger_seal(
-                        @mutable idx,
-                        |psi|::LedgerSealRecord {
-                            machine_id: 1u64,
-                            obligation_id: 1u32,
-                            cert_index: 0u32,
-                            intact: !damaged_m1_seal
-                        }
-                    );
-                    let s2: bool8 = |psi|::psi_index_push_ledger_seal(
-                        @mutable idx,
-                        |psi|::LedgerSealRecord {
-                            machine_id: 2u64,
-                            obligation_id: 20u32,
-                            cert_index: 0u32,
-                            intact: true
-                        }
-                    );
-                    ok3 = s1 && s2;
-                },
-                false -> {}
-            };
-            match ok1 && ok2 && ok3 {
-                true -> {
-                    |psi|::psi_index_finalize(@mutable idx);
-                    move idx
-                },
-                false -> {
-                    |psi|::psi_index_release(move idx);
-                    crash Trap;
-                }
-            }
-        }
-    };
-    move built
-}
-
-// Valid x86-64 2-machine text (39 bytes):
-//   Function 1 (offset 0..27):
-//     [0..1]   53              push rbx          (prologue)
-//     [1..5]   48 83 ec 20     sub rsp, 32       (prologue, committed_frame = 40)
-//     [5..9]   80 3c 24 00     cmp byte [rsp], 0 (prologue stack probe touch)
-//     [9..12]  48 89 fb        mov rbx, rdi      (op 1)
-//     [12..15] 48 01 f3        add rbx, rsi      (op 1, v3 in rbx)
-//     [15..18] 48 01 f3        add rbx, rsi      (op 2, trapping add)
-//     [18..20] 71 02           jno +2            (op 2 branch over ud2)
-//     [20..22] 0f 0b           ud2               (op 2 trap at offset 20)
-//     [22..25] 48 89 d8        mov rax, rbx      (op 2 result v4 in rax)
-//     [25..29] -> wait: match exact layout:
-//     Let's put epilogue at 25..30 (48 83 c4 20 5b) + ret at 30..31 (c3) + 1 NOP at 31..32 (90)
-//     Function 2 (offset 32..39):
-//     [32..35] 48 29 f7        sub rdi, rsi      (op 10)
-//     [35..38] 48 89 f8        mov rax, rdi      (op 10, v12 in rax)
-//     [38..39] c3              ret
-machine build_x86_fixture_text(
-) -> [u8; 39]
-    reaches none
-{
-    [
-        // fn1 prologue [0..9]
-        0x53u8,
-        0x48u8,
-        0x83u8,
-        0xecu8,
-        0x20u8,
-        0x80u8,
-        0x3cu8,
-        0x24u8,
-        0x00u8,
-        // fn1 op 1 [9..15]
-        0x48u8,
-        0x89u8,
-        0xfbu8,
-        0x48u8,
-        0x01u8,
-        0xf3u8,
-        // fn1 op 2 [15..25] (jno +2 at 18..20, ud2 at 20..22, mov rax, rbx at 22..25)
-        0x48u8,
-        0x01u8,
-        0xf3u8,
-        0x71u8,
-        0x02u8,
-        0x0fu8,
-        0x0bu8,
-        0x48u8,
-        0x89u8,
-        0xd8u8,
-        // fn1 epilogue [25..30] (add rsp, 32; pop rbx) + ret [30..31] + NOP pad [31..32]
-        0x48u8,
-        0x83u8,
-        0xc4u8,
-        0x20u8,
-        0x5bu8,
-        0xc3u8,
-        0x90u8,
-        // fn2 [32..39]: sub rdi, rsi; mov rax, rdi; ret
-        0x48u8,
-        0x29u8,
-        0xf7u8,
-        0x48u8,
-        0x89u8,
-        0xf8u8,
-        0xc3u8
-    ]
-}
-
-machine build_x86_fixture_witness(
-    text: @[u8],
-    include_fn1_trap: bool8,
-    fn1_trap_offset: u32,
-    fn1_trap_flags: u8,
-    fn1_probe_touches: u32,
-    fn2_abi: u8,
-    fn2_red_zone: u16,
-    fn2_flags: u16,
-    fn2_result_reg: u16
-) -> |dynamic_buffer|::DynamicBuffer<u8>
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    let b_out: |witness|::WitnessBuilderCreateOutcome = |witness|::witness_builder_create(|witness|::ARCH_X86_64, fn2_abi, 143u16, test_fingerprint());
-    let out_bytes: |dynamic_buffer|::DynamicBuffer<u8> = match b_out {
-        |witness|::WitnessBuilderCreateOutcome::Failed { error as _ } -> {
-            crash Trap;
-        },
-        |witness|::WitnessBuilderCreateOutcome::Ok { builder as raw_b } -> {
-            mutable builder: |witness|::WitnessBuilder = move raw_b;
-            let fn1_desc: |witness|::FunctionWitnessDescriptor = |witness|::FunctionWitnessDescriptor {
-                machine_id: 1u64,
-                section_offset: 0u32,
-                code_byte_count: 31u32,
-                prologue_len: 9u32,
-                epilogue_count: 1u16,
-                committed_frame_bytes: 40u32,
-                red_zone_bytes: 0u16,
-                stack_probe_touches: fn1_probe_touches,
-                callee_saved_gpr_mask: 8u32, // rbx = bit 3
-                callee_saved_vec_mask: 0u32,
-                function_flags: 0u16
-            };
-            let fn1_spans: [|witness|::OpSpan; 5] = [
-                |witness|::OpSpan {
-                    psi_op_id: 0u32,
-                    code_offset: 0u32,
-                    code_len: 9u32,
-                    flags: |witness|::OP_SPAN_FLAG_PROLOGUE
-                },
-                |witness|::OpSpan {
-                    psi_op_id: 1u32,
-                    code_offset: 9u32,
-                    code_len: 6u32,
-                    flags: |witness|::OP_SPAN_FLAG_BODY_OP
-                },
-                |witness|::OpSpan {
-                    psi_op_id: 2u32,
-                    code_offset: 15u32,
-                    code_len: 10u32,
-                    flags: |witness|::OP_SPAN_FLAG_BODY_OP | |witness|::OP_SPAN_FLAG_TRAP
-                },
-                |witness|::OpSpan {
-                    psi_op_id: 0u32,
-                    code_offset: 25u32,
-                    code_len: 5u32,
-                    flags: |witness|::OP_SPAN_FLAG_EPILOGUE
-                },
-                |witness|::OpSpan {
-                    psi_op_id: 0u32,
-                    code_offset: 30u32,
-                    code_len: 1u32,
-                    flags: |witness|::OP_SPAN_FLAG_RETURN
-                }
-            ];
-            let fn1_homes: [|witness|::HomeEntry; 2] = [
-                |witness|::HomeEntry {
-                    psi_value_id: 3u32,
-                    home_kind: |witness|::HOME_KIND_GPR,
-                    home_flags: |witness|::HOME_FLAG_OP_RESULT,
-                    reg_or_slot: 3u16, // rbx
-                    live_start: 9u32,
-                    live_end: 25u32
-                },
-                |witness|::HomeEntry {
-                    psi_value_id: 4u32,
-                    home_kind: |witness|::HOME_KIND_GPR,
-                    home_flags: |witness|::HOME_FLAG_OP_RESULT,
-                    reg_or_slot: 0u16, // rax
-                    live_start: 15u32,
-                    live_end: 31u32
-                }
-            ];
-            let fn1_obls_both: [|witness|::ObligationEntry; 2] = [
-                |witness|::ObligationEntry {
-                    obligation_id: 1u32,
-                    kind: |witness|::OBLIGATION_KIND_PSI_SECTION6_CERTIFICATE,
-                    flags: 0u8,
-                    owner_machine_id: 0u32,
-                    cert_or_trap_offset: 0u32,
-                    psi_op_id: 1u32
-                },
-                |witness|::ObligationEntry {
-                    obligation_id: 0u32,
-                    kind: |witness|::OBLIGATION_KIND_HARDWARE_TRAP,
-                    flags: fn1_trap_flags,
-                    owner_machine_id: 0u32,
-                    cert_or_trap_offset: fn1_trap_offset,
-                    psi_op_id: 2u32
-                }
-            ];
-            let fn1_obls_one: [|witness|::ObligationEntry; 1] = [fn1_obls_both[0u64]];
-            let err1: |witness|::WitnessCodecError = match include_fn1_trap {
-                true -> |witness|::witness_builder_push_function(@mutable builder, fn1_desc, @fn1_spans[..], @fn1_homes[..], @fn1_obls_both[..]),
-                false -> |witness|::witness_builder_push_function(@mutable builder, fn1_desc, @fn1_spans[..], @fn1_homes[..], @fn1_obls_one[..])
-            };
-            let fn2_desc: |witness|::FunctionWitnessDescriptor = |witness|::FunctionWitnessDescriptor {
-                machine_id: 2u64,
-                section_offset: 32u32,
-                code_byte_count: 7u32,
-                prologue_len: 0u32,
-                epilogue_count: 0u16,
-                committed_frame_bytes: 0u32,
-                red_zone_bytes: fn2_red_zone,
-                stack_probe_touches: 0u32,
-                callee_saved_gpr_mask: 0u32,
-                callee_saved_vec_mask: 0u32,
-                function_flags: fn2_flags
-            };
-            let fn2_spans: [|witness|::OpSpan; 2] = [
-                |witness|::OpSpan {
-                    psi_op_id: 10u32,
-                    code_offset: 0u32,
-                    code_len: 6u32,
-                    flags: |witness|::OP_SPAN_FLAG_BODY_OP
-                },
-                |witness|::OpSpan {
-                    psi_op_id: 0u32,
-                    code_offset: 6u32,
-                    code_len: 1u32,
-                    flags: |witness|::OP_SPAN_FLAG_RETURN
-                }
-            ];
-            let fn2_homes: [|witness|::HomeEntry; 1] = [|witness|::HomeEntry { psi_value_id: 12u32, home_kind: |witness|::HOME_KIND_GPR, home_flags: |witness|::HOME_FLAG_OP_RESULT, reg_or_slot: fn2_result_reg, live_start: 0u32, live_end: 7u32 }];
-            let fn2_obls: [|witness|::ObligationEntry; 1] = [|witness|::ObligationEntry { obligation_id: 20u32, kind: |witness|::OBLIGATION_KIND_PSI_SECTION6_CERTIFICATE, flags: 0u8, owner_machine_id: 0u32, cert_or_trap_offset: 0u32, psi_op_id: 10u32 }];
-            let err2: |witness|::WitnessCodecError = |witness|::witness_builder_push_function(
-                @mutable builder,
-                fn2_desc,
-                @fn2_spans[..],
-                @fn2_homes[..],
-                @fn2_obls[..]
-            );
-            match (err1 in |witness|::WitnessCodecError::None) && (err2 in |witness|::WitnessCodecError::None) {
-                false -> {
-                    |witness|::witness_builder_release(move builder);
-                    crash Trap;
-                },
-                true ->
-                    match |witness|::witness_builder_finish(@builder, text) {
-                        |witness|::WitnessFinishOutcome::Failed { error as _ } -> {
-                            |witness|::witness_builder_release(move builder);
-                            crash Trap;
-                        },
-                        |witness|::WitnessFinishOutcome::Ok { bytes } -> {
-                            |witness|::witness_builder_release(move builder);
-                            move bytes
-                        }
-                    }
-            }
-        }
-    };
-    move out_bytes
+    }
 }
 
 // ============================================================================
@@ -430,94 +42,23 @@ public machine test_red_team_valid_x86_and_every_byte_tamper()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable idx: |psi|::PsiVerificationIndex = build_two_machine_index(true, false);
-    mutable text: [u8; 39] = build_x86_fixture_text();
-    mutable wit: |dynamic_buffer|::DynamicBuffer<u8> = build_x86_fixture_witness(
-        @text[..],
-        true,
-        20u32,
-        |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
-        1u32,
-        |witness|::ABI_SYSV_AMD64,
-        0u16,
-        0u16,
-        0u16
-    );
-    let wit_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@wit);
-    let baseline: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text[..], wit_slice);
-    match baseline {
-        |verify|::VerificationOutcome::Ok { report } -> {
-            require_ok(report.verified_functions == 2u64 && report.verified_traps == 1u64 && report.verified_certificates == 2u64);
-        },
-        |verify|::VerificationOutcome::Failed { error as _ } -> {
-            |dynamic_buffer|::release::<u8>(move wit);
-            |psi|::psi_index_release(move idx);
-            crash Trap;
-        }
-    };
+    mutable psi_index: |psi_extract|::PsiVerificationIndex = |test_support|::build_two_machine_index(true, false);
+    mutable text: [u8; 39] = |test_support|::build_x86_fixture_text();
+    mutable witness_buffer: |dynamic_buffer|::DynamicBuffer<u8> = |test_support|::build_default_x86_fixture_witness(@text[..]);
+    let witness_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@witness_buffer);
+    let baseline: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@psi_index, @text[..], witness_slice);
 
     // Flip every single byte of `.text` without rehash -> MUST reject with TextDigestMismatch.
-    let text_ok: bool8 = check_all_text_flips(@idx, @mutable text[..], wit_slice, 0u64);
+    let all_text_flips_rejected: bool8 = |test_support|::check_all_text_flips(@psi_index, @mutable text[..], witness_slice, 0u64);
     // Flip every single byte of witness without rehash -> MUST reject.
-    let wit_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable wit);
-    let wit_ok: bool8 = check_all_witness_flips(@idx, @text[..], wit_mut, 0u64);
-    |dynamic_buffer|::release::<u8>(move wit);
-    |psi|::psi_index_release(move idx);
-    require_ok(text_ok && wit_ok);
+    let witness_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable witness_buffer);
+    let all_witness_flips_rejected: bool8 = |test_support|::check_all_witness_flips(@psi_index, @text[..], witness_mut, 0u64);
+    |dynamic_buffer|::release::<u8>(move witness_buffer);
+    |psi_extract|::psi_index_release(move psi_index);
 
-    machine check_all_text_flips(
-        p_idx: @|psi|::PsiVerificationIndex,
-        code: @mutable [u8],
-        witness_bytes: @[u8],
-        pos: u64
-    ) -> bool8
-        requires pos <= code.length
-        terminates by code.length - pos
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: bool8 = match pos == code.length {
-            true -> true,
-            false -> {
-                code[pos] = code[pos] ^ 1u8;
-                let res: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(p_idx, @code[..], witness_bytes);
-                code[pos] = code[pos] ^ 1u8;
-                match res {
-                    |verify|::VerificationOutcome::Failed { error } ->
-                        match error {
-                            |verify|::NativePccError::TextDigestMismatch -> check_all_text_flips(p_idx, code, witness_bytes, pos + 1u64),
-                            _ -> false
-                        },
-                    |verify|::VerificationOutcome::Ok { report as _ } -> false
-                }
-            }
-        };
-        outcome
-    }
-
-    machine check_all_witness_flips(
-        p_idx: @|psi|::PsiVerificationIndex,
-        code: @[u8],
-        wit_bytes: @mutable [u8],
-        pos: u64
-    ) -> bool8
-        requires pos <= wit_bytes.length
-        terminates by wit_bytes.length - pos
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: bool8 = match pos == wit_bytes.length {
-            true -> true,
-            false -> {
-                wit_bytes[pos] = wit_bytes[pos] ^ 1u8;
-                let res: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(p_idx, code, @wit_bytes[..]);
-                wit_bytes[pos] = wit_bytes[pos] ^ 1u8;
-                match res {
-                    |verify|::VerificationOutcome::Failed { error as _ } -> check_all_witness_flips(p_idx, code, wit_bytes, pos + 1u64),
-                    |verify|::VerificationOutcome::Ok { report as _ } -> false
-                }
-            }
-        };
-        outcome
-    }
+    let report: |verify|::VerificationReport = |test_support|::require_verified_report(baseline);
+    require_true(report.verified_functions == 2u64 && report.verified_traps == 1u64 && report.verified_certificates == 2u64);
+    require_true(all_text_flips_rejected && all_witness_flips_rejected);
 }
 
 // ============================================================================
@@ -529,113 +70,54 @@ public machine test_red_team_rehash_trap_attacks()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable idx: |psi|::PsiVerificationIndex = build_two_machine_index(true, false);
+    mutable psi_index: |psi_extract|::PsiVerificationIndex = |test_support|::build_two_machine_index(true, false);
 
     // 2a: Replace `ud2` (0f 0b at [20..22]) with `nop; nop` (90 90) + rehash -> MUST REJECT.
-    mutable text_a: [u8; 39] = build_x86_fixture_text();
-    mutable wit_a: |dynamic_buffer|::DynamicBuffer<u8> = build_x86_fixture_witness(
-        @text_a[..],
-        true,
-        20u32,
-        |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
-        1u32,
-        |witness|::ABI_SYSV_AMD64,
-        0u16,
-        0u16,
-        0u16
-    );
-    text_a[20u64] = 0x90u8;
-    text_a[21u64] = 0x90u8;
-    let re_a: |witness|::WitnessCodecError = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit_a), @text_a[..]);
-    let res_a: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text_a[..], |dynamic_buffer|::as_slice::<u8>(@wit_a));
-    |dynamic_buffer|::release::<u8>(move wit_a);
+    mutable nopped_trap_text: [u8; 39] = |test_support|::build_x86_fixture_text();
+    nopped_trap_text[20u64] = 0x90u8;
+    nopped_trap_text[21u64] = 0x90u8;
+    let nopped_trap_outcome: |verify|::VerificationOutcome = |test_support|::verify_x86_fixture_with_rehash(@psi_index, @nopped_trap_text[..]);
 
     // 2b: Shift trap offset from 20 to 21 (mid-instruction inside ud2) -> MUST REJECT.
-    let text_b: [u8; 39] = build_x86_fixture_text();
-    mutable wit_b: |dynamic_buffer|::DynamicBuffer<u8> = build_x86_fixture_witness(
-        @text_b[..],
+    let baseline_text: [u8; 39] = |test_support|::build_x86_fixture_text();
+    let shifted_trap_outcome: |verify|::VerificationOutcome = |test_support|::verify_x86_fixture_variant(
+        @psi_index,
+        @baseline_text[..],
         true,
         21u32,
-        |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
+        |native_pcc_witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
         1u32,
-        |witness|::ABI_SYSV_AMD64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
         0u16,
         0u16,
         0u16
     );
-    let res_b: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text_b[..], |dynamic_buffer|::as_slice::<u8>(@wit_b));
-    |dynamic_buffer|::release::<u8>(move wit_b);
 
     // 2c: Replace `jno +2` (71 02 at [18..20]) with `nop; nop` + rehash -> MUST REJECT (no dominating branch).
-    mutable text_c: [u8; 39] = build_x86_fixture_text();
-    mutable wit_c: |dynamic_buffer|::DynamicBuffer<u8> = build_x86_fixture_witness(
-        @text_c[..],
-        true,
-        20u32,
-        |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
-        1u32,
-        |witness|::ABI_SYSV_AMD64,
-        0u16,
-        0u16,
-        0u16
-    );
-    text_c[18u64] = 0x90u8;
-    text_c[19u64] = 0x90u8;
-    let re_c: |witness|::WitnessCodecError = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit_c), @text_c[..]);
-    let res_c: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text_c[..], |dynamic_buffer|::as_slice::<u8>(@wit_c));
-    |dynamic_buffer|::release::<u8>(move wit_c);
+    mutable dropped_branch_text: [u8; 39] = |test_support|::build_x86_fixture_text();
+    dropped_branch_text[18u64] = 0x90u8;
+    dropped_branch_text[19u64] = 0x90u8;
+    let dropped_branch_outcome: |verify|::VerificationOutcome = |test_support|::verify_x86_fixture_with_rehash(@psi_index, @dropped_branch_text[..]);
 
     // 2d: Drop HardwareTrap ObligationEntry completely -> MUST REJECT with UnbackedPsiObligation.
-    let text_d: [u8; 39] = build_x86_fixture_text();
-    mutable wit_d: |dynamic_buffer|::DynamicBuffer<u8> = build_x86_fixture_witness(
-        @text_d[..],
+    let dropped_trap_entry_outcome: |verify|::VerificationOutcome = |test_support|::verify_x86_fixture_variant(
+        @psi_index,
+        @baseline_text[..],
         false,
         20u32,
         0u8,
         1u32,
-        |witness|::ABI_SYSV_AMD64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
         0u16,
         0u16,
         0u16
     );
-    let res_d: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text_d[..], |dynamic_buffer|::as_slice::<u8>(@wit_d));
-    |dynamic_buffer|::release::<u8>(move wit_d);
 
-    |psi|::psi_index_release(move idx);
-    require_ok(re_a in |witness|::WitnessCodecError::None);
-    require_ok(re_c in |witness|::WitnessCodecError::None);
-    match res_a {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::ObligationTrapMissingOrMisaligned);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match res_b {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::ObligationTrapMissingOrMisaligned);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match res_c {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::ObligationTrapMissingOrMisaligned);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match res_d {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::UnbackedPsiObligation);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
+    |psi_extract|::psi_index_release(move psi_index);
+    require_true(|test_support|::require_failed_error(nopped_trap_outcome) in |verify|::NativePccError::ObligationTrapMissingOrMisaligned);
+    require_true(|test_support|::require_failed_error(shifted_trap_outcome) in |verify|::NativePccError::ObligationTrapMissingOrMisaligned);
+    require_true(|test_support|::require_failed_error(dropped_branch_outcome) in |verify|::NativePccError::ObligationTrapMissingOrMisaligned);
+    require_true(|test_support|::require_failed_error(dropped_trap_entry_outcome) in |verify|::NativePccError::UnbackedPsiObligation);
 }
 
 // ============================================================================
@@ -647,192 +129,75 @@ public machine test_red_team_rehash_abi_frame_and_probe_attacks()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable idx: |psi|::PsiVerificationIndex = build_two_machine_index(true, false);
+    mutable psi_index: |psi_extract|::PsiVerificationIndex = |test_support|::build_two_machine_index(true, false);
+    let baseline_text: [u8; 39] = |test_support|::build_x86_fixture_text();
 
     // 3a: Clobber unsaved callee-saved r12 inside fn2 (`mov r12, rax` = `49 89 c4` at offset 32) + rehash.
-    mutable text_3a: [u8; 39] = build_x86_fixture_text();
-    mutable wit_3a: |dynamic_buffer|::DynamicBuffer<u8> = build_x86_fixture_witness(
-        @text_3a[..],
-        true,
-        20u32,
-        |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
-        1u32,
-        |witness|::ABI_SYSV_AMD64,
-        0u16,
-        0u16,
-        0u16
-    );
-    text_3a[32u64] = 0x49u8;
-    text_3a[33u64] = 0x89u8;
-    text_3a[34u64] = 0xc4u8;
-    _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit_3a), @text_3a[..]);
-    let res_3a: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text_3a[..], |dynamic_buffer|::as_slice::<u8>(@wit_3a));
-    |dynamic_buffer|::release::<u8>(move wit_3a);
+    mutable clobber_r12_text: [u8; 39] = baseline_text;
+    clobber_r12_text[32u64] = 0x49u8;
+    clobber_r12_text[33u64] = 0x89u8;
+    clobber_r12_text[34u64] = 0xc4u8;
+    let clobber_r12_outcome: |verify|::VerificationOutcome = |test_support|::verify_x86_fixture_with_rehash(@psi_index, @clobber_r12_text[..]);
 
     // 3b: Drop stack probe touch (`cmp byte [rsp], 0` -> 4x `nop`) + rehash -> StackProbeMissing.
-    mutable text_3b: [u8; 39] = build_x86_fixture_text();
-    mutable wit_3b: |dynamic_buffer|::DynamicBuffer<u8> = build_x86_fixture_witness(
-        @text_3b[..],
-        true,
-        20u32,
-        |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
-        1u32,
-        |witness|::ABI_SYSV_AMD64,
-        0u16,
-        0u16,
-        0u16
-    );
-    text_3b[5u64] = 0x90u8;
-    text_3b[6u64] = 0x90u8;
-    text_3b[7u64] = 0x90u8;
-    text_3b[8u64] = 0x90u8;
-    _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit_3b), @text_3b[..]);
-    let res_3b: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text_3b[..], |dynamic_buffer|::as_slice::<u8>(@wit_3b));
-    |dynamic_buffer|::release::<u8>(move wit_3b);
+    mutable dropped_probe_text: [u8; 39] = baseline_text;
+    dropped_probe_text[5u64] = 0x90u8;
+    dropped_probe_text[6u64] = 0x90u8;
+    dropped_probe_text[7u64] = 0x90u8;
+    dropped_probe_text[8u64] = 0x90u8;
+    let dropped_probe_outcome: |verify|::VerificationOutcome = |test_support|::verify_x86_fixture_with_rehash(@psi_index, @dropped_probe_text[..]);
 
     // 3c: Red-zone violation under Win64 (MicrosoftX64 does not allow red zone).
-    let text_3c: [u8; 39] = build_x86_fixture_text();
-    mutable wit_3c: |dynamic_buffer|::DynamicBuffer<u8> = build_x86_fixture_witness(
-        @text_3c[..],
+    let win64_red_zone_outcome: |verify|::VerificationOutcome = |test_support|::verify_x86_fixture_variant(
+        @psi_index,
+        @baseline_text[..],
         true,
         20u32,
-        |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
+        |native_pcc_witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
         1u32,
-        |witness|::ABI_MICROSOFT_X64,
+        |native_pcc_witness|::ABI_MICROSOFT_X64,
         16u16,
         0u16,
         0u16
     );
-    let res_3c: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text_3c[..], |dynamic_buffer|::as_slice::<u8>(@wit_3c));
-    |dynamic_buffer|::release::<u8>(move wit_3c);
 
     // 3d: Red-zone violation when FUNCTION_FLAG_CONTAINS_CALL is set.
-    let text_3d: [u8; 39] = build_x86_fixture_text();
-    mutable wit_3d: |dynamic_buffer|::DynamicBuffer<u8> = build_x86_fixture_witness(
-        @text_3d[..],
+    let call_red_zone_outcome: |verify|::VerificationOutcome = |test_support|::verify_x86_fixture_variant(
+        @psi_index,
+        @baseline_text[..],
         true,
         20u32,
-        |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
+        |native_pcc_witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
         1u32,
-        |witness|::ABI_SYSV_AMD64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
         16u16,
-        |witness|::FUNCTION_FLAG_CONTAINS_CALL,
+        |native_pcc_witness|::FUNCTION_FLAG_CONTAINS_CALL,
         0u16
     );
-    let res_3d: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text_3d[..], |dynamic_buffer|::as_slice::<u8>(@wit_3d));
-    |dynamic_buffer|::release::<u8>(move wit_3d);
 
     // 4a: Corrupt epilogue `pop rbx` (5b at 29) -> `pop rbp` (5d) + rehash -> CalleeSavedRestoreMismatch.
-    mutable text_4a: [u8; 39] = build_x86_fixture_text();
-    mutable wit_4a: |dynamic_buffer|::DynamicBuffer<u8> = build_x86_fixture_witness(
-        @text_4a[..],
-        true,
-        20u32,
-        |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
-        1u32,
-        |witness|::ABI_SYSV_AMD64,
-        0u16,
-        0u16,
-        0u16
-    );
-    text_4a[29u64] = 0x5du8;
-    _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit_4a), @text_4a[..]);
-    let res_4a: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text_4a[..], |dynamic_buffer|::as_slice::<u8>(@wit_4a));
-    |dynamic_buffer|::release::<u8>(move wit_4a);
+    mutable corrupt_pop_text: [u8; 39] = baseline_text;
+    corrupt_pop_text[29u64] = 0x5du8;
+    let corrupt_pop_outcome: |verify|::VerificationOutcome = |test_support|::verify_x86_fixture_with_rehash(@psi_index, @corrupt_pop_text[..]);
 
     // 4b: Corrupt epilogue `add rsp, 32` (20 at 28) -> `add rsp, 24` (18) + rehash -> StackPointerUnbalanced.
-    mutable text_4b: [u8; 39] = build_x86_fixture_text();
-    mutable wit_4b: |dynamic_buffer|::DynamicBuffer<u8> = build_x86_fixture_witness(
-        @text_4b[..],
-        true,
-        20u32,
-        |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
-        1u32,
-        |witness|::ABI_SYSV_AMD64,
-        0u16,
-        0u16,
-        0u16
-    );
-    text_4b[28u64] = 0x18u8;
-    _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit_4b), @text_4b[..]);
-    let res_4b: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text_4b[..], |dynamic_buffer|::as_slice::<u8>(@wit_4b));
-    |dynamic_buffer|::release::<u8>(move wit_4b);
+    mutable corrupt_epilogue_sp_text: [u8; 39] = baseline_text;
+    corrupt_epilogue_sp_text[28u64] = 0x18u8;
+    let corrupt_epilogue_sp_outcome: |verify|::VerificationOutcome = |test_support|::verify_x86_fixture_with_rehash(@psi_index, @corrupt_epilogue_sp_text[..]);
 
     // 4c: Corrupt prologue `sub rsp, 32` (20 at 4) -> `sub rsp, 16` (10) + rehash -> StackPointerUnbalanced.
-    mutable text_4c: [u8; 39] = build_x86_fixture_text();
-    mutable wit_4c: |dynamic_buffer|::DynamicBuffer<u8> = build_x86_fixture_witness(
-        @text_4c[..],
-        true,
-        20u32,
-        |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
-        1u32,
-        |witness|::ABI_SYSV_AMD64,
-        0u16,
-        0u16,
-        0u16
-    );
-    text_4c[4u64] = 0x10u8;
-    _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit_4c), @text_4c[..]);
-    let res_4c: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text_4c[..], |dynamic_buffer|::as_slice::<u8>(@wit_4c));
-    |dynamic_buffer|::release::<u8>(move wit_4c);
+    mutable corrupt_prologue_sp_text: [u8; 39] = baseline_text;
+    corrupt_prologue_sp_text[4u64] = 0x10u8;
+    let corrupt_prologue_sp_outcome: |verify|::VerificationOutcome = |test_support|::verify_x86_fixture_with_rehash(@psi_index, @corrupt_prologue_sp_text[..]);
 
-    |psi|::psi_index_release(move idx);
-    match res_3a {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::CalleeSavedRegisterClobbered);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match res_3b {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::StackProbeMissing);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match res_3c {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::RedZoneViolation);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match res_3d {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::RedZoneViolation);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match res_4a {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::CalleeSavedRestoreMismatch);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match res_4b {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::StackPointerUnbalanced);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match res_4c {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::StackPointerUnbalanced);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
+    |psi_extract|::psi_index_release(move psi_index);
+    require_true(|test_support|::require_failed_error(clobber_r12_outcome) in |verify|::NativePccError::CalleeSavedRegisterClobbered);
+    require_true(|test_support|::require_failed_error(dropped_probe_outcome) in |verify|::NativePccError::StackProbeMissing);
+    require_true(|test_support|::require_failed_error(win64_red_zone_outcome) in |verify|::NativePccError::RedZoneViolation);
+    require_true(|test_support|::require_failed_error(call_red_zone_outcome) in |verify|::NativePccError::RedZoneViolation);
+    require_true(|test_support|::require_failed_error(corrupt_pop_outcome) in |verify|::NativePccError::CalleeSavedRestoreMismatch);
+    require_true(|test_support|::require_failed_error(corrupt_epilogue_sp_outcome) in |verify|::NativePccError::StackPointerUnbalanced);
+    require_true(|test_support|::require_failed_error(corrupt_prologue_sp_outcome) in |verify|::NativePccError::StackPointerUnbalanced);
 }
 
 // ============================================================================
@@ -844,193 +209,83 @@ public machine test_red_team_rehash_padding_opcode_branch_certs_and_homemap()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable idx: |psi|::PsiVerificationIndex = build_two_machine_index(true, false);
+    mutable psi_index: |psi_extract|::PsiVerificationIndex = |test_support|::build_two_machine_index(true, false);
+    let baseline_text: [u8; 39] = |test_support|::build_x86_fixture_text();
 
     // 5a: Stray `ret` (0xc3) in inter-function padding at byte 31 + rehash -> NonNopInterFunctionPadding.
-    mutable text_5a: [u8; 39] = build_x86_fixture_text();
-    mutable wit_5a: |dynamic_buffer|::DynamicBuffer<u8> = build_x86_fixture_witness(
-        @text_5a[..],
-        true,
-        20u32,
-        |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
-        1u32,
-        |witness|::ABI_SYSV_AMD64,
-        0u16,
-        0u16,
-        0u16
-    );
-    text_5a[31u64] = 0xc3u8;
-    _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit_5a), @text_5a[..]);
-    let res_5a: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text_5a[..], |dynamic_buffer|::as_slice::<u8>(@wit_5a));
-    |dynamic_buffer|::release::<u8>(move wit_5a);
+    mutable stray_padding_text: [u8; 39] = baseline_text;
+    stray_padding_text[31u64] = 0xc3u8;
+    let stray_padding_outcome: |verify|::VerificationOutcome = |test_support|::verify_x86_fixture_with_rehash(@psi_index, @stray_padding_text[..]);
 
     // 5b: Unknown/invalid x86-64 opcode `0x06` at fn2 offset 32 + rehash -> X86DecodeFailed.
-    mutable text_5b: [u8; 39] = build_x86_fixture_text();
-    mutable wit_5b: |dynamic_buffer|::DynamicBuffer<u8> = build_x86_fixture_witness(
-        @text_5b[..],
-        true,
-        20u32,
-        |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
-        1u32,
-        |witness|::ABI_SYSV_AMD64,
-        0u16,
-        0u16,
-        0u16
-    );
-    text_5b[32u64] = 0x06u8;
-    _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit_5b), @text_5b[..]);
-    let res_5b: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text_5b[..], |dynamic_buffer|::as_slice::<u8>(@wit_5b));
-    |dynamic_buffer|::release::<u8>(move wit_5b);
+    mutable invalid_opcode_text: [u8; 39] = baseline_text;
+    invalid_opcode_text[32u64] = 0x06u8;
+    let invalid_opcode_outcome: |verify|::VerificationOutcome = |test_support|::verify_x86_fixture_with_rehash(@psi_index, @invalid_opcode_text[..]);
 
     // 5c: Mid-instruction branch (`jno +2` -> `jno +1` at [18..20], landing inside `ud2`) + rehash -> InvalidBranchTarget.
-    mutable text_5c: [u8; 39] = build_x86_fixture_text();
-    mutable wit_5c: |dynamic_buffer|::DynamicBuffer<u8> = build_x86_fixture_witness(
-        @text_5c[..],
-        true,
-        20u32,
-        |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
-        1u32,
-        |witness|::ABI_SYSV_AMD64,
-        0u16,
-        0u16,
-        0u16
-    );
-    text_5c[19u64] = 0x01u8;
-    _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit_5c), @text_5c[..]);
-    let res_5c: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text_5c[..], |dynamic_buffer|::as_slice::<u8>(@wit_5c));
-    |dynamic_buffer|::release::<u8>(move wit_5c);
+    mutable mid_insn_branch_text: [u8; 39] = baseline_text;
+    mid_insn_branch_text[19u64] = 0x01u8;
+    let mid_insn_branch_outcome: |verify|::VerificationOutcome = |test_support|::verify_x86_fixture_with_rehash(@psi_index, @mid_insn_branch_text[..]);
 
     // 5d: Claim PsiSection6Certificate against uncertified PsiVerificationIndex -> ObligationCertificateMissingOrInvalid.
-    mutable uncert_idx: |psi|::PsiVerificationIndex = build_two_machine_index(false, false);
-    let text_5d: [u8; 39] = build_x86_fixture_text();
-    mutable wit_5d: |dynamic_buffer|::DynamicBuffer<u8> = build_x86_fixture_witness(
-        @text_5d[..],
-        true,
-        20u32,
-        |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
-        1u32,
-        |witness|::ABI_SYSV_AMD64,
-        0u16,
-        0u16,
-        0u16
+    mutable uncertified_index: |psi_extract|::PsiVerificationIndex = |test_support|::build_two_machine_index(false, false);
+    mutable baseline_witness: |dynamic_buffer|::DynamicBuffer<u8> = |test_support|::build_default_x86_fixture_witness(@baseline_text[..]);
+    let uncertified_outcome: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
+        @uncertified_index,
+        @baseline_text[..],
+        |dynamic_buffer|::as_slice::<u8>(@baseline_witness)
     );
-    let res_5d: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@uncert_idx, @text_5d[..], |dynamic_buffer|::as_slice::<u8>(@wit_5d));
-    |psi|::psi_index_release(move uncert_idx);
+    |psi_extract|::psi_index_release(move uncertified_index);
 
     // 5e: Damaged seal fails closed with ObligationCertificateMissingOrInvalid.
-    mutable damaged_idx: |psi|::PsiVerificationIndex = build_two_machine_index(true, true);
-    let res_5e: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@damaged_idx, @text_5d[..], |dynamic_buffer|::as_slice::<u8>(@wit_5d));
-    |psi|::psi_index_release(move damaged_idx);
-    |dynamic_buffer|::release::<u8>(move wit_5d);
+    mutable damaged_index: |psi_extract|::PsiVerificationIndex = |test_support|::build_two_machine_index(true, true);
+    let damaged_seal_outcome: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
+        @damaged_index,
+        @baseline_text[..],
+        |dynamic_buffer|::as_slice::<u8>(@baseline_witness)
+    );
+    |psi_extract|::psi_index_release(move damaged_index);
+    |dynamic_buffer|::release::<u8>(move baseline_witness);
 
     // 5f: Trailing stray `ret` appended after fn2 + rehash -> NonNopInterFunctionPadding.
-    mutable text_5f: [u8; 40];
-    copy_39(@text_5d[..], @mutable text_5f[..], 0u64);
-    text_5f[39u64] = 0xc3u8;
-    mutable wit_5f: |dynamic_buffer|::DynamicBuffer<u8> = build_x86_fixture_witness(
-        @text_5f[..],
+    mutable trailing_ret_text: [u8; 40];
+    |test_support|::copy_byte_range(@baseline_text[..], @mutable trailing_ret_text[..], 0u64, 39u64, 0u64);
+    trailing_ret_text[39u64] = 0xc3u8;
+    let trailing_ret_outcome: |verify|::VerificationOutcome = |test_support|::verify_x86_fixture_variant(
+        @psi_index,
+        @trailing_ret_text[..],
         true,
         20u32,
-        |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
+        |native_pcc_witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
         1u32,
-        |witness|::ABI_SYSV_AMD64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
         0u16,
         0u16,
         0u16
     );
-    let res_5f: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text_5f[..], |dynamic_buffer|::as_slice::<u8>(@wit_5f));
-    |dynamic_buffer|::release::<u8>(move wit_5f);
 
     // 5g: HomeMap register disagreement (claim fn2 op 10 result in r10 instead of rax) -> HomeAgreementViolation.
-    mutable wit_5g: |dynamic_buffer|::DynamicBuffer<u8> = build_x86_fixture_witness(
-        @text_5d[..],
+    let wrong_home_outcome: |verify|::VerificationOutcome = |test_support|::verify_x86_fixture_variant(
+        @psi_index,
+        @baseline_text[..],
         true,
         20u32,
-        |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
+        |native_pcc_witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
         1u32,
-        |witness|::ABI_SYSV_AMD64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
         0u16,
         0u16,
         10u16
     );
-    let res_5g: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text_5d[..], |dynamic_buffer|::as_slice::<u8>(@wit_5g));
-    |dynamic_buffer|::release::<u8>(move wit_5g);
 
-    |psi|::psi_index_release(move idx);
-    match res_5a {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::NonNopInterFunctionPadding);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match res_5b {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::X86DecodeFailed);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match res_5c {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::InvalidBranchTarget);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match res_5d {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::ObligationCertificateMissingOrInvalid);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match res_5e {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::ObligationCertificateMissingOrInvalid);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match res_5f {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::NonNopInterFunctionPadding);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match res_5g {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::HomeAgreementViolation);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-
-    machine copy_39(
-        src: @[u8],
-        dst: @mutable [u8],
-        pos: u64
-    )
-        requires pos <= 39u64 && src.length >= 39u64 && dst.length >= 39u64
-        terminates by 39u64 - pos
-        reaches none
-    {
-        match pos < 39u64 {
-            true -> {
-                dst[pos] = src[pos];
-                copy_39(src, dst, pos + 1u64)
-            },
-            false -> {}
-        };
-    }
+    |psi_extract|::psi_index_release(move psi_index);
+    require_true(|test_support|::require_failed_error(stray_padding_outcome) in |verify|::NativePccError::NonNopInterFunctionPadding);
+    require_true(|test_support|::require_failed_error(invalid_opcode_outcome) in |verify|::NativePccError::X86DecodeFailed);
+    require_true(|test_support|::require_failed_error(mid_insn_branch_outcome) in |verify|::NativePccError::InvalidBranchTarget);
+    require_true(|test_support|::require_failed_error(uncertified_outcome) in |verify|::NativePccError::ObligationCertificateMissingOrInvalid);
+    require_true(|test_support|::require_failed_error(damaged_seal_outcome) in |verify|::NativePccError::ObligationCertificateMissingOrInvalid);
+    require_true(|test_support|::require_failed_error(trailing_ret_outcome) in |verify|::NativePccError::NonNopInterFunctionPadding);
+    require_true(|test_support|::require_failed_error(wrong_home_outcome) in |verify|::NativePccError::HomeAgreementViolation);
 }
 
 // ============================================================================
@@ -1042,7 +297,7 @@ public machine test_red_team_aarch64_frame_trap_and_callee_saved()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable idx: |psi|::PsiVerificationIndex = build_two_machine_index(true, false);
+    mutable psi_index: |psi_extract|::PsiVerificationIndex = |test_support|::build_two_machine_index(true, false);
     // 9 words = 36 bytes:
     //   [0..4]   d100_83ff  sub sp, sp, #32
     //   [4..8]   a900_53f3  stp x19, x20, [sp, #0]
@@ -1054,174 +309,89 @@ public machine test_red_team_aarch64_frame_trap_and_callee_saved()
     //   [28..32] 9100_83ff  add sp, sp, #32
     //   [32..36] d65f_03c0  ret
     mutable text: [u8; 36];
-    write_u32_le_at(@mutable text[..], 0u64, 0xd100_83ffu32);
-    write_u32_le_at(@mutable text[..], 4u64, 0xa900_53f3u32);
-    write_u32_le_at(@mutable text[..], 8u64, 0x8b01_0013u32);
-    write_u32_le_at(@mutable text[..], 12u64, 0xab01_0260u32);
-    write_u32_le_at(@mutable text[..], 16u64, 0x5400_0047u32);
-    write_u32_le_at(@mutable text[..], 20u64, 0xd420_0000u32);
-    write_u32_le_at(@mutable text[..], 24u64, 0xa940_53f3u32);
-    write_u32_le_at(@mutable text[..], 28u64, 0x9100_83ffu32);
-    write_u32_le_at(@mutable text[..], 32u64, 0xd65f_03c0u32);
+    |test_support|::write_u32_le_at(@mutable text[..], 0u64, 0xd100_83ffu32);
+    |test_support|::write_u32_le_at(@mutable text[..], 4u64, 0xa900_53f3u32);
+    |test_support|::write_u32_le_at(@mutable text[..], 8u64, 0x8b01_0013u32);
+    |test_support|::write_u32_le_at(@mutable text[..], 12u64, 0xab01_0260u32);
+    |test_support|::write_u32_le_at(@mutable text[..], 16u64, 0x5400_0047u32);
+    |test_support|::write_u32_le_at(@mutable text[..], 20u64, 0xd420_0000u32);
+    |test_support|::write_u32_le_at(@mutable text[..], 24u64, 0xa940_53f3u32);
+    |test_support|::write_u32_le_at(@mutable text[..], 28u64, 0x9100_83ffu32);
+    |test_support|::write_u32_le_at(@mutable text[..], 32u64, 0xd65f_03c0u32);
 
-    let b_out: |witness|::WitnessBuilderCreateOutcome = |witness|::witness_builder_create(
-        |witness|::ARCH_AARCH64,
-        |witness|::ABI_AAPCS64,
-        143u16,
-        test_fingerprint()
+    let descriptor: |native_pcc_witness|::FunctionWitnessDescriptor = |test_support|::make_function_descriptor(
+        1u64,
+        0u32,
+        36u32,
+        8u32,
+        1u16,
+        32u32,
+        0u16,
+        0u32,
+        |aarch64_decode|::xreg_bit(19u8) | |aarch64_decode|::xreg_bit(20u8),
+        0u32,
+        0u16
     );
-    match b_out {
-        |witness|::WitnessBuilderCreateOutcome::Failed { error as _ } -> {
-            |psi|::psi_index_release(move idx);
-            crash Trap;
-        },
-        |witness|::WitnessBuilderCreateOutcome::Ok { builder as raw_b } -> {
-            mutable builder: |witness|::WitnessBuilder = move raw_b;
-            let desc: |witness|::FunctionWitnessDescriptor = |witness|::FunctionWitnessDescriptor {
-                machine_id: 1u64,
-                section_offset: 0u32,
-                code_byte_count: 36u32,
-                prologue_len: 8u32,
-                epilogue_count: 1u16,
-                committed_frame_bytes: 32u32,
-                red_zone_bytes: 0u16,
-                stack_probe_touches: 0u32,
-                callee_saved_gpr_mask: |a64|::xreg_bit(19u8) | |a64|::xreg_bit(20u8),
-                callee_saved_vec_mask: 0u32,
-                function_flags: 0u16
-            };
-            let spans: [|witness|::OpSpan; 5] = [
-                |witness|::OpSpan {
-                    psi_op_id: 0u32,
-                    code_offset: 0u32,
-                    code_len: 8u32,
-                    flags: |witness|::OP_SPAN_FLAG_PROLOGUE
-                },
-                |witness|::OpSpan {
-                    psi_op_id: 1u32,
-                    code_offset: 8u32,
-                    code_len: 4u32,
-                    flags: |witness|::OP_SPAN_FLAG_BODY_OP
-                },
-                |witness|::OpSpan {
-                    psi_op_id: 2u32,
-                    code_offset: 12u32,
-                    code_len: 12u32,
-                    flags: |witness|::OP_SPAN_FLAG_BODY_OP | |witness|::OP_SPAN_FLAG_TRAP
-                },
-                |witness|::OpSpan {
-                    psi_op_id: 0u32,
-                    code_offset: 24u32,
-                    code_len: 8u32,
-                    flags: |witness|::OP_SPAN_FLAG_EPILOGUE
-                },
-                |witness|::OpSpan {
-                    psi_op_id: 0u32,
-                    code_offset: 32u32,
-                    code_len: 4u32,
-                    flags: |witness|::OP_SPAN_FLAG_RETURN
-                }
-            ];
-            let homes: [|witness|::HomeEntry; 2] = [
-                |witness|::HomeEntry {
-                    psi_value_id: 3u32,
-                    home_kind: |witness|::HOME_KIND_GPR,
-                    home_flags: |witness|::HOME_FLAG_OP_RESULT,
-                    reg_or_slot: 19u16,
-                    live_start: 8u32,
-                    live_end: 24u32
-                },
-                |witness|::HomeEntry {
-                    psi_value_id: 4u32,
-                    home_kind: |witness|::HOME_KIND_GPR,
-                    home_flags: |witness|::HOME_FLAG_OP_RESULT,
-                    reg_or_slot: 0u16,
-                    live_start: 12u32,
-                    live_end: 36u32
-                }
-            ];
-            let obls: [|witness|::ObligationEntry; 2] = [
-                |witness|::ObligationEntry {
-                    obligation_id: 1u32,
-                    kind: |witness|::OBLIGATION_KIND_PSI_SECTION6_CERTIFICATE,
-                    flags: 0u8,
-                    owner_machine_id: 0u32,
-                    cert_or_trap_offset: 0u32,
-                    psi_op_id: 1u32
-                },
-                |witness|::ObligationEntry {
-                    obligation_id: 0u32,
-                    kind: |witness|::OBLIGATION_KIND_HARDWARE_TRAP,
-                    flags: |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
-                    owner_machine_id: 0u32,
-                    cert_or_trap_offset: 20u32,
-                    psi_op_id: 2u32
-                }
-            ];
-            _ = |witness|::witness_builder_push_function(@mutable builder, desc, @spans[..], @homes[..], @obls[..]);
-            match |witness|::witness_builder_finish(@builder, @text[..]) {
-                |witness|::WitnessFinishOutcome::Failed { error as _ } -> {
-                    |witness|::witness_builder_release(move builder);
-                    |psi|::psi_index_release(move idx);
-                    crash Trap;
-                },
-                |witness|::WitnessFinishOutcome::Ok { bytes as wit_raw } -> {
-                    |witness|::witness_builder_release(move builder);
-                    mutable wit: |dynamic_buffer|::DynamicBuffer<u8> = move wit_raw;
-                    let ok_res: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text[..], |dynamic_buffer|::as_slice::<u8>(@wit));
-                    // Tamper 1: brk #0 -> nop + rehash -> ObligationTrapMissingOrMisaligned.
-                    write_u32_le_at(@mutable text[..], 20u64, 0xd503_201fu32);
-                    _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit), @text[..]);
-                    let res_t1: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text[..], |dynamic_buffer|::as_slice::<u8>(@wit));
-                    write_u32_le_at(@mutable text[..], 20u64, 0xd420_0000u32);
-                    // Tamper 2: ldp x19, x20 -> ldp x19, x21 + rehash -> CalleeSavedRestoreMismatch.
-                    write_u32_le_at(@mutable text[..], 24u64, 0xa940_57f3u32);
-                    _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit), @text[..]);
-                    let res_t2: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text[..], |dynamic_buffer|::as_slice::<u8>(@wit));
-                    write_u32_le_at(@mutable text[..], 24u64, 0xa940_53f3u32);
-                    // Tamper 3: add sp, #32 -> add sp, #16 + rehash -> StackPointerUnbalanced.
-                    write_u32_le_at(@mutable text[..], 28u64, 0x9100_43ffu32);
-                    _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit), @text[..]);
-                    let res_t3: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text[..], |dynamic_buffer|::as_slice::<u8>(@wit));
+    let spans: [|native_pcc_witness|::OpSpan; 5] = [
+        |test_support|::make_op_span(0u32, 0u32, 8u32, |native_pcc_witness|::OP_SPAN_FLAG_PROLOGUE),
+        |test_support|::make_op_span(1u32, 8u32, 4u32, |native_pcc_witness|::OP_SPAN_FLAG_BODY_OP),
+        |test_support|::make_op_span(2u32, 12u32, 12u32, |native_pcc_witness|::OP_SPAN_FLAG_BODY_OP | |native_pcc_witness|::OP_SPAN_FLAG_TRAP),
+        |test_support|::make_op_span(0u32, 24u32, 8u32, |native_pcc_witness|::OP_SPAN_FLAG_EPILOGUE),
+        |test_support|::make_op_span(0u32, 32u32, 4u32, |native_pcc_witness|::OP_SPAN_FLAG_RETURN)
+    ];
+    let homes: [|native_pcc_witness|::HomeEntry; 2] = [
+        |test_support|::make_gpr_home_entry(3u32, |native_pcc_witness|::HOME_FLAG_OP_RESULT, 19u16, 8u32, 24u32),
+        |test_support|::make_gpr_home_entry(4u32, |native_pcc_witness|::HOME_FLAG_OP_RESULT, 0u16, 12u32, 36u32)
+    ];
+    let obligations: [|native_pcc_witness|::ObligationEntry; 2] = [
+        |test_support|::make_obligation_entry(1u32, |native_pcc_witness|::OBLIGATION_KIND_PSI_SECTION6_CERTIFICATE, 0u8, 0u32, 0u32, 1u32),
+        |test_support|::make_obligation_entry(
+            0u32,
+            |native_pcc_witness|::OBLIGATION_KIND_HARDWARE_TRAP,
+            |native_pcc_witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
+            0u32,
+            20u32,
+            2u32
+        )
+    ];
 
-                    |dynamic_buffer|::release::<u8>(move wit);
-                    |psi|::psi_index_release(move idx);
-                    match ok_res {
-                        |verify|::VerificationOutcome::Ok { report } -> {
-                            require_ok(report.verified_functions == 1u64 && report.verified_traps == 1u64);
-                        },
-                        _ -> {
-                            crash Trap;
-                        }
-                    };
-                    match res_t1 {
-                        |verify|::VerificationOutcome::Failed { error } -> {
-                            require_ok(error in |verify|::NativePccError::ObligationTrapMissingOrMisaligned);
-                        },
-                        _ -> {
-                            crash Trap;
-                        }
-                    };
-                    match res_t2 {
-                        |verify|::VerificationOutcome::Failed { error } -> {
-                            require_ok(error in |verify|::NativePccError::CalleeSavedRestoreMismatch);
-                        },
-                        _ -> {
-                            crash Trap;
-                        }
-                    };
-                    match res_t3 {
-                        |verify|::VerificationOutcome::Failed { error } -> {
-                            require_ok(error in |verify|::NativePccError::StackPointerUnbalanced);
-                        },
-                        _ -> {
-                            crash Trap;
-                        }
-                    };
-                }
-            };
-        }
-    };
+    mutable witness_buffer: |dynamic_buffer|::DynamicBuffer<u8> = |test_support|::build_single_function_witness(
+        |native_pcc_witness|::ARCH_AARCH64,
+        |native_pcc_witness|::ABI_AAPCS64,
+        descriptor,
+        @spans[..],
+        @homes[..],
+        @obligations[..],
+        @text[..]
+    );
+    let baseline_outcome: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
+        @psi_index,
+        @text[..],
+        |dynamic_buffer|::as_slice::<u8>(@witness_buffer)
+    );
+
+    // Tamper 1: brk #0 -> nop + rehash -> ObligationTrapMissingOrMisaligned.
+    |test_support|::write_u32_le_at(@mutable text[..], 20u64, 0xd503_201fu32);
+    let nopped_brk_outcome: |verify|::VerificationOutcome = |test_support|::rehash_and_verify(@psi_index, @text[..], @mutable witness_buffer);
+    |test_support|::write_u32_le_at(@mutable text[..], 20u64, 0xd420_0000u32);
+
+    // Tamper 2: ldp x19, x20 -> ldp x19, x21 + rehash -> CalleeSavedRestoreMismatch.
+    |test_support|::write_u32_le_at(@mutable text[..], 24u64, 0xa940_57f3u32);
+    let wrong_restore_outcome: |verify|::VerificationOutcome = |test_support|::rehash_and_verify(@psi_index, @text[..], @mutable witness_buffer);
+    |test_support|::write_u32_le_at(@mutable text[..], 24u64, 0xa940_53f3u32);
+
+    // Tamper 3: add sp, #32 -> add sp, #16 + rehash -> StackPointerUnbalanced.
+    |test_support|::write_u32_le_at(@mutable text[..], 28u64, 0x9100_43ffu32);
+    let unbalanced_sp_outcome: |verify|::VerificationOutcome = |test_support|::rehash_and_verify(@psi_index, @text[..], @mutable witness_buffer);
+
+    |dynamic_buffer|::release::<u8>(move witness_buffer);
+    |psi_extract|::psi_index_release(move psi_index);
+
+    let baseline_report: |verify|::VerificationReport = |test_support|::require_verified_report(baseline_outcome);
+    require_true(baseline_report.verified_functions == 1u64 && baseline_report.verified_traps == 1u64);
+    require_true(|test_support|::require_failed_error(nopped_brk_outcome) in |verify|::NativePccError::ObligationTrapMissingOrMisaligned);
+    require_true(|test_support|::require_failed_error(wrong_restore_outcome) in |verify|::NativePccError::CalleeSavedRestoreMismatch);
+    require_true(|test_support|::require_failed_error(unbalanced_sp_outcome) in |verify|::NativePccError::StackPointerUnbalanced);
 }
 
 // ============================================================================
@@ -1233,7 +403,7 @@ public machine test_red_team_balanced_intra_span_sp_transit()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable idx: |psi|::PsiVerificationIndex = build_two_machine_index(true, false);
+    mutable psi_index: |psi_extract|::PsiVerificationIndex = |test_support|::build_two_machine_index(true, false);
     mutable text: [u8; 18] = [
         0x53u8,
         0x48u8,
@@ -1254,206 +424,108 @@ public machine test_red_team_balanced_intra_span_sp_transit()
         0x5bu8, // [12..17] add rsp, 16; pop rbx
         0xc3u8 // [17..18] ret
     ];
-    let valid_spans: [|witness|::OpSpan; 6] = [
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 0u32,
-            code_len: 5u32,
-            flags: |witness|::OP_SPAN_FLAG_PROLOGUE
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 5u32,
-            code_len: 2u32,
-            flags: |witness|::OP_SPAN_FLAG_CONTROL
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 7u32,
-            code_len: 2u32,
-            flags: |witness|::OP_SPAN_FLAG_CONTROL
-        },
-        |witness|::OpSpan {
-            psi_op_id: 10u32,
-            code_offset: 9u32,
-            code_len: 3u32,
-            flags: |witness|::OP_SPAN_FLAG_BODY_OP
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 12u32,
-            code_len: 5u32,
-            flags: |witness|::OP_SPAN_FLAG_EPILOGUE
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 17u32,
-            code_len: 1u32,
-            flags: |witness|::OP_SPAN_FLAG_RETURN
-        }
+    let valid_spans: [|native_pcc_witness|::OpSpan; 6] = [
+        |test_support|::make_op_span(0u32, 0u32, 5u32, |native_pcc_witness|::OP_SPAN_FLAG_PROLOGUE),
+        |test_support|::make_op_span(0u32, 5u32, 2u32, |native_pcc_witness|::OP_SPAN_FLAG_CONTROL),
+        |test_support|::make_op_span(0u32, 7u32, 2u32, |native_pcc_witness|::OP_SPAN_FLAG_CONTROL),
+        |test_support|::make_op_span(10u32, 9u32, 3u32, |native_pcc_witness|::OP_SPAN_FLAG_BODY_OP),
+        |test_support|::make_op_span(0u32, 12u32, 5u32, |native_pcc_witness|::OP_SPAN_FLAG_EPILOGUE),
+        |test_support|::make_op_span(0u32, 17u32, 1u32, |native_pcc_witness|::OP_SPAN_FLAG_RETURN)
     ];
-    let split_spans: [|witness|::OpSpan; 7] = [
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 0u32,
-            code_len: 5u32,
-            flags: |witness|::OP_SPAN_FLAG_PROLOGUE
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 5u32,
-            code_len: 1u32,
-            flags: |witness|::OP_SPAN_FLAG_CONTROL
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 6u32,
-            code_len: 1u32,
-            flags: |witness|::OP_SPAN_FLAG_CONTROL
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 7u32,
-            code_len: 2u32,
-            flags: |witness|::OP_SPAN_FLAG_CONTROL
-        },
-        |witness|::OpSpan {
-            psi_op_id: 10u32,
-            code_offset: 9u32,
-            code_len: 3u32,
-            flags: |witness|::OP_SPAN_FLAG_BODY_OP
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 12u32,
-            code_len: 5u32,
-            flags: |witness|::OP_SPAN_FLAG_EPILOGUE
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 17u32,
-            code_len: 1u32,
-            flags: |witness|::OP_SPAN_FLAG_RETURN
-        }
+    let split_spans: [|native_pcc_witness|::OpSpan; 7] = [
+        |test_support|::make_op_span(0u32, 0u32, 5u32, |native_pcc_witness|::OP_SPAN_FLAG_PROLOGUE),
+        |test_support|::make_op_span(0u32, 5u32, 1u32, |native_pcc_witness|::OP_SPAN_FLAG_CONTROL),
+        |test_support|::make_op_span(0u32, 6u32, 1u32, |native_pcc_witness|::OP_SPAN_FLAG_CONTROL),
+        |test_support|::make_op_span(0u32, 7u32, 2u32, |native_pcc_witness|::OP_SPAN_FLAG_CONTROL),
+        |test_support|::make_op_span(10u32, 9u32, 3u32, |native_pcc_witness|::OP_SPAN_FLAG_BODY_OP),
+        |test_support|::make_op_span(0u32, 12u32, 5u32, |native_pcc_witness|::OP_SPAN_FLAG_EPILOGUE),
+        |test_support|::make_op_span(0u32, 17u32, 1u32, |native_pcc_witness|::OP_SPAN_FLAG_RETURN)
     ];
-
-    mutable wit_ok: |dynamic_buffer|::DynamicBuffer<u8> = build_m2_sp_witness(@text[..], @valid_spans[..], 0u16);
-    let res_ok: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text[..], |dynamic_buffer|::as_slice::<u8>(@wit_ok));
+    let homes: [|native_pcc_witness|::HomeEntry; 1] = [|test_support|::make_gpr_home_entry(12u32, |native_pcc_witness|::HOME_FLAG_OP_RESULT, 0u16, 9u32, 18u32)];
+    let obligations: [|native_pcc_witness|::ObligationEntry; 1] = [|test_support|::make_obligation_entry(20u32, |native_pcc_witness|::OBLIGATION_KIND_PSI_SECTION6_CERTIFICATE, 0u8, 0u32, 0u32, 10u32)];
+    let zero_red_zone_descriptor: |native_pcc_witness|::FunctionWitnessDescriptor = |test_support|::make_function_descriptor(
+        2u64,
+        0u32,
+        18u32,
+        5u32,
+        1u16,
+        24u32,
+        0u16,
+        0u32,
+        8u32,
+        0u32,
+        0u16
+    );
+    mutable baseline_witness: |dynamic_buffer|::DynamicBuffer<u8> = |test_support|::build_single_function_witness(
+        |native_pcc_witness|::ARCH_X86_64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
+        zero_red_zone_descriptor,
+        @valid_spans[..],
+        @homes[..],
+        @obligations[..],
+        @text[..]
+    );
+    let baseline_outcome: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
+        @psi_index,
+        @text[..],
+        |dynamic_buffer|::as_slice::<u8>(@baseline_witness)
+    );
 
     // Attack 1: replace `pop rax` (58) with `nop` (90) -> net -8 -> StackPointerUnbalanced.
     text[6u64] = 0x90u8;
-    _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit_ok), @text[..]);
-    let res_a1: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text[..], |dynamic_buffer|::as_slice::<u8>(@wit_ok));
+    let missing_pop_outcome: |verify|::VerificationOutcome = |test_support|::rehash_and_verify(@psi_index, @text[..], @mutable baseline_witness);
 
     // Attack 2: reverse to `pop rax; pushfq` -> +8 -> StackPointerUnbalanced.
     text[5u64] = 0x58u8;
     text[6u64] = 0x9cu8;
-    _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit_ok), @text[..]);
-    let res_a2: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text[..], |dynamic_buffer|::as_slice::<u8>(@wit_ok));
-    |dynamic_buffer|::release::<u8>(move wit_ok);
+    let reversed_order_outcome: |verify|::VerificationOutcome = |test_support|::rehash_and_verify(@psi_index, @text[..], @mutable baseline_witness);
+    |dynamic_buffer|::release::<u8>(move baseline_witness);
     text[5u64] = 0x9cu8;
     text[6u64] = 0x58u8;
 
     // Attack 3: split `pushfq` and `pop rax` across two spans -> StackPointerUnbalanced.
-    mutable wit_split: |dynamic_buffer|::DynamicBuffer<u8> = build_m2_sp_witness(@text[..], @split_spans[..], 0u16);
-    let res_a3: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text[..], |dynamic_buffer|::as_slice::<u8>(@wit_split));
-    |dynamic_buffer|::release::<u8>(move wit_split);
+    let split_spans_outcome: |verify|::VerificationOutcome = |test_support|::verify_single_function_witness(
+        @psi_index,
+        |native_pcc_witness|::ARCH_X86_64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
+        zero_red_zone_descriptor,
+        @split_spans[..],
+        @homes[..],
+        @obligations[..],
+        @text[..]
+    );
 
     // Attack 4: non-zero red-zone with `pushfq; pop` -> StackPointerUnbalanced.
-    mutable wit_rz: |dynamic_buffer|::DynamicBuffer<u8> = build_m2_sp_witness(@text[..], @valid_spans[..], 16u16);
-    let res_a4: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text[..], |dynamic_buffer|::as_slice::<u8>(@wit_rz));
-    |dynamic_buffer|::release::<u8>(move wit_rz);
+    let red_zone_descriptor: |native_pcc_witness|::FunctionWitnessDescriptor = |test_support|::make_function_descriptor(
+        2u64,
+        0u32,
+        18u32,
+        5u32,
+        1u16,
+        24u32,
+        16u16,
+        0u32,
+        8u32,
+        0u32,
+        0u16
+    );
+    let red_zone_outcome: |verify|::VerificationOutcome = |test_support|::verify_single_function_witness(
+        @psi_index,
+        |native_pcc_witness|::ARCH_X86_64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
+        red_zone_descriptor,
+        @valid_spans[..],
+        @homes[..],
+        @obligations[..],
+        @text[..]
+    );
 
-    |psi|::psi_index_release(move idx);
-    require_ok(res_ok in |verify|::VerificationOutcome::Ok);
-    match res_a1 {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::StackPointerUnbalanced);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match res_a2 {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::StackPointerUnbalanced);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match res_a3 {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::StackPointerUnbalanced);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match res_a4 {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::StackPointerUnbalanced);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-
-    machine build_m2_sp_witness(
-        code: @[u8],
-        spans: @[|witness|::OpSpan],
-        red_zone: u16
-    ) -> |dynamic_buffer|::DynamicBuffer<u8>
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-    {
-        let built: |dynamic_buffer|::DynamicBuffer<u8> = match |witness|::witness_builder_create(
-                |witness|::ARCH_X86_64,
-                |witness|::ABI_SYSV_AMD64,
-                143u16,
-                test_fingerprint()
-            ) {
-            |witness|::WitnessBuilderCreateOutcome::Failed { error as _ } -> {
-                crash Trap;
-            },
-            |witness|::WitnessBuilderCreateOutcome::Ok { builder as raw_b } -> {
-                mutable builder: |witness|::WitnessBuilder = move raw_b;
-                let code_len_u32: u32 = match code.length <= 4294967295u64 {
-                    true -> code.length as u32,
-                    false -> {
-                        crash Trap;
-                    }
-                };
-                let desc: |witness|::FunctionWitnessDescriptor = |witness|::FunctionWitnessDescriptor {
-                    machine_id: 2u64,
-                    section_offset: 0u32,
-                    code_byte_count: code_len_u32,
-                    prologue_len: 5u32,
-                    epilogue_count: 1u16,
-                    committed_frame_bytes: 24u32,
-                    red_zone_bytes: red_zone,
-                    stack_probe_touches: 0u32,
-                    callee_saved_gpr_mask: 8u32,
-                    callee_saved_vec_mask: 0u32,
-                    function_flags: 0u16
-                };
-                let homes: [|witness|::HomeEntry; 1] = [|witness|::HomeEntry { psi_value_id: 12u32, home_kind: |witness|::HOME_KIND_GPR, home_flags: |witness|::HOME_FLAG_OP_RESULT, reg_or_slot: 0u16, live_start: 9u32, live_end: 18u32 }];
-                let obls: [|witness|::ObligationEntry; 1] = [|witness|::ObligationEntry { obligation_id: 20u32, kind: |witness|::OBLIGATION_KIND_PSI_SECTION6_CERTIFICATE, flags: 0u8, owner_machine_id: 0u32, cert_or_trap_offset: 0u32, psi_op_id: 10u32 }];
-                _ = |witness|::witness_builder_push_function(@mutable builder, desc, spans, @homes[..], @obls[..]);
-                match |witness|::witness_builder_finish(@builder, code) {
-                    |witness|::WitnessFinishOutcome::Failed { error as _ } -> {
-                        |witness|::witness_builder_release(move builder);
-                        crash Trap;
-                    },
-                    |witness|::WitnessFinishOutcome::Ok { bytes } -> {
-                        |witness|::witness_builder_release(move builder);
-                        move bytes
-                    }
-                }
-            }
-        };
-        move built
-    }
+    |psi_extract|::psi_index_release(move psi_index);
+    require_true(baseline_outcome in |verify|::VerificationOutcome::Ok);
+    require_true(|test_support|::require_failed_error(missing_pop_outcome) in |verify|::NativePccError::StackPointerUnbalanced);
+    require_true(|test_support|::require_failed_error(reversed_order_outcome) in |verify|::NativePccError::StackPointerUnbalanced);
+    require_true(|test_support|::require_failed_error(split_spans_outcome) in |verify|::NativePccError::StackPointerUnbalanced);
+    require_true(|test_support|::require_failed_error(red_zone_outcome) in |verify|::NativePccError::StackPointerUnbalanced);
 }
 
 // ============================================================================
@@ -1465,133 +537,68 @@ public machine test_regression_large_spans_exceeding_64kib()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable idx: |psi|::PsiVerificationIndex = build_two_machine_index(true, false);
+    mutable psi_index: |psi_extract|::PsiVerificationIndex = |test_support|::build_two_machine_index(true, false);
 
     // Part 1: 65,544-byte AArch64 function with 65,536-byte NOP span.
+    mutable baseline_outcome: |verify|::VerificationOutcome = |verify|::VerificationOutcome::Failed { error: |verify|::NativePccError::AllocationFailed };
+    mutable tampered_outcome: |verify|::VerificationOutcome = |verify|::VerificationOutcome::Failed { error: |verify|::NativePccError::AllocationFailed };
+    mutable length_matched: bool8 = false;
     match |dynamic_buffer|::allocate::<u8>(65544u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
-            |psi|::psi_index_release(move idx);
+            |psi_extract|::psi_index_release(move psi_index);
             crash Trap;
         },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_t } -> {
-            mutable a64_text: |dynamic_buffer|::DynamicBuffer<u8> = move raw_t;
-            _ = push_u32_le(@mutable a64_text, 0xcb01_0000u32); // sub x0, x0, x1
-            fill_a64_nops(@mutable a64_text, 16384u64);
-            _ = push_u32_le(@mutable a64_text, 0xd65f_03c0u32); // ret
-            let code_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@a64_text);
-            require_ok(code_slice.length == 65544u64);
-            match |witness|::witness_builder_create(|witness|::ARCH_AARCH64, |witness|::ABI_DARWIN_AAPCS64, 143u16, test_fingerprint()) {
-                |witness|::WitnessBuilderCreateOutcome::Failed { error as _ } -> {
-                    |dynamic_buffer|::release::<u8>(move a64_text);
-                    |psi|::psi_index_release(move idx);
-                    crash Trap;
-                },
-                |witness|::WitnessBuilderCreateOutcome::Ok { builder as raw_b } -> {
-                    mutable b: |witness|::WitnessBuilder = move raw_b;
-                    let desc: |witness|::FunctionWitnessDescriptor = |witness|::FunctionWitnessDescriptor {
-                        machine_id: 2u64,
-                        section_offset: 0u32,
-                        code_byte_count: 65544u32,
-                        prologue_len: 0u32,
-                        epilogue_count: 0u16,
-                        committed_frame_bytes: 0u32,
-                        red_zone_bytes: 0u16,
-                        stack_probe_touches: 0u32,
-                        callee_saved_gpr_mask: 0u32,
-                        callee_saved_vec_mask: 0u32,
-                        function_flags: 0u16
-                    };
-                    let spans: [|witness|::OpSpan; 3] = [
-                        |witness|::OpSpan {
-                            psi_op_id: 10u32,
-                            code_offset: 0u32,
-                            code_len: 4u32,
-                            flags: |witness|::OP_SPAN_FLAG_BODY_OP
-                        },
-                        |witness|::OpSpan {
-                            psi_op_id: 0u32,
-                            code_offset: 4u32,
-                            code_len: 65536u32,
-                            flags: |witness|::OP_SPAN_FLAG_CONTROL
-                        },
-                        |witness|::OpSpan {
-                            psi_op_id: 0u32,
-                            code_offset: 65540u32,
-                            code_len: 4u32,
-                            flags: |witness|::OP_SPAN_FLAG_RETURN
-                        }
-                    ];
-                    let homes: [|witness|::HomeEntry; 1] = [|witness|::HomeEntry { psi_value_id: 12u32, home_kind: |witness|::HOME_KIND_GPR, home_flags: |witness|::HOME_FLAG_OP_RESULT, reg_or_slot: 0u16, live_start: 0u32, live_end: 65544u32 }];
-                    let obls: [|witness|::ObligationEntry; 1] = [|witness|::ObligationEntry { obligation_id: 20u32, kind: |witness|::OBLIGATION_KIND_PSI_SECTION6_CERTIFICATE, flags: 0u8, owner_machine_id: 0u32, cert_or_trap_offset: 0u32, psi_op_id: 10u32 }];
-                    _ = |witness|::witness_builder_push_function(@mutable b, desc, @spans[..], @homes[..], @obls[..]);
-                    match |witness|::witness_builder_finish(@b, code_slice) {
-                        |witness|::WitnessFinishOutcome::Failed { error as _ } -> {
-                            |witness|::witness_builder_release(move b);
-                            |dynamic_buffer|::release::<u8>(move a64_text);
-                            |psi|::psi_index_release(move idx);
-                            crash Trap;
-                        },
-                        |witness|::WitnessFinishOutcome::Ok { bytes as raw_w } -> {
-                            |witness|::witness_builder_release(move b);
-                            mutable wit: |dynamic_buffer|::DynamicBuffer<u8> = move raw_w;
-                            let res_ok: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
-                                @idx,
-                                code_slice,
-                                |dynamic_buffer|::as_slice::<u8>(@wit)
-                            );
-                            // Corrupt word at offset 65536 -> 0x0000_0000 (udf) + rehash -> MUST REJECT!
-                            let mut_code: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable a64_text);
-                            write_u32_le_at(mut_code, 65536u64, 0u32);
-                            _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit), @mut_code[..]);
-                            let res_bad: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
-                                @idx,
-                                @mut_code[..],
-                                |dynamic_buffer|::as_slice::<u8>(@wit)
-                            );
-                            |dynamic_buffer|::release::<u8>(move wit);
-                            |dynamic_buffer|::release::<u8>(move a64_text);
-                            match res_ok {
-                                |verify|::VerificationOutcome::Ok { report } -> {
-                                    require_ok(report.verified_instructions == 16386u64);
-                                },
-                                _ -> {
-                                    |psi|::psi_index_release(move idx);
-                                    crash Trap;
-                                }
-                            };
-                            match res_bad {
-                                |verify|::VerificationOutcome::Failed { error } -> {
-                                    require_ok(error in |verify|::NativePccError::Aarch64DecodeFailed);
-                                },
-                                _ -> {
-                                    |psi|::psi_index_release(move idx);
-                                    crash Trap;
-                                }
-                            };
-                        }
-                    };
-                }
-            };
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_text } -> {
+            mutable aarch64_text: |dynamic_buffer|::DynamicBuffer<u8> = move raw_text;
+            _ = |test_support|::push_u32_le(@mutable aarch64_text, 0xcb01_0000u32); // sub x0, x0, x1
+            |test_support|::fill_repeated_u32_le(@mutable aarch64_text, 0xd503_201fu32, 16384u64);
+            _ = |test_support|::push_u32_le(@mutable aarch64_text, 0xd65f_03c0u32); // ret
+            let code_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@aarch64_text);
+            length_matched = code_slice.length == 65544u64;
+            let descriptor: |native_pcc_witness|::FunctionWitnessDescriptor = |test_support|::make_function_descriptor(
+                2u64,
+                0u32,
+                65544u32,
+                0u32,
+                0u16,
+                0u32,
+                0u16,
+                0u32,
+                0u32,
+                0u32,
+                0u16
+            );
+            let spans: [|native_pcc_witness|::OpSpan; 3] = [
+                |test_support|::make_op_span(10u32, 0u32, 4u32, |native_pcc_witness|::OP_SPAN_FLAG_BODY_OP),
+                |test_support|::make_op_span(0u32, 4u32, 65536u32, |native_pcc_witness|::OP_SPAN_FLAG_CONTROL),
+                |test_support|::make_op_span(0u32, 65540u32, 4u32, |native_pcc_witness|::OP_SPAN_FLAG_RETURN)
+            ];
+            let homes: [|native_pcc_witness|::HomeEntry; 1] = [|test_support|::make_gpr_home_entry(12u32, |native_pcc_witness|::HOME_FLAG_OP_RESULT, 0u16, 0u32, 65544u32)];
+            let obligations: [|native_pcc_witness|::ObligationEntry; 1] = [|test_support|::make_obligation_entry(20u32, |native_pcc_witness|::OBLIGATION_KIND_PSI_SECTION6_CERTIFICATE, 0u8, 0u32, 0u32, 10u32)];
+            mutable witness_buffer: |dynamic_buffer|::DynamicBuffer<u8> = |test_support|::build_single_function_witness(
+                |native_pcc_witness|::ARCH_AARCH64,
+                |native_pcc_witness|::ABI_DARWIN_AAPCS64,
+                descriptor,
+                @spans[..],
+                @homes[..],
+                @obligations[..],
+                code_slice
+            );
+            baseline_outcome = |verify|::verify_native_body_with_index(@psi_index, code_slice, |dynamic_buffer|::as_slice::<u8>(@witness_buffer));
+            // Corrupt word at offset 65536 -> 0x0000_0000 (udf) + rehash -> MUST REJECT!
+            let mutable_code: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable aarch64_text);
+            |test_support|::write_u32_le_at(mutable_code, 65536u64, 0u32);
+            tampered_outcome = |test_support|::rehash_and_verify(@psi_index, @mutable_code[..], @mutable witness_buffer);
+            |dynamic_buffer|::release::<u8>(move witness_buffer);
+            |dynamic_buffer|::release::<u8>(move aarch64_text);
         }
     };
 
-    |psi|::psi_index_release(move idx);
-
-    machine fill_a64_nops(
-        buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
-        remaining: u64
-    )
-        terminates by remaining
-        reaches |virtual_memory|::OsPageMemory
-    {
-        match remaining > 0u64 {
-            true -> {
-                _ = push_u32_le(buf, 0xd503_201fu32);
-                fill_a64_nops(buf, remaining - 1u64)
-            },
-            false -> {}
-        };
-    }
+    |psi_extract|::psi_index_release(move psi_index);
+    require_true(length_matched);
+    let baseline_report: |verify|::VerificationReport = |test_support|::require_verified_report(baseline_outcome);
+    require_true(baseline_report.verified_instructions == 16386u64);
+    require_true(|test_support|::require_failed_error(tampered_outcome) in |verify|::NativePccError::Aarch64DecodeFailed);
 }
 
 // ============================================================================
@@ -1603,161 +610,123 @@ public machine test_regression_inlined_callee_obligation()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable idx: |psi|::PsiVerificationIndex = build_two_machine_index(true, false);
+    mutable psi_index: |psi_extract|::PsiVerificationIndex = |test_support|::build_two_machine_index(true, false);
     let text: [u8; 7] = [0x48u8, 0x01u8, 0xf7u8, 0x48u8, 0x89u8, 0xf8u8, 0xc3u8];
+    let descriptor: |native_pcc_witness|::FunctionWitnessDescriptor = |test_support|::make_function_descriptor(
+        1u64,
+        0u32,
+        7u32,
+        0u32,
+        0u16,
+        0u32,
+        0u16,
+        0u32,
+        0u32,
+        0u32,
+        0u16
+    );
+    let spans: [|native_pcc_witness|::OpSpan; 2] = [
+        |test_support|::make_op_span(1u32, 0u32, 6u32, |native_pcc_witness|::OP_SPAN_FLAG_BODY_OP),
+        |test_support|::make_op_span(0u32, 6u32, 1u32, |native_pcc_witness|::OP_SPAN_FLAG_RETURN)
+    ];
+    let empty_homes: [|native_pcc_witness|::HomeEntry; 0] = [];
+    let caller_obligation: |native_pcc_witness|::ObligationEntry = |test_support|::make_obligation_entry(
+        1u32,
+        |native_pcc_witness|::OBLIGATION_KIND_CHECKED_PSI_STATIC_DISCHARGE,
+        0u8,
+        0u32,
+        |test_support|::MAX_U32_SENTINEL,
+        1u32
+    );
 
     // Valid: caller obl 1 + inlined callee (machine 2) obl 20 with OBLIGATION_FLAG_INLINED.
-    let good_obls: [|witness|::ObligationEntry; 2] = [
-        |witness|::ObligationEntry {
-            obligation_id: 1u32,
-            kind: |witness|::OBLIGATION_KIND_CHECKED_PSI_STATIC_DISCHARGE,
-            flags: 0u8,
-            owner_machine_id: 0u32,
-            cert_or_trap_offset: MAX_U32_SENTINEL,
-            psi_op_id: 1u32
-        },
-        |witness|::ObligationEntry {
-            obligation_id: 20u32,
-            kind: |witness|::OBLIGATION_KIND_CHECKED_PSI_STATIC_DISCHARGE,
-            flags: |witness|::OBLIGATION_FLAG_INLINED,
-            owner_machine_id: 2u32,
-            cert_or_trap_offset: MAX_U32_SENTINEL,
-            psi_op_id: 0u32
-        }
+    let valid_obligations: [|native_pcc_witness|::ObligationEntry; 2] = [
+        caller_obligation,
+        |test_support|::make_obligation_entry(
+            20u32,
+            |native_pcc_witness|::OBLIGATION_KIND_CHECKED_PSI_STATIC_DISCHARGE,
+            |native_pcc_witness|::OBLIGATION_FLAG_INLINED,
+            2u32,
+            |test_support|::MAX_U32_SENTINEL,
+            0u32
+        )
     ];
-    let res_good: |verify|::VerificationOutcome = run_m1_obls(@idx, @text[..], @good_obls[..]);
+    let valid_outcome: |verify|::VerificationOutcome = |test_support|::verify_single_function_witness(
+        @psi_index,
+        |native_pcc_witness|::ARCH_X86_64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
+        descriptor,
+        @spans[..],
+        @empty_homes[..],
+        @valid_obligations[..],
+        @text[..]
+    );
 
     // Tamper 1: misattribute caller's obl 1 to callee machine 2.
-    let misattr_obls: [|witness|::ObligationEntry; 1] = [|witness|::ObligationEntry { obligation_id: 1u32, kind: |witness|::OBLIGATION_KIND_CHECKED_PSI_STATIC_DISCHARGE, flags: |witness|::OBLIGATION_FLAG_INLINED, owner_machine_id: 2u32, cert_or_trap_offset: MAX_U32_SENTINEL, psi_op_id: 0u32 }];
-    let res_t1: |verify|::VerificationOutcome = run_m1_obls(@idx, @text[..], @misattr_obls[..]);
+    let misattributed_obligations: [|native_pcc_witness|::ObligationEntry; 1] = [|test_support|::make_obligation_entry(1u32, |native_pcc_witness|::OBLIGATION_KIND_CHECKED_PSI_STATIC_DISCHARGE, |native_pcc_witness|::OBLIGATION_FLAG_INLINED, 2u32, |test_support|::MAX_U32_SENTINEL, 0u32)];
+    let misattributed_outcome: |verify|::VerificationOutcome = |test_support|::verify_single_function_witness(
+        @psi_index,
+        |native_pcc_witness|::ARCH_X86_64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
+        descriptor,
+        @spans[..],
+        @empty_homes[..],
+        @misattributed_obligations[..],
+        @text[..]
+    );
 
     // Tamper 2: missing OBLIGATION_FLAG_INLINED on owner_machine_id = 2.
-    let noflag_obls: [|witness|::ObligationEntry; 2] = [
-        good_obls[0u64],
-        |witness|::ObligationEntry {
-            obligation_id: 20u32,
-            kind: |witness|::OBLIGATION_KIND_CHECKED_PSI_STATIC_DISCHARGE,
-            flags: 0u8,
-            owner_machine_id: 2u32,
-            cert_or_trap_offset: MAX_U32_SENTINEL,
-            psi_op_id: 0u32
-        }
+    let missing_flag_obligations: [|native_pcc_witness|::ObligationEntry; 2] = [
+        caller_obligation,
+        |test_support|::make_obligation_entry(
+            20u32,
+            |native_pcc_witness|::OBLIGATION_KIND_CHECKED_PSI_STATIC_DISCHARGE,
+            0u8,
+            2u32,
+            |test_support|::MAX_U32_SENTINEL,
+            0u32
+        )
     ];
-    let res_t2: |verify|::VerificationOutcome = run_m1_obls(@idx, @text[..], @noflag_obls[..]);
+    let missing_flag_outcome: |verify|::VerificationOutcome = |test_support|::verify_single_function_witness(
+        @psi_index,
+        |native_pcc_witness|::ARCH_X86_64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
+        descriptor,
+        @spans[..],
+        @empty_homes[..],
+        @missing_flag_obligations[..],
+        @text[..]
+    );
 
     // Tamper 3: forged inlined obligation ID 99 absent from machine 2.
-    let forged_obls: [|witness|::ObligationEntry; 2] = [
-        good_obls[0u64],
-        |witness|::ObligationEntry {
-            obligation_id: 99u32,
-            kind: |witness|::OBLIGATION_KIND_CHECKED_PSI_STATIC_DISCHARGE,
-            flags: |witness|::OBLIGATION_FLAG_INLINED,
-            owner_machine_id: 2u32,
-            cert_or_trap_offset: MAX_U32_SENTINEL,
-            psi_op_id: 0u32
-        }
+    let forged_obligations: [|native_pcc_witness|::ObligationEntry; 2] = [
+        caller_obligation,
+        |test_support|::make_obligation_entry(
+            99u32,
+            |native_pcc_witness|::OBLIGATION_KIND_CHECKED_PSI_STATIC_DISCHARGE,
+            |native_pcc_witness|::OBLIGATION_FLAG_INLINED,
+            2u32,
+            |test_support|::MAX_U32_SENTINEL,
+            0u32
+        )
     ];
-    let res_t3: |verify|::VerificationOutcome = run_m1_obls(@idx, @text[..], @forged_obls[..]);
+    let forged_outcome: |verify|::VerificationOutcome = |test_support|::verify_single_function_witness(
+        @psi_index,
+        |native_pcc_witness|::ARCH_X86_64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
+        descriptor,
+        @spans[..],
+        @empty_homes[..],
+        @forged_obligations[..],
+        @text[..]
+    );
 
-    |psi|::psi_index_release(move idx);
-    match res_good {
-        |verify|::VerificationOutcome::Ok { report } -> {
-            require_ok(report.verified_obligations == 2u64);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match res_t1 {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::ObligationUnknownInPsi);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match res_t2 {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::ObligationUnknownInPsi);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match res_t3 {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::ObligationUnknownInPsi);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-
-    machine run_m1_obls(
-        p_idx: @|psi|::PsiVerificationIndex,
-        code: @[u8],
-        obls: @[|witness|::ObligationEntry]
-    ) -> |verify|::VerificationOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-    {
-        let result: |verify|::VerificationOutcome = match |witness|::witness_builder_create(
-                |witness|::ARCH_X86_64,
-                |witness|::ABI_SYSV_AMD64,
-                143u16,
-                test_fingerprint()
-            ) {
-            |witness|::WitnessBuilderCreateOutcome::Failed { error as _ } -> {
-                crash Trap;
-            },
-            |witness|::WitnessBuilderCreateOutcome::Ok { builder as raw_b } -> {
-                mutable b: |witness|::WitnessBuilder = move raw_b;
-                let desc: |witness|::FunctionWitnessDescriptor = |witness|::FunctionWitnessDescriptor {
-                    machine_id: 1u64,
-                    section_offset: 0u32,
-                    code_byte_count: 7u32,
-                    prologue_len: 0u32,
-                    epilogue_count: 0u16,
-                    committed_frame_bytes: 0u32,
-                    red_zone_bytes: 0u16,
-                    stack_probe_touches: 0u32,
-                    callee_saved_gpr_mask: 0u32,
-                    callee_saved_vec_mask: 0u32,
-                    function_flags: 0u16
-                };
-                let spans: [|witness|::OpSpan; 2] = [
-                    |witness|::OpSpan {
-                        psi_op_id: 1u32,
-                        code_offset: 0u32,
-                        code_len: 6u32,
-                        flags: |witness|::OP_SPAN_FLAG_BODY_OP
-                    },
-                    |witness|::OpSpan {
-                        psi_op_id: 0u32,
-                        code_offset: 6u32,
-                        code_len: 1u32,
-                        flags: |witness|::OP_SPAN_FLAG_RETURN
-                    }
-                ];
-                let empty_homes: [|witness|::HomeEntry; 0] = [];
-                _ = |witness|::witness_builder_push_function(@mutable b, desc, @spans[..], @empty_homes[..], obls);
-                match |witness|::witness_builder_finish(@b, code) {
-                    |witness|::WitnessFinishOutcome::Failed { error as _ } -> {
-                        |witness|::witness_builder_release(move b);
-                        crash Trap;
-                    },
-                    |witness|::WitnessFinishOutcome::Ok { bytes as raw_w } -> {
-                        |witness|::witness_builder_release(move b);
-                        mutable wit: |dynamic_buffer|::DynamicBuffer<u8> = move raw_w;
-                        let out: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(p_idx, code, |dynamic_buffer|::as_slice::<u8>(@wit));
-                        |dynamic_buffer|::release::<u8>(move wit);
-                        out
-                    }
-                }
-            }
-        };
-        result
-    }
+    |psi_extract|::psi_index_release(move psi_index);
+    let valid_report: |verify|::VerificationReport = |test_support|::require_verified_report(valid_outcome);
+    require_true(valid_report.verified_obligations == 2u64);
+    require_true(|test_support|::require_failed_error(misattributed_outcome) in |verify|::NativePccError::ObligationUnknownInPsi);
+    require_true(|test_support|::require_failed_error(missing_flag_outcome) in |verify|::NativePccError::ObligationUnknownInPsi);
+    require_true(|test_support|::require_failed_error(forged_outcome) in |verify|::NativePccError::ObligationUnknownInPsi);
 }
 
 // ============================================================================
@@ -1769,378 +738,145 @@ public machine test_regression_aarch64_large_probe_prologue_and_cpu_probe_stub()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable idx: |psi|::PsiVerificationIndex = build_two_machine_index(true, false);
+    mutable psi_index: |psi_extract|::PsiVerificationIndex = |test_support|::build_two_machine_index(true, false);
+    let empty_homes: [|native_pcc_witness|::HomeEntry; 0] = [];
+    let empty_obligations: [|native_pcc_witness|::ObligationEntry; 0] = [];
 
     // Part A: 8,192 x 16 KiB stack probes = 65,536-byte prologue (exact u16 overflow boundary).
+    mutable probe_baseline_outcome: |verify|::VerificationOutcome = |verify|::VerificationOutcome::Failed { error: |verify|::NativePccError::AllocationFailed };
+    mutable probe_tampered_outcome: |verify|::VerificationOutcome = |verify|::VerificationOutcome::Failed { error: |verify|::NativePccError::AllocationFailed };
     match |dynamic_buffer|::allocate::<u8>(65600u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
-            |psi|::psi_index_release(move idx);
+            |psi_extract|::psi_index_release(move psi_index);
             crash Trap;
         },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_t } -> {
-            mutable text: |dynamic_buffer|::DynamicBuffer<u8> = move raw_t;
-            emit_probes(@mutable text, 8192u64);
-            let pro_len: u32 = match text.length == 65536u64 {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_text } -> {
+            mutable text: |dynamic_buffer|::DynamicBuffer<u8> = move raw_text;
+            |test_support|::emit_aarch64_stack_probes(@mutable text, 8192u64);
+            let prologue_length: u32 = match text.length == 65536u64 {
                 true -> 65536u32,
                 false -> {
+                    |dynamic_buffer|::release::<u8>(move text);
+                    |psi_extract|::psi_index_release(move psi_index);
                     crash Trap;
                 }
             };
-            let epi_off: u32 = pro_len;
-            emit_add_sp_max(@mutable text, 8u64);
-            _ = push_u32_le(@mutable text, 0x9140_23ffu32); // add sp, sp, #8, lsl #12 (32,768)
-            let ret_off: u32 = match text.length >= 65536u64 && text.length <= 100000u64 {
+            let epilogue_offset: u32 = prologue_length;
+            |test_support|::fill_repeated_u32_le(@mutable text, 0x917f_ffffu32, 8u64); // add sp, sp, #4095, lsl #12
+            _ = |test_support|::push_u32_le(@mutable text, 0x9140_23ffu32); // add sp, sp, #8, lsl #12 (32,768)
+            let return_offset: u32 = match text.length >= 65536u64 && text.length <= 100000u64 {
                 true -> text.length as u32,
                 false -> {
+                    |dynamic_buffer|::release::<u8>(move text);
+                    |psi_extract|::psi_index_release(move psi_index);
                     crash Trap;
                 }
             };
-            let epi_len: u32 = ret_off -| epi_off;
-            _ = push_u32_le(@mutable text, 0xd65f_03c0u32); // ret
-            let code_len_u32: u32 = match text.length <= 100000u64 {
+            let epilogue_length: u32 = return_offset -| epilogue_offset;
+            _ = |test_support|::push_u32_le(@mutable text, 0xd65f_03c0u32); // ret
+            let code_length_u32: u32 = match text.length <= 100000u64 {
                 true -> text.length as u32,
                 false -> {
+                    |dynamic_buffer|::release::<u8>(move text);
+                    |psi_extract|::psi_index_release(move psi_index);
                     crash Trap;
                 }
             };
             let code_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@text);
-            match |witness|::witness_builder_create(|witness|::ARCH_AARCH64, |witness|::ABI_DARWIN_AAPCS64, 143u16, test_fingerprint()) {
-                |witness|::WitnessBuilderCreateOutcome::Failed { error as _ } -> {
-                    |dynamic_buffer|::release::<u8>(move text);
-                    |psi|::psi_index_release(move idx);
-                    crash Trap;
-                },
-                |witness|::WitnessBuilderCreateOutcome::Ok { builder as raw_b } -> {
-                    mutable b: |witness|::WitnessBuilder = move raw_b;
-                    let desc: |witness|::FunctionWitnessDescriptor = |witness|::FunctionWitnessDescriptor {
-                        machine_id: 2u64,
-                        section_offset: 0u32,
-                        code_byte_count: code_len_u32,
-                        prologue_len: pro_len,
-                        epilogue_count: 1u16,
-                        committed_frame_bytes: 134217728u32,
-                        red_zone_bytes: 0u16,
-                        stack_probe_touches: 8192u32,
-                        callee_saved_gpr_mask: 0u32,
-                        callee_saved_vec_mask: 0u32,
-                        function_flags: 0u16
-                    };
-                    let spans: [|witness|::OpSpan; 3] = [
-                        |witness|::OpSpan {
-                            psi_op_id: 0u32,
-                            code_offset: 0u32,
-                            code_len: pro_len,
-                            flags: |witness|::OP_SPAN_FLAG_PROLOGUE
-                        },
-                        |witness|::OpSpan {
-                            psi_op_id: 0u32,
-                            code_offset: epi_off,
-                            code_len: epi_len,
-                            flags: |witness|::OP_SPAN_FLAG_EPILOGUE
-                        },
-                        |witness|::OpSpan {
-                            psi_op_id: 0u32,
-                            code_offset: ret_off,
-                            code_len: 4u32,
-                            flags: |witness|::OP_SPAN_FLAG_RETURN
-                        }
-                    ];
-                    let empty_h: [|witness|::HomeEntry; 0] = [];
-                    let empty_o: [|witness|::ObligationEntry; 0] = [];
-                    _ = |witness|::witness_builder_push_function(@mutable b, desc, @spans[..], @empty_h[..], @empty_o[..]);
-                    match |witness|::witness_builder_finish(@b, code_slice) {
-                        |witness|::WitnessFinishOutcome::Failed { error as _ } -> {
-                            |witness|::witness_builder_release(move b);
-                            |dynamic_buffer|::release::<u8>(move text);
-                            |psi|::psi_index_release(move idx);
-                            crash Trap;
-                        },
-                        |witness|::WitnessFinishOutcome::Ok { bytes as raw_w } -> {
-                            |witness|::witness_builder_release(move b);
-                            mutable wit: |dynamic_buffer|::DynamicBuffer<u8> = move raw_w;
-                            let res_ok: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
-                                @idx,
-                                code_slice,
-                                |dynamic_buffer|::as_slice::<u8>(@wit)
-                            );
-                            // Tamper: drop last stack probe at [65532..65536] -> nop + rehash -> StackProbeMissing(8192, 8191).
-                            let mut_code: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable text);
-                            write_u32_le_at(mut_code, 65532u64, 0xd503_201fu32);
-                            _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit), @mut_code[..]);
-                            let res_bad: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
-                                @idx,
-                                @mut_code[..],
-                                |dynamic_buffer|::as_slice::<u8>(@wit)
-                            );
-                            |dynamic_buffer|::release::<u8>(move wit);
-                            |dynamic_buffer|::release::<u8>(move text);
-                            require_ok(res_ok in |verify|::VerificationOutcome::Ok);
-                            match res_bad {
-                                |verify|::VerificationOutcome::Failed { error } -> {
-                                    require_ok(error in |verify|::NativePccError::StackProbeMissing);
-                                },
-                                _ -> {
-                                    |psi|::psi_index_release(move idx);
-                                    crash Trap;
-                                }
-                            };
-                        }
-                    };
-                }
-            };
+            let probe_descriptor: |native_pcc_witness|::FunctionWitnessDescriptor = |test_support|::make_function_descriptor(
+                2u64,
+                0u32,
+                code_length_u32,
+                prologue_length,
+                1u16,
+                134217728u32,
+                0u16,
+                8192u32,
+                0u32,
+                0u32,
+                0u16
+            );
+            let probe_spans: [|native_pcc_witness|::OpSpan; 3] = [
+                |test_support|::make_op_span(0u32, 0u32, prologue_length, |native_pcc_witness|::OP_SPAN_FLAG_PROLOGUE),
+                |test_support|::make_op_span(0u32, epilogue_offset, epilogue_length, |native_pcc_witness|::OP_SPAN_FLAG_EPILOGUE),
+                |test_support|::make_op_span(0u32, return_offset, 4u32, |native_pcc_witness|::OP_SPAN_FLAG_RETURN)
+            ];
+            mutable probe_witness: |dynamic_buffer|::DynamicBuffer<u8> = |test_support|::build_single_function_witness(
+                |native_pcc_witness|::ARCH_AARCH64,
+                |native_pcc_witness|::ABI_DARWIN_AAPCS64,
+                probe_descriptor,
+                @probe_spans[..],
+                @empty_homes[..],
+                @empty_obligations[..],
+                code_slice
+            );
+            probe_baseline_outcome = |verify|::verify_native_body_with_index(@psi_index, code_slice, |dynamic_buffer|::as_slice::<u8>(@probe_witness));
+            // Tamper: drop last stack probe at [65532..65536] -> nop + rehash -> StackProbeMissing(8192, 8191).
+            let mutable_code: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable text);
+            |test_support|::write_u32_le_at(mutable_code, 65532u64, 0xd503_201fu32);
+            probe_tampered_outcome = |test_support|::rehash_and_verify(@psi_index, @mutable_code[..], @mutable probe_witness);
+            |dynamic_buffer|::release::<u8>(move probe_witness);
+            |dynamic_buffer|::release::<u8>(move text);
         }
     };
 
     // Part B: 352-byte hosted AArch64 Mach-O CpuFeatureProbe stub + tampers.
     mutable stub: [u8; 356];
-    let branch_end: u64 = build_a64_cpu_probe_stub(@mutable stub[..]);
-    write_u32_le_at(@mutable stub[..], 352u64, 0xd65f_03c0u32); // ret at +352
-    match |witness|::witness_builder_create(|witness|::ARCH_AARCH64, |witness|::ABI_DARWIN_AAPCS64, 143u16, test_fingerprint()) {
-        |witness|::WitnessBuilderCreateOutcome::Failed { error as _ } -> {
-            |psi|::psi_index_release(move idx);
-            crash Trap;
-        },
-        |witness|::WitnessBuilderCreateOutcome::Ok { builder as raw_b } -> {
-            mutable b: |witness|::WitnessBuilder = move raw_b;
-            let desc: |witness|::FunctionWitnessDescriptor = |witness|::FunctionWitnessDescriptor {
-                machine_id: 2u64,
-                section_offset: 0u32,
-                code_byte_count: 356u32,
-                prologue_len: 0u32,
-                epilogue_count: 0u16,
-                committed_frame_bytes: 0u32,
-                red_zone_bytes: 0u16,
-                stack_probe_touches: 0u32,
-                callee_saved_gpr_mask: 0u32,
-                callee_saved_vec_mask: 0u32,
-                function_flags: 0u16
-            };
-            let spans: [|witness|::OpSpan; 2] = [
-                |witness|::OpSpan {
-                    psi_op_id: 0u32,
-                    code_offset: 0u32,
-                    code_len: 352u32,
-                    flags: |witness|::OP_SPAN_FLAG_CONTROL
-                },
-                |witness|::OpSpan {
-                    psi_op_id: 0u32,
-                    code_offset: 352u32,
-                    code_len: 4u32,
-                    flags: |witness|::OP_SPAN_FLAG_RETURN
-                }
-            ];
-            let empty_h: [|witness|::HomeEntry; 0] = [];
-            let empty_o: [|witness|::ObligationEntry; 0] = [];
-            _ = |witness|::witness_builder_push_function(@mutable b, desc, @spans[..], @empty_h[..], @empty_o[..]);
-            match |witness|::witness_builder_finish(@b, @stub[..]) {
-                |witness|::WitnessFinishOutcome::Failed { error as _ } -> {
-                    |witness|::witness_builder_release(move b);
-                    |psi|::psi_index_release(move idx);
-                    crash Trap;
-                },
-                |witness|::WitnessFinishOutcome::Ok { bytes as raw_w } -> {
-                    |witness|::witness_builder_release(move b);
-                    mutable wit: |dynamic_buffer|::DynamicBuffer<u8> = move raw_w;
-                    let res_ok: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @stub[..], |dynamic_buffer|::as_slice::<u8>(@wit));
-                    // Tamper 1: corrupt Darwin sysctl literal pool string + rehash -> Aarch64DecodeFailed.
-                    let saved_ch: u8 = stub[320u64];
-                    stub[320u64] = 88u8; // 'X'
-                    _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit), @stub[..]);
-                    let res_t1: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @stub[..], |dynamic_buffer|::as_slice::<u8>(@wit));
-                    stub[320u64] = saved_ch;
-                    // Tamper 2: inject gadget into zero padding after `b +end` + rehash -> Aarch64DecodeFailed.
-                    write_u32_le_at(@mutable stub[..], branch_end, 0xd503_201fu32);
-                    _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit), @stub[..]);
-                    let res_t2: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @stub[..], |dynamic_buffer|::as_slice::<u8>(@wit));
-                    write_u32_le_at(@mutable stub[..], branch_end, 0u32);
-                    // Tamper 3: remove `add sp, sp, #688` + rehash -> Aarch64DecodeFailed.
-                    write_u32_le_at(@mutable stub[..], branch_end -| 8u64, 0xd503_201fu32);
-                    _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit), @stub[..]);
-                    let res_t3: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @stub[..], |dynamic_buffer|::as_slice::<u8>(@wit));
+    let branch_end: u64 = |test_support|::build_aarch64_cpu_probe_stub(@mutable stub[..]);
+    |test_support|::write_u32_le_at(@mutable stub[..], 352u64, 0xd65f_03c0u32); // ret at +352
+    let stub_descriptor: |native_pcc_witness|::FunctionWitnessDescriptor = |test_support|::make_function_descriptor(
+        2u64,
+        0u32,
+        356u32,
+        0u32,
+        0u16,
+        0u32,
+        0u16,
+        0u32,
+        0u32,
+        0u32,
+        0u16
+    );
+    let stub_spans: [|native_pcc_witness|::OpSpan; 2] = [
+        |test_support|::make_op_span(0u32, 0u32, 352u32, |native_pcc_witness|::OP_SPAN_FLAG_CONTROL),
+        |test_support|::make_op_span(0u32, 352u32, 4u32, |native_pcc_witness|::OP_SPAN_FLAG_RETURN)
+    ];
+    mutable stub_witness: |dynamic_buffer|::DynamicBuffer<u8> = |test_support|::build_single_function_witness(
+        |native_pcc_witness|::ARCH_AARCH64,
+        |native_pcc_witness|::ABI_DARWIN_AAPCS64,
+        stub_descriptor,
+        @stub_spans[..],
+        @empty_homes[..],
+        @empty_obligations[..],
+        @stub[..]
+    );
+    let stub_baseline_outcome: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
+        @psi_index,
+        @stub[..],
+        |dynamic_buffer|::as_slice::<u8>(@stub_witness)
+    );
+    // Tamper 1: corrupt Darwin sysctl literal pool string + rehash -> Aarch64DecodeFailed.
+    let saved_sysctl_byte: u8 = stub[320u64];
+    stub[320u64] = 88u8; // 'X'
+    let corrupt_sysctl_outcome: |verify|::VerificationOutcome = |test_support|::rehash_and_verify(@psi_index, @stub[..], @mutable stub_witness);
+    stub[320u64] = saved_sysctl_byte;
+    // Tamper 2: inject gadget into zero padding after `b +end` + rehash -> Aarch64DecodeFailed.
+    |test_support|::write_u32_le_at(@mutable stub[..], branch_end, 0xd503_201fu32);
+    let padding_gadget_outcome: |verify|::VerificationOutcome = |test_support|::rehash_and_verify(@psi_index, @stub[..], @mutable stub_witness);
+    |test_support|::write_u32_le_at(@mutable stub[..], branch_end, 0u32);
+    // Tamper 3: remove `add sp, sp, #688` + rehash -> Aarch64DecodeFailed.
+    |test_support|::write_u32_le_at(@mutable stub[..], branch_end -| 8u64, 0xd503_201fu32);
+    let removed_add_sp_outcome: |verify|::VerificationOutcome = |test_support|::rehash_and_verify(@psi_index, @stub[..], @mutable stub_witness);
 
-                    |dynamic_buffer|::release::<u8>(move wit);
-                    |psi|::psi_index_release(move idx);
-                    require_ok(res_ok in |verify|::VerificationOutcome::Ok);
-                    match res_t1 {
-                        |verify|::VerificationOutcome::Failed { error } -> {
-                            require_ok(error in |verify|::NativePccError::Aarch64DecodeFailed);
-                        },
-                        _ -> {
-                            crash Trap;
-                        }
-                    };
-                    match res_t2 {
-                        |verify|::VerificationOutcome::Failed { error } -> {
-                            require_ok(error in |verify|::NativePccError::Aarch64DecodeFailed);
-                        },
-                        _ -> {
-                            crash Trap;
-                        }
-                    };
-                    match res_t3 {
-                        |verify|::VerificationOutcome::Failed { error } -> {
-                            require_ok(error in |verify|::NativePccError::Aarch64DecodeFailed);
-                        },
-                        _ -> {
-                            crash Trap;
-                        }
-                    };
-                }
-            };
-        }
-    };
+    |dynamic_buffer|::release::<u8>(move stub_witness);
+    |psi_extract|::psi_index_release(move psi_index);
 
-    machine emit_probes(
-        buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
-        remaining: u64
-    )
-        terminates by remaining
-        reaches |virtual_memory|::OsPageMemory
-    {
-        match remaining > 0u64 {
-            true -> {
-                _ = push_u32_le(buf, 0xd140_13ffu32); // sub sp, sp, #4, lsl #12
-                _ = push_u32_le(buf, 0xf940_03ffu32); // ldr xzr, [sp]
-                emit_probes(buf, remaining - 1u64)
-            },
-            false -> {}
-        };
-    }
-
-    machine emit_add_sp_max(
-        buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
-        remaining: u64
-    )
-        terminates by remaining
-        reaches |virtual_memory|::OsPageMemory
-    {
-        match remaining > 0u64 {
-            true -> {
-                _ = push_u32_le(buf, 0x917f_ffffu32); // add sp, sp, #4095, lsl #12
-                emit_add_sp_max(buf, remaining - 1u64)
-            },
-            false -> {}
-        };
-    }
-
-    machine build_a64_cpu_probe_stub(
-        buf: @mutable [u8]
-    ) -> u64
-        requires buf.length >= 352u64
-        reaches none
-    {
-        mutable word_idx: u64 = 0u64;
-        // 0: sub sp, sp, #688
-        write_u32_le_at(buf, word_idx *% 4u64, 0xd10a_c3ffu32);
-        word_idx = word_idx +% 1u64;
-        // 1..10: save x0..x17
-        write_pair_seq(buf, @mutable word_idx, 0xa900_0000u32, 0u32, 18u32, 0u32);
-        // 10: mrs x9, nzcv; 11: stp x30, x9, [sp, #144]
-        write_u32_le_at(buf, word_idx *% 4u64, 0xd53b_4209u32);
-        word_idx = word_idx +% 1u64;
-        write_u32_le_at(buf, word_idx *% 4u64, 0xa909_27feu32);
-        word_idx = word_idx +% 1u64;
-        // 12..28: save q0..q31
-        write_pair_seq(buf, @mutable word_idx, 0xad00_0000u32, 0u32, 32u32, 10u32);
-        // 28..36: adr + setup + nops to word 36 (offset 144)
-        let adr_delta: u32 = 80u32 -% ((word_idx & 255u64) as u32);
-        write_u32_le_at(buf, word_idx *% 4u64, 0x1000_0000u32 | (adr_delta <<% 5u32));
-        word_idx = word_idx +% 1u64;
-        write_u32_le_at(buf, word_idx *% 4u64, 0x9100_03e1u32 | (672u32 <<% 10u32));
-        word_idx = word_idx +% 1u64;
-        write_u32_le_at(buf, word_idx *% 4u64, 0x9100_03e2u32 | (680u32 <<% 10u32));
-        word_idx = word_idx +% 1u64;
-        write_u32_le_at(buf, word_idx *% 4u64, 0xd280_0089u32);
-        word_idx = word_idx +% 1u64;
-        write_u32_le_at(buf, word_idx *% 4u64, 0xf900_0049u32);
-        word_idx = word_idx +% 1u64;
-        write_u32_le_at(buf, word_idx *% 4u64, 0xf900_003fu32);
-        word_idx = word_idx +% 1u64;
-        write_u32_le_at(buf, word_idx *% 4u64, 0xd280_0003u32);
-        word_idx = word_idx +% 1u64;
-        write_u32_le_at(buf, word_idx *% 4u64, 0xd280_0004u32);
-        word_idx = word_idx +% 1u64;
-        // 36 (offset 144): bl <probe>
-        write_u32_le_at(buf, word_idx *% 4u64, 0x9400_0000u32);
-        word_idx = word_idx +% 1u64;
-        // 37..43: check result
-        write_u32_le_at(buf, word_idx *% 4u64, 0x7100_001fu32);
-        word_idx = word_idx +% 1u64;
-        write_u32_le_at(buf, word_idx *% 4u64, 0xb940_03e9u32 | (168u32 <<% 10u32));
-        word_idx = word_idx +% 1u64;
-        write_u32_le_at(buf, word_idx *% 4u64, 0x1a9f_0120u32);
-        word_idx = word_idx +% 1u64;
-        write_u32_le_at(buf, word_idx *% 4u64, 0x7100_001fu32);
-        word_idx = word_idx +% 1u64;
-        write_u32_le_at(buf, word_idx *% 4u64, 0x1a9f_07e0u32);
-        word_idx = word_idx +% 1u64;
-        write_u32_le_at(buf, word_idx *% 4u64, 0xf900_03e0u32 | (84u32 <<% 10u32));
-        word_idx = word_idx +% 1u64;
-        // 43..59: restore q0..q31
-        write_pair_seq(buf, @mutable word_idx, 0xad40_0000u32, 0u32, 32u32, 10u32);
-        // 59: ldp x30, x9, [sp, #144]; 60: msr nzcv, x9
-        write_u32_le_at(buf, word_idx *% 4u64, 0xa949_27feu32);
-        word_idx = word_idx +% 1u64;
-        write_u32_le_at(buf, word_idx *% 4u64, 0xd51b_4209u32);
-        word_idx = word_idx +% 1u64;
-        // 61..70: restore x0..x17
-        write_pair_seq(buf, @mutable word_idx, 0xa940_0000u32, 0u32, 18u32, 0u32);
-        // 70: ldr x0, [sp, #672]; 71: add sp, sp, #688; 72: b +end (word 88)
-        write_u32_le_at(buf, word_idx *% 4u64, 0xf940_03e0u32 | (84u32 <<% 10u32));
-        word_idx = word_idx +% 1u64;
-        write_u32_le_at(buf, word_idx *% 4u64, 0x910a_c3ffu32);
-        word_idx = word_idx +% 1u64;
-        let b_words: u32 = 88u32 -% ((word_idx & 255u64) as u32);
-        write_u32_le_at(buf, word_idx *% 4u64, 0x1400_0000u32 | b_words);
-        word_idx = word_idx +% 1u64;
-        // Write Darwin sysctl key at offset 320
-        let key: @[u8] = "hw.optional.arm.FEAT_SVE";
-        copy_key(key, buf, 320u64, 0u64);
-        word_idx *% 4u64
-    }
-
-    machine write_pair_seq(
-        buf: @mutable [u8],
-        word_idx: @mutable u64,
-        base: u32,
-        first: u32,
-        limit: u32,
-        off_bias: u32
-    )
-        requires first <= limit && buf.length >= 352u64
-        terminates by limit - first
-        reaches none
-    {
-        match limit - first >= 2u32 && $word_idx < 80u64 {
-            true -> {
-                let off: u32 = off_bias +% first;
-                let word: u32 = base | (off <<% 15u32) | ((first +% 1u32) <<% 10u32) | (31u32 <<% 5u32) | first;
-                write_u32_le_at(buf, $word_idx *% 4u64, word);
-                $word_idx = $word_idx +% 1u64;
-                write_pair_seq(buf, word_idx, base, first + 2u32, limit, off_bias)
-            },
-            false -> {}
-        };
-    }
-
-    machine copy_key(
-        key: @[u8],
-        buf: @mutable [u8],
-        dst_base: u64,
-        pos: u64
-    )
-        requires pos <= key.length && dst_base <= buf.length && buf.length - dst_base >= key.length
-        terminates by key.length - pos
-        reaches none
-    {
-        match pos < key.length {
-            true -> {
-                buf[dst_base + pos] = key[pos];
-                copy_key(key, buf, dst_base, pos + 1u64)
-            },
-            false -> {}
-        };
-    }
+    require_true(probe_baseline_outcome in |verify|::VerificationOutcome::Ok);
+    require_true(|test_support|::require_failed_error(probe_tampered_outcome) in |verify|::NativePccError::StackProbeMissing);
+    require_true(stub_baseline_outcome in |verify|::VerificationOutcome::Ok);
+    require_true(|test_support|::require_failed_error(corrupt_sysctl_outcome) in |verify|::NativePccError::Aarch64DecodeFailed);
+    require_true(|test_support|::require_failed_error(padding_gadget_outcome) in |verify|::NativePccError::Aarch64DecodeFailed);
+    require_true(|test_support|::require_failed_error(removed_add_sp_outcome) in |verify|::NativePccError::Aarch64DecodeFailed);
 }
 
 // ============================================================================
@@ -2152,149 +888,85 @@ public machine test_linux_exit_group_post_epilogue()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable idx: |psi|::PsiVerificationIndex = build_two_machine_index(true, false);
+    mutable psi_index: |psi_extract|::PsiVerificationIndex = |test_support|::build_two_machine_index(true, false);
     // [0..5]   53 48 83 ec 10         push rbx; sub rsp, 16 (prologue)
     // [5..8]   48 89 f8               mov rax, rdi (op 10)
     // [8..13]  48 83 c4 10 5b         add rsp, 16; pop rbx (epilogue)
     // [13..24] 89 c7 b8 e7 00 00 00 0f 05 0f 0b  mov edi, eax; mov eax, 231; syscall; ud2
-    let text: [u8; 24] = [
+    let valid_text: [u8; 24] = [
         0x53u8, 0x48u8, 0x83u8, 0xecu8, 0x10u8, 0x48u8, 0x89u8, 0xf8u8, 0x48u8, 0x83u8, 0xc4u8, 0x10u8, 0x5bu8, 0x89u8, 0xc7u8, 0xb8u8, 0xe7u8, 0x00u8, 0x00u8,
         0x00u8, 0x0fu8, 0x05u8, 0x0fu8, 0x0bu8
     ];
-    let good_spans: [|witness|::OpSpan; 4] = [
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 0u32,
-            code_len: 5u32,
-            flags: |witness|::OP_SPAN_FLAG_PROLOGUE
-        },
-        |witness|::OpSpan {
-            psi_op_id: 10u32,
-            code_offset: 5u32,
-            code_len: 3u32,
-            flags: |witness|::OP_SPAN_FLAG_BODY_OP
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 8u32,
-            code_len: 5u32,
-            flags: |witness|::OP_SPAN_FLAG_EPILOGUE
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 13u32,
-            code_len: 11u32,
-            flags: |witness|::OP_SPAN_FLAG_CONTROL | |witness|::OP_SPAN_FLAG_TRAP
-        }
+    let valid_spans: [|native_pcc_witness|::OpSpan; 4] = [
+        |test_support|::make_op_span(0u32, 0u32, 5u32, |native_pcc_witness|::OP_SPAN_FLAG_PROLOGUE),
+        |test_support|::make_op_span(10u32, 5u32, 3u32, |native_pcc_witness|::OP_SPAN_FLAG_BODY_OP),
+        |test_support|::make_op_span(0u32, 8u32, 5u32, |native_pcc_witness|::OP_SPAN_FLAG_EPILOGUE),
+        |test_support|::make_op_span(0u32, 13u32, 11u32, |native_pcc_witness|::OP_SPAN_FLAG_CONTROL | |native_pcc_witness|::OP_SPAN_FLAG_TRAP)
     ];
     // Bad text: epilogue followed by `nop; ret` (arbitrary instruction after epilogue -> MUST REJECT).
-    let bad_text: [u8; 15] = [
+    let stray_body_text: [u8; 15] = [
         0x53u8, 0x48u8, 0x83u8, 0xecu8, 0x10u8, 0x48u8, 0x89u8, 0xf8u8, 0x48u8, 0x83u8, 0xc4u8, 0x10u8, 0x5bu8, 0x90u8, 0xc3u8
     ];
-    let bad_spans: [|witness|::OpSpan; 5] = [
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 0u32,
-            code_len: 5u32,
-            flags: |witness|::OP_SPAN_FLAG_PROLOGUE
-        },
-        |witness|::OpSpan {
-            psi_op_id: 10u32,
-            code_offset: 5u32,
-            code_len: 3u32,
-            flags: |witness|::OP_SPAN_FLAG_BODY_OP
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 8u32,
-            code_len: 5u32,
-            flags: |witness|::OP_SPAN_FLAG_EPILOGUE
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 13u32,
-            code_len: 1u32,
-            flags: |witness|::OP_SPAN_FLAG_CONTROL
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 14u32,
-            code_len: 1u32,
-            flags: |witness|::OP_SPAN_FLAG_RETURN
-        }
+    let stray_body_spans: [|native_pcc_witness|::OpSpan; 5] = [
+        |test_support|::make_op_span(0u32, 0u32, 5u32, |native_pcc_witness|::OP_SPAN_FLAG_PROLOGUE),
+        |test_support|::make_op_span(10u32, 5u32, 3u32, |native_pcc_witness|::OP_SPAN_FLAG_BODY_OP),
+        |test_support|::make_op_span(0u32, 8u32, 5u32, |native_pcc_witness|::OP_SPAN_FLAG_EPILOGUE),
+        |test_support|::make_op_span(0u32, 13u32, 1u32, |native_pcc_witness|::OP_SPAN_FLAG_CONTROL),
+        |test_support|::make_op_span(0u32, 14u32, 1u32, |native_pcc_witness|::OP_SPAN_FLAG_RETURN)
     ];
+    let empty_homes: [|native_pcc_witness|::HomeEntry; 0] = [];
+    let obligations: [|native_pcc_witness|::ObligationEntry; 1] = [|test_support|::make_obligation_entry(20u32, |native_pcc_witness|::OBLIGATION_KIND_PSI_SECTION6_CERTIFICATE, 0u8, 0u32, 0u32, 10u32)];
 
-    let res_good: |verify|::VerificationOutcome = verify_exit_case(@idx, @text[..], @good_spans[..]);
-    let res_bad: |verify|::VerificationOutcome = verify_exit_case(@idx, @bad_text[..], @bad_spans[..]);
-    |psi|::psi_index_release(move idx);
-    require_ok(res_good in |verify|::VerificationOutcome::Ok);
-    match res_bad {
-        |verify|::VerificationOutcome::Failed { error } -> {
-            require_ok(error in |verify|::NativePccError::EpilogueInvariantViolation);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
+    let valid_descriptor: |native_pcc_witness|::FunctionWitnessDescriptor = |test_support|::make_function_descriptor(
+        2u64,
+        0u32,
+        |test_support|::code_length_as_u32(@valid_text[..]),
+        5u32,
+        1u16,
+        24u32,
+        0u16,
+        0u32,
+        8u32,
+        0u32,
+        0u16
+    );
+    let valid_outcome: |verify|::VerificationOutcome = |test_support|::verify_single_function_witness(
+        @psi_index,
+        |native_pcc_witness|::ARCH_X86_64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
+        valid_descriptor,
+        @valid_spans[..],
+        @empty_homes[..],
+        @obligations[..],
+        @valid_text[..]
+    );
+    let stray_descriptor: |native_pcc_witness|::FunctionWitnessDescriptor = |test_support|::make_function_descriptor(
+        2u64,
+        0u32,
+        |test_support|::code_length_as_u32(@stray_body_text[..]),
+        5u32,
+        1u16,
+        24u32,
+        0u16,
+        0u32,
+        8u32,
+        0u32,
+        0u16
+    );
+    let stray_body_outcome: |verify|::VerificationOutcome = |test_support|::verify_single_function_witness(
+        @psi_index,
+        |native_pcc_witness|::ARCH_X86_64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
+        stray_descriptor,
+        @stray_body_spans[..],
+        @empty_homes[..],
+        @obligations[..],
+        @stray_body_text[..]
+    );
 
-    machine verify_exit_case(
-        p_idx: @|psi|::PsiVerificationIndex,
-        code: @[u8],
-        spans: @[|witness|::OpSpan]
-    ) -> |verify|::VerificationOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-    {
-        let result: |verify|::VerificationOutcome = match |witness|::witness_builder_create(
-                |witness|::ARCH_X86_64,
-                |witness|::ABI_SYSV_AMD64,
-                143u16,
-                test_fingerprint()
-            ) {
-            |witness|::WitnessBuilderCreateOutcome::Failed { error as _ } -> {
-                crash Trap;
-            },
-            |witness|::WitnessBuilderCreateOutcome::Ok { builder as raw_b } -> {
-                mutable b: |witness|::WitnessBuilder = move raw_b;
-                let code_len_u32: u32 = match code.length <= 4294967295u64 {
-                    true -> code.length as u32,
-                    false -> {
-                        crash Trap;
-                    }
-                };
-                let desc: |witness|::FunctionWitnessDescriptor = |witness|::FunctionWitnessDescriptor {
-                    machine_id: 2u64,
-                    section_offset: 0u32,
-                    code_byte_count: code_len_u32,
-                    prologue_len: 5u32,
-                    epilogue_count: 1u16,
-                    committed_frame_bytes: 24u32,
-                    red_zone_bytes: 0u16,
-                    stack_probe_touches: 0u32,
-                    callee_saved_gpr_mask: 8u32,
-                    callee_saved_vec_mask: 0u32,
-                    function_flags: 0u16
-                };
-                let empty_h: [|witness|::HomeEntry; 0] = [];
-                let obls: [|witness|::ObligationEntry; 1] = [|witness|::ObligationEntry { obligation_id: 20u32, kind: |witness|::OBLIGATION_KIND_PSI_SECTION6_CERTIFICATE, flags: 0u8, owner_machine_id: 0u32, cert_or_trap_offset: 0u32, psi_op_id: 10u32 }];
-                _ = |witness|::witness_builder_push_function(@mutable b, desc, spans, @empty_h[..], @obls[..]);
-                match |witness|::witness_builder_finish(@b, code) {
-                    |witness|::WitnessFinishOutcome::Failed { error as _ } -> {
-                        |witness|::witness_builder_release(move b);
-                        crash Trap;
-                    },
-                    |witness|::WitnessFinishOutcome::Ok { bytes as raw_w } -> {
-                        |witness|::witness_builder_release(move b);
-                        mutable wit: |dynamic_buffer|::DynamicBuffer<u8> = move raw_w;
-                        let out: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(p_idx, code, |dynamic_buffer|::as_slice::<u8>(@wit));
-                        |dynamic_buffer|::release::<u8>(move wit);
-                        out
-                    }
-                }
-            }
-        };
-        result
-    }
+    |psi_extract|::psi_index_release(move psi_index);
+    require_true(valid_outcome in |verify|::VerificationOutcome::Ok);
+    require_true(|test_support|::require_failed_error(stray_body_outcome) in |verify|::NativePccError::EpilogueInvariantViolation);
 }
 
 // ============================================================================
@@ -2306,69 +978,56 @@ public machine test_red_team_x86_intra_span_temp_callee_save_cpu_probe()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable idx: |psi|::PsiVerificationIndex = build_two_machine_index(true, false);
+    mutable psi_index: |psi_extract|::PsiVerificationIndex = |test_support|::build_two_machine_index(true, false);
     // Exact leaf-7 CpuFeatureProbe shape inside a function that does NOT save RBX in prologue:
-    //   0..4:   sub rsp, 8                      (48 83 ec 08)
-    //   4..7:   mov r11, rbx                    (49 89 db)
-    //   7..12:  mov eax, 0                      (b8 00 00 00 00)
-    //   12..17: mov ecx, 0                      (b9 00 00 00 00)
-    //   17..19: cpuid                           (0f a2)
-    //   19..22: cmp eax, 7                      (83 f8 07)
-    //   22..24: jb +24 -> offset 48             (72 18)
-    //   24..29: mov eax, 7                      (b8 07 00 00 00)
-    //   29..34: mov ecx, 0                      (b9 00 00 00 00)
-    //   34..36: cpuid                           (0f a2)
-    //   36..40: bt ebx, 3                       (0f ba e3 03)
-    //   40..43: setc al                         (0f 92 c0)
-    //   43..46: movzx eax, al                   (0f b6 c0)
-    //   46..48: jmp +2 -> offset 50             (eb 02)
-    //   48..50: xor eax, eax                    (31 c0)
-    //   50..53: mov rbx, r11                    (4c 89 db)
-    //   53..55: mov eax, eax                    (89 c0)
-    //   55..59: add rsp, 8                      (48 83 c4 08)
-    //   59..60: ret                             (c3)
     mutable text: [u8; 60] = [
         0x48u8, 0x83u8, 0xecu8, 0x08u8, 0x49u8, 0x89u8, 0xdbu8, 0xb8u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0xb9u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x0fu8, 0xa2u8,
         0x83u8, 0xf8u8, 0x07u8, 0x72u8, 0x18u8, 0xb8u8, 0x07u8, 0x00u8, 0x00u8, 0x00u8, 0xb9u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x0fu8, 0xa2u8, 0x0fu8, 0xbau8,
         0xe3u8, 0x03u8, 0x0fu8, 0x92u8, 0xc0u8, 0x0fu8, 0xb6u8, 0xc0u8, 0xebu8, 0x02u8, 0x31u8, 0xc0u8, 0x4cu8, 0x89u8, 0xdbu8, 0x89u8, 0xc0u8, 0x48u8, 0x83u8,
         0xc4u8, 0x08u8, 0xc3u8
     ];
-    let valid_spans: [|witness|::OpSpan; 4] = [
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 0u32,
-            code_len: 4u32,
-            flags: |witness|::OP_SPAN_FLAG_PROLOGUE
-        },
-        |witness|::OpSpan {
-            psi_op_id: 10u32,
-            code_offset: 4u32,
-            code_len: 51u32,
-            flags: |witness|::OP_SPAN_FLAG_BODY_OP
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 55u32,
-            code_len: 4u32,
-            flags: |witness|::OP_SPAN_FLAG_EPILOGUE
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 59u32,
-            code_len: 1u32,
-            flags: |witness|::OP_SPAN_FLAG_RETURN
-        }
+    let valid_spans: [|native_pcc_witness|::OpSpan; 4] = [
+        |test_support|::make_op_span(0u32, 0u32, 4u32, |native_pcc_witness|::OP_SPAN_FLAG_PROLOGUE),
+        |test_support|::make_op_span(10u32, 4u32, 51u32, |native_pcc_witness|::OP_SPAN_FLAG_BODY_OP),
+        |test_support|::make_op_span(0u32, 55u32, 4u32, |native_pcc_witness|::OP_SPAN_FLAG_EPILOGUE),
+        |test_support|::make_op_span(0u32, 59u32, 1u32, |native_pcc_witness|::OP_SPAN_FLAG_RETURN)
     ];
+    let base_descriptor: |native_pcc_witness|::FunctionWitnessDescriptor = |test_support|::make_function_descriptor(
+        2u64,
+        0u32,
+        60u32,
+        4u32,
+        1u16,
+        8u32,
+        0u16,
+        0u32,
+        0u32,
+        0u32,
+        0u16
+    );
+    let base_homes: [|native_pcc_witness|::HomeEntry; 1] = [|test_support|::make_gpr_home_entry(12u32, |native_pcc_witness|::HOME_FLAG_OP_RESULT, 0u16, 4u32, 60u32)];
+    let obligations: [|native_pcc_witness|::ObligationEntry; 1] = [|test_support|::make_obligation_entry(20u32, |native_pcc_witness|::OBLIGATION_KIND_PSI_SECTION6_CERTIFICATE, 0u8, 0u32, 0u32, 10u32)];
 
-    mutable wit: |dynamic_buffer|::DynamicBuffer<u8> = build_probe_witness(@valid_spans[..], @text[..], 4u32);
-    let res_ok: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text[..], |dynamic_buffer|::as_slice::<u8>(@wit));
+    mutable witness_buffer: |dynamic_buffer|::DynamicBuffer<u8> = |test_support|::build_single_function_witness(
+        |native_pcc_witness|::ARCH_X86_64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
+        base_descriptor,
+        @valid_spans[..],
+        @base_homes[..],
+        @obligations[..],
+        @text[..]
+    );
+    let baseline_outcome: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
+        @psi_index,
+        @text[..],
+        |dynamic_buffer|::as_slice::<u8>(@witness_buffer)
+    );
 
     // Attack 1: Delete `mov rbx, r11` (3x nop) + rehash -> CalleeSavedRegisterClobbered(rbx).
     text[50u64] = 0x90u8;
     text[51u64] = 0x90u8;
     text[52u64] = 0x90u8;
-    _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit), @text[..]);
-    let res_a1: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text[..], |dynamic_buffer|::as_slice::<u8>(@wit));
+    let deleted_restore_outcome: |verify|::VerificationOutcome = |test_support|::rehash_and_verify(@psi_index, @text[..], @mutable witness_buffer);
     text[50u64] = 0x4cu8;
     text[51u64] = 0x89u8;
     text[52u64] = 0xdbu8;
@@ -2377,223 +1036,90 @@ public machine test_red_team_x86_intra_span_temp_callee_save_cpu_probe()
     text[19u64] = 0x45u8;
     text[20u64] = 0x31u8;
     text[21u64] = 0xdbu8;
-    _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit), @text[..]);
-    let res_a2: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text[..], |dynamic_buffer|::as_slice::<u8>(@wit));
+    let clobbered_r11_outcome: |verify|::VerificationOutcome = |test_support|::rehash_and_verify(@psi_index, @text[..], @mutable witness_buffer);
     text[19u64] = 0x83u8;
     text[20u64] = 0xf8u8;
     text[21u64] = 0x07u8;
 
     // Attack 3: Downgrade `mov rbx, r11` (4c) -> 32-bit `mov ebx, r11d` (44) + rehash.
     text[50u64] = 0x44u8;
-    _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit), @text[..]);
-    let res_a3: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text[..], |dynamic_buffer|::as_slice::<u8>(@wit));
+    let truncated_restore_outcome: |verify|::VerificationOutcome = |test_support|::rehash_and_verify(@psi_index, @text[..], @mutable witness_buffer);
     text[50u64] = 0x4cu8;
 
     // Attack 4: Redirect `jmp +2` (46..48 -> 50) to `jmp +5` (46..48 -> 53, skipping restore) + rehash.
     text[47u64] = 0x05u8;
-    _ = |witness|::recompute_witness_outer_hashes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable wit), @text[..]);
-    let res_a4: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text[..], |dynamic_buffer|::as_slice::<u8>(@wit));
+    let bypassed_restore_outcome: |verify|::VerificationOutcome = |test_support|::rehash_and_verify(@psi_index, @text[..], @mutable witness_buffer);
     text[47u64] = 0x02u8;
-    |dynamic_buffer|::release::<u8>(move wit);
+    |dynamic_buffer|::release::<u8>(move witness_buffer);
 
     // Attack 5: Split save+cpuid and `mov rbx, r11` across two OpSpans -> CalleeSavedRegisterClobbered(rbx).
-    let split_spans: [|witness|::OpSpan; 5] = [
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 0u32,
-            code_len: 4u32,
-            flags: |witness|::OP_SPAN_FLAG_PROLOGUE
-        },
-        |witness|::OpSpan {
-            psi_op_id: 10u32,
-            code_offset: 4u32,
-            code_len: 46u32,
-            flags: |witness|::OP_SPAN_FLAG_BODY_OP
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 50u32,
-            code_len: 5u32,
-            flags: |witness|::OP_SPAN_FLAG_CONTROL
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 55u32,
-            code_len: 4u32,
-            flags: |witness|::OP_SPAN_FLAG_EPILOGUE
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 59u32,
-            code_len: 1u32,
-            flags: |witness|::OP_SPAN_FLAG_RETURN
-        }
+    let split_spans: [|native_pcc_witness|::OpSpan; 5] = [
+        |test_support|::make_op_span(0u32, 0u32, 4u32, |native_pcc_witness|::OP_SPAN_FLAG_PROLOGUE),
+        |test_support|::make_op_span(10u32, 4u32, 46u32, |native_pcc_witness|::OP_SPAN_FLAG_BODY_OP),
+        |test_support|::make_op_span(0u32, 50u32, 5u32, |native_pcc_witness|::OP_SPAN_FLAG_CONTROL),
+        |test_support|::make_op_span(0u32, 55u32, 4u32, |native_pcc_witness|::OP_SPAN_FLAG_EPILOGUE),
+        |test_support|::make_op_span(0u32, 59u32, 1u32, |native_pcc_witness|::OP_SPAN_FLAG_RETURN)
     ];
-    mutable wit_split: |dynamic_buffer|::DynamicBuffer<u8> = build_probe_witness(@split_spans[..], @text[..], 4u32);
-    let res_a5: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @text[..], |dynamic_buffer|::as_slice::<u8>(@wit_split));
-    |dynamic_buffer|::release::<u8>(move wit_split);
+    let split_span_outcome: |verify|::VerificationOutcome = |test_support|::verify_single_function_witness(
+        @psi_index,
+        |native_pcc_witness|::ARCH_X86_64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
+        base_descriptor,
+        @split_spans[..],
+        @base_homes[..],
+        @obligations[..],
+        @text[..]
+    );
 
     // Attack 6: External branch jumps into probe interior (offset 19 = cpuid, bypassing entry save at 6) -> InvalidBranchTarget.
-    mutable ext_text: [u8; 62];
-    ext_text[0u64] = 0x48u8;
-    ext_text[1u64] = 0x83u8;
-    ext_text[2u64] = 0xecu8;
-    ext_text[3u64] = 0x08u8;
-    ext_text[4u64] = 0x74u8;
-    ext_text[5u64] = 0x0du8; // je +13 -> offset 19 (cpuid!)
-    copy_tail_56(@text[4u64..60u64], @mutable ext_text[6u64..62u64], 0u64);
-    let ext_spans: [|witness|::OpSpan; 5] = [
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 0u32,
-            code_len: 4u32,
-            flags: |witness|::OP_SPAN_FLAG_PROLOGUE
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 4u32,
-            code_len: 2u32,
-            flags: |witness|::OP_SPAN_FLAG_CONTROL
-        },
-        |witness|::OpSpan {
-            psi_op_id: 10u32,
-            code_offset: 6u32,
-            code_len: 51u32,
-            flags: |witness|::OP_SPAN_FLAG_BODY_OP
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 57u32,
-            code_len: 4u32,
-            flags: |witness|::OP_SPAN_FLAG_EPILOGUE
-        },
-        |witness|::OpSpan {
-            psi_op_id: 0u32,
-            code_offset: 61u32,
-            code_len: 1u32,
-            flags: |witness|::OP_SPAN_FLAG_RETURN
-        }
+    mutable external_jump_text: [u8; 62];
+    external_jump_text[0u64] = 0x48u8;
+    external_jump_text[1u64] = 0x83u8;
+    external_jump_text[2u64] = 0xecu8;
+    external_jump_text[3u64] = 0x08u8;
+    external_jump_text[4u64] = 0x74u8;
+    external_jump_text[5u64] = 0x0du8; // je +13 -> offset 19 (cpuid!)
+    |test_support|::copy_byte_range(@text[4u64..60u64], @mutable external_jump_text[..], 6u64, 56u64, 0u64);
+    let external_jump_spans: [|native_pcc_witness|::OpSpan; 5] = [
+        |test_support|::make_op_span(0u32, 0u32, 4u32, |native_pcc_witness|::OP_SPAN_FLAG_PROLOGUE),
+        |test_support|::make_op_span(0u32, 4u32, 2u32, |native_pcc_witness|::OP_SPAN_FLAG_CONTROL),
+        |test_support|::make_op_span(10u32, 6u32, 51u32, |native_pcc_witness|::OP_SPAN_FLAG_BODY_OP),
+        |test_support|::make_op_span(0u32, 57u32, 4u32, |native_pcc_witness|::OP_SPAN_FLAG_EPILOGUE),
+        |test_support|::make_op_span(0u32, 61u32, 1u32, |native_pcc_witness|::OP_SPAN_FLAG_RETURN)
     ];
-    mutable wit_ext: |dynamic_buffer|::DynamicBuffer<u8> = build_probe_witness(@ext_spans[..], @ext_text[..], 6u32);
-    let res_a6: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @ext_text[..], |dynamic_buffer|::as_slice::<u8>(@wit_ext));
-    |dynamic_buffer|::release::<u8>(move wit_ext);
+    let external_jump_descriptor: |native_pcc_witness|::FunctionWitnessDescriptor = |test_support|::make_function_descriptor(
+        2u64,
+        0u32,
+        62u32,
+        4u32,
+        1u16,
+        8u32,
+        0u16,
+        0u32,
+        0u32,
+        0u32,
+        0u16
+    );
+    let external_jump_homes: [|native_pcc_witness|::HomeEntry; 1] = [|test_support|::make_gpr_home_entry(12u32, |native_pcc_witness|::HOME_FLAG_OP_RESULT, 0u16, 6u32, 62u32)];
+    let external_jump_outcome: |verify|::VerificationOutcome = |test_support|::verify_single_function_witness(
+        @psi_index,
+        |native_pcc_witness|::ARCH_X86_64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
+        external_jump_descriptor,
+        @external_jump_spans[..],
+        @external_jump_homes[..],
+        @obligations[..],
+        @external_jump_text[..]
+    );
 
-    |psi|::psi_index_release(move idx);
-    require_ok(res_ok in |verify|::VerificationOutcome::Ok);
-    check_clobbered_rbx(res_a1);
-    check_clobbered_rbx(res_a2);
-    check_clobbered_rbx(res_a3);
-    check_clobbered_rbx(res_a4);
-    check_clobbered_rbx(res_a5);
-    match res_a6 {
-        |verify|::VerificationOutcome::Failed { error } ->
-            match error {
-                |verify|::NativePccError::InvalidBranchTarget { machine_id, offset, target_offset } -> {
-                    require_ok(machine_id == 2u64 && offset == 4u32 && target_offset == 19i64);
-                },
-                _ -> {
-                    crash Trap;
-                }
-            },
-        _ -> {
-            crash Trap;
-        }
-    };
-
-    machine check_clobbered_rbx(
-        outcome: |verify|::VerificationOutcome
-    )
-        crashes? Trap
-    {
-        match outcome {
-            |verify|::VerificationOutcome::Failed { error } ->
-                match error {
-                    |verify|::NativePccError::CalleeSavedRegisterClobbered { machine_id, offset as _, register, is_vector } -> {
-                        require_ok(machine_id == 2u64 && register == 3u8 && !is_vector);
-                    },
-                    _ -> {
-                        crash Trap;
-                    }
-                },
-            _ -> {
-                crash Trap;
-            }
-        };
-    }
-
-    machine copy_tail_56(
-        src: @[u8],
-        dst: @mutable [u8],
-        pos: u64
-    )
-        requires pos <= 56u64 && src.length == 56u64 && dst.length == 56u64
-        terminates by 56u64 - pos
-        reaches none
-    {
-        match pos < 56u64 {
-            true -> {
-                dst[pos] = src[pos];
-                copy_tail_56(src, dst, pos + 1u64)
-            },
-            false -> {}
-        };
-    }
-
-    machine build_probe_witness(
-        spans: @[|witness|::OpSpan],
-        code: @[u8],
-        home_start: u32
-    ) -> |dynamic_buffer|::DynamicBuffer<u8>
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-    {
-        let built: |dynamic_buffer|::DynamicBuffer<u8> = match |witness|::witness_builder_create(
-                |witness|::ARCH_X86_64,
-                |witness|::ABI_SYSV_AMD64,
-                143u16,
-                test_fingerprint()
-            ) {
-            |witness|::WitnessBuilderCreateOutcome::Failed { error as _ } -> {
-                crash Trap;
-            },
-            |witness|::WitnessBuilderCreateOutcome::Ok { builder as raw_b } -> {
-                mutable b: |witness|::WitnessBuilder = move raw_b;
-                let code_len_u32: u32 = match code.length <= 4294967295u64 {
-                    true -> code.length as u32,
-                    false -> {
-                        crash Trap;
-                    }
-                };
-                let desc: |witness|::FunctionWitnessDescriptor = |witness|::FunctionWitnessDescriptor {
-                    machine_id: 2u64,
-                    section_offset: 0u32,
-                    code_byte_count: code_len_u32,
-                    prologue_len: 4u32,
-                    epilogue_count: 1u16,
-                    committed_frame_bytes: 8u32,
-                    red_zone_bytes: 0u16,
-                    stack_probe_touches: 0u32,
-                    callee_saved_gpr_mask: 0u32,
-                    callee_saved_vec_mask: 0u32,
-                    function_flags: 0u16
-                };
-                let homes: [|witness|::HomeEntry; 1] = [|witness|::HomeEntry { psi_value_id: 12u32, home_kind: |witness|::HOME_KIND_GPR, home_flags: |witness|::HOME_FLAG_OP_RESULT, reg_or_slot: 0u16, live_start: home_start, live_end: code_len_u32 }];
-                let obls: [|witness|::ObligationEntry; 1] = [|witness|::ObligationEntry { obligation_id: 20u32, kind: |witness|::OBLIGATION_KIND_PSI_SECTION6_CERTIFICATE, flags: 0u8, owner_machine_id: 0u32, cert_or_trap_offset: 0u32, psi_op_id: 10u32 }];
-                _ = |witness|::witness_builder_push_function(@mutable b, desc, spans, @homes[..], @obls[..]);
-                match |witness|::witness_builder_finish(@b, code) {
-                    |witness|::WitnessFinishOutcome::Failed { error as _ } -> {
-                        |witness|::witness_builder_release(move b);
-                        crash Trap;
-                    },
-                    |witness|::WitnessFinishOutcome::Ok { bytes } -> {
-                        |witness|::witness_builder_release(move b);
-                        move bytes
-                    }
-                }
-            }
-        };
-        move built
-    }
+    |psi_extract|::psi_index_release(move psi_index);
+    require_true(baseline_outcome in |verify|::VerificationOutcome::Ok);
+    |test_support|::require_callee_saved_clobbered(deleted_restore_outcome, 2u64, false, 0u32, 3u8, false);
+    |test_support|::require_callee_saved_clobbered(clobbered_r11_outcome, 2u64, false, 0u32, 3u8, false);
+    |test_support|::require_callee_saved_clobbered(truncated_restore_outcome, 2u64, false, 0u32, 3u8, false);
+    |test_support|::require_callee_saved_clobbered(bypassed_restore_outcome, 2u64, false, 0u32, 3u8, false);
+    |test_support|::require_callee_saved_clobbered(split_span_outcome, 2u64, false, 0u32, 3u8, false);
+    |test_support|::require_invalid_branch_target(external_jump_outcome, 2u64, 4u32, 19i64);
 }
 
 public machine test_red_team_win64_vzeroupper_vs_vzeroall()
@@ -2601,150 +1127,59 @@ public machine test_red_team_win64_vzeroupper_vs_vzeroall()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let idx_out: |psi|::PsiExtractOutcome = |psi|::psi_index_new(143u16, test_fingerprint());
-    match idx_out {
-        |psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } -> {
-            crash Trap;
-        },
-        |psi|::PsiExtractOutcome::Ok { index as raw_idx } -> {
-            mutable idx: |psi|::PsiVerificationIndex = move raw_idx;
-            let empty_u32: [u32; 0] = [];
-            let empty_u64: [u64; 0] = [];
-            let empty_b: [bool8; 0] = [];
-            require_ok(|psi|::psi_index_push_machine(
-                @mutable idx,
-                1u64,
-                false,
-                @empty_u32[..],
-                @empty_u32[..],
-                @empty_u64[..],
-                @empty_u64[..],
-                @empty_b[..],
-                @empty_u32[..],
-                @empty_u32[..],
-                @empty_u64[..]
-            ));
-            |psi|::psi_index_finalize(@mutable idx);
+    let empty_values: [u32; 0] = [];
+    mutable psi_index: |psi_extract|::PsiVerificationIndex = |test_support|::build_minimal_machine_index(false, @empty_values[..], false, false);
+    let spans: [|native_pcc_witness|::OpSpan; 2] = [
+        |test_support|::make_op_span(0u32, 0u32, 8u32, |native_pcc_witness|::OP_SPAN_FLAG_BODY_OP),
+        |test_support|::make_op_span(0u32, 8u32, 1u32, |native_pcc_witness|::OP_SPAN_FLAG_RETURN)
+    ];
+    let descriptor: |native_pcc_witness|::FunctionWitnessDescriptor = |test_support|::make_function_descriptor(
+        1u64,
+        0u32,
+        9u32,
+        0u32,
+        0u16,
+        0u32,
+        0u16,
+        0u32,
+        0u32,
+        0u32,
+        0u16
+    );
+    let empty_homes: [|native_pcc_witness|::HomeEntry; 0] = [];
+    let empty_obligations: [|native_pcc_witness|::ObligationEntry; 0] = [];
 
-            let code_upper: [u8; 9] = [
-                0xc5u8, 0xf8u8, 0x77u8, 0xb8u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0xc3u8
-            ];
-            let spans: [|witness|::OpSpan; 2] = [
-                |witness|::OpSpan {
-                    psi_op_id: 0u32,
-                    code_offset: 0u32,
-                    code_len: 8u32,
-                    flags: |witness|::OP_SPAN_FLAG_BODY_OP
-                },
-                |witness|::OpSpan {
-                    psi_op_id: 0u32,
-                    code_offset: 8u32,
-                    code_len: 1u32,
-                    flags: |witness|::OP_SPAN_FLAG_RETURN
-                }
-            ];
-            let w_upper: |dynamic_buffer|::DynamicBuffer<u8> = build_single_win64_witness(1u64, 0u32, 0u32, 0u16, 0u32, 0u32, @spans[..], @code_upper[..]);
-            let r_upper: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
-                @idx,
-                @code_upper[..],
-                |dynamic_buffer|::as_slice::<u8>(@w_upper)
-            );
-            |dynamic_buffer|::release::<u8>(move w_upper);
-            match r_upper {
-                |verify|::VerificationOutcome::Ok { report as _ } -> {},
-                _ -> {
-                    crash Trap;
-                }
-            };
+    let vzeroupper_code: [u8; 9] = [
+        0xc5u8, 0xf8u8, 0x77u8, 0xb8u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0xc3u8
+    ];
+    let vzeroupper_outcome: |verify|::VerificationOutcome = |test_support|::verify_single_function_witness(
+        @psi_index,
+        |native_pcc_witness|::ARCH_X86_64,
+        |native_pcc_witness|::ABI_MICROSOFT_X64,
+        descriptor,
+        @spans[..],
+        @empty_homes[..],
+        @empty_obligations[..],
+        @vzeroupper_code[..]
+    );
 
-            let code_all: [u8; 9] = [
-                0xc5u8, 0xfcu8, 0x77u8, 0xb8u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0xc3u8
-            ];
-            let w_all: |dynamic_buffer|::DynamicBuffer<u8> = build_single_win64_witness(1u64, 0u32, 0u32, 0u16, 0u32, 0u32, @spans[..], @code_all[..]);
-            let r_all: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(@idx, @code_all[..], |dynamic_buffer|::as_slice::<u8>(@w_all));
-            |dynamic_buffer|::release::<u8>(move w_all);
-            match r_all {
-                |verify|::VerificationOutcome::Failed { error } -> {
-                    match error {
-                        |verify|::NativePccError::CalleeSavedRegisterClobbered { machine_id, offset, register, is_vector } -> {
-                            require_ok(machine_id == 1u64 && offset == 0u32 && register == 6u8 && is_vector);
-                        },
-                        _ -> {
-                            |psi|::psi_index_release(move idx);
-                            crash Trap;
-                        }
-                    };
-                },
-                _ -> {
-                    |psi|::psi_index_release(move idx);
-                    crash Trap;
-                }
-            };
-            |psi|::psi_index_release(move idx);
-        }
-    };
+    let vzeroall_code: [u8; 9] = [
+        0xc5u8, 0xfcu8, 0x77u8, 0xb8u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0xc3u8
+    ];
+    let vzeroall_outcome: |verify|::VerificationOutcome = |test_support|::verify_single_function_witness(
+        @psi_index,
+        |native_pcc_witness|::ARCH_X86_64,
+        |native_pcc_witness|::ABI_MICROSOFT_X64,
+        descriptor,
+        @spans[..],
+        @empty_homes[..],
+        @empty_obligations[..],
+        @vzeroall_code[..]
+    );
 
-    machine build_single_win64_witness(
-        machine_id: u64,
-        pro_len: u32,
-        frame_bytes: u32,
-        epi_count: u16,
-        callee_gpr: u32,
-        callee_vec: u32,
-        spans: @[|witness|::OpSpan],
-        code: @[u8]
-    ) -> |dynamic_buffer|::DynamicBuffer<u8>
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-    {
-        let built: |dynamic_buffer|::DynamicBuffer<u8> = match |witness|::witness_builder_create(
-                |witness|::ARCH_X86_64,
-                |witness|::ABI_MICROSOFT_X64,
-                143u16,
-                test_fingerprint()
-            ) {
-            |witness|::WitnessBuilderCreateOutcome::Failed { error as _ } -> {
-                crash Trap;
-            },
-            |witness|::WitnessBuilderCreateOutcome::Ok { builder as raw_b } -> {
-                mutable b: |witness|::WitnessBuilder = move raw_b;
-                let code_len_u32: u32 = match code.length <= 4294967295u64 {
-                    true -> code.length as u32,
-                    false -> {
-                        |witness|::witness_builder_release(move b);
-                        crash Trap;
-                    }
-                };
-                let desc: |witness|::FunctionWitnessDescriptor = |witness|::FunctionWitnessDescriptor {
-                    machine_id: machine_id,
-                    section_offset: 0u32,
-                    code_byte_count: code_len_u32,
-                    prologue_len: pro_len,
-                    epilogue_count: epi_count,
-                    committed_frame_bytes: frame_bytes,
-                    red_zone_bytes: 0u16,
-                    stack_probe_touches: 0u32,
-                    callee_saved_gpr_mask: callee_gpr,
-                    callee_saved_vec_mask: callee_vec,
-                    function_flags: 0u16
-                };
-                let empty_homes: [|witness|::HomeEntry; 0] = [];
-                let empty_obls: [|witness|::ObligationEntry; 0] = [];
-                _ = |witness|::witness_builder_push_function(@mutable b, desc, spans, @empty_homes[..], @empty_obls[..]);
-                match |witness|::witness_builder_finish(@b, code) {
-                    |witness|::WitnessFinishOutcome::Failed { error as _ } -> {
-                        |witness|::witness_builder_release(move b);
-                        crash Trap;
-                    },
-                    |witness|::WitnessFinishOutcome::Ok { bytes } -> {
-                        |witness|::witness_builder_release(move b);
-                        move bytes
-                    }
-                }
-            }
-        };
-        move built
-    }
+    |psi_extract|::psi_index_release(move psi_index);
+    require_true(vzeroupper_outcome in |verify|::VerificationOutcome::Ok);
+    |test_support|::require_callee_saved_clobbered(vzeroall_outcome, 1u64, true, 0u32, 6u8, true);
 }
 
 public machine test_red_team_win64_inlined_call_rel_and_declared_callee_saves()
@@ -2752,364 +1187,98 @@ public machine test_red_team_win64_inlined_call_rel_and_declared_callee_saves()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let code: [u8; 7] = [0xe8u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0xc3u8, 0xc3u8];
-    let idx_out: |psi|::PsiExtractOutcome = |psi|::psi_index_new(143u16, test_fingerprint());
-    match idx_out {
-        |psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } -> {
-            crash Trap;
-        },
-        |psi|::PsiExtractOutcome::Ok { index as raw_idx } -> {
-            mutable idx_direct: |psi|::PsiVerificationIndex = move raw_idx;
-            let vals_m1: [u32; 1] = [7u32];
-            let empty_u32: [u32; 0] = [];
-            let empty_u64: [u64; 0] = [];
-            let empty_b: [bool8; 0] = [];
-            require_ok(|psi|::psi_index_push_machine(
-                @mutable idx_direct,
-                1u64,
-                true,
-                @vals_m1[..],
-                @empty_u32[..],
-                @empty_u64[..],
-                @empty_u64[..],
-                @empty_b[..],
-                @empty_u32[..],
-                @empty_u32[..],
-                @empty_u64[..]
-            ));
-            require_ok(|psi|::psi_index_push_machine(
-                @mutable idx_direct,
-                2u64,
-                true,
-                @empty_u32[..],
-                @empty_u32[..],
-                @empty_u64[..],
-                @empty_u64[..],
-                @empty_b[..],
-                @empty_u32[..],
-                @empty_u32[..],
-                @empty_u64[..]
-            ));
-            |psi|::psi_index_finalize(@mutable idx_direct);
+    let call_code: [u8; 7] = [0xe8u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0xc3u8, 0xc3u8];
+    let caller_values: [u32; 1] = [7u32];
+    mutable direct_index: |psi_extract|::PsiVerificationIndex = |test_support|::build_minimal_machine_index(true, @caller_values[..], true, true);
+    mutable call_witness: |dynamic_buffer|::DynamicBuffer<u8> = |test_support|::build_two_fn_inlined_call_witness(@call_code[..]);
+    // Direct-only callee resolves to SysV ABI (reads/clobbers RDI) -> RDI home ending at CallRel is accessed -> Verified.
+    let direct_outcome: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
+        @direct_index,
+        @call_code[..],
+        |dynamic_buffer|::as_slice::<u8>(@call_witness)
+    );
+    |psi_extract|::psi_index_release(move direct_index);
 
-            let w_call: |dynamic_buffer|::DynamicBuffer<u8> = build_two_fn_inlined_call_witness(@code[..]);
-            // Direct-only callee resolves to SysV ABI (reads/clobbers RDI) -> RDI home ending at CallRel is accessed -> Verified.
-            let r_direct: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
-                @idx_direct,
-                @code[..],
-                |dynamic_buffer|::as_slice::<u8>(@w_call)
-            );
-            |psi|::psi_index_release(move idx_direct);
-            match r_direct {
-                |verify|::VerificationOutcome::Ok { report as _ } -> {},
-                _ -> {
-                    |dynamic_buffer|::release::<u8>(move w_call);
-                    crash Trap;
-                }
-            };
+    mutable microsoft_index: |psi_extract|::PsiVerificationIndex = |test_support|::build_minimal_machine_index(true, @caller_values[..], true, false);
+    // Microsoft x64 callee preserves RDI -> RDI home ending at CallRel is not accessed -> HomeAgreementViolation.
+    let microsoft_outcome: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
+        @microsoft_index,
+        @call_code[..],
+        |dynamic_buffer|::as_slice::<u8>(@call_witness)
+    );
+    |psi_extract|::psi_index_release(move microsoft_index);
+    |dynamic_buffer|::release::<u8>(move call_witness);
 
-            let idx_out2: |psi|::PsiExtractOutcome = |psi|::psi_index_new(143u16, test_fingerprint());
-            match idx_out2 {
-                |psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } -> {
-                    |dynamic_buffer|::release::<u8>(move w_call);
-                    crash Trap;
-                },
-                |psi|::PsiExtractOutcome::Ok { index as raw_idx2 } -> {
-                    mutable idx_ms: |psi|::PsiVerificationIndex = move raw_idx2;
-                    require_ok(|psi|::psi_index_push_machine(
-                        @mutable idx_ms,
-                        1u64,
-                        true,
-                        @vals_m1[..],
-                        @empty_u32[..],
-                        @empty_u64[..],
-                        @empty_u64[..],
-                        @empty_b[..],
-                        @empty_u32[..],
-                        @empty_u32[..],
-                        @empty_u64[..]
-                    ));
-                    require_ok(|psi|::psi_index_push_machine(
-                        @mutable idx_ms,
-                        2u64,
-                        false,
-                        @empty_u32[..],
-                        @empty_u32[..],
-                        @empty_u64[..],
-                        @empty_u64[..],
-                        @empty_b[..],
-                        @empty_u32[..],
-                        @empty_u32[..],
-                        @empty_u64[..]
-                    ));
-                    |psi|::psi_index_finalize(@mutable idx_ms);
-                    // Microsoft x64 callee preserves RDI -> RDI home ending at CallRel is not accessed -> HomeAgreementViolation.
-                    let r_ms: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
-                        @idx_ms,
-                        @code[..],
-                        |dynamic_buffer|::as_slice::<u8>(@w_call)
-                    );
-                    |psi|::psi_index_release(move idx_ms);
-                    |dynamic_buffer|::release::<u8>(move w_call);
-                    match r_ms {
-                        |verify|::VerificationOutcome::Failed { error } -> {
-                            require_ok(error in |verify|::NativePccError::HomeAgreementViolation);
-                        },
-                        _ -> {
-                            crash Trap;
-                        }
-                    };
-                }
-            };
-        }
-    };
+    let empty_values: [u32; 0] = [];
+    mutable declared_save_index: |psi_extract|::PsiVerificationIndex = |test_support|::build_minimal_machine_index(false, @empty_values[..], true, false);
+    let empty_homes: [|native_pcc_witness|::HomeEntry; 0] = [];
+    let empty_obligations: [|native_pcc_witness|::ObligationEntry; 0] = [];
 
-    let idx_out3: |psi|::PsiExtractOutcome = |psi|::psi_index_new(143u16, test_fingerprint());
-    match idx_out3 {
-        |psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } -> {
-            crash Trap;
-        },
-        |psi|::PsiExtractOutcome::Ok { index as raw_idx3 } -> {
-            mutable idx_save: |psi|::PsiVerificationIndex = move raw_idx3;
-            let empty_u32: [u32; 0] = [];
-            let empty_u64: [u64; 0] = [];
-            let empty_b: [bool8; 0] = [];
-            require_ok(|psi|::psi_index_push_machine(
-                @mutable idx_save,
-                1u64,
-                true,
-                @empty_u32[..],
-                @empty_u32[..],
-                @empty_u64[..],
-                @empty_u64[..],
-                @empty_b[..],
-                @empty_u32[..],
-                @empty_u32[..],
-                @empty_u64[..]
-            ));
-            |psi|::psi_index_finalize(@mutable idx_save);
+    let valid_save_code: [u8; 4] = [0x57u8, 0x90u8, 0x5fu8, 0xc3u8];
+    let valid_save_spans: [|native_pcc_witness|::OpSpan; 4] = [
+        |test_support|::make_op_span(0u32, 0u32, 1u32, |native_pcc_witness|::OP_SPAN_FLAG_PROLOGUE),
+        |test_support|::make_op_span(0u32, 1u32, 1u32, |native_pcc_witness|::OP_SPAN_FLAG_BODY_OP),
+        |test_support|::make_op_span(0u32, 2u32, 1u32, |native_pcc_witness|::OP_SPAN_FLAG_EPILOGUE),
+        |test_support|::make_op_span(0u32, 3u32, 1u32, |native_pcc_witness|::OP_SPAN_FLAG_RETURN)
+    ];
+    let valid_save_descriptor: |native_pcc_witness|::FunctionWitnessDescriptor = |test_support|::make_function_descriptor(
+        1u64,
+        0u32,
+        4u32,
+        1u32,
+        1u16,
+        8u32,
+        0u16,
+        0u32,
+        0x80u32,
+        0u32,
+        0u16
+    );
+    let valid_save_outcome: |verify|::VerificationOutcome = |test_support|::verify_single_function_witness(
+        @declared_save_index,
+        |native_pcc_witness|::ARCH_X86_64,
+        |native_pcc_witness|::ABI_MICROSOFT_X64,
+        valid_save_descriptor,
+        @valid_save_spans[..],
+        @empty_homes[..],
+        @empty_obligations[..],
+        @valid_save_code[..]
+    );
 
-            let code_good: [u8; 4] = [0x57u8, 0x90u8, 0x5fu8, 0xc3u8];
-            let spans_good: [|witness|::OpSpan; 4] = [
-                |witness|::OpSpan {
-                    psi_op_id: 0u32,
-                    code_offset: 0u32,
-                    code_len: 1u32,
-                    flags: |witness|::OP_SPAN_FLAG_PROLOGUE
-                },
-                |witness|::OpSpan {
-                    psi_op_id: 0u32,
-                    code_offset: 1u32,
-                    code_len: 1u32,
-                    flags: |witness|::OP_SPAN_FLAG_BODY_OP
-                },
-                |witness|::OpSpan {
-                    psi_op_id: 0u32,
-                    code_offset: 2u32,
-                    code_len: 1u32,
-                    flags: |witness|::OP_SPAN_FLAG_EPILOGUE
-                },
-                |witness|::OpSpan {
-                    psi_op_id: 0u32,
-                    code_offset: 3u32,
-                    code_len: 1u32,
-                    flags: |witness|::OP_SPAN_FLAG_RETURN
-                }
-            ];
-            let w_good: |dynamic_buffer|::DynamicBuffer<u8> = build_declared_save_witness(0x80u32, @spans_good[..], @code_good[..]);
-            let r_good: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
-                @idx_save,
-                @code_good[..],
-                |dynamic_buffer|::as_slice::<u8>(@w_good)
-            );
-            |dynamic_buffer|::release::<u8>(move w_good);
-            match r_good {
-                |verify|::VerificationOutcome::Ok { report as _ } -> {},
-                _ -> {
-                    crash Trap;
-                }
-            };
+    let missing_restore_code: [u8; 7] = [0x57u8, 0x90u8, 0x48u8, 0x83u8, 0xc4u8, 0x08u8, 0xc3u8];
+    let missing_restore_spans: [|native_pcc_witness|::OpSpan; 4] = [
+        |test_support|::make_op_span(0u32, 0u32, 1u32, |native_pcc_witness|::OP_SPAN_FLAG_PROLOGUE),
+        |test_support|::make_op_span(0u32, 1u32, 1u32, |native_pcc_witness|::OP_SPAN_FLAG_BODY_OP),
+        |test_support|::make_op_span(0u32, 2u32, 4u32, |native_pcc_witness|::OP_SPAN_FLAG_EPILOGUE),
+        |test_support|::make_op_span(0u32, 6u32, 1u32, |native_pcc_witness|::OP_SPAN_FLAG_RETURN)
+    ];
+    let missing_restore_descriptor: |native_pcc_witness|::FunctionWitnessDescriptor = |test_support|::make_function_descriptor(
+        1u64,
+        0u32,
+        7u32,
+        1u32,
+        1u16,
+        8u32,
+        0u16,
+        0u32,
+        0x80u32,
+        0u32,
+        0u16
+    );
+    let missing_restore_outcome: |verify|::VerificationOutcome = |test_support|::verify_single_function_witness(
+        @declared_save_index,
+        |native_pcc_witness|::ARCH_X86_64,
+        |native_pcc_witness|::ABI_MICROSOFT_X64,
+        missing_restore_descriptor,
+        @missing_restore_spans[..],
+        @empty_homes[..],
+        @empty_obligations[..],
+        @missing_restore_code[..]
+    );
+    |psi_extract|::psi_index_release(move declared_save_index);
 
-            let code_bad: [u8; 7] = [0x57u8, 0x90u8, 0x48u8, 0x83u8, 0xc4u8, 0x08u8, 0xc3u8];
-            let spans_bad: [|witness|::OpSpan; 4] = [
-                |witness|::OpSpan {
-                    psi_op_id: 0u32,
-                    code_offset: 0u32,
-                    code_len: 1u32,
-                    flags: |witness|::OP_SPAN_FLAG_PROLOGUE
-                },
-                |witness|::OpSpan {
-                    psi_op_id: 0u32,
-                    code_offset: 1u32,
-                    code_len: 1u32,
-                    flags: |witness|::OP_SPAN_FLAG_BODY_OP
-                },
-                |witness|::OpSpan {
-                    psi_op_id: 0u32,
-                    code_offset: 2u32,
-                    code_len: 4u32,
-                    flags: |witness|::OP_SPAN_FLAG_EPILOGUE
-                },
-                |witness|::OpSpan {
-                    psi_op_id: 0u32,
-                    code_offset: 6u32,
-                    code_len: 1u32,
-                    flags: |witness|::OP_SPAN_FLAG_RETURN
-                }
-            ];
-            let w_bad: |dynamic_buffer|::DynamicBuffer<u8> = build_declared_save_witness(0x80u32, @spans_bad[..], @code_bad[..]);
-            let r_bad: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
-                @idx_save,
-                @code_bad[..],
-                |dynamic_buffer|::as_slice::<u8>(@w_bad)
-            );
-            |dynamic_buffer|::release::<u8>(move w_bad);
-            |psi|::psi_index_release(move idx_save);
-            match r_bad {
-                |verify|::VerificationOutcome::Failed { error } -> {
-                    require_ok(error in |verify|::NativePccError::CalleeSavedRestoreMismatch);
-                },
-                _ -> {
-                    crash Trap;
-                }
-            };
-        }
-    };
-
-    machine build_two_fn_inlined_call_witness(
-        code: @[u8]
-    ) -> |dynamic_buffer|::DynamicBuffer<u8>
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-    {
-        let built: |dynamic_buffer|::DynamicBuffer<u8> = match |witness|::witness_builder_create(
-                |witness|::ARCH_X86_64,
-                |witness|::ABI_MICROSOFT_X64,
-                143u16,
-                test_fingerprint()
-            ) {
-            |witness|::WitnessBuilderCreateOutcome::Failed { error as _ } -> {
-                crash Trap;
-            },
-            |witness|::WitnessBuilderCreateOutcome::Ok { builder as raw_b } -> {
-                mutable b: |witness|::WitnessBuilder = move raw_b;
-                let d1: |witness|::FunctionWitnessDescriptor = |witness|::FunctionWitnessDescriptor {
-                    machine_id: 1u64,
-                    section_offset: 0u32,
-                    code_byte_count: 6u32,
-                    prologue_len: 0u32,
-                    epilogue_count: 0u16,
-                    committed_frame_bytes: 0u32,
-                    red_zone_bytes: 0u16,
-                    stack_probe_touches: 0u32,
-                    callee_saved_gpr_mask: 0u32,
-                    callee_saved_vec_mask: 0u32,
-                    function_flags: |witness|::FUNCTION_FLAG_CONTAINS_CALL
-                };
-                let s1: [|witness|::OpSpan; 2] = [
-                    |witness|::OpSpan {
-                        psi_op_id: 0u32,
-                        code_offset: 0u32,
-                        code_len: 5u32,
-                        flags: |witness|::OP_SPAN_FLAG_BODY_OP
-                    },
-                    |witness|::OpSpan {
-                        psi_op_id: 0u32,
-                        code_offset: 5u32,
-                        code_len: 1u32,
-                        flags: |witness|::OP_SPAN_FLAG_RETURN
-                    }
-                ];
-                let h1: [|witness|::HomeEntry; 1] = [|witness|::HomeEntry { psi_value_id: 7u32, home_kind: |witness|::HOME_KIND_GPR, home_flags: |witness|::HOME_FLAG_ENTRY_PARAM, reg_or_slot: 7u16, live_start: 0u32, live_end: 5u32 }];
-                let empty_obls: [|witness|::ObligationEntry; 0] = [];
-                _ = |witness|::witness_builder_push_function(@mutable b, d1, @s1[..], @h1[..], @empty_obls[..]);
-
-                let d2: |witness|::FunctionWitnessDescriptor = |witness|::FunctionWitnessDescriptor {
-                    machine_id: 2u64,
-                    section_offset: 6u32,
-                    code_byte_count: 1u32,
-                    prologue_len: 0u32,
-                    epilogue_count: 0u16,
-                    committed_frame_bytes: 0u32,
-                    red_zone_bytes: 0u16,
-                    stack_probe_touches: 0u32,
-                    callee_saved_gpr_mask: 0u32,
-                    callee_saved_vec_mask: 0u32,
-                    function_flags: 0u16
-                };
-                let s2: [|witness|::OpSpan; 1] = [|witness|::OpSpan { psi_op_id: 0u32, code_offset: 0u32, code_len: 1u32, flags: |witness|::OP_SPAN_FLAG_RETURN }];
-                let empty_homes: [|witness|::HomeEntry; 0] = [];
-                _ = |witness|::witness_builder_push_function(@mutable b, d2, @s2[..], @empty_homes[..], @empty_obls[..]);
-
-                match |witness|::witness_builder_finish(@b, code) {
-                    |witness|::WitnessFinishOutcome::Failed { error as _ } -> {
-                        |witness|::witness_builder_release(move b);
-                        crash Trap;
-                    },
-                    |witness|::WitnessFinishOutcome::Ok { bytes } -> {
-                        |witness|::witness_builder_release(move b);
-                        move bytes
-                    }
-                }
-            }
-        };
-        move built
-    }
-
-    machine build_declared_save_witness(
-        callee_gpr: u32,
-        spans: @[|witness|::OpSpan],
-        code: @[u8]
-    ) -> |dynamic_buffer|::DynamicBuffer<u8>
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-    {
-        let built: |dynamic_buffer|::DynamicBuffer<u8> = match |witness|::witness_builder_create(
-                |witness|::ARCH_X86_64,
-                |witness|::ABI_MICROSOFT_X64,
-                143u16,
-                test_fingerprint()
-            ) {
-            |witness|::WitnessBuilderCreateOutcome::Failed { error as _ } -> {
-                crash Trap;
-            },
-            |witness|::WitnessBuilderCreateOutcome::Ok { builder as raw_b } -> {
-                mutable b: |witness|::WitnessBuilder = move raw_b;
-                let code_len_u32: u32 = match code.length <= 4294967295u64 {
-                    true -> code.length as u32,
-                    false -> {
-                        |witness|::witness_builder_release(move b);
-                        crash Trap;
-                    }
-                };
-                let desc: |witness|::FunctionWitnessDescriptor = |witness|::FunctionWitnessDescriptor {
-                    machine_id: 1u64,
-                    section_offset: 0u32,
-                    code_byte_count: code_len_u32,
-                    prologue_len: 1u32,
-                    epilogue_count: 1u16,
-                    committed_frame_bytes: 8u32,
-                    red_zone_bytes: 0u16,
-                    stack_probe_touches: 0u32,
-                    callee_saved_gpr_mask: callee_gpr,
-                    callee_saved_vec_mask: 0u32,
-                    function_flags: 0u16
-                };
-                let empty_homes: [|witness|::HomeEntry; 0] = [];
-                let empty_obls: [|witness|::ObligationEntry; 0] = [];
-                _ = |witness|::witness_builder_push_function(@mutable b, desc, spans, @empty_homes[..], @empty_obls[..]);
-                match |witness|::witness_builder_finish(@b, code) {
-                    |witness|::WitnessFinishOutcome::Failed { error as _ } -> {
-                        |witness|::witness_builder_release(move b);
-                        crash Trap;
-                    },
-                    |witness|::WitnessFinishOutcome::Ok { bytes } -> {
-                        |witness|::witness_builder_release(move b);
-                        move bytes
-                    }
-                }
-            }
-        };
-        move built
-    }
+    require_true(direct_outcome in |verify|::VerificationOutcome::Ok);
+    require_true(|test_support|::require_failed_error(microsoft_outcome) in |verify|::NativePccError::HomeAgreementViolation);
+    require_true(valid_save_outcome in |verify|::VerificationOutcome::Ok);
+    require_true(|test_support|::require_failed_error(missing_restore_outcome) in |verify|::NativePccError::CalleeSavedRestoreMismatch);
 }

@@ -1,0 +1,721 @@
+// Package-private test support for `provider-admission/authority`.
+
+use {wire}/hashes/digest_encoder.omg;
+use {compiler_foundation}/semantic-records/source/authority.omg as authority_records;
+use {backend_target}/target_profile.omg;
+use {provider_admission_authority_review}/authority_review.omg;
+use {provider_admission_isolated_execution}/isolated_execution.omg;
+use {provider_admission_review_context}/review_context.omg;
+use {provider_admission_terminal_authority_policy}/terminal_authority_policy.omg;
+use authority.omg as authority_orchestrator;
+use receipts/mechanisms.omg;
+use receipts/permission_policy_and_handle_release.omg as handle_release;
+use receipts/receipt.omg;
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> satisfied(),
+        false -> violated()
+    }
+
+    machine satisfied() {
+    }
+
+    machine violated()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine fill_digest32_loop(
+    output: @mutable [u8],
+    fill_byte: u8,
+    byte_index: u64
+)
+    requires byte_index <= output.length
+    terminates by output.length - byte_index
+{
+    match byte_index < output.length {
+        false -> {},
+        true -> {
+            output[byte_index] = fill_byte;
+            fill_digest32_loop(output, fill_byte, byte_index + 1u64)
+        }
+    };
+}
+
+machine make_digest32(
+    fill_byte: u8
+) -> [u8; 32] {
+    mutable digest: [u8; 32];
+    fill_digest32_loop(@mutable digest[..], fill_byte, 0u64);
+    digest
+}
+
+machine empty_selected_provider_closure_digest(
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder
+) -> [u8; 32] {
+    let domain_label: [u8; 42] = "omega.selected-provider-closure.blake3.v6\0";
+    |digest_encoder|::dde_init(encoder, @domain_label[..]);
+    |digest_encoder|::dde_len(encoder, 0u64);
+    |digest_encoder|::dde_len(encoder, 0u64);
+    |digest_encoder|::dde_len(encoder, 0u64);
+    |digest_encoder|::dde_len(encoder, 0u64);
+    |digest_encoder|::dde_finish(encoder)
+}
+
+machine absent_disposition(
+) -> |authority_records|::OptDisposition {
+    |authority_records|::OptDisposition {
+        some: false,
+        disposition: |authority_records|::disposition_empty()
+    }
+}
+
+machine empty_disposition(
+) -> |authority_records|::OptDisposition {
+    |authority_records|::OptDisposition {
+        some: true,
+        disposition: |authority_records|::disposition_empty()
+    }
+}
+
+machine single_tag_disposition(
+    authority_tag: u8
+) -> |authority_records|::OptDisposition {
+    let tags: [u8; 1] = [authority_tag];
+    |authority_records|::OptDisposition {
+        some: true,
+        disposition: |authority_records|::disposition_from_tags(@tags[..])
+    }
+}
+
+machine default_physical_policy(
+) -> |receipt|::TerminalAuthorityPolicyIdentity {
+    |receipt|::TerminalAuthorityPolicyIdentity { version: 1u32, commitment: make_digest32(5u8) }
+}
+
+machine absent_permission_policy(
+) -> |receipt|::OptPermissionPolicy {
+    |receipt|::OptPermissionPolicy {
+        some: false,
+        policy: |receipt|::TerminalAuthorityPermissionPolicyIdentity { version: 0u32, commitment: |mechanisms|::zero_digest32() }
+    }
+}
+
+machine present_permission_policy(
+    commitment_byte: u8
+) -> |receipt|::OptPermissionPolicy {
+    |receipt|::OptPermissionPolicy {
+        some: true,
+        policy: |receipt|::TerminalAuthorityPermissionPolicyIdentity { version: 1u32, commitment: make_digest32(commitment_byte) }
+    }
+}
+
+machine make_closure_leaf(
+    custody: |receipt|::TerminalAuthorityClosureCustody,
+    mechanism: |mechanisms|::TerminalMechanismHeader,
+    intrinsic_span: |receipt|::IdentitySpan,
+    origin: |receipt|::TerminalAuthorityClosureLeafOrigin,
+    exercised: |authority_records|::OptDisposition,
+    permitted: |authority_records|::OptDisposition
+) -> |receipt|::TerminalAuthorityClosureLeaf {
+    |receipt|::TerminalAuthorityClosureLeaf {
+        custody: custody,
+        mechanism: mechanism,
+        intrinsic_span: intrinsic_span,
+        origin: origin,
+        exercised: exercised,
+        permitted: permitted
+    }
+}
+
+machine review_closure_leaves_case(
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    target_profile_value: |target_profile|::NativeTarget,
+    closure_digest: [u8; 32],
+    permission_policy: |receipt|::OptPermissionPolicy,
+    leaves: @mutable [|receipt|::TerminalAuthorityClosureLeaf],
+    identity_spans: @[|receipt|::IdentitySpan],
+    text_pool: @[u8],
+    intrinsic_pool: @[u8]
+) -> |receipt|::ReviewReceiptResult {
+    |receipt|::review_closure_leaves(
+        encoder,
+        make_digest32(3u8),
+        target_profile_value,
+        closure_digest,
+        default_physical_policy(),
+        permission_policy,
+        leaves,
+        identity_spans,
+        text_pool,
+        intrinsic_pool
+    )
+}
+
+machine fill_permission_rows_48(
+    sorted_output: @mutable [|handle_release|::PermissionRow],
+    reversed_output: @mutable [|handle_release|::PermissionRow],
+    row_index: u64
+)
+    requires sorted_output.length == 48u64 && reversed_output.length == 48u64 && row_index <= 48u64
+    terminates by 48u64 - row_index
+{
+    match row_index < 48u64 {
+        false -> {},
+        true -> {
+            let row: |handle_release|::PermissionRow = |handle_release|::PermissionRow {
+                schema_id: row_index / 16u64 + 1u64,
+                req_id: (row_index + 1u64) * 10u64,
+                disp_mask: ((row_index % 4u64) + 1u64) as u32
+            };
+            sorted_output[row_index] = row;
+            reversed_output[47u64 - row_index] = row;
+            fill_permission_rows_48(sorted_output, reversed_output, row_index + 1u64)
+        }
+    };
+}
+
+machine make_foreign_policy_mechanism(
+) -> |terminal_authority_policy|::MechanismIdentity {
+    |terminal_authority_policy|::MechanismIdentity {
+        kind: |terminal_authority_policy|::MECH_NORMALIZED_FOREIGN,
+        canonical_key: 100u64,
+        target: |terminal_authority_policy|::TARGET_LINUX_X64,
+        signature_valid: 1u64,
+        impl_contract_nonzero: 1u64,
+        arg_contract_kind: |terminal_authority_policy|::FOREIGN_ARG_ADMITTED_PLAN,
+        arg_contract_nonzero: 1u64,
+        authority_commitment_nonzero: 1u64,
+        locator_digest: 77u64,
+        ..
+    }
+}
+
+machine make_syscall_policy_mechanism(
+) -> |terminal_authority_policy|::MechanismIdentity {
+    |terminal_authority_policy|::MechanismIdentity {
+        kind: |terminal_authority_policy|::MECH_SYSCALL,
+        canonical_key: 200u64,
+        target: |terminal_authority_policy|::TARGET_LINUX_X64,
+        signature_valid: 1u64,
+        arg_contract_nonzero: 1u64,
+        ..
+    }
+}
+
+machine make_intrinsic_policy_mechanism(
+) -> |terminal_authority_policy|::MechanismIdentity {
+    |terminal_authority_policy|::MechanismIdentity {
+        kind: |terminal_authority_policy|::MECH_COMPILER_INTRINSIC,
+        canonical_key: 1u64,
+        target: |terminal_authority_policy|::TARGET_LINUX_X64,
+        intrinsic_family: |terminal_authority_policy|::INTRINSIC_HOSTED_EXIT,
+        signature_valid: 1u64,
+        impl_contract_nonzero: 1u64,
+        arg_contract_kind: |terminal_authority_policy|::FOREIGN_ARG_ADMITTED_PLAN,
+        arg_contract_nonzero: 1u64,
+        authority_commitment_nonzero: 1u64,
+        locator_digest: 77u64,
+        ..
+    }
+}
+
+machine make_checked_site(
+    machine_id: u64,
+    site_id: u64,
+    service_id: u64,
+    mechanism_id: u64
+) -> |authority_review|::CheckedSiteRecord {
+    |authority_review|::CheckedSiteRecord {
+        machine_id: machine_id,
+        site_id: site_id,
+        service_id: service_id,
+        mechanism_id: mechanism_id
+    }
+}
+
+machine build_single_boundary_review_context(
+    boundary_identity: u64
+) -> |review_context|::ReviewContextHeader {
+    let boundary_rows: [|review_context|::BoundaryRow; 1] = [|review_context|::BoundaryRow { boundary_id: 10u64, identity: boundary_identity, param_arity: 1u64 }];
+    let mechanism_rows: [|review_context|::MechanismInputRow; 1] = [|review_context|::MechanismInputRow { boundary_id: 10u64, mech_kind: |review_context|::MECH_COMPILER_INTRINSIC, syscall_number: 0u64, syscall_target: 0u64, mechanism_id: 50u64 }];
+    mutable settlement_rows: [|review_context|::SettlementInputRow; 1];
+    mutable component_rows: [|review_context|::ComponentSettlementRow; 1];
+    mutable candidate_rows: [|review_context|::InstalledCandidateRow; 1];
+    mutable identifier_scratch: [u64; 1];
+    mutable output_boundaries: [|review_context|::BoundaryRow; 1];
+    mutable output_mechanisms: [|review_context|::MechanismIndexRow; 1];
+    mutable output_components: [|review_context|::ComponentSettlementRow; 1];
+    mutable output_candidates: [|review_context|::InstalledCandidateRow; 1];
+    |review_context|::build_review_context_into(
+        1u64,
+        @boundary_rows[..],
+        1u64,
+        @mechanism_rows[..],
+        1u64,
+        @settlement_rows[..],
+        0u64,
+        @component_rows[..],
+        0u64,
+        @candidate_rows[..],
+        0u64,
+        @mutable identifier_scratch[..],
+        @mutable output_boundaries[..],
+        @mutable output_mechanisms[..],
+        @mutable output_components[..],
+        @mutable output_candidates[..]
+    )
+}
+
+machine review_authority_closure_case(
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    context_header: |review_context|::ReviewContextHeader,
+    custody_rows: @[|handle_release|::PermissionRow],
+    custody_scratch: @mutable [|handle_release|::PermissionRow],
+    physical_sites: @mutable [|authority_review|::CheckedSiteRecord],
+    physical_sites_scratch: @mutable [|authority_review|::CheckedSiteRecord],
+    policy_status: u64,
+    closure_digest: [u8; 32],
+    receipt_leaves: @mutable [|receipt|::TerminalAuthorityClosureLeaf],
+    identity_spans: @[|receipt|::IdentitySpan],
+    text_pool: @[u8],
+    intrinsic_bytes: @[u8],
+    isolated_execution_enabled: bool8,
+    isolated_grant: |isolated_execution|::IsolatedExecutionGrant,
+    installed_interrupt_count: u64,
+    isolated_leaves: @[|isolated_execution|::ClosureLeaf],
+    scoped_imports: @[|isolated_execution|::ScopedImportEntry]
+) -> |authority_orchestrator|::AuthorityClosureReviewResult {
+    |authority_orchestrator|::review_terminal_authority_closure(
+        encoder,
+        context_header,
+        custody_rows,
+        custody_scratch,
+        physical_sites,
+        2u64,
+        physical_sites_scratch,
+        policy_status,
+        make_digest32(3u8),
+        |target_profile|::target_linux_x64(),
+        closure_digest,
+        default_physical_policy(),
+        present_permission_policy(6u8),
+        receipt_leaves,
+        identity_spans,
+        text_pool,
+        intrinsic_bytes,
+        isolated_execution_enabled,
+        isolated_grant,
+        installed_interrupt_count,
+        isolated_leaves,
+        1u64,
+        scoped_imports,
+        0u64
+    )
+}
+
+machine fill_pattern_bytes_loop(
+    buffer: @mutable [u8],
+    seed_byte: u8,
+    byte_index: u64
+)
+    requires byte_index <= buffer.length
+    terminates by buffer.length - byte_index
+{
+    match byte_index < buffer.length {
+        false -> {},
+        true -> {
+            buffer[byte_index] = (((byte_index & 255u64) + (seed_byte as u64)) & 255u64) as u8;
+            fill_pattern_bytes_loop(buffer, seed_byte, byte_index + 1u64)
+        }
+    };
+}
+
+machine check_streaming_vs_buffered_digest(
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    header: |mechanisms|::TerminalMechanismHeader,
+    intrinsic_bytes: @[u8],
+    scratch: @mutable [u8]
+)
+    crashes? Trap
+{
+    let encoded_result: |mechanisms|::EncodedMechanismSlice = |authority_orchestrator|::authority_encode_mechanism_identity_into(
+        header,
+        intrinsic_bytes,
+        scratch
+    );
+    require_true(encoded_result.ok && encoded_result.len > 0u64);
+
+    // Undersized exact-minus-1 output buffer must fail closed.
+    match encoded_result.len > 0u64 {
+        true -> {
+            let undersized_result: |mechanisms|::EncodedMechanismSlice = |authority_orchestrator|::authority_encode_mechanism_identity_into(
+                header,
+                intrinsic_bytes,
+                @mutable scratch[0u64..(encoded_result.len - 1u64)]
+            );
+            require_true(!undersized_result.ok && undersized_result.len == 0u64);
+        },
+        false -> {
+            require_true(false);
+        }
+    };
+
+    // Re-encode into full buffer and compare buffered digest vs zero-copy streaming digest.
+    let full_result: |mechanisms|::EncodedMechanismSlice = |authority_orchestrator|::authority_encode_mechanism_identity_into(header, intrinsic_bytes, scratch);
+    require_true(full_result.ok && full_result.len == encoded_result.len);
+    let domain_tag: [u8; 4] = "MECH";
+    |digest_encoder|::dde_init(encoder, @domain_tag[..]);
+    |mechanisms|::dde_be_u64(encoder, full_result.len);
+    |digest_encoder|::dde_raw(encoder, @scratch[0u64..full_result.len]);
+    let buffered_digest: [u8; 32] = |digest_encoder|::dde_finish(encoder);
+
+    |digest_encoder|::dde_init(encoder, @domain_tag[..]);
+    require_true(|authority_orchestrator|::authority_encode_mechanism_to_digest_slices(encoder, header, intrinsic_bytes));
+    let streamed_digest: [u8; 32] = |digest_encoder|::dde_finish(encoder);
+    require_true(|mechanisms|::digest32_eq(@buffered_digest, @streamed_digest));
+}
+
+machine make_handle_boundary_declaration(
+    boundary_id: u64,
+    handle_sign: u8,
+    handle_bits: u16,
+    result_sign: u8,
+    result_bits: u16
+) -> |handle_release|::HandleBoundaryDecl {
+    |handle_release|::HandleBoundaryDecl {
+        boundary_id: boundary_id,
+        scalar_param_count: 1u64,
+        first_param_is_scalar: true,
+        handle_sign: handle_sign,
+        handle_bits: handle_bits,
+        completion_kind: |handle_release|::BOUNDARY_COMPLETION_NORMAL,
+        result_kind: |handle_release|::RESULT_KIND_SCALAR,
+        result_sign: result_sign,
+        result_bits: result_bits,
+        param_order_count: 1u64,
+        ..
+    }
+}
+
+machine make_handle_foreign_settlement(
+    boundary_id: u64,
+    locator_identity: [u8; 32],
+    entry_plan_commitment: [u8; 32],
+    entry_plan_abi: u8
+) -> |handle_release|::HandleForeignSettlement {
+    |handle_release|::HandleForeignSettlement {
+        boundary_id: boundary_id,
+        realization_kind: |handle_release|::SETTLEMENT_KIND_NORMALIZED_FOREIGN,
+        has_foreign_locator: true,
+        locator_identity: locator_identity,
+        entry_plan_commitment: entry_plan_commitment,
+        entry_plan_abi: entry_plan_abi,
+        entry_plan_matches_signature: true
+    }
+}
+
+machine empty_cfg_op(
+) -> |handle_release|::CfgHandleOp {
+    |handle_release|::CfgHandleOp {
+        op_id: 0u64,
+        kind: |handle_release|::CFG_OP_NOOP,
+        result_id: |handle_release|::CFG_NO_VALUE,
+        result_bits: 0u16,
+        left_id: |handle_release|::CFG_NO_VALUE,
+        left_bits: 0u16,
+        right_id: |handle_release|::CFG_NO_VALUE,
+        boundary_id: 0u64,
+        handle_kind: |handle_release|::HANDLE_KIND_POSIX,
+        has_flags_value: false,
+        flags_value_id: |handle_release|::CFG_NO_VALUE,
+        structural_arg_count: 0u64,
+        scalar_arg_count: 0u64,
+        const_is_signed: false,
+        const_u64: 0u64,
+        const_i64: 0i64,
+        const_bool: false,
+        extra_arg_id: |handle_release|::CFG_NO_VALUE
+    }
+}
+
+machine cfg_const_signed(
+    operation_id: u64,
+    result_id: u64,
+    signed_value: i64
+) -> |handle_release|::CfgHandleOp {
+    mutable operation: |handle_release|::CfgHandleOp = empty_cfg_op();
+    operation.op_id = operation_id;
+    operation.kind = |handle_release|::CFG_OP_CONST_INT;
+    operation.result_id = result_id;
+    operation.result_bits = 32u16;
+    operation.const_is_signed = true;
+    operation.const_i64 = signed_value;
+    operation
+}
+
+machine cfg_const_unsigned(
+    operation_id: u64,
+    result_id: u64,
+    bit_width: u16,
+    unsigned_value: u64
+) -> |handle_release|::CfgHandleOp {
+    mutable operation: |handle_release|::CfgHandleOp = empty_cfg_op();
+    operation.op_id = operation_id;
+    operation.kind = |handle_release|::CFG_OP_CONST_INT;
+    operation.result_id = result_id;
+    operation.result_bits = bit_width;
+    operation.const_is_signed = false;
+    operation.const_u64 = unsigned_value;
+    operation
+}
+
+machine cfg_const_bool(
+    operation_id: u64,
+    result_id: u64,
+    flag_value: bool8
+) -> |handle_release|::CfgHandleOp {
+    mutable operation: |handle_release|::CfgHandleOp = empty_cfg_op();
+    operation.op_id = operation_id;
+    operation.kind = |handle_release|::CFG_OP_CONST_BOOL;
+    operation.result_id = result_id;
+    operation.const_bool = flag_value;
+    operation
+}
+
+machine cfg_acquire(
+    operation_id: u64,
+    result_id: u64,
+    handle_kind: u8,
+    has_flags_value: bool8,
+    flags_value_id: u64
+) -> |handle_release|::CfgHandleOp {
+    mutable operation: |handle_release|::CfgHandleOp = empty_cfg_op();
+    operation.op_id = operation_id;
+    operation.kind = |handle_release|::CFG_OP_ACQUIRE;
+    operation.result_id = result_id;
+    operation.result_bits = match handle_kind == |handle_release|::HANDLE_KIND_WINDOWS_RAW {
+        true -> 64u16,
+        false -> 32u16
+    };
+    operation.handle_kind = handle_kind;
+    operation.has_flags_value = has_flags_value;
+    operation.flags_value_id = flags_value_id;
+    operation
+}
+
+machine cfg_preserve(
+    operation_id: u64,
+    handle_id: u64
+) -> |handle_release|::CfgHandleOp {
+    mutable operation: |handle_release|::CfgHandleOp = empty_cfg_op();
+    operation.op_id = operation_id;
+    operation.kind = |handle_release|::CFG_OP_PRESERVE;
+    operation.left_id = handle_id;
+    operation
+}
+
+machine cfg_view(
+    operation_id: u64,
+    result_id: u64,
+    source_id: u64,
+    bit_width: u16
+) -> |handle_release|::CfgHandleOp {
+    mutable operation: |handle_release|::CfgHandleOp = empty_cfg_op();
+    operation.op_id = operation_id;
+    operation.kind = |handle_release|::CFG_OP_VIEW;
+    operation.result_id = result_id;
+    operation.result_bits = bit_width;
+    operation.left_id = source_id;
+    operation.left_bits = bit_width;
+    operation
+}
+
+machine cfg_release(
+    operation_id: u64,
+    boundary_id: u64,
+    handle_id: u64
+) -> |handle_release|::CfgHandleOp {
+    mutable operation: |handle_release|::CfgHandleOp = empty_cfg_op();
+    operation.op_id = operation_id;
+    operation.kind = |handle_release|::CFG_OP_RELEASE;
+    operation.boundary_id = boundary_id;
+    operation.left_id = handle_id;
+    operation.scalar_arg_count = 1u64;
+    operation
+}
+
+machine cfg_compare(
+    operation_id: u64,
+    comparison_kind: u8,
+    result_id: u64,
+    left_id: u64,
+    right_id: u64
+) -> |handle_release|::CfgHandleOp {
+    mutable operation: |handle_release|::CfgHandleOp = empty_cfg_op();
+    operation.op_id = operation_id;
+    operation.kind = comparison_kind;
+    operation.result_id = result_id;
+    operation.left_id = left_id;
+    operation.right_id = right_id;
+    operation
+}
+
+machine cfg_block_base(
+    block_id: u64,
+    op_start: u64,
+    op_count: u64,
+    terminator_kind: u8
+) -> |handle_release|::CfgHandleBlock {
+    |handle_release|::CfgHandleBlock {
+        block_id: block_id,
+        op_start: op_start,
+        op_count: op_count,
+        param_id: |handle_release|::CFG_NO_VALUE,
+        term_kind: terminator_kind,
+        cond_or_ret_value: |handle_release|::CFG_NO_VALUE,
+        true_target: 0u64,
+        true_arg: |handle_release|::CFG_NO_VALUE,
+        false_target: 0u64,
+        false_arg: |handle_release|::CFG_NO_VALUE
+    }
+}
+
+machine cfg_block_cond(
+    block_id: u64,
+    op_start: u64,
+    op_count: u64,
+    condition_value: u64,
+    true_target: u64,
+    false_target: u64
+) -> |handle_release|::CfgHandleBlock {
+    mutable block: |handle_release|::CfgHandleBlock = cfg_block_base(block_id, op_start, op_count, |handle_release|::CFG_TERM_COND);
+    block.cond_or_ret_value = condition_value;
+    block.true_target = true_target;
+    block.false_target = false_target;
+    block
+}
+
+machine cfg_block_return_unit(
+    block_id: u64,
+    op_start: u64,
+    op_count: u64
+) -> |handle_release|::CfgHandleBlock {
+    cfg_block_base(block_id, op_start, op_count, |handle_release|::CFG_TERM_RETURN_UNIT)
+}
+
+machine cfg_block_return_unit_with_param(
+    block_id: u64,
+    op_start: u64,
+    op_count: u64,
+    param_id: u64
+) -> |handle_release|::CfgHandleBlock {
+    mutable block: |handle_release|::CfgHandleBlock = cfg_block_base(block_id, op_start, op_count, |handle_release|::CFG_TERM_RETURN_UNIT);
+    block.param_id = param_id;
+    block
+}
+
+machine cfg_block_return_value(
+    block_id: u64,
+    op_start: u64,
+    op_count: u64,
+    return_value: u64
+) -> |handle_release|::CfgHandleBlock {
+    mutable block: |handle_release|::CfgHandleBlock = cfg_block_base(block_id, op_start, op_count, |handle_release|::CFG_TERM_RETURN);
+    block.cond_or_ret_value = return_value;
+    block
+}
+
+machine cfg_block_jump(
+    block_id: u64,
+    op_start: u64,
+    op_count: u64,
+    target_block: u64,
+    argument_value: u64
+) -> |handle_release|::CfgHandleBlock {
+    mutable block: |handle_release|::CfgHandleBlock = cfg_block_base(block_id, op_start, op_count, |handle_release|::CFG_TERM_JUMP);
+    block.true_target = target_block;
+    block.true_arg = argument_value;
+    block
+}
+
+machine cfg_block_raw_term(
+    block_id: u64,
+    op_start: u64,
+    op_count: u64,
+    terminator_kind: u8
+) -> |handle_release|::CfgHandleBlock {
+    cfg_block_base(block_id, op_start, op_count, terminator_kind)
+}
+
+machine make_windows_release_operations(
+    flags_value: u64
+) -> [|handle_release|::CfgHandleOp; 7] {
+    [
+        cfg_const_unsigned(1u64, 1u64, 32u16, flags_value),
+        cfg_const_unsigned(2u64, 2u64, 64u16, 0u64),
+        cfg_const_signed(3u64, 3u64, -1i64),
+        cfg_acquire(4u64, 0u64, |handle_release|::HANDLE_KIND_WINDOWS_RAW, true, 1u64),
+        cfg_compare(5u64, |handle_release|::CFG_OP_INT_EQ, 4u64, 0u64, 2u64),
+        cfg_compare(6u64, |handle_release|::CFG_OP_INT_EQ, 5u64, 0u64, 3u64),
+        cfg_release(7u64, 77u64, 0u64)
+    ]
+}
+
+machine make_windows_release_blocks(
+) -> [|handle_release|::CfgHandleBlock; 4] {
+    [
+        cfg_block_cond(0u64, 0u64, 5u64, 4u64, 1u64, 2u64),
+        cfg_block_return_unit(1u64, 0u64, 0u64),
+        cfg_block_cond(2u64, 5u64, 1u64, 5u64, 1u64, 3u64),
+        cfg_block_return_unit(3u64, 6u64, 1u64)
+    ]
+}
+
+machine run_cfg_verify(
+    blocks: @[|handle_release|::CfgHandleBlock],
+    operations: @[|handle_release|::CfgHandleOp],
+    target_release_boundary: u64,
+    value_count: u64
+) -> |handle_release|::CfgVerifyResult {
+    mutable acquire_metadata: [|handle_release|::AcquireSiteInfo; 8];
+    mutable block_visited: [bool8; 16];
+    mutable block_handles: [|handle_release|::HandleState; 128];
+    mutable block_bits: [u64; 256];
+    mutable block_bools: [u8; 256];
+    mutable worklist: [u64; 320];
+    mutable release_seen: [bool8; 32];
+    mutable current_handles: [|handle_release|::HandleState; 8];
+    mutable current_bits: [u64; 16];
+    mutable current_bools: [u8; 16];
+    mutable edge_handles: [|handle_release|::HandleState; 8];
+    mutable edge_bits: [u64; 16];
+    mutable edge_bools: [u8; 16];
+    |handle_release|::verify_cfg_file_handle_releases(
+        blocks,
+        operations,
+        0u64,
+        target_release_boundary,
+        value_count,
+        @mutable acquire_metadata[..],
+        @mutable block_visited[..],
+        @mutable block_handles[..],
+        @mutable block_bits[..],
+        @mutable block_bools[..],
+        @mutable worklist[..],
+        @mutable release_seen[..],
+        @mutable current_handles[..],
+        @mutable current_bits[..],
+        @mutable current_bools[..],
+        @mutable edge_handles[..],
+        @mutable edge_bits[..],
+        @mutable edge_bools[..]
+    )
+}

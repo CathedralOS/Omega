@@ -1,0 +1,926 @@
+// Package-private test support for `published_object_verification`.
+
+use geometry/backing_geometry.omg;
+use fact_transport/fact_transport.omg;
+use fact_transport/entry_and_widening.omg;
+use fact_transport/facts/contracts.omg;
+use fact_transport/facts/register_fields.omg;
+use published_objects.omg;
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> satisfied(),
+        false -> violated()
+    }
+
+    machine satisfied() {
+    }
+
+    machine violated()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine make_key32(
+    leading_byte: u8
+) -> [u8; 32] {
+    mutable key: [u8; 32];
+    key[0u64] = leading_byte;
+    key
+}
+
+machine fill_digest32_loop(
+    output: @mutable [u8],
+    fill_byte: u8,
+    byte_index: u64
+)
+    requires byte_index <= output.length
+    terminates by output.length - byte_index
+{
+    match byte_index < output.length {
+        false -> {},
+        true -> {
+            output[byte_index] = fill_byte;
+            fill_digest32_loop(output, fill_byte, byte_index + 1u64)
+        }
+    };
+}
+
+machine fill_digest32(
+    fill_byte: u8
+) -> [u8; 32] {
+    mutable digest: [u8; 32];
+    fill_digest32_loop(@mutable digest[..], fill_byte, 0u64);
+    digest
+}
+
+machine copy_prefix<T [copy]>(
+    source: @[T],
+    count: u64,
+    element_index: u64,
+    destination: @mutable [T]
+)
+    requires count <= source.length && count <= destination.length && element_index <= count
+    terminates by count - element_index
+{
+    match element_index < count {
+        false -> {},
+        true -> {
+            destination[element_index] = source[element_index];
+            copy_prefix::<T>(source, count, element_index + 1u64, destination)
+        }
+    };
+}
+
+machine make_source_op_row(
+    block_id: u32,
+    ordinal: u32,
+    has_psi_operation: bool8,
+    psi_operation: u64
+) -> |backing_geometry|::SourceOpRow {
+    |backing_geometry|::SourceOpRow {
+        block_id: block_id,
+        ordinal: ordinal,
+        has_psi_operation: has_psi_operation,
+        psi_operation: psi_operation
+    }
+}
+
+machine make_exact_token(
+    machine_id: u64,
+    operator_kind: u8,
+    obligation_id: u64,
+    accepted_fact: [u8; 32],
+    has_left_value: bool8,
+    left_value_id: u64,
+    has_right_value: bool8,
+    right_value_id: u64
+) -> |fact_transport|::ExactOperationTokenRecord {
+    |fact_transport|::ExactOperationTokenRecord {
+        machine_id: machine_id,
+        operator_kind: operator_kind,
+        obligation_id: obligation_id,
+        accepted_fact: accepted_fact,
+        has_left_value: has_left_value,
+        left_value_id: left_value_id,
+        has_right_value: has_right_value,
+        right_value_id: right_value_id
+    }
+}
+
+machine make_selected_exact_token(
+    record: |fact_transport|::ExactOperationTokenRecord,
+    has_right_literal: bool8,
+    right_literal_hi: i64,
+    right_literal_lo: u64
+) -> |fact_transport|::SelectedExactTokenRecord {
+    |fact_transport|::SelectedExactTokenRecord {
+        record: record,
+        has_left_literal: false,
+        left_literal_hi: 0i64,
+        left_literal_lo: 0u64,
+        has_right_literal: has_right_literal,
+        right_literal_hi: right_literal_hi,
+        right_literal_lo: right_literal_lo
+    }
+}
+
+machine make_exact_definition(
+    machine_id: u64,
+    obligation_id: u64,
+    accepted_fact: [u8; 32],
+    operator_kind: u8,
+    value_id: u64,
+    scalar_type_id: u32,
+    is_fixed_integer: bool8,
+    is_signed: bool8,
+    bit_width: u16
+) -> |fact_transport|::ExactDefinitionRecord {
+    |fact_transport|::ExactDefinitionRecord {
+        machine_id: machine_id,
+        obligation_id: obligation_id,
+        accepted_fact: accepted_fact,
+        operator_kind: operator_kind,
+        value_id: value_id,
+        scalar_type_id: scalar_type_id,
+        is_fixed_integer: is_fixed_integer,
+        is_signed: is_signed,
+        bit_width: bit_width
+    }
+}
+
+machine make_field_read(
+    source_place_id: u64,
+    path_digest: u64,
+    result_value_id: u64,
+    scalar_type: u32
+) -> |fact_transport|::FieldReadInstruction {
+    |fact_transport|::FieldReadInstruction {
+        is_primitive_scalar_read: true,
+        source_place_id: source_place_id,
+        path_len: 1u8,
+        path_all_fields: true,
+        path_digest: path_digest,
+        indices_empty: true,
+        has_result: true,
+        result_value_id: result_value_id,
+        result_scalar_type: scalar_type,
+        storage_scalar_type: scalar_type,
+        ..
+    }
+}
+
+machine make_shared_length_observation(
+    length_kind: u8,
+    source_place: u64,
+    result_value: u64
+) -> |entry_and_widening|::ObservedLengthInst {
+    |entry_and_widening|::ObservedLengthInst {
+        kind: length_kind,
+        length_byte_offset: 8u64,
+        source_place: source_place,
+        source_access: |entry_and_widening|::ACCESS_SHARED_BORROW,
+        has_result: true,
+        result_value: result_value,
+        result_is_integer: true,
+        result_bits: 64u16,
+        ..
+    }
+}
+
+machine make_shared_view_contract(
+    place: u64,
+    structural_type: u64,
+    multiplicity: u64,
+    shape_kind: u8
+) -> |entry_and_widening|::StructuralParamContract {
+    |entry_and_widening|::StructuralParamContract {
+        place: place,
+        decl_is_parameter: true,
+        decl_position: 0u64,
+        semantic_position: 0u64,
+        semantic_structural_type: structural_type,
+        semantic_access: |entry_and_widening|::ACCESS_SHARED_BORROW,
+        semantic_multiplicity: multiplicity,
+        target_place: place,
+        target_structural_type: structural_type,
+        target_access: |entry_and_widening|::ACCESS_SHARED_BORROW,
+        target_multiplicity: multiplicity,
+        module_type_matches_contract: true,
+        is_canonical_view_descriptor: true,
+        is_view_descriptor_parameter: true,
+        shape_kind: shape_kind
+    }
+}
+
+machine make_entry_load_inst(
+    inst_id: u64,
+    base_vreg: u64,
+    dest_vreg: u64
+) -> |entry_and_widening|::SelectedEntryInst {
+    |entry_and_widening|::SelectedEntryInst {
+        inst_id: inst_id,
+        is_load64: true,
+        byte_offset: 8u64,
+        use_count: 1u8,
+        use0: base_vreg,
+        use1: 0u64,
+        def_count: 1u8,
+        def0: dest_vreg,
+        def1: 0u64
+    }
+}
+
+machine make_param_vreg(
+    vreg_id: u64,
+    origin_place: u64,
+    scalar_kind: u8,
+    scalar_bits: u16
+) -> |entry_and_widening|::SelectedVregInfo {
+    |entry_and_widening|::SelectedVregInfo {
+        vreg_id: vreg_id,
+        origin_kind: |entry_and_widening|::VREG_ORIGIN_STRUCTURAL_PARAM,
+        origin_place: origin_place,
+        scalar_kind: scalar_kind,
+        scalar_bits: scalar_bits,
+        scalar_is_address: true,
+        ..
+    }
+}
+
+machine make_scratch_vreg(
+    vreg_id: u64,
+    origin_inst: u64
+) -> |entry_and_widening|::SelectedVregInfo {
+    |entry_and_widening|::SelectedVregInfo {
+        vreg_id: vreg_id,
+        origin_kind: |entry_and_widening|::VREG_ORIGIN_INST_SCRATCH,
+        origin_inst: origin_inst,
+        origin_operand: 1u64,
+        scalar_kind: |entry_and_widening|::SCALAR_KIND_INTEGER,
+        scalar_bits: 64u16,
+        ..
+    }
+}
+
+machine make_length_memory_access(
+    inst_id: u64,
+    place: u64,
+    origin_block: u64
+) -> |entry_and_widening|::MemoryAccessRow {
+    |entry_and_widening|::MemoryAccessRow {
+        inst_id: inst_id,
+        place: place,
+        byte_offset: 8u64,
+        byte_count: 8u64,
+        role: |entry_and_widening|::MEM_ROLE_READ_PLACE,
+        origin_kind: |entry_and_widening|::MEM_ORIGIN_BLOCK,
+        origin_block: origin_block
+    }
+}
+
+machine make_integer_type(
+    signed: bool8,
+    bits: u16
+) -> |entry_and_widening|::IntegerTypeTag {
+    |entry_and_widening|::IntegerTypeTag { is_integer: true, signed: signed, bits: bits, .. }
+}
+
+machine make_widening_row(
+    conversion_kind: u8,
+    operation_id: u64,
+    operand: u64,
+    source_type: |entry_and_widening|::IntegerTypeTag,
+    obligation_id: u64,
+    accepted_fact: [u8; 32],
+    result_value: u64,
+    result_type: |entry_and_widening|::IntegerTypeTag
+) -> |entry_and_widening|::WideningInstRow {
+    |entry_and_widening|::WideningInstRow {
+        kind: conversion_kind,
+        operation_id: operation_id,
+        operand: operand,
+        source_type: source_type,
+        obligation_id: obligation_id,
+        accepted_fact: accepted_fact,
+        has_result: true,
+        result_value: result_value,
+        result_type: result_type,
+        ..
+    }
+}
+
+machine make_exact_operand_use(
+    source_value: u64,
+    carrier_type: |entry_and_widening|::IntegerTypeTag,
+    carrier_def_site: u64
+) -> |entry_and_widening|::ExactOperandUse {
+    |entry_and_widening|::ExactOperandUse {
+        source_value: source_value,
+        has_carrier: true,
+        carrier_type: carrier_type,
+        carrier_def_site: carrier_def_site
+    }
+}
+
+machine make_constant_record(
+    machine_id: u64,
+    value_id: u64,
+    value_hi: i64,
+    value_lo: u64
+) -> |fact_transport|::IntegerConstantRecord {
+    |fact_transport|::IntegerConstantRecord {
+        machine_id: machine_id,
+        value_id: value_id,
+        value_hi: value_hi,
+        value_lo: value_lo
+    }
+}
+
+machine make_register_field_read(
+    source_place: u64,
+    result_value_id: u64
+) -> |register_fields|::LegalPlaceUsageInst {
+    |register_fields|::LegalPlaceUsageInst {
+        kind: |register_fields|::LEGAL_INST_STRUCTURAL_SCALAR_FIELD_READ,
+        source_place: source_place,
+        has_result_value: true,
+        result_value_id: result_value_id,
+        result_is_integer: true,
+        result_bits: 64u16,
+        storage_matches_scalar: true,
+        geometry_ok: true,
+        geometry_byte_offset: 8u32,
+        geometry_byte_size: 8u32,
+        ..
+    }
+}
+
+machine make_contract_parameter(
+    value_id: u64
+) -> |contracts|::ContractParameterDecl {
+    |contracts|::ContractParameterDecl {
+        value_id: value_id,
+        scalar_class: |contracts|::SCALAR_CLASS_INTEGER,
+        bit_width: 64u16,
+        ..
+    }
+}
+
+machine run_single_reconcile(
+    upstream_token: |fact_transport|::ExactOperationTokenRecord,
+    has_upstream: bool8,
+    backed_facts: @[|fact_transport|::BackedNonExactFact],
+    backed_count: u64,
+    constants: @[|fact_transport|::IntegerConstantRecord],
+    constant_count: u64,
+    selected_token: |fact_transport|::SelectedExactTokenRecord,
+    strict: bool8
+) -> |fact_transport|::FactTransportAuditReport
+    requires backed_count <= 4u64 && backed_count <= backed_facts.length
+    requires constant_count <= 4u64 && constant_count <= constants.length
+{
+    mutable upstream_buffer: [|fact_transport|::ExactOperationTokenRecord; 1] = [upstream_token];
+    let upstream_count: u64 = match has_upstream {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let zero_backed: |fact_transport|::BackedNonExactFact = |fact_transport|::BackedNonExactFact { accepted_fact: fill_digest32(0u8), .. };
+    mutable backed_buffer: [|fact_transport|::BackedNonExactFact; 4] = [zero_backed, zero_backed, zero_backed, zero_backed];
+    copy_prefix::<|fact_transport|::BackedNonExactFact>(backed_facts, backed_count, 0u64, @mutable backed_buffer[..]);
+    let zero_constant: |fact_transport|::IntegerConstantRecord = make_constant_record(0u64, 0u64, 0i64, 0u64);
+    mutable constant_buffer: [|fact_transport|::IntegerConstantRecord; 4] = [zero_constant, zero_constant, zero_constant, zero_constant];
+    copy_prefix::<|fact_transport|::IntegerConstantRecord>(constants, constant_count, 0u64, @mutable constant_buffer[..]);
+    let selected_buffer: [|fact_transport|::SelectedExactTokenRecord; 1] = [selected_token];
+    mutable remaining_scratch: [|fact_transport|::ExactOperationTokenRecord; 1] = [upstream_token];
+    mutable retained_flags: [bool8; 1] = [false];
+    mutable invalid_flags: [bool8; 1] = [false];
+    |fact_transport|::reconcile_selected_exact_tokens(
+        @mutable upstream_buffer[..],
+        upstream_count,
+        @mutable backed_buffer[..],
+        backed_count,
+        @mutable constant_buffer[..],
+        constant_count,
+        @selected_buffer[..],
+        1u64,
+        @mutable remaining_scratch[..],
+        @mutable retained_flags[..],
+        @mutable invalid_flags[..],
+        strict
+    )
+}
+
+machine assert_reconcile_clean(
+    upstream_token: |fact_transport|::ExactOperationTokenRecord,
+    has_upstream: bool8,
+    backed_facts: @[|fact_transport|::BackedNonExactFact],
+    backed_count: u64,
+    constants: @[|fact_transport|::IntegerConstantRecord],
+    constant_count: u64,
+    selected_token: |fact_transport|::SelectedExactTokenRecord,
+    expect_commuted: bool8
+)
+    requires backed_count <= 4u64 && backed_count <= backed_facts.length
+    requires constant_count <= 4u64 && constant_count <= constants.length
+    crashes? Trap
+{
+    let report: |fact_transport|::FactTransportAuditReport = run_single_reconcile(
+        upstream_token,
+        has_upstream,
+        backed_facts,
+        backed_count,
+        constants,
+        constant_count,
+        selected_token,
+        true
+    );
+    require_true(|fact_transport|::report_is_clean(@report, true) && report.exact_tokens_retained == 1u64);
+    match expect_commuted {
+        true -> require_true(report.exact_tokens_commuted == 1u64),
+        false -> {}
+    };
+}
+
+machine assert_reconcile_violation(
+    upstream_token: |fact_transport|::ExactOperationTokenRecord,
+    has_upstream: bool8,
+    backed_facts: @[|fact_transport|::BackedNonExactFact],
+    backed_count: u64,
+    constants: @[|fact_transport|::IntegerConstantRecord],
+    constant_count: u64,
+    selected_token: |fact_transport|::SelectedExactTokenRecord,
+    strict: bool8
+)
+    requires backed_count <= 4u64 && backed_count <= backed_facts.length
+    requires constant_count <= 4u64 && constant_count <= constants.length
+    crashes? Trap
+{
+    let report: |fact_transport|::FactTransportAuditReport = run_single_reconcile(
+        upstream_token,
+        has_upstream,
+        backed_facts,
+        backed_count,
+        constants,
+        constant_count,
+        selected_token,
+        strict
+    );
+    require_true(!|fact_transport|::report_is_clean(@report, strict) && |fact_transport|::report_denominators_conserved(@report) && report.silent_substitution_violations == 1u64);
+}
+
+machine run_shifted_product(
+    product_definitions: @[|fact_transport|::ShiftedProductDefinitionRecord],
+    constants: @[|fact_transport|::IntegerConstantRecord],
+    constant_length: u64,
+    provenance_values: @[u64],
+    provenance_operations: @[u64],
+    is_u64: bool8,
+    shift_amount: u8
+) -> |fact_transport|::TemporaryExactResult
+    requires constant_length <= constants.length
+{
+    |fact_transport|::recover_shifted_product(
+        product_definitions,
+        product_definitions.length,
+        constants,
+        constant_length,
+        1u64,
+        provenance_values,
+        provenance_values.length,
+        provenance_operations,
+        provenance_operations.length,
+        7u32,
+        is_u64,
+        10u64,
+        shift_amount
+    )
+}
+
+machine run_collect_register_fields(
+    copy_instructions: @[|register_fields|::SelectedCopyInst],
+    virtual_registers: @[|register_fields|::RegisterFieldVreg],
+    parameters: @[|register_fields|::StructuralParameterInfo],
+    locations: @[|register_fields|::ParameterLocationRow],
+    usage_instructions: @[|register_fields|::LegalPlaceUsageInst],
+    hoisted_fields: @mutable [|register_fields|::HoistedRegisterField],
+    forwarded_fields: @mutable [|register_fields|::ForwardedRegisterField]
+) -> |register_fields|::CollectRegisterFieldsResult {
+    let empty_terminators: [|register_fields|::LegalPlaceTerminator; 0] = [];
+    let empty_arguments: [|register_fields|::StructuralPlaceArg; 0] = [];
+    |register_fields|::collect_register_fields(
+        1u64,
+        true,
+        copy_instructions,
+        copy_instructions,
+        virtual_registers,
+        parameters,
+        locations,
+        usage_instructions,
+        @empty_terminators[..],
+        @empty_arguments[..],
+        hoisted_fields,
+        forwarded_fields
+    )
+}
+
+machine check_exact_word_width(
+    bit_width: u16,
+    is_signed: bool8,
+    operator_kind: u8,
+    selected_kind: u8,
+    expected_accepted: bool8,
+    fact_digest: @[u8; 32],
+    zero_violation: |fact_transport|::FactTransportViolationRecord
+)
+    crashes? Trap
+{
+    let definitions: [|fact_transport|::ExactDefinitionRecord; 1] = [make_exact_definition(1u64, 2u64, $fact_digest, operator_kind, 3u64, 7u32, true, is_signed, bit_width)];
+    let recovered: |fact_transport|::TemporaryExactResult = |fact_transport|::temporary_exact_result(
+        @definitions[..],
+        1u64,
+        1u64,
+        2u64,
+        fact_digest,
+        operator_kind,
+        selected_kind,
+        7u32
+    );
+    require_true(recovered.found == expected_accepted && (!expected_accepted || recovered.value_id == 3u64));
+    mutable report: |fact_transport|::FactTransportAuditReport = |fact_transport|::empty_fact_transport_audit_report();
+    mutable violations: [|fact_transport|::FactTransportViolationRecord; 1] = [zero_violation];
+    mutable violation_count: u64 = 0u64;
+    let accepted: bool8 = |fact_transport|::audit_selected_word(
+        @definitions[..],
+        1u64,
+        1u64,
+        2u64,
+        fact_digest,
+        operator_kind,
+        selected_kind,
+        @mutable report,
+        @mutable violations[..],
+        @mutable violation_count
+    );
+    require_true(accepted == expected_accepted && |fact_transport|::report_is_clean(@report, true) == expected_accepted && |fact_transport|::report_is_clean(
+        @report,
+        false
+    ) == expected_accepted);
+    require_true(|fact_transport|::report_denominators_conserved(@report));
+    match expected_accepted {
+        true -> require_true(violation_count == 0u64),
+        false -> {
+            require_true(report.exact_tokens_in == 1u64 && report.exact_tokens_substituted == 1u64 && report.silent_substitution_violations == 1u64);
+            require_true(violation_count == 1u64 && violations[0u64].violation_kind == |fact_transport|::VIOLATION_SILENT_SUBSTITUTION && violations[0u64].stage_boundary == |fact_transport|::BOUNDARY_STAGE04_TO_STAGE06
+                && violations[0u64].machine_id == 1u64 && violations[0u64].subject_id == 2u64);
+        }
+    };
+}
+
+machine check_exact_word_widths(
+    bit_width: u16,
+    operator_kind: u8,
+    signed_kind: u8,
+    unsigned_kind: u8,
+    fact_digest: @[u8; 32],
+    zero_violation: |fact_transport|::FactTransportViolationRecord
+)
+    crashes? Trap
+    terminates by bit_width
+{
+    match bit_width > 0u16 {
+        true -> {
+            check_exact_word_width(bit_width, true, operator_kind, signed_kind, true, fact_digest, zero_violation);
+            check_exact_word_width(bit_width, true, operator_kind, unsigned_kind, false, fact_digest, zero_violation);
+            check_exact_word_width(bit_width, false, operator_kind, unsigned_kind, true, fact_digest, zero_violation);
+            check_exact_word_width(bit_width, false, operator_kind, signed_kind, bit_width < 64u16, fact_digest, zero_violation);
+            check_exact_word_widths(bit_width - 1u16, operator_kind, signed_kind, unsigned_kind, fact_digest, zero_violation)
+        },
+        false -> {}
+    };
+}
+
+machine check_exact_word_pair(
+    operator_kind: u8,
+    signed_kind: u8,
+    unsigned_kind: u8,
+    fact_digest: @[u8; 32],
+    zero_violation: |fact_transport|::FactTransportViolationRecord
+)
+    crashes? Trap
+{
+    check_exact_word_widths(64u16, operator_kind, signed_kind, unsigned_kind, fact_digest, zero_violation);
+    // Narrow unsigned values fit either sign. Only the arithmetic family
+    // distinguishes these mutations from the accepted instruction.
+    check_exact_word_width(
+        32u16,
+        false,
+        operator_kind,
+        |fact_transport|::SELECTED_EXACT_DIVIDE_I64,
+        operator_kind == |fact_transport|::EXACT_DIVIDE,
+        fact_digest,
+        zero_violation
+    );
+    check_exact_word_width(
+        32u16,
+        false,
+        operator_kind,
+        |fact_transport|::SELECTED_EXACT_DIVIDE_U64,
+        operator_kind == |fact_transport|::EXACT_DIVIDE,
+        fact_digest,
+        zero_violation
+    );
+    check_exact_word_width(
+        32u16,
+        false,
+        operator_kind,
+        |fact_transport|::SELECTED_EXACT_REMAINDER_I64,
+        operator_kind == |fact_transport|::EXACT_REMAINDER,
+        fact_digest,
+        zero_violation
+    );
+    check_exact_word_width(
+        32u16,
+        false,
+        operator_kind,
+        |fact_transport|::SELECTED_EXACT_REMAINDER_U64,
+        operator_kind == |fact_transport|::EXACT_REMAINDER,
+        fact_digest,
+        zero_violation
+    );
+    check_exact_word_width(
+        32u16,
+        false,
+        operator_kind,
+        |fact_transport|::SELECTED_EXACT_SHIFT_RIGHT_I64,
+        operator_kind == |fact_transport|::EXACT_SHIFT_RIGHT,
+        fact_digest,
+        zero_violation
+    );
+    check_exact_word_width(
+        32u16,
+        false,
+        operator_kind,
+        |fact_transport|::SELECTED_EXACT_SHIFT_RIGHT_U64,
+        operator_kind == |fact_transport|::EXACT_SHIFT_RIGHT,
+        fact_digest,
+        zero_violation
+    );
+    check_exact_word_width(32u16, false, operator_kind, |fact_transport|::SELECTED_EXACT_OTHER, false, fact_digest, zero_violation);
+    check_exact_word_width(32u16, false, operator_kind, 255u8, false, fact_digest, zero_violation);
+    check_exact_word_width(0u16, false, operator_kind, signed_kind, false, fact_digest, zero_violation);
+    check_exact_word_width(0u16, false, operator_kind, unsigned_kind, false, fact_digest, zero_violation);
+    check_exact_word_width(65u16, true, operator_kind, signed_kind, false, fact_digest, zero_violation);
+    check_exact_word_width(65u16, true, operator_kind, unsigned_kind, false, fact_digest, zero_violation);
+    check_exact_word_width(128u16, false, operator_kind, unsigned_kind, false, fact_digest, zero_violation);
+    check_exact_word_width(128u16, false, operator_kind, signed_kind, false, fact_digest, zero_violation);
+}
+
+machine check_div_rem_constants(
+    operator_kinds: @[u8],
+    operator_index: u64,
+    empty_backed: @[|fact_transport|::BackedNonExactFact],
+    valid_constants: @[|fact_transport|::IntegerConstantRecord],
+    duplicate_valid_constants: @[|fact_transport|::IntegerConstantRecord],
+    conflicting_constants: @[|fact_transport|::IntegerConstantRecord],
+    other_machine_only: @[|fact_transport|::IntegerConstantRecord]
+)
+    requires operator_index <= operator_kinds.length
+    requires empty_backed.length >= 1u64
+    requires valid_constants.length == 3u64
+    requires duplicate_valid_constants.length == 2u64
+    requires conflicting_constants.length == 2u64
+    requires other_machine_only.length == 1u64
+    terminates by operator_kinds.length - operator_index
+    crashes? Trap
+{
+    match operator_index < operator_kinds.length {
+        false -> {},
+        true -> {
+            let operator_kind: u8 = operator_kinds[operator_index];
+            let original: |fact_transport|::ExactOperationTokenRecord = make_exact_token(1u64, operator_kind, 7u64, fill_digest32(37u8), true, 1u64, true, 2u64);
+            let selected_base: |fact_transport|::ExactOperationTokenRecord = make_exact_token(
+                1u64,
+                operator_kind,
+                7u64,
+                fill_digest32(37u8),
+                true,
+                1u64,
+                false,
+                0u64
+            );
+            let selected_one: |fact_transport|::SelectedExactTokenRecord = make_selected_exact_token(selected_base, true, 0i64, 1u64);
+            let selected_zero: |fact_transport|::SelectedExactTokenRecord = make_selected_exact_token(selected_base, true, 0i64, 0u64);
+
+            let report_ok: |fact_transport|::FactTransportAuditReport = run_single_reconcile(
+                original,
+                true,
+                empty_backed,
+                0u64,
+                valid_constants,
+                3u64,
+                selected_one,
+                true
+            );
+            require_true(|fact_transport|::report_is_clean(@report_ok, true) && |fact_transport|::report_denominators_conserved(@report_ok) && report_ok.exact_tokens_retained == 1u64);
+
+            let report_duplicate_ok: |fact_transport|::FactTransportAuditReport = run_single_reconcile(
+                original,
+                true,
+                empty_backed,
+                0u64,
+                duplicate_valid_constants,
+                2u64,
+                selected_one,
+                true
+            );
+            require_true(|fact_transport|::report_is_clean(@report_duplicate_ok, true) && |fact_transport|::report_denominators_conserved(@report_duplicate_ok));
+
+            // Neither another operand nor another machine can justify a zero divisor.
+            let report_other_operand: |fact_transport|::FactTransportAuditReport = run_single_reconcile(
+                original,
+                true,
+                empty_backed,
+                0u64,
+                valid_constants,
+                3u64,
+                selected_zero,
+                true
+            );
+            require_true(!|fact_transport|::report_is_clean(@report_other_operand, true) && |fact_transport|::report_denominators_conserved(@report_other_operand)
+                && report_other_operand.exact_tokens_substituted == 1u64);
+
+            let report_other_machine: |fact_transport|::FactTransportAuditReport = run_single_reconcile(
+                original,
+                true,
+                empty_backed,
+                0u64,
+                other_machine_only,
+                1u64,
+                selected_zero,
+                true
+            );
+            require_true(!|fact_transport|::report_is_clean(@report_other_machine, true) && |fact_transport|::report_denominators_conserved(@report_other_machine)
+                && report_other_machine.exact_tokens_substituted == 1u64);
+
+            // Conflicting (machine, divisor, 0) vs (machine, divisor, 1) rejects BOTH 0 and 1.
+            let report_conflict_zero: |fact_transport|::FactTransportAuditReport = run_single_reconcile(
+                original,
+                true,
+                empty_backed,
+                0u64,
+                conflicting_constants,
+                2u64,
+                selected_zero,
+                true
+            );
+            require_true(!|fact_transport|::report_is_clean(@report_conflict_zero, true) && |fact_transport|::report_denominators_conserved(@report_conflict_zero)
+                && report_conflict_zero.exact_tokens_substituted == 1u64);
+
+            let report_conflict_one: |fact_transport|::FactTransportAuditReport = run_single_reconcile(
+                original,
+                true,
+                empty_backed,
+                0u64,
+                conflicting_constants,
+                2u64,
+                selected_one,
+                true
+            );
+            require_true(!|fact_transport|::report_is_clean(@report_conflict_one, true) && |fact_transport|::report_denominators_conserved(@report_conflict_one)
+                && report_conflict_one.exact_tokens_substituted == 1u64);
+
+            check_div_rem_constants(
+                operator_kinds,
+                operator_index + 1u64,
+                empty_backed,
+                valid_constants,
+                duplicate_valid_constants,
+                conflicting_constants,
+                other_machine_only
+            )
+        }
+    };
+}
+
+machine audit_inventory_case(
+    inventory: @[|fact_transport|::SelectedMachineInventoryRecord],
+    inlined_records: @[|fact_transport|::InlinedCalleeRecord],
+    inlined_count: u64,
+    legalized_calls: @[|fact_transport|::LegalizedAuthoredCallRecord],
+    report: @mutable |fact_transport|::FactTransportAuditReport,
+    violations: @mutable [|fact_transport|::FactTransportViolationRecord],
+    violation_count: @mutable u64
+) -> u64
+    requires 3u64 <= inventory.length && inlined_count <= inlined_records.length && 2u64 <= legalized_calls.length
+{
+    let zero_edge: |fact_transport|::VerifiedInliningEdge = |fact_transport|::VerifiedInliningEdge { callee_machine_id: 0u64, caller_machine_id: 0u64 };
+    mutable edges: [|fact_transport|::VerifiedInliningEdge; 4] = [zero_edge, zero_edge, zero_edge, zero_edge];
+    mutable reachable: [bool8; 3] = [false, false, false];
+    |fact_transport|::audit_selected_function_inventory_with_inlining(
+        inventory,
+        3u64,
+        inlined_records,
+        inlined_count,
+        legalized_calls,
+        2u64,
+        @mutable edges[..],
+        @mutable reachable[..],
+        report,
+        violations,
+        violation_count
+    )
+}
+
+machine init_80_origin_nodes(
+    node_index: u64,
+    nodes: @mutable [|backing_geometry|::OriginNodeKey]
+)
+    requires 80u64 <= nodes.length && node_index <= 80u64
+    terminates by 80u64 - node_index
+{
+    match node_index == 80u64 {
+        true -> {},
+        false -> {
+            // Machine IDs 1..=80 (entry machine = 999u32).
+            nodes[node_index] = |backing_geometry|::OriginNodeKey {
+                machine_id: (node_index + 1u64) as u32,
+                origin_id: node_index as u32
+            };
+            init_80_origin_nodes(node_index + 1u64, nodes)
+        }
+    };
+}
+
+machine init_diamond_origin_edges(
+    layer_index: u64,
+    edges: @mutable [|backing_geometry|::IncomingOriginEdgeU32]
+)
+    requires 160u64 <= edges.length && layer_index <= 39u64
+    terminates by 39u64 - layer_index
+{
+    match layer_index == 39u64 {
+        true -> {},
+        false -> {
+            // Layer `layer_index` has nodes `2*layer_index` and `2*layer_index + 1`, each receiving incoming calls
+            // from BOTH nodes of `layer_index + 1` (`2*layer_index + 2` and `2*layer_index + 3`) => 2^39 paths!
+            let base_node: u64 = layer_index + layer_index;
+            let next_node: u64 = base_node + 2u64;
+            let edge_offset: u64 = layer_index + layer_index + layer_index + layer_index;
+            edges[edge_offset] = |backing_geometry|::IncomingOriginEdgeU32 {
+                callee_node: base_node as u32,
+                caller_node: next_node as u32,
+                ..
+            };
+            edges[edge_offset + 1u64] = |backing_geometry|::IncomingOriginEdgeU32 {
+                callee_node: base_node as u32,
+                caller_node: (next_node + 1u64) as u32,
+                ..
+            };
+            edges[edge_offset + 2u64] = |backing_geometry|::IncomingOriginEdgeU32 {
+                callee_node: (base_node + 1u64) as u32,
+                caller_node: next_node as u32,
+                ..
+            };
+            edges[edge_offset + 3u64] = |backing_geometry|::IncomingOriginEdgeU32 {
+                callee_node: (base_node + 1u64) as u32,
+                caller_node: (next_node + 1u64) as u32,
+                ..
+            };
+            init_diamond_origin_edges(layer_index + 1u64, edges)
+        }
+    };
+}
+
+machine run_csr_origin_closure_case(
+    entry_machine_id: u32,
+    nodes: @[|backing_geometry|::OriginNodeKey],
+    edges: @[|backing_geometry|::IncomingOriginEdgeU32],
+    stack_capacity: u64
+) -> u8
+    requires stack_capacity <= 80u64
+{
+    mutable offsets: [u32; 81];
+    mutable cursors: [u32; 80];
+    mutable edge_order: [u32; 160];
+    mutable visit_state: [u8; 80];
+    mutable dfs_stack: [|backing_geometry|::OriginDfsFrame; 80];
+    |published_objects|::po_verify_incoming_origin_closure_csr_u32(
+        entry_machine_id,
+        80u64,
+        nodes,
+        0u32,
+        edges,
+        @mutable offsets[..],
+        @mutable cursors[..],
+        @mutable edge_order[..],
+        @mutable visit_state[..],
+        @mutable dfs_stack[0u64..stack_capacity]
+    )
+}

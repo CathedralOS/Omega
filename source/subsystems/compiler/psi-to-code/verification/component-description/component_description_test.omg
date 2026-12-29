@@ -4,6 +4,7 @@ use wire_format.omg;
 use permission_and_assumption_index.omg;
 use component_description.omg;
 use {component_description_retained_plan}/retained_plan.omg;
+use component_description_support_test.omg as test_support;
 
 public data ComponentDescriptionTestBufs [copy] {
     src: |records|::ComponentDescription;
@@ -27,338 +28,6 @@ public machine with_component_description_bufs<const Test: ComponentDescriptionT
     Test(@mutable buffers);
 }
 
-machine require_true(
-    ok: bool8
-)
-    ensures ok
-    crashes? Trap
-{
-    transition ok {
-        true -> {},
-        _ -> {
-            crash Trap;
-        }
-    }
-}
-
-machine make_digest(
-    seed: u8
-) -> [u8; 32]
-    requires seed <= 200u8
-{
-    mutable out: [u8; 32];
-    fill(@mutable out[..], seed, 0u64);
-    out
-
-    machine fill(
-        destination: @mutable [u8],
-        seed: u8,
-        index: u64
-    )
-        requires destination.length == 32u64 && seed <= 200u8 && index <= 32u64
-        terminates by 32u64 - index
-    {
-        match index < 32u64 {
-            true -> {
-                destination[index] = seed + (index as u8);
-                fill(destination, seed, index + 1u64)
-            },
-            _ -> {}
-        };
-    }
-}
-
-machine test_intern_checked(
-    desc: @mutable |records|::ComponentDescription,
-    source: @[u8]
-) -> |records|::InternBytesResult {
-    mutable next_text_length: u64 = desc.text_len;
-    let outcome: |records|::InternBytesResult = |records|::intern_bytes_slice_checked(@mutable desc.text_pool[..], @mutable next_text_length, source);
-    desc.text_len = next_text_length;
-    outcome
-}
-
-machine test_intern(
-    desc: @mutable |records|::ComponentDescription,
-    source: @[u8]
-) -> |records|::ByteSpan {
-    test_intern_checked(desc, source).span
-}
-
-machine test_encode(
-    desc: @|records|::ComponentDescription,
-    output_bytes: @mutable [u8]
-) -> |wire_format|::EncodeResult {
-    let header: |records|::ComponentDescriptionHeader = |records|::header_from_description(desc);
-    |component_description|::cd_encode_component_description_slices(
-        @header,
-        @desc.artifact_bytes[..],
-        @desc.text_pool[..],
-        @desc.service_ids[..],
-        @desc.req_spans[..],
-        @desc.imports[..],
-        @desc.exports[..],
-        @desc.entries[..],
-        @desc.outgoing[..],
-        @desc.service_bounds[..],
-        @desc.custody[..],
-        @desc.providers[..],
-        @desc.obligations[..],
-        @desc.assumptions[..],
-        output_bytes
-    )
-}
-
-machine test_decode(
-    bytes: @[u8],
-    output: @mutable |records|::ComponentDescription
-) -> u8 {
-    mutable header: |records|::ComponentDescriptionHeader = |records|::header_from_description(output);
-    let status: u8 = |component_description|::cd_decode_component_description_slices(
-        bytes,
-        @mutable header,
-        @mutable output.artifact_bytes[..],
-        @mutable output.text_pool[..],
-        @mutable output.service_ids[..],
-        @mutable output.req_spans[..],
-        @mutable output.imports[..],
-        @mutable output.exports[..],
-        @mutable output.entries[..],
-        @mutable output.outgoing[..],
-        @mutable output.service_bounds[..],
-        @mutable output.custody[..],
-        @mutable output.providers[..],
-        @mutable output.obligations[..],
-        @mutable output.assumptions[..]
-    );
-    |records|::apply_header_to_description(@header, output);
-    status
-}
-
-machine test_verify_entries(
-    desc: @|records|::ComponentDescription,
-    derived_descriptor: @|records|::ComponentDescription
-) -> u8 {
-    |verification|::verify_entries_slices(
-        @desc.entries[..],
-        desc.entry_count,
-        @desc.text_pool[..],
-        @desc.assumptions[..],
-        desc.assumption_count,
-        @derived_descriptor.entries[..],
-        derived_descriptor.entry_count,
-        @derived_descriptor.text_pool[..]
-    )
-}
-
-machine test_verify_exports(
-    desc: @|records|::ComponentDescription,
-    derived_descriptor: @|records|::ComponentDescription
-) -> u8 {
-    |verification|::verify_exports_slices(
-        @desc.exports[..],
-        desc.export_count,
-        @desc.text_pool[..],
-        @derived_descriptor.exports[..],
-        derived_descriptor.export_count,
-        @derived_descriptor.text_pool[..]
-    )
-}
-
-machine test_verify_imports(
-    desc: @|records|::ComponentDescription
-) -> u8 {
-    |verification|::verify_imports_slices(@desc.imports[..], desc.import_count, @desc.outgoing[..], desc.outgoing_count, @desc.text_pool[..])
-}
-
-machine test_verify_obligations(
-    desc: @|records|::ComponentDescription
-) -> u8 {
-    |verification|::verify_obligations_slices(
-        @desc.imports[..],
-        desc.import_count,
-        @desc.custody[..],
-        desc.custody_count,
-        @desc.obligations[..],
-        desc.obligation_count,
-        @desc.text_pool[..]
-    )
-}
-
-machine test_verify_provider_roster_invariants(
-    desc: @|records|::ComponentDescription
-) -> u8 {
-    |verification|::verify_provider_roster_invariants_slices(@desc.providers[..], desc.provider_count, @desc.provider_closure_digest[..])
-}
-
-machine test_verify_provider_claims_disjoint(
-    desc: @|records|::ComponentDescription
-) -> u8 {
-    |verification|::verify_provider_claims_disjoint_slices(
-        @desc.providers[..],
-        desc.provider_count,
-        @desc.req_spans[..],
-        desc.req_span_count,
-        @desc.text_pool[..]
-    )
-}
-
-machine test_verify_outgoing_boundary_evidence(
-    desc: @|records|::ComponentDescription
-) -> u8 {
-    |verification|::verify_outgoing_boundary_evidence_slices(
-        @desc.outgoing[..],
-        desc.outgoing_count,
-        @desc.providers[..],
-        desc.provider_count,
-        @desc.imports[..],
-        desc.import_count,
-        @desc.req_spans[..],
-        desc.req_span_count,
-        @desc.text_pool[..]
-    )
-}
-
-machine populate_full_description(
-    desc: @mutable |records|::ComponentDescription
-) {
-    desc.schema = |records|::COMPONENT_DESCRIPTION_SCHEMA;
-    desc.frontier = |records|::FRONTIER_TERMINAL_ARTIFACT_CLOSURE;
-    desc.artifact_bytes[0u64] = 0x50u8;
-    desc.artifact_bytes[1u64] = 0x53u8;
-    desc.artifact_bytes[2u64] = 0x49u8;
-    desc.artifact_bytes[3u64] = 0x54u8;
-    desc.artifact_len = 4u64;
-    desc.text_len = 0u64;
-
-    // 1. Imports (canonical by (slot, requirement_identity))
-    let imp0_req: |records|::ByteSpan = test_intern(desc, "alpha:import");
-    let imp1_req: |records|::ByteSpan = test_intern(desc, "beta:import");
-    desc.imports[0u64] = |records|::ImportSlot {
-        slot: 0u32,
-        requirement_identity: imp0_req,
-        contract_identity: make_digest(0x10u8)
-    };
-    desc.imports[1u64] = |records|::ImportSlot {
-        slot: 1u32,
-        requirement_identity: imp1_req,
-        contract_identity: make_digest(0x20u8)
-    };
-    desc.import_count = 2u64;
-
-    // 2. Exports (canonical by identity)
-    let exp0: |records|::ByteSpan = test_intern(desc, "export:a");
-    let exp1: |records|::ByteSpan = test_intern(desc, "export:b");
-    desc.exports[0u64] = |records|::ExportSurface { identity: exp0 };
-    desc.exports[1u64] = |records|::ExportSurface { identity: exp1 };
-    desc.export_count = 2u64;
-
-    // 3. Entries (canonical by (kind, identity))
-    let ent0: |records|::ByteSpan = test_intern(desc, "entry:main");
-    let ent1: |records|::ByteSpan = test_intern(desc, "entry:timer");
-    desc.entries[0u64] = |records|::ComponentEntry {
-        kind: |records|::ENTRY_CANONICAL,
-        identity: ent0,
-        evidence_kind: |records|::EV_MODULE_DERIVED,
-        ..
-    };
-    desc.entries[1u64] = |records|::ComponentEntry {
-        kind: |records|::ENTRY_TIMER,
-        identity: ent1,
-        evidence_kind: |records|::EV_ASSUMPTION_BOUND,
-        evidence_digest: make_digest(0x30u8)
-    };
-    desc.entry_count = 2u64;
-
-    // 4. Outgoing authority (canonical by (class, identity))
-    let out0: |records|::ByteSpan = test_intern(desc, "req:clock");
-    let out1: |records|::ByteSpan = test_intern(desc, "reg:uart");
-    desc.outgoing[0u64] = |records|::OutgoingAuthority {
-        class_tag: |records|::OUT_BOUNDARY_REQUIREMENT,
-        identity: out0,
-        evidence_kind: |records|::OUT_EV_PROVIDER_SEALED,
-        evidence_digest: make_digest(0x40u8)
-    };
-    desc.outgoing[1u64] = |records|::OutgoingAuthority {
-        class_tag: |records|::OUT_REGISTER_ACCESS,
-        identity: out1,
-        evidence_kind: |records|::OUT_EV_PHYSICAL_MECHANISM,
-        evidence_digest: make_digest(0x50u8)
-    };
-    desc.outgoing_count = 2u64;
-
-    // 5. Service bounds (canonical by (requirement_identity, bound))
-    let byte_span_0: |records|::ByteSpan = test_intern(desc, "req:clock");
-    desc.service_ids[0u64] = 10u64;
-    desc.service_ids[1u64] = 25u64;
-    desc.service_id_count = 2u64;
-    desc.service_bounds[0u64] = |records|::InstallationServiceBound {
-        requirement_identity: byte_span_0,
-        bound_start: 0u32,
-        bound_len: 2u32
-    };
-    desc.service_bound_count = 1u64;
-
-    // 6. Custody constraints (non-contiguous tags 3 and 10)
-    let byte_span_0_2: |records|::ByteSpan = test_intern(desc, "custody:reborrow");
-    let byte_span_1: |records|::ByteSpan = test_intern(desc, "custody:lease");
-    desc.custody[0u64] = |records|::CustodyConstraint {
-        kind: |records|::CUSTODY_REBORROW_RESTORED_CALL,
-        identity: byte_span_0_2,
-        evidence_kind: |records|::EV_MODULE_DERIVED,
-        ..
-    };
-    desc.custody[1u64] = |records|::CustodyConstraint {
-        kind: |records|::CUSTODY_LEASE,
-        identity: byte_span_1,
-        evidence_kind: |records|::EV_ASSUMPTION_BOUND,
-        evidence_digest: make_digest(0x60u8)
-    };
-    desc.custody_count = 2u64;
-
-    // 7. Retained providers + closure digest
-    let byte_span_0_3: |records|::ByteSpan = test_intern(desc, "plan:raw:bytes");
-    let byte_span_0_4: |records|::ByteSpan = test_intern(desc, "req:a");
-    let byte_span_1_2: |records|::ByteSpan = test_intern(desc, "req:b");
-    desc.req_spans[0u64] = byte_span_0_4;
-    desc.req_spans[1u64] = byte_span_1_2;
-    desc.req_span_count = 2u64;
-    desc.providers[0u64] = |records|::RetainedProvider {
-        report_identity: 9001u64,
-        plan_digest: make_digest(0x70u8),
-        plan_input: byte_span_0_3,
-        req_start: 0u32,
-        req_len: 2u32
-    };
-    desc.provider_count = 1u64;
-    desc.provider_closure_digest = make_digest(0x80u8);
-
-    // 8. Installation obligations (non-contiguous tags 1 and 5)
-    let ob0_id: |records|::ByteSpan = test_intern(desc, "obl:stack");
-    let ob0_dt: |records|::ByteSpan = test_intern(desc, "4096");
-    let ob1_id: |records|::ByteSpan = test_intern(desc, "obl:res");
-    let ob1_dt: |records|::ByteSpan = test_intern(desc, "dma0");
-    desc.obligations[0u64] = |records|::InstallationObligation {
-        kind: |records|::OBL_STACK_PROVISION,
-        identity: ob0_id,
-        detail: ob0_dt
-    };
-    desc.obligations[1u64] = |records|::InstallationObligation {
-        kind: |records|::OBL_RESOURCE_ADMISSION,
-        identity: ob1_id,
-        detail: ob1_dt
-    };
-    desc.obligation_count = 2u64;
-
-    // 9. Assumptions (sorted 32-byte digests)
-    desc.assumptions[0u64] = make_digest(0x11u8);
-    desc.assumptions[1u64] = make_digest(0x22u8);
-    desc.assumption_count = 2u64;
-
-    desc.has_realization_identity = true;
-    desc.realization_identity = make_digest(0x99u8);
-}
-
 public machine test_component_wire_tag_ranges(
     _bufs: @mutable ComponentDescriptionTestBufs
 )
@@ -366,31 +35,31 @@ public machine test_component_wire_tag_ranges(
     crashes? Trap
 {
     // Verify frontier tags: 1, 2, 3 only.
-    require_true(|records|::frontier_tag_valid(1u8));
-    require_true(|records|::frontier_tag_valid(2u8));
-    require_true(|records|::frontier_tag_valid(3u8));
-    require_true(!|records|::frontier_tag_valid(0u8));
-    require_true(!|records|::frontier_tag_valid(4u8));
+    |test_support|::require_true(|records|::frontier_tag_valid(1u8));
+    |test_support|::require_true(|records|::frontier_tag_valid(2u8));
+    |test_support|::require_true(|records|::frontier_tag_valid(3u8));
+    |test_support|::require_true(!|records|::frontier_tag_valid(0u8));
+    |test_support|::require_true(!|records|::frontier_tag_valid(4u8));
 
     // The current schema uses consecutive one-based custody tags.
-    require_true(!|records|::custody_kind_tag_valid(0u8));
-    require_true(|records|::custody_kind_tag_valid(1u8));
-    require_true(|records|::custody_kind_tag_valid(2u8));
-    require_true(|records|::custody_kind_tag_valid(3u8));
-    require_true(|records|::custody_kind_tag_valid(6u8));
-    require_true(|records|::custody_kind_tag_valid(7u8));
-    require_true(|records|::custody_kind_tag_valid(8u8));
-    require_true(!|records|::custody_kind_tag_valid(9u8));
-    require_true(!|records|::custody_kind_tag_valid(11u8));
+    |test_support|::require_true(!|records|::custody_kind_tag_valid(0u8));
+    |test_support|::require_true(|records|::custody_kind_tag_valid(1u8));
+    |test_support|::require_true(|records|::custody_kind_tag_valid(2u8));
+    |test_support|::require_true(|records|::custody_kind_tag_valid(3u8));
+    |test_support|::require_true(|records|::custody_kind_tag_valid(6u8));
+    |test_support|::require_true(|records|::custody_kind_tag_valid(7u8));
+    |test_support|::require_true(|records|::custody_kind_tag_valid(8u8));
+    |test_support|::require_true(!|records|::custody_kind_tag_valid(9u8));
+    |test_support|::require_true(!|records|::custody_kind_tag_valid(11u8));
 
     // Obligation tags use the same one-based convention.
-    require_true(!|records|::obligation_kind_tag_valid(0u8));
-    require_true(|records|::obligation_kind_tag_valid(1u8));
-    require_true(|records|::obligation_kind_tag_valid(3u8));
-    require_true(|records|::obligation_kind_tag_valid(4u8));
-    require_true(|records|::obligation_kind_tag_valid(5u8));
-    require_true(|records|::obligation_kind_tag_valid(6u8));
-    require_true(!|records|::obligation_kind_tag_valid(7u8));
+    |test_support|::require_true(!|records|::obligation_kind_tag_valid(0u8));
+    |test_support|::require_true(|records|::obligation_kind_tag_valid(1u8));
+    |test_support|::require_true(|records|::obligation_kind_tag_valid(3u8));
+    |test_support|::require_true(|records|::obligation_kind_tag_valid(4u8));
+    |test_support|::require_true(|records|::obligation_kind_tag_valid(5u8));
+    |test_support|::require_true(|records|::obligation_kind_tag_valid(6u8));
+    |test_support|::require_true(!|records|::obligation_kind_tag_valid(7u8));
 }
 
 public machine test_component_round_trip_all_nine_rosters(
@@ -399,41 +68,27 @@ public machine test_component_round_trip_all_nine_rosters(
     satisfies ComponentDescriptionTests::run
     crashes? Trap
 {
-    populate_full_description(@mutable bufs.src);
-    let encoding_result: |wire_format|::EncodeResult = test_encode(@bufs.src, @mutable bufs.wire[..]);
-    require_true(encoding_result.ok);
-    require_true(encoding_result.written > 64u64 && encoding_result.written <= 4096u64);
+    |test_support|::populate_full_description(@mutable bufs.src);
+    let encoding_result: |wire_format|::EncodeResult = |test_support|::encode_description(@bufs.src, @mutable bufs.wire[..]);
+    |test_support|::require_true(encoding_result.ok && encoding_result.written > 64u64 && encoding_result.written <= 4096u64);
 
-    let error: u8 = test_decode(@bufs.wire[0u64..encoding_result.written], @mutable bufs.dst);
-    require_true(error == |records|::DEC_OK);
-    require_true(bufs.dst.schema == |records|::COMPONENT_DESCRIPTION_SCHEMA);
-    require_true(bufs.dst.frontier == |records|::FRONTIER_TERMINAL_ARTIFACT_CLOSURE);
-    require_true(bufs.dst.artifact_len == 4u64);
-    require_true(bufs.dst.import_count == 2u64);
-    require_true(bufs.dst.imports[1u64].slot == 1u32);
-    require_true(bufs.dst.export_count == 2u64);
-    require_true(bufs.dst.entry_count == 2u64);
-    require_true(bufs.dst.entries[1u64].kind == |records|::ENTRY_TIMER);
-    require_true(bufs.dst.entries[1u64].evidence_kind == |records|::EV_ASSUMPTION_BOUND);
-    require_true(bufs.dst.outgoing_count == 2u64);
-    require_true(bufs.dst.outgoing[1u64].class_tag == |records|::OUT_REGISTER_ACCESS);
-    require_true(bufs.dst.service_bound_count == 1u64);
-    require_true(bufs.dst.service_id_count == 2u64);
-    require_true(bufs.dst.service_ids[0u64] == 10u64);
-    require_true(bufs.dst.service_ids[1u64] == 25u64);
-    require_true(bufs.dst.custody_count == 2u64);
-    require_true(bufs.dst.custody[0u64].kind == |records|::CUSTODY_REBORROW_RESTORED_CALL);
-    require_true(bufs.dst.custody[1u64].kind == |records|::CUSTODY_LEASE);
-    require_true(bufs.dst.provider_count == 1u64);
-    require_true(bufs.dst.providers[0u64].report_identity == 9001u64);
-    require_true(bufs.dst.providers[0u64].req_len == 2u32);
-    require_true(bufs.dst.provider_closure_digest[0u64] == 0x80u8);
-    require_true(bufs.dst.obligation_count == 2u64);
-    require_true(bufs.dst.obligations[1u64].kind == |records|::OBL_RESOURCE_ADMISSION);
-    require_true(bufs.dst.assumption_count == 2u64);
-    require_true(bufs.dst.assumptions[1u64][0u64] == 0x22u8);
-    require_true(bufs.dst.has_realization_identity);
-    require_true(bufs.dst.realization_identity[0u64] == 0x99u8);
+    let decode_status: u8 = |test_support|::decode_description(@bufs.wire[0u64..encoding_result.written], @mutable bufs.dst);
+    |test_support|::require_true(decode_status == |records|::DEC_OK);
+    |test_support|::require_true(bufs.dst.schema == |records|::COMPONENT_DESCRIPTION_SCHEMA);
+    |test_support|::require_true(bufs.dst.frontier == |records|::FRONTIER_TERMINAL_ARTIFACT_CLOSURE);
+    |test_support|::require_true(bufs.dst.artifact_len == 4u64);
+    |test_support|::require_true(bufs.dst.import_count == 2u64 && bufs.dst.imports[1u64].slot == 1u32);
+    |test_support|::require_true(bufs.dst.export_count == 2u64);
+    |test_support|::require_true(bufs.dst.entry_count == 2u64 && bufs.dst.entries[1u64].kind == |records|::ENTRY_TIMER && bufs.dst.entries[1u64].evidence_kind == |records|::EV_ASSUMPTION_BOUND);
+    |test_support|::require_true(bufs.dst.outgoing_count == 2u64 && bufs.dst.outgoing[1u64].class_tag == |records|::OUT_REGISTER_ACCESS);
+    |test_support|::require_true(bufs.dst.service_bound_count == 1u64 && bufs.dst.service_id_count == 2u64 && bufs.dst.service_ids[0u64] == 10u64
+        && bufs.dst.service_ids[1u64] == 25u64);
+    |test_support|::require_true(bufs.dst.custody_count == 2u64 && bufs.dst.custody[0u64].kind == |records|::CUSTODY_REBORROW_RESTORED_CALL && bufs.dst.custody[1u64].kind == |records|::CUSTODY_LEASE);
+    |test_support|::require_true(bufs.dst.provider_count == 1u64 && bufs.dst.providers[0u64].report_identity == 9001u64 && bufs.dst.providers[0u64].req_len == 2u32
+        && bufs.dst.provider_closure_digest[0u64] == 0x80u8);
+    |test_support|::require_true(bufs.dst.obligation_count == 2u64 && bufs.dst.obligations[1u64].kind == |records|::OBL_RESOURCE_ADMISSION);
+    |test_support|::require_true(bufs.dst.assumption_count == 2u64 && bufs.dst.assumptions[1u64][0u64] == 0x22u8);
+    |test_support|::require_true(bufs.dst.has_realization_identity && bufs.dst.realization_identity[0u64] == 0x99u8);
 }
 
 public machine test_decode_rejects_bad_magic_schema_tags_zero_service_utf8_and_trailing_bytes(
@@ -442,50 +97,41 @@ public machine test_decode_rejects_bad_magic_schema_tags_zero_service_utf8_and_t
     satisfies ComponentDescriptionTests::run
     crashes? Trap
 {
-    populate_full_description(@mutable bufs.src);
-    let encoding_result: |wire_format|::EncodeResult = test_encode(@bufs.src, @mutable bufs.wire[..]);
-    require_true(encoding_result.ok && encoding_result.written < 4096u64);
+    |test_support|::populate_full_description(@mutable bufs.src);
+    let encoding_result: |wire_format|::EncodeResult = |test_support|::encode_description(@bufs.src, @mutable bufs.wire[..]);
+    |test_support|::require_true(encoding_result.ok && encoding_result.written < 4096u64);
 
     // 1. Trailing byte rejected as corrupt.
     bufs.wire[encoding_result.written] = 0xAAu8;
-    let error_trail: u8 = test_decode(@bufs.wire[0u64..(encoding_result.written + 1u64)], @mutable bufs.dst);
-    require_true(error_trail == |records|::DEC_ERR_CORRUPT);
+    |test_support|::require_true(|test_support|::decode_description(@bufs.wire[0u64..(encoding_result.written + 1u64)], @mutable bufs.dst) == |records|::DEC_ERR_CORRUPT);
 
     // 2. Bad magic rejected as InvalidMagic.
     bufs.wire[0u64] = 0x58u8;
-    let error_magic: u8 = test_decode(@bufs.wire[0u64..encoding_result.written], @mutable bufs.dst);
-    require_true(error_magic == |records|::DEC_ERR_INVALID_MAGIC);
+    |test_support|::require_true(|test_support|::decode_description(@bufs.wire[0u64..encoding_result.written], @mutable bufs.dst) == |records|::DEC_ERR_INVALID_MAGIC);
     bufs.wire[0u64] = 0x4Fu8;
 
-    // 3. Unsupported schema v2 rejected as UnsupportedTag.
+    // 3. Unsupported schema v2 and v3 rejected as UnsupportedTag.
     bufs.wire[8u64] = 2u8;
-    let error_schema: u8 = test_decode(@bufs.wire[0u64..encoding_result.written], @mutable bufs.dst);
-    require_true(error_schema == |records|::DEC_ERR_UNSUPPORTED_TAG);
+    |test_support|::require_true(|test_support|::decode_description(@bufs.wire[0u64..encoding_result.written], @mutable bufs.dst) == |records|::DEC_ERR_UNSUPPORTED_TAG);
     bufs.wire[8u64] = 3u8;
-    let previous_schema: u8 = test_decode(@bufs.wire[0u64..encoding_result.written], @mutable bufs.dst);
-    require_true(previous_schema == |records|::DEC_ERR_UNSUPPORTED_TAG);
+    |test_support|::require_true(|test_support|::decode_description(@bufs.wire[0u64..encoding_result.written], @mutable bufs.dst) == |records|::DEC_ERR_UNSUPPORTED_TAG);
     bufs.wire[8u64] = |records|::COMPONENT_DESCRIPTION_SCHEMA as u8;
 
     // 4. Unsupported frontier tag rejected as UnsupportedTag.
     bufs.wire[12u64] = 9u8;
-    let error_frontier: u8 = test_decode(@bufs.wire[0u64..encoding_result.written], @mutable bufs.dst);
-    require_true(error_frontier == |records|::DEC_ERR_UNSUPPORTED_TAG);
+    |test_support|::require_true(|test_support|::decode_description(@bufs.wire[0u64..encoding_result.written], @mutable bufs.dst) == |records|::DEC_ERR_UNSUPPORTED_TAG);
 
     // 5. Zero ServiceId in service_bounds rejected as Corrupt.
     bufs.src.service_ids[0u64] = 0u64;
-    let enc_zero: |wire_format|::EncodeResult = test_encode(@bufs.src, @mutable bufs.wire[..]);
-    require_true(enc_zero.ok && enc_zero.written <= 4096u64);
-    let error_zero_sid: u8 = test_decode(@bufs.wire[0u64..enc_zero.written], @mutable bufs.dst);
-    require_true(error_zero_sid == |records|::DEC_ERR_CORRUPT);
+    |test_support|::require_true(|test_support|::encode_and_decode_description(@bufs.src, @mutable bufs.wire[..], @mutable bufs.dst) == |records|::DEC_ERR_CORRUPT);
     bufs.src.service_ids[0u64] = 10u64;
 
     // 6. Invalid UTF-8 in export identity rejected as IdentityInvalid.
-    let bad_utf8: [u8; 2] = [0xFFu8, 0xFEu8];
-    bufs.src.exports[0u64] = |records|::ExportSurface { identity: test_intern(@mutable bufs.src, @bad_utf8[..]) };
-    let enc_utf8: |wire_format|::EncodeResult = test_encode(@bufs.src, @mutable bufs.wire[..]);
-    require_true(enc_utf8.ok && enc_utf8.written <= 4096u64);
-    let error_utf8: u8 = test_decode(@bufs.wire[0u64..enc_utf8.written], @mutable bufs.dst);
-    require_true(error_utf8 == |records|::DEC_ERR_IDENTITY_INVALID);
+    let invalid_utf8: [u8; 2] = [0xFFu8, 0xFEu8];
+    bufs.src.exports[0u64] = |records|::ExportSurface {
+        identity: |test_support|::intern_bytes(@mutable bufs.src, @invalid_utf8[..])
+    };
+    |test_support|::require_true(|test_support|::encode_and_decode_description(@bufs.src, @mutable bufs.wire[..], @mutable bufs.dst) == |records|::DEC_ERR_IDENTITY_INVALID);
 }
 
 public machine test_decode_rejects_non_canonical_roster_order_and_duplicates(
@@ -494,34 +140,25 @@ public machine test_decode_rejects_non_canonical_roster_order_and_duplicates(
     satisfies ComponentDescriptionTests::run
     crashes? Trap
 {
-    populate_full_description(@mutable bufs.src);
+    |test_support|::populate_full_description(@mutable bufs.src);
 
     // Swap export order so export[0] > export[1] -> DEC_ERR_NON_CANONICAL_ORDER.
-    let e0: |records|::ExportSurface = bufs.src.exports[0u64];
-    let e1: |records|::ExportSurface = bufs.src.exports[1u64];
-    bufs.src.exports[0u64] = e1;
-    bufs.src.exports[1u64] = e0;
-    let enc_exp: |wire_format|::EncodeResult = test_encode(@bufs.src, @mutable bufs.wire[..]);
-    require_true(enc_exp.ok && enc_exp.written <= 4096u64);
-    let error_exp: u8 = test_decode(@bufs.wire[0u64..enc_exp.written], @mutable bufs.dst);
-    require_true(error_exp == |records|::DEC_ERR_NON_CANONICAL_ORDER);
-    bufs.src.exports[0u64] = e0;
-    bufs.src.exports[1u64] = e1;
+    let first_export: |records|::ExportSurface = bufs.src.exports[0u64];
+    let second_export: |records|::ExportSurface = bufs.src.exports[1u64];
+    bufs.src.exports[0u64] = second_export;
+    bufs.src.exports[1u64] = first_export;
+    |test_support|::require_true(|test_support|::encode_and_decode_description(@bufs.src, @mutable bufs.wire[..], @mutable bufs.dst) == |records|::DEC_ERR_NON_CANONICAL_ORDER);
+    bufs.src.exports[0u64] = first_export;
+    bufs.src.exports[1u64] = second_export;
 
     // Duplicate service id inside service_bounds -> DEC_ERR_NON_CANONICAL_ORDER.
     bufs.src.service_ids[1u64] = 10u64;
-    let enc_sid: |wire_format|::EncodeResult = test_encode(@bufs.src, @mutable bufs.wire[..]);
-    require_true(enc_sid.ok && enc_sid.written <= 4096u64);
-    let error_sid: u8 = test_decode(@bufs.wire[0u64..enc_sid.written], @mutable bufs.dst);
-    require_true(error_sid == |records|::DEC_ERR_NON_CANONICAL_ORDER);
+    |test_support|::require_true(|test_support|::encode_and_decode_description(@bufs.src, @mutable bufs.wire[..], @mutable bufs.dst) == |records|::DEC_ERR_NON_CANONICAL_ORDER);
     bufs.src.service_ids[1u64] = 25u64;
 
     // Duplicate assumption digest -> DEC_ERR_NON_CANONICAL_ORDER.
     bufs.src.assumptions[1u64] = bufs.src.assumptions[0u64];
-    let enc_assump: |wire_format|::EncodeResult = test_encode(@bufs.src, @mutable bufs.wire[..]);
-    require_true(enc_assump.ok && enc_assump.written <= 4096u64);
-    let error_assump: u8 = test_decode(@bufs.wire[0u64..enc_assump.written], @mutable bufs.dst);
-    require_true(error_assump == |records|::DEC_ERR_NON_CANONICAL_ORDER);
+    |test_support|::require_true(|test_support|::encode_and_decode_description(@bufs.src, @mutable bufs.wire[..], @mutable bufs.dst) == |records|::DEC_ERR_NON_CANONICAL_ORDER);
 }
 
 public machine test_verify_entries_exports_and_assumptions(
@@ -530,40 +167,40 @@ public machine test_verify_entries_exports_and_assumptions(
     satisfies ComponentDescriptionTests::run
     crashes? Trap
 {
-    populate_full_description(@mutable bufs.src);
-    populate_full_description(@mutable bufs.dst);
+    |test_support|::populate_full_description(@mutable bufs.src);
+    |test_support|::populate_full_description(@mutable bufs.dst);
 
     // Align assumptions so entry[1] (`make_digest(0x30)`) is declared in `bufs.src.assumptions`.
-    bufs.src.assumptions[0u64] = make_digest(0x30u8);
+    bufs.src.assumptions[0u64] = |test_support|::make_digest(0x30u8);
     bufs.src.assumption_count = 1u64;
     // `bufs.dst` represents derived inventory (module-derived entries only: entry[0]).
     bufs.dst.entry_count = 1u64;
 
     // 1. Valid entries + assumption bound + matching exports -> VER_OK.
-    require_true(test_verify_entries(@bufs.src, @bufs.dst) == |verification|::VER_OK);
-    require_true(test_verify_exports(@bufs.src, @bufs.dst) == |verification|::VER_OK);
+    |test_support|::require_true(|test_support|::verify_entries(@bufs.src, @bufs.dst) == |verification|::VER_OK);
+    |test_support|::require_true(|test_support|::verify_exports(@bufs.src, @bufs.dst) == |verification|::VER_OK);
 
     // 2. Undeclared assumption on entry[1] -> VER_UNBOUND_ASSUMPTION.
     bufs.src.assumption_count = 0u64;
-    require_true(test_verify_entries(@bufs.src, @bufs.dst) == |verification|::VER_UNBOUND_ASSUMPTION);
+    |test_support|::require_true(|test_support|::verify_entries(@bufs.src, @bufs.dst) == |verification|::VER_UNBOUND_ASSUMPTION);
     bufs.src.assumption_count = 1u64;
 
     // 3. Extra ModuleDerived entry not in derived inventory -> VER_UNEXPECTED_DERIVED_ENTRY.
     bufs.dst.entry_count = 0u64;
-    require_true(test_verify_entries(@bufs.src, @bufs.dst) == |verification|::VER_UNEXPECTED_DERIVED_ENTRY);
+    |test_support|::require_true(|test_support|::verify_entries(@bufs.src, @bufs.dst) == |verification|::VER_UNEXPECTED_DERIVED_ENTRY);
     bufs.dst.entry_count = 1u64;
 
     // 4. Missing derived entry -> VER_MISSING_COMPONENT_ENTRY.
     bufs.src.entry_count = 0u64;
-    require_true(test_verify_entries(@bufs.src, @bufs.dst) == |verification|::VER_MISSING_COMPONENT_ENTRY);
+    |test_support|::require_true(|test_support|::verify_entries(@bufs.src, @bufs.dst) == |verification|::VER_MISSING_COMPONENT_ENTRY);
     bufs.src.entry_count = 2u64;
 
     // 5. Missing and unexpected exports.
     bufs.src.export_count = 1u64;
-    require_true(test_verify_exports(@bufs.src, @bufs.dst) == |verification|::VER_MISSING_EXPORT);
+    |test_support|::require_true(|test_support|::verify_exports(@bufs.src, @bufs.dst) == |verification|::VER_MISSING_EXPORT);
     bufs.src.export_count = 2u64;
     bufs.dst.export_count = 1u64;
-    require_true(test_verify_exports(@bufs.src, @bufs.dst) == |verification|::VER_UNEXPECTED_DERIVED_EXPORT);
+    |test_support|::require_true(|test_support|::verify_exports(@bufs.src, @bufs.dst) == |verification|::VER_UNEXPECTED_DERIVED_EXPORT);
 }
 
 public machine test_verify_imports_obligations_and_providers(
@@ -572,17 +209,17 @@ public machine test_verify_imports_obligations_and_providers(
     satisfies ComponentDescriptionTests::run
     crashes? Trap
 {
-    populate_full_description(@mutable bufs.src);
+    |test_support|::populate_full_description(@mutable bufs.src);
 
     // Configure matching unsealed outgoing requirement, import slot, import obligation,
     // and local-root custody + resource admission obligation.
-    let req0: |records|::ByteSpan = test_intern(@mutable bufs.src, "req:net");
-    let root0: |records|::ByteSpan = test_intern(@mutable bufs.src, "root:local0");
-    let det0: |records|::ByteSpan = test_intern(@mutable bufs.src, "detail");
+    let network_requirement_span: |records|::ByteSpan = |test_support|::intern_bytes(@mutable bufs.src, "req:net");
+    let local_root_span: |records|::ByteSpan = |test_support|::intern_bytes(@mutable bufs.src, "root:local0");
+    let detail_span: |records|::ByteSpan = |test_support|::intern_bytes(@mutable bufs.src, "detail");
 
     bufs.src.outgoing[0u64] = |records|::OutgoingAuthority {
         class_tag: |records|::OUT_BOUNDARY_REQUIREMENT,
-        identity: req0,
+        identity: network_requirement_span,
         evidence_kind: |records|::OUT_EV_MODULE_DERIVED,
         ..
     };
@@ -590,14 +227,14 @@ public machine test_verify_imports_obligations_and_providers(
 
     bufs.src.imports[0u64] = |records|::ImportSlot {
         slot: 0u32,
-        requirement_identity: req0,
-        contract_identity: make_digest(0x11u8)
+        requirement_identity: network_requirement_span,
+        contract_identity: |test_support|::make_digest(0x11u8)
     };
     bufs.src.import_count = 1u64;
 
     bufs.src.custody[0u64] = |records|::CustodyConstraint {
         kind: |records|::CUSTODY_PROGRAM_LOCAL_ROOT_INTRO,
-        identity: root0,
+        identity: local_root_span,
         evidence_kind: |records|::EV_MODULE_DERIVED,
         ..
     };
@@ -605,40 +242,40 @@ public machine test_verify_imports_obligations_and_providers(
 
     bufs.src.obligations[0u64] = |records|::InstallationObligation {
         kind: |records|::OBL_IMPORT_BINDING,
-        identity: req0,
-        detail: det0
+        identity: network_requirement_span,
+        detail: detail_span
     };
     bufs.src.obligations[1u64] = |records|::InstallationObligation {
         kind: |records|::OBL_RESOURCE_ADMISSION,
-        identity: root0,
-        detail: det0
+        identity: local_root_span,
+        detail: detail_span
     };
     bufs.src.obligation_count = 2u64;
 
     // 1. Valid imports, obligations, and provider roster -> VER_OK.
-    require_true(test_verify_imports(@bufs.src) == |verification|::VER_OK);
-    require_true(test_verify_obligations(@bufs.src) == |verification|::VER_OK);
-    require_true(test_verify_provider_roster_invariants(@bufs.src) == |verification|::VER_OK);
+    |test_support|::require_true(|test_support|::verify_imports(@bufs.src) == |verification|::VER_OK);
+    |test_support|::require_true(|test_support|::verify_obligations(@bufs.src) == |verification|::VER_OK);
+    |test_support|::require_true(|test_support|::verify_provider_roster_invariants(@bufs.src) == |verification|::VER_OK);
 
     // 2. Missing import slot for unsealed requirement -> VER_UNBOUND_REQUIREMENT.
     bufs.src.import_count = 0u64;
-    require_true(test_verify_imports(@bufs.src) == |verification|::VER_UNBOUND_REQUIREMENT);
+    |test_support|::require_true(|test_support|::verify_imports(@bufs.src) == |verification|::VER_UNBOUND_REQUIREMENT);
     bufs.src.import_count = 1u64;
 
     // 3. Smuggled import slot with no unsealed outgoing requirement -> VER_SMUGGLED_IMPORT.
     bufs.src.outgoing_count = 0u64;
-    require_true(test_verify_imports(@bufs.src) == |verification|::VER_SMUGGLED_IMPORT);
+    |test_support|::require_true(|test_support|::verify_imports(@bufs.src) == |verification|::VER_SMUGGLED_IMPORT);
     bufs.src.outgoing_count = 1u64;
 
     // 4. Missing resource-admission obligation -> VER_MISSING_OBLIGATION.
     bufs.src.obligation_count = 1u64;
-    require_true(test_verify_obligations(@bufs.src) == |verification|::VER_MISSING_OBLIGATION);
+    |test_support|::require_true(|test_support|::verify_obligations(@bufs.src) == |verification|::VER_MISSING_OBLIGATION);
     bufs.src.obligation_count = 2u64;
 
     // 5. Duplicate provider plan digest -> VER_INCONSISTENT_PROVIDER.
     bufs.src.providers[1u64] = bufs.src.providers[0u64];
     bufs.src.provider_count = 2u64;
-    require_true(test_verify_provider_roster_invariants(@bufs.src) == |verification|::VER_INCONSISTENT_PROVIDER);
+    |test_support|::require_true(|test_support|::verify_provider_roster_invariants(@bufs.src) == |verification|::VER_INCONSISTENT_PROVIDER);
 }
 
 public machine test_realized_permissions_and_assumption_binding_index(
@@ -650,38 +287,50 @@ public machine test_realized_permissions_and_assumption_binding_index(
     bufs.src.provider_count = 0u64;
 
     // 1. Strictly-sorted realized permissions with O(log N) binary-search lookup.
-    let perms: [|permission_and_assumption_index|::RealizedPermissionRow; 3] = [
+    let realized_permissions: [|permission_and_assumption_index|::RealizedPermissionRow; 3] = [
         |permission_and_assumption_index|::RealizedPermissionRow { schema_tag: 10u64, requirement_tag: 1u64, disposition: 2u8 },
         |permission_and_assumption_index|::RealizedPermissionRow { schema_tag: 10u64, requirement_tag: 5u64, disposition: 1u8 },
         |permission_and_assumption_index|::RealizedPermissionRow { schema_tag: 20u64, requirement_tag: 2u64, disposition: 3u8 }
     ];
-    let dup_perms: [|permission_and_assumption_index|::RealizedPermissionRow; 2] = [
+    let duplicate_permissions: [|permission_and_assumption_index|::RealizedPermissionRow; 2] = [
         |permission_and_assumption_index|::RealizedPermissionRow { schema_tag: 10u64, requirement_tag: 5u64, disposition: 1u8 },
         |permission_and_assumption_index|::RealizedPermissionRow { schema_tag: 10u64, requirement_tag: 5u64, disposition: 2u8 }
     ];
-    require_true(|component_description|::cd_realized_permissions_strictly_sorted(@perms[..]));
-    require_true(!|component_description|::cd_realized_permissions_strictly_sorted(@dup_perms[..]));
+    |test_support|::require_true(|component_description|::cd_realized_permissions_strictly_sorted(@realized_permissions[..]));
+    |test_support|::require_true(!|component_description|::cd_realized_permissions_strictly_sorted(@duplicate_permissions[..]));
 
-    let hit: |permission_and_assumption_index|::OptDisposition = |component_description|::cd_lookup_realized_permission(@perms[..], 10u64, 5u64);
-    require_true(hit.found && hit.disposition == 1u8);
-    let hit_last: |permission_and_assumption_index|::OptDisposition = |component_description|::cd_lookup_realized_permission(@perms[..], 20u64, 2u64);
-    require_true(hit_last.found && hit_last.disposition == 3u8);
-    let miss: |permission_and_assumption_index|::OptDisposition = |component_description|::cd_lookup_realized_permission(@perms[..], 10u64, 3u64);
-    require_true(!miss.found);
+    let middle_lookup: |permission_and_assumption_index|::OptDisposition = |component_description|::cd_lookup_realized_permission(
+        @realized_permissions[..],
+        10u64,
+        5u64
+    );
+    |test_support|::require_true(middle_lookup.found && middle_lookup.disposition == 1u8);
+    let last_lookup: |permission_and_assumption_index|::OptDisposition = |component_description|::cd_lookup_realized_permission(
+        @realized_permissions[..],
+        20u64,
+        2u64
+    );
+    |test_support|::require_true(last_lookup.found && last_lookup.disposition == 3u8);
+    let missing_lookup: |permission_and_assumption_index|::OptDisposition = |component_description|::cd_lookup_realized_permission(
+        @realized_permissions[..],
+        10u64,
+        3u64
+    );
+    |test_support|::require_true(!missing_lookup.found);
 
     // 2. Sorted assumption-row binding refuses undeclared assumptions and unbound slots.
-    mutable slots: [|permission_and_assumption_index|::AssumptionBindingSlot; 2] = [
+    mutable binding_slots: [|permission_and_assumption_index|::AssumptionBindingSlot; 2] = [
         |permission_and_assumption_index|::AssumptionBindingSlot { digest_hi: 1u64, digest_lo: 100u64, bound_count: 0u32 },
         |permission_and_assumption_index|::AssumptionBindingSlot { digest_hi: 2u64, digest_lo: 200u64, bound_count: 0u32 }
     ];
-    require_true(!|component_description|::cd_all_assumptions_have_bound_rows(@slots[..]));
-    require_true(|component_description|::cd_record_assumption_binding(@mutable slots[..], 2u64, 200u64));
-    require_true(!|component_description|::cd_all_assumptions_have_bound_rows(@slots[..]));
-    require_true(!|component_description|::cd_record_assumption_binding(@mutable slots[..], 9u64, 999u64));
-    require_true(|component_description|::cd_record_assumption_binding(@mutable slots[..], 1u64, 100u64));
-    require_true(|component_description|::cd_record_assumption_binding(@mutable slots[..], 1u64, 100u64));
-    require_true(|component_description|::cd_all_assumptions_have_bound_rows(@slots[..]));
-    require_true(slots[0u64].bound_count == 2u32 && slots[1u64].bound_count == 1u32);
+    |test_support|::require_true(!|component_description|::cd_all_assumptions_have_bound_rows(@binding_slots[..]));
+    |test_support|::require_true(|component_description|::cd_record_assumption_binding(@mutable binding_slots[..], 2u64, 200u64));
+    |test_support|::require_true(!|component_description|::cd_all_assumptions_have_bound_rows(@binding_slots[..]));
+    |test_support|::require_true(!|component_description|::cd_record_assumption_binding(@mutable binding_slots[..], 9u64, 999u64));
+    |test_support|::require_true(|component_description|::cd_record_assumption_binding(@mutable binding_slots[..], 1u64, 100u64));
+    |test_support|::require_true(|component_description|::cd_record_assumption_binding(@mutable binding_slots[..], 1u64, 100u64));
+    |test_support|::require_true(|component_description|::cd_all_assumptions_have_bound_rows(@binding_slots[..]));
+    |test_support|::require_true(binding_slots[0u64].bound_count == 2u32 && binding_slots[1u64].bound_count == 1u32);
 }
 
 public machine test_verify_provider_claims_disjoint_and_outgoing_boundary_evidence(
@@ -690,117 +339,117 @@ public machine test_verify_provider_claims_disjoint_and_outgoing_boundary_eviden
     satisfies ComponentDescriptionTests::run
     crashes? Trap
 {
-    populate_full_description(@mutable bufs.src);
+    |test_support|::populate_full_description(@mutable bufs.src);
 
     // Configure two disjoint providers with strictly sorted requirement lists:
     // provider 0 (digest 0x70): ["req:a", "req:b"]
     // provider 1 (digest 0x71): ["req:c"]
-    let r_a: |records|::ByteSpan = test_intern(@mutable bufs.src, "req:a");
-    let r_b: |records|::ByteSpan = test_intern(@mutable bufs.src, "req:b");
-    let r_c: |records|::ByteSpan = test_intern(@mutable bufs.src, "req:c");
-    let r_imp: |records|::ByteSpan = test_intern(@mutable bufs.src, "req:imp");
-    let pi: |records|::ByteSpan = test_intern(@mutable bufs.src, "plan");
+    let requirement_alpha: |records|::ByteSpan = |test_support|::intern_bytes(@mutable bufs.src, "req:a");
+    let requirement_beta: |records|::ByteSpan = |test_support|::intern_bytes(@mutable bufs.src, "req:b");
+    let requirement_gamma: |records|::ByteSpan = |test_support|::intern_bytes(@mutable bufs.src, "req:c");
+    let imported_requirement: |records|::ByteSpan = |test_support|::intern_bytes(@mutable bufs.src, "req:imp");
+    let plan_input_span: |records|::ByteSpan = |test_support|::intern_bytes(@mutable bufs.src, "plan");
 
-    bufs.src.req_spans[0u64] = r_a;
-    bufs.src.req_spans[1u64] = r_b;
-    bufs.src.req_spans[2u64] = r_c;
+    bufs.src.req_spans[0u64] = requirement_alpha;
+    bufs.src.req_spans[1u64] = requirement_beta;
+    bufs.src.req_spans[2u64] = requirement_gamma;
     bufs.src.req_span_count = 3u64;
 
     bufs.src.providers[0u64] = |records|::RetainedProvider {
         report_identity: 1u64,
-        plan_digest: make_digest(0x70u8),
-        plan_input: pi,
+        plan_digest: |test_support|::make_digest(0x70u8),
+        plan_input: plan_input_span,
         req_start: 0u32,
         req_len: 2u32
     };
     bufs.src.providers[1u64] = |records|::RetainedProvider {
         report_identity: 2u64,
-        plan_digest: make_digest(0x71u8),
-        plan_input: pi,
+        plan_digest: |test_support|::make_digest(0x71u8),
+        plan_input: plan_input_span,
         req_start: 2u32,
         req_len: 1u32
     };
     bufs.src.provider_count = 2u64;
 
     // 1. Disjoint, strictly sorted provider claims pass.
-    require_true(test_verify_provider_claims_disjoint(@bufs.src) == |verification|::VER_OK);
+    |test_support|::require_true(|test_support|::verify_provider_claims_disjoint(@bufs.src) == |verification|::VER_OK);
 
     // 2. Duplicate requirement claimed by second provider fails.
-    bufs.src.req_spans[2u64] = r_b;
-    require_true(test_verify_provider_claims_disjoint(@bufs.src) == |verification|::VER_INCONSISTENT_PROVIDER);
-    bufs.src.req_spans[2u64] = r_c;
+    bufs.src.req_spans[2u64] = requirement_beta;
+    |test_support|::require_true(|test_support|::verify_provider_claims_disjoint(@bufs.src) == |verification|::VER_INCONSISTENT_PROVIDER);
+    bufs.src.req_spans[2u64] = requirement_gamma;
 
     // 3. Non-canonical requirement order within a single provider fails.
-    bufs.src.req_spans[0u64] = r_b;
-    bufs.src.req_spans[1u64] = r_a;
-    require_true(test_verify_provider_claims_disjoint(@bufs.src) == |verification|::VER_INCONSISTENT_PROVIDER);
-    bufs.src.req_spans[0u64] = r_a;
-    bufs.src.req_spans[1u64] = r_b;
+    bufs.src.req_spans[0u64] = requirement_beta;
+    bufs.src.req_spans[1u64] = requirement_alpha;
+    |test_support|::require_true(|test_support|::verify_provider_claims_disjoint(@bufs.src) == |verification|::VER_INCONSISTENT_PROVIDER);
+    bufs.src.req_spans[0u64] = requirement_alpha;
+    bufs.src.req_spans[1u64] = requirement_beta;
 
     // 4. Outgoing boundary evidence: sealed to provider 0 + unsealed with import slot pass.
     bufs.src.outgoing[0u64] = |records|::OutgoingAuthority {
         class_tag: |records|::OUT_BOUNDARY_REQUIREMENT,
-        identity: r_a,
+        identity: requirement_alpha,
         evidence_kind: |records|::OUT_EV_PROVIDER_SEALED,
-        evidence_digest: make_digest(0x70u8)
+        evidence_digest: |test_support|::make_digest(0x70u8)
     };
     bufs.src.outgoing[1u64] = |records|::OutgoingAuthority {
         class_tag: |records|::OUT_BOUNDARY_REQUIREMENT,
-        identity: r_imp,
+        identity: imported_requirement,
         evidence_kind: |records|::OUT_EV_MODULE_DERIVED,
         ..
     };
     bufs.src.outgoing_count = 2u64;
     bufs.src.imports[0u64] = |records|::ImportSlot {
         slot: 0u32,
-        requirement_identity: r_imp,
-        contract_identity: make_digest(0x11u8)
+        requirement_identity: imported_requirement,
+        contract_identity: |test_support|::make_digest(0x11u8)
     };
     bufs.src.import_count = 1u64;
-    require_true(test_verify_outgoing_boundary_evidence(@bufs.src) == |verification|::VER_OK);
+    |test_support|::require_true(|test_support|::verify_outgoing_boundary_evidence(@bufs.src) == |verification|::VER_OK);
 
     // 5. Sealed boundary citing a provider that does not claim it fails with VER_UNSEALED_PROVIDER.
-    bufs.src.outgoing[0u64].evidence_digest = make_digest(0x71u8);
-    require_true(test_verify_outgoing_boundary_evidence(@bufs.src) == |verification|::VER_UNSEALED_PROVIDER);
-    bufs.src.outgoing[0u64].evidence_digest = make_digest(0x70u8);
+    bufs.src.outgoing[0u64].evidence_digest = |test_support|::make_digest(0x71u8);
+    |test_support|::require_true(|test_support|::verify_outgoing_boundary_evidence(@bufs.src) == |verification|::VER_UNSEALED_PROVIDER);
+    bufs.src.outgoing[0u64].evidence_digest = |test_support|::make_digest(0x70u8);
 
     // 6. Unsealed ModuleDerived boundary without an import slot fails with VER_UNBOUND_REQUIREMENT.
     bufs.src.import_count = 0u64;
-    require_true(test_verify_outgoing_boundary_evidence(@bufs.src) == |verification|::VER_UNBOUND_REQUIREMENT);
+    |test_support|::require_true(|test_support|::verify_outgoing_boundary_evidence(@bufs.src) == |verification|::VER_UNBOUND_REQUIREMENT);
     bufs.src.import_count = 1u64;
 
     // 7. Forbidden evidence kind on a boundary requirement fails with VER_INVALID_AUTHORITY_EVIDENCE.
     bufs.src.outgoing[1u64].evidence_kind = |records|::OUT_EV_PHYSICAL_MECHANISM;
-    require_true(test_verify_outgoing_boundary_evidence(@bufs.src) == |verification|::VER_INVALID_AUTHORITY_EVIDENCE);
+    |test_support|::require_true(|test_support|::verify_outgoing_boundary_evidence(@bufs.src) == |verification|::VER_INVALID_AUTHORITY_EVIDENCE);
 
     // 8. Unknown outgoing class_tag must not silently return VER_OK.
     bufs.src.outgoing[1u64].class_tag = 99u8;
     bufs.src.outgoing[1u64].evidence_kind = |records|::OUT_EV_MODULE_DERIVED;
-    require_true(test_verify_outgoing_boundary_evidence(@bufs.src) == |verification|::VER_INVALID_AUTHORITY_EVIDENCE);
+    |test_support|::require_true(|test_support|::verify_outgoing_boundary_evidence(@bufs.src) == |verification|::VER_INVALID_AUTHORITY_EVIDENCE);
     bufs.src.outgoing[1u64].class_tag = |records|::OUT_BOUNDARY_REQUIREMENT;
 
     // 9. Roster count > CAP_ROSTER fails closed with VER_MALFORMED_DESCRIPTION rather than clamping.
     bufs.src.outgoing_count = |records|::CAP_ROSTER + 1u64;
-    require_true(test_verify_outgoing_boundary_evidence(@bufs.src) == |verification|::VER_MALFORMED_DESCRIPTION);
+    |test_support|::require_true(|test_support|::verify_outgoing_boundary_evidence(@bufs.src) == |verification|::VER_MALFORMED_DESCRIPTION);
     bufs.src.outgoing_count = 2u64;
 
-    // 10. OOB ByteSpan in provider req_spans fails closed with VER_MALFORMED_DESCRIPTION (and span_cmp_checked_slice returns !ok).
-    let oob_span: |records|::ByteSpan = |records|::ByteSpan { start: 2040u32, len: 20u32 };
-    require_true(!|records|::span_cmp_checked_slice(@bufs.src.text_pool[..], r_a, oob_span).ok);
-    bufs.src.req_spans[2u64] = oob_span;
-    require_true(test_verify_provider_claims_disjoint(@bufs.src) == |verification|::VER_MALFORMED_DESCRIPTION);
-    bufs.src.req_spans[2u64] = r_c;
+    // 10. OOB ByteSpan in provider req_spans fails closed with VER_MALFORMED_DESCRIPTION.
+    let out_of_bounds_span: |records|::ByteSpan = |records|::ByteSpan { start: 2040u32, len: 20u32 };
+    |test_support|::require_true(!|records|::span_cmp_checked_slice(@bufs.src.text_pool[..], requirement_alpha, out_of_bounds_span).ok);
+    bufs.src.req_spans[2u64] = out_of_bounds_span;
+    |test_support|::require_true(|test_support|::verify_provider_claims_disjoint(@bufs.src) == |verification|::VER_MALFORMED_DESCRIPTION);
+    bufs.src.req_spans[2u64] = requirement_gamma;
 
     // 11. Unknown entry evidence_kind fails closed with VER_INVALID_AUTHORITY_EVIDENCE instead of falling through.
-    populate_full_description(@mutable bufs.src);
-    populate_full_description(@mutable bufs.dst);
+    |test_support|::populate_full_description(@mutable bufs.src);
+    |test_support|::populate_full_description(@mutable bufs.dst);
     bufs.src.entries[0u64].evidence_kind = 99u8;
-    require_true(test_verify_entries(@bufs.src, @bufs.dst) == |verification|::VER_INVALID_AUTHORITY_EVIDENCE);
-    require_true(!test_encode(@bufs.src, @mutable bufs.wire[..]).ok);
+    |test_support|::require_true(|test_support|::verify_entries(@bufs.src, @bufs.dst) == |verification|::VER_INVALID_AUTHORITY_EVIDENCE);
+    |test_support|::require_true(!|test_support|::encode_description(@bufs.src, @mutable bufs.wire[..]).ok);
 
     // 12. intern_bytes_slice_checked fails closed on text pool overflow.
     bufs.src.text_len = |records|::CAP_TEXT_POOL;
-    require_true(!test_intern_checked(@mutable bufs.src, "x").ok);
+    |test_support|::require_true(!|test_support|::intern_bytes_checked(@mutable bufs.src, "x").ok);
 }
 
 public machine test_retained_provider_plan_closure_wiring(
@@ -809,336 +458,172 @@ public machine test_retained_provider_plan_closure_wiring(
     satisfies ComponentDescriptionTests::run
     crashes? Trap
 {
-    let _unused_len: u64 = bufs.wire.length;
-    let plan_digest: [u8; 32] = make_digest(0x44u8);
-    let wrong_digest: [u8; 32] = make_digest(0x45u8);
+    let _unused_wire_length: u64 = bufs.wire.length;
+    let plan_digest: [u8; 32] = |test_support|::make_digest(0x44u8);
+    let wrong_digest: [u8; 32] = |test_support|::make_digest(0x45u8);
     mutable zero_digest: [u8; 32];
 
-    let valid_header: |retained_plan|::ProviderPlanHeader = |retained_plan|::ProviderPlanHeader {
-        bytes_len: 512u64,
-        cursor_end: 512u64,
-        actual_commitment: 888777u64,
-        expected_commitment: 888777u64,
-        domain_tag: |retained_plan|::PROVIDER_PLAN_DOMAIN_TAG,
-        provider_id: 42u64,
-        target_id: 7u64,
-        has_provider_package: 1u64,
-        provider_package_id: 500u64,
-        has_origin_package: 1u64,
-        origin_package_id: 500u64
-    };
+    let valid_header: |retained_plan|::ProviderPlanHeader = |test_support|::provider_plan_header(512u64, 888777u64);
+    let methods: [|retained_plan|::MethodSchema; 2] = [
+        |test_support|::simple_method_schema(10u64, 100u64),
+        |test_support|::simple_method_schema(20u64, 200u64)
+    ];
 
-    mutable methods: [|retained_plan|::MethodSchema; 2];
-    methods[0u64] = |retained_plan|::MethodSchema {
-        name_id: 10u64,
-        requirement_id: 100u64,
-        parameter_count: 1u64,
-        has_result: 0u64,
-        claim_start: 0u64,
-        claim_count: 0u64,
-        result_claim_start: 0u64,
-        result_claim_count: 0u64,
-        membership_start: 0u64,
-        membership_count: 0u64,
-        invocation_start: 0u64,
-        invocation_count: 0u64,
-        premise_start: 0u64,
-        premise_count: 0u64,
-        calling_app_start: 0u64,
-        calling_app_count: 0u64
-    };
-    methods[1u64] = |retained_plan|::MethodSchema {
-        name_id: 20u64,
-        requirement_id: 200u64,
-        parameter_count: 1u64,
-        has_result: 0u64,
-        claim_start: 0u64,
-        claim_count: 0u64,
-        result_claim_start: 0u64,
-        result_claim_count: 0u64,
-        membership_start: 0u64,
-        membership_count: 0u64,
-        invocation_start: 0u64,
-        invocation_count: 0u64,
-        premise_start: 0u64,
-        premise_count: 0u64,
-        calling_app_start: 0u64,
-        calling_app_count: 0u64
-    };
-
-    mutable empty_claims: [|retained_plan|::EntryClaim; 1];
-    mutable empty_results: [|retained_plan|::ResultClaim; 1];
-    mutable empty_memberships: [|retained_plan|::DomainMembership; 1];
-    mutable empty_invocations: [|retained_plan|::SyncInvocation; 1];
-    mutable empty_premises: [|retained_plan|::ProgressPremise; 1];
-    mutable empty_apps: [|retained_plan|::CallingApplication; 1];
-
-    mutable raw_rows: [|retained_plan|::RawProviderRow; 2];
-    // Row 0: called requirement 100 (evaluated binding).
-    raw_rows[0u64] = |retained_plan|::RawProviderRow {
-        name_id: 10u64,
-        requirement_id: 100u64,
-        declared_requirement_id: 100u64,
-        has_calling_signature: 0u64,
-        calling_signature: 0u64,
-        partition_hash: 1u64,
-        binding_tag: |retained_plan|::BINDING_EVALUATED,
-        evaluated_subtag: 2u64,
-        evaluated_commitment_len: 32u64,
-        adapter_machine_id: 0u64,
-        has_adapter_package: 0u64,
-        adapter_package_id: 0u64
-    };
-    // Row 1: uncalled requirement 200 backed by a checked adapter in package 500.
-    raw_rows[1u64] = |retained_plan|::RawProviderRow {
-        name_id: 20u64,
-        requirement_id: 200u64,
-        declared_requirement_id: 200u64,
-        has_calling_signature: 0u64,
-        calling_signature: 0u64,
-        partition_hash: 2u64,
-        binding_tag: |retained_plan|::BINDING_CHECKED_ADAPTER,
-        evaluated_subtag: 0u64,
-        evaluated_commitment_len: 0u64,
-        adapter_machine_id: 777u64,
-        has_adapter_package: 1u64,
-        adapter_package_id: 500u64
-    };
+    let raw_rows: [|retained_plan|::RawProviderRow; 2] = [
+        // Row 0: called requirement 100 (evaluated binding).
+        |retained_plan|::RawProviderRow {
+            name_id: 10u64,
+            requirement_id: 100u64,
+            declared_requirement_id: 100u64,
+            has_calling_signature: 0u64,
+            calling_signature: 0u64,
+            partition_hash: 1u64,
+            binding_tag: |retained_plan|::BINDING_EVALUATED,
+            evaluated_subtag: 2u64,
+            evaluated_commitment_len: 32u64,
+            adapter_machine_id: 0u64,
+            has_adapter_package: 0u64,
+            adapter_package_id: 0u64
+        },
+        // Row 1: uncalled requirement 200 backed by a checked adapter in package 500.
+        |retained_plan|::RawProviderRow {
+            name_id: 20u64,
+            requirement_id: 200u64,
+            declared_requirement_id: 200u64,
+            has_calling_signature: 0u64,
+            calling_signature: 0u64,
+            partition_hash: 2u64,
+            binding_tag: |retained_plan|::BINDING_CHECKED_ADAPTER,
+            evaluated_subtag: 0u64,
+            evaluated_commitment_len: 0u64,
+            adapter_machine_id: 777u64,
+            has_adapter_package: 1u64,
+            adapter_package_id: 500u64
+        }
+    ];
 
     let claimed_both: [u64; 2] = [100u64, 200u64];
-    let sealed_ok: [|verification|::SealedRequirementRow; 1] = [|verification|::SealedRequirementRow { requirement_id: 100u64, plan_digest: plan_digest }];
-    let exports_ok: [|verification|::CheckedExportCandidate; 1] = [|verification|::CheckedExportCandidate { requirement_id: 200u64, provider_id: 42u64, candidate_machine_id: 777u64, has_package: 1u64, package_id: 500u64, body_matches_candidate: true }];
+    let sealed_valid: [|verification|::SealedRequirementRow; 1] = [|verification|::SealedRequirementRow { requirement_id: 100u64, plan_digest: plan_digest }];
+    let exports_valid: [|verification|::CheckedExportCandidate; 1] = [|verification|::CheckedExportCandidate { requirement_id: 200u64, provider_id: 42u64, candidate_machine_id: 777u64, has_package: 1u64, package_id: 500u64, body_matches_candidate: true }];
 
     mutable output_rows: [|retained_plan|::RetainedPlanRow; 2];
-    mutable covered: [u8; 2];
-    mutable req_slots: [u64; 2];
+    mutable covered_flags: [u8; 2];
+    mutable requirement_slots: [u64; 2];
 
     // Positive: authenticated retained plan + sealed called requirement 100 + unique checked-adapter export 200 -> VER_OK.
-    require_true(|verification|::verify_retained_provider_plan_input_unbounded(
+    |test_support|::require_true(|test_support|::verify_plan_input_without_clauses(
         valid_header,
         @methods[..],
-        2u64,
-        @empty_claims[..],
-        0u64,
-        @empty_results[..],
-        0u64,
-        @empty_memberships[..],
-        0u64,
-        @empty_invocations[..],
-        0u64,
-        @empty_premises[..],
-        0u64,
-        @empty_apps[..],
-        0u64,
         @raw_rows[..],
-        2u64,
         @plan_digest[..],
         @claimed_both[..],
-        @sealed_ok[..],
-        @exports_ok[..],
+        @sealed_valid[..],
+        @exports_valid[..],
         @mutable output_rows[..],
-        @mutable covered[..],
-        @mutable req_slots[..]
+        @mutable covered_flags[..],
+        @mutable requirement_slots[..]
     ) == |verification|::VER_OK);
 
     // Negative 1: commitment mismatch in retained_plan fails closed with VER_INCONSISTENT_PROVIDER.
-    mutable bad_header: |retained_plan|::ProviderPlanHeader = valid_header;
-    bad_header.actual_commitment = 12345u64;
-    require_true(|verification|::verify_retained_provider_plan_input_unbounded(
-        bad_header,
+    mutable mismatched_header: |retained_plan|::ProviderPlanHeader = valid_header;
+    mismatched_header.actual_commitment = 12345u64;
+    |test_support|::require_true(|test_support|::verify_plan_input_without_clauses(
+        mismatched_header,
         @methods[..],
-        2u64,
-        @empty_claims[..],
-        0u64,
-        @empty_results[..],
-        0u64,
-        @empty_memberships[..],
-        0u64,
-        @empty_invocations[..],
-        0u64,
-        @empty_premises[..],
-        0u64,
-        @empty_apps[..],
-        0u64,
         @raw_rows[..],
-        2u64,
         @plan_digest[..],
         @claimed_both[..],
-        @sealed_ok[..],
-        @exports_ok[..],
+        @sealed_valid[..],
+        @exports_valid[..],
         @mutable output_rows[..],
-        @mutable covered[..],
-        @mutable req_slots[..]
+        @mutable covered_flags[..],
+        @mutable requirement_slots[..]
     ) == |verification|::VER_INCONSISTENT_PROVIDER);
 
     // Negative 2: zero provider plan digest fails closed with VER_INCONSISTENT_PROVIDER.
-    require_true(|verification|::verify_retained_provider_plan_input_unbounded(
+    |test_support|::require_true(|test_support|::verify_plan_input_without_clauses(
         valid_header,
         @methods[..],
-        2u64,
-        @empty_claims[..],
-        0u64,
-        @empty_results[..],
-        0u64,
-        @empty_memberships[..],
-        0u64,
-        @empty_invocations[..],
-        0u64,
-        @empty_premises[..],
-        0u64,
-        @empty_apps[..],
-        0u64,
         @raw_rows[..],
-        2u64,
         @zero_digest[..],
         @claimed_both[..],
-        @sealed_ok[..],
-        @exports_ok[..],
+        @sealed_valid[..],
+        @exports_valid[..],
         @mutable output_rows[..],
-        @mutable covered[..],
-        @mutable req_slots[..]
+        @mutable covered_flags[..],
+        @mutable requirement_slots[..]
     ) == |verification|::VER_INCONSISTENT_PROVIDER);
 
     // Negative 3: claimed requirement absent from committed plan or unsorted/duplicate claims -> VER_INCONSISTENT_PROVIDER.
     let claimed_unknown: [u64; 2] = [100u64, 999u64];
     let claimed_unsorted: [u64; 2] = [200u64, 100u64];
-    require_true(|verification|::verify_retained_provider_plan_input_unbounded(
+    |test_support|::require_true(|test_support|::verify_plan_input_without_clauses(
         valid_header,
         @methods[..],
-        2u64,
-        @empty_claims[..],
-        0u64,
-        @empty_results[..],
-        0u64,
-        @empty_memberships[..],
-        0u64,
-        @empty_invocations[..],
-        0u64,
-        @empty_premises[..],
-        0u64,
-        @empty_apps[..],
-        0u64,
         @raw_rows[..],
-        2u64,
         @plan_digest[..],
         @claimed_unknown[..],
-        @sealed_ok[..],
-        @exports_ok[..],
+        @sealed_valid[..],
+        @exports_valid[..],
         @mutable output_rows[..],
-        @mutable covered[..],
-        @mutable req_slots[..]
+        @mutable covered_flags[..],
+        @mutable requirement_slots[..]
     ) == |verification|::VER_INCONSISTENT_PROVIDER);
-    require_true(|verification|::verify_retained_provider_plan_input_unbounded(
+    |test_support|::require_true(|test_support|::verify_plan_input_without_clauses(
         valid_header,
         @methods[..],
-        2u64,
-        @empty_claims[..],
-        0u64,
-        @empty_results[..],
-        0u64,
-        @empty_memberships[..],
-        0u64,
-        @empty_invocations[..],
-        0u64,
-        @empty_premises[..],
-        0u64,
-        @empty_apps[..],
-        0u64,
         @raw_rows[..],
-        2u64,
         @plan_digest[..],
         @claimed_unsorted[..],
-        @sealed_ok[..],
-        @exports_ok[..],
+        @sealed_valid[..],
+        @exports_valid[..],
         @mutable output_rows[..],
-        @mutable covered[..],
-        @mutable req_slots[..]
+        @mutable covered_flags[..],
+        @mutable requirement_slots[..]
     ) == |verification|::VER_INCONSISTENT_PROVIDER);
 
     // Negative 4: called requirement sealed to a different plan digest -> VER_UNSEALED_PROVIDER.
     let sealed_wrong: [|verification|::SealedRequirementRow; 1] = [|verification|::SealedRequirementRow { requirement_id: 100u64, plan_digest: wrong_digest }];
-    require_true(|verification|::verify_retained_provider_plan_input_unbounded(
+    |test_support|::require_true(|test_support|::verify_plan_input_without_clauses(
         valid_header,
         @methods[..],
-        2u64,
-        @empty_claims[..],
-        0u64,
-        @empty_results[..],
-        0u64,
-        @empty_memberships[..],
-        0u64,
-        @empty_invocations[..],
-        0u64,
-        @empty_premises[..],
-        0u64,
-        @empty_apps[..],
-        0u64,
         @raw_rows[..],
-        2u64,
         @plan_digest[..],
         @claimed_both[..],
         @sealed_wrong[..],
-        @exports_ok[..],
+        @exports_valid[..],
         @mutable output_rows[..],
-        @mutable covered[..],
-        @mutable req_slots[..]
+        @mutable covered_flags[..],
+        @mutable requirement_slots[..]
     ) == |verification|::VER_UNSEALED_PROVIDER);
 
     // Negative 5: uncalled requirement without a matching checked export -> VER_SMUGGLED_PROVIDER_REQUIREMENT.
-    require_true(|verification|::verify_retained_provider_plan_input_unbounded(
+    |test_support|::require_true(|test_support|::verify_plan_input_without_clauses(
         valid_header,
         @methods[..],
-        2u64,
-        @empty_claims[..],
-        0u64,
-        @empty_results[..],
-        0u64,
-        @empty_memberships[..],
-        0u64,
-        @empty_invocations[..],
-        0u64,
-        @empty_premises[..],
-        0u64,
-        @empty_apps[..],
-        0u64,
         @raw_rows[..],
-        2u64,
         @plan_digest[..],
         @claimed_both[..],
-        @sealed_ok[..],
-        @exports_ok[0u64..0u64],
+        @sealed_valid[..],
+        @exports_valid[0u64..0u64],
         @mutable output_rows[..],
-        @mutable covered[..],
-        @mutable req_slots[..]
+        @mutable covered_flags[..],
+        @mutable requirement_slots[..]
     ) == |verification|::VER_SMUGGLED_PROVIDER_REQUIREMENT);
 
     // Negative 6: ambiguous duplicate checked-export candidates fail closed -> VER_SMUGGLED_PROVIDER_REQUIREMENT.
-    let duplicate_exports: [|verification|::CheckedExportCandidate; 2] = [exports_ok[0u64], exports_ok[0u64]];
-    require_true(|verification|::verify_retained_provider_plan_input_unbounded(
+    let duplicate_exports: [|verification|::CheckedExportCandidate; 2] = [exports_valid[0u64], exports_valid[0u64]];
+    |test_support|::require_true(|test_support|::verify_plan_input_without_clauses(
         valid_header,
         @methods[..],
-        2u64,
-        @empty_claims[..],
-        0u64,
-        @empty_results[..],
-        0u64,
-        @empty_memberships[..],
-        0u64,
-        @empty_invocations[..],
-        0u64,
-        @empty_premises[..],
-        0u64,
-        @empty_apps[..],
-        0u64,
         @raw_rows[..],
-        2u64,
         @plan_digest[..],
         @claimed_both[..],
-        @sealed_ok[..],
+        @sealed_valid[..],
         @duplicate_exports[..],
         @mutable output_rows[..],
-        @mutable covered[..],
-        @mutable req_slots[..]
+        @mutable covered_flags[..],
+        @mutable requirement_slots[..]
     ) == |verification|::VER_SMUGGLED_PROVIDER_REQUIREMENT);
 }
 
@@ -1149,149 +634,33 @@ public machine test_wired_all_component_description_entrypoints(
     crashes? Trap
 {
     // 1. permission_and_assumption_index.omg
-    require_true(|component_description|::cd_perm_key_cmp(1u64, 2u64, 1u64, 3u64) < 0i8);
-    require_true(|component_description|::cd_perm_key_cmp(1u64, 2u64, 1u64, 2u64) == 0i8);
-    require_true(|component_description|::cd_perm_key_cmp(2u64, 0u64, 1u64, 9u64) > 0i8);
-    require_true(|component_description|::cd_digest_pair_cmp(1u64, 2u64, 1u64, 3u64) < 0i8);
-    require_true(|component_description|::cd_digest_pair_cmp(2u64, 0u64, 2u64, 0u64) == 0i8);
-    require_true(|component_description|::cd_digest_pair_cmp(3u64, 0u64, 2u64, 9u64) > 0i8);
+    |test_support|::require_true(|component_description|::cd_perm_key_cmp(1u64, 2u64, 1u64, 3u64) < 0i8);
+    |test_support|::require_true(|component_description|::cd_perm_key_cmp(1u64, 2u64, 1u64, 2u64) == 0i8);
+    |test_support|::require_true(|component_description|::cd_perm_key_cmp(2u64, 0u64, 1u64, 9u64) > 0i8);
+    |test_support|::require_true(|component_description|::cd_digest_pair_cmp(1u64, 2u64, 1u64, 3u64) < 0i8);
+    |test_support|::require_true(|component_description|::cd_digest_pair_cmp(2u64, 0u64, 2u64, 0u64) == 0i8);
+    |test_support|::require_true(|component_description|::cd_digest_pair_cmp(3u64, 0u64, 2u64, 9u64) > 0i8);
 
     // 2. records.omg
-    require_true(|component_description|::cd_frontier_tag_valid(|records|::FRONTIER_TERMINAL_ARTIFACT_CLOSURE));
-    require_true(!|component_description|::cd_frontier_tag_valid(255u8));
-    require_true(|component_description|::cd_entry_kind_tag_valid(1u8));
-    require_true(!|component_description|::cd_entry_kind_tag_valid(0u8));
-    require_true(!|component_description|::cd_entry_kind_tag_valid(255u8));
+    |test_support|::require_true(|component_description|::cd_frontier_tag_valid(|records|::FRONTIER_TERMINAL_ARTIFACT_CLOSURE));
+    |test_support|::require_true(!|component_description|::cd_frontier_tag_valid(255u8));
+    |test_support|::require_true(|component_description|::cd_entry_kind_tag_valid(1u8));
+    |test_support|::require_true(!|component_description|::cd_entry_kind_tag_valid(0u8));
+    |test_support|::require_true(!|component_description|::cd_entry_kind_tag_valid(255u8));
 
     // 3. verification.omg
-    let zero_digest: [u8; 32] = [
-        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-        0u8, 0u8
-    ];
-    let nonzero_digest: [u8; 32] = make_digest(1u8);
-    require_true(|component_description|::cd_digest32_is_zero(@zero_digest[..]));
-    require_true(!|component_description|::cd_digest32_is_zero(@nonzero_digest[..]));
+    mutable zero_digest: [u8; 32];
+    let nonzero_digest: [u8; 32] = |test_support|::make_digest(1u8);
+    |test_support|::require_true(|component_description|::cd_digest32_is_zero(@zero_digest[..]));
+    |test_support|::require_true(!|component_description|::cd_digest32_is_zero(@nonzero_digest[..]));
 
     // 4. wire_format.omg (encode/decode positive round-trip + fail-closed truncated decode via *_slices facade)
-    populate_full_description(@mutable bufs.src);
-    let encoding_result: |wire_format|::EncodeResult = test_encode(@bufs.src, @mutable bufs.wire[..]);
-    require_true(encoding_result.ok && encoding_result.written > 0u64 && encoding_result.written <= bufs.wire.length);
-    require_true(test_decode(@bufs.wire[0u64..encoding_result.written], @mutable bufs.dst) == 0u8);
-    require_true(bufs.dst.schema == |records|::COMPONENT_DESCRIPTION_SCHEMA);
-    require_true(test_decode(@bufs.wire[0u64..4u64], @mutable bufs.dst) != 0u8);
-}
-
-machine init_cd_unbounded_methods_48(
-    methods: @mutable [|retained_plan|::MethodSchema],
-    raw_rows: @mutable [|retained_plan|::RawProviderRow],
-    claimed: @mutable [u64],
-    sealed: @mutable [|verification|::SealedRequirementRow],
-    exports: @mutable [|verification|::CheckedExportCandidate],
-    plan_digest: @[u8],
-    reverse_reqs: bool8,
-    index: u64
-)
-    requires methods.length == 48u64
-        && raw_rows.length == 48u64
-        && claimed.length == 48u64
-        && sealed.length == 24u64
-        && exports.length == 24u64
-        && plan_digest.length == 32u64
-        && index <= 48u64
-    terminates by 48u64 - index
-{
-    match index < 48u64 {
-        true -> {
-            let req_id: u64 = match reverse_reqs {
-                true -> 10000u64 + (47u64 - index) * 10u64,
-                false -> 10000u64 + index * 10u64
-            };
-            let name_id: u64 = 100u64 + index;
-            methods[index] = |retained_plan|::MethodSchema {
-                name_id: name_id,
-                requirement_id: req_id,
-                parameter_count: 1u64,
-                has_result: 0u64,
-                claim_start: 0u64,
-                claim_count: 0u64,
-                result_claim_start: 0u64,
-                result_claim_count: 0u64,
-                membership_start: 0u64,
-                membership_count: 0u64,
-                invocation_start: 0u64,
-                invocation_count: 0u64,
-                premise_start: 0u64,
-                premise_count: 0u64,
-                calling_app_start: 0u64,
-                calling_app_count: 0u64
-            };
-            let is_called: bool8 = index % 2u64 == 0u64;
-            raw_rows[index] = |retained_plan|::RawProviderRow {
-                name_id: name_id,
-                requirement_id: req_id,
-                declared_requirement_id: req_id,
-                has_calling_signature: 0u64,
-                calling_signature: 0u64,
-                partition_hash: 1u64,
-                binding_tag: match is_called {
-                    true -> |retained_plan|::BINDING_SCALAR,
-                    false -> |retained_plan|::BINDING_CHECKED_ADAPTER
-                },
-                evaluated_subtag: 0u64,
-                evaluated_commitment_len: 0u64,
-                adapter_machine_id: match is_called {
-                    true -> 0u64,
-                    false -> 7000u64 + index
-                },
-                has_adapter_package: match is_called {
-                    true -> 0u64,
-                    false -> 1u64
-                },
-                adapter_package_id: match is_called {
-                    true -> 0u64,
-                    false -> 500u64
-                }
-            };
-            claimed[index] = 10000u64 + index * 10u64;
-            let half_slot: u64 = index / 2u64;
-            match is_called {
-                true -> {
-                    mutable d32: [u8; 32];
-                    copy_digest32(plan_digest, @mutable d32[..], 0u64);
-                    sealed[half_slot] = |verification|::SealedRequirementRow { requirement_id: req_id, plan_digest: d32 };
-                },
-                false -> {
-                    exports[half_slot] = |verification|::CheckedExportCandidate {
-                        requirement_id: req_id,
-                        provider_id: 42u64,
-                        candidate_machine_id: 7000u64 + index,
-                        has_package: 1u64,
-                        package_id: 500u64,
-                        body_matches_candidate: true
-                    };
-                }
-            };
-            init_cd_unbounded_methods_48(methods, raw_rows, claimed, sealed, exports, plan_digest, reverse_reqs, index + 1u64)
-        },
-        false -> {}
-    };
-
-    machine copy_digest32(
-        source: @[u8],
-        destination: @mutable [u8],
-        key: u64
-    )
-        requires source.length == 32u64 && destination.length == 32u64 && key <= 32u64
-        terminates by 32u64 - key
-    {
-        match key < 32u64 {
-            true -> {
-                destination[key] = source[key];
-                copy_digest32(source, destination, key + 1u64)
-            },
-            false -> {}
-        };
-    }
+    |test_support|::populate_full_description(@mutable bufs.src);
+    let encoding_result: |wire_format|::EncodeResult = |test_support|::encode_description(@bufs.src, @mutable bufs.wire[..]);
+    |test_support|::require_true(encoding_result.ok && encoding_result.written > 0u64 && encoding_result.written <= bufs.wire.length);
+    |test_support|::require_true(|test_support|::decode_description(@bufs.wire[0u64..encoding_result.written], @mutable bufs.dst) == 0u8);
+    |test_support|::require_true(bufs.dst.schema == |records|::COMPONENT_DESCRIPTION_SCHEMA);
+    |test_support|::require_true(|test_support|::decode_description(@bufs.wire[0u64..4u64], @mutable bufs.dst) != 0u8);
 }
 
 public machine test_retained_provider_plan_closure_unbounded_48(
@@ -1300,506 +669,167 @@ public machine test_retained_provider_plan_closure_unbounded_48(
     satisfies ComponentDescriptionTests::run
     crashes? Trap
 {
-    let _unused_len: u64 = bufs.wire.length;
-    let plan_digest: [u8; 32] = make_digest(0x61u8);
-    let wrong_digest: [u8; 32] = make_digest(0x62u8);
+    let _unused_wire_length: u64 = bufs.wire.length;
+    let plan_digest: [u8; 32] = |test_support|::make_digest(0x61u8);
+    let wrong_digest: [u8; 32] = |test_support|::make_digest(0x62u8);
     mutable zero_digest: [u8; 32];
-
-    let header: |retained_plan|::ProviderPlanHeader = |retained_plan|::ProviderPlanHeader {
-        bytes_len: 2048u64,
-        cursor_end: 2048u64,
-        actual_commitment: 424242u64,
-        expected_commitment: 424242u64,
-        domain_tag: |retained_plan|::PROVIDER_PLAN_DOMAIN_TAG,
-        provider_id: 42u64,
-        target_id: 7u64,
-        has_provider_package: 1u64,
-        provider_package_id: 500u64,
-        has_origin_package: 1u64,
-        origin_package_id: 500u64
-    };
+    let header: |retained_plan|::ProviderPlanHeader = |test_support|::provider_plan_header(2048u64, 424242u64);
 
     mutable methods: [|retained_plan|::MethodSchema; 48];
     mutable raw_rows: [|retained_plan|::RawProviderRow; 48];
-    mutable claimed: [u64; 48];
-    mutable sealed: [|verification|::SealedRequirementRow; 24];
-    mutable exports: [|verification|::CheckedExportCandidate; 24];
-    mutable ec: [|retained_plan|::EntryClaim; 0];
-    mutable rc: [|retained_plan|::ResultClaim; 0];
-    mutable ms: [|retained_plan|::DomainMembership; 0];
-    mutable iv: [|retained_plan|::SyncInvocation; 0];
-    mutable pr: [|retained_plan|::ProgressPremise; 0];
-    mutable ca: [|retained_plan|::CallingApplication; 0];
+    mutable claimed_requirements: [u64; 48];
+    mutable sealed_requirements: [|verification|::SealedRequirementRow; 24];
+    mutable export_candidates: [|verification|::CheckedExportCandidate; 24];
     mutable output_rows: [|retained_plan|::RetainedPlanRow; 48];
-    mutable covered: [u8; 48];
-    mutable req_slots: [u64; 97];
+    mutable covered_flags: [u8; 48];
+    mutable requirement_slots: [u64; 97];
 
     // 1. Strictly-ascending plan_rows & called_sealed (48 methods > MAX_METHODS=16, 48 rows > MAX_PLAN_ROWS=16)
-    init_cd_unbounded_methods_48(
+    |test_support|::init_unbounded_methods_48(
         @mutable methods[..],
         @mutable raw_rows[..],
-        @mutable claimed[..],
-        @mutable sealed[..],
-        @mutable exports[..],
+        @mutable claimed_requirements[..],
+        @mutable sealed_requirements[..],
+        @mutable export_candidates[..],
         @plan_digest[..],
         false,
         0u64
     );
-    let ok_sorted: u8 = |component_description|::cd_verify_retained_provider_plan_input_unbounded(
+    |test_support|::require_true(|test_support|::facade_verify_plan_input_without_clauses(
         header,
         @methods[..],
-        48u64,
-        @ec[..],
-        0u64,
-        @rc[..],
-        0u64,
-        @ms[..],
-        0u64,
-        @iv[..],
-        0u64,
-        @pr[..],
-        0u64,
-        @ca[..],
-        0u64,
         @raw_rows[..],
-        48u64,
         @plan_digest[..],
-        @claimed[..],
-        @sealed[..],
-        @exports[..],
+        @claimed_requirements[..],
+        @sealed_requirements[..],
+        @export_candidates[..],
         @mutable output_rows[..],
-        @mutable covered[..],
-        @mutable req_slots[..]
-    );
-    require_true(ok_sorted == |verification|::VER_OK);
+        @mutable covered_flags[..],
+        @mutable requirement_slots[..]
+    ) == |verification|::VER_OK);
 
     // 2. Direct zero-scratch closure entrypoint call on strictly-sorted plan_rows
-    let summary_ok: |retained_plan|::ProviderPlanSummary = |retained_plan|::read_provider_plan_input_unbounded(
+    let summary_valid: |retained_plan|::ProviderPlanSummary = |test_support|::read_plan_input_without_clauses(
         header,
         @methods[..],
-        48u64,
-        @ec[..],
-        0u64,
-        @rc[..],
-        0u64,
-        @ms[..],
-        0u64,
-        @iv[..],
-        0u64,
-        @pr[..],
-        0u64,
-        @ca[..],
-        0u64,
         @raw_rows[..],
-        48u64,
         @mutable output_rows[..],
-        @mutable covered[..],
-        @mutable req_slots[..]
+        @mutable covered_flags[..],
+        @mutable requirement_slots[..]
     );
     mutable empty_scratch: [u64; 0];
-    require_true(|component_description|::cd_verify_retained_provider_plan_closure_unbounded(
-        @summary_ok,
+    |test_support|::require_true(|component_description|::cd_verify_retained_provider_plan_closure_unbounded(
+        @summary_valid,
         @output_rows[..],
         @plan_digest[..],
-        @claimed[..],
-        @sealed[..],
-        @exports[..],
+        @claimed_requirements[..],
+        @sealed_requirements[..],
+        @export_candidates[..],
         @mutable empty_scratch[..]
     ) == |verification|::VER_OK);
 
     // 3. Reverse-ordered requirement IDs in plan_rows & called_sealed exercise O(R log R) heapsort + linear sealed fallback
-    init_cd_unbounded_methods_48(
+    |test_support|::init_unbounded_methods_48(
         @mutable methods[..],
         @mutable raw_rows[..],
-        @mutable claimed[..],
-        @mutable sealed[..],
-        @mutable exports[..],
+        @mutable claimed_requirements[..],
+        @mutable sealed_requirements[..],
+        @mutable export_candidates[..],
         @plan_digest[..],
         true,
         0u64
     );
-    let ok_unsorted: u8 = |component_description|::cd_verify_retained_provider_plan_input_unbounded(
+    |test_support|::require_true(|test_support|::facade_verify_plan_input_without_clauses(
         header,
         @methods[..],
-        48u64,
-        @ec[..],
-        0u64,
-        @rc[..],
-        0u64,
-        @ms[..],
-        0u64,
-        @iv[..],
-        0u64,
-        @pr[..],
-        0u64,
-        @ca[..],
-        0u64,
         @raw_rows[..],
-        48u64,
         @plan_digest[..],
-        @claimed[..],
-        @sealed[..],
-        @exports[..],
+        @claimed_requirements[..],
+        @sealed_requirements[..],
+        @export_candidates[..],
         @mutable output_rows[..],
-        @mutable covered[..],
-        @mutable req_slots[..]
-    );
-    require_true(ok_unsorted == |verification|::VER_OK);
+        @mutable covered_flags[..],
+        @mutable requirement_slots[..]
+    ) == |verification|::VER_OK);
 
-    // 4. Fail-closed twins
     // 4a. Zero digest -> VER_INCONSISTENT_PROVIDER
-    require_true(|component_description|::cd_verify_retained_provider_plan_input_unbounded(
+    |test_support|::require_true(|test_support|::facade_verify_plan_input_without_clauses(
         header,
         @methods[..],
-        48u64,
-        @ec[..],
-        0u64,
-        @rc[..],
-        0u64,
-        @ms[..],
-        0u64,
-        @iv[..],
-        0u64,
-        @pr[..],
-        0u64,
-        @ca[..],
-        0u64,
         @raw_rows[..],
-        48u64,
         @zero_digest[..],
-        @claimed[..],
-        @sealed[..],
-        @exports[..],
+        @claimed_requirements[..],
+        @sealed_requirements[..],
+        @export_candidates[..],
         @mutable output_rows[..],
-        @mutable covered[..],
-        @mutable req_slots[..]
+        @mutable covered_flags[..],
+        @mutable requirement_slots[..]
     ) == |verification|::VER_INCONSISTENT_PROVIDER);
 
     // 4b. Unsorted claimed_requirements -> VER_INCONSISTENT_PROVIDER
-    mutable bad_claimed: [u64; 48] = claimed;
-    let temporary_c: u64 = bad_claimed[10u64];
-    bad_claimed[10u64] = bad_claimed[11u64];
-    bad_claimed[11u64] = temporary_c;
-    require_true(|component_description|::cd_verify_retained_provider_plan_input_unbounded(
+    mutable unsorted_claimed: [u64; 48] = claimed_requirements;
+    let swapped_requirement: u64 = unsorted_claimed[10u64];
+    unsorted_claimed[10u64] = unsorted_claimed[11u64];
+    unsorted_claimed[11u64] = swapped_requirement;
+    |test_support|::require_true(|test_support|::facade_verify_plan_input_without_clauses(
         header,
         @methods[..],
-        48u64,
-        @ec[..],
-        0u64,
-        @rc[..],
-        0u64,
-        @ms[..],
-        0u64,
-        @iv[..],
-        0u64,
-        @pr[..],
-        0u64,
-        @ca[..],
-        0u64,
         @raw_rows[..],
-        48u64,
         @plan_digest[..],
-        @bad_claimed[..],
-        @sealed[..],
-        @exports[..],
+        @unsorted_claimed[..],
+        @sealed_requirements[..],
+        @export_candidates[..],
         @mutable output_rows[..],
-        @mutable covered[..],
-        @mutable req_slots[..]
+        @mutable covered_flags[..],
+        @mutable requirement_slots[..]
     ) == |verification|::VER_INCONSISTENT_PROVIDER);
 
     // 4c. Called requirement sealed to wrong digest -> VER_UNSEALED_PROVIDER
-    mutable bad_sealed: [|verification|::SealedRequirementRow; 24] = sealed;
-    bad_sealed[12u64].plan_digest = wrong_digest;
-    require_true(|component_description|::cd_verify_retained_provider_plan_input_unbounded(
+    mutable wrong_sealed: [|verification|::SealedRequirementRow; 24] = sealed_requirements;
+    wrong_sealed[12u64].plan_digest = wrong_digest;
+    |test_support|::require_true(|test_support|::facade_verify_plan_input_without_clauses(
         header,
         @methods[..],
-        48u64,
-        @ec[..],
-        0u64,
-        @rc[..],
-        0u64,
-        @ms[..],
-        0u64,
-        @iv[..],
-        0u64,
-        @pr[..],
-        0u64,
-        @ca[..],
-        0u64,
         @raw_rows[..],
-        48u64,
         @plan_digest[..],
-        @claimed[..],
-        @bad_sealed[..],
-        @exports[..],
+        @claimed_requirements[..],
+        @wrong_sealed[..],
+        @export_candidates[..],
         @mutable output_rows[..],
-        @mutable covered[..],
-        @mutable req_slots[..]
+        @mutable covered_flags[..],
+        @mutable requirement_slots[..]
     ) == |verification|::VER_UNSEALED_PROVIDER);
 
     // 4d. Duplicate matching checked export (non-unique) -> VER_SMUGGLED_PROVIDER_REQUIREMENT
-    mutable dup_exports: [|verification|::CheckedExportCandidate; 24] = exports;
-    dup_exports[0u64] = dup_exports[1u64];
-    require_true(|component_description|::cd_verify_retained_provider_plan_input_unbounded(
+    mutable duplicate_exports: [|verification|::CheckedExportCandidate; 24] = export_candidates;
+    duplicate_exports[0u64] = duplicate_exports[1u64];
+    |test_support|::require_true(|test_support|::facade_verify_plan_input_without_clauses(
         header,
         @methods[..],
-        48u64,
-        @ec[..],
-        0u64,
-        @rc[..],
-        0u64,
-        @ms[..],
-        0u64,
-        @iv[..],
-        0u64,
-        @pr[..],
-        0u64,
-        @ca[..],
-        0u64,
         @raw_rows[..],
-        48u64,
         @plan_digest[..],
-        @claimed[..],
-        @sealed[..],
-        @dup_exports[..],
+        @claimed_requirements[..],
+        @sealed_requirements[..],
+        @duplicate_exports[..],
         @mutable output_rows[..],
-        @mutable covered[..],
-        @mutable req_slots[..]
+        @mutable covered_flags[..],
+        @mutable requirement_slots[..]
     ) == |verification|::VER_SMUGGLED_PROVIDER_REQUIREMENT);
 
     // 4e. Undersized out_rows -> VER_CAPACITY_EXCEEDED
-    mutable small_output: [|retained_plan|::RetainedPlanRow; 47];
-    require_true(|component_description|::cd_verify_retained_provider_plan_input_unbounded(
+    mutable undersized_output: [|retained_plan|::RetainedPlanRow; 47];
+    |test_support|::require_true(|test_support|::facade_verify_plan_input_without_clauses(
         header,
         @methods[..],
-        48u64,
-        @ec[..],
-        0u64,
-        @rc[..],
-        0u64,
-        @ms[..],
-        0u64,
-        @iv[..],
-        0u64,
-        @pr[..],
-        0u64,
-        @ca[..],
-        0u64,
         @raw_rows[..],
-        48u64,
         @plan_digest[..],
-        @claimed[..],
-        @sealed[..],
-        @exports[..],
-        @mutable small_output[..],
-        @mutable covered[..],
-        @mutable req_slots[..]
+        @claimed_requirements[..],
+        @sealed_requirements[..],
+        @export_candidates[..],
+        @mutable undersized_output[..],
+        @mutable covered_flags[..],
+        @mutable requirement_slots[..]
     ) == |verification|::VER_CAPACITY_EXCEEDED);
-}
-
-machine make_ordered_digest32(
-    seed: u8
-) -> [u8; 32] {
-    [
-        seed,
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        8u8,
-        9u8,
-        10u8,
-        11u8,
-        12u8,
-        13u8,
-        14u8,
-        15u8,
-        16u8,
-        17u8,
-        18u8,
-        19u8,
-        20u8,
-        21u8,
-        22u8,
-        23u8,
-        24u8,
-        25u8,
-        26u8,
-        27u8,
-        28u8,
-        29u8,
-        30u8,
-        seed
-    ]
-}
-
-machine intern_indexed_label(
-    text_pool: @mutable [u8],
-    text_length: @mutable u64,
-    prefix_byte: u8,
-    index: u64
-) -> |records|::ByteSpan
-    requires index < 100u64
-    crashes? Trap
-{
-    let tens_digit: u8 = 48u8 + ((index / 10u64) as u8);
-    let ones_digit: u8 = 48u8 + ((index % 10u64) as u8);
-    let label: [u8; 16] = [
-        prefix_byte,
-        58u8,
-        105u8,
-        100u8,
-        101u8,
-        110u8,
-        116u8,
-        105u8,
-        116u8,
-        121u8,
-        95u8,
-        114u8,
-        111u8,
-        119u8,
-        tens_digit,
-        ones_digit
-    ];
-    let outcome: |records|::InternBytesResult = |component_description|::cd_intern_bytes_slice_checked(text_pool, text_length, @label[..]);
-    require_true(outcome.ok);
-    outcome.span
-}
-
-machine fill_unbounded_artifact_bytes(
-    artifact_bytes: @mutable [u8],
-    byte_index: u64
-)
-    requires artifact_bytes.length >= 600u64 && byte_index <= 600u64
-    terminates by 600u64 - byte_index
-{
-    match byte_index < 600u64 {
-        false -> {},
-        true -> {
-            artifact_bytes[byte_index] = ((byte_index % 251u64) as u8);
-            fill_unbounded_artifact_bytes(artifact_bytes, byte_index + 1u64)
-        }
-    };
-}
-
-machine fill_unbounded_description_rosters(
-    text_pool: @mutable [u8],
-    text_length: @mutable u64,
-    service_ids: @mutable [u64],
-    req_spans: @mutable [|records|::ByteSpan],
-    imports: @mutable [|records|::ImportSlot],
-    exports: @mutable [|records|::ExportSurface],
-    entries: @mutable [|records|::ComponentEntry],
-    outgoing: @mutable [|records|::OutgoingAuthority],
-    service_bounds: @mutable [|records|::InstallationServiceBound],
-    custody: @mutable [|records|::CustodyConstraint],
-    providers: @mutable [|records|::RetainedProvider],
-    obligations: @mutable [|records|::InstallationObligation],
-    assumptions: @mutable [[u8; 32]],
-    row_index: u64
-)
-    requires service_ids.length >= 72u64 && req_spans.length >= 72u64
-    requires imports.length >= 24u64 && exports.length >= 24u64 && entries.length >= 24u64
-    requires outgoing.length >= 24u64 && service_bounds.length >= 24u64 && custody.length >= 24u64
-    requires providers.length >= 24u64 && obligations.length >= 48u64 && assumptions.length >= 24u64
-    requires row_index <= 24u64
-    terminates by 24u64 - row_index
-    crashes? Trap
-{
-    match row_index < 24u64 {
-        false -> {},
-        true -> {
-            let import_span: |records|::ByteSpan = intern_indexed_label(text_pool, text_length, 105u8, row_index);
-            let export_span: |records|::ByteSpan = intern_indexed_label(text_pool, text_length, 101u8, row_index);
-            let entry_span: |records|::ByteSpan = intern_indexed_label(text_pool, text_length, 110u8, row_index);
-            let custody_span: |records|::ByteSpan = intern_indexed_label(text_pool, text_length, 99u8, row_index);
-            let plan_input_span: |records|::ByteSpan = intern_indexed_label(text_pool, text_length, 112u8, row_index);
-            let detail_span: |records|::ByteSpan = intern_indexed_label(text_pool, text_length, 100u8, row_index);
-            let digest: [u8; 32] = make_ordered_digest32((row_index + 1u64) as u8);
-            mutable zero_digest: [u8; 32];
-
-            imports[row_index] = |records|::ImportSlot {
-                slot: row_index as u32,
-                requirement_identity: import_span,
-                contract_identity: digest
-            };
-            exports[row_index] = |records|::ExportSurface { identity: export_span };
-            entries[row_index] = |records|::ComponentEntry {
-                kind: |records|::ENTRY_CANONICAL,
-                identity: entry_span,
-                evidence_kind: |records|::EV_ASSUMPTION_BOUND,
-                evidence_digest: digest
-            };
-            outgoing[row_index] = |records|::OutgoingAuthority {
-                class_tag: |records|::OUT_BOUNDARY_REQUIREMENT,
-                identity: import_span,
-                evidence_kind: |records|::OUT_EV_MODULE_DERIVED,
-                evidence_digest: zero_digest
-            };
-
-            let base_slot: u64 = row_index * 3u64;
-            service_ids[base_slot] = 1000u64 + base_slot + 1u64;
-            service_ids[base_slot + 1u64] = 1000u64 + base_slot + 2u64;
-            service_ids[base_slot + 2u64] = 1000u64 + base_slot + 3u64;
-            service_bounds[row_index] = |records|::InstallationServiceBound {
-                requirement_identity: import_span,
-                bound_start: base_slot as u32,
-                bound_len: 3u32
-            };
-
-            custody[row_index] = |records|::CustodyConstraint {
-                kind: |records|::CUSTODY_PROGRAM_LOCAL_ROOT_INTRO,
-                identity: custody_span,
-                evidence_kind: |records|::EV_ASSUMPTION_BOUND,
-                evidence_digest: digest
-            };
-
-            req_spans[base_slot] = intern_indexed_label(text_pool, text_length, 114u8, base_slot);
-            req_spans[base_slot + 1u64] = intern_indexed_label(text_pool, text_length, 114u8, base_slot + 1u64);
-            req_spans[base_slot + 2u64] = intern_indexed_label(text_pool, text_length, 114u8, base_slot + 2u64);
-            providers[row_index] = |records|::RetainedProvider {
-                report_identity: 5000u64 + row_index,
-                plan_digest: digest,
-                plan_input: plan_input_span,
-                req_start: base_slot as u32,
-                req_len: 3u32
-            };
-
-            // Obligations sorted strictly by `(kind, identity)`: OBL_IMPORT_BINDING (3) before OBL_RESOURCE_ADMISSION (4).
-            obligations[row_index] = |records|::InstallationObligation {
-                kind: |records|::OBL_IMPORT_BINDING,
-                identity: import_span,
-                detail: detail_span
-            };
-            obligations[24u64 + row_index] = |records|::InstallationObligation {
-                kind: |records|::OBL_RESOURCE_ADMISSION,
-                identity: custody_span,
-                detail: detail_span
-            };
-            assumptions[row_index] = digest;
-
-            fill_unbounded_description_rosters(
-                text_pool,
-                text_length,
-                service_ids,
-                req_spans,
-                imports,
-                exports,
-                entries,
-                outgoing,
-                service_bounds,
-                custody,
-                providers,
-                obligations,
-                assumptions,
-                row_index + 1u64
-            )
-        }
-    };
 }
 
 public machine test_unbounded_component_description_slices(
@@ -1808,223 +838,131 @@ public machine test_unbounded_component_description_slices(
     satisfies ComponentDescriptionTests::run
     crashes? Trap
 {
-    require_true(bufs.wire.length == 4096u64);
+    |test_support|::require_true(bufs.wire.length == 4096u64);
 
     // Exceeds every legacy cap simultaneously:
     // - 24 imports/exports/entries/outgoing/service_bounds/custody/providers/assumptions & 48 obligations (> 16 CAP_ROSTER)
     // - 72 service_ids (> 64 CAP_SERVICE_IDS) and 72 req_spans (> 64 CAP_REQ_SPANS)
     // - 600 artifact_bytes (> 512 CAP_ARTIFACT_BYTES) and > 3400 text_pool bytes (> 2048 CAP_TEXT_POOL)
-    mutable source_artifact_bytes: [u8; 600];
-    mutable source_text_pool: [u8; 4096];
-    mutable source_text_length: u64 = 0u64;
-    mutable source_service_ids: [u64; 72];
-    mutable source_req_spans: [|records|::ByteSpan; 72];
-    mutable source_imports: [|records|::ImportSlot; 24];
-    mutable source_exports: [|records|::ExportSurface; 24];
-    mutable source_entries: [|records|::ComponentEntry; 24];
-    mutable source_outgoing: [|records|::OutgoingAuthority; 24];
-    mutable source_service_bounds: [|records|::InstallationServiceBound; 24];
-    mutable source_custody: [|records|::CustodyConstraint; 24];
-    mutable source_providers: [|records|::RetainedProvider; 24];
-    mutable source_obligations: [|records|::InstallationObligation; 48];
-    mutable source_assumptions: [[u8; 32]; 24];
-
-    fill_unbounded_artifact_bytes(@mutable source_artifact_bytes[..], 0u64);
-    fill_unbounded_description_rosters(
-        @mutable source_text_pool[..],
-        @mutable source_text_length,
-        @mutable source_service_ids[..],
-        @mutable source_req_spans[..],
-        @mutable source_imports[..],
-        @mutable source_exports[..],
-        @mutable source_entries[..],
-        @mutable source_outgoing[..],
-        @mutable source_service_bounds[..],
-        @mutable source_custody[..],
-        @mutable source_providers[..],
-        @mutable source_obligations[..],
-        @mutable source_assumptions[..],
-        0u64
-    );
-    require_true(source_text_length > |records|::CAP_TEXT_POOL);
-
-    let closure_digest: [u8; 32] = make_ordered_digest32(200u8);
-    let realization_digest: [u8; 32] = make_ordered_digest32(201u8);
-    let source_header: |records|::ComponentDescriptionHeader = |records|::ComponentDescriptionHeader {
-        schema: |records|::COMPONENT_DESCRIPTION_SCHEMA,
-        frontier: |records|::FRONTIER_TERMINAL_ARTIFACT_CLOSURE,
-        artifact_len: 600u64,
-        text_len: source_text_length,
-        service_id_count: 72u64,
-        req_span_count: 72u64,
-        import_count: 24u64,
-        export_count: 24u64,
-        entry_count: 24u64,
-        outgoing_count: 24u64,
-        service_bound_count: 24u64,
-        custody_count: 24u64,
-        provider_count: 24u64,
-        provider_closure_digest: closure_digest,
-        obligation_count: 48u64,
-        assumption_count: 24u64,
-        has_realization_identity: true,
-        realization_identity: realization_digest
-    };
+    mutable source_slices: |test_support|::UnboundedDescriptionSlices;
+    |test_support|::populate_unbounded_slices(@mutable source_slices);
 
     mutable wire_buffer: [u8; 16384];
-    let encoded: |wire_format|::EncodeResult = |component_description|::cd_encode_component_description_slices(
-        @source_header,
-        @source_artifact_bytes[..],
-        @source_text_pool[..],
-        @source_service_ids[..],
-        @source_req_spans[..],
-        @source_imports[..],
-        @source_exports[..],
-        @source_entries[..],
-        @source_outgoing[..],
-        @source_service_bounds[..],
-        @source_custody[..],
-        @source_providers[..],
-        @source_obligations[..],
-        @source_assumptions[..],
-        @mutable wire_buffer[..]
-    );
-    require_true(encoded.ok && encoded.written > 0u64 && encoded.written <= wire_buffer.length);
+    let encoded: |wire_format|::EncodeResult = |test_support|::encode_unbounded_slices(@source_slices, @mutable wire_buffer[..]);
+    |test_support|::require_true(encoded.ok && encoded.written > 0u64 && encoded.written <= wire_buffer.length);
 
-    mutable destination_header: |records|::ComponentDescriptionHeader;
-    mutable destination_artifact_bytes: [u8; 600];
-    mutable destination_text_pool: [u8; 8192];
-    mutable destination_service_ids: [u64; 72];
-    mutable destination_req_spans: [|records|::ByteSpan; 72];
-    mutable destination_imports: [|records|::ImportSlot; 24];
-    mutable destination_exports: [|records|::ExportSurface; 24];
-    mutable destination_entries: [|records|::ComponentEntry; 24];
-    mutable destination_outgoing: [|records|::OutgoingAuthority; 24];
-    mutable destination_service_bounds: [|records|::InstallationServiceBound; 24];
-    mutable destination_custody: [|records|::CustodyConstraint; 24];
-    mutable destination_providers: [|records|::RetainedProvider; 24];
-    mutable destination_obligations: [|records|::InstallationObligation; 48];
-    mutable destination_assumptions: [[u8; 32]; 24];
-
-    let decode_status: u8 = |component_description|::cd_decode_component_description_slices(
-        @wire_buffer[0u64..encoded.written],
-        @mutable destination_header,
-        @mutable destination_artifact_bytes[..],
-        @mutable destination_text_pool[..],
-        @mutable destination_service_ids[..],
-        @mutable destination_req_spans[..],
-        @mutable destination_imports[..],
-        @mutable destination_exports[..],
-        @mutable destination_entries[..],
-        @mutable destination_outgoing[..],
-        @mutable destination_service_bounds[..],
-        @mutable destination_custody[..],
-        @mutable destination_providers[..],
-        @mutable destination_obligations[..],
-        @mutable destination_assumptions[..]
-    );
-    require_true(decode_status == |records|::DEC_OK);
-    require_true(destination_header.artifact_len == 600u64 && destination_header.import_count == 24u64 && destination_header.export_count == 24u64
-        && destination_header.entry_count == 24u64 && destination_header.outgoing_count == 24u64 && destination_header.service_bound_count == 24u64
-        && destination_header.service_id_count == 72u64 && destination_header.custody_count == 24u64 && destination_header.provider_count == 24u64
-        && destination_header.req_span_count == 72u64 && destination_header.obligation_count == 48u64 && destination_header.assumption_count == 24u64
-        && destination_header.has_realization_identity);
+    mutable destination_slices: |test_support|::UnboundedDescriptionSlices;
+    let decode_status: u8 = |test_support|::decode_unbounded_slices(@wire_buffer[0u64..encoded.written], @mutable destination_slices);
+    |test_support|::require_true(decode_status == |records|::DEC_OK);
+    |test_support|::require_true(destination_slices.header.artifact_len == 600u64 && destination_slices.header.import_count == 24u64 && destination_slices.header.export_count == 24u64
+        && destination_slices.header.entry_count == 24u64 && destination_slices.header.outgoing_count == 24u64 && destination_slices.header.service_bound_count == 24u64
+        && destination_slices.header.service_id_count == 72u64 && destination_slices.header.custody_count == 24u64 && destination_slices.header.provider_count == 24u64
+        && destination_slices.header.req_span_count == 72u64 && destination_slices.header.obligation_count == 48u64 && destination_slices.header.assumption_count == 24u64
+        && destination_slices.header.has_realization_identity);
 
     // Verify all 8 slice verification machines on the decoded >16-entry / >64-span / >2048-byte description.
     let empty_entries: [|records|::ComponentEntry; 0] = [];
-    require_true(|component_description|::cd_verify_entries_slices(
-        @destination_entries[..],
-        destination_header.entry_count,
-        @destination_text_pool[..],
-        @destination_assumptions[..],
-        destination_header.assumption_count,
+    |test_support|::require_true(|component_description|::cd_verify_entries_slices(
+        @destination_slices.entries[..],
+        destination_slices.header.entry_count,
+        @destination_slices.text_pool[..],
+        @destination_slices.assumptions[..],
+        destination_slices.header.assumption_count,
         @empty_entries[..],
         0u64,
-        @destination_text_pool[..]
+        @destination_slices.text_pool[..]
     ) == |verification|::VER_OK);
-    require_true(|component_description|::cd_verify_exports_slices(
-        @destination_exports[..],
-        destination_header.export_count,
-        @destination_text_pool[..],
-        @source_exports[..],
-        source_header.export_count,
-        @source_text_pool[..]
+    |test_support|::require_true(|component_description|::cd_verify_exports_slices(
+        @destination_slices.exports[..],
+        destination_slices.header.export_count,
+        @destination_slices.text_pool[..],
+        @source_slices.exports[..],
+        source_slices.header.export_count,
+        @source_slices.text_pool[0u64..4096u64]
     ) == |verification|::VER_OK);
-    require_true(|component_description|::cd_verify_imports_slices(
-        @destination_imports[..],
-        destination_header.import_count,
-        @destination_outgoing[..],
-        destination_header.outgoing_count,
-        @destination_text_pool[..]
+    |test_support|::require_true(|component_description|::cd_verify_imports_slices(
+        @destination_slices.imports[..],
+        destination_slices.header.import_count,
+        @destination_slices.outgoing[..],
+        destination_slices.header.outgoing_count,
+        @destination_slices.text_pool[..]
     ) == |verification|::VER_OK);
-    require_true(|component_description|::cd_verify_obligations_slices(
-        @destination_imports[..],
-        destination_header.import_count,
-        @destination_custody[..],
-        destination_header.custody_count,
-        @destination_obligations[..],
-        destination_header.obligation_count,
-        @destination_text_pool[..]
+    |test_support|::require_true(|component_description|::cd_verify_obligations_slices(
+        @destination_slices.imports[..],
+        destination_slices.header.import_count,
+        @destination_slices.custody[..],
+        destination_slices.header.custody_count,
+        @destination_slices.obligations[..],
+        destination_slices.header.obligation_count,
+        @destination_slices.text_pool[..]
     ) == |verification|::VER_OK);
-    require_true(|component_description|::cd_verify_provider_roster_invariants_slices(
-        @destination_providers[..],
-        destination_header.provider_count,
-        @destination_header.provider_closure_digest[..]
+    |test_support|::require_true(|component_description|::cd_verify_provider_roster_invariants_slices(
+        @destination_slices.providers[..],
+        destination_slices.header.provider_count,
+        @destination_slices.header.provider_closure_digest[..]
     ) == |verification|::VER_OK);
-    require_true(|component_description|::cd_verify_provider_claims_disjoint_slices(
-        @destination_providers[..],
-        destination_header.provider_count,
-        @destination_req_spans[..],
-        destination_header.req_span_count,
-        @destination_text_pool[..]
+    |test_support|::require_true(|component_description|::cd_verify_provider_claims_disjoint_slices(
+        @destination_slices.providers[..],
+        destination_slices.header.provider_count,
+        @destination_slices.requirement_spans[..],
+        destination_slices.header.req_span_count,
+        @destination_slices.text_pool[..]
     ) == |verification|::VER_OK);
-    require_true(|component_description|::cd_verify_outgoing_boundary_evidence_slices(
-        @destination_outgoing[..],
-        destination_header.outgoing_count,
-        @destination_providers[..],
-        destination_header.provider_count,
-        @destination_imports[..],
-        destination_header.import_count,
-        @destination_req_spans[..],
-        destination_header.req_span_count,
-        @destination_text_pool[..]
+    |test_support|::require_true(|component_description|::cd_verify_outgoing_boundary_evidence_slices(
+        @destination_slices.outgoing[..],
+        destination_slices.header.outgoing_count,
+        @destination_slices.providers[..],
+        destination_slices.header.provider_count,
+        @destination_slices.imports[..],
+        destination_slices.header.import_count,
+        @destination_slices.requirement_spans[..],
+        destination_slices.header.req_span_count,
+        @destination_slices.text_pool[..]
     ) == |verification|::VER_OK);
-    require_true(|component_description|::cd_require_bound_assumption_slices(
-        @destination_assumptions[..],
-        destination_header.assumption_count,
-        @destination_assumptions[23u64][..]
+    |test_support|::require_true(|component_description|::cd_require_bound_assumption_slices(
+        @destination_slices.assumptions[..],
+        destination_slices.header.assumption_count,
+        @destination_slices.assumptions[23u64][..]
     ) == |verification|::VER_OK);
 
     // Verify all 4 records.omg slice helpers via the facade on the >2048-byte text pool.
-    let late_span_a: |records|::ByteSpan = source_imports[22u64].requirement_identity;
-    let late_span_b: |records|::ByteSpan = source_imports[23u64].requirement_identity;
-    require_true((late_span_b.start as u64) > |records|::CAP_TEXT_POOL);
-    require_true(|component_description|::cd_span_in_bounds_slice(source_text_pool.length, late_span_b));
-    require_true(!|component_description|::cd_span_in_bounds_slice(source_text_pool.length, |records|::ByteSpan { start: 4090u32, len: 16u32 }));
-    require_true(!|component_description|::cd_span_in_bounds_slice(source_text_pool.length, |records|::ByteSpan { start: 4294967290u32, len: 16u32 }));
+    let source_pool_slice: @[u8] = @source_slices.text_pool[0u64..4096u64];
+    let late_span_alpha: |records|::ByteSpan = source_slices.imports[22u64].requirement_identity;
+    let late_span_beta: |records|::ByteSpan = source_slices.imports[23u64].requirement_identity;
+    |test_support|::require_true((late_span_beta.start as u64) > |records|::CAP_TEXT_POOL);
+    |test_support|::require_true(|component_description|::cd_span_in_bounds_slice(source_pool_slice.length, late_span_beta));
+    |test_support|::require_true(!|component_description|::cd_span_in_bounds_slice(source_pool_slice.length, |records|::ByteSpan { start: 4090u32, len: 16u32 }));
+    |test_support|::require_true(!|component_description|::cd_span_in_bounds_slice(
+        source_pool_slice.length,
+        |records|::ByteSpan { start: 4294967290u32, len: 16u32 }
+    ));
 
-    let cmp_lt: |records|::SpanCmpResult = |component_description|::cd_span_cmp_checked_slice(@source_text_pool[..], late_span_a, late_span_b);
-    let cmp_eq: |records|::SpanCmpResult = |component_description|::cd_span_cmp_checked_slice(@source_text_pool[..], late_span_b, late_span_b);
-    let cmp_gt: |records|::SpanCmpResult = |component_description|::cd_span_cmp_checked_slice(@source_text_pool[..], late_span_b, late_span_a);
-    let cmp_oob: |records|::SpanCmpResult = |component_description|::cd_span_cmp_checked_slice(
-        @source_text_pool[..],
-        late_span_a,
+    let compare_less: |records|::SpanCmpResult = |component_description|::cd_span_cmp_checked_slice(source_pool_slice, late_span_alpha, late_span_beta);
+    let compare_equal: |records|::SpanCmpResult = |component_description|::cd_span_cmp_checked_slice(source_pool_slice, late_span_beta, late_span_beta);
+    let compare_greater: |records|::SpanCmpResult = |component_description|::cd_span_cmp_checked_slice(source_pool_slice, late_span_beta, late_span_alpha);
+    let compare_oob: |records|::SpanCmpResult = |component_description|::cd_span_cmp_checked_slice(
+        source_pool_slice,
+        late_span_alpha,
         |records|::ByteSpan { start: 4090u32, len: 16u32 }
     );
-    require_true(cmp_lt.ok && cmp_lt.ordering == -1i8);
-    require_true(cmp_eq.ok && cmp_eq.ordering == 0i8);
-    require_true(cmp_gt.ok && cmp_gt.ordering == 1i8);
-    require_true(!cmp_oob.ok && cmp_oob.ordering == 0i8);
+    |test_support|::require_true(compare_less.ok && compare_less.ordering == -1i8);
+    |test_support|::require_true(compare_equal.ok && compare_equal.ordering == 0i8);
+    |test_support|::require_true(compare_greater.ok && compare_greater.ordering == 1i8);
+    |test_support|::require_true(!compare_oob.ok && compare_oob.ordering == 0i8);
 
-    require_true(|component_description|::cd_span_cmp_slice(@source_text_pool[..], late_span_a, late_span_b) == -1i8);
-    require_true(|component_description|::cd_span_cmp_slice(@source_text_pool[..], late_span_b, late_span_b) == 0i8);
-    require_true(|component_description|::cd_span_cmp_slice(@source_text_pool[..], late_span_b, late_span_a) == 1i8);
+    |test_support|::require_true(|component_description|::cd_span_cmp_slice(source_pool_slice, late_span_alpha, late_span_beta) == -1i8);
+    |test_support|::require_true(|component_description|::cd_span_cmp_slice(source_pool_slice, late_span_beta, late_span_beta) == 0i8);
+    |test_support|::require_true(|component_description|::cd_span_cmp_slice(source_pool_slice, late_span_beta, late_span_alpha) == 1i8);
 
     // Fail-closed intern_bytes_slice_checked on full slice.
     mutable full_pool: [u8; 4];
     mutable full_length: u64 = 4u64;
-    let intern_fail: |records|::InternBytesResult = |component_description|::cd_intern_bytes_slice_checked(@mutable full_pool[..], @mutable full_length, "ab");
-    require_true(!intern_fail.ok && full_length == 4u64);
+    let intern_overflow: |records|::InternBytesResult = |component_description|::cd_intern_bytes_slice_checked(
+        @mutable full_pool[..],
+        @mutable full_length,
+        "ab"
+    );
+    |test_support|::require_true(!intern_overflow.ok && full_length == 4u64);
 }
 
 public machine test_verification_malformed_obligations_zero_seal_and_conflicting_duplicates(
@@ -2033,128 +971,174 @@ public machine test_verification_malformed_obligations_zero_seal_and_conflicting
     satisfies ComponentDescriptionTests::run
     crashes? Trap
 {
-    require_true(bufs.wire.length == 4096u64);
-    let pool: @[u8] = "req_acust_a";
-    let req_span: |records|::ByteSpan = |records|::ByteSpan { start: 0u32, len: 5u32 };
-    let cust_span: |records|::ByteSpan = |records|::ByteSpan { start: 5u32, len: 6u32 };
+    |test_support|::require_true(bufs.wire.length == 4096u64);
+    let text_pool: @[u8] = "req_acust_a";
+    let requirement_span: |records|::ByteSpan = |records|::ByteSpan { start: 0u32, len: 5u32 };
+    let custody_span: |records|::ByteSpan = |records|::ByteSpan { start: 5u32, len: 6u32 };
     let empty_span: |records|::ByteSpan = |records|::ByteSpan { start: 0u32, len: 0u32 };
-    let oob_span: |records|::ByteSpan = |records|::ByteSpan { start: 8u32, len: 10u32 };
+    let out_of_bounds_span: |records|::ByteSpan = |records|::ByteSpan { start: 8u32, len: 10u32 };
     mutable zero_digest: [u8; 32];
-    let digest_a: [u8; 32] = make_digest(11u8);
-    let digest_b: [u8; 32] = make_digest(22u8);
+    let digest_alpha: [u8; 32] = |test_support|::make_digest(11u8);
+    let digest_beta: [u8; 32] = |test_support|::make_digest(22u8);
 
     // 1. verify_obligations_slices fails closed on malformed obligation/import/custody tags & spans.
     let no_imports: [|records|::ImportSlot; 0] = [];
     let no_custody: [|records|::CustodyConstraint; 0] = [];
-    let bad_kind_obls: [|records|::InstallationObligation; 1] = [|records|::InstallationObligation { kind: 99u8, identity: req_span, detail: empty_span }];
-    require_true(|verification|::verify_obligations_slices(@no_imports[..], 0u64, @no_custody[..], 0u64, @bad_kind_obls[..], 1u64, pool) == |verification|::VER_MALFORMED_DESCRIPTION);
+    let bad_kind_obligations: [|records|::InstallationObligation; 1] = [|records|::InstallationObligation { kind: 99u8, identity: requirement_span, detail: empty_span }];
+    |test_support|::require_true(|verification|::verify_obligations_slices(
+        @no_imports[..],
+        0u64,
+        @no_custody[..],
+        0u64,
+        @bad_kind_obligations[..],
+        1u64,
+        text_pool
+    ) == |verification|::VER_MALFORMED_DESCRIPTION);
 
-    let bad_id_obls: [|records|::InstallationObligation; 1] = [|records|::InstallationObligation { kind: |records|::OBL_IMPORT_BINDING, identity: oob_span, detail: empty_span }];
-    require_true(|verification|::verify_obligations_slices(@no_imports[..], 0u64, @no_custody[..], 0u64, @bad_id_obls[..], 1u64, pool) == |verification|::VER_MALFORMED_DESCRIPTION);
+    let bad_identity_obligations: [|records|::InstallationObligation; 1] = [|records|::InstallationObligation { kind: |records|::OBL_IMPORT_BINDING, identity: out_of_bounds_span, detail: empty_span }];
+    |test_support|::require_true(|verification|::verify_obligations_slices(
+        @no_imports[..],
+        0u64,
+        @no_custody[..],
+        0u64,
+        @bad_identity_obligations[..],
+        1u64,
+        text_pool
+    ) == |verification|::VER_MALFORMED_DESCRIPTION);
 
-    let bad_detail_obls: [|records|::InstallationObligation; 1] = [|records|::InstallationObligation { kind: |records|::OBL_IMPORT_BINDING, identity: req_span, detail: oob_span }];
-    require_true(|verification|::verify_obligations_slices(@no_imports[..], 0u64, @no_custody[..], 0u64, @bad_detail_obls[..], 1u64, pool) == |verification|::VER_MALFORMED_DESCRIPTION);
+    let bad_detail_obligations: [|records|::InstallationObligation; 1] = [|records|::InstallationObligation { kind: |records|::OBL_IMPORT_BINDING, identity: requirement_span, detail: out_of_bounds_span }];
+    |test_support|::require_true(|verification|::verify_obligations_slices(
+        @no_imports[..],
+        0u64,
+        @no_custody[..],
+        0u64,
+        @bad_detail_obligations[..],
+        1u64,
+        text_pool
+    ) == |verification|::VER_MALFORMED_DESCRIPTION);
 
-    let good_obls: [|records|::InstallationObligation; 2] = [
+    let valid_obligations: [|records|::InstallationObligation; 2] = [
         |records|::InstallationObligation {
             kind: |records|::OBL_IMPORT_BINDING,
-            identity: req_span,
+            identity: requirement_span,
             detail: empty_span
         },
         |records|::InstallationObligation {
             kind: |records|::OBL_RESOURCE_ADMISSION,
-            identity: cust_span,
+            identity: custody_span,
             detail: empty_span
         }
     ];
-    let bad_import: [|records|::ImportSlot; 1] = [|records|::ImportSlot { slot: 0u32, requirement_identity: oob_span, contract_identity: digest_a }];
-    require_true(|verification|::verify_obligations_slices(@bad_import[..], 1u64, @no_custody[..], 0u64, @good_obls[..], 2u64, pool) == |verification|::VER_MALFORMED_DESCRIPTION);
+    let bad_import: [|records|::ImportSlot; 1] = [|records|::ImportSlot { slot: 0u32, requirement_identity: out_of_bounds_span, contract_identity: digest_alpha }];
+    |test_support|::require_true(|verification|::verify_obligations_slices(
+        @bad_import[..],
+        1u64,
+        @no_custody[..],
+        0u64,
+        @valid_obligations[..],
+        2u64,
+        text_pool
+    ) == |verification|::VER_MALFORMED_DESCRIPTION);
 
-    let bad_custody_kind: [|records|::CustodyConstraint; 1] = [|records|::CustodyConstraint { kind: 99u8, identity: cust_span, evidence_kind: |records|::EV_MODULE_DERIVED, evidence_digest: zero_digest }];
-    require_true(|verification|::verify_obligations_slices(@no_imports[..], 0u64, @bad_custody_kind[..], 1u64, @good_obls[..], 2u64, pool) == |verification|::VER_MALFORMED_DESCRIPTION);
+    let bad_custody_kind: [|records|::CustodyConstraint; 1] = [|records|::CustodyConstraint { kind: 99u8, identity: custody_span, evidence_kind: |records|::EV_MODULE_DERIVED, evidence_digest: zero_digest }];
+    |test_support|::require_true(|verification|::verify_obligations_slices(
+        @no_imports[..],
+        0u64,
+        @bad_custody_kind[..],
+        1u64,
+        @valid_obligations[..],
+        2u64,
+        text_pool
+    ) == |verification|::VER_MALFORMED_DESCRIPTION);
 
-    let bad_custody_span: [|records|::CustodyConstraint; 1] = [|records|::CustodyConstraint { kind: |records|::CUSTODY_MAPPING, identity: oob_span, evidence_kind: |records|::EV_MODULE_DERIVED, evidence_digest: zero_digest }];
-    require_true(|verification|::verify_obligations_slices(@no_imports[..], 0u64, @bad_custody_span[..], 1u64, @good_obls[..], 2u64, pool) == |verification|::VER_MALFORMED_DESCRIPTION);
+    let bad_custody_span: [|records|::CustodyConstraint; 1] = [|records|::CustodyConstraint { kind: |records|::CUSTODY_MAPPING, identity: out_of_bounds_span, evidence_kind: |records|::EV_MODULE_DERIVED, evidence_digest: zero_digest }];
+    |test_support|::require_true(|verification|::verify_obligations_slices(
+        @no_imports[..],
+        0u64,
+        @bad_custody_span[..],
+        1u64,
+        @valid_obligations[..],
+        2u64,
+        text_pool
+    ) == |verification|::VER_MALFORMED_DESCRIPTION);
 
-    let good_import: [|records|::ImportSlot; 1] = [|records|::ImportSlot { slot: 0u32, requirement_identity: req_span, contract_identity: digest_a }];
-    let good_custody: [|records|::CustodyConstraint; 1] = [|records|::CustodyConstraint { kind: |records|::CUSTODY_PROGRAM_LOCAL_ROOT_INTRO, identity: cust_span, evidence_kind: |records|::EV_MODULE_DERIVED, evidence_digest: zero_digest }];
-    require_true(|verification|::verify_obligations_slices(@good_import[..], 1u64, @good_custody[..], 1u64, @good_obls[..], 2u64, pool) == |verification|::VER_OK);
+    let valid_import: [|records|::ImportSlot; 1] = [|records|::ImportSlot { slot: 0u32, requirement_identity: requirement_span, contract_identity: digest_alpha }];
+    let valid_custody: [|records|::CustodyConstraint; 1] = [|records|::CustodyConstraint { kind: |records|::CUSTODY_PROGRAM_LOCAL_ROOT_INTRO, identity: custody_span, evidence_kind: |records|::EV_MODULE_DERIVED, evidence_digest: zero_digest }];
+    |test_support|::require_true(|verification|::verify_obligations_slices(
+        @valid_import[..],
+        1u64,
+        @valid_custody[..],
+        1u64,
+        @valid_obligations[..],
+        2u64,
+        text_pool
+    ) == |verification|::VER_OK);
 
     // 2. verify_outgoing_boundary_evidence_slices rejects an all-zero provider sealing digest even if a provider carries zero plan_digest.
-    let req_spans: [|records|::ByteSpan; 1] = [req_span];
-    let zero_seal_outgoing: [|records|::OutgoingAuthority; 1] = [|records|::OutgoingAuthority { class_tag: |records|::OUT_BOUNDARY_REQUIREMENT, identity: req_span, evidence_kind: |records|::OUT_EV_PROVIDER_SEALED, evidence_digest: zero_digest }];
+    let requirement_spans: [|records|::ByteSpan; 1] = [requirement_span];
+    let zero_seal_outgoing: [|records|::OutgoingAuthority; 1] = [|records|::OutgoingAuthority { class_tag: |records|::OUT_BOUNDARY_REQUIREMENT, identity: requirement_span, evidence_kind: |records|::OUT_EV_PROVIDER_SEALED, evidence_digest: zero_digest }];
     let zero_digest_provider: [|records|::RetainedProvider; 1] = [|records|::RetainedProvider { report_identity: 1u64, plan_digest: zero_digest, plan_input: empty_span, req_start: 0u32, req_len: 1u32 }];
-    require_true(|verification|::verify_outgoing_boundary_evidence_slices(
+    |test_support|::require_true(|verification|::verify_outgoing_boundary_evidence_slices(
         @zero_seal_outgoing[..],
         1u64,
         @zero_digest_provider[..],
         1u64,
         @no_imports[..],
         0u64,
-        @req_spans[..],
+        @requirement_spans[..],
         1u64,
-        pool
+        text_pool
     ) == |verification|::VER_UNSEALED_PROVIDER);
 
-    let valid_seal_outgoing: [|records|::OutgoingAuthority; 1] = [|records|::OutgoingAuthority { class_tag: |records|::OUT_BOUNDARY_REQUIREMENT, identity: req_span, evidence_kind: |records|::OUT_EV_PROVIDER_SEALED, evidence_digest: digest_a }];
-    let valid_digest_provider: [|records|::RetainedProvider; 1] = [|records|::RetainedProvider { report_identity: 1u64, plan_digest: digest_a, plan_input: empty_span, req_start: 0u32, req_len: 1u32 }];
-    require_true(|verification|::verify_outgoing_boundary_evidence_slices(
+    let valid_seal_outgoing: [|records|::OutgoingAuthority; 1] = [|records|::OutgoingAuthority { class_tag: |records|::OUT_BOUNDARY_REQUIREMENT, identity: requirement_span, evidence_kind: |records|::OUT_EV_PROVIDER_SEALED, evidence_digest: digest_alpha }];
+    let valid_digest_provider: [|records|::RetainedProvider; 1] = [|records|::RetainedProvider { report_identity: 1u64, plan_digest: digest_alpha, plan_input: empty_span, req_start: 0u32, req_len: 1u32 }];
+    |test_support|::require_true(|verification|::verify_outgoing_boundary_evidence_slices(
         @valid_seal_outgoing[..],
         1u64,
         @valid_digest_provider[..],
         1u64,
         @no_imports[..],
         0u64,
-        @req_spans[..],
+        @requirement_spans[..],
         1u64,
-        pool
+        text_pool
     ) == |verification|::VER_OK);
 
     // 3. Duplicate called_sealed rows with conflicting plan_digest fail closed on closure checks.
-    let plan_row: |retained_plan|::RetainedPlanRow = |retained_plan|::RetainedPlanRow {
-        requirement_id: 42u64,
-        declared_requirement_id: 42u64,
-        has_calling_signature: 0u64,
-        calling_signature: 0u64,
-        has_checked_adapter: 0u64,
-        adapter_machine_id: 0u64,
-        has_adapter_package: 0u64,
-        adapter_package_id: 0u64
-    };
+    let plan_rows: [|retained_plan|::RetainedPlanRow; 1] = [|retained_plan|::RetainedPlanRow { requirement_id: 42u64, declared_requirement_id: 42u64, has_calling_signature: 0u64, calling_signature: 0u64, has_checked_adapter: 0u64, adapter_machine_id: 0u64, has_adapter_package: 0u64, adapter_package_id: 0u64 }];
     mutable plan_summary: |retained_plan|::ProviderPlanSummary;
     plan_summary.status = |retained_plan|::STATUS_OK;
     plan_summary.row_count = 1u64;
-    let plan_rows: [|retained_plan|::RetainedPlanRow; 1] = [plan_row];
-    let claimed: [u64; 1] = [42u64];
+    let claimed_requirements: [u64; 1] = [42u64];
     let no_exports: [|verification|::CheckedExportCandidate; 0] = [];
-    mutable scratch: [u64; 1];
+    mutable scratch_slots: [u64; 1];
 
     let conflicting_sealed: [|verification|::SealedRequirementRow; 2] = [
-        |verification|::SealedRequirementRow { requirement_id: 42u64, plan_digest: digest_a },
-        |verification|::SealedRequirementRow { requirement_id: 42u64, plan_digest: digest_b }
+        |verification|::SealedRequirementRow { requirement_id: 42u64, plan_digest: digest_alpha },
+        |verification|::SealedRequirementRow { requirement_id: 42u64, plan_digest: digest_beta }
     ];
-    require_true(|verification|::verify_retained_provider_plan_closure_unbounded(
+    |test_support|::require_true(|verification|::verify_retained_provider_plan_closure_unbounded(
         @plan_summary,
         @plan_rows[..],
-        @digest_a[..],
-        @claimed[..],
+        @digest_alpha[..],
+        @claimed_requirements[..],
         @conflicting_sealed[..],
         @no_exports[..],
-        @mutable scratch[..]
+        @mutable scratch_slots[..]
     ) == |verification|::VER_UNSEALED_PROVIDER);
 
     let idempotent_sealed: [|verification|::SealedRequirementRow; 2] = [
-        |verification|::SealedRequirementRow { requirement_id: 42u64, plan_digest: digest_a },
-        |verification|::SealedRequirementRow { requirement_id: 42u64, plan_digest: digest_a }
+        |verification|::SealedRequirementRow { requirement_id: 42u64, plan_digest: digest_alpha },
+        |verification|::SealedRequirementRow { requirement_id: 42u64, plan_digest: digest_alpha }
     ];
-    require_true(|verification|::verify_retained_provider_plan_closure_unbounded(
+    |test_support|::require_true(|verification|::verify_retained_provider_plan_closure_unbounded(
         @plan_summary,
         @plan_rows[..],
-        @digest_a[..],
-        @claimed[..],
+        @digest_alpha[..],
+        @claimed_requirements[..],
         @idempotent_sealed[..],
         @no_exports[..],
-        @mutable scratch[..]
+        @mutable scratch_slots[..]
     ) == |verification|::VER_OK);
 }
 
@@ -2164,16 +1148,16 @@ public machine test_checked_export_package_flags_and_wire_reset_hardening(
     satisfies ComponentDescriptionTests::run
     crashes? Trap
 {
-    require_true(bufs.wire.length == 4096u64);
+    |test_support|::require_true(bufs.wire.length == 4096u64);
 
     // 1. Checked-export optional package comparison ignores stale IDs when absent and rejects >1 tags.
-    mutable plan_sum: |retained_plan|::ProviderPlanSummary;
-    plan_sum.status = |retained_plan|::STATUS_OK;
-    plan_sum.provider_id = 77u64;
-    plan_sum.has_provider_package = 0u64;
-    plan_sum.provider_package_id = 111u64;
-    plan_sum.has_origin_package = 0u64;
-    plan_sum.origin_package_id = 222u64;
+    mutable plan_summary: |retained_plan|::ProviderPlanSummary;
+    plan_summary.status = |retained_plan|::STATUS_OK;
+    plan_summary.provider_id = 77u64;
+    plan_summary.has_provider_package = 0u64;
+    plan_summary.provider_package_id = 111u64;
+    plan_summary.has_origin_package = 0u64;
+    plan_summary.origin_package_id = 222u64;
 
     let absent_row: |retained_plan|::RetainedPlanRow = |retained_plan|::RetainedPlanRow {
         requirement_id: 90u64,
@@ -2186,83 +1170,83 @@ public machine test_checked_export_package_flags_and_wire_reset_hardening(
         adapter_package_id: 333u64
     };
     let absent_candidates: [|verification|::CheckedExportCandidate; 1] = [|verification|::CheckedExportCandidate { requirement_id: 90u64, provider_id: 77u64, candidate_machine_id: 300u64, has_package: 0u64, package_id: 444u64, body_matches_candidate: true }];
-    require_true(|verification|::is_checked_export_summary(@plan_sum, absent_row, @absent_candidates[..]));
+    |test_support|::require_true(|verification|::is_checked_export_summary(@plan_summary, absent_row, @absent_candidates[..]));
 
     // Non-boolean has_checked_adapter == 2 is rejected.
     mutable bad_adapter_row: |retained_plan|::RetainedPlanRow = absent_row;
     bad_adapter_row.has_checked_adapter = 2u64;
-    require_true(!|verification|::is_checked_export_summary(@plan_sum, bad_adapter_row, @absent_candidates[..]));
+    |test_support|::require_true(!|verification|::is_checked_export_summary(@plan_summary, bad_adapter_row, @absent_candidates[..]));
 
     // Zero adapter_machine_id or zero requirement_id must be rejected even with a matching zeroed candidate.
     mutable zero_adapter_row: |retained_plan|::RetainedPlanRow = absent_row;
     zero_adapter_row.adapter_machine_id = 0u64;
     let zero_adapter_candidates: [|verification|::CheckedExportCandidate; 1] = [|verification|::CheckedExportCandidate { requirement_id: 90u64, provider_id: 77u64, candidate_machine_id: 0u64, has_package: 0u64, package_id: 444u64, body_matches_candidate: true }];
-    require_true(!|verification|::is_checked_export_summary(@plan_sum, zero_adapter_row, @zero_adapter_candidates[..]));
+    |test_support|::require_true(!|verification|::is_checked_export_summary(@plan_summary, zero_adapter_row, @zero_adapter_candidates[..]));
 
-    mutable zero_req_row: |retained_plan|::RetainedPlanRow = absent_row;
-    zero_req_row.requirement_id = 0u64;
-    let zero_req_candidates: [|verification|::CheckedExportCandidate; 1] = [|verification|::CheckedExportCandidate { requirement_id: 0u64, provider_id: 77u64, candidate_machine_id: 300u64, has_package: 0u64, package_id: 444u64, body_matches_candidate: true }];
-    require_true(!|verification|::is_checked_export_summary(@plan_sum, zero_req_row, @zero_req_candidates[..]));
+    mutable zero_requirement_row: |retained_plan|::RetainedPlanRow = absent_row;
+    zero_requirement_row.requirement_id = 0u64;
+    let zero_requirement_candidates: [|verification|::CheckedExportCandidate; 1] = [|verification|::CheckedExportCandidate { requirement_id: 0u64, provider_id: 77u64, candidate_machine_id: 300u64, has_package: 0u64, package_id: 444u64, body_matches_candidate: true }];
+    |test_support|::require_true(!|verification|::is_checked_export_summary(@plan_summary, zero_requirement_row, @zero_requirement_candidates[..]));
 
     // Claimed requirement ID == 0 must be rejected by closure checks.
-    plan_sum.row_count = 1u64;
-    let zero_plan_rows: [|retained_plan|::RetainedPlanRow; 1] = [zero_req_row];
+    plan_summary.row_count = 1u64;
+    let zero_plan_rows: [|retained_plan|::RetainedPlanRow; 1] = [zero_requirement_row];
     let zero_claimed: [u64; 1] = [0u64];
-    let zero_digest: [u8; 32] = make_digest(33u8);
-    let zero_sealed: [|verification|::SealedRequirementRow; 1] = [|verification|::SealedRequirementRow { requirement_id: 0u64, plan_digest: zero_digest }];
-    let no_zero_exports: [|verification|::CheckedExportCandidate; 0] = [];
-    mutable zero_req_scratch: [u64; 2];
-    require_true(|verification|::verify_retained_provider_plan_closure_unbounded(
-        @plan_sum,
+    let test_digest: [u8; 32] = |test_support|::make_digest(33u8);
+    let zero_sealed: [|verification|::SealedRequirementRow; 1] = [|verification|::SealedRequirementRow { requirement_id: 0u64, plan_digest: test_digest }];
+    let no_exports: [|verification|::CheckedExportCandidate; 0] = [];
+    mutable scratch_slots: [u64; 2];
+    |test_support|::require_true(|verification|::verify_retained_provider_plan_closure_unbounded(
+        @plan_summary,
         @zero_plan_rows[..],
-        @zero_digest[..],
+        @test_digest[..],
         @zero_claimed[..],
         @zero_sealed[..],
-        @no_zero_exports[..],
-        @mutable zero_req_scratch[..]
+        @no_exports[..],
+        @mutable scratch_slots[..]
     ) == |verification|::VER_INCONSISTENT_PROVIDER);
 
     // Non-boolean has_*_package == 2 is rejected even when equal across plan, row, and candidate.
-    plan_sum.has_provider_package = 2u64;
-    plan_sum.provider_package_id = 500u64;
-    plan_sum.has_origin_package = 2u64;
-    plan_sum.origin_package_id = 500u64;
-    mutable bad_pkg_row: |retained_plan|::RetainedPlanRow = absent_row;
-    bad_pkg_row.has_adapter_package = 2u64;
-    bad_pkg_row.adapter_package_id = 500u64;
-    let bad_pkg_candidates: [|verification|::CheckedExportCandidate; 1] = [|verification|::CheckedExportCandidate { requirement_id: 90u64, provider_id: 77u64, candidate_machine_id: 300u64, has_package: 2u64, package_id: 500u64, body_matches_candidate: true }];
-    require_true(!|verification|::is_checked_export_summary(@plan_sum, bad_pkg_row, @bad_pkg_candidates[..]));
+    plan_summary.has_provider_package = 2u64;
+    plan_summary.provider_package_id = 500u64;
+    plan_summary.has_origin_package = 2u64;
+    plan_summary.origin_package_id = 500u64;
+    mutable bad_package_row: |retained_plan|::RetainedPlanRow = absent_row;
+    bad_package_row.has_adapter_package = 2u64;
+    bad_package_row.adapter_package_id = 500u64;
+    let bad_package_candidates: [|verification|::CheckedExportCandidate; 1] = [|verification|::CheckedExportCandidate { requirement_id: 90u64, provider_id: 77u64, candidate_machine_id: 300u64, has_package: 2u64, package_id: 500u64, body_matches_candidate: true }];
+    |test_support|::require_true(!|verification|::is_checked_export_summary(@plan_summary, bad_package_row, @bad_package_candidates[..]));
 
     // 2. Wire encode_realization failure reports written == 0, and decoding a portable
     // description into a reused buffer clears stale realization_identity bytes.
-    mutable source_descriptor: |records|::ComponentDescription;
-    source_descriptor.schema = |records|::COMPONENT_DESCRIPTION_SCHEMA;
-    source_descriptor.frontier = |records|::FRONTIER_TERMINAL_ARTIFACT_CLOSURE;
-    source_descriptor.has_realization_identity = true;
-    source_descriptor.realization_identity = make_digest(77u8);
+    mutable source_description: |records|::ComponentDescription;
+    source_description.schema = |records|::COMPONENT_DESCRIPTION_SCHEMA;
+    source_description.frontier = |records|::FRONTIER_TERMINAL_ARTIFACT_CLOSURE;
+    source_description.has_realization_identity = true;
+    source_description.realization_identity = |test_support|::make_digest(77u8);
 
-    let full_enc: |wire_format|::EncodeResult = test_encode(@source_descriptor, @mutable bufs.wire[..]);
-    require_true(full_enc.ok && full_enc.written > 32u64 && full_enc.written <= bufs.wire.length);
+    let full_encoding: |wire_format|::EncodeResult = |test_support|::encode_description(@source_description, @mutable bufs.wire[..]);
+    |test_support|::require_true(full_encoding.ok && full_encoding.written > 32u64 && full_encoding.written <= bufs.wire.length);
 
     // Buffer too small by 1 byte inside realization digest must fail with written == 0.
     mutable short_buffer: [u8; 256];
-    let short_length: u64 = full_enc.written - 1u64;
+    let short_length: u64 = full_encoding.written - 1u64;
     match short_length <= short_buffer.length {
         true -> {
-            let short_enc: |wire_format|::EncodeResult = test_encode(@source_descriptor, @mutable short_buffer[0u64..short_length]);
-            require_true(!short_enc.ok && short_enc.written == 0u64);
+            let short_encoding: |wire_format|::EncodeResult = |test_support|::encode_description(@source_description, @mutable short_buffer[0u64..short_length]);
+            |test_support|::require_true(!short_encoding.ok && short_encoding.written == 0u64);
         },
-        false -> require_true(false)
+        false -> |test_support|::require_true(false)
     };
 
-    // Decode native description, then reuse same dst_desc to decode a portable description.
-    mutable destination_descriptor: |records|::ComponentDescription;
-    require_true(test_decode(@bufs.wire[0u64..full_enc.written], @mutable destination_descriptor) == |records|::DEC_OK);
-    require_true(destination_descriptor.has_realization_identity && !|verification|::digest32_is_zero(@destination_descriptor.realization_identity[..]));
+    // Decode native description, then reuse same destination_description to decode a portable description.
+    mutable destination_description: |records|::ComponentDescription;
+    |test_support|::require_true(|test_support|::decode_description(@bufs.wire[0u64..full_encoding.written], @mutable destination_description) == |records|::DEC_OK);
+    |test_support|::require_true(destination_description.has_realization_identity && !|verification|::digest32_is_zero(@destination_description.realization_identity[..]));
 
-    source_descriptor.has_realization_identity = false;
-    let portable_enc: |wire_format|::EncodeResult = test_encode(@source_descriptor, @mutable bufs.wire[..]);
-    require_true(portable_enc.ok && portable_enc.written > 0u64 && portable_enc.written <= bufs.wire.length);
-    require_true(test_decode(@bufs.wire[0u64..portable_enc.written], @mutable destination_descriptor) == |records|::DEC_OK);
-    require_true(!destination_descriptor.has_realization_identity && |verification|::digest32_is_zero(@destination_descriptor.realization_identity[..]));
+    source_description.has_realization_identity = false;
+    let portable_encoding: |wire_format|::EncodeResult = |test_support|::encode_description(@source_description, @mutable bufs.wire[..]);
+    |test_support|::require_true(portable_encoding.ok && portable_encoding.written > 0u64 && portable_encoding.written <= bufs.wire.length);
+    |test_support|::require_true(|test_support|::decode_description(@bufs.wire[0u64..portable_encoding.written], @mutable destination_description) == |records|::DEC_OK);
+    |test_support|::require_true(!destination_description.has_realization_identity && |verification|::digest32_is_zero(@destination_description.realization_identity[..]));
 }

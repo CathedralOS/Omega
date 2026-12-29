@@ -2,20 +2,21 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/authority/receipt.rs` tests 1:1.
 
 use {wire}/hashes/digest_encoder.omg;
-use {compiler_foundation}/semantic-records/source/authority.omg as auth;
+use {compiler_foundation}/semantic-records/source/authority.omg as authority_records;
 use {compiler_foundation}/semantic-records/source/identity.omg;
 use {backend_target}/target_profile.omg;
-use {native_intrinsics}/intrinsics.omg as intr;
-use {provider_admission_external_mechanisms}/external_mechanisms.omg as ext_mech;
-use {provider_admission_host_import_policies}/host_import_policies.omg as host_pol;
-use {provider_admission_isolated_execution}/isolated_execution.omg as iso_exec;
-use {provider_admission_authority_review}/authority_review.omg as auth_rev;
+use {native_intrinsics}/intrinsics.omg;
+use {provider_admission_external_mechanisms}/external_mechanisms.omg;
+use {provider_admission_host_import_policies}/host_import_policies.omg;
+use {provider_admission_isolated_execution}/isolated_execution.omg;
+use {provider_admission_authority_review}/authority_review.omg;
 use {provider_admission_review_context}/review_context.omg;
 use {provider_admission_terminal_authority_policy}/terminal_authority_policy.omg;
-use authority.omg as auth_orch;
-use receipts/mechanisms.omg as mech;
-use receipts/permission_policy_and_handle_release.omg as pphr;
-use receipts/receipt.omg as rcpt;
+use authority.omg as authority_orchestrator;
+use authority_support_test.omg as test_support;
+use receipts/mechanisms.omg;
+use receipts/permission_policy_and_handle_release.omg as handle_release;
+use receipts/receipt.omg;
 
 public data AuthorityBufs {
     enc: |digest_encoder|::DomainDigestEncoder;
@@ -37,75 +38,17 @@ public machine with_authority_bufs<const Test: AuthorityTestFn>()
     Test(@mutable buffers);
 }
 
-machine assert_true(
+machine require_true(
     condition: bool8
 )
     crashes? Trap
 {
     transition condition {
-        true -> ok(),
-        _ -> fail()
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
-
-    machine ok() {
-    }
-
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
-    }
-}
-
-machine fill_digest32(
-    byte: u8
-) -> [u8; 32] {
-    [
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte,
-        byte
-    ]
-}
-
-machine empty_selected_provider_closure_digest(
-    enc: @mutable |digest_encoder|::DomainDigestEncoder
-) -> [u8; 32] {
-    let domain: [u8; 42] = "omega.selected-provider-closure.blake3.v6\0";
-    |digest_encoder|::dde_init(enc, @domain[..]);
-    |digest_encoder|::dde_len(enc, 0u64);
-    |digest_encoder|::dde_len(enc, 0u64);
-    |digest_encoder|::dde_len(enc, 0u64);
-    |digest_encoder|::dde_len(enc, 0u64);
-    |digest_encoder|::dde_finish(enc)
 }
 
 public machine test_physical_classification_and_receiver_permission_are_independent(
@@ -115,132 +58,123 @@ public machine test_physical_classification_and_receiver_permission_are_independ
     crashes? Trap
 {
     let text_pool: [u8; 18] = "PortSequence::emit";
-    let spans: [|rcpt|::IdentitySpan; 1] = [|rcpt|::IdentitySpan { start: 0u64, end: 18u64 }];
-    let port_io_tags: [u8; 1] = [|auth|::AUTH_PORT_IO];
-    let port_io: |auth|::TerminalAuthorityDisposition = |auth|::disposition_from_tags(@port_io_tags[..]);
-    let some_port_io: |auth|::OptDisposition = |auth|::OptDisposition { some: true, disposition: port_io };
-    let no_displacement: |auth|::OptDisposition = |auth|::OptDisposition { some: false, disposition: |auth|::disposition_empty() };
-    let empty_displacement: |auth|::OptDisposition = |auth|::OptDisposition { some: true, disposition: |auth|::disposition_empty() };
+    let spans: [|receipt|::IdentitySpan; 1] = [|receipt|::IdentitySpan { start: 0u64, end: 18u64 }];
+    let some_port_io: |authority_records|::OptDisposition = |test_support|::single_tag_disposition(|authority_records|::AUTH_PORT_IO);
+    let no_disposition: |authority_records|::OptDisposition = |test_support|::absent_disposition();
+    let empty_disposition: |authority_records|::OptDisposition = |test_support|::empty_disposition();
 
-    let custody: |rcpt|::TerminalAuthorityClosureCustody = |rcpt|::custody_selected_requirement(fill_digest32(1u8), 1u32, 1u32, fill_digest32(2u8));
-    let mask: |mech|::TerminalMechanismHeader = |mech|::mechanism_checked_physical_port_write(|target_profile|::PROFILE_LINUX_X64, 1016u16);
-    let orig: |rcpt|::TerminalAuthorityClosureLeafOrigin = |rcpt|::origin_checked_physical(1u64, 2u64);
-    let empty_intr: [u8; 0] = [];
-    let no_intr_span: |rcpt|::IdentitySpan = |rcpt|::empty_intrinsic_span();
+    let custody: |receipt|::TerminalAuthorityClosureCustody = |receipt|::custody_selected_requirement(
+        |test_support|::make_digest32(1u8),
+        1u32,
+        1u32,
+        |test_support|::make_digest32(2u8)
+    );
+    let port_write_mechanism: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_checked_physical_port_write(
+        |target_profile|::PROFILE_LINUX_X64,
+        1016u16
+    );
+    let physical_origin: |receipt|::TerminalAuthorityClosureLeafOrigin = |receipt|::origin_checked_physical(1u64, 2u64);
+    let empty_intrinsic_pool: [u8; 0] = [];
+    let no_intrinsic_span: |receipt|::IdentitySpan = |receipt|::empty_intrinsic_span();
 
-    let classified: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
-        custody: custody,
-        mechanism: mask,
-        intrinsic_span: no_intr_span,
-        origin: orig,
-        exercised: some_port_io,
-        permitted: no_displacement
-    };
-    let granted: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
-        custody: custody,
-        mechanism: mask,
-        intrinsic_span: no_intr_span,
-        origin: orig,
-        exercised: some_port_io,
-        permitted: some_port_io
-    };
-    assert_true(|rcpt|::validate_leaf(classified, @empty_intr[..]).error == |rcpt|::REVIEW_ERR_OK);
-    assert_true(|rcpt|::validate_leaf(granted, @empty_intr[..]).error == |rcpt|::REVIEW_ERR_OK);
+    let classified_leaf: |receipt|::TerminalAuthorityClosureLeaf = |test_support|::make_closure_leaf(
+        custody,
+        port_write_mechanism,
+        no_intrinsic_span,
+        physical_origin,
+        some_port_io,
+        no_disposition
+    );
+    let granted_leaf: |receipt|::TerminalAuthorityClosureLeaf = |test_support|::make_closure_leaf(
+        custody,
+        port_write_mechanism,
+        no_intrinsic_span,
+        physical_origin,
+        some_port_io,
+        some_port_io
+    );
+    require_true(|receipt|::validate_leaf(classified_leaf, @empty_intrinsic_pool[..]).error == |receipt|::REVIEW_ERR_OK);
+    require_true(|receipt|::validate_leaf(granted_leaf, @empty_intrinsic_pool[..]).error == |receipt|::REVIEW_ERR_OK);
 
-    let unclassified: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
-        custody: custody,
-        mechanism: mask,
-        intrinsic_span: no_intr_span,
-        origin: orig,
-        exercised: no_displacement,
-        permitted: some_port_io
-    };
-    assert_true(|rcpt|::validate_leaf(unclassified, @empty_intr[..]).error == |rcpt|::REVIEW_ERR_UNCLASSIFIED_AUTHORITY);
+    let unclassified_leaf: |receipt|::TerminalAuthorityClosureLeaf = |test_support|::make_closure_leaf(
+        custody,
+        port_write_mechanism,
+        no_intrinsic_span,
+        physical_origin,
+        no_disposition,
+        some_port_io
+    );
+    require_true(|receipt|::validate_leaf(unclassified_leaf, @empty_intrinsic_pool[..]).error == |receipt|::REVIEW_ERR_UNCLASSIFIED_AUTHORITY);
 
-    let not_permitted: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
-        custody: custody,
-        mechanism: mask,
-        intrinsic_span: no_intr_span,
-        origin: orig,
-        exercised: some_port_io,
-        permitted: empty_displacement
-    };
-    let np_result: |rcpt|::LeafValidationResult = |rcpt|::validate_leaf(not_permitted, @empty_intr[..]);
-    assert_true(np_result.error == |rcpt|::REVIEW_ERR_EXERCISED_AUTHORITY_NOT_PERMITTED);
-    assert_true(np_result.missing_class == |auth|::AUTH_PORT_IO);
+    let unpermitted_leaf: |receipt|::TerminalAuthorityClosureLeaf = |test_support|::make_closure_leaf(
+        custody,
+        port_write_mechanism,
+        no_intrinsic_span,
+        physical_origin,
+        some_port_io,
+        empty_disposition
+    );
+    let unpermitted_result: |receipt|::LeafValidationResult = |receipt|::validate_leaf(unpermitted_leaf, @empty_intrinsic_pool[..]);
+    require_true(unpermitted_result.error == |receipt|::REVIEW_ERR_EXERCISED_AUTHORITY_NOT_PERMITTED);
+    require_true(unpermitted_result.missing_class == |authority_records|::AUTH_PORT_IO);
 
-    let closure: [u8; 32] = empty_selected_provider_closure_digest(@mutable bufs.enc);
-    let phys_pol: |rcpt|::TerminalAuthorityPolicyIdentity = |rcpt|::TerminalAuthorityPolicyIdentity { version: 1u32, commitment: fill_digest32(5u8) };
-    let no_perm: |rcpt|::OptPermissionPolicy = |rcpt|::OptPermissionPolicy {
-        some: false,
-        policy: |rcpt|::TerminalAuthorityPermissionPolicyIdentity { version: 0u32, commitment: |mech|::zero_digest32() }
-    };
-    let some_perm: |rcpt|::OptPermissionPolicy = |rcpt|::OptPermissionPolicy {
-        some: true,
-        policy: |rcpt|::TerminalAuthorityPermissionPolicyIdentity { version: 1u32, commitment: fill_digest32(6u8) }
-    };
+    let closure_digest: [u8; 32] = |test_support|::empty_selected_provider_closure_digest(@mutable bufs.enc);
+    let no_permission_policy: |receipt|::OptPermissionPolicy = |test_support|::absent_permission_policy();
+    let some_permission_policy: |receipt|::OptPermissionPolicy = |test_support|::present_permission_policy(6u8);
 
-    mutable leaves1: [|rcpt|::TerminalAuthorityClosureLeaf; 1] = [classified];
-    let second_review_receipt_result: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+    mutable classified_leaves: [|receipt|::TerminalAuthorityClosureLeaf; 1] = [classified_leaf];
+    let classified_review: |receipt|::ReviewReceiptResult = |test_support|::review_closure_leaves_case(
         @mutable bufs.enc,
-        fill_digest32(3u8),
         |target_profile|::target_linux_x64(),
-        closure,
-        phys_pol,
-        no_perm,
-        @mutable leaves1[..],
+        closure_digest,
+        no_permission_policy,
+        @mutable classified_leaves[..],
         @spans[..],
         @text_pool[..],
-        @empty_intr[..]
+        @empty_intrinsic_pool[..]
     );
-    assert_true(second_review_receipt_result.error == |rcpt|::REVIEW_ERR_OK);
+    require_true(classified_review.error == |receipt|::REVIEW_ERR_OK);
 
-    mutable leaves2: [|rcpt|::TerminalAuthorityClosureLeaf; 1] = [granted];
-    let review_receipt_result_2: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+    mutable granted_leaves: [|receipt|::TerminalAuthorityClosureLeaf; 1] = [granted_leaf];
+    let granted_review: |receipt|::ReviewReceiptResult = |test_support|::review_closure_leaves_case(
         @mutable bufs.enc,
-        fill_digest32(3u8),
         |target_profile|::target_linux_x64(),
-        closure,
-        phys_pol,
-        some_perm,
-        @mutable leaves2[..],
+        closure_digest,
+        some_permission_policy,
+        @mutable granted_leaves[..],
         @spans[..],
         @text_pool[..],
-        @empty_intr[..]
+        @empty_intrinsic_pool[..]
     );
-    assert_true(review_receipt_result_2.error == |rcpt|::REVIEW_ERR_OK);
-    assert_true(!|mech|::digest32_eq(@second_review_receipt_result.identity, @review_receipt_result_2.identity));
+    require_true(granted_review.error == |receipt|::REVIEW_ERR_OK);
+    require_true(!|mechanisms|::digest32_eq(@classified_review.identity, @granted_review.identity));
 
     // Axis mismatch in both directions.
-    mutable leaves3: [|rcpt|::TerminalAuthorityClosureLeaf; 1] = [classified];
-    let review_receipt_result_3: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+    mutable mismatch_classified_leaves: [|receipt|::TerminalAuthorityClosureLeaf; 1] = [classified_leaf];
+    let mismatch_with_policy: |receipt|::ReviewReceiptResult = |test_support|::review_closure_leaves_case(
         @mutable bufs.enc,
-        fill_digest32(3u8),
         |target_profile|::target_linux_x64(),
-        closure,
-        phys_pol,
-        some_perm,
-        @mutable leaves3[..],
+        closure_digest,
+        some_permission_policy,
+        @mutable mismatch_classified_leaves[..],
         @spans[..],
         @text_pool[..],
-        @empty_intr[..]
+        @empty_intrinsic_pool[..]
     );
-    assert_true(review_receipt_result_3.error == |rcpt|::REVIEW_ERR_ADMISSION_AXIS_INCONSISTENT);
+    require_true(mismatch_with_policy.error == |receipt|::REVIEW_ERR_ADMISSION_AXIS_INCONSISTENT);
 
-    mutable leaves4: [|rcpt|::TerminalAuthorityClosureLeaf; 1] = [granted];
-    let review_receipt_result_4: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+    mutable mismatch_granted_leaves: [|receipt|::TerminalAuthorityClosureLeaf; 1] = [granted_leaf];
+    let mismatch_without_policy: |receipt|::ReviewReceiptResult = |test_support|::review_closure_leaves_case(
         @mutable bufs.enc,
-        fill_digest32(3u8),
         |target_profile|::target_linux_x64(),
-        closure,
-        phys_pol,
-        no_perm,
-        @mutable leaves4[..],
+        closure_digest,
+        no_permission_policy,
+        @mutable mismatch_granted_leaves[..],
         @spans[..],
         @text_pool[..],
-        @empty_intr[..]
+        @empty_intrinsic_pool[..]
     );
-    assert_true(review_receipt_result_4.error == |rcpt|::REVIEW_ERR_ADMISSION_AXIS_INCONSISTENT);
+    require_true(mismatch_without_policy.error == |receipt|::REVIEW_ERR_ADMISSION_AXIS_INCONSISTENT);
 }
 
 public machine test_physical_sites_order_and_golden_digests(
@@ -250,145 +184,136 @@ public machine test_physical_sites_order_and_golden_digests(
     crashes? Trap
 {
     let text_pool: [u8; 18] = "PortSequence::emit";
-    let spans: [|rcpt|::IdentitySpan; 1] = [|rcpt|::IdentitySpan { start: 0u64, end: 18u64 }];
-    let empty_intr: [u8; 0] = [];
-    let no_intr_span: |rcpt|::IdentitySpan = |rcpt|::empty_intrinsic_span();
-    let no_displacement: |auth|::OptDisposition = |auth|::OptDisposition { some: false, disposition: |auth|::disposition_empty() };
-    let custody: |rcpt|::TerminalAuthorityClosureCustody = |rcpt|::custody_selected_requirement(fill_digest32(1u8), 1u32, 1u32, fill_digest32(2u8));
-    let first: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
-        custody: custody,
-        mechanism: |mech|::mechanism_checked_physical_port_write(|target_profile|::PROFILE_LINUX_X64, 1016u16),
-        intrinsic_span: no_intr_span,
-        origin: |rcpt|::origin_checked_physical(1u64, 2u64),
-        exercised: no_displacement,
-        permitted: no_displacement
-    };
-    let second: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
-        custody: custody,
-        mechanism: |mech|::mechanism_checked_physical_port_write(|target_profile|::PROFILE_LINUX_X64, 760u16),
-        intrinsic_span: no_intr_span,
-        origin: |rcpt|::origin_checked_physical(1u64, 3u64),
-        exercised: no_displacement,
-        permitted: no_displacement
-    };
-    let closure: [u8; 32] = empty_selected_provider_closure_digest(@mutable bufs.enc);
-    let phys_pol: |rcpt|::TerminalAuthorityPolicyIdentity = |rcpt|::TerminalAuthorityPolicyIdentity { version: 1u32, commitment: fill_digest32(5u8) };
-    let no_perm: |rcpt|::OptPermissionPolicy = |rcpt|::OptPermissionPolicy {
-        some: false,
-        policy: |rcpt|::TerminalAuthorityPermissionPolicyIdentity { version: 0u32, commitment: |mech|::zero_digest32() }
-    };
+    let spans: [|receipt|::IdentitySpan; 1] = [|receipt|::IdentitySpan { start: 0u64, end: 18u64 }];
+    let empty_intrinsic_pool: [u8; 0] = [];
+    let no_intrinsic_span: |receipt|::IdentitySpan = |receipt|::empty_intrinsic_span();
+    let no_disposition: |authority_records|::OptDisposition = |test_support|::absent_disposition();
+    let custody: |receipt|::TerminalAuthorityClosureCustody = |receipt|::custody_selected_requirement(
+        |test_support|::make_digest32(1u8),
+        1u32,
+        1u32,
+        |test_support|::make_digest32(2u8)
+    );
+    let first_leaf: |receipt|::TerminalAuthorityClosureLeaf = |test_support|::make_closure_leaf(
+        custody,
+        |mechanisms|::mechanism_checked_physical_port_write(|target_profile|::PROFILE_LINUX_X64, 1016u16),
+        no_intrinsic_span,
+        |receipt|::origin_checked_physical(1u64, 2u64),
+        no_disposition,
+        no_disposition
+    );
+    let second_leaf: |receipt|::TerminalAuthorityClosureLeaf = |test_support|::make_closure_leaf(
+        custody,
+        |mechanisms|::mechanism_checked_physical_port_write(|target_profile|::PROFILE_LINUX_X64, 760u16),
+        no_intrinsic_span,
+        |receipt|::origin_checked_physical(1u64, 3u64),
+        no_disposition,
+        no_disposition
+    );
+    let closure_digest: [u8; 32] = |test_support|::empty_selected_provider_closure_digest(@mutable bufs.enc);
+    let no_permission_policy: |receipt|::OptPermissionPolicy = |test_support|::absent_permission_policy();
 
     // Empty review matches the published Rust golden digest bit-for-bit.
-    mutable empty_leaves: [|rcpt|::TerminalAuthorityClosureLeaf; 0] = [];
-    let r_empty: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+    mutable empty_leaves: [|receipt|::TerminalAuthorityClosureLeaf; 0] = [];
+    let empty_review: |receipt|::ReviewReceiptResult = |test_support|::review_closure_leaves_case(
         @mutable bufs.enc,
-        fill_digest32(3u8),
         |target_profile|::target_linux_x64(),
-        closure,
-        phys_pol,
-        no_perm,
+        closure_digest,
+        no_permission_policy,
         @mutable empty_leaves[..],
         @spans[..],
         @text_pool[..],
-        @empty_intr[..]
+        @empty_intrinsic_pool[..]
     );
-    assert_true(r_empty.error == |rcpt|::REVIEW_ERR_OK);
+    require_true(empty_review.error == |receipt|::REVIEW_ERR_OK);
     let expected_empty: [u8; 32] = [
         187u8, 85u8, 202u8, 125u8, 158u8, 176u8, 160u8, 104u8, 149u8, 32u8, 191u8, 53u8, 78u8, 182u8, 113u8, 75u8, 55u8, 222u8, 210u8, 112u8, 85u8, 37u8, 50u8,
         216u8, 192u8, 86u8, 228u8, 174u8, 177u8, 140u8, 147u8, 221u8
     ];
-    assert_true(|mech|::digest32_eq(@r_empty.identity, @expected_empty));
+    require_true(|mechanisms|::digest32_eq(@empty_review.identity, @expected_empty));
 
-    // Order independence: [first, second] == [second, first].
-    mutable pair_a: [|rcpt|::TerminalAuthorityClosureLeaf; 2] = [first, second];
-    let r_a: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+    // Order independence: [first_leaf, second_leaf] == [second_leaf, first_leaf].
+    mutable forward_pair: [|receipt|::TerminalAuthorityClosureLeaf; 2] = [first_leaf, second_leaf];
+    let forward_review: |receipt|::ReviewReceiptResult = |test_support|::review_closure_leaves_case(
         @mutable bufs.enc,
-        fill_digest32(3u8),
         |target_profile|::target_linux_x64(),
-        closure,
-        phys_pol,
-        no_perm,
-        @mutable pair_a[..],
+        closure_digest,
+        no_permission_policy,
+        @mutable forward_pair[..],
         @spans[..],
         @text_pool[..],
-        @empty_intr[..]
+        @empty_intrinsic_pool[..]
     );
-    assert_true(r_a.error == |rcpt|::REVIEW_ERR_OK);
+    require_true(forward_review.error == |receipt|::REVIEW_ERR_OK);
 
     // Cross-check exact match with Rust's computed BLAKE3 v6 digest.
     let expected_ordered: [u8; 32] = [
         209u8, 116u8, 34u8, 235u8, 228u8, 110u8, 228u8, 108u8, 7u8, 250u8, 71u8, 253u8, 182u8, 114u8, 207u8, 49u8, 223u8, 47u8, 29u8, 226u8, 11u8, 235u8, 117u8,
         123u8, 175u8, 140u8, 138u8, 172u8, 0u8, 204u8, 223u8, 246u8
     ];
-    assert_true(|mech|::digest32_eq(@r_a.identity, @expected_ordered));
+    require_true(|mechanisms|::digest32_eq(@forward_review.identity, @expected_ordered));
 
-    mutable pair_b: [|rcpt|::TerminalAuthorityClosureLeaf; 2] = [second, first];
-    let r_b: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+    mutable reversed_pair: [|receipt|::TerminalAuthorityClosureLeaf; 2] = [second_leaf, first_leaf];
+    let reversed_review: |receipt|::ReviewReceiptResult = |test_support|::review_closure_leaves_case(
         @mutable bufs.enc,
-        fill_digest32(3u8),
         |target_profile|::target_linux_x64(),
-        closure,
-        phys_pol,
-        no_perm,
-        @mutable pair_b[..],
+        closure_digest,
+        no_permission_policy,
+        @mutable reversed_pair[..],
         @spans[..],
         @text_pool[..],
-        @empty_intr[..]
+        @empty_intrinsic_pool[..]
     );
-    assert_true(r_b.error == |rcpt|::REVIEW_ERR_OK);
-    assert_true(|mech|::digest32_eq(@r_a.identity, @r_b.identity));
+    require_true(reversed_review.error == |receipt|::REVIEW_ERR_OK);
+    require_true(|mechanisms|::digest32_eq(@forward_review.identity, @reversed_review.identity));
 
     // Single leaf differs from two leaves.
-    mutable one: [|rcpt|::TerminalAuthorityClosureLeaf; 1] = [first];
-    let r_one: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+    mutable single_leaf_slice: [|receipt|::TerminalAuthorityClosureLeaf; 1] = [first_leaf];
+    let single_review: |receipt|::ReviewReceiptResult = |test_support|::review_closure_leaves_case(
         @mutable bufs.enc,
-        fill_digest32(3u8),
         |target_profile|::target_linux_x64(),
-        closure,
-        phys_pol,
-        no_perm,
-        @mutable one[..],
+        closure_digest,
+        no_permission_policy,
+        @mutable single_leaf_slice[..],
         @spans[..],
         @text_pool[..],
-        @empty_intr[..]
+        @empty_intrinsic_pool[..]
     );
-    assert_true(r_one.error == |rcpt|::REVIEW_ERR_OK);
-    assert_true(!|mech|::digest32_eq(@r_a.identity, @r_one.identity));
+    require_true(single_review.error == |receipt|::REVIEW_ERR_OK);
+    require_true(!|mechanisms|::digest32_eq(@forward_review.identity, @single_review.identity));
 
     // Duplicate site with substituted mechanism must be rejected.
-    let subst: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
-        custody: custody,
-        mechanism: |mech|::mechanism_checked_physical_port_write(|target_profile|::PROFILE_LINUX_X64, 760u16),
-        intrinsic_span: no_intr_span,
-        origin: |rcpt|::origin_checked_physical(1u64, 2u64),
-        exercised: no_displacement,
-        permitted: no_displacement
-    };
-    mutable dup: [|rcpt|::TerminalAuthorityClosureLeaf; 2] = [first, subst];
-    let r_dup: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+    let substituted_leaf: |receipt|::TerminalAuthorityClosureLeaf = |test_support|::make_closure_leaf(
+        custody,
+        |mechanisms|::mechanism_checked_physical_port_write(|target_profile|::PROFILE_LINUX_X64, 760u16),
+        no_intrinsic_span,
+        |receipt|::origin_checked_physical(1u64, 2u64),
+        no_disposition,
+        no_disposition
+    );
+    mutable duplicate_leaves: [|receipt|::TerminalAuthorityClosureLeaf; 2] = [first_leaf, substituted_leaf];
+    let duplicate_review: |receipt|::ReviewReceiptResult = |test_support|::review_closure_leaves_case(
         @mutable bufs.enc,
-        fill_digest32(3u8),
         |target_profile|::target_linux_x64(),
-        closure,
-        phys_pol,
-        no_perm,
-        @mutable dup[..],
+        closure_digest,
+        no_permission_policy,
+        @mutable duplicate_leaves[..],
         @spans[..],
         @text_pool[..],
-        @empty_intr[..]
+        @empty_intrinsic_pool[..]
     );
-    assert_true(r_dup.error == |rcpt|::REVIEW_ERR_DUPLICATE_REQUIREMENT_LEAF);
+    require_true(duplicate_review.error == |receipt|::REVIEW_ERR_DUPLICATE_REQUIREMENT_LEAF);
 
     // Physical mechanism paired with SelectedBoundary origin is rejected.
-    let bad_original: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
-        custody: custody,
-        mechanism: |mech|::mechanism_checked_physical_port_write(|target_profile|::PROFILE_LINUX_X64, 1016u16),
-        intrinsic_span: no_intr_span,
-        origin: |rcpt|::origin_selected_boundary(),
-        exercised: no_displacement,
-        permitted: no_displacement
-    };
-    assert_true(|rcpt|::validate_leaf(bad_original, @empty_intr[..]).error == |rcpt|::REVIEW_ERR_MECHANISM_ORIGIN_MISMATCH);
+    let mismatched_origin_leaf: |receipt|::TerminalAuthorityClosureLeaf = |test_support|::make_closure_leaf(
+        custody,
+        |mechanisms|::mechanism_checked_physical_port_write(|target_profile|::PROFILE_LINUX_X64, 1016u16),
+        no_intrinsic_span,
+        |receipt|::origin_selected_boundary(),
+        no_disposition,
+        no_disposition
+    );
+    require_true(|receipt|::validate_leaf(mismatched_origin_leaf, @empty_intrinsic_pool[..]).error == |receipt|::REVIEW_ERR_MECHANISM_ORIGIN_MISMATCH);
 }
 
 public machine test_checked_terminator_program_roots_and_mechanisms(
@@ -398,248 +323,260 @@ public machine test_checked_terminator_program_roots_and_mechanisms(
     crashes? Trap
 {
     let text_pool: [u8; 14] = "MachineControl";
-    let spans: [|rcpt|::IdentitySpan; 1] = [|rcpt|::IdentitySpan { start: 0u64, end: 14u64 }];
-    let no_displacement: |auth|::OptDisposition = |auth|::OptDisposition { some: false, disposition: |auth|::disposition_empty() };
-    let empty_intr: [u8; 0] = [];
-    let no_intr_span: |rcpt|::IdentitySpan = |rcpt|::empty_intrinsic_span();
+    let spans: [|receipt|::IdentitySpan; 1] = [|receipt|::IdentitySpan { start: 0u64, end: 14u64 }];
+    let no_disposition: |authority_records|::OptDisposition = |test_support|::absent_disposition();
+    let empty_intrinsic_pool: [u8; 0] = [];
+    let no_intrinsic_span: |receipt|::IdentitySpan = |receipt|::empty_intrinsic_span();
 
-    mutable intr_pool: [u8; 16];
-    let simple_identity_encode_result_1: |intr|::IdentityBytesResult = |intr|::encode_simple_identity(
-        |intr|::TAG_HOSTED_EXIT_PROCESS_I32,
+    mutable intrinsic_pool: [u8; 16];
+    let exit_identity: |intrinsics|::IdentityBytesResult = |intrinsics|::encode_simple_identity(
+        |intrinsics|::TAG_HOSTED_EXIT_PROCESS_I32,
         0u8,
-        @mutable intr_pool[0u64..8u64]
+        @mutable intrinsic_pool[0u64..8u64]
     );
-    assert_true(simple_identity_encode_result_1.ok && simple_identity_encode_result_1.len == 8u64);
-    let simple_identity_encode_result_2: |intr|::IdentityBytesResult = |intr|::encode_simple_identity(
-        |intr|::TAG_HOSTED_WRITE_BYTE_I32,
+    require_true(exit_identity.ok && exit_identity.len == 8u64);
+    let write_identity: |intrinsics|::IdentityBytesResult = |intrinsics|::encode_simple_identity(
+        |intrinsics|::TAG_HOSTED_WRITE_BYTE_I32,
         0u8,
-        @mutable intr_pool[8u64..16u64]
+        @mutable intrinsic_pool[8u64..16u64]
     );
-    assert_true(simple_identity_encode_result_2.ok && simple_identity_encode_result_2.len == 8u64);
+    require_true(write_identity.ok && write_identity.len == 8u64);
 
-    let root_custody: |rcpt|::TerminalAuthorityClosureCustody = |rcpt|::custody_program_root(1u32);
-    let leaf1: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
-        custody: root_custody,
-        mechanism: |mech|::mechanism_header_compiler_intrinsic(),
-        intrinsic_span: |rcpt|::IdentitySpan { start: 0u64, end: 8u64 },
-        origin: |rcpt|::origin_checked_terminator(1u64, 1u64),
-        exercised: no_displacement,
-        permitted: no_displacement
-    };
-    let leaf2: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
-        custody: root_custody,
-        mechanism: |mech|::mechanism_header_compiler_intrinsic(),
-        intrinsic_span: |rcpt|::IdentitySpan { start: 8u64, end: 16u64 },
-        origin: |rcpt|::origin_checked_terminator(1u64, 2u64),
-        exercised: no_displacement,
-        permitted: no_displacement
-    };
-    let closure: [u8; 32] = empty_selected_provider_closure_digest(@mutable bufs.enc);
-    let phys_pol: |rcpt|::TerminalAuthorityPolicyIdentity = |rcpt|::TerminalAuthorityPolicyIdentity { version: 1u32, commitment: fill_digest32(5u8) };
-    let no_perm: |rcpt|::OptPermissionPolicy = |rcpt|::OptPermissionPolicy {
-        some: false,
-        policy: |rcpt|::TerminalAuthorityPermissionPolicyIdentity { version: 0u32, commitment: |mech|::zero_digest32() }
-    };
+    let root_custody: |receipt|::TerminalAuthorityClosureCustody = |receipt|::custody_program_root(1u32);
+    let first_leaf: |receipt|::TerminalAuthorityClosureLeaf = |test_support|::make_closure_leaf(
+        root_custody,
+        |mechanisms|::mechanism_header_compiler_intrinsic(),
+        |receipt|::IdentitySpan { start: 0u64, end: 8u64 },
+        |receipt|::origin_checked_terminator(1u64, 1u64),
+        no_disposition,
+        no_disposition
+    );
+    let second_leaf: |receipt|::TerminalAuthorityClosureLeaf = |test_support|::make_closure_leaf(
+        root_custody,
+        |mechanisms|::mechanism_header_compiler_intrinsic(),
+        |receipt|::IdentitySpan { start: 8u64, end: 16u64 },
+        |receipt|::origin_checked_terminator(1u64, 2u64),
+        no_disposition,
+        no_disposition
+    );
+    let closure_digest: [u8; 32] = |test_support|::empty_selected_provider_closure_digest(@mutable bufs.enc);
+    let no_permission_policy: |receipt|::OptPermissionPolicy = |test_support|::absent_permission_policy();
 
-    mutable left_slice: [|rcpt|::TerminalAuthorityClosureLeaf; 2] = [leaf1, leaf2];
-    let ra: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+    mutable forward_leaves: [|receipt|::TerminalAuthorityClosureLeaf; 2] = [first_leaf, second_leaf];
+    let forward_review: |receipt|::ReviewReceiptResult = |test_support|::review_closure_leaves_case(
         @mutable bufs.enc,
-        fill_digest32(3u8),
         |target_profile|::target_uefi_x64(),
-        closure,
-        phys_pol,
-        no_perm,
-        @mutable left_slice[..],
+        closure_digest,
+        no_permission_policy,
+        @mutable forward_leaves[..],
         @spans[..],
         @text_pool[..],
-        @intr_pool[..]
+        @intrinsic_pool[..]
     );
-    assert_true(ra.error == |rcpt|::REVIEW_ERR_OK);
+    require_true(forward_review.error == |receipt|::REVIEW_ERR_OK);
 
-    mutable bytes: [|rcpt|::TerminalAuthorityClosureLeaf; 2] = [leaf2, leaf1];
-    let rb: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+    mutable reversed_leaves: [|receipt|::TerminalAuthorityClosureLeaf; 2] = [second_leaf, first_leaf];
+    let reversed_review: |receipt|::ReviewReceiptResult = |test_support|::review_closure_leaves_case(
         @mutable bufs.enc,
-        fill_digest32(3u8),
         |target_profile|::target_uefi_x64(),
-        closure,
-        phys_pol,
-        no_perm,
-        @mutable bytes[..],
+        closure_digest,
+        no_permission_policy,
+        @mutable reversed_leaves[..],
         @spans[..],
         @text_pool[..],
-        @intr_pool[..]
+        @intrinsic_pool[..]
     );
-    assert_true(rb.error == |rcpt|::REVIEW_ERR_OK);
-    assert_true(|mech|::digest32_eq(@ra.identity, @rb.identity));
+    require_true(reversed_review.error == |receipt|::REVIEW_ERR_OK);
+    require_true(|mechanisms|::digest32_eq(@forward_review.identity, @reversed_review.identity));
 
     // Out-of-bounds intrinsic span fails closed as malformed leaf.
-    let bad_intr_span_leaf: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
-        custody: root_custody,
-        mechanism: |mech|::mechanism_header_compiler_intrinsic(),
-        intrinsic_span: |rcpt|::IdentitySpan { start: 8u64, end: 17u64 },
-        origin: |rcpt|::origin_checked_terminator(1u64, 1u64),
-        exercised: no_displacement,
-        permitted: no_displacement
-    };
-    assert_true(|rcpt|::validate_leaf(bad_intr_span_leaf, @intr_pool[..]).error == |rcpt|::REVIEW_ERR_MALFORMED_LEAF);
+    let bad_span_leaf: |receipt|::TerminalAuthorityClosureLeaf = |test_support|::make_closure_leaf(
+        root_custody,
+        |mechanisms|::mechanism_header_compiler_intrinsic(),
+        |receipt|::IdentitySpan { start: 8u64, end: 17u64 },
+        |receipt|::origin_checked_terminator(1u64, 1u64),
+        no_disposition,
+        no_disposition
+    );
+    require_true(|receipt|::validate_leaf(bad_span_leaf, @intrinsic_pool[..]).error == |receipt|::REVIEW_ERR_MALFORMED_LEAF);
 
     // Duplicate terminator edge rejected.
-    let dup_edge: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
-        custody: root_custody,
-        mechanism: |mech|::mechanism_header_compiler_intrinsic(),
-        intrinsic_span: |rcpt|::IdentitySpan { start: 8u64, end: 16u64 },
-        origin: |rcpt|::origin_checked_terminator(1u64, 1u64),
-        exercised: no_displacement,
-        permitted: no_displacement
-    };
-    mutable depth: [|rcpt|::TerminalAuthorityClosureLeaf; 2] = [leaf1, dup_edge];
-    let rd: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+    let duplicate_edge_leaf: |receipt|::TerminalAuthorityClosureLeaf = |test_support|::make_closure_leaf(
+        root_custody,
+        |mechanisms|::mechanism_header_compiler_intrinsic(),
+        |receipt|::IdentitySpan { start: 8u64, end: 16u64 },
+        |receipt|::origin_checked_terminator(1u64, 1u64),
+        no_disposition,
+        no_disposition
+    );
+    mutable duplicate_edge_leaves: [|receipt|::TerminalAuthorityClosureLeaf; 2] = [first_leaf, duplicate_edge_leaf];
+    let duplicate_edge_review: |receipt|::ReviewReceiptResult = |test_support|::review_closure_leaves_case(
         @mutable bufs.enc,
-        fill_digest32(3u8),
         |target_profile|::target_uefi_x64(),
-        closure,
-        phys_pol,
-        no_perm,
-        @mutable depth[..],
+        closure_digest,
+        no_permission_policy,
+        @mutable duplicate_edge_leaves[..],
         @spans[..],
         @text_pool[..],
-        @intr_pool[..]
+        @intrinsic_pool[..]
     );
-    assert_true(rd.error == |rcpt|::REVIEW_ERR_DUPLICATE_REQUIREMENT_LEAF);
+    require_true(duplicate_edge_review.error == |receipt|::REVIEW_ERR_DUPLICATE_REQUIREMENT_LEAF);
 
     // Exercise CheckedBoundary + NormalizedForeign + Syscall + Table mechanism encodings.
-    mutable enc_scratch: [u8; 160];
-    let nf: |mech|::TerminalMechanismHeader = |mech|::mechanism_with_checked_argument_contract(
-        |mech|::mechanism_normalized_foreign(|target_profile|::PROFILE_LINUX_X64, fill_digest32(7u8), fill_digest32(8u8)),
-        fill_digest32(9u8)
+    mutable encode_scratch: [u8; 160];
+    let normalized_foreign_mechanism: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_with_checked_argument_contract(
+        |mechanisms|::mechanism_normalized_foreign(|target_profile|::PROFILE_LINUX_X64, |test_support|::make_digest32(7u8), |test_support|::make_digest32(8u8)),
+        |test_support|::make_digest32(9u8)
     );
-    let enc_nf: |mech|::EncodedMechanismSlice = |mech|::encode_terminal_mechanism_identity_into(nf, @empty_intr[..], @mutable enc_scratch[..]);
-    assert_true(enc_nf.ok && enc_scratch[0u64] == 1u8);
+    let encoded_foreign: |mechanisms|::EncodedMechanismSlice = |mechanisms|::encode_terminal_mechanism_identity_into(
+        normalized_foreign_mechanism,
+        @empty_intrinsic_pool[..],
+        @mutable encode_scratch[..]
+    );
+    require_true(encoded_foreign.ok && encode_scratch[0u64] == 1u8);
 
-    let sc: |mech|::TerminalMechanismHeader = |mech|::mechanism_syscall(|target_profile|::PROFILE_LINUX_X64, 1u32, fill_digest32(10u8));
-    let enc_sc: |mech|::EncodedMechanismSlice = |mech|::encode_terminal_mechanism_identity_into(sc, @empty_intr[..], @mutable enc_scratch[..]);
-    assert_true(enc_sc.ok && enc_scratch[0u64] == 3u8);
+    let syscall_mechanism: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_syscall(
+        |target_profile|::PROFILE_LINUX_X64,
+        1u32,
+        |test_support|::make_digest32(10u8)
+    );
+    let encoded_syscall: |mechanisms|::EncodedMechanismSlice = |mechanisms|::encode_terminal_mechanism_identity_into(
+        syscall_mechanism,
+        @empty_intrinsic_pool[..],
+        @mutable encode_scratch[..]
+    );
+    require_true(encoded_syscall.ok && encode_scratch[0u64] == 3u8);
 
-    let tb: |mech|::TerminalMechanismHeader = |mech|::mechanism_table(
+    let table_mechanism: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_table(
         |target_profile|::PROFILE_UEFI_X64,
-        |mech|::TABLE_AUTH_BUILD,
-        fill_digest32(11u8),
-        fill_digest32(12u8),
+        |mechanisms|::TABLE_AUTH_BUILD,
+        |test_support|::make_digest32(11u8),
+        |test_support|::make_digest32(12u8),
         24u32,
         0u32,
         true
     );
-    let enc_tb: |mech|::EncodedMechanismSlice = |mech|::encode_terminal_mechanism_identity_into(tb, @empty_intr[..], @mutable enc_scratch[..]);
-    assert_true(enc_tb.ok && enc_scratch[0u64] == 4u8);
+    let encoded_table: |mechanisms|::EncodedMechanismSlice = |mechanisms|::encode_terminal_mechanism_identity_into(
+        table_mechanism,
+        @empty_intrinsic_pool[..],
+        @mutable encode_scratch[..]
+    );
+    require_true(encoded_table.ok && encode_scratch[0u64] == 4u8);
 
     // CheckedBoundary validation: valid vs InvokeNoNormal rejected vs zero context rejected.
-    let nb_custody: |rcpt|::TerminalAuthorityClosureCustody = |rcpt|::custody_native_binding(fill_digest32(1u8), 1u32, 1u32, fill_digest32(13u8));
-    let ok_cb: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
-        custody: nb_custody,
-        mechanism: nf,
-        intrinsic_span: no_intr_span,
-        origin: |rcpt|::origin_checked_boundary(
+    let native_binding_custody: |receipt|::TerminalAuthorityClosureCustody = |receipt|::custody_native_binding(
+        |test_support|::make_digest32(1u8),
+        1u32,
+        1u32,
+        |test_support|::make_digest32(13u8)
+    );
+    let valid_checked_boundary_leaf: |receipt|::TerminalAuthorityClosureLeaf = |test_support|::make_closure_leaf(
+        native_binding_custody,
+        normalized_foreign_mechanism,
+        no_intrinsic_span,
+        |receipt|::origin_checked_boundary(
             1u64,
             |identity|::InvocationSite {
                 kind: |identity|::INVOC_SITE_OPERATION,
                 id: 4u64,
                 action_ordinal: 0u32
             },
-            fill_digest32(14u8)
+            |test_support|::make_digest32(14u8)
         ),
-        exercised: no_displacement,
-        permitted: no_displacement
-    };
-    assert_true(|rcpt|::validate_leaf(ok_cb, @empty_intr[..]).error == |rcpt|::REVIEW_ERR_OK);
+        no_disposition,
+        no_disposition
+    );
+    require_true(|receipt|::validate_leaf(valid_checked_boundary_leaf, @empty_intrinsic_pool[..]).error == |receipt|::REVIEW_ERR_OK);
 
-    let bad_cb_site: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
-        custody: nb_custody,
-        mechanism: nf,
-        intrinsic_span: no_intr_span,
-        origin: |rcpt|::origin_checked_boundary(
+    let bad_site_kind_leaf: |receipt|::TerminalAuthorityClosureLeaf = |test_support|::make_closure_leaf(
+        native_binding_custody,
+        normalized_foreign_mechanism,
+        no_intrinsic_span,
+        |receipt|::origin_checked_boundary(
             1u64,
             |identity|::InvocationSite {
                 kind: |identity|::INVOC_SITE_INVOKE_NO_NORMAL,
                 id: 4u64,
                 action_ordinal: 0u32
             },
-            fill_digest32(14u8)
+            |test_support|::make_digest32(14u8)
         ),
-        exercised: no_displacement,
-        permitted: no_displacement
-    };
-    assert_true(|rcpt|::validate_leaf(bad_cb_site, @empty_intr[..]).error == |rcpt|::REVIEW_ERR_MECHANISM_ORIGIN_MISMATCH);
+        no_disposition,
+        no_disposition
+    );
+    require_true(|receipt|::validate_leaf(bad_site_kind_leaf, @empty_intrinsic_pool[..]).error == |receipt|::REVIEW_ERR_MECHANISM_ORIGIN_MISMATCH);
 
     // Unknown mechanism sub_kind and target_profile must fail closed instead of aliasing.
-    mutable bad_nf_sub: |mech|::TerminalMechanismHeader = nf;
-    bad_nf_sub.sub_kind = 9u8;
-    assert_true(!|mech|::encode_terminal_mechanism_identity_into(bad_nf_sub, @empty_intr[..], @mutable enc_scratch[..]).ok);
-    assert_true(|mech|::compare_mechanism_headers(bad_nf_sub, @empty_intr[..], nf, @empty_intr[..]) != 0i8);
+    mutable bad_foreign_sub_kind: |mechanisms|::TerminalMechanismHeader = normalized_foreign_mechanism;
+    bad_foreign_sub_kind.sub_kind = 9u8;
+    require_true(!|mechanisms|::encode_terminal_mechanism_identity_into(bad_foreign_sub_kind, @empty_intrinsic_pool[..], @mutable encode_scratch[..]).ok);
+    require_true(|mechanisms|::compare_mechanism_headers(
+        bad_foreign_sub_kind,
+        @empty_intrinsic_pool[..],
+        normalized_foreign_mechanism,
+        @empty_intrinsic_pool[..]
+    ) != 0i8);
 
-    mutable bad_tb_sub: |mech|::TerminalMechanismHeader = tb;
-    bad_tb_sub.sub_kind = 9u8;
-    assert_true(!|mech|::encode_terminal_mechanism_identity_into(bad_tb_sub, @empty_intr[..], @mutable enc_scratch[..]).ok);
+    mutable bad_table_sub_kind: |mechanisms|::TerminalMechanismHeader = table_mechanism;
+    bad_table_sub_kind.sub_kind = 9u8;
+    require_true(!|mechanisms|::encode_terminal_mechanism_identity_into(bad_table_sub_kind, @empty_intrinsic_pool[..], @mutable encode_scratch[..]).ok);
 
-    let bad_prof: |mech|::TerminalMechanismHeader = |mech|::mechanism_syscall(99u8, 1u32, fill_digest32(10u8));
-    assert_true(!|mech|::encode_terminal_mechanism_identity_into(bad_prof, @empty_intr[..], @mutable enc_scratch[..]).ok);
+    let bad_profile_mechanism: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_syscall(99u8, 1u32, |test_support|::make_digest32(10u8));
+    require_true(!|mechanisms|::encode_terminal_mechanism_identity_into(bad_profile_mechanism, @empty_intrinsic_pool[..], @mutable encode_scratch[..]).ok);
 
     // Unknown custody kind, origin kind, and unencodable mechanism fail closed in validate_leaf and review_closure_leaves.
-    mutable bad_custody_leaf: |rcpt|::TerminalAuthorityClosureLeaf = ok_cb;
+    mutable bad_custody_leaf: |receipt|::TerminalAuthorityClosureLeaf = valid_checked_boundary_leaf;
     bad_custody_leaf.custody.kind = 9u8;
-    assert_true(|rcpt|::validate_leaf(bad_custody_leaf, @empty_intr[..]).error == |rcpt|::REVIEW_ERR_MALFORMED_LEAF);
+    require_true(|receipt|::validate_leaf(bad_custody_leaf, @empty_intrinsic_pool[..]).error == |receipt|::REVIEW_ERR_MALFORMED_LEAF);
 
-    mutable bad_origin_leaf: |rcpt|::TerminalAuthorityClosureLeaf = ok_cb;
+    mutable bad_origin_leaf: |receipt|::TerminalAuthorityClosureLeaf = valid_checked_boundary_leaf;
     bad_origin_leaf.origin.kind = 9u8;
-    assert_true(|rcpt|::validate_leaf(bad_origin_leaf, @empty_intr[..]).error == |rcpt|::REVIEW_ERR_MALFORMED_LEAF);
+    require_true(|receipt|::validate_leaf(bad_origin_leaf, @empty_intrinsic_pool[..]).error == |receipt|::REVIEW_ERR_MALFORMED_LEAF);
 
-    mutable bad_mech_leaf: |rcpt|::TerminalAuthorityClosureLeaf = ok_cb;
-    bad_mech_leaf.mechanism = bad_nf_sub;
-    assert_true(|rcpt|::validate_leaf(bad_mech_leaf, @empty_intr[..]).error == |rcpt|::REVIEW_ERR_MALFORMED_LEAF);
+    mutable bad_mechanism_leaf: |receipt|::TerminalAuthorityClosureLeaf = valid_checked_boundary_leaf;
+    bad_mechanism_leaf.mechanism = bad_foreign_sub_kind;
+    require_true(|receipt|::validate_leaf(bad_mechanism_leaf, @empty_intrinsic_pool[..]).error == |receipt|::REVIEW_ERR_MALFORMED_LEAF);
 
     // Negative: unknown CheckedBoundary site.kind fails closed in validate_leaf, and two distinct invalid mechanisms do not compare equal.
-    mutable bad_site_leaf: |rcpt|::TerminalAuthorityClosureLeaf = ok_cb;
-    bad_site_leaf.origin.site.kind = 99u8;
-    assert_true(|rcpt|::validate_leaf(bad_site_leaf, @empty_intr[..]).error == |rcpt|::REVIEW_ERR_MALFORMED_LEAF);
-    assert_true(|mech|::compare_mechanism_headers(bad_nf_sub, @empty_intr[..], bad_tb_sub, @empty_intr[..]) != 0i8);
+    mutable unknown_site_leaf: |receipt|::TerminalAuthorityClosureLeaf = valid_checked_boundary_leaf;
+    unknown_site_leaf.origin.site.kind = 99u8;
+    require_true(|receipt|::validate_leaf(unknown_site_leaf, @empty_intrinsic_pool[..]).error == |receipt|::REVIEW_ERR_MALFORMED_LEAF);
+    require_true(|mechanisms|::compare_mechanism_headers(bad_foreign_sub_kind, @empty_intrinsic_pool[..], bad_table_sub_kind, @empty_intrinsic_pool[..]) != 0i8);
 
     // Two leaves pointing to distinct IdentitySpan indices with identical text must be rejected as duplicates.
-    let alias_pool: [u8; 28] = "MachineControlMachineControl";
-    let alias_spans: [|rcpt|::IdentitySpan; 2] = [
-        |rcpt|::IdentitySpan { start: 0u64, end: 14u64 },
-        |rcpt|::IdentitySpan { start: 14u64, end: 28u64 }
+    let alias_text_pool: [u8; 28] = "MachineControlMachineControl";
+    let alias_spans: [|receipt|::IdentitySpan; 2] = [
+        |receipt|::IdentitySpan { start: 0u64, end: 14u64 },
+        |receipt|::IdentitySpan { start: 14u64, end: 28u64 }
     ];
-    let c_idx1: |rcpt|::TerminalAuthorityClosureCustody = |rcpt|::custody_selected_requirement(fill_digest32(1u8), 1u32, 1u32, fill_digest32(2u8));
-    let c_idx2: |rcpt|::TerminalAuthorityClosureCustody = |rcpt|::custody_selected_requirement(fill_digest32(1u8), 2u32, 2u32, fill_digest32(2u8));
-    let l_idx1: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
-        custody: c_idx1,
-        mechanism: |mech|::mechanism_checked_physical_port_write(|target_profile|::PROFILE_LINUX_X64, 1016u16),
-        intrinsic_span: no_intr_span,
-        origin: |rcpt|::origin_checked_physical(1u64, 2u64),
-        exercised: no_displacement,
-        permitted: no_displacement
-    };
-    let l_idx2: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
-        custody: c_idx2,
-        mechanism: |mech|::mechanism_checked_physical_port_write(|target_profile|::PROFILE_LINUX_X64, 760u16),
-        intrinsic_span: no_intr_span,
-        origin: |rcpt|::origin_checked_physical(1u64, 2u64),
-        exercised: no_displacement,
-        permitted: no_displacement
-    };
-    mutable alias_dups: [|rcpt|::TerminalAuthorityClosureLeaf; 2] = [l_idx1, l_idx2];
-    let r_alias_dup: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
-        @mutable bufs.enc,
-        fill_digest32(3u8),
-        |target_profile|::target_linux_x64(),
-        closure,
-        phys_pol,
-        no_perm,
-        @mutable alias_dups[..],
-        @alias_spans[..],
-        @alias_pool[..],
-        @empty_intr[..]
+    let first_alias_leaf: |receipt|::TerminalAuthorityClosureLeaf = |test_support|::make_closure_leaf(
+        |receipt|::custody_selected_requirement(|test_support|::make_digest32(1u8), 1u32, 1u32, |test_support|::make_digest32(2u8)),
+        |mechanisms|::mechanism_checked_physical_port_write(|target_profile|::PROFILE_LINUX_X64, 1016u16),
+        no_intrinsic_span,
+        |receipt|::origin_checked_physical(1u64, 2u64),
+        no_disposition,
+        no_disposition
     );
-    assert_true(r_alias_dup.error == |rcpt|::REVIEW_ERR_DUPLICATE_REQUIREMENT_LEAF);
+    let second_alias_leaf: |receipt|::TerminalAuthorityClosureLeaf = |test_support|::make_closure_leaf(
+        |receipt|::custody_selected_requirement(|test_support|::make_digest32(1u8), 2u32, 2u32, |test_support|::make_digest32(2u8)),
+        |mechanisms|::mechanism_checked_physical_port_write(|target_profile|::PROFILE_LINUX_X64, 760u16),
+        no_intrinsic_span,
+        |receipt|::origin_checked_physical(1u64, 2u64),
+        no_disposition,
+        no_disposition
+    );
+    mutable alias_duplicate_leaves: [|receipt|::TerminalAuthorityClosureLeaf; 2] = [first_alias_leaf, second_alias_leaf];
+    let alias_duplicate_review: |receipt|::ReviewReceiptResult = |test_support|::review_closure_leaves_case(
+        @mutable bufs.enc,
+        |target_profile|::target_linux_x64(),
+        closure_digest,
+        no_permission_policy,
+        @mutable alias_duplicate_leaves[..],
+        @alias_spans[..],
+        @alias_text_pool[..],
+        @empty_intrinsic_pool[..]
+    );
+    require_true(alias_duplicate_review.error == |receipt|::REVIEW_ERR_DUPLICATE_REQUIREMENT_LEAF);
 }
 
 public machine test_permission_policy_custody_and_retained_reentry(
@@ -648,176 +585,153 @@ public machine test_permission_policy_custody_and_retained_reentry(
     satisfies AuthorityTests::run
     crashes? Trap
 {
-    let second_permission_row: |pphr|::PermissionRow = |pphr|::PermissionRow { schema_id: 1u64, req_id: 10u64, disp_mask: 3u32 };
-    let permission_row_2: |pphr|::PermissionRow = |pphr|::PermissionRow { schema_id: 1u64, req_id: 20u64, disp_mask: 5u32 };
-    let accepted: [|pphr|::PermissionRow; 2] = [second_permission_row, permission_row_2];
-    let retained_ok: [|pphr|::PermissionRow; 2] = [permission_row_2, second_permission_row];
-    mutable small_ret_scratch: [|pphr|::PermissionRow; 3];
-    mutable small_acc_scratch: [|pphr|::PermissionRow; 3];
-    assert_true(|pphr|::validate_package_permission_custody_indexed_into(@accepted[..], @mutable small_acc_scratch[..]) == |pphr|::PERM_OK);
-    assert_true(|pphr|::validate_retained_package_permissions_indexed_into(
-        @retained_ok[..],
-        @accepted[..],
-        @mutable small_ret_scratch[..],
-        @mutable small_acc_scratch[..]
-    ) == |pphr|::PERM_OK);
+    let first_permission_row: |handle_release|::PermissionRow = |handle_release|::PermissionRow { schema_id: 1u64, req_id: 10u64, disp_mask: 3u32 };
+    let second_permission_row: |handle_release|::PermissionRow = |handle_release|::PermissionRow { schema_id: 1u64, req_id: 20u64, disp_mask: 5u32 };
+    let accepted_rows: [|handle_release|::PermissionRow; 2] = [first_permission_row, second_permission_row];
+    let retained_rows: [|handle_release|::PermissionRow; 2] = [second_permission_row, first_permission_row];
+    mutable small_retained_scratch: [|handle_release|::PermissionRow; 3];
+    mutable small_accepted_scratch: [|handle_release|::PermissionRow; 3];
+    require_true(|handle_release|::validate_package_permission_custody_indexed_into(@accepted_rows[..], @mutable small_accepted_scratch[..]) == |handle_release|::PERM_OK);
+    require_true(|handle_release|::validate_retained_package_permissions_indexed_into(
+        @retained_rows[..],
+        @accepted_rows[..],
+        @mutable small_retained_scratch[..],
+        @mutable small_accepted_scratch[..]
+    ) == |handle_release|::PERM_OK);
 
-    let dup_custody: [|pphr|::PermissionRow; 2] = [second_permission_row, second_permission_row];
-    assert_true(|pphr|::validate_package_permission_custody_indexed_into(@dup_custody[..], @mutable small_acc_scratch[..]) == |pphr|::PERM_DUP_CUSTODY);
-    assert_true(|pphr|::validate_retained_package_permissions_indexed_into(
-        @dup_custody[..],
-        @accepted[..],
-        @mutable small_ret_scratch[..],
-        @mutable small_acc_scratch[..]
-    ) == |pphr|::PERM_DUP_RETAINED);
+    let duplicate_custody_rows: [|handle_release|::PermissionRow; 2] = [first_permission_row, first_permission_row];
+    require_true(|handle_release|::validate_package_permission_custody_indexed_into(@duplicate_custody_rows[..], @mutable small_accepted_scratch[..]) == |handle_release|::PERM_DUP_CUSTODY);
+    require_true(|handle_release|::validate_retained_package_permissions_indexed_into(
+        @duplicate_custody_rows[..],
+        @accepted_rows[..],
+        @mutable small_retained_scratch[..],
+        @mutable small_accepted_scratch[..]
+    ) == |handle_release|::PERM_DUP_RETAINED);
     // Negative: duplicate coordinate in `accepted` fails closed with PERM_DUP_CUSTODY.
-    let dup_accepted: [|pphr|::PermissionRow; 3] = [
+    let duplicate_accepted_rows: [|handle_release|::PermissionRow; 3] = [
+        first_permission_row,
         second_permission_row,
-        permission_row_2,
-        |pphr|::PermissionRow { schema_id: 1u64, req_id: 10u64, disp_mask: 99u32 }
+        |handle_release|::PermissionRow { schema_id: 1u64, req_id: 10u64, disp_mask: 99u32 }
     ];
-    assert_true(|pphr|::validate_retained_package_permissions_indexed_into(
-        @retained_ok[..],
-        @dup_accepted[..],
-        @mutable small_ret_scratch[..],
-        @mutable small_acc_scratch[..]
-    ) == |pphr|::PERM_DUP_CUSTODY);
+    require_true(|handle_release|::validate_retained_package_permissions_indexed_into(
+        @retained_rows[..],
+        @duplicate_accepted_rows[..],
+        @mutable small_retained_scratch[..],
+        @mutable small_accepted_scratch[..]
+    ) == |handle_release|::PERM_DUP_CUSTODY);
 
-    let altered: [|pphr|::PermissionRow; 2] = [
-        |pphr|::PermissionRow { schema_id: 1u64, req_id: 10u64, disp_mask: 7u32 },
-        permission_row_2
+    let altered_rows: [|handle_release|::PermissionRow; 2] = [
+        |handle_release|::PermissionRow { schema_id: 1u64, req_id: 10u64, disp_mask: 7u32 },
+        second_permission_row
     ];
-    assert_true(|pphr|::validate_retained_package_permissions_indexed_into(
-        @altered[..],
-        @accepted[..],
-        @mutable small_ret_scratch[..],
-        @mutable small_acc_scratch[..]
-    ) == |pphr|::PERM_ALTERED_DISP);
+    require_true(|handle_release|::validate_retained_package_permissions_indexed_into(
+        @altered_rows[..],
+        @accepted_rows[..],
+        @mutable small_retained_scratch[..],
+        @mutable small_accepted_scratch[..]
+    ) == |handle_release|::PERM_ALTERED_DISP);
 
-    let extra: [|pphr|::PermissionRow; 1] = [|pphr|::PermissionRow { schema_id: 2u64, req_id: 99u64, disp_mask: 1u32 }];
-    assert_true(|pphr|::validate_retained_package_permissions_indexed_into(
-        @extra[..],
-        @accepted[..],
-        @mutable small_ret_scratch[..],
-        @mutable small_acc_scratch[..]
-    ) == |pphr|::PERM_MISSING_ACCEPTED);
+    let extra_rows: [|handle_release|::PermissionRow; 1] = [|handle_release|::PermissionRow { schema_id: 2u64, req_id: 99u64, disp_mask: 1u32 }];
+    require_true(|handle_release|::validate_retained_package_permissions_indexed_into(
+        @extra_rows[..],
+        @accepted_rows[..],
+        @mutable small_retained_scratch[..],
+        @mutable small_accepted_scratch[..]
+    ) == |handle_release|::PERM_MISSING_ACCEPTED);
 
-    let partial: [|pphr|::PermissionRow; 1] = [second_permission_row];
-    assert_true(|pphr|::validate_retained_package_permissions_indexed_into(
-        @partial[..],
-        @accepted[..],
-        @mutable small_ret_scratch[..],
-        @mutable small_acc_scratch[..]
-    ) == |pphr|::PERM_UNRETAINED_ACCEPTED);
+    let partial_rows: [|handle_release|::PermissionRow; 1] = [first_permission_row];
+    require_true(|handle_release|::validate_retained_package_permissions_indexed_into(
+        @partial_rows[..],
+        @accepted_rows[..],
+        @mutable small_retained_scratch[..],
+        @mutable small_accepted_scratch[..]
+    ) == |handle_release|::PERM_UNRETAINED_ACCEPTED);
 
     // 48-row sorted lockstep fast path, reversed unsorted O(N log N) heapsort path, and fail-closed twins.
-    mutable sorted48: [|pphr|::PermissionRow; 48];
-    mutable reversed48: [|pphr|::PermissionRow; 48];
-    mutable ret_scratch: [|pphr|::PermissionRow; 48];
-    mutable acc_scratch: [|pphr|::PermissionRow; 48];
-    fill_perm_rows_48(@mutable sorted48[..], @mutable reversed48[..], 0u64);
+    mutable sorted_rows_48: [|handle_release|::PermissionRow; 48];
+    mutable reversed_rows_48: [|handle_release|::PermissionRow; 48];
+    mutable retained_scratch_48: [|handle_release|::PermissionRow; 48];
+    mutable accepted_scratch_48: [|handle_release|::PermissionRow; 48];
+    |test_support|::fill_permission_rows_48(@mutable sorted_rows_48[..], @mutable reversed_rows_48[..], 0u64);
 
-    assert_true(|auth_orch|::authority_validate_package_permission_custody_indexed_into(@sorted48[..], @mutable ret_scratch[..]) == |pphr|::PERM_OK);
-    assert_true(|auth_orch|::authority_validate_package_permission_custody_indexed_into(@reversed48[..], @mutable ret_scratch[..]) == |pphr|::PERM_OK);
-    assert_true(|auth_orch|::authority_validate_package_permission_custody_indexed_into(@reversed48[..], @mutable ret_scratch[0u64..47u64]) == |pphr|::PERM_SCRATCH_TOO_SMALL);
+    require_true(|authority_orchestrator|::authority_validate_package_permission_custody_indexed_into(@sorted_rows_48[..], @mutable retained_scratch_48[..]) == |handle_release|::PERM_OK);
+    require_true(|authority_orchestrator|::authority_validate_package_permission_custody_indexed_into(@reversed_rows_48[..], @mutable retained_scratch_48[..]) == |handle_release|::PERM_OK);
+    require_true(|authority_orchestrator|::authority_validate_package_permission_custody_indexed_into(
+        @reversed_rows_48[..],
+        @mutable retained_scratch_48[0u64..47u64]
+    ) == |handle_release|::PERM_SCRATCH_TOO_SMALL);
 
-    assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
-        @sorted48[..],
-        @sorted48[..],
-        @mutable ret_scratch[..],
-        @mutable acc_scratch[..]
-    ) == |pphr|::PERM_OK);
-    assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
-        @reversed48[..],
-        @sorted48[..],
-        @mutable ret_scratch[..],
-        @mutable acc_scratch[..]
-    ) == |pphr|::PERM_OK);
-    assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
-        @reversed48[..],
-        @reversed48[..],
-        @mutable ret_scratch[..],
-        @mutable acc_scratch[..]
-    ) == |pphr|::PERM_OK);
-    assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
-        @reversed48[..],
-        @sorted48[..],
-        @mutable ret_scratch[0u64..47u64],
-        @mutable acc_scratch[..]
-    ) == |pphr|::PERM_SCRATCH_TOO_SMALL);
+    require_true(|authority_orchestrator|::authority_validate_retained_package_permissions_indexed_into(
+        @sorted_rows_48[..],
+        @sorted_rows_48[..],
+        @mutable retained_scratch_48[..],
+        @mutable accepted_scratch_48[..]
+    ) == |handle_release|::PERM_OK);
+    require_true(|authority_orchestrator|::authority_validate_retained_package_permissions_indexed_into(
+        @reversed_rows_48[..],
+        @sorted_rows_48[..],
+        @mutable retained_scratch_48[..],
+        @mutable accepted_scratch_48[..]
+    ) == |handle_release|::PERM_OK);
+    require_true(|authority_orchestrator|::authority_validate_retained_package_permissions_indexed_into(
+        @reversed_rows_48[..],
+        @reversed_rows_48[..],
+        @mutable retained_scratch_48[..],
+        @mutable accepted_scratch_48[..]
+    ) == |handle_release|::PERM_OK);
+    require_true(|authority_orchestrator|::authority_validate_retained_package_permissions_indexed_into(
+        @reversed_rows_48[..],
+        @sorted_rows_48[..],
+        @mutable retained_scratch_48[0u64..47u64],
+        @mutable accepted_scratch_48[..]
+    ) == |handle_release|::PERM_SCRATCH_TOO_SMALL);
 
-    // Left-branch binary-search miss (schema/req strictly smaller than sorted48[0] and between rows).
-    let left_miss: [|pphr|::PermissionRow; 1] = [|pphr|::PermissionRow { schema_id: 1u64, req_id: 5u64, disp_mask: 1u32 }];
-    assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
-        @left_miss[..],
-        @sorted48[..],
-        @mutable ret_scratch[..],
-        @mutable acc_scratch[..]
-    ) == |pphr|::PERM_MISSING_ACCEPTED);
+    // Left-branch binary-search miss (schema/req strictly smaller than sorted_rows_48[0] and between rows).
+    let left_miss_row: [|handle_release|::PermissionRow; 1] = [|handle_release|::PermissionRow { schema_id: 1u64, req_id: 5u64, disp_mask: 1u32 }];
+    require_true(|authority_orchestrator|::authority_validate_retained_package_permissions_indexed_into(
+        @left_miss_row[..],
+        @sorted_rows_48[..],
+        @mutable retained_scratch_48[..],
+        @mutable accepted_scratch_48[..]
+    ) == |handle_release|::PERM_MISSING_ACCEPTED);
 
     // Unretained row fails closed on indexed_into path.
-    assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
-        @sorted48[0u64..47u64],
-        @sorted48[..],
-        @mutable ret_scratch[..],
-        @mutable acc_scratch[..]
-    ) == |pphr|::PERM_UNRETAINED_ACCEPTED);
+    require_true(|authority_orchestrator|::authority_validate_retained_package_permissions_indexed_into(
+        @sorted_rows_48[0u64..47u64],
+        @sorted_rows_48[..],
+        @mutable retained_scratch_48[..],
+        @mutable accepted_scratch_48[..]
+    ) == |handle_release|::PERM_UNRETAINED_ACCEPTED);
 
     // Altered disposition in the middle of 48 rows fails closed.
-    mutable altered48: [|pphr|::PermissionRow; 48] = sorted48;
-    altered48[23u64].disp_mask = 999u32;
-    assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
-        @altered48[..],
-        @sorted48[..],
-        @mutable ret_scratch[..],
-        @mutable acc_scratch[..]
-    ) == |pphr|::PERM_ALTERED_DISP);
+    mutable altered_rows_48: [|handle_release|::PermissionRow; 48] = sorted_rows_48;
+    altered_rows_48[23u64].disp_mask = 999u32;
+    require_true(|authority_orchestrator|::authority_validate_retained_package_permissions_indexed_into(
+        @altered_rows_48[..],
+        @sorted_rows_48[..],
+        @mutable retained_scratch_48[..],
+        @mutable accepted_scratch_48[..]
+    ) == |handle_release|::PERM_ALTERED_DISP);
 
     // Duplicate in unsorted 48-row input detected by heapsort path.
-    mutable dup48: [|pphr|::PermissionRow; 48] = reversed48;
-    dup48[30u64] = reversed48[5u64];
-    assert_true(|auth_orch|::authority_validate_package_permission_custody_indexed_into(@dup48[..], @mutable ret_scratch[..]) == |pphr|::PERM_DUP_CUSTODY);
-    assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
-        @dup48[..],
-        @sorted48[..],
-        @mutable ret_scratch[..],
-        @mutable acc_scratch[..]
-    ) == |pphr|::PERM_DUP_RETAINED);
-    assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
-        @sorted48[..],
-        @dup48[..],
-        @mutable ret_scratch[..],
-        @mutable acc_scratch[..]
-    ) == |pphr|::PERM_DUP_CUSTODY);
+    mutable duplicate_rows_48: [|handle_release|::PermissionRow; 48] = reversed_rows_48;
+    duplicate_rows_48[30u64] = reversed_rows_48[5u64];
+    require_true(|authority_orchestrator|::authority_validate_package_permission_custody_indexed_into(@duplicate_rows_48[..], @mutable retained_scratch_48[..]) == |handle_release|::PERM_DUP_CUSTODY);
+    require_true(|authority_orchestrator|::authority_validate_retained_package_permissions_indexed_into(
+        @duplicate_rows_48[..],
+        @sorted_rows_48[..],
+        @mutable retained_scratch_48[..],
+        @mutable accepted_scratch_48[..]
+    ) == |handle_release|::PERM_DUP_RETAINED);
+    require_true(|authority_orchestrator|::authority_validate_retained_package_permissions_indexed_into(
+        @sorted_rows_48[..],
+        @duplicate_rows_48[..],
+        @mutable retained_scratch_48[..],
+        @mutable accepted_scratch_48[..]
+    ) == |handle_release|::PERM_DUP_CUSTODY);
 
-    let unused_dig: [u8; 32] = empty_selected_provider_closure_digest(@mutable bufs.enc);
-    assert_true(!|mech|::digest32_eq(@unused_dig, @|mech|::zero_digest32()));
-
-    machine fill_perm_rows_48(
-        sorted_output: @mutable [|pphr|::PermissionRow],
-        rev_output: @mutable [|pphr|::PermissionRow],
-        index: u64
-    )
-        requires sorted_output.length == 48u64 && rev_output.length == 48u64 && index <= 48u64
-        terminates by 48u64 - index
-    {
-        match index < 48u64 {
-            false -> done(),
-            true -> {
-                let row: |pphr|::PermissionRow = |pphr|::PermissionRow {
-                    schema_id: index / 16u64 + 1u64,
-                    req_id: (index + 1u64) * 10u64,
-                    disp_mask: ((index % 4u64) + 1u64) as u32
-                };
-                sorted_output[index] = row;
-                rev_output[47u64 - index] = row;
-                fill_perm_rows_48(sorted_output, rev_output, index + 1u64)
-            }
-        };
-
-        machine done() {
-        }
-    }
+    let baseline_digest: [u8; 32] = |test_support|::empty_selected_provider_closure_digest(@mutable bufs.enc);
+    require_true(!|mechanisms|::digest32_eq(@baseline_digest, @|mechanisms|::zero_digest32()));
 }
 
 public machine test_bounded_file_handle_release_lattice_and_refinement(
@@ -826,67 +740,67 @@ public machine test_bounded_file_handle_release_lattice_and_refinement(
     satisfies AuthorityTests::run
     crashes? Trap
 {
-    let first_handle_state: |pphr|::HandleState = |pphr|::handle_pending(6u64, false, false);
+    let initial_pending: |handle_release|::HandleState = |handle_release|::handle_pending(6u64, false, false);
     // Windows requires both `!= 0` and `!= -1` before promoting to Live.
-    let second_handle_state: |pphr|::HandleState = |pphr|::refine_windows_eq(first_handle_state, true, false, false);
-    assert_true(second_handle_state.tag == |pphr|::HANDLE_PENDING && second_handle_state.not_zero && !second_handle_state.not_minus_one);
-    let live_win: |pphr|::HandleState = |pphr|::refine_windows_eq(second_handle_state, false, true, false);
-    assert_true(live_win.tag == |pphr|::HANDLE_LIVE && live_win.alias_mask == 6u64);
-    let fail_win: |pphr|::HandleState = |pphr|::refine_windows_eq(second_handle_state, false, true, true);
-    assert_true(fail_win.tag == |pphr|::HANDLE_FAILED);
+    let non_zero_pending: |handle_release|::HandleState = |handle_release|::refine_windows_eq(initial_pending, true, false, false);
+    require_true(non_zero_pending.tag == |handle_release|::HANDLE_PENDING && non_zero_pending.not_zero && !non_zero_pending.not_minus_one);
+    let live_windows: |handle_release|::HandleState = |handle_release|::refine_windows_eq(non_zero_pending, false, true, false);
+    require_true(live_windows.tag == |handle_release|::HANDLE_LIVE && live_windows.alias_mask == 6u64);
+    let failed_windows: |handle_release|::HandleState = |handle_release|::refine_windows_eq(non_zero_pending, false, true, true);
+    require_true(failed_windows.tag == |handle_release|::HANDLE_FAILED);
 
     // POSIX `< 0` -> Failed, `>= 0` -> Live.
-    let live_posix: |pphr|::HandleState = |pphr|::refine_posix_lt_zero(first_handle_state, false);
-    let fail_posix: |pphr|::HandleState = |pphr|::refine_posix_lt_zero(first_handle_state, true);
-    assert_true(live_posix.tag == |pphr|::HANDLE_LIVE && fail_posix.tag == |pphr|::HANDLE_FAILED);
+    let live_posix: |handle_release|::HandleState = |handle_release|::refine_posix_lt_zero(initial_pending, false);
+    let failed_posix: |handle_release|::HandleState = |handle_release|::refine_posix_lt_zero(initial_pending, true);
+    require_true(live_posix.tag == |handle_release|::HANDLE_LIVE && failed_posix.tag == |handle_release|::HANDLE_FAILED);
 
     // Lattice join rules: Live + Live intersects aliases; Released + Failed -> Done with union.
-    let live_a: |pphr|::HandleState = |pphr|::handle_with_tag(|pphr|::HANDLE_LIVE, 14u64);
-    let live_b: |pphr|::HandleState = |pphr|::handle_with_tag(|pphr|::HANDLE_LIVE, 6u64);
-    let j_live: |pphr|::HandleState = |pphr|::handle_state_join(live_a, live_b);
-    assert_true(j_live.tag == |pphr|::HANDLE_LIVE && j_live.alias_mask == 6u64);
+    let live_wide: |handle_release|::HandleState = |handle_release|::handle_with_tag(|handle_release|::HANDLE_LIVE, 14u64);
+    let live_narrow: |handle_release|::HandleState = |handle_release|::handle_with_tag(|handle_release|::HANDLE_LIVE, 6u64);
+    let joined_live: |handle_release|::HandleState = |handle_release|::handle_state_join(live_wide, live_narrow);
+    require_true(joined_live.tag == |handle_release|::HANDLE_LIVE && joined_live.alias_mask == 6u64);
 
-    let rel: |pphr|::HandleState = |pphr|::handle_with_tag(|pphr|::HANDLE_RELEASED, 2u64);
-    let j_done: |pphr|::HandleState = |pphr|::handle_state_join(rel, fail_posix);
-    assert_true(j_done.tag == |pphr|::HANDLE_DONE && j_done.alias_mask == 6u64);
+    let released_handle: |handle_release|::HandleState = |handle_release|::handle_with_tag(|handle_release|::HANDLE_RELEASED, 2u64);
+    let joined_done: |handle_release|::HandleState = |handle_release|::handle_state_join(released_handle, failed_posix);
+    require_true(joined_done.tag == |handle_release|::HANDLE_DONE && joined_done.alias_mask == 6u64);
 
     // Unacquired + Released -> Done; Live + Released -> Invalid (ambiguous liveness).
-    let unacq: |pphr|::HandleState = |pphr|::handle_unacquired();
-    assert_true(|pphr|::handle_state_join(unacq, rel).tag == |pphr|::HANDLE_DONE);
-    assert_true(|pphr|::handle_state_join(live_a, rel).tag == |pphr|::HANDLE_INVALID);
-    assert_true(|pphr|::handle_state_join(live_a, unacq).tag == |pphr|::HANDLE_INVALID);
+    let unacquired_handle: |handle_release|::HandleState = |handle_release|::handle_unacquired();
+    require_true(|handle_release|::handle_state_join(unacquired_handle, released_handle).tag == |handle_release|::HANDLE_DONE);
+    require_true(|handle_release|::handle_state_join(live_wide, released_handle).tag == |handle_release|::HANDLE_INVALID);
+    require_true(|handle_release|::handle_state_join(live_wide, unacquired_handle).tag == |handle_release|::HANDLE_INVALID);
 
     // Negative: unknown HandleState tag fails closed to HANDLE_INVALID in join and refinements.
-    let forged_tag: |pphr|::HandleState = |pphr|::handle_with_tag(99u8, 2u64);
-    assert_true(|pphr|::handle_state_join(forged_tag, forged_tag).tag == |pphr|::HANDLE_INVALID);
-    assert_true(|pphr|::refine_windows_eq(forged_tag, true, false, false).tag == |pphr|::HANDLE_INVALID);
-    assert_true(|pphr|::refine_posix_lt_zero(forged_tag, false).tag == |pphr|::HANDLE_INVALID);
+    let forged_tag_state: |handle_release|::HandleState = |handle_release|::handle_with_tag(99u8, 2u64);
+    require_true(|handle_release|::handle_state_join(forged_tag_state, forged_tag_state).tag == |handle_release|::HANDLE_INVALID);
+    require_true(|handle_release|::refine_windows_eq(forged_tag_state, true, false, false).tag == |handle_release|::HANDLE_INVALID);
+    require_true(|handle_release|::refine_posix_lt_zero(forged_tag_state, false).tag == |handle_release|::HANDLE_INVALID);
 
     // FILE_FLAG_DELETE_ON_CLOSE bit clear check.
-    assert_true(|pphr|::proves_delete_on_close_clear(|pphr|::FILE_FLAG_DELETE_ON_CLOSE));
-    assert_true(!|pphr|::proves_delete_on_close_clear(0u64));
+    require_true(|handle_release|::proves_delete_on_close_clear(|handle_release|::FILE_FLAG_DELETE_ON_CLOSE));
+    require_true(!|handle_release|::proves_delete_on_close_clear(0u64));
 
     // Sorted worklist alias propagation across chain, fan-out, cycle, and unrelated values.
-    let alias_edges: [|pphr|::AliasFlowEdge; 6] = [
-        |pphr|::AliasFlowEdge { source_value: 1u64, target_value: 2u64 },
-        |pphr|::AliasFlowEdge { source_value: 1u64, target_value: 4u64 },
-        |pphr|::AliasFlowEdge { source_value: 2u64, target_value: 3u64 },
-        |pphr|::AliasFlowEdge { source_value: 3u64, target_value: 4u64 },
-        |pphr|::AliasFlowEdge { source_value: 4u64, target_value: 1u64 },
-        |pphr|::AliasFlowEdge { source_value: 5u64, target_value: 6u64 }
+    let alias_edges: [|handle_release|::AliasFlowEdge; 6] = [
+        |handle_release|::AliasFlowEdge { source_value: 1u64, target_value: 2u64 },
+        |handle_release|::AliasFlowEdge { source_value: 1u64, target_value: 4u64 },
+        |handle_release|::AliasFlowEdge { source_value: 2u64, target_value: 3u64 },
+        |handle_release|::AliasFlowEdge { source_value: 3u64, target_value: 4u64 },
+        |handle_release|::AliasFlowEdge { source_value: 4u64, target_value: 1u64 },
+        |handle_release|::AliasFlowEdge { source_value: 5u64, target_value: 6u64 }
     ];
     // Expected mask for {1, 2, 3, 4}: (1<<1)|(1<<2)|(1<<3)|(1<<4) = 2 + 4 + 8 + 16 = 30.
-    assert_true(|pphr|::collect_handle_aliases_sorted_worklist(1u64, @alias_edges[..]) == 30u64);
-    assert_true(|pphr|::collect_handle_aliases_sorted_worklist(1u64, @alias_edges[0u64..0u64]) == 2u64);
+    require_true(|handle_release|::collect_handle_aliases_sorted_worklist(1u64, @alias_edges[..]) == 30u64);
+    require_true(|handle_release|::collect_handle_aliases_sorted_worklist(1u64, @alias_edges[0u64..0u64]) == 2u64);
     // Negative: unsorted alias edges fail closed to 0u64.
-    let unsorted_edges: [|pphr|::AliasFlowEdge; 2] = [
-        |pphr|::AliasFlowEdge { source_value: 2u64, target_value: 3u64 },
-        |pphr|::AliasFlowEdge { source_value: 1u64, target_value: 2u64 }
+    let unsorted_edges: [|handle_release|::AliasFlowEdge; 2] = [
+        |handle_release|::AliasFlowEdge { source_value: 2u64, target_value: 3u64 },
+        |handle_release|::AliasFlowEdge { source_value: 1u64, target_value: 2u64 }
     ];
-    assert_true(|pphr|::collect_handle_aliases_sorted_worklist(1u64, @unsorted_edges[..]) == 0u64);
+    require_true(|handle_release|::collect_handle_aliases_sorted_worklist(1u64, @unsorted_edges[..]) == 0u64);
 
-    let unused_dig: [u8; 32] = empty_selected_provider_closure_digest(@mutable bufs.enc);
-    assert_true(!|mech|::digest32_eq(@unused_dig, @|mech|::zero_digest32()));
+    let baseline_digest: [u8; 32] = |test_support|::empty_selected_provider_closure_digest(@mutable bufs.enc);
+    require_true(!|mechanisms|::digest32_eq(@baseline_digest, @|mechanisms|::zero_digest32()));
 }
 
 public machine test_wired_authority_closure_review_end_to_end(
@@ -896,55 +810,16 @@ public machine test_wired_authority_closure_review_end_to_end(
     crashes? Trap
 {
     // 1. External mechanism + host import policy + terminal authority policy admission.
-    let foreign_mech: |terminal_authority_policy|::MechanismIdentity = |terminal_authority_policy|::MechanismIdentity {
-        kind: |terminal_authority_policy|::MECH_NORMALIZED_FOREIGN,
-        canonical_key: 100u64,
-        target: |terminal_authority_policy|::TARGET_LINUX_X64,
-        intrinsic_family: 0u64,
-        intrinsic_opcode: 0u64,
-        signature_valid: 1u64,
-        impl_contract_nonzero: 1u64,
-        arg_contract_kind: |terminal_authority_policy|::FOREIGN_ARG_ADMITTED_PLAN,
-        arg_contract_nonzero: 1u64,
-        authority_commitment_nonzero: 1u64,
-        physical_op: 0u64,
-        locator_digest: 77u64
-    };
-    let syscall_mech: |terminal_authority_policy|::MechanismIdentity = |terminal_authority_policy|::MechanismIdentity {
-        kind: |terminal_authority_policy|::MECH_SYSCALL,
-        canonical_key: 200u64,
-        target: |terminal_authority_policy|::TARGET_LINUX_X64,
-        intrinsic_family: 0u64,
-        intrinsic_opcode: 0u64,
-        signature_valid: 1u64,
-        impl_contract_nonzero: 0u64,
-        arg_contract_kind: 0u64,
-        arg_contract_nonzero: 1u64,
-        authority_commitment_nonzero: 0u64,
-        physical_op: 0u64,
-        locator_digest: 0u64
-    };
-    let intrinsic_mech: |terminal_authority_policy|::MechanismIdentity = |terminal_authority_policy|::MechanismIdentity {
-        kind: |terminal_authority_policy|::MECH_COMPILER_INTRINSIC,
-        canonical_key: 1u64,
-        target: |terminal_authority_policy|::TARGET_LINUX_X64,
-        intrinsic_family: |terminal_authority_policy|::INTRINSIC_HOSTED_EXIT,
-        intrinsic_opcode: 0u64,
-        signature_valid: 1u64,
-        impl_contract_nonzero: 1u64,
-        arg_contract_kind: |terminal_authority_policy|::FOREIGN_ARG_ADMITTED_PLAN,
-        arg_contract_nonzero: 1u64,
-        authority_commitment_nonzero: 1u64,
-        physical_op: 0u64,
-        locator_digest: 77u64
-    };
+    let foreign_mechanism: |terminal_authority_policy|::MechanismIdentity = |test_support|::make_foreign_policy_mechanism();
+    let syscall_mechanism: |terminal_authority_policy|::MechanismIdentity = |test_support|::make_syscall_policy_mechanism();
+    let intrinsic_mechanism: |terminal_authority_policy|::MechanismIdentity = |test_support|::make_intrinsic_policy_mechanism();
     let policy_rows: [|terminal_authority_policy|::PolicyRow; 2] = [
         |terminal_authority_policy|::PolicyRow {
-            mechanism: foreign_mech,
+            mechanism: foreign_mechanism,
             disposition_mask: |terminal_authority_policy|::AUTH_PROCESS_TERMINATION
         },
         |terminal_authority_policy|::PolicyRow {
-            mechanism: syscall_mech,
+            mechanism: syscall_mechanism,
             disposition_mask: |terminal_authority_policy|::AUTH_PROCESS_TERMINATION
         }
     ];
@@ -954,370 +829,266 @@ public machine test_wired_authority_closure_review_end_to_end(
         2u64,
         @mutable policy_buffer[..]
     );
-    assert_true(policy_header.status == |terminal_authority_policy|::POLICY_OK);
+    require_true(policy_header.status == |terminal_authority_policy|::POLICY_OK);
 
-    let foreign_ok: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_normalized_foreign_mechanism(
+    let foreign_admitted: |authority_orchestrator|::ExternalMechanismAdmission = |authority_orchestrator|::admit_normalized_foreign_mechanism(
         policy_header.status,
         @policy_buffer[..],
         policy_header.row_count,
-        foreign_mech,
+        foreign_mechanism,
         1u64,
         1u64,
         9001u64
     );
-    assert_true(foreign_ok.status == |auth_orch|::AUTHORITY_OK && foreign_ok.contract_commitment == 9001u64 && (foreign_ok.disposition_mask & |terminal_authority_policy|::AUTH_PROCESS_TERMINATION) != 0u64);
+    require_true(foreign_admitted.status == |authority_orchestrator|::AUTHORITY_OK && foreign_admitted.contract_commitment == 9001u64 && (foreign_admitted.disposition_mask & |terminal_authority_policy|::AUTH_PROCESS_TERMINATION) != 0u64);
     // Negative twins: non-canonical external plan and compiler-intrinsic role substitution fail closed.
-    let foreign_bad: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_normalized_foreign_mechanism(
+    let foreign_non_canonical: |authority_orchestrator|::ExternalMechanismAdmission = |authority_orchestrator|::admit_normalized_foreign_mechanism(
         policy_header.status,
         @policy_buffer[..],
         policy_header.row_count,
-        foreign_mech,
+        foreign_mechanism,
         1u64,
         0u64,
         9001u64
     );
-    assert_true(foreign_bad.status == |auth_orch|::AUTHORITY_ERR_EXTERNAL_MECHANISM);
-    let foreign_wrong_role: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_normalized_foreign_mechanism(
+    require_true(foreign_non_canonical.status == |authority_orchestrator|::AUTHORITY_ERR_EXTERNAL_MECHANISM);
+    let foreign_wrong_role: |authority_orchestrator|::ExternalMechanismAdmission = |authority_orchestrator|::admit_normalized_foreign_mechanism(
         policy_header.status,
         @policy_buffer[..],
         policy_header.row_count,
-        intrinsic_mech,
+        intrinsic_mechanism,
         1u64,
         1u64,
         9001u64
     );
-    assert_true(foreign_wrong_role.status == |auth_orch|::AUTHORITY_ERR_EXTERNAL_MECHANISM);
+    require_true(foreign_wrong_role.status == |authority_orchestrator|::AUTHORITY_ERR_EXTERNAL_MECHANISM);
 
     // Linux direct syscall exit (60) admitted; unknown syscall (999), intrinsic role substitution, wrong arch, and failed policy fail closed.
-    let sys_ok: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(
+    let syscall_admitted: |authority_orchestrator|::ExternalMechanismAdmission = |authority_orchestrator|::admit_linux_direct_syscall_mechanism(
         false,
         60u32,
         policy_header.status,
         @policy_buffer[..],
         policy_header.row_count,
-        syscall_mech
+        syscall_mechanism
     );
-    assert_true(sys_ok.status == |auth_orch|::AUTHORITY_OK && (sys_ok.disposition_mask & |host_pol|::CLASS_PROCESS_TERMINATION) != 0u64);
-    let sys_bad: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(
+    require_true(syscall_admitted.status == |authority_orchestrator|::AUTHORITY_OK && (syscall_admitted.disposition_mask & |host_import_policies|::CLASS_PROCESS_TERMINATION) != 0u64);
+    let syscall_unknown: |authority_orchestrator|::ExternalMechanismAdmission = |authority_orchestrator|::admit_linux_direct_syscall_mechanism(
         false,
         999u32,
         policy_header.status,
         @policy_buffer[..],
         policy_header.row_count,
-        syscall_mech
+        syscall_mechanism
     );
-    assert_true(sys_bad.status == |auth_orch|::AUTHORITY_ERR_HOST_IMPORT_DENIED);
-    let sys_wrong_role: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(
+    require_true(syscall_unknown.status == |authority_orchestrator|::AUTHORITY_ERR_HOST_IMPORT_DENIED);
+    let syscall_wrong_role: |authority_orchestrator|::ExternalMechanismAdmission = |authority_orchestrator|::admit_linux_direct_syscall_mechanism(
         false,
         60u32,
         policy_header.status,
         @policy_buffer[..],
         policy_header.row_count,
-        intrinsic_mech
+        intrinsic_mechanism
     );
-    assert_true(sys_wrong_role.status == |auth_orch|::AUTHORITY_ERR_HOST_IMPORT_DENIED);
-    let sys_wrong_arch: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(
+    require_true(syscall_wrong_role.status == |authority_orchestrator|::AUTHORITY_ERR_HOST_IMPORT_DENIED);
+    let syscall_wrong_arch: |authority_orchestrator|::ExternalMechanismAdmission = |authority_orchestrator|::admit_linux_direct_syscall_mechanism(
         true,
         93u32,
         policy_header.status,
         @policy_buffer[..],
         policy_header.row_count,
-        syscall_mech
+        syscall_mechanism
     );
-    assert_true(sys_wrong_arch.status == |auth_orch|::AUTHORITY_ERR_HOST_IMPORT_DENIED);
-    let sys_bad_pol: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(
+    require_true(syscall_wrong_arch.status == |authority_orchestrator|::AUTHORITY_ERR_HOST_IMPORT_DENIED);
+    let syscall_bad_policy: |authority_orchestrator|::ExternalMechanismAdmission = |authority_orchestrator|::admit_linux_direct_syscall_mechanism(
         false,
         60u32,
         |terminal_authority_policy|::ERR_INVALID_POLICY,
         @policy_buffer[..],
         policy_header.row_count,
-        syscall_mech
+        syscall_mechanism
     );
-    assert_true(sys_bad_pol.status == |auth_orch|::AUTHORITY_ERR_POLICY);
+    require_true(syscall_bad_policy.status == |authority_orchestrator|::AUTHORITY_ERR_POLICY);
 
     // 2. Checked physical site admission & deduplication.
-    mutable phys_sites: [|auth_rev|::CheckedSiteRecord; 3] = [
-        |auth_rev|::CheckedSiteRecord {
-            machine_id: 2u64,
-            site_id: 10u64,
-            service_id: 1u64,
-            mechanism_id: 5u64
-        },
-        |auth_rev|::CheckedSiteRecord {
-            machine_id: 1u64,
-            site_id: 3u64,
-            service_id: 1u64,
-            mechanism_id: 4u64
-        },
-        |auth_rev|::CheckedSiteRecord {
-            machine_id: 1u64,
-            site_id: 3u64,
-            service_id: 1u64,
-            mechanism_id: 4u64
-        }
+    mutable physical_sites: [|authority_review|::CheckedSiteRecord; 3] = [
+        |test_support|::make_checked_site(2u64, 10u64, 1u64, 5u64),
+        |test_support|::make_checked_site(1u64, 3u64, 1u64, 4u64),
+        |test_support|::make_checked_site(1u64, 3u64, 1u64, 4u64)
     ];
-    mutable phys_sites_scratch: [|auth_rev|::CheckedSiteRecord; 3];
-    let phys_ok: |auth_orch|::CheckedPhysicalAdmission = |auth_orch|::admit_checked_physical_sites(
-        |auth_rev|::PROFILE_LINUX_X64,
-        |auth_rev|::ARCH_X86_64,
+    mutable physical_sites_scratch: [|authority_review|::CheckedSiteRecord; 3];
+    let physical_admitted: |authority_orchestrator|::CheckedPhysicalAdmission = |authority_orchestrator|::admit_checked_physical_sites(
+        |authority_review|::PROFILE_LINUX_X64,
+        |authority_review|::ARCH_X86_64,
         true,
         true,
-        |auth_rev|::REGOP_PORTABLE_CPU_HINT,
+        |authority_review|::REGOP_PORTABLE_CPU_HINT,
         false,
         false,
-        @mutable phys_sites[..],
+        @mutable physical_sites[..],
         3u64,
-        @mutable phys_sites_scratch[..]
+        @mutable physical_sites_scratch[..]
     );
-    assert_true(phys_ok.status == |auth_orch|::AUTHORITY_OK && phys_ok.unique_site_count == 2u64);
+    require_true(physical_admitted.status == |authority_orchestrator|::AUTHORITY_OK && physical_admitted.unique_site_count == 2u64);
     // Negative twin: port write on AArch64 refused.
-    let phys_wrong_arch: |auth_orch|::CheckedPhysicalAdmission = |auth_orch|::admit_checked_physical_sites(
-        |auth_rev|::PROFILE_MACOS_ARM64,
-        |auth_rev|::ARCH_AARCH64,
+    let physical_wrong_arch: |authority_orchestrator|::CheckedPhysicalAdmission = |authority_orchestrator|::admit_checked_physical_sites(
+        |authority_review|::PROFILE_MACOS_ARM64,
+        |authority_review|::ARCH_AARCH64,
         true,
         false,
         0u64,
         false,
         false,
-        @mutable phys_sites[..],
+        @mutable physical_sites[..],
         2u64,
-        @mutable phys_sites_scratch[..]
+        @mutable physical_sites_scratch[..]
     );
-    assert_true(phys_wrong_arch.status == |auth_orch|::AUTHORITY_ERR_CHECKED_SITES);
+    require_true(physical_wrong_arch.status == |authority_orchestrator|::AUTHORITY_ERR_CHECKED_SITES);
 
     // 3. Full end-to-end terminal-authority closure review across all 6 sub-packages.
-    mutable ctx_bounds_in: [|review_context|::BoundaryRow; 1] = [|review_context|::BoundaryRow { boundary_id: 10u64, identity: 100u64, param_arity: 1u64 }];
-    let ctx_mechs_in: [|review_context|::MechanismInputRow; 1] = [|review_context|::MechanismInputRow { boundary_id: 10u64, mech_kind: |review_context|::MECH_COMPILER_INTRINSIC, syscall_number: 0u64, syscall_target: 0u64, mechanism_id: 50u64 }];
-    mutable ctx_settlements: [|review_context|::SettlementInputRow; 1];
-    mutable ctx_comps_in: [|review_context|::ComponentSettlementRow; 1];
-    mutable ctx_candidates_in: [|review_context|::InstalledCandidateRow; 1];
-    mutable ctx_id_scratch: [u64; 1];
-    mutable ctx_output_bounds: [|review_context|::BoundaryRow; 1];
-    mutable ctx_output_mechs: [|review_context|::MechanismIndexRow; 1];
-    mutable ctx_output_comps: [|review_context|::ComponentSettlementRow; 1];
-    mutable ctx_output_candidates: [|review_context|::InstalledCandidateRow; 1];
-    let ctx_header: |review_context|::ReviewContextHeader = |review_context|::build_review_context_into(
-        1u64,
-        @ctx_bounds_in[..],
-        1u64,
-        @ctx_mechs_in[..],
-        1u64,
-        @ctx_settlements[..],
-        0u64,
-        @ctx_comps_in[..],
-        0u64,
-        @ctx_candidates_in[..],
-        0u64,
-        @mutable ctx_id_scratch[..],
-        @mutable ctx_output_bounds[..],
-        @mutable ctx_output_mechs[..],
-        @mutable ctx_output_comps[..],
-        @mutable ctx_output_candidates[..]
-    );
-
-    let custody_rows: [|pphr|::PermissionRow; 1] = [|pphr|::PermissionRow { schema_id: 1u64, req_id: 100u64, disp_mask: 1u32 }];
-    mutable custody_scratch: [|pphr|::PermissionRow; 2];
+    let context_header: |review_context|::ReviewContextHeader = |test_support|::build_single_boundary_review_context(100u64);
+    let custody_rows: [|handle_release|::PermissionRow; 1] = [|handle_release|::PermissionRow { schema_id: 1u64, req_id: 100u64, disp_mask: 1u32 }];
+    mutable custody_scratch: [|handle_release|::PermissionRow; 2];
     let text_pool: [u8; 11] = "Host::write";
-    let spans: [|rcpt|::IdentitySpan; 1] = [|rcpt|::IdentitySpan { start: 0u64, end: 11u64 }];
-    let output_tags: [u8; 1] = [|auth|::AUTH_PROCESS_OUTPUT];
-    let output_displacement: |auth|::TerminalAuthorityDisposition = |auth|::disposition_from_tags(@output_tags[..]);
-    let some_output: |auth|::OptDisposition = |auth|::OptDisposition { some: true, disposition: output_displacement };
-    let custody: |rcpt|::TerminalAuthorityClosureCustody = |rcpt|::custody_selected_requirement(fill_digest32(1u8), 1u32, 1u32, fill_digest32(2u8));
-    let intr_bytes: [u8; 1] = [|intr|::TAG_HOSTED_WRITE_BYTE_I32];
-    let mask: |mech|::TerminalMechanismHeader = |mech|::mechanism_header_compiler_intrinsic();
-    let leaf: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
-        custody: custody,
-        mechanism: mask,
-        intrinsic_span: |rcpt|::IdentitySpan { start: 0u64, end: 1u64 },
-        origin: |rcpt|::origin_selected_boundary(),
-        exercised: some_output,
-        permitted: some_output
-    };
-    mutable receipt_leaves: [|rcpt|::TerminalAuthorityClosureLeaf; 1] = [leaf];
-    let closure: [u8; 32] = empty_selected_provider_closure_digest(@mutable bufs.enc);
-    let phys_pol_id: |rcpt|::TerminalAuthorityPolicyIdentity = |rcpt|::TerminalAuthorityPolicyIdentity { version: 1u32, commitment: fill_digest32(5u8) };
-    let some_perm: |rcpt|::OptPermissionPolicy = |rcpt|::OptPermissionPolicy {
-        some: true,
-        policy: |rcpt|::TerminalAuthorityPermissionPolicyIdentity { version: 1u32, commitment: fill_digest32(6u8) }
-    };
-    let grant: |iso_exec|::IsolatedExecutionGrant = |iso_exec|::captured_process_grant(|iso_exec|::TARGET_LINUX_X64, 0u64, 0u64);
-    let iso_leaves: [|iso_exec|::ClosureLeaf; 1] = [|iso_exec|::ClosureLeaf { mech_kind: |iso_exec|::MECH_COMPILER_INTRINSIC, target: |iso_exec|::TARGET_LINUX_X64, contract_nonzero: 1u64, syscall_number: 0u64, locator_digest: 0u64, has_exercised: 1u64, exercised_mask: |iso_exec|::CLASS_PROCESS_OUTPUT }];
-    let empty_imports: [|iso_exec|::ScopedImportEntry; 1] = [|iso_exec|::ScopedImportEntry { target: 0u64, locator_digest: 0u64, requires_private_fs: 0u64, disposition_mask: 0u64 }];
+    let spans: [|receipt|::IdentitySpan; 1] = [|receipt|::IdentitySpan { start: 0u64, end: 11u64 }];
+    let some_output: |authority_records|::OptDisposition = |test_support|::single_tag_disposition(|authority_records|::AUTH_PROCESS_OUTPUT);
+    let intrinsic_bytes: [u8; 1] = [|intrinsics|::TAG_HOSTED_WRITE_BYTE_I32];
+    mutable receipt_leaves: [|receipt|::TerminalAuthorityClosureLeaf; 1] = [|test_support|::make_closure_leaf(|receipt|::custody_selected_requirement(|test_support|::make_digest32(1u8), 1u32, 1u32, |test_support|::make_digest32(2u8)), |mechanisms|::mechanism_header_compiler_intrinsic(), |receipt|::IdentitySpan { start: 0u64, end: 1u64 }, |receipt|::origin_selected_boundary(), some_output, some_output)];
+    let closure_digest: [u8; 32] = |test_support|::empty_selected_provider_closure_digest(@mutable bufs.enc);
+    let isolated_grant: |isolated_execution|::IsolatedExecutionGrant = |isolated_execution|::captured_process_grant(
+        |isolated_execution|::TARGET_LINUX_X64,
+        0u64,
+        0u64
+    );
+    let isolated_leaves: [|isolated_execution|::ClosureLeaf; 1] = [|isolated_execution|::ClosureLeaf { mech_kind: |isolated_execution|::MECH_COMPILER_INTRINSIC, target: |isolated_execution|::TARGET_LINUX_X64, contract_nonzero: 1u64, syscall_number: 0u64, locator_digest: 0u64, has_exercised: 1u64, exercised_mask: |isolated_execution|::CLASS_PROCESS_OUTPUT }];
+    let empty_imports: [|isolated_execution|::ScopedImportEntry; 1] = [|isolated_execution|::ScopedImportEntry { target: 0u64, locator_digest: 0u64, requires_private_fs: 0u64, disposition_mask: 0u64 }];
 
-    let success_result: |auth_orch|::AuthorityClosureReviewResult = |auth_orch|::review_terminal_authority_closure(
+    let success_result: |authority_orchestrator|::AuthorityClosureReviewResult = |test_support|::review_authority_closure_case(
         @mutable bufs.enc,
-        ctx_header,
+        context_header,
         @custody_rows[..],
         @mutable custody_scratch[..],
-        @mutable phys_sites[..],
-        2u64,
-        @mutable phys_sites_scratch[..],
+        @mutable physical_sites[..],
+        @mutable physical_sites_scratch[..],
         policy_header.status,
-        fill_digest32(3u8),
-        |target_profile|::target_linux_x64(),
-        closure,
-        phys_pol_id,
-        some_perm,
+        closure_digest,
         @mutable receipt_leaves[..],
         @spans[..],
         @text_pool[..],
-        @intr_bytes[..],
+        @intrinsic_bytes[..],
         true,
-        grant,
+        isolated_grant,
         0u64,
-        @iso_leaves[..],
-        1u64,
-        @empty_imports[..],
-        0u64
+        @isolated_leaves[..],
+        @empty_imports[..]
     );
-    assert_true(success_result.status == |auth_orch|::AUTHORITY_OK && success_result.unique_checked_sites == 2u64 && !|mech|::digest32_eq(
+    require_true(success_result.status == |authority_orchestrator|::AUTHORITY_OK && success_result.unique_checked_sites == 2u64 && !|mechanisms|::digest32_eq(
         @success_result.receipt_identity,
-        @|mech|::zero_digest32()
+        @|mechanisms|::zero_digest32()
     ));
 
     // Negative twin A: installed interrupt scope under isolated execution refused.
-    let intr_bad: |auth_orch|::AuthorityClosureReviewResult = |auth_orch|::review_terminal_authority_closure(
+    let interrupt_denied: |authority_orchestrator|::AuthorityClosureReviewResult = |test_support|::review_authority_closure_case(
         @mutable bufs.enc,
-        ctx_header,
+        context_header,
         @custody_rows[..],
         @mutable custody_scratch[..],
-        @mutable phys_sites[..],
-        2u64,
-        @mutable phys_sites_scratch[..],
+        @mutable physical_sites[..],
+        @mutable physical_sites_scratch[..],
         policy_header.status,
-        fill_digest32(3u8),
-        |target_profile|::target_linux_x64(),
-        closure,
-        phys_pol_id,
-        some_perm,
+        closure_digest,
         @mutable receipt_leaves[..],
         @spans[..],
         @text_pool[..],
-        @intr_bytes[..],
+        @intrinsic_bytes[..],
         true,
-        grant,
+        isolated_grant,
         1u64,
-        @iso_leaves[..],
-        1u64,
-        @empty_imports[..],
-        0u64
+        @isolated_leaves[..],
+        @empty_imports[..]
     );
-    assert_true(intr_bad.status == |auth_orch|::AUTHORITY_ERR_ISOLATED_INTERRUPTS);
+    require_true(interrupt_denied.status == |authority_orchestrator|::AUTHORITY_ERR_ISOLATED_INTERRUPTS);
 
     // Negative twin B: ungranted isolated-execution authority (MachineControl) refused.
-    let ungranted_leaves: [|iso_exec|::ClosureLeaf; 1] = [|iso_exec|::ClosureLeaf { mech_kind: |iso_exec|::MECH_COMPILER_INTRINSIC, target: |iso_exec|::TARGET_LINUX_X64, contract_nonzero: 1u64, syscall_number: 0u64, locator_digest: 0u64, has_exercised: 1u64, exercised_mask: |iso_exec|::CLASS_MACHINE_CONTROL }];
-    let iso_bad: |auth_orch|::AuthorityClosureReviewResult = |auth_orch|::review_terminal_authority_closure(
+    let ungranted_leaves: [|isolated_execution|::ClosureLeaf; 1] = [|isolated_execution|::ClosureLeaf { mech_kind: |isolated_execution|::MECH_COMPILER_INTRINSIC, target: |isolated_execution|::TARGET_LINUX_X64, contract_nonzero: 1u64, syscall_number: 0u64, locator_digest: 0u64, has_exercised: 1u64, exercised_mask: |isolated_execution|::CLASS_MACHINE_CONTROL }];
+    let isolated_denied: |authority_orchestrator|::AuthorityClosureReviewResult = |test_support|::review_authority_closure_case(
         @mutable bufs.enc,
-        ctx_header,
+        context_header,
         @custody_rows[..],
         @mutable custody_scratch[..],
-        @mutable phys_sites[..],
-        2u64,
-        @mutable phys_sites_scratch[..],
+        @mutable physical_sites[..],
+        @mutable physical_sites_scratch[..],
         policy_header.status,
-        fill_digest32(3u8),
-        |target_profile|::target_linux_x64(),
-        closure,
-        phys_pol_id,
-        some_perm,
+        closure_digest,
         @mutable receipt_leaves[..],
         @spans[..],
         @text_pool[..],
-        @intr_bytes[..],
+        @intrinsic_bytes[..],
         true,
-        grant,
+        isolated_grant,
         0u64,
         @ungranted_leaves[..],
-        1u64,
-        @empty_imports[..],
-        0u64
+        @empty_imports[..]
     );
-    assert_true(iso_bad.status == |auth_orch|::AUTHORITY_ERR_ISOLATED_GRANT && iso_bad.isolated_status == |iso_exec|::ERR_MISSING_GRANT);
+    require_true(isolated_denied.status == |authority_orchestrator|::AUTHORITY_ERR_ISOLATED_GRANT && isolated_denied.isolated_status == |isolated_execution|::ERR_MISSING_GRANT);
 
     // Negative twin C: duplicate permission custody coordinate refused before receipt generation.
-    let dup_custody: [|pphr|::PermissionRow; 2] = [
-        |pphr|::PermissionRow { schema_id: 1u64, req_id: 100u64, disp_mask: 1u32 },
-        |pphr|::PermissionRow { schema_id: 1u64, req_id: 100u64, disp_mask: 2u32 }
+    let duplicate_custody_rows: [|handle_release|::PermissionRow; 2] = [
+        |handle_release|::PermissionRow { schema_id: 1u64, req_id: 100u64, disp_mask: 1u32 },
+        |handle_release|::PermissionRow { schema_id: 1u64, req_id: 100u64, disp_mask: 2u32 }
     ];
-    let custody_bad: |auth_orch|::AuthorityClosureReviewResult = |auth_orch|::review_terminal_authority_closure(
+    let custody_denied: |authority_orchestrator|::AuthorityClosureReviewResult = |test_support|::review_authority_closure_case(
         @mutable bufs.enc,
-        ctx_header,
-        @dup_custody[..],
+        context_header,
+        @duplicate_custody_rows[..],
         @mutable custody_scratch[..],
-        @mutable phys_sites[..],
-        2u64,
-        @mutable phys_sites_scratch[..],
+        @mutable physical_sites[..],
+        @mutable physical_sites_scratch[..],
         policy_header.status,
-        fill_digest32(3u8),
-        |target_profile|::target_linux_x64(),
-        closure,
-        phys_pol_id,
-        some_perm,
+        closure_digest,
         @mutable receipt_leaves[..],
         @spans[..],
         @text_pool[..],
-        @intr_bytes[..],
+        @intrinsic_bytes[..],
         false,
-        grant,
+        isolated_grant,
         0u64,
-        @iso_leaves[..],
-        1u64,
-        @empty_imports[..],
-        0u64
+        @isolated_leaves[..],
+        @empty_imports[..]
     );
-    assert_true(custody_bad.status == |auth_orch|::AUTHORITY_ERR_PERMISSION_CUSTODY);
+    require_true(custody_denied.status == |authority_orchestrator|::AUTHORITY_ERR_PERMISSION_CUSTODY);
 
     // Negative twin D: invalid context (absent boundary identity == 0) fails closed.
-    ctx_bounds_in[0u64].identity = 0u64;
-    let bad_ctx_header: |review_context|::ReviewContextHeader = |review_context|::build_review_context_into(
-        1u64,
-        @ctx_bounds_in[..],
-        1u64,
-        @ctx_mechs_in[..],
-        1u64,
-        @ctx_settlements[..],
-        0u64,
-        @ctx_comps_in[..],
-        0u64,
-        @ctx_candidates_in[..],
-        0u64,
-        @mutable ctx_id_scratch[..],
-        @mutable ctx_output_bounds[..],
-        @mutable ctx_output_mechs[..],
-        @mutable ctx_output_comps[..],
-        @mutable ctx_output_candidates[..]
-    );
-    let ctx_bad: |auth_orch|::AuthorityClosureReviewResult = |auth_orch|::review_terminal_authority_closure(
+    let invalid_context_header: |review_context|::ReviewContextHeader = |test_support|::build_single_boundary_review_context(0u64);
+    let context_denied: |authority_orchestrator|::AuthorityClosureReviewResult = |test_support|::review_authority_closure_case(
         @mutable bufs.enc,
-        bad_ctx_header,
+        invalid_context_header,
         @custody_rows[..],
         @mutable custody_scratch[..],
-        @mutable phys_sites[..],
-        2u64,
-        @mutable phys_sites_scratch[..],
+        @mutable physical_sites[..],
+        @mutable physical_sites_scratch[..],
         policy_header.status,
-        fill_digest32(3u8),
-        |target_profile|::target_linux_x64(),
-        closure,
-        phys_pol_id,
-        some_perm,
+        closure_digest,
         @mutable receipt_leaves[..],
         @spans[..],
         @text_pool[..],
-        @intr_bytes[..],
+        @intrinsic_bytes[..],
         false,
-        grant,
+        isolated_grant,
         0u64,
-        @iso_leaves[..],
-        1u64,
-        @empty_imports[..],
-        0u64
+        @isolated_leaves[..],
+        @empty_imports[..]
     );
-    assert_true(ctx_bad.status == |auth_orch|::AUTHORITY_ERR_CONTEXT && ctx_bad.context_status == |review_context|::RC_ERR_BOUNDARY_ID_OR_IDENTITY);
+    require_true(context_denied.status == |authority_orchestrator|::AUTHORITY_ERR_CONTEXT && context_denied.context_status == |review_context|::RC_ERR_BOUNDARY_ID_OR_IDENTITY);
 
-    // Touch ext_mech symbol explicitly via helper check to keep direct import exercised.
-    let _ext_check: |ext_mech|::ForeignMechanismResult = |ext_mech|::normalized_foreign_terminal_mechanism(77u64, 1u64, 1u64, 1u64);
-    assert_true(_ext_check.status == |ext_mech|::EM_OK);
+    // Touch external_mechanisms symbol explicitly via helper check to keep direct import exercised.
+    let external_mechanism_check: |external_mechanisms|::ForeignMechanismResult = |external_mechanisms|::normalized_foreign_terminal_mechanism(
+        77u64,
+        1u64,
+        1u64,
+        1u64
+    );
+    require_true(external_mechanism_check.status == |external_mechanisms|::EM_OK);
 }
 
 public machine test_wired_authority_entrypoints(
@@ -1326,90 +1097,35 @@ public machine test_wired_authority_entrypoints(
     satisfies AuthorityTests::run
     crashes? Trap
 {
-    mutable zero_d: [u8; 32];
-    mutable nz_d: [u8; 32];
-    nz_d[0u64] = 9u8;
-    assert_true(|auth_orch|::authority_digest32_is_zero(@zero_d));
-    assert_true(!|auth_orch|::authority_digest32_is_zero(@nz_d));
+    mutable zero_digest: [u8; 32];
+    mutable nonzero_digest: [u8; 32];
+    nonzero_digest[0u64] = 9u8;
+    require_true(|authority_orchestrator|::authority_digest32_is_zero(@zero_digest));
+    require_true(!|authority_orchestrator|::authority_digest32_is_zero(@nonzero_digest));
 
-    mutable empty_rows: [|pphr|::PermissionRow; 1];
-    mutable empty_scratch: [|pphr|::PermissionRow; 1];
-    assert_true(|auth_orch|::authority_validate_package_permission_custody_indexed_into(@empty_rows[0u64..0u64], @mutable empty_scratch[0u64..0u64]) == |pphr|::PERM_OK);
+    mutable empty_rows: [|handle_release|::PermissionRow; 1];
+    mutable empty_scratch: [|handle_release|::PermissionRow; 1];
+    require_true(|authority_orchestrator|::authority_validate_package_permission_custody_indexed_into(
+        @empty_rows[0u64..0u64],
+        @mutable empty_scratch[0u64..0u64]
+    ) == |handle_release|::PERM_OK);
 
-    let origin: |rcpt|::TerminalAuthorityClosureLeafOrigin = |auth_orch|::authority_origin_selected_boundary();
-    assert_true(origin.kind == |rcpt|::ORIGIN_SELECTED_BOUNDARY);
+    let origin: |receipt|::TerminalAuthorityClosureLeafOrigin = |authority_orchestrator|::authority_origin_selected_boundary();
+    require_true(origin.kind == |receipt|::ORIGIN_SELECTED_BOUNDARY);
 
-    mutable empty_pol_rows: [|terminal_authority_policy|::PolicyRow; 1];
-    mutable mech_id: |terminal_authority_policy|::MechanismIdentity;
-    let sys_adm: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::authority_admit_linux_direct_syscall_mechanism(
+    mutable empty_policy_rows: [|terminal_authority_policy|::PolicyRow; 1];
+    mutable mechanism_identity: |terminal_authority_policy|::MechanismIdentity;
+    let syscall_admission: |authority_orchestrator|::ExternalMechanismAdmission = |authority_orchestrator|::authority_admit_linux_direct_syscall_mechanism(
         true,
         999999u32,
         |terminal_authority_policy|::POLICY_OK,
-        @empty_pol_rows[0u64..0u64],
+        @empty_policy_rows[0u64..0u64],
         0u64,
-        mech_id
+        mechanism_identity
     );
-    assert_true(sys_adm.status != |auth_orch|::AUTHORITY_OK);
-    let closure: [u8; 32] = empty_selected_provider_closure_digest(@mutable bufs.enc);
-    assert_true(!|auth_orch|::authority_digest32_is_zero(@closure));
-}
-
-machine fill_pattern_bytes_loop(
-    buffer: @mutable [u8],
-    seed: u8,
-    index: u64
-)
-    requires index <= buffer.length
-    terminates by buffer.length - index
-{
-    match index < buffer.length {
-        false -> {},
-        true -> {
-            buffer[index] = (((index & 255u64) + (seed as u64)) & 255u64) as u8;
-            fill_pattern_bytes_loop(buffer, seed, index + 1u64)
-        }
-    };
-}
-
-machine check_streaming_vs_buffered_digest(
-    digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
-    header: |mech|::TerminalMechanismHeader,
-    intrinsic_bytes: @[u8],
-    scratch: @mutable [u8]
-)
-    crashes? Trap
-{
-    let enc_res: |mech|::EncodedMechanismSlice = |auth_orch|::authority_encode_mechanism_identity_into(header, intrinsic_bytes, scratch);
-    assert_true(enc_res.ok && enc_res.len > 0u64);
-
-    // Undersized exact-minus-1 output buffer must fail closed.
-    match enc_res.len > 0u64 {
-        true -> {
-            let short_res: |mech|::EncodedMechanismSlice = |auth_orch|::authority_encode_mechanism_identity_into(
-                header,
-                intrinsic_bytes,
-                @mutable scratch[0u64..(enc_res.len - 1u64)]
-            );
-            assert_true(!short_res.ok && short_res.len == 0u64);
-        },
-        false -> {
-            assert_true(false);
-        }
-    };
-
-    // Re-encode into full buffer and compare buffered digest vs zero-copy streaming digest.
-    let full_res: |mech|::EncodedMechanismSlice = |auth_orch|::authority_encode_mechanism_identity_into(header, intrinsic_bytes, scratch);
-    assert_true(full_res.ok && full_res.len == enc_res.len);
-    let dom: [u8; 4] = "MECH";
-    |digest_encoder|::dde_init(digest_encoder, @dom[..]);
-    |mech|::dde_be_u64(digest_encoder, full_res.len);
-    |digest_encoder|::dde_raw(digest_encoder, @scratch[0u64..full_res.len]);
-    let buffered_digest: [u8; 32] = |digest_encoder|::dde_finish(digest_encoder);
-
-    |digest_encoder|::dde_init(digest_encoder, @dom[..]);
-    assert_true(|auth_orch|::authority_encode_mechanism_to_digest_slices(digest_encoder, header, intrinsic_bytes));
-    let streamed_digest: [u8; 32] = |digest_encoder|::dde_finish(digest_encoder);
-    assert_true(|mech|::digest32_eq(@buffered_digest, @streamed_digest));
+    require_true(syscall_admission.status != |authority_orchestrator|::AUTHORITY_OK);
+    let closure_digest: [u8; 32] = |test_support|::empty_selected_provider_closure_digest(@mutable bufs.enc);
+    require_true(!|authority_orchestrator|::authority_digest32_is_zero(@closure_digest));
 }
 
 public machine test_mechanism_identity_slices_and_streaming_digest(
@@ -1420,283 +1136,139 @@ public machine test_mechanism_identity_slices_and_streaming_digest(
 {
     // 1. CompilerIntrinsic with 200-byte payload (> old 76-byte intrinsic cap
     //    and encoded wire length 201 > old 160-byte mechanism cap).
-    mutable intr_a: [u8; 200];
-    mutable intr_b: [u8; 200];
-    fill_pattern_bytes_loop(@mutable intr_a[..], 1u8, 0u64);
-    fill_pattern_bytes_loop(@mutable intr_b[..], 1u8, 0u64);
-    intr_b[199u64] = (intr_a[199u64] ^ 1u8);
+    mutable primary_intrinsic: [u8; 200];
+    mutable modified_intrinsic: [u8; 200];
+    |test_support|::fill_pattern_bytes_loop(@mutable primary_intrinsic[..], 1u8, 0u64);
+    |test_support|::fill_pattern_bytes_loop(@mutable modified_intrinsic[..], 1u8, 0u64);
+    modified_intrinsic[199u64] = (primary_intrinsic[199u64] ^ 1u8);
 
-    mutable scratch_l: [u8; 220];
-    mutable scratch_r: [u8; 220];
-    let header_intr: |mech|::TerminalMechanismHeader = |mech|::mechanism_header_compiler_intrinsic();
-    check_streaming_vs_buffered_digest(@mutable bufs.enc, header_intr, @intr_a[..], @mutable scratch_l[..]);
+    mutable left_scratch: [u8; 220];
+    mutable right_scratch: [u8; 220];
+    let intrinsic_header: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_header_compiler_intrinsic();
+    |test_support|::check_streaming_vs_buffered_digest(@mutable bufs.enc, intrinsic_header, @primary_intrinsic[..], @mutable left_scratch[..]);
 
     // Slice comparison and zero-scratch header comparison agree on 200-byte payloads.
-    assert_true(|auth_orch|::authority_compare_mechanism_identities_slices(
-        header_intr,
-        @intr_a[..],
-        header_intr,
-        @intr_a[..],
-        @mutable scratch_l[..],
-        @mutable scratch_r[..]
+    require_true(|authority_orchestrator|::authority_compare_mechanism_identities_slices(
+        intrinsic_header,
+        @primary_intrinsic[..],
+        intrinsic_header,
+        @primary_intrinsic[..],
+        @mutable left_scratch[..],
+        @mutable right_scratch[..]
     ) == 0i8);
-    assert_true(|mech|::compare_mechanism_headers(header_intr, @intr_a[..], header_intr, @intr_a[..]) == 0i8);
-    let cmp_ab: i8 = |auth_orch|::authority_compare_mechanism_identities_slices(
-        header_intr,
-        @intr_a[..],
-        header_intr,
-        @intr_b[..],
-        @mutable scratch_l[..],
-        @mutable scratch_r[..]
+    require_true(|mechanisms|::compare_mechanism_headers(intrinsic_header, @primary_intrinsic[..], intrinsic_header, @primary_intrinsic[..]) == 0i8);
+    let forward_order: i8 = |authority_orchestrator|::authority_compare_mechanism_identities_slices(
+        intrinsic_header,
+        @primary_intrinsic[..],
+        intrinsic_header,
+        @modified_intrinsic[..],
+        @mutable left_scratch[..],
+        @mutable right_scratch[..]
     );
-    let cmp_ba: i8 = |auth_orch|::authority_compare_mechanism_identities_slices(
-        header_intr,
-        @intr_b[..],
-        header_intr,
-        @intr_a[..],
-        @mutable scratch_l[..],
-        @mutable scratch_r[..]
+    let reverse_order: i8 = |authority_orchestrator|::authority_compare_mechanism_identities_slices(
+        intrinsic_header,
+        @modified_intrinsic[..],
+        intrinsic_header,
+        @primary_intrinsic[..],
+        @mutable left_scratch[..],
+        @mutable right_scratch[..]
     );
-    assert_true((cmp_ab == -1i8 && cmp_ba == 1i8) || (cmp_ab == 1i8 && cmp_ba == -1i8));
-    assert_true(|mech|::compare_mechanism_headers(header_intr, @intr_a[..], header_intr, @intr_b[..]) == cmp_ab);
-    assert_true(|mech|::compare_mechanism_headers(header_intr, @intr_b[..], header_intr, @intr_a[..]) == cmp_ba);
+    require_true((forward_order == -1i8 && reverse_order == 1i8) || (forward_order == 1i8 && reverse_order == -1i8));
+    require_true(|mechanisms|::compare_mechanism_headers(intrinsic_header, @primary_intrinsic[..], intrinsic_header, @modified_intrinsic[..]) == forward_order);
+    require_true(|mechanisms|::compare_mechanism_headers(intrinsic_header, @modified_intrinsic[..], intrinsic_header, @primary_intrinsic[..]) == reverse_order);
 
     // 2. Bit-exact streaming-vs-buffered digest parity across all remaining 4 kinds
     //    and exact agreement between `compare_mechanism_headers` and `compare_mechanism_identities_slices`.
-    let empty_intr: [u8; 0] = [];
-    let nf_plan: |mech|::TerminalMechanismHeader = |mech|::mechanism_normalized_foreign(
+    let empty_intrinsic_pool: [u8; 0] = [];
+    let foreign_plan_header: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_normalized_foreign(
         |target_profile|::PROFILE_LINUX_X64,
-        fill_digest32(2u8),
-        fill_digest32(3u8)
+        |test_support|::make_digest32(2u8),
+        |test_support|::make_digest32(3u8)
     );
-    let nf_checked: |mech|::TerminalMechanismHeader = |mech|::mechanism_with_checked_argument_contract(nf_plan, fill_digest32(4u8));
-    let phys_port: |mech|::TerminalMechanismHeader = |mech|::mechanism_checked_physical_port_write(|target_profile|::PROFILE_LINUX_X64, 1016u16);
-    let sys_id: |mech|::TerminalMechanismHeader = |mech|::mechanism_syscall(|target_profile|::PROFILE_LINUX_ARM64, 64u32, fill_digest32(5u8));
-    let tbl_prov: |mech|::TerminalMechanismHeader = |mech|::mechanism_table(
+    let foreign_checked_header: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_with_checked_argument_contract(
+        foreign_plan_header,
+        |test_support|::make_digest32(4u8)
+    );
+    let physical_port_header: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_checked_physical_port_write(
+        |target_profile|::PROFILE_LINUX_X64,
+        1016u16
+    );
+    let syscall_header: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_syscall(
+        |target_profile|::PROFILE_LINUX_ARM64,
+        64u32,
+        |test_support|::make_digest32(5u8)
+    );
+    let provider_table_header: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_table(
         |target_profile|::PROFILE_MACOS_ARM64,
-        |mech|::TABLE_AUTH_PROVIDER,
-        fill_digest32(6u8),
-        fill_digest32(7u8),
+        |mechanisms|::TABLE_AUTH_PROVIDER,
+        |test_support|::make_digest32(6u8),
+        |test_support|::make_digest32(7u8),
         16u32,
         2u32,
         false
     );
-    let tbl_build: |mech|::TerminalMechanismHeader = |mech|::mechanism_table(
+    let build_table_header: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_table(
         |target_profile|::PROFILE_WINDOWS_X64,
-        |mech|::TABLE_AUTH_BUILD,
-        fill_digest32(8u8),
-        fill_digest32(9u8),
+        |mechanisms|::TABLE_AUTH_BUILD,
+        |test_support|::make_digest32(8u8),
+        |test_support|::make_digest32(9u8),
         32u32,
         4u32,
         true
     );
 
-    check_streaming_vs_buffered_digest(@mutable bufs.enc, nf_plan, @empty_intr[..], @mutable scratch_l[..]);
-    check_streaming_vs_buffered_digest(@mutable bufs.enc, nf_checked, @empty_intr[..], @mutable scratch_l[..]);
-    check_streaming_vs_buffered_digest(@mutable bufs.enc, phys_port, @empty_intr[..], @mutable scratch_l[..]);
-    check_streaming_vs_buffered_digest(@mutable bufs.enc, sys_id, @empty_intr[..], @mutable scratch_l[..]);
-    check_streaming_vs_buffered_digest(@mutable bufs.enc, tbl_prov, @empty_intr[..], @mutable scratch_l[..]);
-    check_streaming_vs_buffered_digest(@mutable bufs.enc, tbl_build, @empty_intr[..], @mutable scratch_l[..]);
+    |test_support|::check_streaming_vs_buffered_digest(@mutable bufs.enc, foreign_plan_header, @empty_intrinsic_pool[..], @mutable left_scratch[..]);
+    |test_support|::check_streaming_vs_buffered_digest(@mutable bufs.enc, foreign_checked_header, @empty_intrinsic_pool[..], @mutable left_scratch[..]);
+    |test_support|::check_streaming_vs_buffered_digest(@mutable bufs.enc, physical_port_header, @empty_intrinsic_pool[..], @mutable left_scratch[..]);
+    |test_support|::check_streaming_vs_buffered_digest(@mutable bufs.enc, syscall_header, @empty_intrinsic_pool[..], @mutable left_scratch[..]);
+    |test_support|::check_streaming_vs_buffered_digest(@mutable bufs.enc, provider_table_header, @empty_intrinsic_pool[..], @mutable left_scratch[..]);
+    |test_support|::check_streaming_vs_buffered_digest(@mutable bufs.enc, build_table_header, @empty_intrinsic_pool[..], @mutable left_scratch[..]);
 
-    assert_true(|mech|::compare_mechanism_headers(nf_plan, @empty_intr[..], nf_checked, @empty_intr[..]) == |auth_orch|::authority_compare_mechanism_identities_slices(
-        nf_plan,
-        @empty_intr[..],
-        nf_checked,
-        @empty_intr[..],
-        @mutable scratch_l[..],
-        @mutable scratch_r[..]
+    require_true(|mechanisms|::compare_mechanism_headers(foreign_plan_header, @empty_intrinsic_pool[..], foreign_checked_header, @empty_intrinsic_pool[..]) == |authority_orchestrator|::authority_compare_mechanism_identities_slices(
+        foreign_plan_header,
+        @empty_intrinsic_pool[..],
+        foreign_checked_header,
+        @empty_intrinsic_pool[..],
+        @mutable left_scratch[..],
+        @mutable right_scratch[..]
     ));
-    assert_true(|mech|::compare_mechanism_headers(tbl_prov, @empty_intr[..], tbl_build, @empty_intr[..]) == |auth_orch|::authority_compare_mechanism_identities_slices(
-        tbl_prov,
-        @empty_intr[..],
-        tbl_build,
-        @empty_intr[..],
-        @mutable scratch_l[..],
-        @mutable scratch_r[..]
+    require_true(|mechanisms|::compare_mechanism_headers(provider_table_header, @empty_intrinsic_pool[..], build_table_header, @empty_intrinsic_pool[..]) == |authority_orchestrator|::authority_compare_mechanism_identities_slices(
+        provider_table_header,
+        @empty_intrinsic_pool[..],
+        build_table_header,
+        @empty_intrinsic_pool[..],
+        @mutable left_scratch[..],
+        @mutable right_scratch[..]
     ));
 
     // Full receipt review accepts a 200-byte intrinsic payload leaf (> old 76/160-byte caps).
     let text_pool: [u8; 14] = "MachineControl";
-    let spans: [|rcpt|::IdentitySpan; 1] = [|rcpt|::IdentitySpan { start: 0u64, end: 14u64 }];
-    let no_displacement: |auth|::OptDisposition = |auth|::OptDisposition { some: false, disposition: |auth|::disposition_empty() };
-    mutable big_leaf: [|rcpt|::TerminalAuthorityClosureLeaf; 1] = [|rcpt|::TerminalAuthorityClosureLeaf { custody: |rcpt|::custody_program_root(1u32), mechanism: header_intr, intrinsic_span: |rcpt|::IdentitySpan { start: 0u64, end: 200u64 }, origin: |rcpt|::origin_checked_terminator(1u64, 7u64), exercised: no_displacement, permitted: no_displacement }];
-    let closure: [u8; 32] = empty_selected_provider_closure_digest(@mutable bufs.enc);
-    let phys_pol: |rcpt|::TerminalAuthorityPolicyIdentity = |rcpt|::TerminalAuthorityPolicyIdentity { version: 1u32, commitment: fill_digest32(5u8) };
-    let no_perm: |rcpt|::OptPermissionPolicy = |rcpt|::OptPermissionPolicy {
-        some: false,
-        policy: |rcpt|::TerminalAuthorityPermissionPolicyIdentity { version: 0u32, commitment: |mech|::zero_digest32() }
-    };
-    let big_result: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+    let spans: [|receipt|::IdentitySpan; 1] = [|receipt|::IdentitySpan { start: 0u64, end: 14u64 }];
+    let no_disposition: |authority_records|::OptDisposition = |test_support|::absent_disposition();
+    mutable large_intrinsic_leaf: [|receipt|::TerminalAuthorityClosureLeaf; 1] = [|test_support|::make_closure_leaf(|receipt|::custody_program_root(1u32), intrinsic_header, |receipt|::IdentitySpan { start: 0u64, end: 200u64 }, |receipt|::origin_checked_terminator(1u64, 7u64), no_disposition, no_disposition)];
+    let closure_digest: [u8; 32] = |test_support|::empty_selected_provider_closure_digest(@mutable bufs.enc);
+    let large_review: |receipt|::ReviewReceiptResult = |test_support|::review_closure_leaves_case(
         @mutable bufs.enc,
-        fill_digest32(3u8),
         |target_profile|::target_linux_x64(),
-        closure,
-        phys_pol,
-        no_perm,
-        @mutable big_leaf[..],
+        closure_digest,
+        |test_support|::absent_permission_policy(),
+        @mutable large_intrinsic_leaf[..],
         @spans[..],
         @text_pool[..],
-        @intr_a[..]
+        @primary_intrinsic[..]
     );
-    assert_true(big_result.error == |rcpt|::REVIEW_ERR_OK && !|mech|::digest32_eq(@big_result.identity, @|mech|::zero_digest32()));
+    require_true(large_review.error == |receipt|::REVIEW_ERR_OK && !|mechanisms|::digest32_eq(@large_review.identity, @|mechanisms|::zero_digest32()));
 
     // 3. Negative twins: invalid kind, invalid sub_kind, and invalid target profile fail closed on both encode and stream.
-    mutable bad_header: |mech|::TerminalMechanismHeader = nf_plan;
-    bad_header.sub_kind = 9u8;
-    assert_true(!|auth_orch|::authority_encode_mechanism_identity_into(bad_header, @empty_intr[..], @mutable scratch_l[..]).ok);
-    assert_true(!|auth_orch|::authority_encode_mechanism_to_digest_slices(@mutable bufs.enc, bad_header, @empty_intr[..]));
+    mutable bad_sub_kind_header: |mechanisms|::TerminalMechanismHeader = foreign_plan_header;
+    bad_sub_kind_header.sub_kind = 9u8;
+    require_true(!|authority_orchestrator|::authority_encode_mechanism_identity_into(bad_sub_kind_header, @empty_intrinsic_pool[..], @mutable left_scratch[..]).ok);
+    require_true(!|authority_orchestrator|::authority_encode_mechanism_to_digest_slices(@mutable bufs.enc, bad_sub_kind_header, @empty_intrinsic_pool[..]));
 
-    mutable bad_kind: |mech|::TerminalMechanismHeader = header_intr;
-    bad_kind.kind = 99u8;
-    assert_true(!|auth_orch|::authority_encode_mechanism_identity_into(bad_kind, @empty_intr[..], @mutable scratch_l[..]).ok);
-    assert_true(!|auth_orch|::authority_encode_mechanism_to_digest_slices(@mutable bufs.enc, bad_kind, @empty_intr[..]));
-}
-
-machine empty_cfg_op(
-) -> |pphr|::CfgHandleOp {
-    |pphr|::CfgHandleOp {
-        op_id: 0u64,
-        kind: |pphr|::CFG_OP_NOOP,
-        result_id: |pphr|::CFG_NO_VALUE,
-        result_bits: 0u16,
-        left_id: |pphr|::CFG_NO_VALUE,
-        left_bits: 0u16,
-        right_id: |pphr|::CFG_NO_VALUE,
-        boundary_id: 0u64,
-        handle_kind: |pphr|::HANDLE_KIND_POSIX,
-        has_flags_value: false,
-        flags_value_id: |pphr|::CFG_NO_VALUE,
-        structural_arg_count: 0u64,
-        scalar_arg_count: 0u64,
-        const_is_signed: false,
-        const_u64: 0u64,
-        const_i64: 0i64,
-        const_bool: false,
-        extra_arg_id: |pphr|::CFG_NO_VALUE
-    }
-}
-
-machine cfg_const_signed(
-    operation_id: u64,
-    result_id: u64,
-    value: i64
-) -> |pphr|::CfgHandleOp {
-    mutable operation: |pphr|::CfgHandleOp = empty_cfg_op();
-    operation.op_id = operation_id;
-    operation.kind = |pphr|::CFG_OP_CONST_INT;
-    operation.result_id = result_id;
-    operation.result_bits = 32u16;
-    operation.const_is_signed = true;
-    operation.const_i64 = value;
-    operation
-}
-
-machine cfg_const_unsigned(
-    operation_id: u64,
-    result_id: u64,
-    bits: u16,
-    value: u64
-) -> |pphr|::CfgHandleOp {
-    mutable operation: |pphr|::CfgHandleOp = empty_cfg_op();
-    operation.op_id = operation_id;
-    operation.kind = |pphr|::CFG_OP_CONST_INT;
-    operation.result_id = result_id;
-    operation.result_bits = bits;
-    operation.const_is_signed = false;
-    operation.const_u64 = value;
-    operation
-}
-
-machine cfg_acquire(
-    operation_id: u64,
-    result_id: u64,
-    handle_kind: u8,
-    has_flags: bool8,
-    flags_id: u64
-) -> |pphr|::CfgHandleOp {
-    mutable operation: |pphr|::CfgHandleOp = empty_cfg_op();
-    operation.op_id = operation_id;
-    operation.kind = |pphr|::CFG_OP_ACQUIRE;
-    operation.result_id = result_id;
-    operation.result_bits = match handle_kind == |pphr|::HANDLE_KIND_WINDOWS_RAW {
-        true -> 64u16,
-        false -> 32u16
-    };
-    operation.handle_kind = handle_kind;
-    operation.has_flags_value = has_flags;
-    operation.flags_value_id = flags_id;
-    operation
-}
-
-machine cfg_release(
-    operation_id: u64,
-    boundary_id: u64,
-    handle_id: u64
-) -> |pphr|::CfgHandleOp {
-    mutable operation: |pphr|::CfgHandleOp = empty_cfg_op();
-    operation.op_id = operation_id;
-    operation.kind = |pphr|::CFG_OP_RELEASE;
-    operation.boundary_id = boundary_id;
-    operation.left_id = handle_id;
-    operation.scalar_arg_count = 1u64;
-    operation
-}
-
-machine cfg_cmp(
-    operation_id: u64,
-    kind: u8,
-    result_id: u64,
-    left_id: u64,
-    right_id: u64
-) -> |pphr|::CfgHandleOp {
-    mutable operation: |pphr|::CfgHandleOp = empty_cfg_op();
-    operation.op_id = operation_id;
-    operation.kind = kind;
-    operation.result_id = result_id;
-    operation.left_id = left_id;
-    operation.right_id = right_id;
-    operation
-}
-
-machine run_cfg_verify(
-    blocks: @[|pphr|::CfgHandleBlock],
-    operations: @[|pphr|::CfgHandleOp],
-    target_release_boundary: u64,
-    value_count: u64
-) -> |pphr|::CfgVerifyResult {
-    mutable acq_metadata: [|pphr|::AcquireSiteInfo; 8];
-    mutable block_visited: [bool8; 16];
-    mutable block_handles: [|pphr|::HandleState; 128];
-    mutable block_bits: [u64; 256];
-    mutable block_bools: [u8; 256];
-    mutable worklist: [u64; 320];
-    mutable release_seen: [bool8; 32];
-    mutable current_handles: [|pphr|::HandleState; 8];
-    mutable current_bits: [u64; 16];
-    mutable current_bools: [u8; 16];
-    mutable edge_handles: [|pphr|::HandleState; 8];
-    mutable edge_bits: [u64; 16];
-    mutable edge_bools: [u8; 16];
-    |pphr|::verify_cfg_file_handle_releases(
-        blocks,
-        operations,
-        0u64,
-        target_release_boundary,
-        value_count,
-        @mutable acq_metadata[..],
-        @mutable block_visited[..],
-        @mutable block_handles[..],
-        @mutable block_bits[..],
-        @mutable block_bools[..],
-        @mutable worklist[..],
-        @mutable release_seen[..],
-        @mutable current_handles[..],
-        @mutable current_bits[..],
-        @mutable current_bools[..],
-        @mutable edge_handles[..],
-        @mutable edge_bits[..],
-        @mutable edge_bools[..]
-    )
+    mutable bad_kind_header: |mechanisms|::TerminalMechanismHeader = intrinsic_header;
+    bad_kind_header.kind = 99u8;
+    require_true(!|authority_orchestrator|::authority_encode_mechanism_identity_into(bad_kind_header, @empty_intrinsic_pool[..], @mutable left_scratch[..]).ok);
+    require_true(!|authority_orchestrator|::authority_encode_mechanism_to_digest_slices(@mutable bufs.enc, bad_kind_header, @empty_intrinsic_pool[..]));
 }
 
 public machine test_handle_release_kinds_and_preserving(
@@ -1705,50 +1277,74 @@ public machine test_handle_release_kinds_and_preserving(
     satisfies AuthorityTests::run
     crashes? Trap
 {
-    let dig_a: [u8; 32] = fill_digest32(9u8);
-    let dig_b: [u8; 32] = fill_digest32(4u8);
-    let dig_c: [u8; 32] = fill_digest32(5u8);
-    let zero_dig: [u8; 32] = |mech|::zero_digest32();
+    let contract_digest: [u8; 32] = |test_support|::make_digest32(9u8);
+    let locator_digest: [u8; 32] = |test_support|::make_digest32(4u8);
+    let plan_digest: [u8; 32] = |test_support|::make_digest32(5u8);
+    let zero_digest: [u8; 32] = |mechanisms|::zero_digest32();
 
     // Release mechanism recognition across Linux, macOS/iOS, and Windows (positive + negative).
-    let lin_x64_close: |mech|::TerminalMechanismHeader = |mech|::mechanism_syscall(|target_profile|::PROFILE_LINUX_X64, 3u32, dig_a);
-    let lin_arm_close: |mech|::TerminalMechanismHeader = |mech|::mechanism_syscall(|target_profile|::PROFILE_LINUX_ARM64, 57u32, dig_a);
-    let lin_x64_wrong: |mech|::TerminalMechanismHeader = |mech|::mechanism_syscall(|target_profile|::PROFILE_LINUX_X64, 57u32, dig_a);
-    let lin_zero_contract: |mech|::TerminalMechanismHeader = |mech|::mechanism_syscall(|target_profile|::PROFILE_LINUX_X64, 3u32, zero_dig);
-    assert_true(|pphr|::release_kind_for_mechanism(lin_x64_close, |pphr|::HANDLE_EFFECT_NONE) == |pphr|::RELEASE_KIND_LINUX_SYSCALL_CLOSE);
-    assert_true(|pphr|::release_kind_for_mechanism(lin_arm_close, |pphr|::HANDLE_EFFECT_NONE) == |pphr|::RELEASE_KIND_LINUX_SYSCALL_CLOSE);
-    assert_true(|pphr|::release_kind_for_mechanism(lin_x64_wrong, |pphr|::HANDLE_EFFECT_NONE) == |pphr|::RELEASE_KIND_NONE);
-    assert_true(|pphr|::release_kind_for_mechanism(lin_zero_contract, |pphr|::HANDLE_EFFECT_NONE) == |pphr|::RELEASE_KIND_NONE);
+    let linux_x64_close: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_syscall(|target_profile|::PROFILE_LINUX_X64, 3u32, contract_digest);
+    let linux_arm_close: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_syscall(|target_profile|::PROFILE_LINUX_ARM64, 57u32, contract_digest);
+    let linux_x64_wrong: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_syscall(|target_profile|::PROFILE_LINUX_X64, 57u32, contract_digest);
+    let linux_zero_contract: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_syscall(|target_profile|::PROFILE_LINUX_X64, 3u32, zero_digest);
+    require_true(|handle_release|::release_kind_for_mechanism(linux_x64_close, |handle_release|::HANDLE_EFFECT_NONE) == |handle_release|::RELEASE_KIND_LINUX_SYSCALL_CLOSE);
+    require_true(|handle_release|::release_kind_for_mechanism(linux_arm_close, |handle_release|::HANDLE_EFFECT_NONE) == |handle_release|::RELEASE_KIND_LINUX_SYSCALL_CLOSE);
+    require_true(|handle_release|::release_kind_for_mechanism(linux_x64_wrong, |handle_release|::HANDLE_EFFECT_NONE) == |handle_release|::RELEASE_KIND_NONE);
+    require_true(|handle_release|::release_kind_for_mechanism(linux_zero_contract, |handle_release|::HANDLE_EFFECT_NONE) == |handle_release|::RELEASE_KIND_NONE);
 
-    let mac_close: |mech|::TerminalMechanismHeader = |mech|::mechanism_normalized_foreign(|target_profile|::PROFILE_MACOS_ARM64, dig_b, dig_c);
-    let ios_close: |mech|::TerminalMechanismHeader = |mech|::mechanism_normalized_foreign(|target_profile|::PROFILE_IOS_ARM64, dig_b, dig_c);
-    let ios_sim_close: |mech|::TerminalMechanismHeader = |mech|::mechanism_normalized_foreign(|target_profile|::PROFILE_IOS_ARM64_SIMULATOR, dig_b, dig_c);
-    let mac_x64_close: |mech|::TerminalMechanismHeader = |mech|::mechanism_normalized_foreign(|target_profile|::PROFILE_MACOS_X64, dig_b, dig_c);
-    let mac_checked: |mech|::TerminalMechanismHeader = |mech|::mechanism_with_checked_argument_contract(mac_close, dig_a);
-    assert_true(|pphr|::release_kind_for_mechanism(mac_close, |pphr|::HANDLE_EFFECT_RELEASE) == |pphr|::RELEASE_KIND_DARWIN_LIBSYSTEM_CLOSE);
-    assert_true(|pphr|::release_kind_for_mechanism(ios_close, |pphr|::HANDLE_EFFECT_RELEASE) == |pphr|::RELEASE_KIND_DARWIN_LIBSYSTEM_CLOSE);
-    assert_true(|pphr|::release_kind_for_mechanism(ios_sim_close, |pphr|::HANDLE_EFFECT_RELEASE) == |pphr|::RELEASE_KIND_DARWIN_LIBSYSTEM_CLOSE);
-    assert_true(|pphr|::release_kind_for_mechanism(mac_x64_close, |pphr|::HANDLE_EFFECT_RELEASE) == |pphr|::RELEASE_KIND_DARWIN_LIBSYSTEM_CLOSE);
-    assert_true(|pphr|::release_kind_for_mechanism(mac_checked, |pphr|::HANDLE_EFFECT_RELEASE) == |pphr|::RELEASE_KIND_NONE);
-    assert_true(|pphr|::release_kind_for_mechanism(mac_close, |pphr|::HANDLE_EFFECT_PRESERVE) == |pphr|::RELEASE_KIND_NONE);
+    let macos_arm_close: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_normalized_foreign(
+        |target_profile|::PROFILE_MACOS_ARM64,
+        locator_digest,
+        plan_digest
+    );
+    let ios_arm_close: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_normalized_foreign(
+        |target_profile|::PROFILE_IOS_ARM64,
+        locator_digest,
+        plan_digest
+    );
+    let ios_sim_close: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_normalized_foreign(
+        |target_profile|::PROFILE_IOS_ARM64_SIMULATOR,
+        locator_digest,
+        plan_digest
+    );
+    let macos_x64_close: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_normalized_foreign(
+        |target_profile|::PROFILE_MACOS_X64,
+        locator_digest,
+        plan_digest
+    );
+    let macos_checked_close: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_with_checked_argument_contract(macos_arm_close, contract_digest);
+    require_true(|handle_release|::release_kind_for_mechanism(macos_arm_close, |handle_release|::HANDLE_EFFECT_RELEASE) == |handle_release|::RELEASE_KIND_DARWIN_LIBSYSTEM_CLOSE);
+    require_true(|handle_release|::release_kind_for_mechanism(ios_arm_close, |handle_release|::HANDLE_EFFECT_RELEASE) == |handle_release|::RELEASE_KIND_DARWIN_LIBSYSTEM_CLOSE);
+    require_true(|handle_release|::release_kind_for_mechanism(ios_sim_close, |handle_release|::HANDLE_EFFECT_RELEASE) == |handle_release|::RELEASE_KIND_DARWIN_LIBSYSTEM_CLOSE);
+    require_true(|handle_release|::release_kind_for_mechanism(macos_x64_close, |handle_release|::HANDLE_EFFECT_RELEASE) == |handle_release|::RELEASE_KIND_DARWIN_LIBSYSTEM_CLOSE);
+    require_true(|handle_release|::release_kind_for_mechanism(macos_checked_close, |handle_release|::HANDLE_EFFECT_RELEASE) == |handle_release|::RELEASE_KIND_NONE);
+    require_true(|handle_release|::release_kind_for_mechanism(macos_arm_close, |handle_release|::HANDLE_EFFECT_PRESERVE) == |handle_release|::RELEASE_KIND_NONE);
 
-    let win_x64_close: |mech|::TerminalMechanismHeader = |mech|::mechanism_normalized_foreign(|target_profile|::PROFILE_WINDOWS_X64, dig_b, dig_c);
-    let win_arm_close: |mech|::TerminalMechanismHeader = |mech|::mechanism_normalized_foreign(|target_profile|::PROFILE_WINDOWS_ARM64, dig_b, dig_c);
-    assert_true(|pphr|::release_kind_for_mechanism(win_x64_close, |pphr|::HANDLE_EFFECT_RELEASE) == |pphr|::RELEASE_KIND_WINDOWS_CLOSE_HANDLE);
-    assert_true(|pphr|::release_kind_for_mechanism(win_arm_close, |pphr|::HANDLE_EFFECT_RELEASE) == |pphr|::RELEASE_KIND_WINDOWS_CLOSE_HANDLE);
-    assert_true(|pphr|::release_kind_for_mechanism(win_x64_close, |pphr|::HANDLE_EFFECT_NONE) == |pphr|::RELEASE_KIND_NONE);
+    let windows_x64_close: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_normalized_foreign(
+        |target_profile|::PROFILE_WINDOWS_X64,
+        locator_digest,
+        plan_digest
+    );
+    let windows_arm_close: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_normalized_foreign(
+        |target_profile|::PROFILE_WINDOWS_ARM64,
+        locator_digest,
+        plan_digest
+    );
+    require_true(|handle_release|::release_kind_for_mechanism(windows_x64_close, |handle_release|::HANDLE_EFFECT_RELEASE) == |handle_release|::RELEASE_KIND_WINDOWS_CLOSE_HANDLE);
+    require_true(|handle_release|::release_kind_for_mechanism(windows_arm_close, |handle_release|::HANDLE_EFFECT_RELEASE) == |handle_release|::RELEASE_KIND_WINDOWS_CLOSE_HANDLE);
+    require_true(|handle_release|::release_kind_for_mechanism(windows_x64_close, |handle_release|::HANDLE_EFFECT_NONE) == |handle_release|::RELEASE_KIND_NONE);
 
     // Linux preserving syscall allowlist excludes dup, close, openat, and fchownat.
-    assert_true(|pphr|::is_linux_preserving_syscall(|target_profile|::PROFILE_LINUX_X64, 5u32));
-    assert_true(|pphr|::is_linux_preserving_syscall(|target_profile|::PROFILE_LINUX_X64, 0u32));
-    assert_true(|pphr|::is_linux_preserving_syscall(|target_profile|::PROFILE_LINUX_X64, 1u32));
-    assert_true(|pphr|::is_linux_preserving_syscall(|target_profile|::PROFILE_LINUX_ARM64, 80u32));
-    assert_true(|pphr|::is_linux_preserving_syscall(|target_profile|::PROFILE_LINUX_ARM64, 55u32));
-    assert_true(!|pphr|::is_linux_preserving_syscall(|target_profile|::PROFILE_LINUX_X64, 32u32));
-    assert_true(!|pphr|::is_linux_preserving_syscall(|target_profile|::PROFILE_LINUX_ARM64, 23u32));
-    assert_true(!|pphr|::is_linux_preserving_syscall(|target_profile|::PROFILE_LINUX_ARM64, 54u32));
-    assert_true(!|pphr|::is_linux_preserving_syscall(|target_profile|::PROFILE_LINUX_X64, 3u32));
-    assert_true(!|pphr|::is_linux_preserving_syscall(|target_profile|::PROFILE_LINUX_X64, 257u32));
+    require_true(|handle_release|::is_linux_preserving_syscall(|target_profile|::PROFILE_LINUX_X64, 5u32));
+    require_true(|handle_release|::is_linux_preserving_syscall(|target_profile|::PROFILE_LINUX_X64, 0u32));
+    require_true(|handle_release|::is_linux_preserving_syscall(|target_profile|::PROFILE_LINUX_X64, 1u32));
+    require_true(|handle_release|::is_linux_preserving_syscall(|target_profile|::PROFILE_LINUX_ARM64, 80u32));
+    require_true(|handle_release|::is_linux_preserving_syscall(|target_profile|::PROFILE_LINUX_ARM64, 55u32));
+    require_true(!|handle_release|::is_linux_preserving_syscall(|target_profile|::PROFILE_LINUX_X64, 32u32));
+    require_true(!|handle_release|::is_linux_preserving_syscall(|target_profile|::PROFILE_LINUX_ARM64, 23u32));
+    require_true(!|handle_release|::is_linux_preserving_syscall(|target_profile|::PROFILE_LINUX_ARM64, 54u32));
+    require_true(!|handle_release|::is_linux_preserving_syscall(|target_profile|::PROFILE_LINUX_X64, 3u32));
+    require_true(!|handle_release|::is_linux_preserving_syscall(|target_profile|::PROFILE_LINUX_X64, 257u32));
 }
 
 public machine test_handle_release_declarations_and_mechanisms(
@@ -1757,139 +1353,135 @@ public machine test_handle_release_declarations_and_mechanisms(
     satisfies AuthorityTests::run
     crashes? Trap
 {
-    let dig_a: [u8; 32] = fill_digest32(9u8);
-    let dig_b: [u8; 32] = fill_digest32(4u8);
-    let dig_c: [u8; 32] = fill_digest32(5u8);
-    let lin_x64_close: |mech|::TerminalMechanismHeader = |mech|::mechanism_syscall(|target_profile|::PROFILE_LINUX_X64, 3u32, dig_a);
-    let mac_close: |mech|::TerminalMechanismHeader = |mech|::mechanism_normalized_foreign(|target_profile|::PROFILE_MACOS_ARM64, dig_b, dig_c);
-    let win_x64_close: |mech|::TerminalMechanismHeader = |mech|::mechanism_normalized_foreign(|target_profile|::PROFILE_WINDOWS_X64, dig_b, dig_c);
+    let contract_digest: [u8; 32] = |test_support|::make_digest32(9u8);
+    let locator_digest: [u8; 32] = |test_support|::make_digest32(4u8);
+    let plan_digest: [u8; 32] = |test_support|::make_digest32(5u8);
+    let linux_x64_close: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_syscall(|target_profile|::PROFILE_LINUX_X64, 3u32, contract_digest);
+    let macos_close: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_normalized_foreign(
+        |target_profile|::PROFILE_MACOS_ARM64,
+        locator_digest,
+        plan_digest
+    );
+    let windows_x64_close: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_normalized_foreign(
+        |target_profile|::PROFILE_WINDOWS_X64,
+        locator_digest,
+        plan_digest
+    );
 
     // Declaration + foreign plan + ABI admission checks.
-    let posix_declaration: |pphr|::HandleBoundaryDecl = |pphr|::HandleBoundaryDecl {
-        boundary_id: 10u64,
-        scalar_param_count: 1u64,
-        structural_param_count: 0u64,
-        first_param_is_scalar: true,
-        handle_is_address: false,
-        handle_sign: |pphr|::INT_SIGN_SIGNED,
-        handle_bits: 32u16,
-        completion_kind: |pphr|::BOUNDARY_COMPLETION_NORMAL,
-        result_kind: |pphr|::RESULT_KIND_SCALAR,
-        result_is_address: false,
-        result_sign: |pphr|::INT_SIGN_SIGNED,
-        result_bits: 32u16,
-        param_order_count: 1u64,
-        param_order_slot5_is_scalar: false,
-        flags_param_present: false,
-        flags_scalar_index: 0u64,
-        flags_is_address: false,
-        flags_bits: 0u16
-    };
-    let darwin_settlement: |pphr|::HandleForeignSettlement = |pphr|::HandleForeignSettlement {
-        boundary_id: 10u64,
-        realization_kind: |pphr|::SETTLEMENT_KIND_NORMALIZED_FOREIGN,
-        has_foreign_locator: true,
-        locator_identity: dig_b,
-        entry_plan_commitment: dig_c,
-        entry_plan_abi: |pphr|::HANDLE_ABI_DARWIN_AAPCS64,
-        entry_plan_matches_signature: true
-    };
-    assert_true(|pphr|::admits_declaration(|pphr|::RELEASE_KIND_LINUX_SYSCALL_CLOSE, posix_declaration, lin_x64_close, darwin_settlement));
-    assert_true(|pphr|::admits_declaration(|pphr|::RELEASE_KIND_DARWIN_LIBSYSTEM_CLOSE, posix_declaration, mac_close, darwin_settlement));
-    mutable bad_abi_settlement: |pphr|::HandleForeignSettlement = darwin_settlement;
-    bad_abi_settlement.entry_plan_abi = |pphr|::HANDLE_ABI_SYSTEMV_AMD64;
-    assert_true(!|pphr|::admits_declaration(|pphr|::RELEASE_KIND_DARWIN_LIBSYSTEM_CLOSE, posix_declaration, mac_close, bad_abi_settlement));
-    mutable bad_sig_declaration: |pphr|::HandleBoundaryDecl = posix_declaration;
-    bad_sig_declaration.handle_bits = 64u16;
-    assert_true(!|pphr|::admits_declaration(|pphr|::RELEASE_KIND_LINUX_SYSCALL_CLOSE, bad_sig_declaration, lin_x64_close, darwin_settlement));
+    let posix_declaration: |handle_release|::HandleBoundaryDecl = |test_support|::make_handle_boundary_declaration(
+        10u64,
+        |handle_release|::INT_SIGN_SIGNED,
+        32u16,
+        |handle_release|::INT_SIGN_SIGNED,
+        32u16
+    );
+    let darwin_settlement: |handle_release|::HandleForeignSettlement = |test_support|::make_handle_foreign_settlement(
+        10u64,
+        locator_digest,
+        plan_digest,
+        |handle_release|::HANDLE_ABI_DARWIN_AAPCS64
+    );
+    require_true(|handle_release|::admits_declaration(|handle_release|::RELEASE_KIND_LINUX_SYSCALL_CLOSE, posix_declaration, linux_x64_close, darwin_settlement));
+    require_true(|handle_release|::admits_declaration(|handle_release|::RELEASE_KIND_DARWIN_LIBSYSTEM_CLOSE, posix_declaration, macos_close, darwin_settlement));
+    mutable bad_abi_settlement: |handle_release|::HandleForeignSettlement = darwin_settlement;
+    bad_abi_settlement.entry_plan_abi = |handle_release|::HANDLE_ABI_SYSTEMV_AMD64;
+    require_true(!|handle_release|::admits_declaration(
+        |handle_release|::RELEASE_KIND_DARWIN_LIBSYSTEM_CLOSE,
+        posix_declaration,
+        macos_close,
+        bad_abi_settlement
+    ));
+    mutable bad_signature_declaration: |handle_release|::HandleBoundaryDecl = posix_declaration;
+    bad_signature_declaration.handle_bits = 64u16;
+    require_true(!|handle_release|::admits_declaration(
+        |handle_release|::RELEASE_KIND_LINUX_SYSCALL_CLOSE,
+        bad_signature_declaration,
+        linux_x64_close,
+        darwin_settlement
+    ));
 
     // Windows declaration + foreign plan admission.
-    let win_declaration: |pphr|::HandleBoundaryDecl = |pphr|::HandleBoundaryDecl {
-        boundary_id: 20u64,
-        scalar_param_count: 1u64,
-        structural_param_count: 0u64,
-        first_param_is_scalar: true,
-        handle_is_address: false,
-        handle_sign: |pphr|::INT_SIGN_UNSIGNED,
-        handle_bits: 64u16,
-        completion_kind: |pphr|::BOUNDARY_COMPLETION_NORMAL,
-        result_kind: |pphr|::RESULT_KIND_SCALAR,
-        result_is_address: false,
-        result_sign: |pphr|::INT_SIGN_UNSIGNED,
-        result_bits: 32u16,
-        param_order_count: 1u64,
-        param_order_slot5_is_scalar: false,
-        flags_param_present: false,
-        flags_scalar_index: 0u64,
-        flags_is_address: false,
-        flags_bits: 0u16
-    };
-    let win_settlement: |pphr|::HandleForeignSettlement = |pphr|::HandleForeignSettlement {
-        boundary_id: 20u64,
-        realization_kind: |pphr|::SETTLEMENT_KIND_NORMALIZED_FOREIGN,
-        has_foreign_locator: true,
-        locator_identity: dig_b,
-        entry_plan_commitment: dig_c,
-        entry_plan_abi: |pphr|::HANDLE_ABI_MICROSOFT_X64,
-        entry_plan_matches_signature: true
-    };
-    assert_true(|pphr|::admits_declaration(|pphr|::RELEASE_KIND_WINDOWS_CLOSE_HANDLE, win_declaration, win_x64_close, win_settlement));
-    mutable bad_location_settlement: |pphr|::HandleForeignSettlement = win_settlement;
-    bad_location_settlement.locator_identity = dig_a;
-    assert_true(!|pphr|::admits_declaration(|pphr|::RELEASE_KIND_WINDOWS_CLOSE_HANDLE, win_declaration, win_x64_close, bad_location_settlement));
+    let windows_declaration: |handle_release|::HandleBoundaryDecl = |test_support|::make_handle_boundary_declaration(
+        20u64,
+        |handle_release|::INT_SIGN_UNSIGNED,
+        64u16,
+        |handle_release|::INT_SIGN_UNSIGNED,
+        32u16
+    );
+    let windows_settlement: |handle_release|::HandleForeignSettlement = |test_support|::make_handle_foreign_settlement(
+        20u64,
+        locator_digest,
+        plan_digest,
+        |handle_release|::HANDLE_ABI_MICROSOFT_X64
+    );
+    require_true(|handle_release|::admits_declaration(
+        |handle_release|::RELEASE_KIND_WINDOWS_CLOSE_HANDLE,
+        windows_declaration,
+        windows_x64_close,
+        windows_settlement
+    ));
+    mutable bad_locator_settlement: |handle_release|::HandleForeignSettlement = windows_settlement;
+    bad_locator_settlement.locator_identity = contract_digest;
+    require_true(!|handle_release|::admits_declaration(
+        |handle_release|::RELEASE_KIND_WINDOWS_CLOSE_HANDLE,
+        windows_declaration,
+        windows_x64_close,
+        bad_locator_settlement
+    ));
 
     // Target mechanism collection keeps first entry on duplicate boundary_id and sorts for binary search.
-    let lin_openat: |mech|::TerminalMechanismHeader = |mech|::mechanism_syscall(|target_profile|::PROFILE_LINUX_X64, 257u32, dig_a);
-    let lin_fstat: |mech|::TerminalMechanismHeader = |mech|::mechanism_syscall(|target_profile|::PROFILE_LINUX_X64, 5u32, dig_a);
-    let lin_dup: |mech|::TerminalMechanismHeader = |mech|::mechanism_syscall(|target_profile|::PROFILE_LINUX_X64, 32u32, dig_a);
-    let mech_rows: [|pphr|::MechanismAdmissionRow; 4] = [
-        |pphr|::MechanismAdmissionRow {
+    let linux_openat: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_syscall(|target_profile|::PROFILE_LINUX_X64, 257u32, contract_digest);
+    let linux_fstat: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_syscall(|target_profile|::PROFILE_LINUX_X64, 5u32, contract_digest);
+    let linux_dup: |mechanisms|::TerminalMechanismHeader = |mechanisms|::mechanism_syscall(|target_profile|::PROFILE_LINUX_X64, 32u32, contract_digest);
+    let mechanism_rows: [|handle_release|::MechanismAdmissionRow; 4] = [
+        |handle_release|::MechanismAdmissionRow {
             boundary_id: 9u64,
-            mechanism: lin_openat,
-            host_handle_effect: |pphr|::HANDLE_EFFECT_NONE,
+            mechanism: linux_openat,
+            host_handle_effect: |handle_release|::HANDLE_EFFECT_NONE,
             declaration: posix_declaration
         },
-        |pphr|::MechanismAdmissionRow {
+        |handle_release|::MechanismAdmissionRow {
             boundary_id: 5u64,
-            mechanism: lin_fstat,
-            host_handle_effect: |pphr|::HANDLE_EFFECT_NONE,
+            mechanism: linux_fstat,
+            host_handle_effect: |handle_release|::HANDLE_EFFECT_NONE,
             declaration: posix_declaration
         },
-        |pphr|::MechanismAdmissionRow {
+        |handle_release|::MechanismAdmissionRow {
             boundary_id: 5u64,
-            mechanism: lin_openat,
-            host_handle_effect: |pphr|::HANDLE_EFFECT_NONE,
+            mechanism: linux_openat,
+            host_handle_effect: |handle_release|::HANDLE_EFFECT_NONE,
             declaration: posix_declaration
         },
-        |pphr|::MechanismAdmissionRow {
+        |handle_release|::MechanismAdmissionRow {
             boundary_id: 7u64,
-            mechanism: lin_dup,
-            host_handle_effect: |pphr|::HANDLE_EFFECT_NONE,
+            mechanism: linux_dup,
+            host_handle_effect: |handle_release|::HANDLE_EFFECT_NONE,
             declaration: posix_declaration
         }
     ];
-    mutable acqs_output: [|pphr|::TargetMechanismEntry; 4];
-    mutable preserving_mechanisms: [|pphr|::TargetMechanismEntry; 4];
-    let collected: |pphr|::MechanismCollectResult = |pphr|::collect_target_mechanisms_into(
+    mutable acquisitions_output: [|handle_release|::TargetMechanismEntry; 4];
+    mutable preserving_output: [|handle_release|::TargetMechanismEntry; 4];
+    let collected: |handle_release|::MechanismCollectResult = |handle_release|::collect_target_mechanisms_into(
         |target_profile|::PROFILE_LINUX_X64,
-        @mech_rows[..],
-        @mutable acqs_output[..],
-        @mutable preserving_mechanisms[..]
+        @mechanism_rows[..],
+        @mutable acquisitions_output[..],
+        @mutable preserving_output[..]
     );
-    assert_true(collected.status == |pphr|::MECH_COLLECT_OK && collected.acquisition_count == 2u64 && collected.preserving_count == 1u64);
-    let found_dup_acq: u64 = |pphr|::lookup_target_mechanism(@acqs_output[0u64..collected.acquisition_count], 5u64);
-    assert_true(found_dup_acq < collected.acquisition_count && acqs_output[found_dup_acq].row_index == 2u64);
-    assert_true(|pphr|::lookup_target_mechanism(@preserving_mechanisms[0u64..collected.preserving_count], 7u64) == collected.preserving_count);
+    require_true(collected.status == |handle_release|::MECH_COLLECT_OK && collected.acquisition_count == 2u64 && collected.preserving_count == 1u64);
+    let duplicate_acquisition_index: u64 = |handle_release|::lookup_target_mechanism(@acquisitions_output[0u64..collected.acquisition_count], 5u64);
+    require_true(duplicate_acquisition_index < collected.acquisition_count && acquisitions_output[duplicate_acquisition_index].row_index == 2u64);
+    require_true(|handle_release|::lookup_target_mechanism(@preserving_output[0u64..collected.preserving_count], 7u64) == collected.preserving_count);
 
     // Condition refinement helpers: lt / le / typed eq.
-    let pending: |pphr|::HandleState = |pphr|::handle_pending(2u64, false, false);
-    assert_true(|pphr|::refine_handle_lt(pending, |pphr|::HANDLE_KIND_POSIX, true, -1i64, true).tag == |pphr|::HANDLE_LIVE);
-    assert_true(|pphr|::refine_handle_lt(pending, |pphr|::HANDLE_KIND_POSIX, true, -1i64, false).tag == |pphr|::HANDLE_FAILED);
-    assert_true(|pphr|::refine_handle_lt(pending, |pphr|::HANDLE_KIND_WINDOWS_RAW, true, 0i64, true).tag == |pphr|::HANDLE_LIVE);
-    assert_true(|pphr|::refine_handle_le(pending, |pphr|::HANDLE_KIND_POSIX, true, 0i64, true).tag == |pphr|::HANDLE_LIVE);
-    assert_true(|pphr|::refine_handle_le(pending, |pphr|::HANDLE_KIND_POSIX, false, -1i64, true).tag == |pphr|::HANDLE_FAILED);
-    assert_true(|pphr|::refine_handle_equality_typed(pending, |pphr|::HANDLE_KIND_POSIX, true, false, true).tag == |pphr|::HANDLE_LIVE);
-    assert_true(|pphr|::refine_handle_lt(pending, 99u8, false, 0i64, false).tag == |pphr|::HANDLE_INVALID);
+    let pending_handle: |handle_release|::HandleState = |handle_release|::handle_pending(2u64, false, false);
+    require_true(|handle_release|::refine_handle_lt(pending_handle, |handle_release|::HANDLE_KIND_POSIX, true, -1i64, true).tag == |handle_release|::HANDLE_LIVE);
+    require_true(|handle_release|::refine_handle_lt(pending_handle, |handle_release|::HANDLE_KIND_POSIX, true, -1i64, false).tag == |handle_release|::HANDLE_FAILED);
+    require_true(|handle_release|::refine_handle_lt(pending_handle, |handle_release|::HANDLE_KIND_WINDOWS_RAW, true, 0i64, true).tag == |handle_release|::HANDLE_LIVE);
+    require_true(|handle_release|::refine_handle_le(pending_handle, |handle_release|::HANDLE_KIND_POSIX, true, 0i64, true).tag == |handle_release|::HANDLE_LIVE);
+    require_true(|handle_release|::refine_handle_le(pending_handle, |handle_release|::HANDLE_KIND_POSIX, false, -1i64, true).tag == |handle_release|::HANDLE_FAILED);
+    require_true(|handle_release|::refine_handle_equality_typed(pending_handle, |handle_release|::HANDLE_KIND_POSIX, true, false, true).tag == |handle_release|::HANDLE_LIVE);
+    require_true(|handle_release|::refine_handle_lt(pending_handle, 99u8, false, 0i64, false).tag == |handle_release|::HANDLE_INVALID);
 }
 
 public machine test_handle_release_cfg_verifier_positive(
@@ -1899,197 +1491,48 @@ public machine test_handle_release_cfg_verifier_positive(
     crashes? Trap
 {
     // 1. Positive POSIX CFG: acquire(v0) -> c_neg = (v0 < 0) -> fail_ret(-1) | preserve(v0) -> release(v0) -> ret unit.
-    let valid_posix_release_operations: [|pphr|::CfgHandleOp; 7] = [
-        cfg_const_signed(1u64, 1u64, 0i64),
-        cfg_acquire(2u64, 0u64, |pphr|::HANDLE_KIND_POSIX, false, |pphr|::CFG_NO_VALUE),
-        cfg_cmp(3u64, |pphr|::CFG_OP_INT_LT, 2u64, 0u64, 1u64),
-        |pphr|::CfgHandleOp {
-            kind: |pphr|::CFG_OP_PRESERVE,
-            op_id: 4u64,
-            left_id: 0u64,
-            result_id: |pphr|::CFG_NO_VALUE,
-            right_id: |pphr|::CFG_NO_VALUE,
-            flags_value_id: |pphr|::CFG_NO_VALUE,
-            extra_arg_id: |pphr|::CFG_NO_VALUE,
-            ..
-        },
-        cfg_release(5u64, 99u64, 0u64),
-        cfg_const_signed(6u64, 3u64, -1i64),
-        cfg_const_signed(7u64, 4u64, 0i64)
+    let valid_posix_operations: [|handle_release|::CfgHandleOp; 7] = [
+        |test_support|::cfg_const_signed(1u64, 1u64, 0i64),
+        |test_support|::cfg_acquire(2u64, 0u64, |handle_release|::HANDLE_KIND_POSIX, false, |handle_release|::CFG_NO_VALUE),
+        |test_support|::cfg_compare(3u64, |handle_release|::CFG_OP_INT_LT, 2u64, 0u64, 1u64),
+        |test_support|::cfg_preserve(4u64, 0u64),
+        |test_support|::cfg_release(5u64, 99u64, 0u64),
+        |test_support|::cfg_const_signed(6u64, 3u64, -1i64),
+        |test_support|::cfg_const_signed(7u64, 4u64, 0i64)
     ];
-    let valid_posix_release_blocks: [|pphr|::CfgHandleBlock; 3] = [
-        |pphr|::CfgHandleBlock {
-            block_id: 0u64,
-            op_start: 0u64,
-            op_count: 3u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_COND,
-            cond_or_ret_value: 2u64,
-            true_target: 1u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 2u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        },
-        |pphr|::CfgHandleBlock {
-            block_id: 1u64,
-            op_start: 5u64,
-            op_count: 1u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_RETURN,
-            cond_or_ret_value: 3u64,
-            true_target: 0u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 0u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        },
-        |pphr|::CfgHandleBlock {
-            block_id: 2u64,
-            op_start: 3u64,
-            op_count: 2u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_RETURN_UNIT,
-            cond_or_ret_value: |pphr|::CFG_NO_VALUE,
-            true_target: 0u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 0u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        }
+    let valid_posix_blocks: [|handle_release|::CfgHandleBlock; 3] = [
+        |test_support|::cfg_block_cond(0u64, 0u64, 3u64, 2u64, 1u64, 2u64),
+        |test_support|::cfg_block_return_value(1u64, 5u64, 1u64, 3u64),
+        |test_support|::cfg_block_return_unit(2u64, 3u64, 2u64)
     ];
-    let valid_posix_release_result: |pphr|::CfgVerifyResult = run_cfg_verify(@valid_posix_release_blocks[..], @valid_posix_release_operations[..], 99u64, 8u64);
-    assert_true(valid_posix_release_result.status == |pphr|::HVER_OK && valid_posix_release_result.verified_release_count == 1u64);
+    let valid_posix_result: |handle_release|::CfgVerifyResult = |test_support|::run_cfg_verify(
+        @valid_posix_blocks[..],
+        @valid_posix_operations[..],
+        99u64,
+        8u64
+    );
+    require_true(valid_posix_result.status == |handle_release|::HVER_OK && valid_posix_result.verified_release_count == 1u64);
 
     // 2. Positive Windows CFG: flags=0 (proves DELETE_ON_CLOSE clear) -> != 0 && != -1 -> CloseHandle -> return unit.
-    let valid_windows_release_operations: [|pphr|::CfgHandleOp; 7] = [
-        cfg_const_unsigned(1u64, 1u64, 32u16, 0u64),
-        cfg_const_unsigned(2u64, 2u64, 64u16, 0u64),
-        cfg_const_signed(3u64, 3u64, -1i64),
-        cfg_acquire(4u64, 0u64, |pphr|::HANDLE_KIND_WINDOWS_RAW, true, 1u64),
-        cfg_cmp(5u64, |pphr|::CFG_OP_INT_EQ, 4u64, 0u64, 2u64),
-        cfg_cmp(6u64, |pphr|::CFG_OP_INT_EQ, 5u64, 0u64, 3u64),
-        cfg_release(7u64, 77u64, 0u64)
-    ];
-    let windows_release_blocks: [|pphr|::CfgHandleBlock; 4] = [
-        |pphr|::CfgHandleBlock {
-            block_id: 0u64,
-            op_start: 0u64,
-            op_count: 5u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_COND,
-            cond_or_ret_value: 4u64,
-            true_target: 1u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 2u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        },
-        |pphr|::CfgHandleBlock {
-            block_id: 1u64,
-            op_start: 0u64,
-            op_count: 0u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_RETURN_UNIT,
-            cond_or_ret_value: |pphr|::CFG_NO_VALUE,
-            true_target: 0u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 0u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        },
-        |pphr|::CfgHandleBlock {
-            block_id: 2u64,
-            op_start: 5u64,
-            op_count: 1u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_COND,
-            cond_or_ret_value: 5u64,
-            true_target: 1u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 3u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        },
-        |pphr|::CfgHandleBlock {
-            block_id: 3u64,
-            op_start: 6u64,
-            op_count: 1u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_RETURN_UNIT,
-            cond_or_ret_value: |pphr|::CFG_NO_VALUE,
-            true_target: 0u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 0u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        }
-    ];
-    assert_true(run_cfg_verify(@windows_release_blocks[..], @valid_windows_release_operations[..], 77u64, 8u64).status == |pphr|::HVER_OK);
+    let valid_windows_operations: [|handle_release|::CfgHandleOp; 7] = |test_support|::make_windows_release_operations(0u64);
+    let windows_release_blocks: [|handle_release|::CfgHandleBlock; 4] = |test_support|::make_windows_release_blocks();
+    require_true(|test_support|::run_cfg_verify(@windows_release_blocks[..], @valid_windows_operations[..], 77u64, 8u64).status == |handle_release|::HVER_OK);
 
     // 3. Positive alias propagation: ScalarRepresentationView (v0 -> v5) + Jump block parameter (v5 -> v6) -> release(v6).
-    let position_alias_operations: [|pphr|::CfgHandleOp; 5] = [
-        cfg_const_signed(1u64, 1u64, -1i64),
-        cfg_acquire(2u64, 0u64, |pphr|::HANDLE_KIND_POSIX, false, |pphr|::CFG_NO_VALUE),
-        cfg_cmp(3u64, |pphr|::CFG_OP_INT_LT, 2u64, 1u64, 0u64),
-        |pphr|::CfgHandleOp {
-            kind: |pphr|::CFG_OP_VIEW,
-            op_id: 4u64,
-            result_id: 5u64,
-            result_bits: 32u16,
-            left_id: 0u64,
-            left_bits: 32u16,
-            right_id: |pphr|::CFG_NO_VALUE,
-            flags_value_id: |pphr|::CFG_NO_VALUE,
-            extra_arg_id: |pphr|::CFG_NO_VALUE,
-            ..
-        },
-        cfg_release(5u64, 99u64, 6u64)
+    let alias_operations: [|handle_release|::CfgHandleOp; 5] = [
+        |test_support|::cfg_const_signed(1u64, 1u64, -1i64),
+        |test_support|::cfg_acquire(2u64, 0u64, |handle_release|::HANDLE_KIND_POSIX, false, |handle_release|::CFG_NO_VALUE),
+        |test_support|::cfg_compare(3u64, |handle_release|::CFG_OP_INT_LT, 2u64, 1u64, 0u64),
+        |test_support|::cfg_view(4u64, 5u64, 0u64, 32u16),
+        |test_support|::cfg_release(5u64, 99u64, 6u64)
     ];
-    let position_alias_blocks: [|pphr|::CfgHandleBlock; 4] = [
-        |pphr|::CfgHandleBlock {
-            block_id: 0u64,
-            op_start: 0u64,
-            op_count: 3u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_COND,
-            cond_or_ret_value: 2u64,
-            true_target: 2u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 1u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        },
-        |pphr|::CfgHandleBlock {
-            block_id: 1u64,
-            op_start: 0u64,
-            op_count: 0u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_RETURN_UNIT,
-            cond_or_ret_value: |pphr|::CFG_NO_VALUE,
-            true_target: 0u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 0u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        },
-        |pphr|::CfgHandleBlock {
-            block_id: 2u64,
-            op_start: 3u64,
-            op_count: 1u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_JUMP,
-            cond_or_ret_value: |pphr|::CFG_NO_VALUE,
-            true_target: 3u64,
-            true_arg: 5u64,
-            false_target: 0u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        },
-        |pphr|::CfgHandleBlock {
-            block_id: 3u64,
-            op_start: 4u64,
-            op_count: 1u64,
-            param_id: 6u64,
-            term_kind: |pphr|::CFG_TERM_RETURN_UNIT,
-            cond_or_ret_value: |pphr|::CFG_NO_VALUE,
-            true_target: 0u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 0u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        }
+    let alias_blocks: [|handle_release|::CfgHandleBlock; 4] = [
+        |test_support|::cfg_block_cond(0u64, 0u64, 3u64, 2u64, 2u64, 1u64),
+        |test_support|::cfg_block_return_unit(1u64, 0u64, 0u64),
+        |test_support|::cfg_block_jump(2u64, 3u64, 1u64, 3u64, 5u64),
+        |test_support|::cfg_block_return_unit_with_param(3u64, 4u64, 1u64, 6u64)
     ];
-    assert_true(run_cfg_verify(@position_alias_blocks[..], @position_alias_operations[..], 99u64, 8u64).status == |pphr|::HVER_OK);
+    require_true(|test_support|::run_cfg_verify(@alias_blocks[..], @alias_operations[..], 99u64, 8u64).status == |handle_release|::HVER_OK);
 }
 
 public machine test_handle_release_cfg_verifier_negative(
@@ -2099,316 +1542,94 @@ public machine test_handle_release_cfg_verifier_negative(
     crashes? Trap
 {
     // 4. Negative: leaked handle on false path (branch-only release).
-    let neg_branch_operations: [|pphr|::CfgHandleOp; 5] = [
-        cfg_const_signed(1u64, 1u64, 0i64),
-        cfg_acquire(2u64, 0u64, |pphr|::HANDLE_KIND_POSIX, false, |pphr|::CFG_NO_VALUE),
-        cfg_cmp(3u64, |pphr|::CFG_OP_INT_LT, 2u64, 0u64, 1u64),
-        cfg_release(4u64, 99u64, 0u64),
-        |pphr|::CfgHandleOp {
-            kind: |pphr|::CFG_OP_CONST_BOOL,
-            op_id: 5u64,
-            result_id: 3u64,
-            const_bool: true,
-            left_id: |pphr|::CFG_NO_VALUE,
-            right_id: |pphr|::CFG_NO_VALUE,
-            flags_value_id: |pphr|::CFG_NO_VALUE,
-            extra_arg_id: |pphr|::CFG_NO_VALUE,
-            ..
-        }
+    let leaked_branch_operations: [|handle_release|::CfgHandleOp; 5] = [
+        |test_support|::cfg_const_signed(1u64, 1u64, 0i64),
+        |test_support|::cfg_acquire(2u64, 0u64, |handle_release|::HANDLE_KIND_POSIX, false, |handle_release|::CFG_NO_VALUE),
+        |test_support|::cfg_compare(3u64, |handle_release|::CFG_OP_INT_LT, 2u64, 0u64, 1u64),
+        |test_support|::cfg_release(4u64, 99u64, 0u64),
+        |test_support|::cfg_const_bool(5u64, 3u64, true)
     ];
-    let neg_branch_blocks: [|pphr|::CfgHandleBlock; 5] = [
-        |pphr|::CfgHandleBlock {
-            block_id: 0u64,
-            op_start: 0u64,
-            op_count: 3u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_COND,
-            cond_or_ret_value: 2u64,
-            true_target: 1u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 2u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        },
-        |pphr|::CfgHandleBlock {
-            block_id: 1u64,
-            op_start: 0u64,
-            op_count: 0u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_RETURN_UNIT,
-            cond_or_ret_value: |pphr|::CFG_NO_VALUE,
-            true_target: 0u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 0u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        },
-        |pphr|::CfgHandleBlock {
-            block_id: 2u64,
-            op_start: 4u64,
-            op_count: 1u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_COND,
-            cond_or_ret_value: 3u64,
-            true_target: 3u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 4u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        },
-        |pphr|::CfgHandleBlock {
-            block_id: 3u64,
-            op_start: 3u64,
-            op_count: 1u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_RETURN_UNIT,
-            cond_or_ret_value: |pphr|::CFG_NO_VALUE,
-            true_target: 0u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 0u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        },
-        |pphr|::CfgHandleBlock {
-            block_id: 4u64,
-            op_start: 0u64,
-            op_count: 0u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_RETURN_UNIT,
-            cond_or_ret_value: |pphr|::CFG_NO_VALUE,
-            true_target: 0u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 0u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        }
+    let leaked_branch_blocks: [|handle_release|::CfgHandleBlock; 5] = [
+        |test_support|::cfg_block_cond(0u64, 0u64, 3u64, 2u64, 1u64, 2u64),
+        |test_support|::cfg_block_return_unit(1u64, 0u64, 0u64),
+        |test_support|::cfg_block_cond(2u64, 4u64, 1u64, 3u64, 3u64, 4u64),
+        |test_support|::cfg_block_return_unit(3u64, 3u64, 1u64),
+        |test_support|::cfg_block_return_unit(4u64, 0u64, 0u64)
     ];
-    assert_true(run_cfg_verify(@neg_branch_blocks[..], @neg_branch_operations[..], 99u64, 8u64).status == |pphr|::HVER_ERR_LEAKED_HANDLE);
+    require_true(|test_support|::run_cfg_verify(@leaked_branch_blocks[..], @leaked_branch_operations[..], 99u64, 8u64).status == |handle_release|::HVER_ERR_LEAKED_HANDLE);
 
     // 5. Negative: double release fails closed with HVER_ERR_USE_AFTER_RELEASE.
-    let neg_double_operations: [|pphr|::CfgHandleOp; 5] = [
-        cfg_const_signed(1u64, 1u64, 0i64),
-        cfg_acquire(2u64, 0u64, |pphr|::HANDLE_KIND_POSIX, false, |pphr|::CFG_NO_VALUE),
-        cfg_cmp(3u64, |pphr|::CFG_OP_INT_LT, 2u64, 0u64, 1u64),
-        cfg_release(4u64, 99u64, 0u64),
-        cfg_release(5u64, 99u64, 0u64)
+    let double_release_operations: [|handle_release|::CfgHandleOp; 5] = [
+        |test_support|::cfg_const_signed(1u64, 1u64, 0i64),
+        |test_support|::cfg_acquire(2u64, 0u64, |handle_release|::HANDLE_KIND_POSIX, false, |handle_release|::CFG_NO_VALUE),
+        |test_support|::cfg_compare(3u64, |handle_release|::CFG_OP_INT_LT, 2u64, 0u64, 1u64),
+        |test_support|::cfg_release(4u64, 99u64, 0u64),
+        |test_support|::cfg_release(5u64, 99u64, 0u64)
     ];
-    let neg_double_blocks: [|pphr|::CfgHandleBlock; 3] = [
-        |pphr|::CfgHandleBlock {
-            block_id: 0u64,
-            op_start: 0u64,
-            op_count: 3u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_COND,
-            cond_or_ret_value: 2u64,
-            true_target: 1u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 2u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        },
-        |pphr|::CfgHandleBlock {
-            block_id: 1u64,
-            op_start: 0u64,
-            op_count: 0u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_RETURN_UNIT,
-            cond_or_ret_value: |pphr|::CFG_NO_VALUE,
-            true_target: 0u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 0u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        },
-        |pphr|::CfgHandleBlock {
-            block_id: 2u64,
-            op_start: 3u64,
-            op_count: 2u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_RETURN_UNIT,
-            cond_or_ret_value: |pphr|::CFG_NO_VALUE,
-            true_target: 0u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 0u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        }
+    let double_release_blocks: [|handle_release|::CfgHandleBlock; 3] = [
+        |test_support|::cfg_block_cond(0u64, 0u64, 3u64, 2u64, 1u64, 2u64),
+        |test_support|::cfg_block_return_unit(1u64, 0u64, 0u64),
+        |test_support|::cfg_block_return_unit(2u64, 3u64, 2u64)
     ];
-    assert_true(run_cfg_verify(@neg_double_blocks[..], @neg_double_operations[..], 99u64, 8u64).status == |pphr|::HVER_ERR_USE_AFTER_RELEASE);
+    require_true(|test_support|::run_cfg_verify(@double_release_blocks[..], @double_release_operations[..], 99u64, 8u64).status == |handle_release|::HVER_ERR_USE_AFTER_RELEASE);
 
     // 6. Negative: use-after-release via preserving call.
-    let neg_uar_operations: [|pphr|::CfgHandleOp; 5] = [
-        cfg_const_signed(1u64, 1u64, 0i64),
-        cfg_acquire(2u64, 0u64, |pphr|::HANDLE_KIND_POSIX, false, |pphr|::CFG_NO_VALUE),
-        cfg_cmp(3u64, |pphr|::CFG_OP_INT_LT, 2u64, 0u64, 1u64),
-        cfg_release(4u64, 99u64, 0u64),
-        |pphr|::CfgHandleOp {
-            kind: |pphr|::CFG_OP_PRESERVE,
-            op_id: 5u64,
-            left_id: 0u64,
-            result_id: |pphr|::CFG_NO_VALUE,
-            right_id: |pphr|::CFG_NO_VALUE,
-            flags_value_id: |pphr|::CFG_NO_VALUE,
-            extra_arg_id: |pphr|::CFG_NO_VALUE,
-            ..
-        }
+    let preserve_after_release_operations: [|handle_release|::CfgHandleOp; 5] = [
+        |test_support|::cfg_const_signed(1u64, 1u64, 0i64),
+        |test_support|::cfg_acquire(2u64, 0u64, |handle_release|::HANDLE_KIND_POSIX, false, |handle_release|::CFG_NO_VALUE),
+        |test_support|::cfg_compare(3u64, |handle_release|::CFG_OP_INT_LT, 2u64, 0u64, 1u64),
+        |test_support|::cfg_release(4u64, 99u64, 0u64),
+        |test_support|::cfg_preserve(5u64, 0u64)
     ];
-    assert_true(run_cfg_verify(@neg_double_blocks[..], @neg_uar_operations[..], 99u64, 8u64).status == |pphr|::HVER_ERR_USE_AFTER_RELEASE);
+    require_true(|test_support|::run_cfg_verify(@double_release_blocks[..], @preserve_after_release_operations[..], 99u64, 8u64).status == |handle_release|::HVER_ERR_USE_AFTER_RELEASE);
 
     // 7. Negative: returning released/live handle fails closed with HVER_ERR_ESCAPED_HANDLE.
-    let neg_esc_blocks: [|pphr|::CfgHandleBlock; 3] = [
-        |pphr|::CfgHandleBlock {
-            block_id: 0u64,
-            op_start: 0u64,
-            op_count: 3u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_COND,
-            cond_or_ret_value: 2u64,
-            true_target: 1u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 2u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        },
-        |pphr|::CfgHandleBlock {
-            block_id: 1u64,
-            op_start: 0u64,
-            op_count: 0u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_RETURN_UNIT,
-            cond_or_ret_value: |pphr|::CFG_NO_VALUE,
-            true_target: 0u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 0u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        },
-        |pphr|::CfgHandleBlock {
-            block_id: 2u64,
-            op_start: 3u64,
-            op_count: 1u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_RETURN,
-            cond_or_ret_value: 0u64,
-            true_target: 0u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 0u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        }
+    let escaped_handle_blocks: [|handle_release|::CfgHandleBlock; 3] = [
+        |test_support|::cfg_block_cond(0u64, 0u64, 3u64, 2u64, 1u64, 2u64),
+        |test_support|::cfg_block_return_unit(1u64, 0u64, 0u64),
+        |test_support|::cfg_block_return_value(2u64, 3u64, 1u64, 0u64)
     ];
-    assert_true(run_cfg_verify(@neg_esc_blocks[..], @neg_double_operations[..], 99u64, 8u64).status == |pphr|::HVER_ERR_ESCAPED_HANDLE);
+    require_true(|test_support|::run_cfg_verify(@escaped_handle_blocks[..], @double_release_operations[..], 99u64, 8u64).status == |handle_release|::HVER_ERR_ESCAPED_HANDLE);
 
     // 8. Negative: Windows FILE_FLAG_DELETE_ON_CLOSE set fails closed.
-    let neg_doc_operations: [|pphr|::CfgHandleOp; 7] = [
-        cfg_const_unsigned(1u64, 1u64, 32u16, |pphr|::FILE_FLAG_DELETE_ON_CLOSE),
-        cfg_const_unsigned(2u64, 2u64, 64u16, 0u64),
-        cfg_const_signed(3u64, 3u64, -1i64),
-        cfg_acquire(4u64, 0u64, |pphr|::HANDLE_KIND_WINDOWS_RAW, true, 1u64),
-        cfg_cmp(5u64, |pphr|::CFG_OP_INT_EQ, 4u64, 0u64, 2u64),
-        cfg_cmp(6u64, |pphr|::CFG_OP_INT_EQ, 5u64, 0u64, 3u64),
-        cfg_release(7u64, 77u64, 0u64)
-    ];
-    let windows_release_blocks: [|pphr|::CfgHandleBlock; 4] = [
-        |pphr|::CfgHandleBlock {
-            block_id: 0u64,
-            op_start: 0u64,
-            op_count: 5u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_COND,
-            cond_or_ret_value: 4u64,
-            true_target: 1u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 2u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        },
-        |pphr|::CfgHandleBlock {
-            block_id: 1u64,
-            op_start: 0u64,
-            op_count: 0u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_RETURN_UNIT,
-            cond_or_ret_value: |pphr|::CFG_NO_VALUE,
-            true_target: 0u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 0u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        },
-        |pphr|::CfgHandleBlock {
-            block_id: 2u64,
-            op_start: 5u64,
-            op_count: 1u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_COND,
-            cond_or_ret_value: 5u64,
-            true_target: 1u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 3u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        },
-        |pphr|::CfgHandleBlock {
-            block_id: 3u64,
-            op_start: 6u64,
-            op_count: 1u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_RETURN_UNIT,
-            cond_or_ret_value: |pphr|::CFG_NO_VALUE,
-            true_target: 0u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 0u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        }
-    ];
-    assert_true(run_cfg_verify(@windows_release_blocks[..], @neg_doc_operations[..], 77u64, 8u64).status == |pphr|::HVER_ERR_DELETE_ON_CLOSE_UNPROVED);
+    let delete_on_close_operations: [|handle_release|::CfgHandleOp; 7] = |test_support|::make_windows_release_operations(|handle_release|::FILE_FLAG_DELETE_ON_CLOSE);
+    let windows_release_blocks: [|handle_release|::CfgHandleBlock; 4] = |test_support|::make_windows_release_blocks();
+    require_true(|test_support|::run_cfg_verify(@windows_release_blocks[..], @delete_on_close_operations[..], 77u64, 8u64).status == |handle_release|::HVER_ERR_DELETE_ON_CLOSE_UNPROVED);
 
     // 9. Negative: unknown op tag and unknown terminator tag fail closed.
-    mutable bad_operation_arr: [|pphr|::CfgHandleOp; 2] = [empty_cfg_op(), cfg_release(2u64, 99u64, 0u64)];
-    bad_operation_arr[0u64].kind = 99u8;
-    let one_block: [|pphr|::CfgHandleBlock; 1] = [|pphr|::CfgHandleBlock { block_id: 0u64, op_start: 0u64, op_count: 2u64, param_id: |pphr|::CFG_NO_VALUE, term_kind: |pphr|::CFG_TERM_RETURN_UNIT, cond_or_ret_value: |pphr|::CFG_NO_VALUE, true_target: 0u64, true_arg: |pphr|::CFG_NO_VALUE, false_target: 0u64, false_arg: |pphr|::CFG_NO_VALUE }];
-    assert_true(run_cfg_verify(@one_block[..], @bad_operation_arr[..], 99u64, 4u64).status == |pphr|::HVER_ERR_UNKNOWN_OP);
-
-    let bad_term_block: [|pphr|::CfgHandleBlock; 1] = [|pphr|::CfgHandleBlock { block_id: 0u64, op_start: 0u64, op_count: 1u64, param_id: |pphr|::CFG_NO_VALUE, term_kind: 99u8, cond_or_ret_value: |pphr|::CFG_NO_VALUE, true_target: 0u64, true_arg: |pphr|::CFG_NO_VALUE, false_target: 0u64, false_arg: |pphr|::CFG_NO_VALUE }];
-    let single_rel_operation: [|pphr|::CfgHandleOp; 1] = [cfg_release(1u64, 99u64, 0u64)];
-    assert_true(run_cfg_verify(@bad_term_block[..], @single_rel_operation[..], 99u64, 4u64).status == |pphr|::HVER_ERR_RELEASE_NOT_LIVE);
-    let noop_rel_operations: [|pphr|::CfgHandleOp; 2] = [empty_cfg_op(), cfg_release(2u64, 99u64, 0u64)];
-    let bad_term_noop: [|pphr|::CfgHandleBlock; 2] = [
-        |pphr|::CfgHandleBlock {
-            block_id: 0u64,
-            op_start: 0u64,
-            op_count: 1u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: 99u8,
-            cond_or_ret_value: |pphr|::CFG_NO_VALUE,
-            true_target: 0u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 0u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        },
-        |pphr|::CfgHandleBlock {
-            block_id: 1u64,
-            op_start: 1u64,
-            op_count: 1u64,
-            param_id: |pphr|::CFG_NO_VALUE,
-            term_kind: |pphr|::CFG_TERM_RETURN_UNIT,
-            cond_or_ret_value: |pphr|::CFG_NO_VALUE,
-            true_target: 0u64,
-            true_arg: |pphr|::CFG_NO_VALUE,
-            false_target: 0u64,
-            false_arg: |pphr|::CFG_NO_VALUE
-        }
+    mutable unknown_operation_list: [|handle_release|::CfgHandleOp; 2] = [
+        |test_support|::empty_cfg_op(),
+        |test_support|::cfg_release(2u64, 99u64, 0u64)
     ];
-    assert_true(run_cfg_verify(@bad_term_noop[..], @noop_rel_operations[..], 99u64, 4u64).status == |pphr|::HVER_ERR_UNKNOWN_TERM);
+    unknown_operation_list[0u64].kind = 99u8;
+    let single_return_block: [|handle_release|::CfgHandleBlock; 1] = [|test_support|::cfg_block_return_unit(0u64, 0u64, 2u64)];
+    require_true(|test_support|::run_cfg_verify(@single_return_block[..], @unknown_operation_list[..], 99u64, 4u64).status == |handle_release|::HVER_ERR_UNKNOWN_OP);
+
+    let unknown_term_block: [|handle_release|::CfgHandleBlock; 1] = [|test_support|::cfg_block_raw_term(0u64, 0u64, 1u64, 99u8)];
+    let single_release_operation: [|handle_release|::CfgHandleOp; 1] = [|test_support|::cfg_release(1u64, 99u64, 0u64)];
+    require_true(|test_support|::run_cfg_verify(@unknown_term_block[..], @single_release_operation[..], 99u64, 4u64).status == |handle_release|::HVER_ERR_RELEASE_NOT_LIVE);
+    let noop_release_operations: [|handle_release|::CfgHandleOp; 2] = [
+        |test_support|::empty_cfg_op(),
+        |test_support|::cfg_release(2u64, 99u64, 0u64)
+    ];
+    let unknown_term_blocks: [|handle_release|::CfgHandleBlock; 2] = [
+        |test_support|::cfg_block_raw_term(0u64, 0u64, 1u64, 99u8),
+        |test_support|::cfg_block_return_unit(1u64, 1u64, 1u64)
+    ];
+    require_true(|test_support|::run_cfg_verify(@unknown_term_blocks[..], @noop_release_operations[..], 99u64, 4u64).status == |handle_release|::HVER_ERR_UNKNOWN_TERM);
 
     // 10. Negative: preserving query before check invalidates handle so subsequent release fails.
-    let unchecked_preservation_operations: [|pphr|::CfgHandleOp; 4] = [
-        cfg_acquire(1u64, 0u64, |pphr|::HANDLE_KIND_POSIX, false, |pphr|::CFG_NO_VALUE),
-        |pphr|::CfgHandleOp {
-            kind: |pphr|::CFG_OP_PRESERVE,
-            op_id: 2u64,
-            left_id: 0u64,
-            result_id: |pphr|::CFG_NO_VALUE,
-            right_id: |pphr|::CFG_NO_VALUE,
-            flags_value_id: |pphr|::CFG_NO_VALUE,
-            extra_arg_id: |pphr|::CFG_NO_VALUE,
-            ..
-        },
-        cfg_release(3u64, 99u64, 0u64),
-        empty_cfg_op()
+    let unchecked_preserve_operations: [|handle_release|::CfgHandleOp; 4] = [
+        |test_support|::cfg_acquire(1u64, 0u64, |handle_release|::HANDLE_KIND_POSIX, false, |handle_release|::CFG_NO_VALUE),
+        |test_support|::cfg_preserve(2u64, 0u64),
+        |test_support|::cfg_release(3u64, 99u64, 0u64),
+        |test_support|::empty_cfg_op()
     ];
-    let neg_uncheck_blocks: [|pphr|::CfgHandleBlock; 1] = [|pphr|::CfgHandleBlock { block_id: 0u64, op_start: 0u64, op_count: 3u64, param_id: |pphr|::CFG_NO_VALUE, term_kind: |pphr|::CFG_TERM_RETURN_UNIT, cond_or_ret_value: |pphr|::CFG_NO_VALUE, true_target: 0u64, true_arg: |pphr|::CFG_NO_VALUE, false_target: 0u64, false_arg: |pphr|::CFG_NO_VALUE }];
-    assert_true(run_cfg_verify(@neg_uncheck_blocks[..], @unchecked_preservation_operations[..], 99u64, 4u64).status == |pphr|::HVER_ERR_RELEASE_NOT_LIVE);
+    let unchecked_preserve_blocks: [|handle_release|::CfgHandleBlock; 1] = [|test_support|::cfg_block_return_unit(0u64, 0u64, 3u64)];
+    require_true(|test_support|::run_cfg_verify(@unchecked_preserve_blocks[..], @unchecked_preserve_operations[..], 99u64, 4u64).status == |handle_release|::HVER_ERR_RELEASE_NOT_LIVE);
 
     // 11. Negative: release with unexpected scalar arg count fails closed.
-    mutable bad_arguments_operation: [|pphr|::CfgHandleOp; 1] = [cfg_release(1u64, 99u64, 0u64)];
-    bad_arguments_operation[0u64].scalar_arg_count = 2u64;
-    assert_true(run_cfg_verify(@bad_term_block[..], @bad_arguments_operation[..], 99u64, 4u64).status == |pphr|::HVER_ERR_UNEXPECTED_RELEASE_ARGS);
+    mutable unexpected_args_operation: [|handle_release|::CfgHandleOp; 1] = [|test_support|::cfg_release(1u64, 99u64, 0u64)];
+    unexpected_args_operation[0u64].scalar_arg_count = 2u64;
+    require_true(|test_support|::run_cfg_verify(@unknown_term_block[..], @unexpected_args_operation[..], 99u64, 4u64).status == |handle_release|::HVER_ERR_UNEXPECTED_RELEASE_ARGS);
 }
