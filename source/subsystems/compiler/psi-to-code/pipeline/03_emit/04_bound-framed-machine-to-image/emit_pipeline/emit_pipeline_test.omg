@@ -1,6 +1,10 @@
 use {system}/virtual_memory/dynamic_buffer.omg;
 use image/alpha_image.omg;
 use image/body_batch.omg as batch;
+use image/container.omg;
+use image/pcc_witness.omg;
+use lowering/terminators.omg;
+use arm64/arm64_opcodes.omg;
 use image/patches.omg;
 use {native_stack_demand}/model/physical_stack.omg as physical;
 use {native_stack_demand}/stack_demand.omg as demand;
@@ -7282,5 +7286,968 @@ public machine test_emit_exceeds_legacy_128_import_and_8kib_ceilings(
         let neg_fp_ok: bool8 = batch0.status == |emitter|::EMIT_BATCH_PENDING && !batch1_tampered.admitted && batch1_tampered.status == |emitter|::EMIT_REFUSAL_INVALID_SPAN;
 
         sizes_ok && pos_ok && neg_slices_ok && neg_fp_ok
+    }
+}
+
+// Positive + fail-closed negative twins for E5: static ELF containers admit
+// inline Linux syscalls (with zero unresolved slot calls) and refuse any
+// indirect slot call or non-syscall external import rather than publishing
+// unpatched `FF 15 00 00 00 00` / `ADRP+LDR+BLR` placeholders.
+public machine test_elf_container_refuses_slot_calls_and_non_syscall_imports(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitExternalImportTests::run
+    crashes? Trap
+{
+    let x64_target: |target_profile_mod|::NativeTarget = |target_profile_mod|::target_linux_x64();
+    let arm64_target: |target_profile_mod|::NativeTarget = |target_profile_mod|::profile_native_target(|target_profile_mod|::PROFILE_LINUX_ARM64, x64_target);
+    bufs.workspace.functions[0] = |physical|::PhysicalStackFunction { machine_id: 1u64, .. };
+    bufs.workspace.function_offsets[0] = 0u32;
+    // x86-64 `ret` (0xC3) and AArch64 `ret` (0xD65F03C0) minimal valid text buffers.
+    bufs.workspace.text_bytes[0] = 0xc0u8;
+    bufs.workspace.text_bytes[1] = 0x03u8;
+    bufs.workspace.text_bytes[2] = 0x5fu8;
+    bufs.workspace.text_bytes[3] = 0xd6u8;
+
+    // Positive twin 1: Linux x86-64 & AArch64 syscall-only static ELF with zero slot calls succeeds.
+    |publication|::reset_external_imports(@mutable bufs.bound.external_imports);
+    bufs.bound.external_imports.count = 1u64;
+    bufs.import_entries[0] = |publication|::ExternalImportEntry {
+        boundary_id: 1u64,
+        is_linux_syscall: true,
+        syscall_number: 39u32,
+        ..
+    };
+    bufs.workspace.state.slot_call_count = 0u64;
+    let x64_static_ok: |emitter|::EmittedNativeImage = |container|::emit_container(
+        @bufs.workspace.functions[..1],
+        @bufs.workspace.function_offsets[..1],
+        @bufs.workspace.slot_calls[..],
+        @bufs.bound.external_imports,
+        @bufs.import_entries[..],
+        @bufs.import_names[..],
+        @mutable bufs.workspace.text_bytes[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        x64_target,
+        1u64,
+        4u64,
+        0u64,
+        65536u64,
+        @mutable bufs.workspace.state,
+        @mutable bufs.workspace.signature_scratch[..],
+        @mutable bufs.workspace.container_scratch[..],
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_static_ok.admitted && x64_static_ok.object_format == |target_profile_mod|::FMT_ELF && bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8
+        && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
+
+    let arm64_static_ok: |emitter|::EmittedNativeImage = |container|::emit_container(
+        @bufs.workspace.functions[..1],
+        @bufs.workspace.function_offsets[..1],
+        @bufs.workspace.slot_calls[..],
+        @bufs.bound.external_imports,
+        @bufs.import_entries[..],
+        @bufs.import_names[..],
+        @mutable bufs.workspace.text_bytes[..],
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        arm64_target,
+        1u64,
+        4u64,
+        0u64,
+        65536u64,
+        @mutable bufs.workspace.state,
+        @mutable bufs.workspace.signature_scratch[..],
+        @mutable bufs.workspace.container_scratch[..],
+        @mutable bufs.image_output[..]
+    );
+    require_ok(arm64_static_ok.admitted && arm64_static_ok.object_format == |target_profile_mod|::FMT_ELF && bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8
+        && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
+
+    // Negative twin 1: unresolved indirect slot call (`slot_call_count == 1`) fails closed on x86-64 & AArch64 ELF.
+    bufs.workspace.slot_calls[0] = |imports_and_thunks|::SlotCallSite { text_offset: 0u32, import_index: 0u32 };
+    bufs.workspace.state.slot_call_count = 1u64;
+    let x64_slot_refused: |emitter|::EmittedNativeImage = |container|::emit_container(
+        @bufs.workspace.functions[..1],
+        @bufs.workspace.function_offsets[..1],
+        @bufs.workspace.slot_calls[..],
+        @bufs.bound.external_imports,
+        @bufs.import_entries[..],
+        @bufs.import_names[..],
+        @mutable bufs.workspace.text_bytes[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        x64_target,
+        1u64,
+        4u64,
+        0u64,
+        65536u64,
+        @mutable bufs.workspace.state,
+        @mutable bufs.workspace.signature_scratch[..],
+        @mutable bufs.workspace.container_scratch[..],
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!x64_slot_refused.admitted && x64_slot_refused.status == |emitter|::EMIT_REFUSAL_IMAGE_EMISSION);
+
+    let arm64_slot_refused: |emitter|::EmittedNativeImage = |container|::emit_container(
+        @bufs.workspace.functions[..1],
+        @bufs.workspace.function_offsets[..1],
+        @bufs.workspace.slot_calls[..],
+        @bufs.bound.external_imports,
+        @bufs.import_entries[..],
+        @bufs.import_names[..],
+        @mutable bufs.workspace.text_bytes[..],
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        arm64_target,
+        1u64,
+        4u64,
+        0u64,
+        65536u64,
+        @mutable bufs.workspace.state,
+        @mutable bufs.workspace.signature_scratch[..],
+        @mutable bufs.workspace.container_scratch[..],
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!arm64_slot_refused.admitted && arm64_slot_refused.status == |emitter|::EMIT_REFUSAL_IMAGE_EMISSION);
+
+    // Negative twin 2: non-syscall external import (`is_linux_syscall == false`, even with `slot_call_count == 0`)
+    // fails closed at `emit_container` on both Linux x86-64 and AArch64.
+    |publication|::reset_external_imports(@mutable bufs.bound.external_imports);
+    let libc_off: u64 = |publication|::append_external_import_name(@mutable bufs.bound.external_imports, @mutable bufs.import_names[..], "libc.so.6");
+    let write_off: u64 = |publication|::append_external_import_name(@mutable bufs.bound.external_imports, @mutable bufs.import_names[..], "write");
+    require_ok(libc_off < bufs.import_names.length && write_off < bufs.import_names.length);
+    bufs.import_entries[0] = |publication|::ExternalImportEntry {
+        boundary_id: 1u64,
+        library_start: libc_off as u32,
+        library_len: 9u32,
+        symbol_start: write_off as u32,
+        symbol_len: 5u32,
+        is_linux_syscall: false,
+        ..
+    };
+    bufs.bound.external_imports.count = 1u64;
+    bufs.workspace.state.slot_call_count = 0u64;
+    let x64_nonsys_refused: |emitter|::EmittedNativeImage = |container|::emit_container(
+        @bufs.workspace.functions[..1],
+        @bufs.workspace.function_offsets[..1],
+        @bufs.workspace.slot_calls[..],
+        @bufs.bound.external_imports,
+        @bufs.import_entries[..],
+        @bufs.import_names[..],
+        @mutable bufs.workspace.text_bytes[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        x64_target,
+        1u64,
+        4u64,
+        0u64,
+        65536u64,
+        @mutable bufs.workspace.state,
+        @mutable bufs.workspace.signature_scratch[..],
+        @mutable bufs.workspace.container_scratch[..],
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!x64_nonsys_refused.admitted && x64_nonsys_refused.status == |emitter|::EMIT_REFUSAL_IMAGE_EMISSION);
+
+    let arm64_nonsys_refused: |emitter|::EmittedNativeImage = |container|::emit_container(
+        @bufs.workspace.functions[..1],
+        @bufs.workspace.function_offsets[..1],
+        @bufs.workspace.slot_calls[..],
+        @bufs.bound.external_imports,
+        @bufs.import_entries[..],
+        @bufs.import_names[..],
+        @mutable bufs.workspace.text_bytes[..],
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        arm64_target,
+        1u64,
+        4u64,
+        0u64,
+        65536u64,
+        @mutable bufs.workspace.state,
+        @mutable bufs.workspace.signature_scratch[..],
+        @mutable bufs.workspace.container_scratch[..],
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!arm64_nonsys_refused.admitted && arm64_nonsys_refused.status == |emitter|::EMIT_REFUSAL_IMAGE_EMISSION);
+
+    // Negative twin 3: out-of-bounds `imports.count` fails closed on ELF container emission.
+    bufs.bound.external_imports.count = bufs.import_entries.length + 1u64;
+    let elf_oob_refused: |emitter|::EmittedNativeImage = |container|::emit_container(
+        @bufs.workspace.functions[..1],
+        @bufs.workspace.function_offsets[..1],
+        @bufs.workspace.slot_calls[..],
+        @bufs.bound.external_imports,
+        @bufs.import_entries[..],
+        @bufs.import_names[..],
+        @mutable bufs.workspace.text_bytes[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        x64_target,
+        1u64,
+        4u64,
+        0u64,
+        65536u64,
+        @mutable bufs.workspace.state,
+        @mutable bufs.workspace.signature_scratch[..],
+        @mutable bufs.workspace.container_scratch[..],
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!elf_oob_refused.admitted && elf_oob_refused.status == |emitter|::EMIT_REFUSAL_IMAGE_EMISSION);
+}
+
+// Positive + fail-closed negative twins for E6: AArch64 branch relaxation for
+// out-of-range `TB14` (> 32 KiB) and `CBZ19`/`CBNZ19`/`BCOND19` (> 1 MiB) via
+// inverted short branch skipping `+8` bytes over `B imm26`, and fail-closed
+// refusal past `B26` (+/- 128 MiB).
+public machine test_arm64_branch_relaxation_tb14_cond19_and_b26_bounds(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // Exact boundary predicates for TB14 (+/- 32 KiB), COND19 (+/- 1 MiB), and B26 (+/- 128 MiB).
+    require_ok(|patches|::branch_fits(|patches|::PATCH_ARM64_TB14, 0u64, 32764u64));
+    require_ok(!|patches|::branch_fits(|patches|::PATCH_ARM64_TB14, 0u64, 32768u64));
+    require_ok(|patches|::branch_fits(|patches|::PATCH_ARM64_TB14, 32768u64, 0u64));
+    require_ok(!|patches|::branch_fits(|patches|::PATCH_ARM64_TB14, 32772u64, 0u64));
+
+    require_ok(|patches|::branch_fits(|patches|::PATCH_ARM64_CBZ19, 0u64, 1048572u64));
+    require_ok(!|patches|::branch_fits(|patches|::PATCH_ARM64_CBZ19, 0u64, 1048576u64));
+    require_ok(|patches|::branch_fits(|patches|::PATCH_ARM64_CBNZ19, 1048576u64, 0u64));
+    require_ok(!|patches|::branch_fits(|patches|::PATCH_ARM64_CBNZ19, 1048580u64, 0u64));
+    require_ok(|patches|::branch_fits(|patches|::PATCH_ARM64_BCOND19, 0u64, 1048572u64));
+    require_ok(!|patches|::branch_fits(|patches|::PATCH_ARM64_BCOND19, 0u64, 1048576u64));
+
+    require_ok(|patches|::branch_fits(|patches|::PATCH_ARM64_B26, 0u64, 134217724u64));
+    require_ok(!|patches|::branch_fits(|patches|::PATCH_ARM64_B26, 0u64, 134217728u64));
+    require_ok(|patches|::branch_fits(|patches|::PATCH_ARM64_B26, 134217728u64, 0u64));
+    require_ok(!|patches|::branch_fits(|patches|::PATCH_ARM64_B26, 134217732u64, 0u64));
+
+    let large_text_len: u64 = 1060864u64; // > 1 MiB (1,048,576 B)
+    let large_ok: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(large_text_len) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_text } -> {
+            mutable text_buf: |dynamic_buffer|::DynamicBuffer<u8> = move raw_text;
+            let text_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable text_buf);
+            let checked: bool8 = run_large_arm64_relaxation_checks(bufs, text_slice);
+            |dynamic_buffer|::release::<u8>(move text_buf);
+            checked
+        }
+    };
+    require_ok(large_ok);
+
+    // Fail-closed B26 past +/- 128 MiB via `apply_branch_patches` on a demand-paged > 128 MiB buffer.
+    let over_b26_len: u64 = 134217744u64; // 128 MiB + 16 B
+    let b26_neg_ok: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(over_b26_len) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_huge } -> {
+            mutable huge_buf: |dynamic_buffer|::DynamicBuffer<u8> = move raw_huge;
+            let huge_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable huge_buf);
+            let ok: bool8 = run_b26_limit_checks(bufs, huge_slice);
+            |dynamic_buffer|::release::<u8>(move huge_buf);
+            ok
+        }
+    };
+    require_ok(b26_neg_ok);
+
+    machine run_large_arm64_relaxation_checks(
+        state: @mutable EmitTestBuffers,
+        text_slice: @mutable [u8]
+    ) -> bool8
+        requires text_slice.length == 1060864u64
+        crashes? Trap
+    {
+        mutable epi_offsets: [u32; 4];
+        mutable epi_cursor: |frames|::PeEpilogueCursor = |frames|::PeEpilogueCursor { .. };
+        mutable pcc_marks: |pcc_witness|::TerminatorPccMarks = |pcc_witness|::empty_terminator_marks(0u64);
+        state.workspace.state.selections = |test_support|::all_optimization_selections();
+        state.workspace.state.block_base = 0u64;
+        state.workspace.state.dense_prefix = true;
+
+        // Place Block 1 at 0, Block 2 at 36,000 (> 32 KiB), Block 3 at 1,056,000 (> 1 MiB).
+        state.workspace.block_ids[0] = 1u64;
+        state.workspace.block_ids[1] = 2u64;
+        state.workspace.block_ids[2] = 3u64;
+        state.workspace.block_offsets[0] = 0u64;
+        state.workspace.block_offsets[1] = 36000u64;
+        state.workspace.block_offsets[2] = 1056000u64;
+
+        // 1. Forward `TB14` (`TBNZ X3, #35, B3` from offset 0 -> 36,000 in 40 KiB text slice):
+        //    emits 8B `TBZ X3, #35, .+8` (0xB618_0043) + `B B2` (patched to +35,996 B = +8999 words).
+        state.workspace.state.patch_count = 0u64;
+        let tb_fwd_term: |bound_ir|::BoundTerminatorEntry = |test_support|::test_bit_branch_terminator(3u8, 99u64, 2u64, 3u64);
+        let tb_fwd_cur: |text|::EncodeCursor = |terminators|::encode_terminator(
+            @mutable text_slice[..40960u64],
+            |bound_ir|::BOUND_ARCH_AARCH64,
+            |target_profile_mod|::PROFILE_LINUX_ARM64,
+            false,
+            0u64,
+            0u64,
+            false,
+            0u32,
+            1u64,
+            true,
+            3u64,
+            @tb_fwd_term,
+            0u64,
+            initial_encode_cursor(),
+            @mutable state.workspace.state,
+            @state.workspace.block_ids[..],
+            @state.workspace.block_offsets[..],
+            @mutable state.workspace.patch_text_offsets[..],
+            @mutable state.workspace.patch_target_blocks[..],
+            @mutable state.workspace.patch_kinds[..],
+            @mutable state.workspace.patch_cond_codes[..],
+            @mutable epi_offsets[..],
+            @mutable epi_cursor,
+            @mutable pcc_marks
+        );
+        require_ok(tb_fwd_cur.status == |emitter|::EMIT_OK && tb_fwd_cur.text_len == 8u64 && state.workspace.state.patch_count == 1u64 && state.workspace.patch_kinds[0] == |patches|::PATCH_ARM64_B26
+            && state.workspace.patch_text_offsets[0] == 4u64);
+        let tb_fwd_patched: bool8 = |patches|::apply_branch_patches(
+            @mutable text_slice[..40960u64],
+            @mutable state.workspace.state,
+            @state.workspace.block_ids[..],
+            @state.workspace.block_offsets[..],
+            @state.workspace.patch_text_offsets[..],
+            @state.workspace.patch_target_blocks[..],
+            @state.workspace.patch_kinds[..],
+            @state.workspace.patch_cond_codes[..],
+            3u64
+        );
+        require_ok(tb_fwd_patched);
+        |test_support|::require_word_at(@text_slice[..], 0u64, 0xb6180043u32);
+        |test_support|::require_word_at(@text_slice[..], 4u64, 0x14002327u32);
+
+        // 2. Backward `TB14` (`TBZ X5, #7, B1` from offset 36,000 -> 0, distance = 36,000 > 32 KiB):
+        //    emits 8B `TBNZ X5, #7, .+8` (0x3738_0045) + `B B1` (delta = -9001 words).
+        state.workspace.state.patch_count = 0u64;
+        let tb_back_term: |bound_ir|::BoundTerminatorEntry = |test_support|::test_bit_branch_terminator(5u8, 7u64, 1u64, 3u64);
+        let tb_back_start: |text|::EncodeCursor = |text|::EncodeCursor {
+            status: |emitter|::EMIT_OK,
+            site: 0u64,
+            text_len: 36000u64,
+            encoded_count: 0u64
+        };
+        let tb_back_cur: |text|::EncodeCursor = |terminators|::encode_terminator(
+            @mutable text_slice[..40960u64],
+            |bound_ir|::BOUND_ARCH_AARCH64,
+            |target_profile_mod|::PROFILE_LINUX_ARM64,
+            false,
+            0u64,
+            0u64,
+            false,
+            0u32,
+            2u64,
+            true,
+            3u64,
+            @tb_back_term,
+            1u64,
+            tb_back_start,
+            @mutable state.workspace.state,
+            @state.workspace.block_ids[..],
+            @state.workspace.block_offsets[..],
+            @mutable state.workspace.patch_text_offsets[..],
+            @mutable state.workspace.patch_target_blocks[..],
+            @mutable state.workspace.patch_kinds[..],
+            @mutable state.workspace.patch_cond_codes[..],
+            @mutable epi_offsets[..],
+            @mutable epi_cursor,
+            @mutable pcc_marks
+        );
+        require_ok(tb_back_cur.status == |emitter|::EMIT_OK && tb_back_cur.text_len == 36008u64 && state.workspace.state.patch_count == 1u64 && state.workspace.patch_kinds[0] == |patches|::PATCH_ARM64_B26);
+        require_ok(|patches|::apply_branch_patches(
+            @mutable text_slice[..40960u64],
+            @mutable state.workspace.state,
+            @state.workspace.block_ids[..],
+            @state.workspace.block_offsets[..],
+            @state.workspace.patch_text_offsets[..],
+            @state.workspace.patch_target_blocks[..],
+            @state.workspace.patch_kinds[..],
+            @state.workspace.patch_cond_codes[..],
+            3u64
+        ));
+        |test_support|::require_word_at(@text_slice[..], 36000u64, 0x37380045u32);
+        |test_support|::require_word_at(@text_slice[..], 36004u64, 0x17ffdcd7u32);
+
+        // 3. Forward `CBZ19` (`CBZ X2, B3` from offset 0 -> 1,056,000 > 1 MiB):
+        //    emits 8B `CBNZ X2, .+8` (0xB500_0042) + `B B3` (+263,999 words = 0x1404_073f).
+        state.workspace.state.patch_count = 0u64;
+        let cbz_fwd_term: |bound_ir|::BoundTerminatorEntry = |test_support|::conditional_branch_terminator(2u8, 3u64, 3u64, 2u64);
+        let cbz_fwd_cur: |text|::EncodeCursor = |terminators|::encode_terminator(
+            text_slice,
+            |bound_ir|::BOUND_ARCH_AARCH64,
+            |target_profile_mod|::PROFILE_LINUX_ARM64,
+            false,
+            0u64,
+            0u64,
+            false,
+            0u32,
+            1u64,
+            true,
+            2u64,
+            @cbz_fwd_term,
+            0u64,
+            initial_encode_cursor(),
+            @mutable state.workspace.state,
+            @state.workspace.block_ids[..],
+            @state.workspace.block_offsets[..],
+            @mutable state.workspace.patch_text_offsets[..],
+            @mutable state.workspace.patch_target_blocks[..],
+            @mutable state.workspace.patch_kinds[..],
+            @mutable state.workspace.patch_cond_codes[..],
+            @mutable epi_offsets[..],
+            @mutable epi_cursor,
+            @mutable pcc_marks
+        );
+        require_ok(cbz_fwd_cur.status == |emitter|::EMIT_OK && cbz_fwd_cur.text_len == 8u64 && state.workspace.state.patch_count == 1u64 && state.workspace.patch_kinds[0] == |patches|::PATCH_ARM64_B26);
+        require_ok(|patches|::apply_branch_patches(
+            text_slice,
+            @mutable state.workspace.state,
+            @state.workspace.block_ids[..],
+            @state.workspace.block_offsets[..],
+            @state.workspace.patch_text_offsets[..],
+            @state.workspace.patch_target_blocks[..],
+            @state.workspace.patch_kinds[..],
+            @state.workspace.patch_cond_codes[..],
+            3u64
+        ));
+        |test_support|::require_word_at(@text_slice[..], 0u64, 0xb5000042u32);
+        |test_support|::require_word_at(@text_slice[..], 4u64, 0x1404073fu32);
+
+        // 4. Backward `CBNZ19` (`CBNZ X4, B1` from 1,056,000 -> 0 > 1 MiB) and `BCOND19` (`I64_LT` [11] -> `B.GE .+8` [10]):
+        state.workspace.state.patch_count = 0u64;
+        let cbnz_back_term: |bound_ir|::BoundTerminatorEntry = |test_support|::conditional_branch_terminator(4u8, 2u64, 1u64, 2u64);
+        let cbnz_back_start: |text|::EncodeCursor = |text|::EncodeCursor {
+            status: |emitter|::EMIT_OK,
+            site: 0u64,
+            text_len: 1056000u64,
+            encoded_count: 0u64
+        };
+        let cbnz_back_cur: |text|::EncodeCursor = |terminators|::encode_terminator(
+            text_slice,
+            |bound_ir|::BOUND_ARCH_AARCH64,
+            |target_profile_mod|::PROFILE_LINUX_ARM64,
+            false,
+            0u64,
+            0u64,
+            false,
+            0u32,
+            3u64,
+            true,
+            2u64,
+            @cbnz_back_term,
+            2u64,
+            cbnz_back_start,
+            @mutable state.workspace.state,
+            @state.workspace.block_ids[..],
+            @state.workspace.block_offsets[..],
+            @mutable state.workspace.patch_text_offsets[..],
+            @mutable state.workspace.patch_target_blocks[..],
+            @mutable state.workspace.patch_kinds[..],
+            @mutable state.workspace.patch_cond_codes[..],
+            @mutable epi_offsets[..],
+            @mutable epi_cursor,
+            @mutable pcc_marks
+        );
+        require_ok(cbnz_back_cur.status == |emitter|::EMIT_OK && cbnz_back_cur.text_len == 1056008u64 && state.workspace.state.patch_count == 1u64);
+        require_ok(|patches|::apply_branch_patches(
+            text_slice,
+            @mutable state.workspace.state,
+            @state.workspace.block_ids[..],
+            @state.workspace.block_offsets[..],
+            @state.workspace.patch_text_offsets[..],
+            @state.workspace.patch_target_blocks[..],
+            @state.workspace.patch_kinds[..],
+            @state.workspace.patch_cond_codes[..],
+            3u64
+        ));
+        |test_support|::require_word_at(@text_slice[..], 1056000u64, 0xb4000044u32);
+        |test_support|::require_word_at(@text_slice[..], 1056004u64, 0x17fbf8bfu32);
+
+        state.workspace.state.patch_count = 0u64;
+        let bcond_fwd_term: |bound_ir|::BoundTerminatorEntry = |test_support|::fused_compare_branch_terminator(5u64, 3u64, 2u64);
+        let bcond_fwd_cur: |text|::EncodeCursor = |terminators|::encode_terminator(
+            text_slice,
+            |bound_ir|::BOUND_ARCH_AARCH64,
+            |target_profile_mod|::PROFILE_LINUX_ARM64,
+            false,
+            0u64,
+            0u64,
+            false,
+            0u32,
+            1u64,
+            true,
+            2u64,
+            @bcond_fwd_term,
+            0u64,
+            initial_encode_cursor(),
+            @mutable state.workspace.state,
+            @state.workspace.block_ids[..],
+            @state.workspace.block_offsets[..],
+            @mutable state.workspace.patch_text_offsets[..],
+            @mutable state.workspace.patch_target_blocks[..],
+            @mutable state.workspace.patch_kinds[..],
+            @mutable state.workspace.patch_cond_codes[..],
+            @mutable epi_offsets[..],
+            @mutable epi_cursor,
+            @mutable pcc_marks
+        );
+        require_ok(bcond_fwd_cur.status == |emitter|::EMIT_OK && bcond_fwd_cur.text_len == 8u64 && state.workspace.state.patch_count == 1u64);
+        require_ok(|patches|::apply_branch_patches(
+            text_slice,
+            @mutable state.workspace.state,
+            @state.workspace.block_ids[..],
+            @state.workspace.block_offsets[..],
+            @state.workspace.patch_text_offsets[..],
+            @state.workspace.patch_target_blocks[..],
+            @state.workspace.patch_kinds[..],
+            @state.workspace.patch_cond_codes[..],
+            3u64
+        ));
+        // `I64_LT` (cond 11) inverts to `I64_GE` (cond 10 = 0xA): `B.GE .+8` = 0x5400_004a.
+        |test_support|::require_word_at(@text_slice[..], 0u64, 0x5400004au32);
+        |test_support|::require_word_at(@text_slice[..], 4u64, 0x1404073fu32);
+
+        // 5. Compact negative-relaxation twin: backward `CBZ19` over 36,000 B (<= 1 MiB) stays 4B compact.
+        state.workspace.state.patch_count = 0u64;
+        let cbz_near_term: |bound_ir|::BoundTerminatorEntry = |test_support|::conditional_branch_terminator(2u8, 3u64, 1u64, 3u64);
+        let cbz_near_cur: |text|::EncodeCursor = |terminators|::encode_terminator(
+            text_slice,
+            |bound_ir|::BOUND_ARCH_AARCH64,
+            |target_profile_mod|::PROFILE_LINUX_ARM64,
+            false,
+            0u64,
+            0u64,
+            false,
+            0u32,
+            2u64,
+            true,
+            3u64,
+            @cbz_near_term,
+            1u64,
+            tb_back_start,
+            @mutable state.workspace.state,
+            @state.workspace.block_ids[..],
+            @state.workspace.block_offsets[..],
+            @mutable state.workspace.patch_text_offsets[..],
+            @mutable state.workspace.patch_target_blocks[..],
+            @mutable state.workspace.patch_kinds[..],
+            @mutable state.workspace.patch_cond_codes[..],
+            @mutable epi_offsets[..],
+            @mutable epi_cursor,
+            @mutable pcc_marks
+        );
+        require_ok(cbz_near_cur.status == |emitter|::EMIT_OK && cbz_near_cur.text_len == 36004u64 && state.workspace.patch_kinds[0] == |patches|::PATCH_ARM64_CBZ19);
+
+        // 6. Fail-closed patcher negative twins: unrelaxed TB14 (> 32 KiB) and CBZ19 (> 1 MiB) are refused.
+        state.workspace.state.patch_count = 1u64;
+        state.workspace.patch_text_offsets[0] = 0u64;
+        state.workspace.patch_target_blocks[0] = 2u64;
+        state.workspace.patch_kinds[0] = |patches|::PATCH_ARM64_TB14;
+        state.workspace.patch_cond_codes[0] = 0u8;
+        require_ok(!|patches|::apply_branch_patches(
+            text_slice,
+            @mutable state.workspace.state,
+            @state.workspace.block_ids[..],
+            @state.workspace.block_offsets[..],
+            @state.workspace.patch_text_offsets[..],
+            @state.workspace.patch_target_blocks[..],
+            @state.workspace.patch_kinds[..],
+            @state.workspace.patch_cond_codes[..],
+            3u64
+        ));
+        state.workspace.patch_target_blocks[0] = 3u64;
+        state.workspace.patch_kinds[0] = |patches|::PATCH_ARM64_CBZ19;
+        require_ok(!|patches|::apply_branch_patches(
+            text_slice,
+            @mutable state.workspace.state,
+            @state.workspace.block_ids[..],
+            @state.workspace.block_offsets[..],
+            @state.workspace.patch_text_offsets[..],
+            @state.workspace.patch_target_blocks[..],
+            @state.workspace.patch_kinds[..],
+            @state.workspace.patch_cond_codes[..],
+            3u64
+        ));
+
+        // 7. End-to-end `emit_batch` on `PROFILE_LINUX_ARM64` with > 32 KiB (`40,960` B) text buffer
+        //    relaxes `TERM_TEST_BIT_BRANCH` cleanly into an admitted ELF64 image.
+        seed_add_constants(state, |bound_ir|::BOUND_ARCH_AARCH64);
+        state.bound.block_count = 3u64;
+        state.bf_functions[0].blocks_len = 3u64;
+        state.bound.instruction_count = 0u64;
+        state.bf_functions[0].entry_block_id = 1u64;
+        state.bf_blocks[0] = |test_support|::bound_block(1u64, 0u64, 0u64);
+        state.bf_blocks[1] = |test_support|::bound_block(2u64, 0u64, 0u64);
+        state.bf_blocks[2] = |test_support|::bound_block(3u64, 0u64, 0u64);
+        state.bf_terminators[0] = |test_support|::test_bit_branch_terminator(0u8, 99u64, 3u64, 2u64);
+        state.bf_terminators[1] = |test_support|::return_register(0u8);
+        state.bf_terminators[2] = |test_support|::return_register(0u8);
+        let relaxed_elf: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
+            @mutable text_slice[..40960u64],
+            @state.bound,
+            @state.import_entries[..],
+            @state.import_names[..],
+            @state.import_params[..],
+            @state.bf_functions[..],
+            @state.bf_parameter_moves[..],
+            @state.bf_blocks[..],
+            @state.bf_instructions[..],
+            @state.bf_terminators[..],
+            @state.bf_trapping[..],
+            @state.bf_arg_rows[..],
+            |target_profile_mod|::PROFILE_LINUX_ARM64,
+            |test_support|::all_optimization_selections(),
+            @mutable state.workspace.state,
+            @mutable state.workspace.functions[..],
+            @mutable state.workspace.function_offsets[..],
+            @mutable state.workspace.slot_calls[..],
+            @mutable state.workspace.call_patch_offsets[..],
+            @mutable state.workspace.calls[..],
+            @mutable state.workspace.nodes[..],
+            @mutable state.workspace.stack[..],
+            @mutable state.workspace.path[..],
+            @mutable state.workspace.contributors[..],
+            @mutable state.workspace.block_ids[..],
+            @mutable state.workspace.block_offsets[..],
+            @mutable state.workspace.patch_text_offsets[..],
+            @mutable state.workspace.patch_target_blocks[..],
+            @mutable state.workspace.patch_kinds[..],
+            @mutable state.workspace.patch_cond_codes[..],
+            @mutable state.workspace.flags_dead_after_cache[..],
+            @mutable state.workspace.signature_scratch[..],
+            @mutable state.workspace.container_scratch[..],
+            @mutable state.image_output[..],
+            0u64,
+            1u64
+        );
+        require_ok(relaxed_elf.admitted && relaxed_elf.object_format == |target_profile_mod|::FMT_ELF);
+        // Word 0 is inverted `TBZ X0, #35, .+8` (0xB618_0040); Word 1 is `B` to Block 3.
+        |test_support|::require_word_at(@text_slice[..], 0u64, 0xb6180040u32);
+        require_ok((|test_support|::checked_word(@text_slice[..], 4u64) & 0xfc000000u32) == |arm64_opcodes|::ARM64_OPC_B);
+        true
+    }
+
+    machine run_b26_limit_checks(
+        state: @mutable EmitTestBuffers,
+        huge_slice: @mutable [u8]
+    ) -> bool8
+        requires huge_slice.length == 134217744u64
+    {
+        state.workspace.state.block_base = 0u64;
+        state.workspace.state.dense_prefix = true;
+        state.workspace.block_ids[0] = 1u64;
+        state.workspace.block_ids[1] = 2u64;
+        state.workspace.block_ids[2] = 3u64;
+        state.workspace.block_offsets[0] = 0u64;
+        state.workspace.block_offsets[1] = 134217724u64; // Exact max forward B26 (+128 MiB - 4 B)
+        state.workspace.block_offsets[2] = 134217728u64; // Out-of-range forward B26 (+128 MiB)
+
+        state.workspace.state.patch_count = 1u64;
+        state.workspace.patch_text_offsets[0] = 0u64;
+        state.workspace.patch_target_blocks[0] = 2u64;
+        state.workspace.patch_kinds[0] = |patches|::PATCH_ARM64_B26;
+        state.workspace.patch_cond_codes[0] = 0u8;
+        let max_b26_ok: bool8 = |patches|::apply_branch_patches(
+            huge_slice,
+            @mutable state.workspace.state,
+            @state.workspace.block_ids[..],
+            @state.workspace.block_offsets[..],
+            @state.workspace.patch_text_offsets[..],
+            @state.workspace.patch_target_blocks[..],
+            @state.workspace.patch_kinds[..],
+            @state.workspace.patch_cond_codes[..],
+            3u64
+        );
+
+        state.workspace.patch_target_blocks[0] = 3u64;
+        let over_b26_refused: bool8 = !|patches|::apply_branch_patches(
+            huge_slice,
+            @mutable state.workspace.state,
+            @state.workspace.block_ids[..],
+            @state.workspace.block_offsets[..],
+            @state.workspace.patch_text_offsets[..],
+            @state.workspace.patch_target_blocks[..],
+            @state.workspace.patch_kinds[..],
+            @state.workspace.patch_cond_codes[..],
+            3u64
+        );
+        max_b26_ok && over_b26_refused
+    }
+}
+
+// Positive + fail-closed negative twins for E10: Mach-O executable emission
+// lifts the legacy 15-dylib roster cap via `DynamicBuffer` and ULEB128 dyld
+// bind ordinals (testing 18 distinct imported dylibs + libSystem = 19 dylibs
+// on both `macos_x86_64` and `macos_arm64`).
+public machine test_emit_macho_exceeds_15_dylib_roster_cap(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitExternalImportTests::run
+    crashes? Trap
+{
+    let dylib_import_count: u64 = 18u64;
+    let name_pool_cap: u64 = 4096u64;
+    let ok: bool8 = match |dynamic_buffer|::allocate_zeroed::<|publication|::ExternalImportEntry>(dylib_import_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as entries_raw } -> {
+            mutable entries_buf: |dynamic_buffer|::DynamicBuffer<|publication|::ExternalImportEntry> = move entries_raw;
+            let inner_ok: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(name_pool_cap) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as names_raw } -> {
+                    mutable names_buf: |dynamic_buffer|::DynamicBuffer<u8> = move names_raw;
+                    let entries: @mutable [|publication|::ExternalImportEntry] = |dynamic_buffer|::as_mut_slice::<|publication|::ExternalImportEntry>(@mutable entries_buf);
+                    let names: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable names_buf);
+                    let res: bool8 = run_19_dylib_macho_checks(bufs, entries, names);
+                    |dynamic_buffer|::release::<u8>(move names_buf);
+                    res
+                }
+            };
+            |dynamic_buffer|::release::<|publication|::ExternalImportEntry>(move entries_buf);
+            inner_ok
+        }
+    };
+    require_ok(ok);
+
+    machine populate_18_dylibs(
+        table: @mutable |publication|::ExternalImportTable,
+        entries: @mutable [|publication|::ExternalImportEntry],
+        names: @mutable [u8],
+        index: u64
+    ) -> bool8
+        requires index <= 18u64 && entries.length == 18u64 && names.length == 4096u64
+        terminates by 18u64 - index
+    {
+        let outcome: bool8 = match index >= 18u64 {
+            true -> true,
+            false -> {
+                let d1: u8 = (48u64 + (index / 10u64)) as u8;
+                let d0: u8 = (48u64 + (index % 10u64)) as u8;
+                mutable lib_path: [u8; 27] = "/usr/lib/libomega_d00.dylib";
+                lib_path[19] = d1;
+                lib_path[20] = d0;
+                mutable sym_name: [u8; 12] = "_omega_fn_00";
+                sym_name[10] = d1;
+                sym_name[11] = d0;
+                let lib_off: u64 = |publication|::append_external_import_name(table, names, @lib_path[..]);
+                let sym_off: u64 = |publication|::append_external_import_name(table, names, @sym_name[..]);
+                match lib_off >= names.length || sym_off >= names.length || lib_off > 4294967295u64 || sym_off > 4294967295u64 {
+                    true -> false,
+                    false -> {
+                        entries[index] = |publication|::ExternalImportEntry {
+                            boundary_id: index + 1u64,
+                            library_start: lib_off as u32,
+                            library_len: 27u32,
+                            symbol_start: sym_off as u32,
+                            symbol_len: 12u32,
+                            param_start: 0u32,
+                            param_count: 0u32,
+                            is_process_exit: false,
+                            is_linux_syscall: false,
+                            syscall_number: 0u32
+                        };
+                        populate_18_dylibs(table, entries, names, index + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine count_lc_load_dylib(
+        bytes: @[u8],
+        position: u64,
+        remaining: u32,
+        total: u64
+    ) -> u64
+        terminates by remaining as u64
+    {
+        let outcome: u64 = match remaining == 0u32 || bytes.length < 8u64 || position > bytes.length - 8u64 {
+            true -> total,
+            false -> {
+                let cmd: u32 = |test_support|::read_le_u32(bytes, position);
+                let cmd_size: u64 = |test_support|::read_le_u32(bytes, position + 4u64) as u64;
+                let next_total: u64 = match cmd == 0x0cu32 {
+                    true -> total +| 1u64,
+                    false -> total
+                };
+                match cmd_size < 8u64 || cmd_size > bytes.length - position {
+                    true -> next_total,
+                    false -> count_lc_load_dylib(bytes, position + cmd_size, remaining - 1u32, next_total)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_19_dylib_macho_checks(
+        state: @mutable EmitTestBuffers,
+        entries: @mutable [|publication|::ExternalImportEntry],
+        names: @mutable [u8]
+    ) -> bool8
+        requires entries.length == 18u64 && names.length == 4096u64
+    {
+        |publication|::reset_external_imports(@mutable state.bound.external_imports);
+        let populated: bool8 = populate_18_dylibs(@mutable state.bound.external_imports, entries, names, 0u64);
+        state.bound.external_imports.count = 18u64;
+
+        seed_add_constants(state, |bound_ir|::BOUND_ARCH_X86_64);
+        set_single_block_count(state, 2u64);
+        state.bf_instructions[0] = |test_support|::external_call_instruction(0u8, 0u64, 0u16);
+        state.bf_instructions[1] = |test_support|::external_call_instruction(0u8, 17u64, 0u16);
+        state.bf_terminators[0] = |test_support|::return_unit_terminator();
+
+        // Positive twin 1: `macos_x86_64` with 19 distinct Mach-O dylibs (libSystem + 18 imports).
+        let x64_macho: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
+            @mutable state.workspace.text_bytes[..],
+            @state.bound,
+            @entries[..],
+            @names[..],
+            @state.import_params[..],
+            @state.bf_functions[..],
+            @state.bf_parameter_moves[..],
+            @state.bf_blocks[..],
+            @state.bf_instructions[..],
+            @state.bf_terminators[..],
+            @state.bf_trapping[..],
+            @state.bf_arg_rows[..],
+            |target_profile_mod|::PROFILE_MACOS_X64,
+            |test_support|::all_optimization_selections(),
+            @mutable state.workspace.state,
+            @mutable state.workspace.functions[..],
+            @mutable state.workspace.function_offsets[..],
+            @mutable state.workspace.slot_calls[..],
+            @mutable state.workspace.call_patch_offsets[..],
+            @mutable state.workspace.calls[..],
+            @mutable state.workspace.nodes[..],
+            @mutable state.workspace.stack[..],
+            @mutable state.workspace.path[..],
+            @mutable state.workspace.contributors[..],
+            @mutable state.workspace.block_ids[..],
+            @mutable state.workspace.block_offsets[..],
+            @mutable state.workspace.patch_text_offsets[..],
+            @mutable state.workspace.patch_target_blocks[..],
+            @mutable state.workspace.patch_kinds[..],
+            @mutable state.workspace.patch_cond_codes[..],
+            @mutable state.workspace.flags_dead_after_cache[..],
+            @mutable state.workspace.signature_scratch[..],
+            @mutable state.workspace.container_scratch[..],
+            @mutable state.image_output[..],
+            0u64,
+            1u64
+        );
+        let x64_img_ok: bool8 = populated && x64_macho.admitted && x64_macho.object_format == |target_profile_mod|::FMT_MACHO && x64_macho.image_byte_length >= 1024u64
+            && x64_macho.image_byte_length <= state.image_output.length;
+        let x64_dylibs: u64 = match x64_img_ok {
+            false -> 0u64,
+            true -> {
+                let img: @[u8] = @state.image_output[..x64_macho.image_byte_length];
+                let ncmds: u32 = |test_support|::read_le_u32(img, 16u64);
+                let has_18th: bool8 = |test_support|::bytes_contain_at(img, "/usr/lib/libomega_d17.dylib", 0u64) && |test_support|::bytes_contain_at(
+                    img,
+                    "_omega_fn_17",
+                    0u64
+                );
+                // ULEB128 bind opcode for dylib ordinal 19: `0x20 0x13` followed by `0x40` (`SET_SYMBOL`).
+                let uleb_seq: [u8; 3] = [0x20u8, 19u8, 0x40u8];
+                let has_uleb: bool8 = |test_support|::bytes_contain_at(img, @uleb_seq[..], 0u64);
+                match |test_support|::read_le_u32(img, 0u64) == 0xFEEDFACFu32 && has_18th && has_uleb {
+                    true -> count_lc_load_dylib(img, 32u64, ncmds, 0u64),
+                    false -> 0u64
+                }
+            }
+        };
+
+        // Positive twin 2: `macos_arm64` ad-hoc signed image with 19 dylibs.
+        state.bound.target_arch = |bound_ir|::BOUND_ARCH_AARCH64;
+        state.bound.abi = 4u8;
+        let arm64_macho: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
+            @mutable state.workspace.text_bytes[..],
+            @state.bound,
+            @entries[..],
+            @names[..],
+            @state.import_params[..],
+            @state.bf_functions[..],
+            @state.bf_parameter_moves[..],
+            @state.bf_blocks[..],
+            @state.bf_instructions[..],
+            @state.bf_terminators[..],
+            @state.bf_trapping[..],
+            @state.bf_arg_rows[..],
+            |target_profile_mod|::PROFILE_MACOS_ARM64,
+            |test_support|::all_optimization_selections(),
+            @mutable state.workspace.state,
+            @mutable state.workspace.functions[..],
+            @mutable state.workspace.function_offsets[..],
+            @mutable state.workspace.slot_calls[..],
+            @mutable state.workspace.call_patch_offsets[..],
+            @mutable state.workspace.calls[..],
+            @mutable state.workspace.nodes[..],
+            @mutable state.workspace.stack[..],
+            @mutable state.workspace.path[..],
+            @mutable state.workspace.contributors[..],
+            @mutable state.workspace.block_ids[..],
+            @mutable state.workspace.block_offsets[..],
+            @mutable state.workspace.patch_text_offsets[..],
+            @mutable state.workspace.patch_target_blocks[..],
+            @mutable state.workspace.patch_kinds[..],
+            @mutable state.workspace.patch_cond_codes[..],
+            @mutable state.workspace.flags_dead_after_cache[..],
+            @mutable state.workspace.signature_scratch[..],
+            @mutable state.workspace.container_scratch[..],
+            @mutable state.image_output[..],
+            0u64,
+            1u64
+        );
+        let arm64_dylibs: u64 = match arm64_macho.admitted && arm64_macho.image_byte_length >= 1024u64 && arm64_macho.image_byte_length <= state.image_output.length {
+            false -> 0u64,
+            true -> {
+                let img: @[u8] = @state.image_output[..arm64_macho.image_byte_length];
+                let ncmds: u32 = |test_support|::read_le_u32(img, 16u64);
+                match |test_support|::read_le_u32(img, 0u64) == 0xFEEDFACFu32 {
+                    true -> count_lc_load_dylib(img, 32u64, ncmds, 0u64),
+                    false -> 0u64
+                }
+            }
+        };
+
+        // Fail-closed negative twin: empty library path on the 18th dylib must be refused.
+        entries[17].library_len = 0u32;
+        let bad_dylib: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
+            @mutable state.workspace.text_bytes[..],
+            @state.bound,
+            @entries[..],
+            @names[..],
+            @state.import_params[..],
+            @state.bf_functions[..],
+            @state.bf_parameter_moves[..],
+            @state.bf_blocks[..],
+            @state.bf_instructions[..],
+            @state.bf_terminators[..],
+            @state.bf_trapping[..],
+            @state.bf_arg_rows[..],
+            |target_profile_mod|::PROFILE_MACOS_ARM64,
+            |test_support|::all_optimization_selections(),
+            @mutable state.workspace.state,
+            @mutable state.workspace.functions[..],
+            @mutable state.workspace.function_offsets[..],
+            @mutable state.workspace.slot_calls[..],
+            @mutable state.workspace.call_patch_offsets[..],
+            @mutable state.workspace.calls[..],
+            @mutable state.workspace.nodes[..],
+            @mutable state.workspace.stack[..],
+            @mutable state.workspace.path[..],
+            @mutable state.workspace.contributors[..],
+            @mutable state.workspace.block_ids[..],
+            @mutable state.workspace.block_offsets[..],
+            @mutable state.workspace.patch_text_offsets[..],
+            @mutable state.workspace.patch_target_blocks[..],
+            @mutable state.workspace.patch_kinds[..],
+            @mutable state.workspace.patch_cond_codes[..],
+            @mutable state.workspace.flags_dead_after_cache[..],
+            @mutable state.workspace.signature_scratch[..],
+            @mutable state.workspace.container_scratch[..],
+            @mutable state.image_output[..],
+            0u64,
+            1u64
+        );
+        x64_dylibs == 19u64 && arm64_dylibs == 19u64 && !bad_dylib.admitted && bad_dylib.status == |emitter|::EMIT_REFUSAL_IMAGE_EMISSION
     }
 }

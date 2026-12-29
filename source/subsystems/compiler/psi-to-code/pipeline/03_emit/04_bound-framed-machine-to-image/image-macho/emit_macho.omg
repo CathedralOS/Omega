@@ -488,7 +488,7 @@ public machine emit_macho_executable_image(
         && symtab_bytes.length <= |code_signature|::CODE_LIMIT_U32
         && strtab_bytes.length <= |code_signature|::CODE_LIMIT_U32
         && dylibs.length >= 1u64
-        && dylibs.length <= 15u64
+        && dylibs.length <= |code_signature|::CODE_LIMIT_U32
         && code_sig_identifier.length >= 1u64
         && code_sig_identifier.length <= |code_signature|::CODE_LIMIT_U32
     ensures result.bytes_written <= out.length
@@ -553,7 +553,7 @@ public machine emit_macho_executable_image_for_platform(
         && symtab_bytes.length <= |code_signature|::CODE_LIMIT_U32
         && strtab_bytes.length <= |code_signature|::CODE_LIMIT_U32
         && dylibs.length >= 1u64
-        && dylibs.length <= 15u64
+        && dylibs.length <= |code_signature|::CODE_LIMIT_U32
         && code_sig_identifier.length >= 1u64
         && code_sig_identifier.length <= |code_signature|::CODE_LIMIT_U32
     ensures result.bytes_written <= out.length
@@ -778,7 +778,7 @@ public machine emit_macho_executable_image_for_platform(
         index: u64,
         accumulator: u64
     ) -> u64
-        requires dylibs.length <= 15u64 && index <= dylibs.length && accumulator <= |code_signature|::CODE_LIMIT_U32
+        requires index <= dylibs.length && accumulator <= |code_signature|::CODE_LIMIT_U32
         ensures result <= |code_signature|::CODE_LIMIT_U32
         reaches none
         terminates by dylibs.length - index

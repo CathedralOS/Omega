@@ -12,6 +12,11 @@ const PATCH_ARM64_CBZ19: u8 = 6u8;
 const PATCH_ARM64_CBNZ19: u8 = 7u8;
 const PATCH_ARM64_TB14: u8 = 8u8;
 
+const ARM64_B26_REACH: u64 = 134217728u64;
+const ARM64_COND19_REACH: u64 = 1048576u64;
+const ARM64_TB14_REACH: u64 = 32768u64;
+const ARM64_SKIP_ONE_WORD_IMM: u32 = 2u32;
+
 machine record_branch_patch(
     workspace: @mutable |pipeline|::EmitScratch,
     patch_text_offsets: @mutable [u64],
@@ -99,6 +104,60 @@ machine arm_displacement_fits(
     }
 }
 
+machine arm64_branch_reach(
+    kind: u8
+) -> u64 {
+    transition {
+        kind == PATCH_ARM64_B26 -> ARM64_B26_REACH,
+        kind == PATCH_ARM64_TB14 -> ARM64_TB14_REACH,
+        kind == PATCH_ARM64_CBZ19 || kind == PATCH_ARM64_CBNZ19 || kind == PATCH_ARM64_BCOND19 -> ARM64_COND19_REACH,
+        _ -> 0u64
+    }
+}
+
+// Encodes an inverted AArch64 short conditional branch jumping `+8` bytes
+// (+2 instructions) over the immediately following `B imm26` when relaxing
+// an out-of-range `TB14`, `CBZ19`, `CBNZ19`, or `BCOND19` branch.
+machine arm64_inverted_skip_one_word(
+    kind: u8,
+    original_word: u32,
+    aux: u8
+) -> u32 {
+    transition {
+        kind == PATCH_ARM64_TB14 -> ((original_word & 0xfff8_001fu32) ^ 0x0100_0000u32) | (ARM64_SKIP_ONE_WORD_IMM <<% 5u32),
+        kind == PATCH_ARM64_CBZ19 -> |opcodes|::ARM64_OPC_CBNZ_X | (ARM64_SKIP_ONE_WORD_IMM <<% 5u32) | ((aux & 31u8) as u32),
+        kind == PATCH_ARM64_CBNZ19 -> |opcodes|::ARM64_OPC_CBZ_X | (ARM64_SKIP_ONE_WORD_IMM <<% 5u32) | ((aux & 31u8) as u32),
+        kind == PATCH_ARM64_BCOND19 -> |opcodes|::ARM64_OPC_BCOND | (ARM64_SKIP_ONE_WORD_IMM <<% 5u32) | (((aux ^ 1u8) & 15u8) as u32),
+        _ -> 0u32
+    }
+}
+
+// Returns `true` when an AArch64 conditional branch of `kind` at `site` cannot
+// be guaranteed to fit its short displacement (backward target outside `reach`,
+// or forward target whose text capacity remaining exceeds `reach`).
+machine arm64_needs_relaxation(
+    workspace: @|pipeline|::EmitScratch,
+    block_ids: @[u64],
+    block_offsets: @[u64],
+    emitted_block_count: u64,
+    target_block: u64,
+    site: u64,
+    text_capacity: u64,
+    kind: u8
+) -> bool8
+    requires emitted_block_count <= block_ids.length && emitted_block_count <= block_offsets.length
+{
+    let target_offset: u64 = find_block_text_offset(workspace, block_ids, block_offsets, emitted_block_count, target_block);
+    let reach: u64 = arm64_branch_reach(kind);
+    let outcome: bool8 = match {
+        reach == 0u64 -> false,
+        target_offset != |text|::INVALID_OFFSET -> !branch_fits(kind, site, target_offset),
+        site > text_capacity -> true,
+        _ -> text_capacity - site > reach
+    };
+    outcome
+}
+
 machine branch_fits(
     kind: u8,
     site: u64,
@@ -106,9 +165,9 @@ machine branch_fits(
 ) -> bool8 {
     transition {
         kind == PATCH_X86_REL32 -> true,
-        kind == PATCH_ARM64_B26 -> arm_displacement_fits(site, target, 134217728),
-        kind == PATCH_ARM64_TB14 -> arm_displacement_fits(site, target, 32768),
-        kind == PATCH_ARM64_CBZ19 || kind == PATCH_ARM64_CBNZ19 || kind == PATCH_ARM64_BCOND19 -> arm_displacement_fits(site, target, 1048576),
+        kind == PATCH_ARM64_B26 -> arm_displacement_fits(site, target, ARM64_B26_REACH),
+        kind == PATCH_ARM64_TB14 -> arm_displacement_fits(site, target, ARM64_TB14_REACH),
+        kind == PATCH_ARM64_CBZ19 || kind == PATCH_ARM64_CBNZ19 || kind == PATCH_ARM64_BCOND19 -> arm_displacement_fits(site, target, ARM64_COND19_REACH),
         _ -> false
     }
 }
@@ -214,15 +273,16 @@ machine apply_branch_patches(
                                         (text_store[patch_offset] as u32) | ((text_store[patch_offset + 1u64] as u32) <<% 8u32) | ((text_store[patch_offset + 2u64] as u32) <<% 16u32) | ((text_store[patch_offset + 3u64] as u32) <<% 24u32),
                                     false -> 0u32
                                 };
-                                original_word | (delta_words <<% 5u32)
+                                (original_word & 0xfff8_001fu32) | (delta_words <<% 5u32)
                             },
-                            _ -> {
+                            kind == PATCH_ARM64_BCOND19 -> {
                                 let delta_words: u32 = match target_offset >= patch_offset {
                                     true -> (((target_offset - patch_offset) >> 2u64) & 524287u64) as u32,
                                     false -> (0u32 -% ((((patch_offset - target_offset) >> 2u64) & 524287u64) as u32)) & 524287u32
                                 };
                                 |opcodes|::ARM64_OPC_BCOND | (delta_words << 5u32) | ((condition_code & 15u8) as u32)
-                            }
+                            },
+                            _ -> 0u32
                         };
                         match patch_offset <= 18446744073709551611u64 && patch_offset < text_store.length && patch_offset + 1u64 < text_store.length
                                 && patch_offset + 2u64 < text_store.length && patch_offset + 3u64 < text_store.length {
