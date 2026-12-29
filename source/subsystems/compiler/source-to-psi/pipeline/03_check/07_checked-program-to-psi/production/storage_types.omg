@@ -13,6 +13,7 @@ use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
 use production/stored_views.omg as views;
 use production/selected_layouts.omg as selected;
 use production/boundary_identity.omg as identities;
+use production/type_requirements.omg;
 use applied_storage.omg as applications;
 use constant_storage.omg as constants;
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -1787,7 +1788,32 @@ machine aggregate(
                                         false -> Declaration::Full
                                     },
                                 row.shape_tag == |type_wire|::TAG_SUM ->
-                                    publish_sum_requirements(program, owner, cases, input, @spec, resolved.symbol_count as u64, @mutable map.bounds),
+                                    publish_sum_requirements(
+                                        typed,
+                                        program,
+                                        receiver,
+                                        owner,
+                                        fields,
+                                        cases,
+                                        first,
+                                        input,
+                                        @spec,
+                                        resolved.symbol_count as u64,
+                                        @mutable map.bounds
+                                    ),
+                                row.shape_tag == |type_wire|::TAG_RECORD_PACKED ->
+                                    publish_record_type_requirements(
+                                        typed,
+                                        program,
+                                        receiver,
+                                        owner,
+                                        fields,
+                                        first,
+                                        input,
+                                        @spec,
+                                        resolved.symbol_count as u64,
+                                        @mutable map.bounds
+                                    ),
                                 _ -> result
                             };
                             match !(requirement_status in Declaration::Ready) {
@@ -1807,79 +1833,16 @@ machine aggregate(
     outcome
 }
 
-// Emit a sum declaration's complete retained `field_bounds` case disjunction
-// into `canonical_publish::push_structural_requirements`. Fail closed without
-// emitting anything if any row for `owner` falls outside this scalar fragment.
-machine publish_sum_requirements(
+machine index_field_bounds(
     program: @|lowered_ir|::LoweredProgram,
-    owner: u32,
-    cases: @[|lowered_ir|::SourceCase],
-    input: @mutable |canonical_publish|::CanonicalPublishInput,
-    spec: @|canonical_publish|::PublishedStructuralTypeSpec,
     symbols: u64,
     bounds: @mutable |dynamic_buffer|::DynamicBuffer<BoundIndex>
-) -> Declaration {
-    let outcome: Declaration = match {
-        program.field_bound_count == 0 -> Declaration::Ready { id: spec.id },
-        bounds.length == 0 && !index_bounds(program, symbols, bounds) -> Declaration::Full,
-        _ -> publish_group(program, owner, cases, input, spec, |dynamic_buffer|::as_mut_slice::<BoundIndex>(bounds))
+) -> bool8 {
+    let outcome: bool8 = match |dynamic_buffer|::ensure_len_zeroed_in_place::<BoundIndex>(bounds, symbols) {
+        false -> false,
+        true -> scan_owner_rows(program, |dynamic_buffer|::as_mut_slice::<BoundIndex>(bounds), 0u64)
     };
     outcome
-
-    machine index_bounds(
-        program: @|lowered_ir|::LoweredProgram,
-        symbols: u64,
-        bounds: @mutable |dynamic_buffer|::DynamicBuffer<BoundIndex>
-    ) -> bool8 {
-        let outcome: bool8 = match |dynamic_buffer|::ensure_len_zeroed_in_place::<BoundIndex>(bounds, symbols) {
-            false -> false,
-            true -> scan_owner_rows(program, |dynamic_buffer|::as_mut_slice::<BoundIndex>(bounds), 0)
-        };
-        outcome
-    }
-
-    machine publish_group(
-        program: @|lowered_ir|::LoweredProgram,
-        owner: u32,
-        cases: @[|lowered_ir|::SourceCase],
-        input: @mutable |canonical_publish|::CanonicalPublishInput,
-        spec: @|canonical_publish|::PublishedStructuralTypeSpec,
-        bounds: @mutable [BoundIndex]
-    ) -> Declaration {
-        let slot: u64 = (owner as u64) -| 1;
-        let group: BoundIndex = match slot < bounds.length {
-            true -> bounds[slot],
-            false -> BoundIndex { .. }
-        };
-        let group_start: u64 = group.first;
-        let group_length: u64 = group.count;
-        let total_owner_rows: u64 = group.total;
-        let outcome: Declaration = match {
-            slot >= bounds.length -> Declaration::Unsupported,
-            total_owner_rows == 0u64 -> Declaration::Ready { id: spec.id },
-            group_length == 0u64 || group_length != total_owner_rows -> Declaration::Ready { id: spec.id },
-            !index_cases(cases, bounds, cases.length) -> Declaration::Unsupported,
-            _ -> {
-                match |dynamic_buffer|::allocate_zeroed::<|canonical_publish|::StructuralFieldBoundSpec>(group_length) {
-                    |dynamic_buffer|::CreateOutcome::Failed -> Declaration::Full,
-                    |dynamic_buffer|::CreateOutcome::Ok { buffer as owned } -> {
-                        mutable storage: |dynamic_buffer|::DynamicBuffer<|canonical_publish|::StructuralFieldBoundSpec> = move owned;
-                        let translated: @mutable [|canonical_publish|::StructuralFieldBoundSpec] = |dynamic_buffer|::as_mut_slice::<|canonical_publish|::StructuralFieldBoundSpec>(@mutable storage);
-                        let all_ok: bool8 = translate_group(bounds, program, owner, cases, input, spec, group_start, 0u64, group_length, translated);
-                        mutable full: bool8 = false;
-                        let pushed: bool8 = all_ok && |canonical_publish|::publish_sum_field_bounds(input, spec.id, @translated[..], @mutable full);
-                        |dynamic_buffer|::release::<|canonical_publish|::StructuralFieldBoundSpec>(move storage);
-                        match {
-                            pushed -> Declaration::Ready { id: spec.id },
-                            full -> Declaration::Full,
-                            _ -> Declaration::Ready { id: spec.id }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
 
     machine scan_owner_rows(
         program: @|lowered_ir|::LoweredProgram,
@@ -1894,129 +1857,171 @@ machine publish_sum_requirements(
             index >= program.field_bounds.length -> false,
             _ -> {
                 let row: |lowered_ir|::FieldBound = |lowered_ir|::field_bounds_at(program, index);
-                let key: u64 = (row.owner as u64) -| 1;
-                match row.owner == 0 || key >= bounds.length {
+                let key: u64 = (row.owner as u64) -| 1u64;
+                match row.owner == 0u32 || key >= bounds.length {
                     true -> false,
                     false -> {
-                        bounds[key].total = bounds[key].total +| 1;
-                        match bounds[key].count == 0 && row.case_group_count != 0 {
+                        bounds[key].total = bounds[key].total +| 1u64;
+                        match bounds[key].count == 0u64 && row.case_group_count != 0u64 {
                             true -> {
                                 bounds[key].first = index;
                                 bounds[key].count = row.case_group_count;
                             },
                             false -> {}
                         };
-                        scan_owner_rows(program, bounds, index + 1)
+                        scan_owner_rows(program, bounds, index + 1u64)
                     }
                 }
             }
         };
         outcome
     }
+}
 
-    machine index_cases(
-        cases: @[|lowered_ir|::SourceCase],
-        bounds: @mutable [BoundIndex],
-        left: u64
-    ) -> bool8
-        requires left <= cases.length
-        terminates by left
-    {
-        let outcome: bool8 = match left == 0 {
-            true -> true,
-            false -> {
-                let key: u64 = (cases[left - 1].symbol as u64) -| 1;
-                match key >= bounds.length {
-                    true -> false,
-                    false -> {
-                        bounds[key].case_offset = left - 1;
-                        index_cases(cases, bounds, left - 1)
-                    }
-                }
-            }
-        };
-        outcome
-    }
+machine collect_field_scalars(
+    typed: @|typed_table|::LoweredTypes,
+    receiver: u32,
+    fields: @[|lowered_ir|::SourceField],
+    offset: u64,
+    out: @mutable [|type_requirements|::FixedScalar]
+)
+    requires offset <= fields.length
+    terminates by fields.length - offset
+{
+    match offset == fields.length || offset >= out.length {
+        true -> {},
+        false -> {
+            let field: |lowered_ir|::SourceField = fields[offset];
+            let applied: u32 = |typed_table|::applied_field_type(typed, receiver, field.symbol);
+            out[offset] = match !field.erased && scalar_field(typed, applied) {
+                true -> |type_requirements|::fixed_scalar_from_scalar_type(scalar_type_for_type_id(typed, applied)),
+                false -> |type_requirements|::FixedScalar { .. }
+            };
+            collect_field_scalars(typed, receiver, fields, offset + 1u64, out)
+        }
+    };
+}
 
-    machine translate_group(
-        bounds: @[BoundIndex],
-        program: @|lowered_ir|::LoweredProgram,
-        owner: u32,
-        cases: @[|lowered_ir|::SourceCase],
-        input: @|canonical_publish|::CanonicalPublishInput,
-        spec: @|canonical_publish|::PublishedStructuralTypeSpec,
-        base: u64,
-        offset: u64,
-        count: u64,
-        out: @mutable [|canonical_publish|::StructuralFieldBoundSpec]
-    ) -> bool8
-        requires offset <= count
-        terminates by count - offset
-    {
-        let outcome: bool8 = match offset >= count {
-            true -> true,
-            false -> {
-                let slot: u64 = base +| offset;
-                match slot >= program.field_bound_count || slot >= program.field_bounds.length || offset >= out.length {
-                    true -> false,
-                    false -> {
-                        let row: |lowered_ir|::FieldBound = |lowered_ir|::field_bounds_at(program, slot);
-                        match row.owner != owner || row.sufficient_case == 0u32 || row.alternative != 0u32 || row.multiple != 0u64 || row.equal_field != 0u64
-                                || row.ordered_field != 0u64 {
-                            true -> false,
-                            false -> {
-                                let key: u64 = (row.sufficient_case as u64) -| 1;
-                                let case_offset: u64 = match key < bounds.length {
-                                    true -> bounds[key].case_offset,
-                                    false -> cases.length
-                                };
-                                let case_slot: u64 = spec.first_case +| case_offset;
-                                match case_offset >= cases.length || cases[case_offset].symbol != row.sufficient_case || case_slot >= input.structural_case_count
-                                        || case_slot >= input.structural_cases.length {
-                                    true -> false,
-                                    false -> {
-                                        let published_case: |canonical_publish|::PublishedStructuralCase = input.structural_cases[case_slot];
-                                        match row.depth == 0u64 {
-                                            true -> {
-                                                out[offset] = |canonical_publish|::StructuralFieldBoundSpec { case_id: published_case.id, bare_case: true, .. };
-                                                translate_group(bounds, program, owner, cases, input, spec, base, offset + 1u64, count, out)
-                                            },
-                                            false -> {
-                                                let field_offset: u64 = row.offsets[0] as u64;
-                                                let field_slot: u64 = published_case.first_field +| field_offset;
-                                                match row.depth != 1u64 || row.endpoint_negative || (!row.lower && !row.upper) || field_offset >= published_case.field_count
-                                                        || field_slot >= input.structural_field_count || field_slot >= input.structural_fields.length {
-                                                    true -> false,
-                                                    false -> {
-                                                        let published_field: |canonical_publish|::PublishedStructuralField = input.structural_fields[field_slot];
-                                                        let bound_ok: bool8 = |canonical_publish|::fixed_integer_bound_from_field(
-                                                            published_case.id,
-                                                            published_field.id,
-                                                            published_field.field_type,
-                                                            row.lower,
-                                                            row.upper,
-                                                            row.strict,
-                                                            row.endpoint,
-                                                            @mutable out[offset]
-                                                        );
-                                                        match bound_ok {
-                                                            true -> translate_group(bounds, program, owner, cases, input, spec, base, offset + 1u64, count, out),
-                                                            false -> false
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+// Emit a sum declaration's complete retained `field_bounds` case disjunction
+// (bare cases, constant bounds, field equality, and field ordering) into
+// `canonical_publish::push_structural_requirements`.
+machine publish_sum_requirements(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    receiver: u32,
+    owner: u32,
+    fields: @[|lowered_ir|::SourceField],
+    cases: @[|lowered_ir|::SourceCase],
+    base_field_slot: u64,
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    spec: @|canonical_publish|::PublishedStructuralTypeSpec,
+    symbols: u64,
+    bounds: @mutable |dynamic_buffer|::DynamicBuffer<BoundIndex>
+) -> Declaration {
+    let outcome: Declaration = match {
+        program.field_bound_count == 0u64 -> Declaration::Ready { id: spec.id },
+        bounds.length == 0u64 && !index_field_bounds(program, symbols, bounds) -> Declaration::Full,
+        _ -> {
+            let indexed: @[BoundIndex] = |dynamic_buffer|::as_slice::<BoundIndex>(bounds);
+            let slot: u64 = (owner as u64) -| 1u64;
+            let group: BoundIndex = match slot < indexed.length {
+                true -> indexed[slot],
+                false -> BoundIndex { .. }
+            };
+            match {
+                slot >= indexed.length -> Declaration::Unsupported,
+                group.total == 0u64 || group.count == 0u64 || group.count != group.total -> Declaration::Ready { id: spec.id },
+                _ ->
+                    match |dynamic_buffer|::allocate_zeroed::<|type_requirements|::FixedScalar>(fields.length) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> Declaration::Full,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as sb } -> {
+                            mutable scalar_buf: |dynamic_buffer|::DynamicBuffer<|type_requirements|::FixedScalar> = move sb;
+                            collect_field_scalars(
+                                typed,
+                                receiver,
+                                fields,
+                                0u64,
+                                |dynamic_buffer|::as_mut_slice::<|type_requirements|::FixedScalar>(@mutable scalar_buf)
+                            );
+                            let status: |type_requirements|::PublishStatus = |type_requirements|::publish_sum_group(
+                                program,
+                                owner,
+                                cases,
+                                input,
+                                spec,
+                                base_field_slot,
+                                |dynamic_buffer|::as_slice::<|type_requirements|::FixedScalar>(@scalar_buf),
+                                group.first,
+                                group.count
+                            );
+                            |dynamic_buffer|::release::<|type_requirements|::FixedScalar>(move scalar_buf);
+                            match status {
+                                |type_requirements|::PublishStatus::Full -> Declaration::Full,
+                                |type_requirements|::PublishStatus::Ready -> Declaration::Ready { id: spec.id }
                             }
                         }
                     }
-                }
             }
-        };
-        outcome
-    }
+        }
+    };
+    outcome
+}
+
+// Emit a record declaration's complete retained `field_bounds` clauses
+// (constant bounds, field equality/ordering, and `ScalarGuard::Alternative`
+// disjunctions) into `canonical_publish::push_structural_requirements`.
+machine publish_record_type_requirements(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    receiver: u32,
+    owner: u32,
+    fields: @[|lowered_ir|::SourceField],
+    base_field_slot: u64,
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    spec: @|canonical_publish|::PublishedStructuralTypeSpec,
+    symbols: u64,
+    bounds: @mutable |dynamic_buffer|::DynamicBuffer<BoundIndex>
+) -> Declaration {
+    let outcome: Declaration = match {
+        program.field_bound_count == 0u64 -> Declaration::Ready { id: spec.id },
+        bounds.length == 0u64 && !index_field_bounds(program, symbols, bounds) -> Declaration::Full,
+        _ -> {
+            let indexed: @[BoundIndex] = |dynamic_buffer|::as_slice::<BoundIndex>(bounds);
+            let slot: u64 = (owner as u64) -| 1u64;
+            match {
+                slot >= indexed.length -> Declaration::Unsupported,
+                indexed[slot].total == 0u64 -> Declaration::Ready { id: spec.id },
+                _ ->
+                    match |dynamic_buffer|::allocate_zeroed::<|type_requirements|::FixedScalar>(fields.length) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> Declaration::Full,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as sb } -> {
+                            mutable scalar_buf: |dynamic_buffer|::DynamicBuffer<|type_requirements|::FixedScalar> = move sb;
+                            collect_field_scalars(
+                                typed,
+                                receiver,
+                                fields,
+                                0u64,
+                                |dynamic_buffer|::as_mut_slice::<|type_requirements|::FixedScalar>(@mutable scalar_buf)
+                            );
+                            let status: |type_requirements|::PublishStatus = |type_requirements|::publish_record_requirements(
+                                program,
+                                owner,
+                                input,
+                                spec,
+                                base_field_slot,
+                                |dynamic_buffer|::as_slice::<|type_requirements|::FixedScalar>(@scalar_buf)
+                            );
+                            |dynamic_buffer|::release::<|type_requirements|::FixedScalar>(move scalar_buf);
+                            match status {
+                                |type_requirements|::PublishStatus::Full -> Declaration::Full,
+                                |type_requirements|::PublishStatus::Ready -> Declaration::Ready { id: spec.id }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
 }
 
 machine variants(

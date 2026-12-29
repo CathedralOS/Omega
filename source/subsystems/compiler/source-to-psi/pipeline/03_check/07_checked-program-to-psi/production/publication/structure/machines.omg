@@ -274,7 +274,7 @@ machine declare_machines(
             workspace.diagnostic_symbol = lowered_machine.sym_id;
             workspace.diagnostic_inst = 0u64;
             workspace.diagnostic_op = 0u8;
-            let routes: |crash_routes|::DeclaredCrashes = |crash_routes|::declared_crashes(program, machine_slot + 1, 0, |crash_routes|::DeclaredCrashes { .. });
+            let routes: |crash_routes|::DeclaredCrashes = |crash_routes|::effective_declared_crashes(program, machine_slot + 1);
             let declared_mask: u8 = routes.mask;
             let shape: |machine_results|::Shape = |machine_results|::describe(
                 resolved,

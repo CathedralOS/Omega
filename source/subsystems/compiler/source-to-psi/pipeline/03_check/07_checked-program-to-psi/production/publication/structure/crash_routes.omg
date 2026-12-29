@@ -1,5 +1,6 @@
 use production/values/returned_borrow.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {lowered_program_names}/call_facts.omg;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 
@@ -8,7 +9,7 @@ const CRASH_CAUSE_ABORT: u8 = 2u8;
 
 // A caller can publish a crash even when the only crash site is in its
 // callee. The no-normal-return promise belongs to the declaring machine.
-data DeclaredCrashes [copy] {
+public data DeclaredCrashes [copy] {
     mask: u8;
     guaranteed: bool8;
     invalid: bool8;
@@ -31,7 +32,7 @@ machine has_loan_consumer(
             true,
         _ -> {
             let callee: u32 = |lowered_ir|::find_machine_by_spec(program, |lowered_ir|::insts_at(program, next).arg_a);
-            let routes: DeclaredCrashes = declared_crashes(program, callee as u64, 0, DeclaredCrashes { .. });
+            let routes: DeclaredCrashes = effective_declared_crashes(program, callee as u64);
             callee != 0 && !routes.invalid && routes.mask == 0
         }
     };
@@ -56,7 +57,7 @@ machine block_tail_crash_free(
                 instruction.op == |lowered_ir|::OP_INDIRECT_CALL -> false,
                 instruction.op == |lowered_ir|::OP_CALL -> {
                     let callee: u32 = |lowered_ir|::find_machine_by_spec(program, instruction.arg_a);
-                    let routes: DeclaredCrashes = declared_crashes(program, callee as u64, 0u64, DeclaredCrashes { .. });
+                    let routes: DeclaredCrashes = effective_declared_crashes(program, callee as u64);
                     match callee != 0u32 && !routes.invalid && routes.mask == 0u8 {
                         true -> block_tail_crash_free(program, slot + 1u64, remaining - 1u64),
                         false -> false
@@ -176,6 +177,69 @@ machine declared_crashes(
                         DeclaredCrashes { invalid: true, .. },
                     route.machine_id as u64 != machine_id -> scan_linear(program, machine_id, index + 1, route_limit, routes),
                     _ -> scan_linear(program, machine_id, index + 1, route_limit, updated)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Mirror Stage 06 `invocations/crash_conditions.omg::forwarded_callback`:
+// only a closed, straight-line forwarding specialization takes its concrete
+// callback's exact crash routes. All other bodies retain their full declaration.
+public machine forwarded_callback_target(
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64
+) -> u32 {
+    let outcome: u32 = match slot < program.machines.length && slot < program.machine_meta.length && |lowered_ir|::callback_symbol_at(program, slot) != 0u32 {
+        false -> 0u32,
+        true -> {
+            let spec: u32 = |call_facts|::at(program, slot).callback_spec;
+            let target: u32 = |lowered_ir|::find_machine_by_spec(program, spec);
+            let target_slot: u64 = (target as u64) -| 1u64;
+            match spec != 0u32 && target > 0u32 && target_slot < program.machines.length && |lowered_ir|::machines_at(program, target_slot).sym_id == |lowered_ir|::callback_symbol_at(
+                    program,
+                    slot
+                ) {
+                true -> target,
+                false -> 0u32
+            }
+        }
+    };
+    outcome
+}
+
+public machine effective_declared_crashes(
+    program: @|lowered_ir|::LoweredProgram,
+    machine_id: u64
+) -> DeclaredCrashes {
+    let declared: DeclaredCrashes = declared_crashes(program, machine_id, 0u64, DeclaredCrashes { .. });
+    let outcome: DeclaredCrashes = match {
+        declared.invalid || machine_id == 0u64 || machine_id > program.machines.length -> declared,
+        _ -> narrow_forwarded(program, machine_id, declared, program.machines.length)
+    };
+    outcome
+
+    machine narrow_forwarded(
+        program: @|lowered_ir|::LoweredProgram,
+        current_id: u64,
+        ceiling: DeclaredCrashes,
+        remaining: u64
+    ) -> DeclaredCrashes
+        terminates by remaining
+    {
+        let target: u32 = match current_id > 0u64 {
+            true -> forwarded_callback_target(program, current_id - 1u64),
+            false -> 0u32
+        };
+        let outcome: DeclaredCrashes = match {
+            target == 0u32 -> ceiling,
+            remaining == 0u64 || (target as u64) == current_id -> DeclaredCrashes { invalid: true, .. },
+            _ -> {
+                let next_routes: DeclaredCrashes = declared_crashes(program, target as u64, 0u64, DeclaredCrashes { .. });
+                match next_routes.invalid || (next_routes.mask & ceiling.mask) != next_routes.mask {
+                    true -> DeclaredCrashes { invalid: true, .. },
+                    false -> narrow_forwarded(program, target as u64, next_routes, remaining - 1u64)
                 }
             }
         };
