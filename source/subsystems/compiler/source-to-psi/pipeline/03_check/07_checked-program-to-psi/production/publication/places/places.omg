@@ -29,6 +29,7 @@ use {checked_program}/checked_program_verdict.omg as checked_verdict;
 use {system}/virtual_memory/dynamic_buffer.omg;
 
 machine emit_projection(
+    resolved: @|resolved_table|::Publication,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
@@ -196,6 +197,17 @@ machine emit_projection(
                     match |returned_borrow|::writable(field_access) && !root_writable {
                         true -> invalid,
                         false -> |view_reads|::emit_reference_field(typed, instruction.type_id as u32, slot, place, @path, state, workspace, arenas)
+                    }
+                },
+                write && non_slice_reference_field -> {
+                    let root_writable: bool8 = (|typed_table|::type_kind(@typed.pool, source) == |typed_table|::TY_KIND_REFERENCE && (|typed_table|::type_data_b(
+                        @typed.pool,
+                        source
+                    ) == |typed_table|::REF_ACCESS_MUTABLE || |typed_table|::type_data_b(@typed.pool, source) == |typed_table|::REF_ACCESS_WRITE_ONLY))
+                        || |place_uses|::writable_record_root(program, |lowered_ir|::insts_at(program, root), place, workspace, arenas);
+                    match !root_writable {
+                        true -> invalid,
+                        false -> |place_updates|::emit_reference_field_write(resolved, typed, program, slot, place, @path, state, workspace, arenas)
                     }
                 },
                 !aggregate && !bytes && !|storage|::scalar_field(typed, instruction.type_id as u32) ->
@@ -396,8 +408,9 @@ machine emit_fixed_byte_window_recast(
                         |storage|::Declaration::Ready { id as referent_id } -> {
                             let reference_storage: u64 = |canonical_publish|::reference_type(@mutable workspace.input, referent_id, access);
                             let segment_at: u64 = workspace.input.path_seg_count;
+                            let offset_slot: u64 = workspace.input.op_count;
                             match {
-                                reference_storage == 0 || segment_at >= workspace.input.path_segs.length || segment_at > 4294967295u64 ->
+                                reference_storage == 0 || segment_at >= workspace.input.path_segs.length || segment_at > 4294967295u64 || offset_slot >= workspace.input.ops.length ->
                                     |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                                 _ -> {
                                     workspace.input.path_segs[segment_at] = |canonical_publish|::PublishedPathSeg {
@@ -406,20 +419,39 @@ machine emit_fixed_byte_window_recast(
                                         u64_b: end_bound.value,
                                         ..
                                     };
-                                    workspace.input.path_seg_count = segment_at + 1;
-                                    let view_place: u64 = |canonical_publish|::establish_projected_reference(
+                                    workspace.input.path_seg_count = segment_at + 1u64;
+                                    let offset_val: u64 = state.next_value_id;
+                                    workspace.input.ops[offset_slot] = |scalar_body|::ScalarOperation {
+                                        id: state.next_op_id,
+                                        result: |scalar_body|::ScalarValue {
+                                            id: offset_val,
+                                            scalar_type: |scalar_body|::unsigned_type(64u16)
+                                        },
+                                        kind: |scalar_body|::INTEGER_CONSTANT,
+                                        constant: 0u64,
+                                        ..
+                                    };
+                                    workspace.input.op_count = offset_slot + 1u64;
+                                    let ref_op_id: u64 = |block_state|::increment_u64_clamped(state.next_op_id);
+                                    let next_val: u64 = |block_state|::increment_u64_clamped(offset_val);
+                                    let view_place: u64 = |canonical_publish|::establish_plain_storage_view(
                                         @mutable workspace.input,
-                                        state.next_op_id,
+                                        ref_op_id,
                                         reference_storage,
                                         |canonical_publish|::PublishedStructArg {
                                             place_id: source_place.id,
                                             access: access,
                                             first_seg: segment_at as u32,
-                                            seg_count: 1
-                                        }
+                                            seg_count: 1u32
+                                        },
+                                        offset_val
                                     );
-                                    match view_place == 0 {
-                                        true -> invalid,
+                                    match view_place == 0u64 {
+                                        true ->
+                                            match workspace.input.exhausted {
+                                                true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                                false -> invalid
+                                            },
                                         false -> {
                                             let projected: |projection|::Place = |returned_borrow|::project(
                                                 @mutable workspace.input,
@@ -427,15 +459,15 @@ machine emit_fixed_byte_window_recast(
                                                 referent_id,
                                                 access
                                             );
-                                            match projected.id == 0 {
+                                            match projected.id == 0u64 {
                                                 true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                                                 false -> {
                                                     |arenas_mod|::set_value_places(arenas, cast_slot, projected);
-                                                    |arenas_mod|::set_value_place_resident_source(arenas, cast_slot, (cast_slot +| 1) as u32);
+                                                    |arenas_mod|::set_value_place_resident_source(arenas, cast_slot, (cast_slot +| 1u64) as u32);
                                                     |block_state|::block_state_with_op_and_value(
                                                         state,
-                                                        |block_state|::increment_u64_clamped(state.next_op_id),
-                                                        state.next_value_id
+                                                        |block_state|::increment_u64_clamped(ref_op_id),
+                                                        next_val
                                                     )
                                                 }
                                             }
@@ -802,7 +834,7 @@ machine emit_place(
                 }
             }
         },
-        |place_uses|::projects_place(instruction.op) -> emit_projection(verdict, typed, program, slot, state, workspace, arenas),
+        |place_uses|::projects_place(instruction.op) -> emit_projection(resolved, verdict, typed, program, slot, state, workspace, arenas),
         instruction.op == |lowered_ir|::OP_BORROW -> {
             let loan: |projection|::Place = |projection|::lend(
                 typed,

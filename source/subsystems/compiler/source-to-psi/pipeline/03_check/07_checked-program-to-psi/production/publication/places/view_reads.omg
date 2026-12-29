@@ -413,6 +413,14 @@ machine emit_element_view(
                                                         || (state.transferred_view != 0u32 && slot_one_based == state.transferred_view);
                                                     let scoped_subslice: bool8 = !read && !forwarded_subslice && (establish_source || mutable_subslice
                                                         || source.resident_source != 0u32);
+                                                    let derived_from_local_view: bool8 = !read && !establish_source && source.id != 0u64 && (source.resident_source != 0u32
+                                                        || source.borrowed_from != 0u64 || |collection_views|::is_local_view_place(
+                                                        @workspace.input,
+                                                        state.first_storage,
+                                                        state.end_storage,
+                                                        source.id,
+                                                        source.storage
+                                                    ));
                                                     |arenas_mod|::set_value_places(
                                                         arenas,
                                                         slot,
@@ -428,6 +436,14 @@ machine emit_element_view(
                                                                 false -> 0u32
                                                             },
                                                             parent_view: match establish_source && scoped_subslice {
+                                                                true -> source.id,
+                                                                false -> 0u64
+                                                            },
+                                                            owner_view: match scoped_subslice && !establish_source {
+                                                                true -> source.resident_source,
+                                                                false -> 0u32
+                                                            },
+                                                            borrowed_from: match derived_from_local_view {
                                                                 true -> source.id,
                                                                 false -> 0u64
                                                             },

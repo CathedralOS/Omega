@@ -49,6 +49,7 @@ machine translate_machine_blocks(
         true -> block_offset,
         false -> active_blocks
     };
+    let is_acyclic: bool8 = layout_is_acyclic(blocks, block_start, block_count, active_blocks, @arenas.layout, 0u64);
     step_blocks(
         resolved,
         typed,
@@ -62,12 +63,63 @@ machine translate_machine_blocks(
         block_count,
         local_start,
         local_count,
+        is_acyclic,
         shape,
         state,
         workspace,
         arenas,
         companion_names
     )
+
+    machine layout_is_acyclic(
+        blocks: @[|lowered_ir|::LoweredBlock],
+        block_start: u64,
+        block_count: u64,
+        active_blocks: u64,
+        layout: @|boolean_edges|::Layout,
+        cursor: u64
+    ) -> bool8
+        terminates by active_blocks -| cursor
+    {
+        let outcome: bool8 = match cursor >= active_blocks {
+            true -> true,
+            false -> {
+                let source_offset: u64 = |boolean_edges|::order_at(layout, cursor, block_count);
+                let block_slot: u64 = block_start +| source_offset;
+                match source_offset >= block_count || block_slot >= blocks.length {
+                    true -> false,
+                    false -> {
+                        let src_emitted: u64 = |boolean_edges|::block_id(layout, source_offset +| 1u64);
+                        let row: |lowered_ir|::LoweredBlock = blocks[block_slot];
+                        let edges_forward: bool8 = match row.terminator_kind {
+                            |lowered_ir|::TERM_JUMP -> {
+                                let tgt: u64 = |block_state|::resolve_machine_local_block_id(block_start, block_count, row.term_target_true);
+                                tgt != 0u64 && |boolean_edges|::block_id(layout, tgt) > src_emitted
+                            },
+                            |lowered_ir|::TERM_BRANCH -> {
+                                let t_tgt: u64 = |block_state|::resolve_machine_local_block_id(block_start, block_count, row.term_target_true);
+                                let f_tgt: u64 = |block_state|::resolve_machine_local_block_id(block_start, block_count, row.term_target_false);
+                                t_tgt != 0u64 && f_tgt != 0u64 && |boolean_edges|::block_id(layout, t_tgt) > src_emitted && |boolean_edges|::block_id(
+                                    layout,
+                                    f_tgt
+                                ) > src_emitted
+                            },
+                            |lowered_ir|::TERM_NONE -> true,
+                            |lowered_ir|::TERM_RETURN -> true,
+                            |lowered_ir|::TERM_TAIL_CALL -> true,
+                            |lowered_ir|::TERM_CRASH -> true,
+                            _ -> false
+                        };
+                        match edges_forward {
+                            false -> false,
+                            true -> layout_is_acyclic(blocks, block_start, block_count, active_blocks, layout, cursor + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 machine step_blocks(
@@ -83,6 +135,7 @@ machine step_blocks(
     block_count: u64,
     local_start: u64,
     local_count: u64,
+    is_acyclic: bool8,
     shape: |machine_results|::Shape,
     state: |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
@@ -129,6 +182,9 @@ machine step_blocks(
                         program,
                         block_start,
                         block_count,
+                        block_offset,
+                        active_blocks,
+                        is_acyclic,
                         source_offset,
                         lowered_block,
                         instruction_base,
@@ -157,6 +213,7 @@ machine step_blocks(
                                 block_count,
                                 local_start,
                                 local_count,
+                                is_acyclic,
                                 shape,
                                 next_state,
                                 workspace,
@@ -178,6 +235,9 @@ machine translate_block(
     program: @|lowered_ir|::LoweredProgram,
     block_start: u64,
     block_count: u64,
+    block_offset: u64,
+    active_blocks: u64,
+    is_acyclic: bool8,
     source_offset: u64,
     lowered_block: |lowered_ir|::LoweredBlock,
     inst_base: u64,
@@ -232,6 +292,15 @@ machine translate_block(
                 typed,
                 verdict,
                 program,
+                block_start,
+                block_count,
+                block_offset,
+                active_blocks,
+                is_acyclic,
+                match lowered_block.terminator_kind == |lowered_ir|::TERM_RETURN || lowered_block.terminator_kind == |lowered_ir|::TERM_JUMP {
+                    true -> lowered_block.term_val_a,
+                    false -> 0u32
+                },
                 inst_base,
                 0u64,
                 inst_count,

@@ -30,4 +30,5 @@ machine build(
     _ = builder.tests.group::<|invocation_tests|::InvocationTests::run>();
     _ = builder.tests.group::<|stage07_tests|::CheckedProgramToPsiTests::run>();
     _ = builder.tests.group::<|ext_op_tests|::ExtendedOpcodeTests::run>();
+    _ = builder.tests.group::<|ext_op_tests|::RefWriteNllViewTests::run>();
 }

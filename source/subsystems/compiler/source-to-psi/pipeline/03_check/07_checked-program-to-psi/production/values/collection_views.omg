@@ -1,4 +1,5 @@
 use production/values/index_evidence.omg;
+use production/machines/boolean_edges.omg;
 // A whole array lends its elements to a call. The parameter names the
 // slice, while the temporary place holds the shared reference descriptor.
 use production/values/returned_borrow.omg;
@@ -473,7 +474,66 @@ machine release_arguments(
 // Close scoped boundary results in reverse formation order, exactly once
 // per issuing instruction. Ordinary temporaries must already have ended
 // at their consumer. A missing producer is a publication failure.
+machine clear_released_resident(
+    program: @|lowered_program|::LoweredProgram,
+    places: @mutable [|projection|::Place],
+    slot: u64
+)
+    requires slot < places.length
+{
+    // Preserve block-parameter Place identity (id/storage/access) so
+    // `joins::receive` and `joins::finish` still attach the block parameter
+    // declaration after an intra-block release (e.g. `match_runtime_view_extent`).
+    let is_block_param: bool8 = slot < program.insts.length && |lowered_program|::insts_at(program, slot).op == |lowered_program|::OP_BLOCK_PARAM;
+    match is_block_param {
+        true -> {
+            places[slot].resident_source = 0u32;
+            places[slot].parent_view = 0u64;
+            places[slot].owner_view = 0u32;
+            places[slot].borrowed_from = 0u64;
+        },
+        false -> {
+            places[slot] = |projection|::Place { .. };
+        }
+    };
+}
+
+public machine is_local_view_place(
+    input: @|codec|::CanonicalPublishInput,
+    first_param: u64,
+    end_param: u64,
+    place_id: u64,
+    storage_id: u64
+) -> bool8 {
+    let outcome: bool8 = match {
+        place_id == 0u64 || storage_id == 0u64 || storage_id > input.structural_type_count || storage_id > input.structural_types.length -> false,
+        is_formal_parameter(input, first_param, end_param, place_id) -> false,
+        _ -> {
+            let spec: |codec|::PublishedStructuralTypeSpec = input.structural_types[storage_id - 1u64];
+            spec.multiplicity == |tags|::MULTIPLICITY_AFFINE && (spec.shape_tag == |wire|::TAG_ELEMENT_VIEW || spec.shape_tag == |wire|::TAG_BYTE_SEQUENCE
+                || spec.shape_tag == |wire|::TAG_REFERENCE)
+        }
+    };
+    outcome
+
+    machine is_formal_parameter(
+        input: @|codec|::CanonicalPublishInput,
+        cursor: u64,
+        end: u64,
+        target_place: u64
+    ) -> bool8
+        terminates by end -| cursor
+    {
+        transition {
+            cursor >= end || cursor >= input.structural_params.length -> false,
+            input.structural_params[cursor].place_id == target_place -> true,
+            _ -> is_formal_parameter(input, cursor + 1u64, end, target_place)
+        }
+    }
+}
+
 public machine finish_block(
+    program: @|lowered_program|::LoweredProgram,
     places: @mutable [|projection|::Place],
     input: @mutable |codec|::CanonicalPublishInput,
     first: u64,
@@ -486,7 +546,7 @@ public machine finish_block(
     let outcome: u64 = match {
         pending == 0 -> producer,
         end <= first || end > places.length -> 0,
-        places[end - 1].resident_source as u64 != end -> finish_block(places, input, first, end - 1, producer, pending),
+        places[end - 1].resident_source as u64 != end -> finish_block(program, places, input, first, end - 1, producer, pending),
         _ -> {
             let needed: u64 = match places[end - 1].parent_view != 0 {
                 true -> 2u64,
@@ -499,8 +559,8 @@ public machine finish_block(
                     match after == 0 {
                         true -> 0,
                         false -> {
-                            places[end - 1] = |projection|::Place { .. };
-                            finish_block(places, input, first, end - 1, after, pending - needed)
+                            clear_released_resident(program, places, end - 1);
+                            finish_block(program, places, input, first, end - 1, after, pending - needed)
                         }
                     }
                 }
@@ -508,4 +568,1205 @@ public machine finish_block(
         }
     };
     outcome
+}
+
+public data NllReleaseResult [copy] {
+    ok: bool8;
+    next_op_id: u64;
+    pending_views: u64;
+}
+
+// Exhaustive SSA operand check for whether `inst` at `cursor` references a value
+// tracing back to `target_origin` (when `target_origin != 0`) or `target_place`
+// (when `target_place != 0`). Fails closed (`true`, keeping the borrow live) on
+// any unknown opcode or out-of-bounds table.
+machine inst_uses_target(
+    program: @|lowered_program|::LoweredProgram,
+    places: @[|projection|::Place],
+    local_places: @[|projection|::Place],
+    local_base: u64,
+    inst_base: u64,
+    current_slot: u64,
+    cursor: u64,
+    target_origin: u32,
+    target_place: u64
+) -> bool8 {
+    let outcome: bool8 = match cursor >= program.insts.length {
+        true -> true,
+        false -> {
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
+            let op: u8 = row.op;
+            match op {
+                |lowered_program|::OP_NONE -> false,
+                |lowered_program|::OP_CONST_UINT -> false,
+                |lowered_program|::OP_CONST_INT -> false,
+                |lowered_program|::OP_CONST_BOOL -> false,
+                |lowered_program|::OP_CONST_BYTES -> false,
+                |lowered_program|::OP_CONST_INTEGER128 -> false,
+                |lowered_program|::OP_CONST_FLOAT -> false,
+                |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL -> false,
+                |lowered_program|::OP_MACHINE_VALUE -> false,
+                |lowered_program|::OP_SIZE_OF -> false,
+                |lowered_program|::OP_ALIGN_OF -> false,
+                |lowered_program|::OP_CPU_SUPPORTS -> false,
+                |lowered_program|::OP_CPU_PAUSE -> false,
+                |lowered_program|::OP_BLOCK_PARAM -> false,
+                |lowered_program|::OP_PARAM -> local_matches_target(local_places, local_base, row.arg_a, target_origin, target_place),
+                |lowered_program|::OP_LOAD_LOCAL -> local_matches_target(local_places, local_base, row.arg_a, target_origin, target_place),
+                |lowered_program|::OP_STORE_LOCAL ->
+                    value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_b, target_origin, target_place, 16u64),
+                |lowered_program|::OP_CALL ->
+                    args_match_target(
+                        program,
+                        places,
+                        local_places,
+                        local_base,
+                        inst_base,
+                        current_slot,
+                        row.arg_b as u64,
+                        row.imm_u64,
+                        target_origin,
+                        target_place
+                    ),
+                |lowered_program|::OP_BOUNDARY_CALL ->
+                    args_match_target(
+                        program,
+                        places,
+                        local_places,
+                        local_base,
+                        inst_base,
+                        current_slot,
+                        row.arg_b as u64,
+                        row.imm_u64,
+                        target_origin,
+                        target_place
+                    ),
+                |lowered_program|::OP_INDIRECT_CALL ->
+                    value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_a, target_origin, target_place, 16u64)
+                        || args_match_target(
+                        program,
+                        places,
+                        local_places,
+                        local_base,
+                        inst_base,
+                        current_slot,
+                        row.arg_b as u64,
+                        row.imm_u64,
+                        target_origin,
+                        target_place
+                    ),
+                |lowered_program|::OP_STRUCT_INIT ->
+                    args_match_target(
+                        program,
+                        places,
+                        local_places,
+                        local_base,
+                        inst_base,
+                        current_slot,
+                        row.arg_a as u64,
+                        row.arg_b as u64,
+                        target_origin,
+                        target_place
+                    ),
+                |lowered_program|::OP_ARRAY_INIT ->
+                    args_match_target(
+                        program,
+                        places,
+                        local_places,
+                        local_base,
+                        inst_base,
+                        current_slot,
+                        row.arg_a as u64,
+                        row.arg_b as u64,
+                        target_origin,
+                        target_place
+                    ),
+                |lowered_program|::OP_CASE_INIT ->
+                    args_match_target(
+                        program,
+                        places,
+                        local_places,
+                        local_base,
+                        inst_base,
+                        current_slot,
+                        row.arg_a as u64,
+                        row.arg_b as u64,
+                        target_origin,
+                        target_place
+                    ),
+                |lowered_program|::OP_AUTHORED_ASSEMBLY ->
+                    args_match_target(
+                        program,
+                        places,
+                        local_places,
+                        local_base,
+                        inst_base,
+                        current_slot,
+                        row.arg_b as u64,
+                        row.imm_u64,
+                        target_origin,
+                        target_place
+                    ),
+                |lowered_program|::OP_ATOMIC_OP ->
+                    value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_a, target_origin, target_place, 16u64)
+                        || value_matches_target(
+                        program,
+                        places,
+                        local_places,
+                        local_base,
+                        inst_base,
+                        current_slot,
+                        row.arg_b,
+                        target_origin,
+                        target_place,
+                        16u64
+                    ) || args_match_target(
+                        program,
+                        places,
+                        local_places,
+                        local_base,
+                        inst_base,
+                        current_slot,
+                        row.arg_b as u64,
+                        4u64,
+                        target_origin,
+                        target_place
+                    ),
+                |lowered_program|::OP_INDEX_WRITE ->
+                    value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_a, target_origin, target_place, 16u64)
+                        || value_matches_target(
+                        program,
+                        places,
+                        local_places,
+                        local_base,
+                        inst_base,
+                        current_slot,
+                        row.arg_b,
+                        target_origin,
+                        target_place,
+                        16u64
+                    ) || (row.imm_u64 <= 4294967295u64 && value_matches_target(
+                        program,
+                        places,
+                        local_places,
+                        local_base,
+                        inst_base,
+                        current_slot,
+                        row.imm_u64 as u32,
+                        target_origin,
+                        target_place,
+                        16u64
+                    )),
+                |lowered_program|::OP_COLLECTION_WINDOW ->
+                    value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_a, target_origin, target_place, 16u64)
+                        || value_matches_target(
+                        program,
+                        places,
+                        local_places,
+                        local_base,
+                        inst_base,
+                        current_slot,
+                        row.arg_b,
+                        target_origin,
+                        target_place,
+                        16u64
+                    ) || (row.imm_u64 <= 4294967295u64 && value_matches_target(
+                        program,
+                        places,
+                        local_places,
+                        local_base,
+                        inst_base,
+                        current_slot,
+                        row.imm_u64 as u32,
+                        target_origin,
+                        target_place,
+                        16u64
+                    )),
+                |lowered_program|::OP_BYTE_WORD_WRITE ->
+                    value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_a, target_origin, target_place, 16u64)
+                        || value_matches_target(
+                        program,
+                        places,
+                        local_places,
+                        local_base,
+                        inst_base,
+                        current_slot,
+                        row.arg_b,
+                        target_origin,
+                        target_place,
+                        16u64
+                    ) || (row.imm_u64 <= 4294967295u64 && value_matches_target(
+                        program,
+                        places,
+                        local_places,
+                        local_base,
+                        inst_base,
+                        current_slot,
+                        row.imm_u64 as u32,
+                        target_origin,
+                        target_place,
+                        16u64
+                    )),
+                |lowered_program|::OP_ADD ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_SUB ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_MUL ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_DIV ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_MOD ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_BIT_AND ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_BIT_OR ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_BIT_XOR ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_SHL ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_SHR ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_EQ ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_NE ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_LT ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_LE ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_GT ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_GE ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_LOG_AND ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_LOG_OR ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_LOG_NOT ->
+                    value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_a, target_origin, target_place, 16u64),
+                |lowered_program|::OP_BIT_NOT ->
+                    value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_a, target_origin, target_place, 16u64),
+                |lowered_program|::OP_BORROW ->
+                    value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_a, target_origin, target_place, 16u64),
+                |lowered_program|::OP_DEREF ->
+                    value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_a, target_origin, target_place, 16u64),
+                |lowered_program|::OP_CAST ->
+                    value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_a, target_origin, target_place, 16u64),
+                |lowered_program|::OP_FIELD_READ ->
+                    value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_a, target_origin, target_place, 16u64),
+                |lowered_program|::OP_INDEX_READ ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_FIELD_WRITE ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_CASE_TEST ->
+                    value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_a, target_origin, target_place, 16u64),
+                |lowered_program|::OP_COLLECTION_LENGTH ->
+                    value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_a, target_origin, target_place, 16u64),
+                |lowered_program|::OP_STORAGE_ALIGNMENT ->
+                    value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_a, target_origin, target_place, 16u64),
+                |lowered_program|::OP_STORAGE_ADDRESS ->
+                    value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_a, target_origin, target_place, 16u64),
+                |lowered_program|::OP_BYTE_PREDICATE ->
+                    value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_a, target_origin, target_place, 16u64),
+                |lowered_program|::OP_BYTE_WORD_READ ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_SCALAR_BIT ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_FLOAT_OPERATION ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_BORROW_AT ->
+                    two_arg_matches(program, places, local_places, local_base, inst_base, current_slot, row, target_origin, target_place),
+                |lowered_program|::OP_UPGRADE_MUTABILITY ->
+                    value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_a, target_origin, target_place, 16u64),
+                |lowered_program|::OP_DECOMPOSE ->
+                    value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_a, target_origin, target_place, 16u64),
+                _ -> {
+                    // Fail closed on unrecognized opcodes: keep the view alive rather than releasing early.
+                    let keep_alive: bool8 = true;
+                    keep_alive
+                }
+            }
+        }
+    };
+    outcome
+
+    machine two_arg_matches(
+        program: @|lowered_program|::LoweredProgram,
+        places: @[|projection|::Place],
+        local_places: @[|projection|::Place],
+        local_base: u64,
+        inst_base: u64,
+        current_slot: u64,
+        row: |lowered_program|::LoweredInst,
+        target_origin: u32,
+        target_place: u64
+    ) -> bool8 {
+        value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_a, target_origin, target_place, 16u64)
+            || value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_b, target_origin, target_place, 16u64)
+    }
+
+    machine local_matches_target(
+        local_places: @[|projection|::Place],
+        local_base: u64,
+        local_id: u32,
+        target_origin: u32,
+        target_place: u64
+    ) -> bool8 {
+        let outcome: bool8 = match local_id == 0u32 {
+            true -> false,
+            false -> {
+                let global_slot: u64 = (local_id - 1u32) as u64;
+                match global_slot < local_base || (global_slot - local_base) >= local_places.length {
+                    true -> false,
+                    false -> {
+                        let stored: |projection|::Place = local_places[global_slot - local_base];
+                        (target_origin != 0u32 && stored.resident_source == target_origin) || (target_place != 0u64 && (stored.id == target_place
+                            || stored.borrowed_from == target_place || stored.parent_view == target_place))
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine args_match_target(
+        program: @|lowered_program|::LoweredProgram,
+        places: @[|projection|::Place],
+        local_places: @[|projection|::Place],
+        local_base: u64,
+        inst_base: u64,
+        current_slot: u64,
+        start: u64,
+        count: u64,
+        target_origin: u32,
+        target_place: u64
+    ) -> bool8
+        terminates by count
+    {
+        let outcome: bool8 = match {
+            count == 0u64 -> false,
+            start >= program.args.length -> true,
+            value_matches_target(program, places, local_places, local_base, inst_base, current_slot, |lowered_program|::args_at(program, start), target_origin, target_place, 16u64) ->
+                true,
+            _ -> args_match_target(program, places, local_places, local_base, inst_base, current_slot, start + 1u64, count - 1u64, target_origin, target_place)
+        };
+        outcome
+    }
+
+    machine value_matches_target(
+        program: @|lowered_program|::LoweredProgram,
+        places: @[|projection|::Place],
+        local_places: @[|projection|::Place],
+        local_base: u64,
+        inst_base: u64,
+        current_slot: u64,
+        value_id: u32,
+        target_origin: u32,
+        target_place: u64,
+        depth: u64
+    ) -> bool8
+        terminates by depth
+    {
+        let outcome: bool8 = match {
+            value_id == 0u32 -> false,
+            target_origin != 0u32 && value_id == target_origin -> true,
+            depth == 0u64 -> true,
+            _ -> {
+                let slot: u64 = (value_id - 1u32) as u64;
+                let direct_hit: bool8 = slot <= current_slot && slot < places.length && ((target_origin != 0u32 && places[slot].resident_source == target_origin)
+                    || (target_place != 0u64 && (places[slot].id == target_place || places[slot].borrowed_from == target_place || places[slot].parent_view == target_place)));
+                match {
+                    direct_hit -> true,
+                    slot < inst_base || slot >= program.insts.length -> false,
+                    _ -> {
+                        let producer: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+                        match producer.op {
+                            |lowered_program|::OP_LOAD_LOCAL -> local_matches_target(local_places, local_base, producer.arg_a, target_origin, target_place),
+                            |lowered_program|::OP_PARAM -> local_matches_target(local_places, local_base, producer.arg_a, target_origin, target_place),
+                            |lowered_program|::OP_FIELD_READ ->
+                                value_matches_target(
+                                    program,
+                                    places,
+                                    local_places,
+                                    local_base,
+                                    inst_base,
+                                    current_slot,
+                                    producer.arg_a,
+                                    target_origin,
+                                    target_place,
+                                    depth - 1u64
+                                ),
+                            |lowered_program|::OP_INDEX_READ ->
+                                value_matches_target(
+                                    program,
+                                    places,
+                                    local_places,
+                                    local_base,
+                                    inst_base,
+                                    current_slot,
+                                    producer.arg_a,
+                                    target_origin,
+                                    target_place,
+                                    depth - 1u64
+                                ),
+                            |lowered_program|::OP_BORROW ->
+                                value_matches_target(
+                                    program,
+                                    places,
+                                    local_places,
+                                    local_base,
+                                    inst_base,
+                                    current_slot,
+                                    producer.arg_a,
+                                    target_origin,
+                                    target_place,
+                                    depth - 1u64
+                                ),
+                            |lowered_program|::OP_DEREF ->
+                                value_matches_target(
+                                    program,
+                                    places,
+                                    local_places,
+                                    local_base,
+                                    inst_base,
+                                    current_slot,
+                                    producer.arg_a,
+                                    target_origin,
+                                    target_place,
+                                    depth - 1u64
+                                ),
+                            |lowered_program|::OP_CAST ->
+                                value_matches_target(
+                                    program,
+                                    places,
+                                    local_places,
+                                    local_base,
+                                    inst_base,
+                                    current_slot,
+                                    producer.arg_a,
+                                    target_origin,
+                                    target_place,
+                                    depth - 1u64
+                                ),
+                            |lowered_program|::OP_UPGRADE_MUTABILITY ->
+                                value_matches_target(
+                                    program,
+                                    places,
+                                    local_places,
+                                    local_base,
+                                    inst_base,
+                                    current_slot,
+                                    producer.arg_a,
+                                    target_origin,
+                                    target_place,
+                                    depth - 1u64
+                                ),
+                            |lowered_program|::OP_COLLECTION_WINDOW ->
+                                value_matches_target(
+                                    program,
+                                    places,
+                                    local_places,
+                                    local_base,
+                                    inst_base,
+                                    current_slot,
+                                    producer.arg_a,
+                                    target_origin,
+                                    target_place,
+                                    depth - 1u64
+                                ),
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine block_tail_uses_target(
+    program: @|lowered_program|::LoweredProgram,
+    places: @[|projection|::Place],
+    local_places: @[|projection|::Place],
+    local_base: u64,
+    inst_base: u64,
+    current_slot: u64,
+    cursor: u64,
+    inst_end: u64,
+    term_val_a: u32,
+    forwarded_return: u32,
+    transferred_view: u32,
+    target_origin: u32,
+    target_place: u64
+) -> bool8
+    terminates by inst_end -| cursor
+{
+    let outcome: bool8 = match cursor >= inst_end {
+        true ->
+            term_uses_target(program, places, local_places, local_base, inst_base, current_slot, term_val_a, target_origin, target_place) || term_uses_target(
+                program,
+                places,
+                local_places,
+                local_base,
+                inst_base,
+                current_slot,
+                forwarded_return,
+                target_origin,
+                target_place
+            ) || term_uses_target(program, places, local_places, local_base, inst_base, current_slot, transferred_view, target_origin, target_place),
+        false ->
+            match inst_uses_target(program, places, local_places, local_base, inst_base, current_slot, cursor, target_origin, target_place) {
+                true -> true,
+                false ->
+                    block_tail_uses_target(
+                        program,
+                        places,
+                        local_places,
+                        local_base,
+                        inst_base,
+                        current_slot,
+                        cursor + 1u64,
+                        inst_end,
+                        term_val_a,
+                        forwarded_return,
+                        transferred_view,
+                        target_origin,
+                        target_place
+                    )
+            }
+    };
+    outcome
+
+    machine term_uses_target(
+        program: @|lowered_program|::LoweredProgram,
+        places: @[|projection|::Place],
+        local_places: @[|projection|::Place],
+        local_base: u64,
+        inst_base: u64,
+        current_slot: u64,
+        term_value: u32,
+        target_origin: u32,
+        target_place: u64
+    ) -> bool8 {
+        let matched: bool8 = match term_value == 0u32 {
+            true -> false,
+            false -> {
+                let slot: u64 = (term_value - 1u32) as u64;
+                let direct: bool8 = (target_origin != 0u32 && term_value == target_origin) || (slot <= current_slot && slot < places.length && ((target_origin != 0u32
+                    && places[slot].resident_source == target_origin) || (target_place != 0u64 && (places[slot].id == target_place || places[slot].borrowed_from == target_place
+                    || places[slot].parent_view == target_place))));
+                direct || (slot >= inst_base && slot < program.insts.length && inst_uses_target(
+                    program,
+                    places,
+                    local_places,
+                    local_base,
+                    inst_base,
+                    current_slot,
+                    slot,
+                    target_origin,
+                    target_place
+                ))
+            }
+        };
+        matched
+    }
+}
+
+machine has_live_child_view(
+    places: @[|projection|::Place],
+    local_places: @[|projection|::Place],
+    inst_base: u64,
+    cursor: u64,
+    local_count: u64,
+    parent_origin: u32,
+    parent_place: u64
+) -> bool8 {
+    scan_pending(places, inst_base, cursor, parent_origin, parent_place) || scan_locals(local_places, 0u64, local_count, parent_place)
+
+    machine scan_pending(
+        places: @[|projection|::Place],
+        inst_base: u64,
+        cursor: u64,
+        parent_origin: u32,
+        parent_place: u64
+    ) -> bool8
+        terminates by cursor -| inst_base
+    {
+        transition {
+            cursor <= inst_base || cursor > places.length -> false,
+            places[cursor - 1u64].resident_source as u64 == cursor && ((parent_origin != 0u32 && places[cursor - 1u64].owner_view == parent_origin) || (parent_place != 0u64 && places[cursor - 1u64].borrowed_from == parent_place)) ->
+                true,
+            _ -> scan_pending(places, inst_base, cursor - 1u64, parent_origin, parent_place)
+        }
+    }
+
+    machine scan_locals(
+        local_places: @[|projection|::Place],
+        cursor: u64,
+        limit: u64,
+        parent_place: u64
+    ) -> bool8
+        terminates by limit -| cursor
+    {
+        transition {
+            parent_place == 0u64 || cursor >= limit || cursor >= local_places.length -> false,
+            local_places[cursor].id != 0u64 && local_places[cursor].borrowed_from == parent_place -> true,
+            _ -> scan_locals(local_places, cursor + 1u64, limit, parent_place)
+        }
+    }
+}
+
+// Immediately release any intra-block `resident_source` views whose final use
+// occurred at or before `current_slot` (NLL last-use `ReleaseReference`), in
+// reverse establishment order so child views always release before parent views.
+public machine release_dead_pending_views(
+    program: @|lowered_program|::LoweredProgram,
+    places: @mutable [|projection|::Place],
+    local_places: @mutable [|projection|::Place],
+    local_base: u64,
+    local_count: u64,
+    input: @mutable |codec|::CanonicalPublishInput,
+    inst_base: u64,
+    current_slot: u64,
+    inst_end: u64,
+    term_val_a: u32,
+    forwarded_return: u32,
+    transferred_view: u32,
+    producer: u64,
+    pending: u64
+) -> NllReleaseResult {
+    step_reverse(
+        program,
+        places,
+        local_places,
+        local_base,
+        local_count,
+        input,
+        inst_base,
+        current_slot,
+        current_slot +| 1u64,
+        inst_end,
+        term_val_a,
+        forwarded_return,
+        transferred_view,
+        producer,
+        pending
+    )
+
+    machine step_reverse(
+        program: @|lowered_program|::LoweredProgram,
+        places: @mutable [|projection|::Place],
+        local_places: @mutable [|projection|::Place],
+        local_base: u64,
+        local_count: u64,
+        input: @mutable |codec|::CanonicalPublishInput,
+        inst_base: u64,
+        current_slot: u64,
+        cursor: u64,
+        inst_end: u64,
+        term_val_a: u32,
+        forwarded_return: u32,
+        transferred_view: u32,
+        producer: u64,
+        pending: u64
+    ) -> NllReleaseResult
+        terminates by cursor -| inst_base
+    {
+        let outcome: NllReleaseResult = match {
+            pending == 0u64 || cursor <= inst_base || cursor > places.length -> NllReleaseResult { ok: true, next_op_id: producer, pending_views: pending },
+            places[cursor - 1u64].resident_source as u64 != cursor ->
+                step_reverse(
+                    program,
+                    places,
+                    local_places,
+                    local_base,
+                    local_count,
+                    input,
+                    inst_base,
+                    current_slot,
+                    cursor - 1u64,
+                    inst_end,
+                    term_val_a,
+                    forwarded_return,
+                    transferred_view,
+                    producer,
+                    pending
+                ),
+            _ -> {
+                let candidate: |projection|::Place = places[cursor - 1u64];
+                let origin_one_based: u32 = candidate.resident_source;
+                let still_live: bool8 = candidate.id == 0u64 || has_live_child_view(
+                    @places[..],
+                    @local_places[..],
+                    inst_base,
+                    current_slot +| 1u64,
+                    local_count,
+                    origin_one_based,
+                    candidate.id
+                ) || block_tail_uses_target(
+                    program,
+                    @places[..],
+                    @local_places[..],
+                    local_base,
+                    inst_base,
+                    current_slot,
+                    current_slot +| 1u64,
+                    inst_end,
+                    term_val_a,
+                    forwarded_return,
+                    transferred_view,
+                    origin_one_based,
+                    candidate.id
+                );
+                match still_live {
+                    true ->
+                        step_reverse(
+                            program,
+                            places,
+                            local_places,
+                            local_base,
+                            local_count,
+                            input,
+                            inst_base,
+                            current_slot,
+                            cursor - 1u64,
+                            inst_end,
+                            term_val_a,
+                            forwarded_return,
+                            transferred_view,
+                            producer,
+                            pending
+                        ),
+                    false -> {
+                        let needed: u64 = match candidate.parent_view != 0u64 {
+                            true -> 2u64,
+                            false -> 1u64
+                        };
+                        match pending < needed {
+                            true -> NllReleaseResult { ok: false, next_op_id: producer, pending_views: pending },
+                            false -> {
+                                let after: u64 = release_view(input, producer, candidate);
+                                match after == 0u64 {
+                                    true -> NllReleaseResult { ok: false, next_op_id: producer, pending_views: pending },
+                                    false -> {
+                                        clear_released_resident(program, places, cursor - 1u64);
+                                        _ = clear_released_local_aliases(local_places, 0u64, local_count, origin_one_based);
+                                        step_reverse(
+                                            program,
+                                            places,
+                                            local_places,
+                                            local_base,
+                                            local_count,
+                                            input,
+                                            inst_base,
+                                            current_slot,
+                                            cursor - 1u64,
+                                            inst_end,
+                                            term_val_a,
+                                            forwarded_return,
+                                            transferred_view,
+                                            after,
+                                            pending - needed
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine clear_released_local_aliases(
+        local_places: @mutable [|projection|::Place],
+        cursor: u64,
+        limit: u64,
+        origin_one_based: u32
+    ) -> bool8
+        terminates by limit -| cursor
+    {
+        let done: bool8 = match cursor < limit && cursor < local_places.length {
+            true -> {
+                match local_places[cursor].resident_source == origin_one_based {
+                    true -> {
+                        local_places[cursor] = |projection|::Place { .. };
+                    },
+                    false -> {}
+                };
+                clear_released_local_aliases(local_places, cursor + 1u64, limit, origin_one_based)
+            },
+            false -> true
+        };
+        done
+    }
+}
+
+// On acyclic topologically-ordered machines, immediately release promoted
+// cross-block view locals once they have no remaining uses in the current block
+// or any later block, and no live child views. Cascades up `borrowed_from` in
+// reverse order so child views release before their parent view.
+public machine release_dead_cross_block_views(
+    program: @|lowered_program|::LoweredProgram,
+    layout: @|boolean_edges|::Layout,
+    places: @[|projection|::Place],
+    local_places: @mutable [|projection|::Place],
+    local_base: u64,
+    local_count: u64,
+    block_start: u64,
+    block_count: u64,
+    block_offset: u64,
+    active_blocks: u64,
+    first_param: u64,
+    end_param: u64,
+    inst_base: u64,
+    current_slot: u64,
+    inst_end: u64,
+    term_val_a: u32,
+    forwarded_return: u32,
+    transferred_view: u32,
+    input: @mutable |codec|::CanonicalPublishInput,
+    producer: u64
+) -> u64 {
+    sweep_pass(
+        program,
+        layout,
+        places,
+        local_places,
+        local_base,
+        local_count,
+        block_start,
+        block_count,
+        block_offset,
+        active_blocks,
+        first_param,
+        end_param,
+        inst_base,
+        current_slot,
+        inst_end,
+        term_val_a,
+        forwarded_return,
+        transferred_view,
+        input,
+        producer,
+        local_count
+    )
+
+    machine sweep_pass(
+        program: @|lowered_program|::LoweredProgram,
+        layout: @|boolean_edges|::Layout,
+        places: @[|projection|::Place],
+        local_places: @mutable [|projection|::Place],
+        local_base: u64,
+        local_count: u64,
+        block_start: u64,
+        block_count: u64,
+        block_offset: u64,
+        active_blocks: u64,
+        first_param: u64,
+        end_param: u64,
+        inst_base: u64,
+        current_slot: u64,
+        inst_end: u64,
+        term_val_a: u32,
+        forwarded_return: u32,
+        transferred_view: u32,
+        input: @mutable |codec|::CanonicalPublishInput,
+        producer: u64,
+        rounds_left: u64
+    ) -> u64
+        terminates by rounds_left
+    {
+        let outcome: u64 = match rounds_left == 0u64 {
+            true -> producer,
+            false -> {
+                let after: u64 = scan_locals_reverse(
+                    program,
+                    layout,
+                    places,
+                    local_places,
+                    local_base,
+                    local_count,
+                    block_start,
+                    block_count,
+                    block_offset,
+                    active_blocks,
+                    first_param,
+                    end_param,
+                    inst_base,
+                    current_slot,
+                    inst_end,
+                    term_val_a,
+                    forwarded_return,
+                    transferred_view,
+                    input,
+                    producer,
+                    local_count
+                );
+                match {
+                    after == 0u64 -> 0u64,
+                    after == producer -> producer,
+                    _ ->
+                        sweep_pass(
+                            program,
+                            layout,
+                            places,
+                            local_places,
+                            local_base,
+                            local_count,
+                            block_start,
+                            block_count,
+                            block_offset,
+                            active_blocks,
+                            first_param,
+                            end_param,
+                            inst_base,
+                            current_slot,
+                            inst_end,
+                            term_val_a,
+                            forwarded_return,
+                            transferred_view,
+                            input,
+                            after,
+                            rounds_left - 1u64
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_locals_reverse(
+        program: @|lowered_program|::LoweredProgram,
+        layout: @|boolean_edges|::Layout,
+        places: @[|projection|::Place],
+        local_places: @mutable [|projection|::Place],
+        local_base: u64,
+        local_count: u64,
+        block_start: u64,
+        block_count: u64,
+        block_offset: u64,
+        active_blocks: u64,
+        first_param: u64,
+        end_param: u64,
+        inst_base: u64,
+        current_slot: u64,
+        inst_end: u64,
+        term_val_a: u32,
+        forwarded_return: u32,
+        transferred_view: u32,
+        input: @mutable |codec|::CanonicalPublishInput,
+        producer: u64,
+        cursor: u64
+    ) -> u64
+        terminates by cursor
+    {
+        let outcome: u64 = match cursor == 0u64 || cursor > local_places.length {
+            true -> producer,
+            false -> {
+                let rel_slot: u64 = cursor - 1u64;
+                let global_slot: u64 = local_base +| rel_slot;
+                let candidate: |projection|::Place = local_places[rel_slot];
+                let eligible: bool8 = candidate.id != 0u64 && candidate.resident_source == 0u32 && candidate.seg_count == 0u32 && global_slot < program.locals.length
+                    && !|lowered_program|::locals_at(program, global_slot).is_param && !|lowered_program|::locals_at(program, global_slot).is_mutable
+                    && is_local_view_place(@$input, first_param, end_param, candidate.id, candidate.storage);
+                let live: bool8 = !eligible || has_live_child_view(places, @local_places[..], inst_base, current_slot +| 1u64, local_count, 0u32, candidate.id)
+                    || block_tail_uses_target(
+                    program,
+                    places,
+                    @local_places[..],
+                    local_base,
+                    inst_base,
+                    current_slot,
+                    current_slot +| 1u64,
+                    inst_end,
+                    term_val_a,
+                    forwarded_return,
+                    transferred_view,
+                    0u32,
+                    candidate.id
+                ) || future_blocks_use_place_locals(
+                    program,
+                    layout,
+                    @local_places[..],
+                    local_base,
+                    local_count,
+                    block_start,
+                    block_count,
+                    block_offset +| 1u64,
+                    active_blocks,
+                    candidate.id
+                );
+                match live {
+                    true ->
+                        scan_locals_reverse(
+                            program,
+                            layout,
+                            places,
+                            local_places,
+                            local_base,
+                            local_count,
+                            block_start,
+                            block_count,
+                            block_offset,
+                            active_blocks,
+                            first_param,
+                            end_param,
+                            inst_base,
+                            current_slot,
+                            inst_end,
+                            term_val_a,
+                            forwarded_return,
+                            transferred_view,
+                            input,
+                            producer,
+                            cursor - 1u64
+                        ),
+                    false -> {
+                        let after: u64 = release_view(input, producer, candidate);
+                        match after == 0u64 {
+                            true -> 0u64,
+                            false -> {
+                                _ = clear_released_cross_block_place(local_places, 0u64, local_count, candidate.id);
+                                scan_locals_reverse(
+                                    program,
+                                    layout,
+                                    places,
+                                    local_places,
+                                    local_base,
+                                    local_count,
+                                    block_start,
+                                    block_count,
+                                    block_offset,
+                                    active_blocks,
+                                    first_param,
+                                    end_param,
+                                    inst_base,
+                                    current_slot,
+                                    inst_end,
+                                    term_val_a,
+                                    forwarded_return,
+                                    transferred_view,
+                                    input,
+                                    after,
+                                    cursor - 1u64
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine clear_released_cross_block_place(
+        local_places: @mutable [|projection|::Place],
+        cursor: u64,
+        limit: u64,
+        released_place: u64
+    ) -> bool8
+        terminates by limit -| cursor
+    {
+        let done: bool8 = match cursor < limit && cursor < local_places.length {
+            true -> {
+                match local_places[cursor].id == released_place {
+                    true -> {
+                        local_places[cursor] = |projection|::Place { .. };
+                    },
+                    false -> {}
+                };
+                clear_released_cross_block_place(local_places, cursor + 1u64, limit, released_place)
+            },
+            false -> true
+        };
+        done
+    }
+
+    machine future_blocks_use_place_locals(
+        program: @|lowered_program|::LoweredProgram,
+        layout: @|boolean_edges|::Layout,
+        local_places: @[|projection|::Place],
+        local_base: u64,
+        local_count: u64,
+        block_start: u64,
+        block_count: u64,
+        future_offset: u64,
+        active_blocks: u64,
+        target_place: u64
+    ) -> bool8
+        terminates by active_blocks -| future_offset
+    {
+        let outcome: bool8 = match future_offset >= active_blocks {
+            true -> false,
+            false -> {
+                let source_offset: u64 = |boolean_edges|::order_at(layout, future_offset, block_count);
+                let block_slot: u64 = block_start +| source_offset;
+                match source_offset >= block_count || block_slot >= program.blocks.length {
+                    true -> true,
+                    false -> {
+                        let row: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_slot);
+                        let start: u64 = row.inst_start as u64;
+                        let count: u64 = row.inst_count as u64;
+                        match block_loads_place(program, local_places, local_base, local_count, start, start +| count, target_place) {
+                            true -> true,
+                            false ->
+                                future_blocks_use_place_locals(
+                                    program,
+                                    layout,
+                                    local_places,
+                                    local_base,
+                                    local_count,
+                                    block_start,
+                                    block_count,
+                                    future_offset + 1u64,
+                                    active_blocks,
+                                    target_place
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine block_loads_place(
+        program: @|lowered_program|::LoweredProgram,
+        local_places: @[|projection|::Place],
+        local_base: u64,
+        local_count: u64,
+        cursor: u64,
+        limit: u64,
+        target_place: u64
+    ) -> bool8
+        terminates by limit -| cursor
+    {
+        let outcome: bool8 = match cursor >= limit {
+            true -> false,
+            false ->
+                match cursor >= program.insts.length {
+                    true -> true,
+                    false -> {
+                        let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
+                        let hit: bool8 = match (inst.op == |lowered_program|::OP_LOAD_LOCAL || inst.op == |lowered_program|::OP_PARAM) && inst.arg_a != 0u32 {
+                            false -> false,
+                            true -> {
+                                let global_slot: u64 = (inst.arg_a - 1u32) as u64;
+                                let rel_slot: u64 = global_slot -| local_base;
+                                global_slot >= local_base && rel_slot < local_count && rel_slot < local_places.length && (local_places[rel_slot].id == target_place
+                                    || local_places[rel_slot].borrowed_from == target_place || local_places[rel_slot].parent_view == target_place)
+                            }
+                        };
+                        match hit {
+                            true -> true,
+                            false -> block_loads_place(program, local_places, local_base, local_count, cursor + 1u64, limit, target_place)
+                        }
+                    }
+                }
+        };
+        outcome
+    }
 }

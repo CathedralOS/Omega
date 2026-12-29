@@ -137,6 +137,7 @@ machine advance_op_and_value(
 }
 
 machine finish_pending_views(
+    program: @|lowered_ir|::LoweredProgram,
     inst_base: u64,
     inst_count: u64,
     preserve_forwarded: bool8,
@@ -181,6 +182,7 @@ machine finish_pending_views(
         true -> {},
         false -> {
             let after: u64 = |collection_views|::finish_block(
+                program,
                 |arenas_mod|::value_places_mut_slice(arenas),
                 @mutable workspace.input,
                 inst_base,
@@ -206,6 +208,12 @@ machine emit_block_ops(
     typed: @|typed_table|::LoweredTypes,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
+    block_start: u64,
+    block_count: u64,
+    block_offset: u64,
+    active_blocks: u64,
+    is_acyclic: bool8,
+    term_val_a: u32,
     inst_base: u64,
     offset: u64,
     inst_count: u64,
@@ -219,7 +227,28 @@ machine emit_block_ops(
     requires offset <= inst_count && inst_base <= 2147483647u64 && inst_count <= 2147483647u64 - inst_base
 {
     let insts: @[|lowered_ir|::LoweredInst] = |lowered_ir|::insts_slice(program);
-    step(resolved, typed, verdict, program, insts, inst_base, offset, inst_count, local_start, local_count, state, workspace, arenas, companion_names);
+    step(
+        resolved,
+        typed,
+        verdict,
+        program,
+        insts,
+        block_start,
+        block_count,
+        block_offset,
+        active_blocks,
+        is_acyclic,
+        term_val_a,
+        inst_base,
+        offset,
+        inst_count,
+        local_start,
+        local_count,
+        state,
+        workspace,
+        arenas,
+        companion_names
+    );
 
     machine step(
         resolved: @|resolved_table|::Publication,
@@ -227,6 +256,12 @@ machine emit_block_ops(
         verdict: @|checked_verdict|::CheckedProgramVerdict,
         program: @|lowered_ir|::LoweredProgram,
         insts: @[|lowered_ir|::LoweredInst],
+        block_start: u64,
+        block_count: u64,
+        block_offset: u64,
+        active_blocks: u64,
+        is_acyclic: bool8,
+        term_val_a: u32,
         inst_base: u64,
         offset: u64,
         inst_count: u64,
@@ -241,7 +276,7 @@ machine emit_block_ops(
         terminates by inst_count - offset
     {
         match offset < inst_count {
-            false -> finish_pending_views(inst_base, inst_count, true, state, workspace, arenas),
+            false -> finish_pending_views(program, inst_base, inst_count, true, state, workspace, arenas),
             true -> {
                 let instruction_slot: u64 = inst_base + offset;
                 let original: |lowered_ir|::LoweredInst = match instruction_slot < insts.length {
@@ -265,6 +300,85 @@ machine emit_block_ops(
                     companion_names
                 );
                 match state.error_code == |publisher|::CANONICAL_PUB_OK && state.exit_boundary_id == 0u64 {
+                    true -> {
+                        match state.pending_views != 0u64 {
+                            true -> {
+                                let local_base_nll: u64 = arenas.local_base;
+                                let nll: |collection_views|::NllReleaseResult = |collection_views|::release_dead_pending_views(
+                                    program,
+                                    |dynamic_buffer|::as_mut_slice::<|projection|::Place>(@mutable arenas.value_places),
+                                    |dynamic_buffer|::as_mut_slice::<|projection|::Place>(@mutable arenas.local_places),
+                                    local_base_nll,
+                                    local_count,
+                                    @mutable workspace.input,
+                                    inst_base,
+                                    instruction_slot,
+                                    inst_base +| inst_count,
+                                    term_val_a,
+                                    state.forwarded_return,
+                                    state.transferred_view,
+                                    state.next_op_id,
+                                    state.pending_views
+                                );
+                                match nll.ok {
+                                    true -> {
+                                        state.next_op_id = nll.next_op_id;
+                                        state.pending_views = nll.pending_views;
+                                    },
+                                    false -> {
+                                        state.error_code = match workspace.input.exhausted {
+                                            true -> |publisher|::CANONICAL_PUB_CAPACITY,
+                                            false -> |publisher|::CANONICAL_PUB_INVALID_OPERAND
+                                        };
+                                    }
+                                };
+                            },
+                            false -> {}
+                        };
+                        match state.error_code == |publisher|::CANONICAL_PUB_OK && is_acyclic && workspace.value_places_dirty && original.op != |lowered_ir|::OP_STORE_LOCAL
+                                && original.op != |lowered_ir|::OP_LOAD_LOCAL && original.op != |lowered_ir|::OP_PARAM {
+                            true -> {
+                                let local_base_cross: u64 = arenas.local_base;
+                                let after_cross: u64 = |collection_views|::release_dead_cross_block_views(
+                                    program,
+                                    @arenas.layout,
+                                    |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places),
+                                    |dynamic_buffer|::as_mut_slice::<|projection|::Place>(@mutable arenas.local_places),
+                                    local_base_cross,
+                                    local_count,
+                                    block_start,
+                                    block_count,
+                                    block_offset,
+                                    active_blocks,
+                                    state.first_storage,
+                                    state.end_storage,
+                                    inst_base,
+                                    instruction_slot,
+                                    inst_base +| inst_count,
+                                    term_val_a,
+                                    state.forwarded_return,
+                                    state.transferred_view,
+                                    @mutable workspace.input,
+                                    state.next_op_id
+                                );
+                                match after_cross == 0u64 {
+                                    true -> {
+                                        state.error_code = match workspace.input.exhausted {
+                                            true -> |publisher|::CANONICAL_PUB_CAPACITY,
+                                            false -> |publisher|::CANONICAL_PUB_INVALID_OPERAND
+                                        };
+                                    },
+                                    false -> {
+                                        state.next_op_id = after_cross;
+                                    }
+                                };
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                match state.error_code == |publisher|::CANONICAL_PUB_OK && state.exit_boundary_id == 0u64 {
                     true ->
                         step(
                             resolved,
@@ -272,6 +386,12 @@ machine emit_block_ops(
                             verdict,
                             program,
                             insts,
+                            block_start,
+                            block_count,
+                            block_offset,
+                            active_blocks,
+                            is_acyclic,
+                            term_val_a,
                             inst_base,
                             offset + 1u64,
                             inst_count,
@@ -1337,7 +1457,7 @@ machine emit_store_local(
         !builtin_scalar && |callbacks|::signature(typed, type_id) != 0u32 && |callbacks|::erased_operand(program, @arenas.callbacks, instruction, local_start, local_count) -> {},
         !builtin_scalar && is_place_type(typed, type_id) -> {
             emit_place_state(resolved, typed, verdict, program, inst_slot, inst_base, local_start, local_count, state, workspace, arenas);
-            promote_cross_block_view_local(program, instruction, inst_base, inst_base +| inst_count, state, arenas);
+            promote_cross_block_view_local(program, instruction, inst_base, inst_base +| inst_count, local_count, state, arenas);
         },
         instruction.arg_a == |lowered_ir|::LOCAL_NONE || !|arenas_mod|::contains_local(arenas, (instruction.arg_a - 1u32) as u64) -> {
             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
@@ -1397,6 +1517,7 @@ machine promote_cross_block_view_local(
     instruction: |lowered_ir|::LoweredInst,
     block_start: u64,
     block_end: u64,
+    local_count: u64,
     state: @mutable |block_state|::MachineBlockState,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) {
@@ -1416,20 +1537,113 @@ machine promote_cross_block_view_local(
             };
             match is_pending_view && state.pending_views >= needed_views && local_loaded_outside_block(program, local_id, block_start, block_end) {
                 true -> {
+                    let parent_origin: u32 = stored_place.owner_view;
                     mutable promoted_local: |projection|::Place = stored_place;
                     promoted_local.resident_source = 0u32;
-                    promoted_local.parent_view = 0u64;
+                    promoted_local.owner_view = 0u32;
                     mutable promoted_source: |projection|::Place = source_place;
                     promoted_source.resident_source = 0u32;
-                    promoted_source.parent_view = 0u64;
+                    promoted_source.owner_view = 0u32;
                     |arenas_mod|::set_local_places(arenas, local_slot, promoted_local);
                     |arenas_mod|::set_value_places(arenas, source_slot, promoted_source);
                     state.pending_views = state.pending_views -| needed_views;
+                    // Also promote any enclosing block-local parent view so the
+                    // parent cannot be released at block-end while this child is
+                    // still live in a successor block.
+                    _ = promote_ancestor_views(parent_origin, block_start, block_end, local_count, state, arenas, 16u64);
                 },
                 false -> {}
             };
         }
     };
+
+    machine promote_ancestor_views(
+        origin_one_based: u32,
+        block_start: u64,
+        block_end: u64,
+        local_count: u64,
+        state: @mutable |block_state|::MachineBlockState,
+        arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
+        depth: u64
+    ) -> bool8
+        terminates by depth
+    {
+        let done: bool8 = match depth == 0u64 || origin_one_based == 0u32 {
+            true -> true,
+            false -> {
+                let origin_slot: u64 = (origin_one_based - 1u32) as u64;
+                match origin_slot >= block_start && origin_slot < block_end && origin_slot < arenas.value_places.length {
+                    false -> true,
+                    true -> {
+                        let parent_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, origin_slot);
+                        let parent_needed: u64 = match parent_place.parent_view != 0u64 {
+                            true -> 2u64,
+                            false -> 1u64
+                        };
+                        match parent_place.resident_source == origin_one_based && state.pending_views >= parent_needed {
+                            false -> true,
+                            true -> {
+                                let next_origin: u32 = parent_place.owner_view;
+                                _ = clear_origin_in_values(|arenas_mod|::value_places_mut_slice(arenas), block_start, block_end, origin_one_based);
+                                _ = clear_origin_in_locals(|arenas_mod|::local_places_mut_slice(arenas), 0u64, local_count, origin_one_based);
+                                state.pending_views = state.pending_views -| parent_needed;
+                                promote_ancestor_views(next_origin, block_start, block_end, local_count, state, arenas, depth - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        done
+    }
+
+    machine clear_origin_in_values(
+        places: @mutable [|projection|::Place],
+        cursor: u64,
+        limit: u64,
+        origin_one_based: u32
+    ) -> bool8
+        terminates by limit -| cursor
+    {
+        let done: bool8 = match cursor < limit && cursor < places.length {
+            true -> {
+                match places[cursor].resident_source == origin_one_based {
+                    true -> {
+                        places[cursor].resident_source = 0u32;
+                        places[cursor].owner_view = 0u32;
+                    },
+                    false -> {}
+                };
+                clear_origin_in_values(places, cursor + 1u64, limit, origin_one_based)
+            },
+            false -> true
+        };
+        done
+    }
+
+    machine clear_origin_in_locals(
+        local_places: @mutable [|projection|::Place],
+        cursor: u64,
+        limit: u64,
+        origin_one_based: u32
+    ) -> bool8
+        terminates by limit -| cursor
+    {
+        let done: bool8 = match cursor < limit && cursor < local_places.length {
+            true -> {
+                match local_places[cursor].resident_source == origin_one_based {
+                    true -> {
+                        local_places[cursor].resident_source = 0u32;
+                        local_places[cursor].owner_view = 0u32;
+                    },
+                    false -> {}
+                };
+                clear_origin_in_locals(local_places, cursor + 1u64, limit, origin_one_based)
+            },
+            false -> true
+        };
+        done
+    }
 }
 
 machine emit_store_scalar_local_with_count(
@@ -1806,7 +2020,7 @@ machine emit_process_exit_call(
                             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
                         },
                         false -> {
-                            finish_pending_views(inst_base, inst_count, false, state, workspace, arenas);
+                            finish_pending_views(program, inst_base, inst_count, false, state, workspace, arenas);
                             match state.error_code == |publisher|::CANONICAL_PUB_OK {
                                 true -> {
                                     state.exit_boundary_id = exit_id;

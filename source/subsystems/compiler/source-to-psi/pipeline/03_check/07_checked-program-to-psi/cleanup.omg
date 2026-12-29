@@ -594,7 +594,8 @@ public machine is_affine_discardable_type(
             let spec: |codec|::PublishedStructuralTypeSpec = input.structural_types[type_id - 1u64];
             spec.id == type_id && spec.multiplicity == |tags|::MULTIPLICITY_AFFINE && (spec.shape_tag == |types|::TAG_RECORD_PACKED || spec.shape_tag == |types|::TAG_SUM
                 || spec.shape_tag == |types|::TAG_FIXED_ARRAY || spec.shape_tag == |types|::TAG_ELEMENT_VIEW || spec.shape_tag == |types|::TAG_BYTE_SEQUENCE
-                || spec.shape_tag == |types|::TAG_ATOMIC_CELL) && !spec.owns_linear_claim && spec.no_code_affine_cleanup && spec.descriptor_cleanup
+                || spec.shape_tag == |types|::TAG_REFERENCE || spec.shape_tag == |types|::TAG_ATOMIC_CELL) && !spec.owns_linear_claim && spec.no_code_affine_cleanup
+                && spec.descriptor_cleanup
         }
     };
     outcome
@@ -3109,7 +3110,8 @@ machine discard_root(
         _ -> {
             let tracked_affine_shape: bool8 = published_structural_type_specification.shape_tag == |types|::TAG_RECORD_PACKED || published_structural_type_specification.shape_tag == |types|::TAG_SUM
                 || published_structural_type_specification.shape_tag == |types|::TAG_FIXED_ARRAY || published_structural_type_specification.shape_tag == |types|::TAG_ELEMENT_VIEW
-                || published_structural_type_specification.shape_tag == |types|::TAG_BYTE_SEQUENCE || published_structural_type_specification.shape_tag == |types|::TAG_ATOMIC_CELL;
+                || published_structural_type_specification.shape_tag == |types|::TAG_BYTE_SEQUENCE || published_structural_type_specification.shape_tag == |types|::TAG_REFERENCE
+                || published_structural_type_specification.shape_tag == |types|::TAG_ATOMIC_CELL;
             match {
                 !tracked_affine_shape -> true,
                 (!exact_discardable && !allow_deferred_linear) || entry_position >= input.cleanup_actions.length -> false,
