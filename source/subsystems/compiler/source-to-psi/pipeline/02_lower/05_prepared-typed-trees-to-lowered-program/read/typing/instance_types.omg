@@ -1159,10 +1159,11 @@ machine provider_argument(
                         @typed.pool,
                         |prepared_syntax_side_table|::spec_structured_types_get(@prepared.specs, index)
                     );
+                    let stored_const: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::argument_const_value(@prepared.specs, index);
                     match actual.integer && actual.ty == |typed_syntax_side_table|::sym_types_get(typed, slot - 1) && (!|prepared_syntax_side_table|::spec_has_const_value_get(
                             @prepared.specs,
                             index
-                        ) || actual.value == |prepared_syntax_side_table|::spec_const_values_get(@prepared.specs, index)) {
+                        ) || (stored_const.kind == |prepared_syntax_side_table|::CONST_UINT && actual.value == stored_const.u64_val)) {
                         true -> actual,
                         false -> ProviderArgument { .. }
                     }

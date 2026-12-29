@@ -4556,12 +4556,14 @@ machine land_integer_destination(
     outcome
 }
 
-// A foreign page's expression handles have no meaning in this page's value map.
+// A foreign page's expression handles, or a closed open-const aggregate
+// synthesized during specialization (`source_expression == 0`), have no local
+// syntax expression in this page's value map and lower from `aggregate_operands`.
 machine imported_aggregate(
     value: |prepared_syntax_side_table|::ConstValue,
     module_id: u32
 ) -> bool8 {
-    value.kind == |prepared_syntax_side_table|::CONST_AGGREGATE && value.source_module != module_id && value.u64_val != 0
+    value.kind == |prepared_syntax_side_table|::CONST_AGGREGATE && (value.source_module != module_id || value.source_expression == 0u32) && value.u64_val != 0u64
 }
 
 // Reserve the entire row before scheduling children, so nested arrays
@@ -10868,8 +10870,18 @@ public machine closed_instance(
                     let arg_id: u64 = arg_sym as u64;
                     let arg_struct: u32 = |prepared_syntax_side_table|::spec_structured_types_get(@prepared.specs, position);
                     let arg_const: bool8 = |prepared_syntax_side_table|::spec_has_const_value_get(@prepared.specs, position);
+                    let arg_const_value: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::argument_const_value(
+                        @prepared.specs,
+                        position
+                    );
+                    let arg_const_valid: bool8 = arg_const_value.kind == |prepared_syntax_side_table|::CONST_UINT || arg_const_value.kind == |prepared_syntax_side_table|::CONST_INT
+                        || arg_const_value.kind == |prepared_syntax_side_table|::CONST_BOOL || arg_const_value.kind == |prepared_syntax_side_table|::CONST_CASE
+                        || arg_const_value.kind == |prepared_syntax_side_table|::CONST_FLOAT || arg_const_value.kind == |prepared_syntax_side_table|::CONST_INTEGER128
+                        || (arg_const_value.kind == |prepared_syntax_side_table|::CONST_AGGREGATE && arg_const_value.u64_val > 0u64 && arg_const_value.i64_val >= 0i64
+                        && (arg_const_value.u64_val - 1u64) <= prepared.aggregate_operand_count && (arg_const_value.i64_val as u64) <= prepared.aggregate_operand_count - (arg_const_value.u64_val - 1u64));
                     match {
-                        arg_const -> arg_sym == |resolved_syntax_side_table|::SYMBOL_NONE && arg_struct == |typed_syntax_side_table|::TYPE_NONE,
+                        arg_const ->
+                            arg_sym == |resolved_syntax_side_table|::SYMBOL_NONE && arg_struct == |typed_syntax_side_table|::TYPE_NONE && arg_const_valid,
                         arg_struct != |typed_syntax_side_table|::TYPE_NONE -> arg_sym == |resolved_syntax_side_table|::SYMBOL_NONE,
                         arg_id > 0u64 && arg_id <= (resolved.symbol_count as u64) && arg_id <= resolved.symbol_kind.length ->
                             |resolved_syntax_side_table|::symbol_kind_get(resolved, arg_id - 1u64) != |resolved_syntax_side_table|::KIND_GENERIC_PARAM,
@@ -10904,9 +10916,17 @@ public machine closed_instance(
                 let symbol_id: u64 = symbol as u64;
                 let structure: u32 = |prepared_syntax_side_table|::spec_structured_types_get(@prepared.specs, start);
                 let is_const: bool8 = |prepared_syntax_side_table|::spec_has_const_value_get(@prepared.specs, start);
+                let const_value: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::argument_const_value(@prepared.specs, start);
+                let const_value_valid: bool8 = const_value.kind == |prepared_syntax_side_table|::CONST_UINT || const_value.kind == |prepared_syntax_side_table|::CONST_INT
+                    || const_value.kind == |prepared_syntax_side_table|::CONST_BOOL || const_value.kind == |prepared_syntax_side_table|::CONST_CASE
+                    || const_value.kind == |prepared_syntax_side_table|::CONST_FLOAT || const_value.kind == |prepared_syntax_side_table|::CONST_INTEGER128
+                    || (const_value.kind == |prepared_syntax_side_table|::CONST_AGGREGATE && const_value.u64_val > 0u64 && const_value.i64_val >= 0i64
+                    && (const_value.u64_val - 1u64) <= prepared.aggregate_operand_count && (const_value.i64_val as u64) <= prepared.aggregate_operand_count - (const_value.u64_val - 1u64));
                 let extent: |typed_syntax_side_table|::FixedArrayLength = |typed_syntax_side_table|::argument_extent(@typed.pool, structure);
                 let valid: bool8 = match {
-                    is_const -> !plain_types && symbol == |resolved_syntax_side_table|::SYMBOL_NONE && structure == |typed_syntax_side_table|::TYPE_NONE,
+                    is_const ->
+                        !plain_types && symbol == |resolved_syntax_side_table|::SYMBOL_NONE && structure == |typed_syntax_side_table|::TYPE_NONE
+                            && const_value_valid,
                     extent in |typed_syntax_side_table|::FixedArrayLength::Literal -> {
                         let carrier: u32 = parameter_type(resolved, typed, owner, count);
                         match extent {

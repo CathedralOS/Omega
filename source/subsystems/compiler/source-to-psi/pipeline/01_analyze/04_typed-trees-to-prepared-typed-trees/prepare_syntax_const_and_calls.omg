@@ -1197,6 +1197,1012 @@ machine applied_template_symbol(
 public data PendingApplication [copy] {
     first: u32;
     count: u32;
+    const_expr_root: u32;
+}
+
+public machine encode_binary_operator(
+    operator: |exprs|::BinaryOperator
+) -> u8 {
+    transition operator {
+        |exprs|::BinaryOperator::Add -> |prepared_syntax_side_table|::OPEN_BIN_ADD,
+        |exprs|::BinaryOperator::Subtract -> |prepared_syntax_side_table|::OPEN_BIN_SUB,
+        |exprs|::BinaryOperator::Multiply -> |prepared_syntax_side_table|::OPEN_BIN_MUL,
+        |exprs|::BinaryOperator::Divide -> |prepared_syntax_side_table|::OPEN_BIN_DIV,
+        |exprs|::BinaryOperator::Modulo -> |prepared_syntax_side_table|::OPEN_BIN_MOD,
+        |exprs|::BinaryOperator::BitwiseAnd -> |prepared_syntax_side_table|::OPEN_BIN_BIT_AND,
+        |exprs|::BinaryOperator::BitwiseOr -> |prepared_syntax_side_table|::OPEN_BIN_BIT_OR,
+        |exprs|::BinaryOperator::BitwiseXor -> |prepared_syntax_side_table|::OPEN_BIN_BIT_XOR,
+        |exprs|::BinaryOperator::ShiftLeft -> |prepared_syntax_side_table|::OPEN_BIN_SHL,
+        |exprs|::BinaryOperator::ShiftRight -> |prepared_syntax_side_table|::OPEN_BIN_SHR,
+        |exprs|::BinaryOperator::And -> |prepared_syntax_side_table|::OPEN_BIN_AND,
+        |exprs|::BinaryOperator::Or -> |prepared_syntax_side_table|::OPEN_BIN_OR,
+        |exprs|::BinaryOperator::Equal -> |prepared_syntax_side_table|::OPEN_BIN_EQ,
+        |exprs|::BinaryOperator::NotEqual -> |prepared_syntax_side_table|::OPEN_BIN_NE,
+        |exprs|::BinaryOperator::Less -> |prepared_syntax_side_table|::OPEN_BIN_LT,
+        |exprs|::BinaryOperator::LessOrEqual -> |prepared_syntax_side_table|::OPEN_BIN_LE,
+        |exprs|::BinaryOperator::Greater -> |prepared_syntax_side_table|::OPEN_BIN_GT,
+        |exprs|::BinaryOperator::GreaterOrEqual -> |prepared_syntax_side_table|::OPEN_BIN_GE
+    }
+}
+
+public data DecodedBinaryOperator [copy] {
+    valid: bool8;
+    operator: |exprs|::BinaryOperator;
+}
+
+public machine decode_binary_operator(
+    encoded: u8
+) -> DecodedBinaryOperator {
+    transition {
+        encoded == |prepared_syntax_side_table|::OPEN_BIN_ADD -> DecodedBinaryOperator { valid: true, operator: |exprs|::BinaryOperator::Add },
+        encoded == |prepared_syntax_side_table|::OPEN_BIN_SUB -> DecodedBinaryOperator { valid: true, operator: |exprs|::BinaryOperator::Subtract },
+        encoded == |prepared_syntax_side_table|::OPEN_BIN_MUL -> DecodedBinaryOperator { valid: true, operator: |exprs|::BinaryOperator::Multiply },
+        encoded == |prepared_syntax_side_table|::OPEN_BIN_DIV -> DecodedBinaryOperator { valid: true, operator: |exprs|::BinaryOperator::Divide },
+        encoded == |prepared_syntax_side_table|::OPEN_BIN_MOD -> DecodedBinaryOperator { valid: true, operator: |exprs|::BinaryOperator::Modulo },
+        encoded == |prepared_syntax_side_table|::OPEN_BIN_BIT_AND -> DecodedBinaryOperator { valid: true, operator: |exprs|::BinaryOperator::BitwiseAnd },
+        encoded == |prepared_syntax_side_table|::OPEN_BIN_BIT_OR -> DecodedBinaryOperator { valid: true, operator: |exprs|::BinaryOperator::BitwiseOr },
+        encoded == |prepared_syntax_side_table|::OPEN_BIN_BIT_XOR -> DecodedBinaryOperator { valid: true, operator: |exprs|::BinaryOperator::BitwiseXor },
+        encoded == |prepared_syntax_side_table|::OPEN_BIN_SHL -> DecodedBinaryOperator { valid: true, operator: |exprs|::BinaryOperator::ShiftLeft },
+        encoded == |prepared_syntax_side_table|::OPEN_BIN_SHR -> DecodedBinaryOperator { valid: true, operator: |exprs|::BinaryOperator::ShiftRight },
+        encoded == |prepared_syntax_side_table|::OPEN_BIN_AND -> DecodedBinaryOperator { valid: true, operator: |exprs|::BinaryOperator::And },
+        encoded == |prepared_syntax_side_table|::OPEN_BIN_OR -> DecodedBinaryOperator { valid: true, operator: |exprs|::BinaryOperator::Or },
+        encoded == |prepared_syntax_side_table|::OPEN_BIN_EQ -> DecodedBinaryOperator { valid: true, operator: |exprs|::BinaryOperator::Equal },
+        encoded == |prepared_syntax_side_table|::OPEN_BIN_NE -> DecodedBinaryOperator { valid: true, operator: |exprs|::BinaryOperator::NotEqual },
+        encoded == |prepared_syntax_side_table|::OPEN_BIN_LT -> DecodedBinaryOperator { valid: true, operator: |exprs|::BinaryOperator::Less },
+        encoded == |prepared_syntax_side_table|::OPEN_BIN_LE -> DecodedBinaryOperator { valid: true, operator: |exprs|::BinaryOperator::LessOrEqual },
+        encoded == |prepared_syntax_side_table|::OPEN_BIN_GT -> DecodedBinaryOperator { valid: true, operator: |exprs|::BinaryOperator::Greater },
+        encoded == |prepared_syntax_side_table|::OPEN_BIN_GE -> DecodedBinaryOperator {
+                valid: true,
+                operator: |exprs|::BinaryOperator::GreaterOrEqual
+            },
+        _ -> DecodedBinaryOperator { valid: false, operator: |exprs|::BinaryOperator::Add }
+    }
+}
+
+const COMPILE_CONST_EXPAND: u8 = 0u8;
+const COMPILE_CONST_FINISH_UNARY: u8 = 1u8;
+const COMPILE_CONST_FINISH_BINARY: u8 = 2u8;
+const COMPILE_CONST_FINISH_ARRAY: u8 = 3u8;
+const COMPILE_CONST_FINISH_RECORD: u8 = 4u8;
+const COMPILE_CONST_FINISH_INDEX: u8 = 5u8;
+const COMPILE_CONST_FINISH_FIELD: u8 = 6u8;
+
+data ConstCompileFrame [copy] {
+    phase: u8;
+    operator: u8;
+    policy: u8;
+    negation: bool8;
+    symbol: u32;
+    type_id: u32;
+    count: u32;
+    handle: |relocation|::PageHandle;
+    field_symbol: u32;
+    field_offset: u32;
+}
+
+// Captures a compound or binder-dependent const expression into syntax-free
+// `PreparedSyntaxSideTable.open_const_nodes` using an iterative post-order
+// worklist (grow-only dynamic buffers, zero recursion depth/width caps) so
+// `close_applications` can evaluate it across files without re-reading AST pages.
+// Fails closed returning `0u32`.
+public machine compile_open_const_expr(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    caller: u32,
+    handle: |relocation|::PageHandle,
+    depth: u64,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) -> u32 {
+    let outcome: u32 = match depth == 0u64 || handle.arena_index == 0u32 || !|prepared_syntax_side_table|::is_ok(prepared) {
+        true -> 0u32,
+        false ->
+            match |dynamic_buffer|::allocate::<ConstCompileFrame>(16u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
+                    0u32
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as work_buffer } -> {
+                    mutable work: |dynamic_buffer|::DynamicBuffer<ConstCompileFrame> = move work_buffer;
+                    match |dynamic_buffer|::allocate::<|prepared_syntax_side_table|::OpenConstChild>(16u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<ConstCompileFrame>(move work);
+                            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
+                            0u32
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as results_buffer } -> {
+                            mutable results: |dynamic_buffer|::DynamicBuffer<|prepared_syntax_side_table|::OpenConstChild> = move results_buffer;
+                            let pushed_root: bool8 = push_frame(@mutable work, 0u64, ConstCompileFrame { phase: COMPILE_CONST_EXPAND, handle: handle,.. });
+                            let root_node: u32 = match pushed_root {
+                                false -> 0u32,
+                                true -> step_compile(tables, resolved, typed, caller, @mutable work, 1u64, @mutable results, 0u64, 1000000000u64, prepared)
+                            };
+                            |dynamic_buffer|::release::<|prepared_syntax_side_table|::OpenConstChild>(move results);
+                            |dynamic_buffer|::release::<ConstCompileFrame>(move work);
+                            root_node
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine push_frame(
+        work: @mutable |dynamic_buffer|::DynamicBuffer<ConstCompileFrame>,
+        work_len: u64,
+        frame: ConstCompileFrame
+    ) -> bool8 {
+        let outcome: bool8 = match work_len < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<ConstCompileFrame>(work, work_len + 1u64) {
+            false -> false,
+            true -> {
+                let rows: @mutable [ConstCompileFrame] = |dynamic_buffer|::as_mut_slice::<ConstCompileFrame>(work);
+                rows[work_len] = frame;
+                true
+            }
+        };
+        outcome
+    }
+
+    machine push_result(
+        results: @mutable |dynamic_buffer|::DynamicBuffer<|prepared_syntax_side_table|::OpenConstChild>,
+        results_len: u64,
+        entry: |prepared_syntax_side_table|::OpenConstChild
+    ) -> bool8 {
+        let outcome: bool8 = match results_len < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<|prepared_syntax_side_table|::OpenConstChild>(
+                results,
+                results_len + 1u64
+            ) {
+            false -> false,
+            true -> {
+                let rows: @mutable [|prepared_syntax_side_table|::OpenConstChild] = |dynamic_buffer|::as_mut_slice::<|prepared_syntax_side_table|::OpenConstChild>(results);
+                rows[results_len] = entry;
+                true
+            }
+        };
+        outcome
+    }
+
+    machine push_array_handles_rev(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        remaining: u64,
+        work: @mutable |dynamic_buffer|::DynamicBuffer<ConstCompileFrame>,
+        work_len: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let offset: u64 = remaining - 1u64;
+                let source_slot: u64 = base +| offset;
+                match source_slot < tables.expressions.expression_handles.length && source_slot < (tables.expressions.handle_count as u64) && offset <= 4294967295u64 {
+                    false -> false,
+                    true -> {
+                        let element_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, source_slot);
+                        let pushed: bool8 = push_frame(
+                            work,
+                            work_len,
+                            ConstCompileFrame {
+                                phase: COMPILE_CONST_EXPAND,
+                                handle: element_handle,
+                                field_symbol: 0u32,
+                                field_offset: offset as u32,
+                                ..
+                            }
+                        );
+                        match pushed {
+                            true -> push_array_handles_rev(tables, base, offset, work, work_len +| 1u64),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine push_record_fields_rev(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        record_owner: u32,
+        base: u64,
+        count: u64,
+        remaining: u64,
+        work: @mutable |dynamic_buffer|::DynamicBuffer<ConstCompileFrame>,
+        work_len: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let offset: u64 = remaining - 1u64;
+                let source_slot: u64 = base +| offset;
+                match source_slot < tables.expressions.fields.length && source_slot < (tables.expressions.field_count as u64) {
+                    false -> false,
+                    true -> {
+                        let field_init: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, source_slot);
+                        let value_handle: |relocation|::PageHandle = field_init.value;
+                        let value_id: u64 = value_handle.arena_index as u64;
+                        let field_symbol: u32 = match value_id > 0u64 && value_id <= typed.initializer_fields.length {
+                            true -> |typed_syntax_side_table|::initializer_fields_get(typed, value_id - 1u64),
+                            false -> 0u32
+                        };
+                        let field_id: u64 = field_symbol as u64;
+                        let valid_field: bool8 = field_id > 0u64 && field_id <= resolved.symbol_parent.length && |resolved_syntax_side_table|::symbol_parent_get(
+                            resolved,
+                            field_id - 1u64
+                        ) == record_owner;
+                        let field_offset: u32 = |prepared_syntax_side_table|::get_sym_field_offset(prepared, field_symbol);
+                        match valid_field && (field_offset as u64) < count {
+                            false -> false,
+                            true -> {
+                                let pushed: bool8 = push_frame(
+                                    work,
+                                    work_len,
+                                    ConstCompileFrame {
+                                        phase: COMPILE_CONST_EXPAND,
+                                        handle: value_handle,
+                                        field_symbol: field_symbol,
+                                        field_offset: field_offset,
+                                        ..
+                                    }
+                                );
+                                match pushed {
+                                    true -> push_record_fields_rev(tables, resolved, typed, prepared, record_owner, base, count, offset, work, work_len +| 1u64),
+                                    false -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine copy_compiled_children(
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        first_dest: u64,
+        results: @[|prepared_syntax_side_table|::OpenConstChild],
+        first_src: u64,
+        count: u64,
+        offset: u64
+    )
+        requires offset <= count && first_src <= results.length && count <= results.length - first_src
+        terminates by count - offset
+    {
+        match offset < count {
+            false -> {},
+            true -> {
+                |prepared_syntax_side_table|::open_const_children_set(prepared, first_dest +| offset, results[first_src + offset]);
+                copy_compiled_children(prepared, first_dest, results, first_src, count, offset + 1u64)
+            }
+        };
+    }
+
+    machine step_compile(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        caller: u32,
+        work: @mutable |dynamic_buffer|::DynamicBuffer<ConstCompileFrame>,
+        work_len: u64,
+        results: @mutable |dynamic_buffer|::DynamicBuffer<|prepared_syntax_side_table|::OpenConstChild>,
+        results_len: u64,
+        fuel: u64,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    ) -> u32
+        terminates by fuel
+    {
+        let outcome: u32 = match {
+            !|prepared_syntax_side_table|::is_ok(prepared) || fuel == 0u64 -> 0u32,
+            work_len == 0u64 -> {
+                let result_slice: @[|prepared_syntax_side_table|::OpenConstChild] = |dynamic_buffer|::as_slice::<|prepared_syntax_side_table|::OpenConstChild>(results);
+                match results_len == 1u64 && result_slice.length >= 1u64 {
+                    true -> result_slice[0u64].node,
+                    false -> 0u32
+                }
+            },
+            work_len > work.length -> 0u32,
+            _ -> {
+                let popped_len: u64 = work_len - 1u64;
+                let frame: ConstCompileFrame = |dynamic_buffer|::as_slice::<ConstCompileFrame>(work)[popped_len];
+                match {
+                    frame.phase == COMPILE_CONST_EXPAND -> {
+                        let expr_slot: u64 = (frame.handle.arena_index as u64) -| 1u64;
+                        match frame.handle.arena_index == 0u32 || expr_slot >= tables.expressions.nodes.length {
+                            true -> 0u32,
+                            false -> {
+                                let folded: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::get_expr_const(
+                                    prepared,
+                                    frame.handle.arena_index
+                                );
+                                let expr_type: u32 = match expr_slot < typed.expr_types.length {
+                                    true -> |typed_syntax_side_table|::expr_types_get(typed, expr_slot),
+                                    false -> |typed_syntax_side_table|::TYPE_NONE
+                                };
+                                let usable_folded: bool8 = folded.kind == |prepared_syntax_side_table|::CONST_UINT || folded.kind == |prepared_syntax_side_table|::CONST_INT
+                                    || folded.kind == |prepared_syntax_side_table|::CONST_BOOL || folded.kind == |prepared_syntax_side_table|::CONST_CASE
+                                    || (folded.kind == |prepared_syntax_side_table|::CONST_AGGREGATE && folded.u64_val > 0u64);
+                                match usable_folded {
+                                    true -> {
+                                        let node_id: u32 = |prepared_syntax_side_table|::append_open_const_node(
+                                            prepared,
+                                            |prepared_syntax_side_table|::OpenConstNode {
+                                                kind: |prepared_syntax_side_table|::OPEN_CONST_LITERAL,
+                                                type_id: expr_type,
+                                                literal: folded,
+                                                ..
+                                            }
+                                        );
+                                        match node_id != 0u32 && push_result(
+                                                results,
+                                                results_len,
+                                                |prepared_syntax_side_table|::OpenConstChild {
+                                                    node: node_id,
+                                                    field_symbol: frame.field_symbol,
+                                                    field_offset: frame.field_offset
+                                                }
+                                            ) {
+                                            true ->
+                                                step_compile(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    caller,
+                                                    work,
+                                                    popped_len,
+                                                    results,
+                                                    results_len +| 1u64,
+                                                    fuel - 1u64,
+                                                    prepared
+                                                ),
+                                            false -> 0u32
+                                        }
+                                    },
+                                    false ->
+                                        match |exprs|::expr_nodes_get(@tables.expressions, expr_slot) {
+                                            |exprs|::ExpressionNode::Block { value } ->
+                                                match value.statements.count == 0u32 && value.tail.arena_index != 0u32 && push_frame(
+                                                        work,
+                                                        popped_len,
+                                                        ConstCompileFrame {
+                                                            phase: COMPILE_CONST_EXPAND,
+                                                            handle: value.tail,
+                                                            field_symbol: frame.field_symbol,
+                                                            field_offset: frame.field_offset,
+                                                            ..
+                                                        }
+                                                    ) {
+                                                    true ->
+                                                        step_compile(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            caller,
+                                                            work,
+                                                            popped_len +| 1u64,
+                                                            results,
+                                                            results_len,
+                                                            fuel - 1u64,
+                                                            prepared
+                                                        ),
+                                                    false -> 0u32
+                                                },
+                                            |exprs|::ExpressionNode::Integer { slot as int_slot } ->
+                                                match (int_slot as u64) < tables.expressions.integer_expressions.length {
+                                                    false -> 0u32,
+                                                    true -> {
+                                                        let entry: |exprs|::TableIntegerExpression = |exprs|::expr_integer_expressions_get(
+                                                            @tables.expressions,
+                                                            int_slot as u64
+                                                        );
+                                                        let literal_value: |prepared_syntax_side_table|::ConstValue = match {
+                                                            entry.value.is_large -> |prepared_syntax_side_table|::const_none(),
+                                                            !entry.value.negative -> |prepared_syntax_side_table|::const_uint(entry.value.magnitude),
+                                                            entry.value.magnitude == |ps_root|::MIN_I64_MAGNITUDE ->
+                                                                |prepared_syntax_side_table|::const_int(-9223372036854775807i64 - 1i64),
+                                                            entry.value.magnitude < |ps_root|::MIN_I64_MAGNITUDE ->
+                                                                |prepared_syntax_side_table|::const_int(0i64 - (entry.value.magnitude as i64)),
+                                                            _ -> |prepared_syntax_side_table|::const_none()
+                                                        };
+                                                        let node_id: u32 = match literal_value.kind != |prepared_syntax_side_table|::CONST_NONE {
+                                                            true ->
+                                                                |prepared_syntax_side_table|::append_open_const_node(
+                                                                    prepared,
+                                                                    |prepared_syntax_side_table|::OpenConstNode {
+                                                                        kind: |prepared_syntax_side_table|::OPEN_CONST_LITERAL,
+                                                                        type_id: expr_type,
+                                                                        literal: literal_value,
+                                                                        ..
+                                                                    }
+                                                                ),
+                                                            false -> 0u32
+                                                        };
+                                                        match node_id != 0u32 && push_result(
+                                                                results,
+                                                                results_len,
+                                                                |prepared_syntax_side_table|::OpenConstChild {
+                                                                    node: node_id,
+                                                                    field_symbol: frame.field_symbol,
+                                                                    field_offset: frame.field_offset
+                                                                }
+                                                            ) {
+                                                            true ->
+                                                                step_compile(
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    caller,
+                                                                    work,
+                                                                    popped_len,
+                                                                    results,
+                                                                    results_len +| 1u64,
+                                                                    fuel - 1u64,
+                                                                    prepared
+                                                                ),
+                                                            false -> 0u32
+                                                        }
+                                                    }
+                                                },
+                                            |exprs|::ExpressionNode::Boolean { value } -> {
+                                                let node_id: u32 = |prepared_syntax_side_table|::append_open_const_node(
+                                                    prepared,
+                                                    |prepared_syntax_side_table|::OpenConstNode {
+                                                        kind: |prepared_syntax_side_table|::OPEN_CONST_LITERAL,
+                                                        type_id: expr_type,
+                                                        literal: |prepared_syntax_side_table|::const_bool(value),
+                                                        ..
+                                                    }
+                                                );
+                                                match node_id != 0u32 && push_result(
+                                                        results,
+                                                        results_len,
+                                                        |prepared_syntax_side_table|::OpenConstChild {
+                                                            node: node_id,
+                                                            field_symbol: frame.field_symbol,
+                                                            field_offset: frame.field_offset
+                                                        }
+                                                    ) {
+                                                    true ->
+                                                        step_compile(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            caller,
+                                                            work,
+                                                            popped_len,
+                                                            results,
+                                                            results_len +| 1u64,
+                                                            fuel - 1u64,
+                                                            prepared
+                                                        ),
+                                                    false -> 0u32
+                                                }
+                                            },
+                                            |exprs|::ExpressionNode::Name { .. } ->
+                                                match expr_slot < resolved.expr_syms.length {
+                                                    false -> 0u32,
+                                                    true -> {
+                                                        let name_symbol: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, expr_slot);
+                                                        let sym_const: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::get_sym_const(
+                                                            prepared,
+                                                            name_symbol
+                                                        );
+                                                        let name_slot: u64 = (name_symbol as u64) -| 1u64;
+                                                        let is_nullary_variant: bool8 = name_symbol > 0u32 && name_slot < resolved.symbol_kind.length
+                                                            && |resolved_syntax_side_table|::symbol_kind_get(resolved, name_slot) == |resolved_syntax_side_table|::KIND_VARIANT
+                                                            && |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                                                            resolved,
+                                                            name_symbol,
+                                                            0u32,
+                                                            |resolved_syntax_side_table|::KIND_FIELD
+                                                        ) == 0u32;
+                                                        let node_id: u32 = match {
+                                                            |static_args|::caller_binder(resolved, caller, name_symbol) ->
+                                                                |prepared_syntax_side_table|::append_open_const_node(
+                                                                    prepared,
+                                                                    |prepared_syntax_side_table|::OpenConstNode {
+                                                                        kind: |prepared_syntax_side_table|::OPEN_CONST_BINDER,
+                                                                        symbol: name_symbol,
+                                                                        type_id: expr_type,
+                                                                        ..
+                                                                    }
+                                                                ),
+                                                            sym_const.kind != |prepared_syntax_side_table|::CONST_NONE && (sym_const.kind != |prepared_syntax_side_table|::CONST_AGGREGATE || sym_const.u64_val > 0u64) ->
+                                                                |prepared_syntax_side_table|::append_open_const_node(
+                                                                    prepared,
+                                                                    |prepared_syntax_side_table|::OpenConstNode {
+                                                                        kind: |prepared_syntax_side_table|::OPEN_CONST_LITERAL,
+                                                                        type_id: expr_type,
+                                                                        literal: sym_const,
+                                                                        ..
+                                                                    }
+                                                                ),
+                                                            is_nullary_variant ->
+                                                                |prepared_syntax_side_table|::append_open_const_node(
+                                                                    prepared,
+                                                                    |prepared_syntax_side_table|::OpenConstNode {
+                                                                        kind: |prepared_syntax_side_table|::OPEN_CONST_LITERAL,
+                                                                        type_id: expr_type,
+                                                                        literal: |prepared_syntax_side_table|::const_case(name_symbol),
+                                                                        ..
+                                                                    }
+                                                                ),
+                                                            _ -> 0u32
+                                                        };
+                                                        match node_id != 0u32 && push_result(
+                                                                results,
+                                                                results_len,
+                                                                |prepared_syntax_side_table|::OpenConstChild {
+                                                                    node: node_id,
+                                                                    field_symbol: frame.field_symbol,
+                                                                    field_offset: frame.field_offset
+                                                                }
+                                                            ) {
+                                                            true ->
+                                                                step_compile(
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    caller,
+                                                                    work,
+                                                                    popped_len,
+                                                                    results,
+                                                                    results_len +| 1u64,
+                                                                    fuel - 1u64,
+                                                                    prepared
+                                                                ),
+                                                            false -> 0u32
+                                                        }
+                                                    }
+                                                },
+                                            |exprs|::ExpressionNode::Unary { expression } -> {
+                                                let encoded_unary: u8 = match expression.operator {
+                                                    |exprs|::UnaryOperator::LogicalNot -> |prepared_syntax_side_table|::OPEN_UNARY_LOGICAL_NOT,
+                                                    |exprs|::UnaryOperator::BitwiseNot -> |prepared_syntax_side_table|::OPEN_UNARY_BITWISE_NOT,
+                                                    |exprs|::UnaryOperator::Dereference -> |prepared_syntax_side_table|::OPEN_UNARY_NONE
+                                                };
+                                                match encoded_unary != |prepared_syntax_side_table|::OPEN_UNARY_NONE && push_frame(
+                                                        work,
+                                                        popped_len,
+                                                        ConstCompileFrame {
+                                                            phase: COMPILE_CONST_FINISH_UNARY,
+                                                            operator: encoded_unary,
+                                                            type_id: expr_type,
+                                                            field_symbol: frame.field_symbol,
+                                                            field_offset: frame.field_offset,
+                                                            ..
+                                                        }
+                                                    ) && push_frame(
+                                                        work,
+                                                        popped_len +| 1u64,
+                                                        ConstCompileFrame { phase: COMPILE_CONST_EXPAND, handle: expression.operand, .. }
+                                                    ) {
+                                                    true ->
+                                                        step_compile(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            caller,
+                                                            work,
+                                                            popped_len +| 2u64,
+                                                            results,
+                                                            results_len,
+                                                            fuel - 1u64,
+                                                            prepared
+                                                        ),
+                                                    false -> 0u32
+                                                }
+                                            },
+                                            |exprs|::ExpressionNode::Binary { expression } ->
+                                                match push_frame(
+                                                        work,
+                                                        popped_len,
+                                                        ConstCompileFrame {
+                                                            phase: COMPILE_CONST_FINISH_BINARY,
+                                                            operator: encode_binary_operator(expression.operator),
+                                                            policy: expression.policy,
+                                                            negation: expression.negation,
+                                                            type_id: expr_type,
+                                                            field_symbol: frame.field_symbol,
+                                                            field_offset: frame.field_offset,
+                                                            ..
+                                                        }
+                                                    ) && push_frame(
+                                                        work,
+                                                        popped_len +| 1u64,
+                                                        ConstCompileFrame { phase: COMPILE_CONST_EXPAND, handle: expression.right, .. }
+                                                    ) && push_frame(
+                                                        work,
+                                                        popped_len +| 2u64,
+                                                        ConstCompileFrame { phase: COMPILE_CONST_EXPAND, handle: expression.left, .. }
+                                                    ) {
+                                                    true ->
+                                                        step_compile(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            caller,
+                                                            work,
+                                                            popped_len +| 3u64,
+                                                            results,
+                                                            results_len,
+                                                            fuel - 1u64,
+                                                            prepared
+                                                        ),
+                                                    false -> 0u32
+                                                },
+                                            |exprs|::ExpressionNode::Indexed { expression } ->
+                                                match push_frame(
+                                                        work,
+                                                        popped_len,
+                                                        ConstCompileFrame {
+                                                            phase: COMPILE_CONST_FINISH_INDEX,
+                                                            type_id: expr_type,
+                                                            field_symbol: frame.field_symbol,
+                                                            field_offset: frame.field_offset,
+                                                            ..
+                                                        }
+                                                    ) && push_frame(
+                                                        work,
+                                                        popped_len +| 1u64,
+                                                        ConstCompileFrame { phase: COMPILE_CONST_EXPAND, handle: expression.index, .. }
+                                                    ) && push_frame(
+                                                        work,
+                                                        popped_len +| 2u64,
+                                                        ConstCompileFrame {
+                                                            phase: COMPILE_CONST_EXPAND,
+                                                            handle: expression.collection,
+                                                            ..
+                                                        }
+                                                    ) {
+                                                    true ->
+                                                        step_compile(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            caller,
+                                                            work,
+                                                            popped_len +| 3u64,
+                                                            results,
+                                                            results_len,
+                                                            fuel - 1u64,
+                                                            prepared
+                                                        ),
+                                                    false -> 0u32
+                                                },
+                                            |exprs|::ExpressionNode::Member { slot as member_slot } ->
+                                                match (member_slot as u64) < tables.expressions.member_expressions.length && expr_slot < resolved.expr_syms.length {
+                                                    false -> 0u32,
+                                                    true -> {
+                                                        let member_expr: |exprs|::TableMemberExpression = |exprs|::expr_member_expressions_get(
+                                                            @tables.expressions,
+                                                            member_slot as u64
+                                                        );
+                                                        let field_sym: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, expr_slot);
+                                                        match field_sym != 0u32 && push_frame(
+                                                                work,
+                                                                popped_len,
+                                                                ConstCompileFrame {
+                                                                    phase: COMPILE_CONST_FINISH_FIELD,
+                                                                    symbol: field_sym,
+                                                                    type_id: expr_type,
+                                                                    field_symbol: frame.field_symbol,
+                                                                    field_offset: frame.field_offset,
+                                                                    ..
+                                                                }
+                                                            ) && push_frame(
+                                                                work,
+                                                                popped_len +| 1u64,
+                                                                ConstCompileFrame { phase: COMPILE_CONST_EXPAND, handle: member_expr.receiver, .. }
+                                                            ) {
+                                                            true ->
+                                                                step_compile(
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    caller,
+                                                                    work,
+                                                                    popped_len +| 2u64,
+                                                                    results,
+                                                                    results_len,
+                                                                    fuel - 1u64,
+                                                                    prepared
+                                                                ),
+                                                            false -> 0u32
+                                                        }
+                                                    }
+                                                },
+                                            |exprs|::ExpressionNode::ArrayLiteral { elements } -> {
+                                                let count: u64 = elements.count as u64;
+                                                let base: u64 = (elements.start.arena_index as u64) -| 1u64;
+                                                match (count == 0u64 || elements.start.arena_index != 0u32) && push_frame(
+                                                        work,
+                                                        popped_len,
+                                                        ConstCompileFrame {
+                                                            phase: COMPILE_CONST_FINISH_ARRAY,
+                                                            type_id: expr_type,
+                                                            count: elements.count,
+                                                            field_symbol: frame.field_symbol,
+                                                            field_offset: frame.field_offset,
+                                                            ..
+                                                        }
+                                                    ) && push_array_handles_rev(tables, base, count, work, popped_len +| 1u64) {
+                                                    true ->
+                                                        step_compile(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            caller,
+                                                            work,
+                                                            popped_len +| 1u64 +| count,
+                                                            results,
+                                                            results_len,
+                                                            fuel - 1u64,
+                                                            prepared
+                                                        ),
+                                                    false -> 0u32
+                                                }
+                                            },
+                                            |exprs|::ExpressionNode::StructLiteral { slot as lit_slot } ->
+                                                match (lit_slot as u64) < tables.expressions.struct_literals.length {
+                                                    false -> 0u32,
+                                                    true -> {
+                                                        let struct_lit: |exprs|::TableStructLiteral = |exprs|::expr_struct_literals_get(
+                                                            @tables.expressions,
+                                                            lit_slot as u64
+                                                        );
+                                                        let record_owner: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, expr_type);
+                                                        let expr_sym: u32 = match expr_slot < resolved.expr_syms.length {
+                                                            true -> |resolved_syntax_side_table|::expr_syms_get(resolved, expr_slot),
+                                                            false -> 0u32
+                                                        };
+                                                        let count: u64 = struct_lit.fields.count as u64;
+                                                        let base: u64 = (struct_lit.fields.start.arena_index as u64) -| 1u64;
+                                                        match record_owner != 0u32 && !struct_lit.zero_omitted_fields && !|typed_syntax_side_table|::is_variant(
+                                                                typed,
+                                                                expr_sym
+                                                            ) && |prepared_syntax_side_table|::get_sym_field_count(prepared, record_owner) == struct_lit.fields.count
+                                                                && (count == 0u64 || struct_lit.fields.start.arena_index != 0u32) && push_frame(
+                                                                work,
+                                                                popped_len,
+                                                                ConstCompileFrame {
+                                                                    phase: COMPILE_CONST_FINISH_RECORD,
+                                                                    symbol: record_owner,
+                                                                    type_id: expr_type,
+                                                                    count: struct_lit.fields.count,
+                                                                    field_symbol: frame.field_symbol,
+                                                                    field_offset: frame.field_offset,
+                                                                    ..
+                                                                }
+                                                            ) && push_record_fields_rev(
+                                                                tables,
+                                                                resolved,
+                                                                typed,
+                                                                prepared,
+                                                                record_owner,
+                                                                base,
+                                                                count,
+                                                                count,
+                                                                work,
+                                                                popped_len +| 1u64
+                                                            ) {
+                                                            true ->
+                                                                step_compile(
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    caller,
+                                                                    work,
+                                                                    popped_len +| 1u64 +| count,
+                                                                    results,
+                                                                    results_len,
+                                                                    fuel - 1u64,
+                                                                    prepared
+                                                                ),
+                                                            false -> 0u32
+                                                        }
+                                                    }
+                                                },
+                                            _ -> 0u32
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    frame.phase == COMPILE_CONST_FINISH_UNARY ->
+                        match results_len >= 1u64 && results_len <= results.length {
+                            false -> 0u32,
+                            true -> {
+                                let operand_node: u32 = |dynamic_buffer|::as_slice::<|prepared_syntax_side_table|::OpenConstChild>(results)[results_len - 1u64].node;
+                                let node_id: u32 = |prepared_syntax_side_table|::append_open_const_node(
+                                    prepared,
+                                    |prepared_syntax_side_table|::OpenConstNode {
+                                        kind: |prepared_syntax_side_table|::OPEN_CONST_UNARY,
+                                        operator: frame.operator,
+                                        type_id: frame.type_id,
+                                        left: operand_node,
+                                        ..
+                                    }
+                                );
+                                match node_id != 0u32 && push_result(
+                                        results,
+                                        results_len - 1u64,
+                                        |prepared_syntax_side_table|::OpenConstChild {
+                                            node: node_id,
+                                            field_symbol: frame.field_symbol,
+                                            field_offset: frame.field_offset
+                                        }
+                                    ) {
+                                    true -> step_compile(tables, resolved, typed, caller, work, popped_len, results, results_len, fuel - 1u64, prepared),
+                                    false -> 0u32
+                                }
+                            }
+                        },
+                    frame.phase == COMPILE_CONST_FINISH_BINARY ->
+                        match results_len >= 2u64 && results_len <= results.length {
+                            false -> 0u32,
+                            true -> {
+                                let res_slice: @[|prepared_syntax_side_table|::OpenConstChild] = |dynamic_buffer|::as_slice::<|prepared_syntax_side_table|::OpenConstChild>(results);
+                                let left_node: u32 = res_slice[results_len - 2u64].node;
+                                let right_node: u32 = res_slice[results_len - 1u64].node;
+                                let node_id: u32 = |prepared_syntax_side_table|::append_open_const_node(
+                                    prepared,
+                                    |prepared_syntax_side_table|::OpenConstNode {
+                                        kind: |prepared_syntax_side_table|::OPEN_CONST_BINARY,
+                                        operator: frame.operator,
+                                        policy: frame.policy,
+                                        negation: frame.negation,
+                                        type_id: frame.type_id,
+                                        left: left_node,
+                                        right: right_node,
+                                        ..
+                                    }
+                                );
+                                match node_id != 0u32 && push_result(
+                                        results,
+                                        results_len - 2u64,
+                                        |prepared_syntax_side_table|::OpenConstChild {
+                                            node: node_id,
+                                            field_symbol: frame.field_symbol,
+                                            field_offset: frame.field_offset
+                                        }
+                                    ) {
+                                    true -> step_compile(tables, resolved, typed, caller, work, popped_len, results, results_len - 1u64, fuel - 1u64, prepared),
+                                    false -> 0u32
+                                }
+                            }
+                        },
+                    frame.phase == COMPILE_CONST_FINISH_INDEX ->
+                        match results_len >= 2u64 && results_len <= results.length {
+                            false -> 0u32,
+                            true -> {
+                                let res_slice: @[|prepared_syntax_side_table|::OpenConstChild] = |dynamic_buffer|::as_slice::<|prepared_syntax_side_table|::OpenConstChild>(results);
+                                let collection_node: u32 = res_slice[results_len - 2u64].node;
+                                let index_node: u32 = res_slice[results_len - 1u64].node;
+                                let node_id: u32 = |prepared_syntax_side_table|::append_open_const_node(
+                                    prepared,
+                                    |prepared_syntax_side_table|::OpenConstNode {
+                                        kind: |prepared_syntax_side_table|::OPEN_CONST_INDEX,
+                                        type_id: frame.type_id,
+                                        left: collection_node,
+                                        right: index_node,
+                                        ..
+                                    }
+                                );
+                                match node_id != 0u32 && push_result(
+                                        results,
+                                        results_len - 2u64,
+                                        |prepared_syntax_side_table|::OpenConstChild {
+                                            node: node_id,
+                                            field_symbol: frame.field_symbol,
+                                            field_offset: frame.field_offset
+                                        }
+                                    ) {
+                                    true -> step_compile(tables, resolved, typed, caller, work, popped_len, results, results_len - 1u64, fuel - 1u64, prepared),
+                                    false -> 0u32
+                                }
+                            }
+                        },
+                    frame.phase == COMPILE_CONST_FINISH_FIELD ->
+                        match results_len >= 1u64 && results_len <= results.length {
+                            false -> 0u32,
+                            true -> {
+                                let receiver_node: u32 = |dynamic_buffer|::as_slice::<|prepared_syntax_side_table|::OpenConstChild>(results)[results_len - 1u64].node;
+                                let node_id: u32 = |prepared_syntax_side_table|::append_open_const_node(
+                                    prepared,
+                                    |prepared_syntax_side_table|::OpenConstNode {
+                                        kind: |prepared_syntax_side_table|::OPEN_CONST_FIELD,
+                                        symbol: frame.symbol,
+                                        type_id: frame.type_id,
+                                        left: receiver_node,
+                                        ..
+                                    }
+                                );
+                                match node_id != 0u32 && push_result(
+                                        results,
+                                        results_len - 1u64,
+                                        |prepared_syntax_side_table|::OpenConstChild {
+                                            node: node_id,
+                                            field_symbol: frame.field_symbol,
+                                            field_offset: frame.field_offset
+                                        }
+                                    ) {
+                                    true -> step_compile(tables, resolved, typed, caller, work, popped_len, results, results_len, fuel - 1u64, prepared),
+                                    false -> 0u32
+                                }
+                            }
+                        },
+                    frame.phase == COMPILE_CONST_FINISH_ARRAY || frame.phase == COMPILE_CONST_FINISH_RECORD -> {
+                        let count: u64 = frame.count as u64;
+                        match count <= results_len && results_len <= results.length {
+                            false -> 0u32,
+                            true -> {
+                                let first_src: u64 = results_len - count;
+                                let reservation: |prepared_syntax_side_table|::OpenConstChildReservation = |prepared_syntax_side_table|::reserve_open_const_children(
+                                    prepared,
+                                    count
+                                );
+                                match reservation.ok {
+                                    false -> 0u32,
+                                    true -> {
+                                        let res_slice: @[|prepared_syntax_side_table|::OpenConstChild] = |dynamic_buffer|::as_slice::<|prepared_syntax_side_table|::OpenConstChild>(results);
+                                        copy_compiled_children(prepared, reservation.first as u64, res_slice, first_src, count, 0u64);
+                                        let node_kind: u8 = match frame.phase == COMPILE_CONST_FINISH_ARRAY {
+                                            true -> |prepared_syntax_side_table|::OPEN_CONST_ARRAY,
+                                            false -> |prepared_syntax_side_table|::OPEN_CONST_RECORD
+                                        };
+                                        let node_id: u32 = |prepared_syntax_side_table|::append_open_const_node(
+                                            prepared,
+                                            |prepared_syntax_side_table|::OpenConstNode {
+                                                kind: node_kind,
+                                                symbol: frame.symbol,
+                                                type_id: frame.type_id,
+                                                first_child: reservation.first,
+                                                child_count: frame.count,
+                                                ..
+                                            }
+                                        );
+                                        match node_id != 0u32 && push_result(
+                                                results,
+                                                first_src,
+                                                |prepared_syntax_side_table|::OpenConstChild {
+                                                    node: node_id,
+                                                    field_symbol: frame.field_symbol,
+                                                    field_offset: frame.field_offset
+                                                }
+                                            ) {
+                                            true ->
+                                                step_compile(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    caller,
+                                                    work,
+                                                    popped_len,
+                                                    results,
+                                                    first_src +| 1u64,
+                                                    fuel - 1u64,
+                                                    prepared
+                                                ),
+                                            false -> 0u32
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> 0u32
+                }
+            }
+        };
+        outcome
+    }
 }
 
 machine unwrap_constrained_type_ref(
@@ -1291,8 +2297,8 @@ machine applied_operand(
                 true -> {
                     mutable arguments_local: [u32; 16] = zero_value::<[u32; 16]>();
                     mutable structures_local: [u32; 16] = zero_value::<[u32; 16]>();
-                    mutable constants_local: [bool8; 16] = zero_value::<[bool8; 16]>();
-                    mutable values_local: [u64; 16] = zero_value::<[u64; 16]>();
+                    mutable const_values_local: [|prepared_syntax_side_table|::ConstValue; 16] = zero_value::<[|prepared_syntax_side_table|::ConstValue; 16]>();
+                    mutable const_exprs_local: [u32; 16] = zero_value::<[u32; 16]>();
                     apply_operand_arguments(
                         tables,
                         resolved,
@@ -1306,8 +2312,8 @@ machine applied_operand(
                         count,
                         @mutable arguments_local[..],
                         @mutable structures_local[..],
-                        @mutable constants_local[..],
-                        @mutable values_local[..]
+                        @mutable const_values_local[..],
+                        @mutable const_exprs_local[..]
                     )
                 },
                 false ->
@@ -1318,24 +2324,53 @@ machine applied_operand(
                         },
                         |static_args|::WideAllocation::Ready { columns } -> {
                             mutable wide: |static_args|::WideArguments = move columns;
-                            let completed: u32 = apply_operand_arguments(
-                                tables,
-                                resolved,
-                                typed,
-                                caller,
-                                pending,
-                                prepared,
-                                template,
-                                owner,
-                                first,
-                                count,
-                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable wide.symbols),
-                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable wide.structures),
-                                |dynamic_buffer|::as_mut_slice::<bool8>(@mutable wide.constants),
-                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable wide.values)
-                            );
-                            |static_args|::release_arguments(move wide);
-                            completed
+                            match |dynamic_buffer|::allocate_zeroed::<|prepared_syntax_side_table|::ConstValue>(count) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |static_args|::release_arguments(move wide);
+                                    |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0, 0, template);
+                                    0u32
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as const_buffer } -> {
+                                    mutable wide_consts: |dynamic_buffer|::DynamicBuffer<|prepared_syntax_side_table|::ConstValue> = move const_buffer;
+                                    match |dynamic_buffer|::allocate_zeroed::<u32>(count) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|prepared_syntax_side_table|::ConstValue>(move wide_consts);
+                                            |static_args|::release_arguments(move wide);
+                                            |prepared_syntax_side_table|::record_refusal(
+                                                prepared,
+                                                |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY,
+                                                0,
+                                                0,
+                                                template
+                                            );
+                                            0u32
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as expr_buffer } -> {
+                                            mutable wide_exprs: |dynamic_buffer|::DynamicBuffer<u32> = move expr_buffer;
+                                            let completed: u32 = apply_operand_arguments(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                caller,
+                                                pending,
+                                                prepared,
+                                                template,
+                                                owner,
+                                                first,
+                                                count,
+                                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable wide.symbols),
+                                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable wide.structures),
+                                                |dynamic_buffer|::as_mut_slice::<|prepared_syntax_side_table|::ConstValue>(@mutable wide_consts),
+                                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable wide_exprs)
+                                            );
+                                            |dynamic_buffer|::release::<u32>(move wide_exprs);
+                                            |dynamic_buffer|::release::<|prepared_syntax_side_table|::ConstValue>(move wide_consts);
+                                            |static_args|::release_arguments(move wide);
+                                            completed
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
             }
@@ -1347,17 +2382,20 @@ machine applied_operand(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
         caller: u32,
         slot: u64,
         output: @mutable [u32],
         structures: @mutable [u32],
-        constants: @mutable [bool8],
-        values: @mutable [u64],
+        const_values: @mutable [|prepared_syntax_side_table|::ConstValue],
+        const_expr_roots: @mutable [u32],
         open: @mutable bool8,
         position: u64
     ) -> bool8
-        requires position <= output.length && output.length == structures.length && output.length == constants.length && output.length == values.length
+        requires position <= output.length
+            && output.length == structures.length
+            && output.length == const_values.length
+            && output.length == const_expr_roots.length
         terminates by output.length - position
     {
         let expressions: @|exprs|::ExpressionTable = @tables.expressions;
@@ -1393,7 +2431,20 @@ machine applied_operand(
                                     },
                                     false -> {}
                                 };
-                                names(tables, resolved, typed, prepared, caller, slot + 1u64, output, structures, constants, values, open, position + 1u64)
+                                names(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    caller,
+                                    slot + 1u64,
+                                    output,
+                                    structures,
+                                    const_values,
+                                    const_expr_roots,
+                                    open,
+                                    position + 1u64
+                                )
                             }
                         }
                     },
@@ -1403,9 +2454,22 @@ machine applied_operand(
                             true -> {
                                 output[position] = 0u32;
                                 structures[position] = 0u32;
-                                constants[position] = true;
-                                values[position] = value.magnitude;
-                                names(tables, resolved, typed, prepared, caller, slot + 1u64, output, structures, constants, values, open, position + 1u64)
+                                const_values[position] = |prepared_syntax_side_table|::const_uint(value.magnitude);
+                                const_expr_roots[position] = 0u32;
+                                names(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    caller,
+                                    slot + 1u64,
+                                    output,
+                                    structures,
+                                    const_values,
+                                    const_expr_roots,
+                                    open,
+                                    position + 1u64
+                                )
                             }
                         },
                     |exprs|::StaticMachineArgument::TypeReference { type_reference } -> {
@@ -1422,12 +2486,15 @@ machine applied_operand(
                                             expression.arena_index
                                         );
                                         let expr_slot: u64 = (expression.arena_index as u64) -| 1u64;
+                                        let ready_const: bool8 = folded.kind == |prepared_syntax_side_table|::CONST_UINT || folded.kind == |prepared_syntax_side_table|::CONST_INT
+                                            || folded.kind == |prepared_syntax_side_table|::CONST_BOOL || folded.kind == |prepared_syntax_side_table|::CONST_CASE
+                                            || (folded.kind == |prepared_syntax_side_table|::CONST_AGGREGATE && folded.u64_val > 0u64);
                                         match {
-                                            folded.kind == |prepared_syntax_side_table|::CONST_UINT -> {
+                                            ready_const -> {
                                                 output[position] = 0u32;
                                                 structures[position] = 0u32;
-                                                constants[position] = true;
-                                                values[position] = folded.u64_val;
+                                                const_values[position] = folded;
+                                                const_expr_roots[position] = 0u32;
                                                 names(
                                                     tables,
                                                     resolved,
@@ -1437,51 +2504,8 @@ machine applied_operand(
                                                     slot + 1u64,
                                                     output,
                                                     structures,
-                                                    constants,
-                                                    values,
-                                                    open,
-                                                    position + 1u64
-                                                )
-                                            },
-                                            folded.kind == |prepared_syntax_side_table|::CONST_INT && folded.i64_val >= 0i64 -> {
-                                                output[position] = 0u32;
-                                                structures[position] = 0u32;
-                                                constants[position] = true;
-                                                values[position] = folded.i64_val as u64;
-                                                names(
-                                                    tables,
-                                                    resolved,
-                                                    typed,
-                                                    prepared,
-                                                    caller,
-                                                    slot + 1u64,
-                                                    output,
-                                                    structures,
-                                                    constants,
-                                                    values,
-                                                    open,
-                                                    position + 1u64
-                                                )
-                                            },
-                                            folded.kind == |prepared_syntax_side_table|::CONST_BOOL -> {
-                                                output[position] = 0u32;
-                                                structures[position] = 0u32;
-                                                constants[position] = true;
-                                                values[position] = match folded.bool_val {
-                                                    true -> 1u64,
-                                                    false -> 0u64
-                                                };
-                                                names(
-                                                    tables,
-                                                    resolved,
-                                                    typed,
-                                                    prepared,
-                                                    caller,
-                                                    slot + 1u64,
-                                                    output,
-                                                    structures,
-                                                    constants,
-                                                    values,
+                                                    const_values,
+                                                    const_expr_roots,
                                                     open,
                                                     position + 1u64
                                                 )
@@ -1498,6 +2522,8 @@ machine applied_operand(
                                                     false -> {
                                                         output[position] = operand;
                                                         structures[position] = 0u32;
+                                                        const_values[position] = |prepared_syntax_side_table|::const_none();
+                                                        const_expr_roots[position] = 0u32;
                                                         match bound {
                                                             true -> {
                                                                 $open = true;
@@ -1513,15 +2539,41 @@ machine applied_operand(
                                                             slot + 1u64,
                                                             output,
                                                             structures,
-                                                            constants,
-                                                            values,
+                                                            const_values,
+                                                            const_expr_roots,
                                                             open,
                                                             position + 1u64
                                                         )
                                                     }
                                                 }
                                             },
-                                            _ -> false
+                                            _ -> {
+                                                let compiled_root: u32 = compile_open_const_expr(tables, resolved, typed, caller, expression, 64u64, prepared);
+                                                match compiled_root == 0u32 {
+                                                    true -> false,
+                                                    false -> {
+                                                        output[position] = 0u32;
+                                                        structures[position] = 0u32;
+                                                        const_values[position] = |prepared_syntax_side_table|::const_none();
+                                                        const_expr_roots[position] = compiled_root;
+                                                        $open = true;
+                                                        names(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            caller,
+                                                            slot + 1u64,
+                                                            output,
+                                                            structures,
+                                                            const_values,
+                                                            const_expr_roots,
+                                                            open,
+                                                            position + 1u64
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     },
                                     _ -> {
@@ -1563,8 +2615,8 @@ machine applied_operand(
                                                     slot + 1u64,
                                                     output,
                                                     structures,
-                                                    constants,
-                                                    values,
+                                                    const_values,
+                                                    const_expr_roots,
                                                     open,
                                                     position + 1u64
                                                 )
@@ -1581,8 +2633,8 @@ machine applied_operand(
                                                     slot + 1u64,
                                                     output,
                                                     structures,
-                                                    constants,
-                                                    values,
+                                                    const_values,
+                                                    const_expr_roots,
                                                     open,
                                                     position + 1u64
                                                 )
@@ -1614,12 +2666,12 @@ machine applied_operand(
         count: u64,
         arguments: @mutable [u32],
         structures: @mutable [u32],
-        constants: @mutable [bool8],
-        values: @mutable [u64]
+        const_values: @mutable [|prepared_syntax_side_table|::ConstValue],
+        const_expr_roots: @mutable [u32]
     ) -> u32
         requires first > 0 && owner > 0 && owner <= resolved.symbol_kind.length && count <= 4294967295u64
     {
-        let outcome: u32 = match count <= arguments.length && count <= structures.length && count <= constants.length && count <= values.length {
+        let outcome: u32 = match count <= arguments.length && count <= structures.length && count <= const_values.length && count <= const_expr_roots.length {
             false -> {
                 |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0, 0, template);
                 0u32
@@ -1635,8 +2687,8 @@ machine applied_operand(
                         first - 1,
                         @mutable arguments[..count],
                         @mutable structures[..count],
-                        @mutable constants[..count],
-                        @mutable values[..count],
+                        @mutable const_values[..count],
+                        @mutable const_expr_roots[..count],
                         @mutable open,
                         0
                     ) {
@@ -1645,23 +2697,29 @@ machine applied_operand(
                         let base: u64 = prepared.open_argument_count as u64;
                         match {
                             !open -> {
-                                callback_instance(
+                                callback_instance_const_values(
                                     prepared,
                                     template,
                                     |resolved_syntax_side_table|::symbol_decl_index_get(resolved, owner - 1),
                                     @arguments[..count],
                                     @structures[..count],
-                                    @constants[..count],
-                                    @values[..count]
+                                    @const_values[..count]
                                 )
                             },
                             base > 4294967295u64 - count || !|prepared_syntax_side_table|::ensure_open_arguments_len(prepared, base + count) -> {
                                 |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0, 0, template);
                                 0
                             },
-                            _ -> {
-                                let destination: @mutable [|prepared_syntax_side_table|::OpenArgument] = |prepared_syntax_side_table|::open_arguments_mut_slice(prepared);
-                                match base <= destination.length && count <= destination.length - base {
+                            _ ->
+                                match store_names(
+                                        prepared,
+                                        base,
+                                        @arguments[..count],
+                                        @structures[..count],
+                                        @const_values[..count],
+                                        @const_expr_roots[..count],
+                                        0
+                                    ) {
                                     false -> {
                                         |prepared_syntax_side_table|::record_refusal(
                                             prepared,
@@ -1673,21 +2731,12 @@ machine applied_operand(
                                         0
                                     },
                                     true -> {
-                                        store_names(
-                                            @arguments[..count],
-                                            @structures[..count],
-                                            @constants[..count],
-                                            @values[..count],
-                                            @mutable destination[base..base + count],
-                                            0
-                                        );
                                         prepared.open_argument_count = (base + count) as u32;
                                         pending.first = base as u32;
                                         pending.count = count as u32;
                                         template
                                     }
                                 }
-                            }
                         }
                     }
                 };
@@ -1699,31 +2748,93 @@ machine applied_operand(
 }
 
 machine store_names(
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    base: u64,
     symbols: @[u32],
     structures: @[u32],
-    constants: @[bool8],
-    values: @[u64],
-    output: @mutable [|prepared_syntax_side_table|::OpenArgument],
+    const_values: @[|prepared_syntax_side_table|::ConstValue],
+    const_expr_roots: @[u32],
     position: u64
-)
-    requires position <= output.length
-        && output.length == structures.length
-        && output.length == symbols.length
-        && output.length == constants.length
-        && output.length == values.length
-    terminates by output.length - position
+) -> bool8
+    requires position <= symbols.length
+        && symbols.length == structures.length
+        && symbols.length == const_values.length
+        && symbols.length == const_expr_roots.length
+    terminates by symbols.length - position
 {
-    match position < output.length {
-        false -> {},
+    let outcome: bool8 = match position < symbols.length {
+        false -> true,
         true -> {
-            output[position] = match {
-                constants[position] -> |prepared_syntax_side_table|::OpenArgument::Constant { value: values[position] },
-                structures[position] == 0u32 -> |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: symbols[position] },
-                _ -> |prepared_syntax_side_table|::OpenArgument::Structure { type_id: structures[position] }
-            };
-            store_names(symbols, structures, constants, values, output, position + 1)
+            let slot: u64 = base +| position;
+            match slot < prepared.open_arguments.length {
+                false -> false,
+                true -> {
+                    let const_entry: |prepared_syntax_side_table|::ConstValue = const_values[position];
+                    let entry_root: u32 = const_expr_roots[position];
+                    let stored_ok: bool8 = match {
+                        entry_root != 0u32 -> {
+                            |prepared_syntax_side_table|::open_arguments_set(
+                                prepared,
+                                slot,
+                                |prepared_syntax_side_table|::OpenArgument::ConstExpr { root: entry_root }
+                            );
+                            true
+                        },
+                        const_entry.kind == |prepared_syntax_side_table|::CONST_UINT -> {
+                            |prepared_syntax_side_table|::open_arguments_set(
+                                prepared,
+                                slot,
+                                |prepared_syntax_side_table|::OpenArgument::Constant { value: const_entry.u64_val }
+                            );
+                            true
+                        },
+                        const_entry.kind != |prepared_syntax_side_table|::CONST_NONE -> {
+                            let literal_node: u32 = |prepared_syntax_side_table|::append_open_const_node(
+                                prepared,
+                                |prepared_syntax_side_table|::OpenConstNode {
+                                    kind: |prepared_syntax_side_table|::OPEN_CONST_LITERAL,
+                                    literal: const_entry,
+                                    ..
+                                }
+                            );
+                            match literal_node != 0u32 {
+                                true -> {
+                                    |prepared_syntax_side_table|::open_arguments_set(
+                                        prepared,
+                                        slot,
+                                        |prepared_syntax_side_table|::OpenArgument::ConstExpr { root: literal_node }
+                                    );
+                                    true
+                                },
+                                false -> false
+                            }
+                        },
+                        structures[position] == 0u32 -> {
+                            |prepared_syntax_side_table|::open_arguments_set(
+                                prepared,
+                                slot,
+                                |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: symbols[position] }
+                            );
+                            true
+                        },
+                        _ -> {
+                            |prepared_syntax_side_table|::open_arguments_set(
+                                prepared,
+                                slot,
+                                |prepared_syntax_side_table|::OpenArgument::Structure { type_id: structures[position] }
+                            );
+                            true
+                        }
+                    };
+                    match stored_ok {
+                        true -> store_names(prepared, base, symbols, structures, const_values, const_expr_roots, position + 1u64),
+                        false -> false
+                    }
+                }
+            }
         }
     };
+    outcome
 }
 
 public machine callback_instance(
@@ -1748,6 +2859,29 @@ public machine callback_instance(
         structures,
         constants,
         values
+    ))
+}
+
+public machine callback_instance_const_values(
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    template: u32,
+    declaration: u32,
+    symbols: @[u32],
+    structures: @[u32],
+    const_values: @[|prepared_syntax_side_table|::ConstValue]
+) -> u32
+    requires symbols.length <= 4294967295u64 && symbols.length == structures.length && symbols.length == const_values.length
+{
+    let key: u64 = |prepare_syntax_templates_and_layouts|::application_hash_const_values(prepared, template, symbols, structures, const_values);
+    |prepared_syntax_side_table|::callback_argument(|prepared_syntax_side_table|::register_application_const_values(
+        prepared,
+        template,
+        declaration,
+        false,
+        key,
+        symbols,
+        structures,
+        const_values
     ))
 }
 
@@ -2212,6 +3346,30 @@ public machine extract_call_static_type_args(
                 // both a type-pool ID and a second literal in one operand.
                 let is_valid_constant_argument: bool8 = !typed_integer && (optional_constant_value.kind == |prepared_syntax_side_table|::CONST_UINT
                     || optional_constant_value.kind == |prepared_syntax_side_table|::CONST_BOOL);
+                let is_closed_typed_literal: bool8 = typed_integer && (|typed_syntax_side_table|::argument_extent(@typed.pool, supplied) in |typed_syntax_side_table|::FixedArrayLength::Literal);
+                let const_expr_handle: |relocation|::PageHandle = match static_argument {
+                    |exprs|::StaticMachineArgument::TypeReference { type_reference } -> {
+                        let effective_ref: |relocation|::PageHandle = unwrap_constrained_type_ref(tables, type_reference, 16u64);
+                        let effective_slot: u64 = (effective_ref.arena_index as u64) -| 1u64;
+                        match effective_ref.arena_index > 0u32 && effective_slot < tables.type_references.nodes.length {
+                            true ->
+                                match |type_nodes|::tref_nodes_get(@tables.type_references, effective_slot) {
+                                    |type_nodes|::TypeReferenceNode::ConstExpression { expression } -> expression,
+                                    _ -> |relocation|::PageHandle { .. }
+                                },
+                            false -> |relocation|::PageHandle { .. }
+                        }
+                    },
+                    _ -> |relocation|::PageHandle { .. }
+                };
+                let needs_const_expr_compile: bool8 = const_expr_handle.arena_index != 0u32 && !is_valid_constant_argument && !is_closed_typed_literal
+                    && resolved_argument_symbol == |resolved_syntax_side_table|::SYMBOL_NONE;
+                let compiled_const_root: u32 = match needs_const_expr_compile {
+                    true -> compile_open_const_expr(tables, resolved, typed, caller, const_expr_handle, 64u64, prepared),
+                    false -> 0u32
+                };
+                pending[offset].const_expr_root = compiled_const_root;
+                let const_expr_failed: bool8 = needs_const_expr_compile && compiled_const_root == 0u32;
                 let plain_conformance_name: bool8 = match static_argument {
                     |exprs|::StaticMachineArgument::Name { application,.. } ->
                         (!|exprs|::has_application(application) || application.arguments.count == 0u32) && resolved_argument_symbol > 0u32 && (resolved_argument_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
@@ -2226,7 +3384,7 @@ public machine extract_call_static_type_args(
                     |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> false
                 };
                 let structured: u32 = match {
-                    invalid_application || pending[offset].count != 0 || |prepared_syntax_side_table|::callback_spec(@prepared.specs, resolved_argument_symbol) != 0 ->
+                    invalid_application || const_expr_failed || pending[offset].count != 0 || compiled_const_root != 0u32 || |prepared_syntax_side_table|::callback_spec(@prepared.specs, resolved_argument_symbol) != 0 ->
                         |typed_syntax_side_table|::TYPE_NONE,
                     typed_integer -> supplied,
                     literal || is_valid_constant_argument || plain_conformance_name || |static_args|::caller_binder(resolved, caller, resolved_argument_symbol) ->
@@ -2235,8 +3393,8 @@ public machine extract_call_static_type_args(
                         |static_args|::static_structure(resolved, typed, caller, supplied),
                     _ -> |typed_syntax_side_table|::TYPE_NONE
                 };
-                match !consistent || invalid_application || (resolved_argument_symbol == |resolved_syntax_side_table|::SYMBOL_NONE && structured == |typed_syntax_side_table|::TYPE_NONE
-                        && !is_valid_constant_argument) {
+                match !consistent || invalid_application || const_expr_failed || (resolved_argument_symbol == |resolved_syntax_side_table|::SYMBOL_NONE
+                        && structured == |typed_syntax_side_table|::TYPE_NONE && !is_valid_constant_argument && compiled_const_root == 0u32) {
                     true -> {
                         |prepared_syntax_side_table|::record_refusal(
                             prepared,
@@ -2248,7 +3406,7 @@ public machine extract_call_static_type_args(
                         offset
                     },
                     false -> {
-                        type_args_out[offset] = match structured == |typed_syntax_side_table|::TYPE_NONE && !is_valid_constant_argument {
+                        type_args_out[offset] = match structured == |typed_syntax_side_table|::TYPE_NONE && !is_valid_constant_argument && compiled_const_root == 0u32 {
                             true -> resolved_argument_symbol,
                             false -> |resolved_syntax_side_table|::SYMBOL_NONE
                         };

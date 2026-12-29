@@ -411,6 +411,7 @@ machine bind_contract(
                     |prepared_syntax_side_table|::OpenArgument::Symbol { symbol as bound } -> bound,
                     |prepared_syntax_side_table|::OpenArgument::Callback { .. } -> 0u32,
                     |prepared_syntax_side_table|::OpenArgument::Constant { .. } -> 0u32,
+                    |prepared_syntax_side_table|::OpenArgument::ConstExpr { .. } -> 0u32,
                     |prepared_syntax_side_table|::OpenArgument::Structure { .. } -> 0u32,
                     |prepared_syntax_side_table|::OpenArgument::Substitute { .. } -> 0u32
                 };
@@ -752,7 +753,10 @@ public machine close_contract(
                     |prepared_syntax_side_table|::OpenArgument::Symbol { symbol as argument } -> {
                         let actual: |ps_body|::ClosedArgument = |ps_body|::close_type(resolved, @prepared.specs, cursor, caller, argument);
                         match {
-                            actual.has_const -> |prepared_syntax_side_table|::OpenArgument::Constant { value: actual.const_value },
+                            actual.const_value.kind == |prepared_syntax_side_table|::CONST_UINT ->
+                                |prepared_syntax_side_table|::OpenArgument::Constant { value: actual.const_value.u64_val },
+                            actual.const_value.kind != |prepared_syntax_side_table|::CONST_NONE ->
+                                |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: 0 },
                             actual.structure != 0 ->
                                 match |typed_syntax_side_table|::argument_extent(@typed.pool, actual.structure) {
                                     |typed_syntax_side_table|::FixedArrayLength::Literal { value } ->

@@ -179,7 +179,7 @@ public data SpecializationTable [linear] {
     type_args: |dynamic_buffer|::DynamicBuffer<u32>;
     structured_types: |dynamic_buffer|::DynamicBuffer<u32>;
     has_const_value: |dynamic_buffer|::DynamicBuffer<bool8>;
-    const_values: |dynamic_buffer|::DynamicBuffer<u64>;
+    const_values: |dynamic_buffer|::DynamicBuffer<ConstValue>;
     type_args_count: u32;
     // Epoch in the high word, one-based specialization ID in the low word.
     // Stale epochs read empty in O(1).
@@ -257,9 +257,9 @@ public machine argument_const_value(
     index: u64
 ) -> ConstValue {
     let has_const: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@specs.has_const_value);
-    let const_vals: @[u64] = |dynamic_buffer|::as_slice::<u64>(@specs.const_values);
+    let const_vals: @[ConstValue] = |dynamic_buffer|::as_slice::<ConstValue>(@specs.const_values);
     transition index < has_const.length && index < const_vals.length && index < (specs.type_args_count as u64) && has_const[index] {
-        true -> const_uint(const_vals[index]),
+        true -> const_vals[index],
         false -> const_none()
     }
 }
@@ -300,12 +300,73 @@ public machine machine_spec(
     }
 }
 
+// Syntax-free open constant expression kinds captured before source pages are released.
+public const OPEN_CONST_NONE: u8 = 0u8;
+public const OPEN_CONST_LITERAL: u8 = 1u8;
+public const OPEN_CONST_BINDER: u8 = 2u8;
+public const OPEN_CONST_UNARY: u8 = 3u8;
+public const OPEN_CONST_BINARY: u8 = 4u8;
+public const OPEN_CONST_ARRAY: u8 = 5u8;
+public const OPEN_CONST_RECORD: u8 = 6u8;
+public const OPEN_CONST_INDEX: u8 = 7u8;
+public const OPEN_CONST_FIELD: u8 = 8u8;
+
+public const OPEN_UNARY_NONE: u8 = 0u8;
+public const OPEN_UNARY_LOGICAL_NOT: u8 = 1u8;
+public const OPEN_UNARY_BITWISE_NOT: u8 = 2u8;
+
+public const OPEN_BIN_NONE: u8 = 0u8;
+public const OPEN_BIN_ADD: u8 = 1u8;
+public const OPEN_BIN_SUB: u8 = 2u8;
+public const OPEN_BIN_MUL: u8 = 3u8;
+public const OPEN_BIN_DIV: u8 = 4u8;
+public const OPEN_BIN_MOD: u8 = 5u8;
+public const OPEN_BIN_BIT_AND: u8 = 6u8;
+public const OPEN_BIN_BIT_OR: u8 = 7u8;
+public const OPEN_BIN_BIT_XOR: u8 = 8u8;
+public const OPEN_BIN_SHL: u8 = 9u8;
+public const OPEN_BIN_SHR: u8 = 10u8;
+public const OPEN_BIN_AND: u8 = 11u8;
+public const OPEN_BIN_OR: u8 = 12u8;
+public const OPEN_BIN_EQ: u8 = 13u8;
+public const OPEN_BIN_NE: u8 = 14u8;
+public const OPEN_BIN_LT: u8 = 15u8;
+public const OPEN_BIN_LE: u8 = 16u8;
+public const OPEN_BIN_GT: u8 = 17u8;
+public const OPEN_BIN_GE: u8 = 18u8;
+
+public data OpenConstChild [copy] {
+    node: u32;
+    field_symbol: u32;
+    field_offset: u32;
+}
+
+public data OpenConstChildReservation [copy] {
+    ok: bool8;
+    first: u32;
+}
+
+public data OpenConstNode [copy] {
+    kind: u8;
+    operator: u8;
+    policy: u8;
+    negation: bool8;
+    symbol: u32;
+    type_id: u32;
+    left: u32;
+    right: u32;
+    first_child: u32;
+    child_count: u32;
+    literal: ConstValue;
+}
+
 // During preparation each open source call belongs to a single template.
 // Each generated copy can in turn select a different callee for that slot.
 public data OpenArgument [copy] {
     case Symbol(symbol: u32);
     case Callback(template: u32, first: u32, count: u32);
     case Constant(value: u64);
+    case ConstExpr(root: u32);
     case Structure(type_id: u32);
     case Substitute(type_id: u32);
 }
@@ -471,6 +532,8 @@ public data PreparedSyntaxSideTable [linear] {
     open_call_indexed_count: u32;
     open_call_epoch: u16;
     open_argument_count: u32;
+    open_const_node_count: u32;
+    open_const_child_count: u32;
     closed_count: u32;
     closed_call_indexed_count: u32;
     closed_call_epoch: u16;
@@ -514,6 +577,8 @@ public data PreparedSyntaxSideTable [linear] {
     spec_hashes: |dynamic_buffer|::DynamicBuffer<u64>;
     domain_issuer_routes: |dynamic_buffer|::DynamicBuffer<DomainIssuerRoute>;
     visitor_type_policies: |dynamic_buffer|::DynamicBuffer<VisitorTypePolicy>;
+    open_const_nodes: |dynamic_buffer|::DynamicBuffer<OpenConstNode>;
+    open_const_children: |dynamic_buffer|::DynamicBuffer<OpenConstChild>;
     policy_cleanups: PolicyCleanupTable;
 }
 
@@ -810,7 +875,7 @@ machine specialization_table_create(
                 release_buffer_quad::<u32, u32, u32, bool8>(move identity_columns);
                 SpecTableOutcome::Failed
             },
-            BufferQuadOutcome::Ok { quad as argument_columns } -> match allocate_buffer_quad::<bool8, u64, u64, u64>() {
+            BufferQuadOutcome::Ok { quad as argument_columns } -> match allocate_buffer_quad::<bool8, ConstValue, u64, u64>() {
                 BufferQuadOutcome::Failed -> {
                     release_buffer_quad::<u32, u32, u32, u32>(move argument_columns);
                     release_buffer_quad::<u32, u32, u32, bool8>(move identity_columns);
@@ -881,7 +946,7 @@ machine specialization_table_release(
     } = move specs;
     |dynamic_buffer|::release::<u64>(move app_buckets);
     |dynamic_buffer|::release::<u64>(move mono_buckets);
-    |dynamic_buffer|::release::<u64>(move const_values);
+    |dynamic_buffer|::release::<ConstValue>(move const_values);
     |dynamic_buffer|::release::<bool8>(move has_const_value);
     |dynamic_buffer|::release::<u32>(move structured_types);
     |dynamic_buffer|::release::<u32>(move type_args);
@@ -1031,17 +1096,17 @@ public machine prepared_syntax_side_table_create(
                             PreparedCreateOutcome::Failed
                         },
                         SpecTableOutcome::Ok { specs } ->
-                            match allocate_buffer_pair::<DomainIssuerRoute,
-                        VisitorTypePolicy>() {
-                            BufferPairOutcome::Failed -> {
+                            match allocate_buffer_quad::<DomainIssuerRoute,
+                        VisitorTypePolicy, OpenConstNode, OpenConstChild>() {
+                            BufferQuadOutcome::Failed -> {
                                 specialization_table_release(move specs);
                                 release_prepared_upper_columns(move upper_columns);
                                 release_prepared_lower_columns(move lower_columns);
                                 PreparedCreateOutcome::Failed
                             },
-                            BufferPairOutcome::Ok { pair as policy_pair } -> match policy_cleanup_table_create() {
+                            BufferQuadOutcome::Ok { quad as policy_quad } -> match policy_cleanup_table_create() {
                                 PolicyCleanupTableOutcome::Failed -> {
-                                    release_buffer_pair::<DomainIssuerRoute, VisitorTypePolicy>(move policy_pair);
+                                    release_buffer_quad::<DomainIssuerRoute, VisitorTypePolicy, OpenConstNode, OpenConstChild>(move policy_quad);
                                     specialization_table_release(move specs);
                                     release_prepared_upper_columns(move upper_columns);
                                     release_prepared_lower_columns(move lower_columns);
@@ -1050,8 +1115,10 @@ public machine prepared_syntax_side_table_create(
                                 PolicyCleanupTableOutcome::Ok { table as policy_cleanups } -> {
                                     let {
                                         first as domain_issuer_routes,
-                                        second as visitor_type_policies
-                                    } = move policy_pair;
+                                        second as visitor_type_policies,
+                                        third as open_const_nodes,
+                                        fourth as open_const_children
+                                    } = move policy_quad;
                                     let { quad0, quad1, quad2 } = move lower_columns;
                                     let { quad3, quad4, quad5, pair6 } = move upper_columns;
                                     let {
@@ -1122,6 +1189,8 @@ public machine prepared_syntax_side_table_create(
                                             spec_hashes: move spec_hashes,
                                             domain_issuer_routes: move domain_issuer_routes,
                                             visitor_type_policies: move visitor_type_policies,
+                                            open_const_nodes: move open_const_nodes,
+                                            open_const_children: move open_const_children,
                                             policy_cleanups: move policy_cleanups,
                                             ..
                                         }
@@ -1170,11 +1239,15 @@ public machine prepared_syntax_side_table_release(
         spec_hashes,
         domain_issuer_routes,
         visitor_type_policies,
+        open_const_nodes,
+        open_const_children,
         policy_cleanups,
         ..
     } = move prepared;
     policy_cleanup_table_release(move policy_cleanups);
     specialization_table_release(move specs);
+    |dynamic_buffer|::release::<OpenConstChild>(move open_const_children);
+    |dynamic_buffer|::release::<OpenConstNode>(move open_const_nodes);
     |dynamic_buffer|::release::<VisitorTypePolicy>(move visitor_type_policies);
     |dynamic_buffer|::release::<DomainIssuerRoute>(move domain_issuer_routes);
     |dynamic_buffer|::release::<u64>(move spec_hashes);
@@ -1352,6 +1425,316 @@ public machine array_element(
     outcome
 }
 
+public machine const_field(
+    prepared: @PreparedSyntaxSideTable,
+    record: ConstValue,
+    field_symbol: u32
+) -> ConstValue {
+    let first: u64 = record.u64_val -| 1u64;
+    let operands: @[AggregateOperand] = |dynamic_buffer|::as_slice::<AggregateOperand>(@prepared.aggregate_operands);
+    let outcome: ConstValue = match {
+        record.kind != CONST_AGGREGATE || record.record_owner == 0u32 || record.u64_val == 0u64 || record.i64_val <= 0i64 || field_symbol == 0u32 ->
+            const_none(),
+        _ -> {
+            let count: u64 = record.i64_val as u64;
+            match first <= prepared.aggregate_operand_count && count <= prepared.aggregate_operand_count - first && first <= operands.length && count <= operands.length - first {
+                true -> scan_fields(operands, first, count, 0u64, field_symbol),
+                false -> const_none()
+            }
+        }
+    };
+    outcome
+
+    machine scan_fields(
+        operands: @[AggregateOperand],
+        first: u64,
+        count: u64,
+        offset: u64,
+        field_symbol: u32
+    ) -> ConstValue
+        requires offset <= count && first <= operands.length && count <= operands.length - first
+        terminates by count - offset
+    {
+        let outcome: ConstValue = match offset < count {
+            false -> const_none(),
+            true -> {
+                let row: AggregateOperand = operands[first + offset];
+                match row.field == field_symbol {
+                    true -> row.value,
+                    false -> scan_fields(operands, first, count, offset + 1u64, field_symbol)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+data ConstEqualFrame [copy] {
+    left_first: u64;
+    right_first: u64;
+    count: u64;
+    offset: u64;
+}
+
+data ConstHashFrame [copy] {
+    first: u64;
+    count: u64;
+    offset: u64;
+}
+
+machine const_scalars_equal(
+    left: ConstValue,
+    right: ConstValue
+) -> bool8 {
+    transition {
+        left.kind != right.kind -> false,
+        left.kind == CONST_NONE -> true,
+        left.kind == CONST_UINT -> left.u64_val == right.u64_val,
+        left.kind == CONST_INT -> left.i64_val == right.i64_val,
+        left.kind == CONST_BOOL -> left.bool_val == right.bool_val,
+        left.kind == CONST_CASE -> left.case_symbol == right.case_symbol,
+        left.kind == CONST_FLOAT -> left.u64_val == right.u64_val && left.bool_val == right.bool_val,
+        left.kind == CONST_INTEGER128 -> left.u64_val == right.u64_val && left.i64_val == right.i64_val,
+        left.kind == CONST_DEFERRED_CALL -> left.source_module == right.source_module && left.source_expression == right.source_expression,
+        left.kind == CONST_AGGREGATE ->
+            left.record_owner == right.record_owner && left.u64_val == 0u64 && right.u64_val == 0u64 && left.source_module == right.source_module
+                && left.source_expression == right.source_expression,
+        _ -> false
+    }
+}
+
+public machine const_values_equal(
+    prepared: @PreparedSyntaxSideTable,
+    left: ConstValue,
+    right: ConstValue
+) -> bool8 {
+    let outcome: bool8 = match {
+        left.kind != CONST_AGGREGATE || right.kind != CONST_AGGREGATE -> const_scalars_equal(left, right),
+        left.record_owner != right.record_owner -> false,
+        left.u64_val == 0u64 || right.u64_val == 0u64 -> const_scalars_equal(left, right),
+        left.i64_val < 0i64 || left.i64_val != right.i64_val -> false,
+        _ -> {
+            let operands: @[AggregateOperand] = |dynamic_buffer|::as_slice::<AggregateOperand>(@prepared.aggregate_operands);
+            let limit: u64 = clamp_prepared_u64(prepared.aggregate_operand_count, operands.length);
+            let left_first: u64 = left.u64_val - 1u64;
+            let right_first: u64 = right.u64_val - 1u64;
+            let count: u64 = left.i64_val as u64;
+            match left_first <= limit && count <= limit - left_first && right_first <= limit && count <= limit - right_first {
+                false -> false,
+                true -> {
+                    mutable frames: [ConstEqualFrame; 64] = zero_value::<[ConstEqualFrame; 64]>();
+                    frames[0u64] = ConstEqualFrame {
+                        left_first: left_first,
+                        right_first: right_first,
+                        count: count,
+                        offset: 0u64
+                    };
+                    step_equal(operands, limit, @mutable frames[..], 1u64, 1000000000u64)
+                }
+            }
+        }
+    };
+    outcome
+
+    machine step_equal(
+        operands: @[AggregateOperand],
+        limit: u64,
+        frames: @mutable [ConstEqualFrame],
+        depth: u64,
+        fuel: u64
+    ) -> bool8
+        requires limit <= operands.length && depth <= frames.length
+        terminates by fuel
+    {
+        let outcome: bool8 = match {
+            depth == 0u64 -> true,
+            fuel == 0u64 -> false,
+            _ -> {
+                let top_index: u64 = depth - 1u64;
+                let frame: ConstEqualFrame = frames[top_index];
+                match frame.offset >= frame.count {
+                    true -> step_equal(operands, limit, frames, top_index, fuel - 1u64),
+                    false -> {
+                        let left_slot: u64 = frame.left_first +| frame.offset;
+                        let right_slot: u64 = frame.right_first +| frame.offset;
+                        match left_slot < limit && right_slot < limit {
+                            false -> false,
+                            true -> {
+                                frames[top_index].offset = frame.offset + 1u64;
+                                let left_row: AggregateOperand = operands[left_slot];
+                                let right_row: AggregateOperand = operands[right_slot];
+                                let left_val: ConstValue = left_row.value;
+                                let right_val: ConstValue = right_row.value;
+                                match {
+                                    left_row.field != right_row.field -> false,
+                                    left_val.kind == CONST_AGGREGATE && right_val.kind == CONST_AGGREGATE && left_val.u64_val > 0u64 && right_val.u64_val > 0u64 -> {
+                                        let child_left_first: u64 = left_val.u64_val - 1u64;
+                                        let child_right_first: u64 = right_val.u64_val - 1u64;
+                                        match left_val.record_owner == right_val.record_owner && left_val.i64_val >= 0i64 && left_val.i64_val == right_val.i64_val
+                                                && depth < frames.length {
+                                            false -> false,
+                                            true -> {
+                                                let child_count: u64 = left_val.i64_val as u64;
+                                                match child_left_first <= limit && child_count <= limit - child_left_first && child_right_first <= limit
+                                                        && child_count <= limit - child_right_first {
+                                                    false -> false,
+                                                    true -> {
+                                                        frames[depth] = ConstEqualFrame {
+                                                            left_first: child_left_first,
+                                                            right_first: child_right_first,
+                                                            count: child_count,
+                                                            offset: 0u64
+                                                        };
+                                                        step_equal(operands, limit, frames, depth + 1u64, fuel - 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    const_scalars_equal(left_val, right_val) -> step_equal(operands, limit, frames, depth, fuel - 1u64),
+                                    _ -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine const_value_hash(
+    prepared: @PreparedSyntaxSideTable,
+    value: ConstValue
+) -> u64 {
+    let initial_state: u64 = 14695981039346656037u64;
+    let outcome: u64 = match value.kind == CONST_AGGREGATE && value.u64_val > 0u64 && value.i64_val >= 0i64 {
+        false -> hash_scalar(initial_state, value),
+        true -> {
+            let operands: @[AggregateOperand] = |dynamic_buffer|::as_slice::<AggregateOperand>(@prepared.aggregate_operands);
+            let limit: u64 = clamp_prepared_u64(prepared.aggregate_operand_count, operands.length);
+            let first: u64 = value.u64_val - 1u64;
+            let count: u64 = value.i64_val as u64;
+            let header_state: u64 = mix_word(mix_word(mix_word(initial_state, value.kind as u64), value.record_owner as u64), count);
+            match first <= limit && count <= limit - first {
+                false -> header_state,
+                true -> {
+                    mutable frames: [ConstHashFrame; 64] = zero_value::<[ConstHashFrame; 64]>();
+                    frames[0u64] = ConstHashFrame { first: first, count: count, offset: 0u64 };
+                    step_hash(operands, limit, @mutable frames[..], 1u64, header_state, 1000000000u64)
+                }
+            }
+        }
+    };
+    outcome
+
+    machine mix_word(
+        state: u64,
+        word: u64
+    ) -> u64 {
+        mix_spec_u64(state ^ mix_spec_u64(word))
+    }
+
+    machine signed_to_hash_u64(
+        signed_value: i64
+    ) -> u64 {
+        transition signed_value >= 0i64 {
+            true -> signed_value as u64,
+            false -> ((signed_value + 9223372036854775807i64 + 1i64) as u64) + 9223372036854775808u64
+        }
+    }
+
+    machine hash_scalar(
+        state: u64,
+        value: ConstValue
+    ) -> u64 {
+        let tagged: u64 = mix_word(state, value.kind as u64);
+        let outcome: u64 = match {
+            value.kind == CONST_NONE -> tagged,
+            value.kind == CONST_UINT -> mix_word(tagged, value.u64_val),
+            value.kind == CONST_INT -> mix_word(tagged, signed_to_hash_u64(value.i64_val)),
+            value.kind == CONST_BOOL ->
+                mix_word(
+                    tagged,
+                    match value.bool_val {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
+                ),
+            value.kind == CONST_CASE -> mix_word(tagged, value.case_symbol as u64),
+            value.kind == CONST_FLOAT ->
+                mix_word(
+                    mix_word(tagged, value.u64_val),
+                    match value.bool_val {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
+                ),
+            value.kind == CONST_INTEGER128 -> mix_word(mix_word(tagged, value.u64_val), signed_to_hash_u64(value.i64_val)),
+            value.kind == CONST_DEFERRED_CALL -> mix_word(mix_word(tagged, value.source_module as u64), value.source_expression as u64),
+            value.kind == CONST_AGGREGATE ->
+                mix_word(mix_word(mix_word(tagged, value.record_owner as u64), value.source_module as u64), value.source_expression as u64),
+            _ -> tagged
+        };
+        outcome
+    }
+
+    machine step_hash(
+        operands: @[AggregateOperand],
+        limit: u64,
+        frames: @mutable [ConstHashFrame],
+        depth: u64,
+        state: u64,
+        fuel: u64
+    ) -> u64
+        requires limit <= operands.length && depth <= frames.length
+        terminates by fuel
+    {
+        let outcome: u64 = match {
+            depth == 0u64 || fuel == 0u64 -> state,
+            _ -> {
+                let top_index: u64 = depth - 1u64;
+                let frame: ConstHashFrame = frames[top_index];
+                match frame.offset >= frame.count {
+                    true -> step_hash(operands, limit, frames, top_index, state, fuel - 1u64),
+                    false -> {
+                        let slot: u64 = frame.first +| frame.offset;
+                        match slot < limit {
+                            false -> state,
+                            true -> {
+                                frames[top_index].offset = frame.offset + 1u64;
+                                let row: AggregateOperand = operands[slot];
+                                let with_field: u64 = mix_word(state, row.field as u64);
+                                let child_val: ConstValue = row.value;
+                                match child_val.kind == CONST_AGGREGATE && child_val.u64_val > 0u64 && child_val.i64_val >= 0i64 {
+                                    false -> step_hash(operands, limit, frames, depth, hash_scalar(with_field, child_val), fuel - 1u64),
+                                    true -> {
+                                        let child_first: u64 = child_val.u64_val - 1u64;
+                                        let child_count: u64 = child_val.i64_val as u64;
+                                        let child_header: u64 = mix_word(
+                                            mix_word(mix_word(with_field, child_val.kind as u64), child_val.record_owner as u64),
+                                            child_count
+                                        );
+                                        match depth < frames.length && child_first <= limit && child_count <= limit - child_first {
+                                            true -> {
+                                                frames[depth] = ConstHashFrame { first: child_first, count: child_count, offset: 0u64 };
+                                                step_hash(operands, limit, frames, depth + 1u64, child_header, fuel - 1u64)
+                                            },
+                                            false -> step_hash(operands, limit, frames, depth, child_header, fuel - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 public machine is_ok(
     prepared: @PreparedSyntaxSideTable
 ) -> bool8 {
@@ -1523,7 +1906,7 @@ public machine ensure_spec_args_len(
     let type_arguments_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable specs.type_args, min_len);
     let structured_types_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable specs.structured_types, min_len);
     let has_const_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable specs.has_const_value, min_len);
-    let const_values_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable specs.const_values, min_len);
+    let const_values_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<ConstValue>(@mutable specs.const_values, min_len);
     type_arguments_ready && structured_types_ready && has_const_ready && const_values_ready
 }
 
@@ -1759,6 +2142,8 @@ machine init_prepared_side_table_with_extent(
     bump_open_call_epoch(prepared);
     prepared.open_call_indexed_count = 0u32;
     prepared.open_argument_count = 0;
+    prepared.open_const_node_count = 0u32;
+    prepared.open_const_child_count = 0u32;
     prepared.closed_count = 0;
     bump_closed_call_epoch(prepared);
     prepared.closed_call_indexed_count = 0u32;
@@ -2211,14 +2596,14 @@ machine spec_type_args_match(
     let stored_type_args: @[u32] = |dynamic_buffer|::as_slice::<u32>(@stored.type_args);
     let stored_structures: @[u32] = |dynamic_buffer|::as_slice::<u32>(@stored.structured_types);
     let stored_has_const: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@stored.has_const_value);
-    let stored_const_values: @[u64] = |dynamic_buffer|::as_slice::<u64>(@stored.const_values);
+    let stored_const_values: @[ConstValue] = |dynamic_buffer|::as_slice::<ConstValue>(@stored.const_values);
     scan(stored_type_args, stored_structures, stored_has_const, stored_const_values, arg_start, query_args, structures, has_const, const_vals, offset)
 
     machine scan(
         stored_type_args: @[u32],
         stored_structures: @[u32],
         stored_has_const: @[bool8],
-        stored_const_values: @[u64],
+        stored_const_values: @[ConstValue],
         arg_start: u64,
         query_args: @[u32],
         structures: @[u32],
@@ -2239,7 +2624,8 @@ machine spec_type_args_match(
                     && entry_index < stored_const_values.length && stored_type_args[entry_index] == query_args[offset] && stored_structures[entry_index] == slice_get_or_zero::<u32>(
                     structures,
                     offset
-                ) && stored_has_const[entry_index] == query_has_const && (!query_has_const || stored_const_values[entry_index] == query_const_value);
+                ) && stored_has_const[entry_index] == query_has_const && (!query_has_const || (stored_const_values[entry_index].kind == CONST_UINT
+                    && stored_const_values[entry_index].u64_val == query_const_value));
                 match slot_ok {
                     false -> false,
                     true ->
@@ -2253,6 +2639,89 @@ machine spec_type_args_match(
                             structures,
                             has_const,
                             const_vals,
+                            offset + 1u64
+                        )
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine spec_type_args_match_const_values(
+    prepared: @PreparedSyntaxSideTable,
+    arg_start: u64,
+    query_args: @[u32],
+    structures: @[u32],
+    const_values: @[ConstValue],
+    offset: u64
+) -> bool8
+    requires arg_start <= SPEC_ARG_U32_LIMIT && query_args.length <= SPEC_ARG_U32_LIMIT - arg_start && offset <= query_args.length
+    terminates by query_args.length - offset
+{
+    let stored_type_args: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.specs.type_args);
+    let stored_structures: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.specs.structured_types);
+    let stored_has_const: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@prepared.specs.has_const_value);
+    let stored_const_values: @[ConstValue] = |dynamic_buffer|::as_slice::<ConstValue>(@prepared.specs.const_values);
+    scan_const_values(
+        prepared,
+        stored_type_args,
+        stored_structures,
+        stored_has_const,
+        stored_const_values,
+        arg_start,
+        query_args,
+        structures,
+        const_values,
+        offset
+    )
+
+    machine scan_const_values(
+        prepared: @PreparedSyntaxSideTable,
+        stored_type_args: @[u32],
+        stored_structures: @[u32],
+        stored_has_const: @[bool8],
+        stored_const_values: @[ConstValue],
+        arg_start: u64,
+        query_args: @[u32],
+        structures: @[u32],
+        const_values: @[ConstValue],
+        offset: u64
+    ) -> bool8
+        requires arg_start <= SPEC_ARG_U32_LIMIT && query_args.length <= SPEC_ARG_U32_LIMIT - arg_start && offset <= query_args.length
+        terminates by query_args.length - offset
+    {
+        let outcome: bool8 = match offset < query_args.length {
+            false -> true,
+            true -> {
+                let entry_index: u64 = arg_start + offset;
+                let query_const: ConstValue = match offset < const_values.length {
+                    true -> const_values[offset],
+                    false -> const_none()
+                };
+                let query_has_const: bool8 = query_const.kind != CONST_NONE;
+                let slot_ok: bool8 = entry_index < stored_type_args.length && entry_index < stored_structures.length && entry_index < stored_has_const.length
+                    && entry_index < stored_const_values.length && stored_type_args[entry_index] == query_args[offset] && stored_structures[entry_index] == slice_get_or_zero::<u32>(
+                    structures,
+                    offset
+                ) && stored_has_const[entry_index] == query_has_const && (!query_has_const || const_values_equal(
+                    prepared,
+                    stored_const_values[entry_index],
+                    query_const
+                ));
+                match slot_ok {
+                    false -> false,
+                    true ->
+                        scan_const_values(
+                            prepared,
+                            stored_type_args,
+                            stored_structures,
+                            stored_has_const,
+                            stored_const_values,
+                            arg_start,
+                            query_args,
+                            structures,
+                            const_values,
                             offset + 1u64
                         )
                 }
@@ -2277,14 +2746,14 @@ machine copy_spec_type_args(
     let stored_type_args: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable stored.type_args);
     let stored_structures: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable stored.structured_types);
     let stored_has_const: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable stored.has_const_value);
-    let stored_const_values: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable stored.const_values);
+    let stored_const_values: @mutable [ConstValue] = |dynamic_buffer|::as_mut_slice::<ConstValue>(@mutable stored.const_values);
     write(stored_type_args, stored_structures, stored_has_const, stored_const_values, arg_start, query_args, structures, has_const, const_vals, offset)
 
     machine write(
         stored_type_args: @mutable [u32],
         stored_structures: @mutable [u32],
         stored_has_const: @mutable [bool8],
-        stored_const_values: @mutable [u64],
+        stored_const_values: @mutable [ConstValue],
         arg_start: u64,
         query_args: @[u32],
         structures: @[u32],
@@ -2302,10 +2771,14 @@ machine copy_spec_type_args(
                 match entry_index < stored_type_args.length && entry_index < stored_structures.length && entry_index < stored_has_const.length
                         && entry_index < stored_const_values.length {
                     true -> {
+                        let entry_has_const: bool8 = slice_get_or_zero::<bool8>(has_const, offset);
                         stored_type_args[entry_index] = query_args[offset];
                         stored_structures[entry_index] = slice_get_or_zero::<u32>(structures, offset);
-                        stored_has_const[entry_index] = slice_get_or_zero::<bool8>(has_const, offset);
-                        stored_const_values[entry_index] = slice_get_or_zero::<u64>(const_vals, offset);
+                        stored_has_const[entry_index] = entry_has_const;
+                        stored_const_values[entry_index] = match entry_has_const {
+                            true -> const_uint(slice_get_or_zero::<u64>(const_vals, offset)),
+                            false -> const_none()
+                        };
                     },
                     false -> {}
                 };
@@ -2319,6 +2792,71 @@ machine copy_spec_type_args(
                     structures,
                     has_const,
                     const_vals,
+                    offset + 1u64
+                )
+            }
+        };
+    }
+}
+
+machine copy_spec_const_values(
+    stored: @mutable SpecializationTable,
+    arg_start: u64,
+    query_args: @[u32],
+    structures: @[u32],
+    const_values: @[ConstValue],
+    offset: u64
+)
+    requires arg_start <= SPEC_ARG_U32_LIMIT && query_args.length <= SPEC_ARG_U32_LIMIT - arg_start && offset <= query_args.length
+    terminates by query_args.length - offset
+{
+    let stored_type_args: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable stored.type_args);
+    let stored_structures: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable stored.structured_types);
+    let stored_has_const: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable stored.has_const_value);
+    let stored_const_values: @mutable [ConstValue] = |dynamic_buffer|::as_mut_slice::<ConstValue>(@mutable stored.const_values);
+    write_const_values(stored_type_args, stored_structures, stored_has_const, stored_const_values, arg_start, query_args, structures, const_values, offset)
+
+    machine write_const_values(
+        stored_type_args: @mutable [u32],
+        stored_structures: @mutable [u32],
+        stored_has_const: @mutable [bool8],
+        stored_const_values: @mutable [ConstValue],
+        arg_start: u64,
+        query_args: @[u32],
+        structures: @[u32],
+        const_values: @[ConstValue],
+        offset: u64
+    )
+        requires arg_start <= SPEC_ARG_U32_LIMIT && query_args.length <= SPEC_ARG_U32_LIMIT - arg_start && offset <= query_args.length
+        terminates by query_args.length - offset
+    {
+        match offset < query_args.length {
+            false -> {},
+            true -> {
+                let entry_index: u64 = arg_start + offset;
+                match entry_index < stored_type_args.length && entry_index < stored_structures.length && entry_index < stored_has_const.length
+                        && entry_index < stored_const_values.length {
+                    true -> {
+                        let entry_const: ConstValue = match offset < const_values.length {
+                            true -> const_values[offset],
+                            false -> const_none()
+                        };
+                        stored_type_args[entry_index] = query_args[offset];
+                        stored_structures[entry_index] = slice_get_or_zero::<u32>(structures, offset);
+                        stored_has_const[entry_index] = entry_const.kind != CONST_NONE;
+                        stored_const_values[entry_index] = entry_const;
+                    },
+                    false -> {}
+                };
+                write_const_values(
+                    stored_type_args,
+                    stored_structures,
+                    stored_has_const,
+                    stored_const_values,
+                    arg_start,
+                    query_args,
+                    structures,
+                    const_values,
                     offset + 1u64
                 )
             }
@@ -2627,6 +3165,334 @@ public machine register_specialization(
         }
     };
     outcome
+}
+
+machine find_application_const_values(
+    prepared: @PreparedSyntaxSideTable,
+    template: MachineTemplate,
+    key_hash: u64,
+    type_args: @[u32],
+    structures: @[u32],
+    const_values: @[ConstValue]
+) -> u32 {
+    let specs: @SpecializationTable = @prepared.specs;
+    let spec_hashes: @[u64] = |dynamic_buffer|::as_slice::<u64>(@prepared.spec_hashes);
+    let limit: u64 = specs.count as u64;
+    let mono_buckets: @[u64] = |dynamic_buffer|::as_slice::<u64>(@specs.mono_buckets);
+    let app_buckets: @[u64] = |dynamic_buffer|::as_slice::<u64>(@specs.app_buckets);
+    let outcome: u32 = match {
+        limit > SPEC_HANDLE_LIMIT || limit > spec_hashes.length || template.symbol == 0u32 -> SPEC_NONE,
+        spec_index_fresh(specs) && type_args.length == 0u64 && mono_buckets.length > 0u64 ->
+            probe(
+                mono_buckets,
+                prepared,
+                spec_hashes,
+                template,
+                key_hash,
+                type_args,
+                structures,
+                const_values,
+                limit,
+                mono_spec_bucket(template.symbol, mono_buckets.length),
+                0u64
+            ),
+        spec_index_fresh(specs) && app_buckets.length > 0u64 ->
+            probe(
+                app_buckets,
+                prepared,
+                spec_hashes,
+                template,
+                key_hash,
+                type_args,
+                structures,
+                const_values,
+                limit,
+                app_spec_bucket(template.symbol, key_hash, app_buckets.length),
+                0u64
+            ),
+        _ -> scan(prepared, spec_hashes, template, key_hash, type_args, structures, const_values, 0u64, limit)
+    };
+    outcome
+
+    machine slot_matches(
+        prepared: @PreparedSyntaxSideTable,
+        spec_hashes: @[u64],
+        template: MachineTemplate,
+        key_hash: u64,
+        type_args: @[u32],
+        structures: @[u32],
+        const_values: @[ConstValue],
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires slot < limit && limit <= SPEC_HANDLE_LIMIT && limit <= spec_hashes.length
+    {
+        let template_symbols: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.specs.template_sym);
+        let providers: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.specs.provider);
+        let argument_counts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.specs.arg_count);
+        let argument_starts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.specs.arg_start);
+        let header_matches: bool8 = slot < template_symbols.length && slot < providers.length && slot < argument_counts.length && slot < argument_starts.length
+            && spec_hashes[slot] == key_hash && template_symbols[slot] == template.symbol && providers[slot] == template.provider && (argument_counts[slot] as u64) == type_args.length;
+        let outcome: bool8 = match header_matches {
+            false -> false,
+            true -> {
+                let start: u64 = argument_starts[slot] as u64;
+                match start <= SPEC_ARG_U32_LIMIT && type_args.length <= SPEC_ARG_U32_LIMIT - start {
+                    true -> spec_type_args_match_const_values(prepared, start, type_args, structures, const_values, 0u64),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine probe(
+        buckets: @[u64],
+        prepared: @PreparedSyntaxSideTable,
+        spec_hashes: @[u64],
+        template: MachineTemplate,
+        key_hash: u64,
+        type_args: @[u32],
+        structures: @[u32],
+        const_values: @[ConstValue],
+        limit: u64,
+        bucket: u64,
+        steps: u64
+    ) -> u32
+        requires buckets.length > 0u64 && limit <= SPEC_HANDLE_LIMIT && limit <= spec_hashes.length && bucket < buckets.length && steps <= buckets.length
+        terminates by buckets.length - steps
+    {
+        let outcome: u32 = match steps == buckets.length {
+            true -> SPEC_NONE,
+            false -> {
+                let entry: u32 = epoch_bucket_entry(buckets, prepared.specs.index_epoch, bucket);
+                match entry == 0u32 {
+                    true -> SPEC_NONE,
+                    false -> {
+                        let slot: u64 = (entry as u64) - 1u64;
+                        let matched: bool8 = match slot < limit {
+                            true -> slot_matches(prepared, spec_hashes, template, key_hash, type_args, structures, const_values, slot, limit),
+                            false -> false
+                        };
+                        match matched {
+                            true -> entry,
+                            false -> {
+                                let next_bucket: u64 = (bucket + 1u64) & (buckets.length - 1u64);
+                                match next_bucket < buckets.length {
+                                    true ->
+                                        probe(
+                                            buckets,
+                                            prepared,
+                                            spec_hashes,
+                                            template,
+                                            key_hash,
+                                            type_args,
+                                            structures,
+                                            const_values,
+                                            limit,
+                                            next_bucket,
+                                            steps + 1u64
+                                        ),
+                                    false -> SPEC_NONE
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan(
+        prepared: @PreparedSyntaxSideTable,
+        spec_hashes: @[u64],
+        template: MachineTemplate,
+        key_hash: u64,
+        type_args: @[u32],
+        structures: @[u32],
+        const_values: @[ConstValue],
+        slot: u64,
+        limit: u64
+    ) -> u32
+        requires slot <= limit && limit <= SPEC_HANDLE_LIMIT && limit <= spec_hashes.length
+        terminates by limit - slot
+    {
+        let outcome: u32 = match slot < limit {
+            false -> SPEC_NONE,
+            true -> {
+                match slot_matches(prepared, spec_hashes, template, key_hash, type_args, structures, const_values, slot, limit) {
+                    true -> (slot + 1u64) as u32,
+                    false -> scan(prepared, spec_hashes, template, key_hash, type_args, structures, const_values, slot + 1u64, limit)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine register_application_const_values(
+    prepared: @mutable PreparedSyntaxSideTable,
+    template_sym: u32,
+    decl_index: u32,
+    is_nested: bool8,
+    key_hash: u64,
+    type_args: @[u32],
+    structures: @[u32],
+    const_values: @[ConstValue]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    register_specialization_const_values(
+        prepared,
+        MachineTemplate { symbol: template_sym, .. },
+        decl_index,
+        is_nested,
+        key_hash,
+        type_args,
+        structures,
+        const_values
+    )
+}
+
+public machine register_specialization_const_values(
+    prepared: @mutable PreparedSyntaxSideTable,
+    template: MachineTemplate,
+    decl_index: u32,
+    is_nested: bool8,
+    key_hash: u64,
+    type_args: @[u32],
+    structures: @[u32],
+    const_values: @[ConstValue]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let template_symbol: u32 = template.symbol;
+    let existing: u32 = find_application_const_values(prepared, template, key_hash, type_args, structures, const_values);
+    let outcome: u32 = match {
+        (structures.length != 0u64 && structures.length != type_args.length) || (const_values.length != 0u64 && const_values.length != type_args.length) -> {
+            record_refusal(prepared, PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, template_symbol);
+            SPEC_NONE
+        },
+        existing != SPEC_NONE -> existing,
+        _ -> {
+            let slot: u64 = prepared.specs.count as u64;
+            let argument_base: u64 = prepared.specs.type_args_count as u64;
+            match slot < SPEC_HANDLE_LIMIT && argument_base <= SPEC_ARG_U32_LIMIT && type_args.length <= SPEC_ARG_U32_LIMIT - argument_base {
+                false -> {
+                    record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, template_symbol);
+                    SPEC_NONE
+                },
+                true -> {
+                    let spec_ready: bool8 = ensure_spec_len(prepared, slot + 1u64);
+                    let arguments_ready: bool8 = ensure_spec_args_len(@mutable prepared.specs, argument_base + type_args.length);
+                    match spec_ready && arguments_ready {
+                        false -> {
+                            record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, template_symbol);
+                            SPEC_NONE
+                        },
+                        true -> {
+                            let spec_id: u32 = (slot + 1u64) as u32;
+                            copy_spec_const_values(@mutable prepared.specs, argument_base, type_args, structures, const_values, 0u64);
+                            write_spec_row(prepared, slot, template, decl_index, is_nested, argument_base as u32, type_args.length as u32, key_hash);
+                            prepared.specs.type_args_count = (argument_base + type_args.length) as u32;
+                            prepared.specs.count = spec_id;
+                            index_registered_spec(prepared, slot, spec_id, template_symbol, key_hash, type_args.length == 0u64);
+                            match spec_index_fresh(@prepared.specs) {
+                                true -> spec_id,
+                                false -> SPEC_NONE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine append_open_const_node(
+    prepared: @mutable PreparedSyntaxSideTable,
+    node: OpenConstNode
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = prepared.open_const_node_count as u64;
+    let outcome: u32 = match slot < SPEC_ARG_U32_LIMIT {
+        false -> {
+            record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
+            0u32
+        },
+        true ->
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<OpenConstNode>(@mutable prepared.open_const_nodes, slot + 1u64) {
+                false -> {
+                    record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
+                    0u32
+                },
+                true -> {
+                    let rows: @mutable [OpenConstNode] = |dynamic_buffer|::as_mut_slice::<OpenConstNode>(@mutable prepared.open_const_nodes);
+                    rows[slot] = node;
+                    let node_id: u32 = (slot + 1u64) as u32;
+                    prepared.open_const_node_count = node_id;
+                    node_id
+                }
+            }
+    };
+    outcome
+}
+
+public machine open_const_nodes_get(
+    prepared: @PreparedSyntaxSideTable,
+    node_id: u32
+) -> OpenConstNode {
+    let slot: u64 = (node_id as u64) -| 1u64;
+    transition node_id > 0u32 && slot < (prepared.open_const_node_count as u64) {
+        true -> column_get::<OpenConstNode>(@prepared.open_const_nodes, slot),
+        false -> OpenConstNode { .. }
+    }
+}
+
+public machine reserve_open_const_children(
+    prepared: @mutable PreparedSyntaxSideTable,
+    count: u64
+) -> OpenConstChildReservation
+    reaches |virtual_memory|::OsPageMemory
+{
+    let first: u64 = prepared.open_const_child_count as u64;
+    let outcome: OpenConstChildReservation = match {
+        count == 0u64 -> OpenConstChildReservation { ok: true, first: first as u32 },
+        first > SPEC_ARG_U32_LIMIT || count > SPEC_ARG_U32_LIMIT - first -> {
+            record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
+            OpenConstChildReservation { ok: false, first: 0u32 }
+        },
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<OpenConstChild>(@mutable prepared.open_const_children, first + count) -> {
+            record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
+            OpenConstChildReservation { ok: false, first: 0u32 }
+        },
+        _ -> {
+            prepared.open_const_child_count = (first + count) as u32;
+            OpenConstChildReservation { ok: true, first: first as u32 }
+        }
+    };
+    outcome
+}
+
+public machine open_const_children_get(
+    prepared: @PreparedSyntaxSideTable,
+    slot: u64
+) -> OpenConstChild {
+    transition slot < (prepared.open_const_child_count as u64) {
+        true -> column_get::<OpenConstChild>(@prepared.open_const_children, slot),
+        false -> OpenConstChild { .. }
+    }
+}
+
+public machine open_const_children_set(
+    prepared: @mutable PreparedSyntaxSideTable,
+    slot: u64,
+    value: OpenConstChild
+) {
+    column_set::<OpenConstChild>(@mutable prepared.open_const_children, slot, value);
 }
 
 machine apply_symbol_write_status(
@@ -3725,25 +4591,42 @@ public machine spec_has_const_value_set(
 
 public machine spec_const_values_slice(
     specs: @SpecializationTable
-) -> @[u64]
+) -> @[ConstValue]
     ensures result.length == specs.const_values.length
 {
-    |dynamic_buffer|::as_slice::<u64>(@specs.const_values)
+    |dynamic_buffer|::as_slice::<ConstValue>(@specs.const_values)
 }
 
 public machine spec_const_values_mut_slice(
     specs: @mutable SpecializationTable
-) -> @mutable [u64]
+) -> @mutable [ConstValue]
     ensures result.length == specs.const_values.length
 {
-    |dynamic_buffer|::as_mut_slice::<u64>(@mutable specs.const_values)
+    |dynamic_buffer|::as_mut_slice::<ConstValue>(@mutable specs.const_values)
+}
+
+public machine spec_const_value_get(
+    specs: @SpecializationTable,
+    slot: u64
+) -> ConstValue {
+    column_get::<ConstValue>(@specs.const_values, slot)
+}
+
+public machine spec_const_value_set(
+    specs: @mutable SpecializationTable,
+    slot: u64,
+    value: ConstValue
+)
+    ensures specs.const_values.length == old(specs.const_values.length)
+{
+    column_set::<ConstValue>(@mutable specs.const_values, slot, value);
 }
 
 public machine spec_const_values_get(
     specs: @SpecializationTable,
     slot: u64
 ) -> u64 {
-    column_get::<u64>(@specs.const_values, slot)
+    column_get::<ConstValue>(@specs.const_values, slot).u64_val
 }
 
 public machine spec_const_values_set(
@@ -3753,7 +4636,7 @@ public machine spec_const_values_set(
 )
     ensures specs.const_values.length == old(specs.const_values.length)
 {
-    column_set::<u64>(@mutable specs.const_values, slot, value);
+    column_set::<ConstValue>(@mutable specs.const_values, slot, const_uint(value));
 }
 
 public machine spec_mono_buckets_slice(
