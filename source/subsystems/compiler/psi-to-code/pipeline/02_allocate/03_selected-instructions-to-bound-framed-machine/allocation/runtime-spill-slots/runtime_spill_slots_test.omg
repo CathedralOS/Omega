@@ -15,6 +15,18 @@ public machine run_runtime_spill_slots_test<const Test: RuntimeSpillSlotsTestFn>
     Test();
 }
 
+data ReachingScratch5 {
+    entry_masks: [u64; 5];
+    queued: [bool8; 5];
+    queue: [u64; 16];
+}
+
+data MultiwordReachingScratch4 {
+    state_scratch: [u64; 3];
+    queued: [bool8; 4];
+    queue: [u64; 8];
+}
+
 machine require_ok(
     condition: bool8
 )
@@ -22,10 +34,199 @@ machine require_ok(
 {
     transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
+}
+
+machine make_inst_slot_entry(
+    inst_idx: u64,
+    slot_id: u32
+) -> |runtime_spill_slots|::InstSlotEntry {
+    |runtime_spill_slots|::InstSlotEntry { inst_idx: inst_idx, slot_id: slot_id }
+}
+
+machine make_timeline_event(
+    inst_idx: u64,
+    kind: u8
+) -> |runtime_spill_slots|::SlotTimelineEvent {
+    |runtime_spill_slots|::SlotTimelineEvent { inst_idx: inst_idx, kind: kind }
+}
+
+machine make_window_position(
+    block_index: u32,
+    inst_index: u32,
+    window_index: u32,
+    reload_index: u32
+) -> |runtime_spill_slots|::WindowPositionEntry {
+    |runtime_spill_slots|::WindowPositionEntry {
+        block_index: block_index,
+        inst_index: inst_index,
+        window_index: window_index,
+        reload_index: reload_index
+    }
+}
+
+machine make_sparse_block_range(
+    block_index: u32,
+    start_offset: u32,
+    end_offset: u32
+) -> |runtime_spill_slots|::SparseBlockRange {
+    |runtime_spill_slots|::SparseBlockRange {
+        block_index: block_index,
+        start_offset: start_offset,
+        end_offset: end_offset
+    }
+}
+
+machine make_raw_slot_access(
+    slot_index: u32,
+    block_index: u32,
+    inst_index: u32,
+    event_kind: u8
+) -> |runtime_spill_slots|::RawSlotAccessEntry {
+    |runtime_spill_slots|::RawSlotAccessEntry {
+        slot_index: slot_index,
+        block_index: block_index,
+        inst_index: inst_index,
+        event_kind: event_kind
+    }
+}
+
+machine make_register_view_row(
+    view_id: u32,
+    allocatable: bool8,
+    bits: u16,
+    units_start: u64,
+    write_units_len: u64
+) -> |runtime_spill_core|::RegisterViewRow {
+    |runtime_spill_core|::RegisterViewRow {
+        view_id: view_id,
+        allocatable: allocatable,
+        bits: bits,
+        units_start: units_start,
+        units_len: 1u64,
+        write_units_start: units_start,
+        write_units_len: write_units_len
+    }
+}
+
+machine make_base_spill_admission_spec(
+    transfer_kind: u8,
+    direct_frame: bool8,
+    lineage: |runtime_spill_admission|::VictimLineageSpec,
+    victim_has_def_site: bool8,
+    victim_def_site: u32,
+    load_has_op1: bool8,
+    store_has_op1: bool8
+) -> |runtime_spill_admission|::SpillAdmissionSpec {
+    |runtime_spill_admission|::SpillAdmissionSpec {
+        width: |runtime_spill_core|::SPILL_WIDTH_WORD,
+        transfer_kind: transfer_kind,
+        direct_frame_load: direct_frame,
+        direct_frame_store: direct_frame,
+        direct_float_frame: false,
+        has_bits_conversion: true,
+        lineage: lineage,
+        victim_id: 5u32,
+        victim_scalar_type: 2u64,
+        victim_class: 1u32,
+        victim_has_def_site: victim_has_def_site,
+        victim_def_site: victim_def_site,
+        address_scalar_type: 1u64,
+        carrier_class: 0u32,
+        load_op0_ordinal: 0u16,
+        load_has_op1: load_has_op1,
+        load_op1_ordinal: 1u16,
+        load_op1_class: 0u32,
+        store_has_op1: store_has_op1,
+        store_op1_ordinal: 1u16,
+        store_op1_class: 0u32,
+        from_bits_op1_ordinal: 1u16,
+        to_bits_op1_ordinal: 1u16
+    }
+}
+
+machine run_reaching_5(
+    last_def: @[u32],
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    budget: u64,
+    scratch: @mutable ReachingScratch5
+) -> bool8
+    requires last_def.length == 5u64 && succ_offsets.length > 5u64
+{
+    |runtime_spill_slots|::compute_reaching_entries(
+        last_def,
+        succ_offsets,
+        succ_targets,
+        @mutable scratch.entry_masks[..],
+        @mutable scratch.queued[..],
+        @mutable scratch.queue[..],
+        budget
+    )
+}
+
+machine run_multiword_reaching_4(
+    last_def: @[u32],
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    words_per_block: u64,
+    entry_words: @mutable [u64],
+    budget: u64,
+    scratch: @mutable MultiwordReachingScratch4
+) -> bool8 {
+    |runtime_spill_slots|::compute_reaching_entries_multiword(
+        last_def,
+        succ_offsets,
+        succ_targets,
+        words_per_block,
+        entry_words,
+        @mutable scratch.state_scratch[..],
+        @mutable scratch.queued[..],
+        @mutable scratch.queue[..],
+        budget
+    )
+}
+
+machine check_elide_slot_10(
+    has_settlements: bool8,
+    use_pos: u64,
+    reload_pos: u64,
+    store_pos: u64,
+    closes: @[u32],
+    load_instructions: @[|runtime_spill_slots|::InstSlotEntry],
+    live_at_end: bool8,
+    existing_events: @[|runtime_spill_slots|::SlotTimelineEvent],
+    new_stores: @[|runtime_spill_slots|::InstSlotEntry]
+) -> bool8 {
+    |runtime_spill_slots|::can_elide_same_slot_store(
+        has_settlements,
+        use_pos,
+        reload_pos,
+        store_pos,
+        10u32,
+        true,
+        closes,
+        load_instructions,
+        live_at_end,
+        existing_events,
+        new_stores
+    )
+}
+
+machine check_surviving_home(
+    class_views: @[u32],
+    views: @[|runtime_spill_core|::RegisterViewRow],
+    units_pool: @[u32],
+    write_pool: @[u32],
+    reserved_writes: @[u32],
+    blocked_defs: @[u32],
+    blocked_uses: @[u32]
+) -> bool8 {
+    let empty_u: [u32; 0] = [];
+    |runtime_spill_core|::surviving_home_exists(true, class_views, views, units_pool, write_pool, reserved_writes, @empty_u[..], blocked_defs, blocked_uses)
 }
 
 public machine test_reaching_definitions_and_union_find_windows()
@@ -35,74 +236,33 @@ public machine test_reaching_definitions_and_union_find_windows()
     // Diamond CFG:
     // B0 (def 0) -> B1 (def 1), B2 (no def) -> B3 (join, no def) -> B4 (no def).
     // B1 reaches B3 with {def 1}; B2 passes {def 0} to B3; B3 entry = {0, 1} = 0b11 = 3.
-    let last_definition: [u32; 5] = [
-        0u32,
-        1u32,
-        |runtime_spill_slots|::NO_DEF,
-        |runtime_spill_slots|::NO_DEF,
-        |runtime_spill_slots|::NO_DEF
-    ];
+    let no_def: u32 = |runtime_spill_slots|::NO_DEF;
+    let last_definition: [u32; 5] = [0u32, 1u32, no_def, no_def, no_def];
     let succ_offsets: [u64; 6] = [0u64, 2u64, 3u64, 4u64, 5u64, 5u64];
     let succ_targets: [u64; 5] = [1u64, 2u64, 3u64, 3u64, 4u64];
-    mutable entry_masks: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable queued: [bool8; 5] = [false, false, false, false, false];
-    mutable queue: [u64; 16] = [
-        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
-    ];
-    require_ok(|runtime_spill_slots|::compute_reaching_entries(
-        @last_definition[..],
-        @succ_offsets[..],
-        @succ_targets[..],
-        @mutable entry_masks[..],
-        @mutable queued[..],
-        @mutable queue[..],
-        32u64
-    ));
-    require_ok(entry_masks[0u64] == 0u64);
-    require_ok(entry_masks[1u64] == 1u64);
-    require_ok(entry_masks[2u64] == 1u64);
-    require_ok(entry_masks[3u64] == 3u64);
-    require_ok(entry_masks[4u64] == 3u64);
+    mutable scratch: ReachingScratch5 = zero_value::<ReachingScratch5>();
+    require_ok(run_reaching_5(@last_definition[..], @succ_offsets[..], @succ_targets[..], 32u64, @mutable scratch));
+    require_ok(scratch.entry_masks[0u64] == 0u64 && scratch.entry_masks[1u64] == 1u64 && scratch.entry_masks[2u64] == 1u64 && scratch.entry_masks[3u64] == 3u64
+        && scratch.entry_masks[4u64] == 3u64);
 
     // Ring-buffer wraparound: queue of length 5 handles > 5 enqueues across a cyclic CFG.
-    let cyc_definition: [u32; 5] = [
-        0u32,
-        1u32,
-        |runtime_spill_slots|::NO_DEF,
-        |runtime_spill_slots|::NO_DEF,
-        |runtime_spill_slots|::NO_DEF
-    ];
     let cyc_offset: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64];
     let cyc_target: [u64; 5] = [2u64, 2u64, 3u64, 4u64, 2u64];
-    mutable small_q: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable small_q: [u64; 5] = zero_value::<[u64; 5]>();
     require_ok(|runtime_spill_slots|::compute_reaching_entries(
-        @cyc_definition[..],
+        @last_definition[..],
         @cyc_offset[..],
         @cyc_target[..],
-        @mutable entry_masks[..],
-        @mutable queued[..],
+        @mutable scratch.entry_masks[..],
+        @mutable scratch.queued[..],
         @mutable small_q[..],
         32u64
     ));
-    require_ok(entry_masks[2u64] == 3u64 && entry_masks[3u64] == 3u64 && entry_masks[4u64] == 3u64);
+    require_ok(scratch.entry_masks[2u64] == 3u64 && scratch.entry_masks[3u64] == 3u64 && scratch.entry_masks[4u64] == 3u64);
 
     // Fail-closed: def_id >= 64 (not NO_DEF) must return false instead of dropping kill.
-    let bad_definition: [u32; 5] = [
-        0u32,
-        64u32,
-        |runtime_spill_slots|::NO_DEF,
-        |runtime_spill_slots|::NO_DEF,
-        |runtime_spill_slots|::NO_DEF
-    ];
-    require_ok(!|runtime_spill_slots|::compute_reaching_entries(
-        @bad_definition[..],
-        @succ_offsets[..],
-        @succ_targets[..],
-        @mutable entry_masks[..],
-        @mutable queued[..],
-        @mutable queue[..],
-        32u64
-    ));
+    let bad_definition: [u32; 5] = [0u32, 64u32, no_def, no_def, no_def];
+    require_ok(!run_reaching_5(@bad_definition[..], @succ_offsets[..], @succ_targets[..], 32u64, @mutable scratch));
 
     // Fail-closed: queue too small for seeded defs returns false.
     mutable tiny_q: [u64; 1] = [0u64];
@@ -110,72 +270,33 @@ public machine test_reaching_definitions_and_union_find_windows()
         @last_definition[..],
         @succ_offsets[..],
         @succ_targets[..],
-        @mutable entry_masks[..],
-        @mutable queued[..],
+        @mutable scratch.entry_masks[..],
+        @mutable scratch.queued[..],
         @mutable tiny_q[..],
         32u64
     ));
 
     // Fail-closed: budget exhaustion before convergence returns false.
-    require_ok(!|runtime_spill_slots|::compute_reaching_entries(
-        @last_definition[..],
-        @succ_offsets[..],
-        @succ_targets[..],
-        @mutable entry_masks[..],
-        @mutable queued[..],
-        @mutable queue[..],
-        1u64
-    ));
+    require_ok(!run_reaching_5(@last_definition[..], @succ_offsets[..], @succ_targets[..], 1u64, @mutable scratch));
 
     // Union-find merges defs 0 and 1 at B3 while keeping independent def 2 separate.
-    require_ok(|runtime_spill_slots|::compute_reaching_entries(
-        @last_definition[..],
-        @succ_offsets[..],
-        @succ_targets[..],
-        @mutable entry_masks[..],
-        @mutable queued[..],
-        @mutable queue[..],
-        32u64
-    ));
+    require_ok(run_reaching_5(@last_definition[..], @succ_offsets[..], @succ_targets[..], 32u64, @mutable scratch));
     mutable parent: [u64; 3] = [0u64, 1u64, 2u64];
-    let rep: u64 = |runtime_spill_slots|::merge_reaching_mask(@mutable parent[..], entry_masks[3u64]);
-    require_ok(rep == 0u64);
-    require_ok(|runtime_spill_slots|::uf_find(@parent[..], 0u64) == |runtime_spill_slots|::uf_find(@parent[..], 1u64));
-    require_ok(|runtime_spill_slots|::uf_find(@parent[..], 2u64) == 2u64);
+    let rep: u64 = |runtime_spill_slots|::merge_reaching_mask(@mutable parent[..], scratch.entry_masks[3u64]);
+    require_ok(rep == 0u64 && |runtime_spill_slots|::uf_find(@parent[..], 0u64) == |runtime_spill_slots|::uf_find(@parent[..], 1u64) && |runtime_spill_slots|::uf_find(
+        @parent[..],
+        2u64
+    ) == 2u64);
 
     // Fail-closed: OOB successor target in CFG must return false instead of dropping edge.
     let oob_target: [u64; 5] = [99u64, 2u64, 3u64, 3u64, 4u64];
-    require_ok(!|runtime_spill_slots|::compute_reaching_entries(
-        @last_definition[..],
-        @succ_offsets[..],
-        @oob_target[..],
-        @mutable entry_masks[..],
-        @mutable queued[..],
-        @mutable queue[..],
-        32u64
-    ));
+    require_ok(!run_reaching_5(@last_definition[..], @succ_offsets[..], @oob_target[..], 32u64, @mutable scratch));
 
     // Fail-closed: corrupt CSR offsets (start > end or end > succ_targets.length) must return false.
     let bad_offset_inv: [u64; 6] = [2u64, 1u64, 3u64, 4u64, 5u64, 5u64];
-    require_ok(!|runtime_spill_slots|::compute_reaching_entries(
-        @last_definition[..],
-        @bad_offset_inv[..],
-        @succ_targets[..],
-        @mutable entry_masks[..],
-        @mutable queued[..],
-        @mutable queue[..],
-        32u64
-    ));
+    require_ok(!run_reaching_5(@last_definition[..], @bad_offset_inv[..], @succ_targets[..], 32u64, @mutable scratch));
     let bad_offset_oob: [u64; 6] = [0u64, 99u64, 3u64, 4u64, 5u64, 5u64];
-    require_ok(!|runtime_spill_slots|::compute_reaching_entries(
-        @last_definition[..],
-        @bad_offset_oob[..],
-        @succ_targets[..],
-        @mutable entry_masks[..],
-        @mutable queued[..],
-        @mutable queue[..],
-        32u64
-    ));
+    require_ok(!run_reaching_5(@last_definition[..], @bad_offset_oob[..], @succ_targets[..], 32u64, @mutable scratch));
 
     // Fail-closed: mask with set bit >= parent.length returns parent.length without mutating parent.
     mutable parent_oob: [u64; 3] = [0u64, 1u64, 2u64];
@@ -188,10 +309,10 @@ public machine test_flat_sorted_block_loads_lookup()
     crashes? Trap
 {
     let loads: [|runtime_spill_slots|::InstSlotEntry; 4] = [
-        |runtime_spill_slots|::InstSlotEntry { inst_idx: 2u64, slot_id: 10u32 },
-        |runtime_spill_slots|::InstSlotEntry { inst_idx: 5u64, slot_id: 11u32 },
-        |runtime_spill_slots|::InstSlotEntry { inst_idx: 9u64, slot_id: 10u32 },
-        |runtime_spill_slots|::InstSlotEntry { inst_idx: 20u64, slot_id: 12u32 }
+        make_inst_slot_entry(2u64, 10u32),
+        make_inst_slot_entry(5u64, 11u32),
+        make_inst_slot_entry(9u64, 10u32),
+        make_inst_slot_entry(20u64, 12u32)
     ];
     require_ok(|runtime_spill_slots|::lookup_sorted_load_slot(@loads[..], 2u64, 99u32) == 10u32);
     require_ok(|runtime_spill_slots|::lookup_sorted_load_slot(@loads[..], 5u64, 99u32) == 11u32);
@@ -209,50 +330,32 @@ public machine test_block_slot_sharing_interference()
 {
     // Disjoint lifetimes in one block: existing store -> existing load -> new store -> new load.
     let disjoint: [|runtime_spill_slots|::SlotTimelineEvent; 4] = [
-        |runtime_spill_slots|::SlotTimelineEvent {
-            inst_idx: 1u64,
-            kind: |runtime_spill_slots|::EVENT_EXISTING_STORE
-        },
-        |runtime_spill_slots|::SlotTimelineEvent {
-            inst_idx: 3u64,
-            kind: |runtime_spill_slots|::EVENT_EXISTING_LOAD
-        },
-        |runtime_spill_slots|::SlotTimelineEvent { inst_idx: 5u64, kind: |runtime_spill_slots|::EVENT_NEW_STORE },
-        |runtime_spill_slots|::SlotTimelineEvent { inst_idx: 8u64, kind: |runtime_spill_slots|::EVENT_NEW_LOAD }
+        make_timeline_event(1u64, |runtime_spill_slots|::EVENT_EXISTING_STORE),
+        make_timeline_event(3u64, |runtime_spill_slots|::EVENT_EXISTING_LOAD),
+        make_timeline_event(5u64, |runtime_spill_slots|::EVENT_NEW_STORE),
+        make_timeline_event(8u64, |runtime_spill_slots|::EVENT_NEW_LOAD)
     ];
     let success_result: |runtime_spill_slots|::BlockSlotStepResult = |runtime_spill_slots|::check_block_slot_interference(
         |runtime_spill_slots|::STATE_NONE,
         @disjoint[..]
     );
-    require_ok(success_result.ok);
-    require_ok(success_result.exit_state == |runtime_spill_slots|::STATE_NEW);
+    require_ok(success_result.ok && success_result.exit_state == |runtime_spill_slots|::STATE_NEW);
 
     // Clobber conflict: existing store -> new store -> existing load must be rejected.
     let conflict: [|runtime_spill_slots|::SlotTimelineEvent; 3] = [
-        |runtime_spill_slots|::SlotTimelineEvent {
-            inst_idx: 1u64,
-            kind: |runtime_spill_slots|::EVENT_EXISTING_STORE
-        },
-        |runtime_spill_slots|::SlotTimelineEvent { inst_idx: 4u64, kind: |runtime_spill_slots|::EVENT_NEW_STORE },
-        |runtime_spill_slots|::SlotTimelineEvent {
-            inst_idx: 6u64,
-            kind: |runtime_spill_slots|::EVENT_EXISTING_LOAD
-        }
+        make_timeline_event(1u64, |runtime_spill_slots|::EVENT_EXISTING_STORE),
+        make_timeline_event(4u64, |runtime_spill_slots|::EVENT_NEW_STORE),
+        make_timeline_event(6u64, |runtime_spill_slots|::EVENT_EXISTING_LOAD)
     ];
     let invalid_result: |runtime_spill_slots|::BlockSlotStepResult = |runtime_spill_slots|::check_block_slot_interference(
         |runtime_spill_slots|::STATE_NONE,
         @conflict[..]
     );
-    require_ok(!invalid_result.ok);
-    require_ok(invalid_result.exit_state == |runtime_spill_slots|::STATE_CONFLICT);
+    require_ok(!invalid_result.ok && invalid_result.exit_state == |runtime_spill_slots|::STATE_CONFLICT);
 
     // Entry-state conflict: entering with EXISTING and hitting NEW_LOAD before NEW_STORE must fail.
-    let entry_bad: [|runtime_spill_slots|::SlotTimelineEvent; 1] = [|runtime_spill_slots|::SlotTimelineEvent { inst_idx: 2u64, kind: |runtime_spill_slots|::EVENT_NEW_LOAD }];
-    let entry_result: |runtime_spill_slots|::BlockSlotStepResult = |runtime_spill_slots|::check_block_slot_interference(
-        |runtime_spill_slots|::STATE_EXISTING,
-        @entry_bad[..]
-    );
-    require_ok(!entry_result.ok);
+    let entry_bad: [|runtime_spill_slots|::SlotTimelineEvent; 1] = [make_timeline_event(2u64, |runtime_spill_slots|::EVENT_NEW_LOAD)];
+    require_ok(!|runtime_spill_slots|::check_block_slot_interference(|runtime_spill_slots|::STATE_EXISTING, @entry_bad[..]).ok);
 
     // Fail-closed: STATE_CONFLICT or unknown entry_state fails even on empty events.
     let conf_entry: |runtime_spill_slots|::BlockSlotStepResult = |runtime_spill_slots|::check_block_slot_interference(
@@ -264,7 +367,7 @@ public machine test_block_slot_sharing_interference()
     require_ok(!unk_entry.ok && unk_entry.exit_state == |runtime_spill_slots|::STATE_CONFLICT);
 
     // Fail-closed: unknown event kind (>= 4) fails instead of falling through to EVENT_NEW_LOAD.
-    let unk_ev: [|runtime_spill_slots|::SlotTimelineEvent; 1] = [|runtime_spill_slots|::SlotTimelineEvent { inst_idx: 2u64, kind: 99u8 }];
+    let unk_ev: [|runtime_spill_slots|::SlotTimelineEvent; 1] = [make_timeline_event(2u64, 99u8)];
     let unk_ev_result: |runtime_spill_slots|::BlockSlotStepResult = |runtime_spill_slots|::check_block_slot_interference(
         |runtime_spill_slots|::STATE_NONE,
         @unk_ev[..]
@@ -277,45 +380,19 @@ public machine test_csr_window_position_bucketing()
     crashes? Trap
 {
     let positions: [|runtime_spill_slots|::WindowPositionEntry; 4] = [
-        |runtime_spill_slots|::WindowPositionEntry {
-            block_index: 0u32,
-            inst_index: 2u32,
-            window_index: 1u32,
-            reload_index: 2u32
-        },
-        |runtime_spill_slots|::WindowPositionEntry {
-            block_index: 1u32,
-            inst_index: 4u32,
-            window_index: 0u32,
-            reload_index: 1u32
-        },
-        |runtime_spill_slots|::WindowPositionEntry {
-            block_index: 2u32,
-            inst_index: 7u32,
-            window_index: 1u32,
-            reload_index: 7u32
-        },
-        |runtime_spill_slots|::WindowPositionEntry {
-            block_index: 3u32,
-            inst_index: 1u32,
-            window_index: 2u32,
-            reload_index: 1u32
-        }
+        make_window_position(0u32, 2u32, 1u32, 2u32),
+        make_window_position(1u32, 4u32, 0u32, 1u32),
+        make_window_position(2u32, 7u32, 1u32, 7u32),
+        make_window_position(3u32, 1u32, 2u32, 1u32)
     ];
-    mutable offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable cursors: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable bucketed: [|runtime_spill_slots|::WindowPositionEntry; 4] = [
-        positions[0u64],
-        positions[0u64],
-        positions[0u64],
-        positions[0u64]
-    ];
+    mutable offsets: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable cursors: [u64; 3] = zero_value::<[u64; 3]>();
+    mutable bucketed: [|runtime_spill_slots|::WindowPositionEntry; 4] = zero_value::<[|runtime_spill_slots|::WindowPositionEntry; 4]>();
     let total: u64 = |runtime_spill_slots|::bucket_window_positions(3u64, @positions[..], @mutable offsets[..], @mutable cursors[..], @mutable bucketed[..]);
-    require_ok(total == 4u64);
+    require_ok(total == 4u64 && offsets[0u64] == 0u64 && offsets[1u64] == 1u64 && offsets[2u64] == 3u64 && offsets[3u64] == 4u64);
     // Window 0: [0..1) -> (1, 4, reload=1 -> shared, not emitted)
     // Window 1: [1..3) -> (0, 2, reload=2 -> emitted), (2, 7, reload=7 -> emitted)
     // Window 2: [3..4) -> (3, 1, reload=1 -> emitted)
-    require_ok(offsets[0u64] == 0u64 && offsets[1u64] == 1u64 && offsets[2u64] == 3u64 && offsets[3u64] == 4u64);
     require_ok(bucketed[0u64].block_index == 1u32 && bucketed[0u64].inst_index == 4u32 && bucketed[0u64].reload_index == 1u32 && !|runtime_spill_slots|::window_position_is_emitted_load(bucketed[0u64]));
     require_ok(bucketed[1u64].block_index == 0u32 && bucketed[1u64].inst_index == 2u32 && |runtime_spill_slots|::window_position_is_emitted_load(bucketed[1u64]));
     require_ok(bucketed[2u64].block_index == 2u32 && bucketed[2u64].inst_index == 7u32 && |runtime_spill_slots|::window_position_is_emitted_load(bucketed[2u64]));
@@ -327,9 +404,9 @@ public machine test_sparse_block_range_and_valid_slot_access_csr()
     crashes? Trap
 {
     let sparse_ranges: [|runtime_spill_slots|::SparseBlockRange; 3] = [
-        |runtime_spill_slots|::SparseBlockRange { block_index: 1u32, start_offset: 0u32, end_offset: 2u32 },
-        |runtime_spill_slots|::SparseBlockRange { block_index: 4u32, start_offset: 2u32, end_offset: 5u32 },
-        |runtime_spill_slots|::SparseBlockRange { block_index: 9u32, start_offset: 5u32, end_offset: 6u32 }
+        make_sparse_block_range(1u32, 0u32, 2u32),
+        make_sparse_block_range(4u32, 2u32, 5u32),
+        make_sparse_block_range(9u32, 5u32, 6u32)
     ];
     let hit_mid: |runtime_spill_slots|::SparseBlockRange = |runtime_spill_slots|::lookup_sparse_block_range(@sparse_ranges[..], 4u32);
     require_ok(hit_mid.start_offset == 2u32 && hit_mid.end_offset == 5u32);
@@ -346,39 +423,14 @@ public machine test_sparse_block_range_and_valid_slot_access_csr()
     // Slot 1 is invalid; its access must be skipped during CSR bucketing.
     let invalid_slots: [bool8; 3] = [false, true, false];
     let raw_accesses: [|runtime_spill_slots|::RawSlotAccessEntry; 4] = [
-        |runtime_spill_slots|::RawSlotAccessEntry {
-            slot_index: 2u32,
-            block_index: 0u32,
-            inst_index: 3u32,
-            event_kind: |runtime_spill_slots|::EVENT_EXISTING_STORE
-        },
-        |runtime_spill_slots|::RawSlotAccessEntry {
-            slot_index: 1u32,
-            block_index: 0u32,
-            inst_index: 4u32,
-            event_kind: |runtime_spill_slots|::EVENT_EXISTING_LOAD
-        },
-        |runtime_spill_slots|::RawSlotAccessEntry {
-            slot_index: 0u32,
-            block_index: 2u32,
-            inst_index: 1u32,
-            event_kind: |runtime_spill_slots|::EVENT_EXISTING_LOAD
-        },
-        |runtime_spill_slots|::RawSlotAccessEntry {
-            slot_index: 2u32,
-            block_index: 1u32,
-            inst_index: 7u32,
-            event_kind: |runtime_spill_slots|::EVENT_EXISTING_LOAD
-        }
+        make_raw_slot_access(2u32, 0u32, 3u32, |runtime_spill_slots|::EVENT_EXISTING_STORE),
+        make_raw_slot_access(1u32, 0u32, 4u32, |runtime_spill_slots|::EVENT_EXISTING_LOAD),
+        make_raw_slot_access(0u32, 2u32, 1u32, |runtime_spill_slots|::EVENT_EXISTING_LOAD),
+        make_raw_slot_access(2u32, 1u32, 7u32, |runtime_spill_slots|::EVENT_EXISTING_LOAD)
     ];
-    mutable offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable cursors: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable bucketed: [|runtime_spill_slots|::RawSlotAccessEntry; 4] = [
-        raw_accesses[0u64],
-        raw_accesses[0u64],
-        raw_accesses[0u64],
-        raw_accesses[0u64]
-    ];
+    mutable offsets: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable cursors: [u64; 3] = zero_value::<[u64; 3]>();
+    mutable bucketed: [|runtime_spill_slots|::RawSlotAccessEntry; 4] = zero_value::<[|runtime_spill_slots|::RawSlotAccessEntry; 4]>();
     let valid_total: u64 = |runtime_spill_slots|::bucket_valid_slot_accesses(
         3u64,
         @invalid_slots[..],
@@ -387,30 +439,23 @@ public machine test_sparse_block_range_and_valid_slot_access_csr()
         @mutable cursors[..],
         @mutable bucketed[..]
     );
-    require_ok(valid_total == 3u64);
     // Slot 0: [0..1), Slot 1 (invalid): [1..1), Slot 2: [1..3)
-    require_ok(offsets[0u64] == 0u64 && offsets[1u64] == 1u64 && offsets[2u64] == 1u64 && offsets[3u64] == 3u64);
+    require_ok(valid_total == 3u64 && offsets[0u64] == 0u64 && offsets[1u64] == 1u64 && offsets[2u64] == 1u64 && offsets[3u64] == 3u64);
     require_ok(bucketed[0u64].slot_index == 0u32 && bucketed[0u64].block_index == 2u32);
     require_ok(bucketed[1u64].slot_index == 2u32 && bucketed[1u64].inst_index == 3u32);
     require_ok(bucketed[2u64].slot_index == 2u32 && bucketed[2u64].inst_index == 7u32);
 
     // Fail-closed: unsorted load slot table falls back to private fallback_slot.
     let unsorted_loads: [|runtime_spill_slots|::InstSlotEntry; 2] = [
-        |runtime_spill_slots|::InstSlotEntry { inst_idx: 9u64, slot_id: 10u32 },
-        |runtime_spill_slots|::InstSlotEntry { inst_idx: 2u64, slot_id: 11u32 }
+        make_inst_slot_entry(9u64, 10u32),
+        make_inst_slot_entry(2u64, 11u32)
     ];
     require_ok(|runtime_spill_slots|::lookup_sorted_load_slot(@unsorted_loads[..], 9u64, 99u32) == 99u32);
 
     // Fail-closed: out-of-order timeline events reject with STATE_CONFLICT.
     let ooo_events: [|runtime_spill_slots|::SlotTimelineEvent; 2] = [
-        |runtime_spill_slots|::SlotTimelineEvent {
-            inst_idx: 5u64,
-            kind: |runtime_spill_slots|::EVENT_EXISTING_STORE
-        },
-        |runtime_spill_slots|::SlotTimelineEvent {
-            inst_idx: 3u64,
-            kind: |runtime_spill_slots|::EVENT_EXISTING_LOAD
-        }
+        make_timeline_event(5u64, |runtime_spill_slots|::EVENT_EXISTING_STORE),
+        make_timeline_event(3u64, |runtime_spill_slots|::EVENT_EXISTING_LOAD)
     ];
     let ooo_result: |runtime_spill_slots|::BlockSlotStepResult = |runtime_spill_slots|::check_block_slot_interference(
         |runtime_spill_slots|::STATE_NONE,
@@ -420,12 +465,12 @@ public machine test_sparse_block_range_and_valid_slot_access_csr()
 
     // Fail-closed: unsorted or inverted sparse block ranges return empty range.
     let unsorted_ranges: [|runtime_spill_slots|::SparseBlockRange; 2] = [
-        |runtime_spill_slots|::SparseBlockRange { block_index: 4u32, start_offset: 2u32, end_offset: 5u32 },
-        |runtime_spill_slots|::SparseBlockRange { block_index: 1u32, start_offset: 0u32, end_offset: 2u32 }
+        make_sparse_block_range(4u32, 2u32, 5u32),
+        make_sparse_block_range(1u32, 0u32, 2u32)
     ];
     let bad_u: |runtime_spill_slots|::SparseBlockRange = |runtime_spill_slots|::lookup_sparse_block_range(@unsorted_ranges[..], 4u32);
     require_ok(bad_u.start_offset == 0u32 && bad_u.end_offset == 0u32);
-    let inverted_range: [|runtime_spill_slots|::SparseBlockRange; 1] = [|runtime_spill_slots|::SparseBlockRange { block_index: 1u32, start_offset: 5u32, end_offset: 2u32 }];
+    let inverted_range: [|runtime_spill_slots|::SparseBlockRange; 1] = [make_sparse_block_range(1u32, 5u32, 2u32)];
     let bad_inv: |runtime_spill_slots|::SparseBlockRange = |runtime_spill_slots|::lookup_sparse_block_range(@inverted_range[..], 1u32);
     require_ok(bad_inv.start_offset == 0u32 && bad_inv.end_offset == 0u32);
 }
@@ -456,131 +501,34 @@ public machine test_shared_reload_index_and_same_slot_elision_guards()
     // #18176 regression: victim reloaded into shared reg at inst 2, used at inst 6, stored back to
     // slot 10 at inst 7. A write to slot 10 at inst 4 (between reload=2 and use=6) MUST block elision!
     let load_instructions: [|runtime_spill_slots|::InstSlotEntry; 2] = [
-        |runtime_spill_slots|::InstSlotEntry { inst_idx: 2u64, slot_id: 10u32 },
-        |runtime_spill_slots|::InstSlotEntry { inst_idx: 6u64, slot_id: 10u32 }
+        make_inst_slot_entry(2u64, 10u32),
+        make_inst_slot_entry(6u64, 10u32)
     ];
-    let existing_clobber: [|runtime_spill_slots|::SlotTimelineEvent; 1] = [|runtime_spill_slots|::SlotTimelineEvent { inst_idx: 4u64, kind: |runtime_spill_slots|::EVENT_EXISTING_STORE }];
-    let existing_read_only: [|runtime_spill_slots|::SlotTimelineEvent; 1] = [|runtime_spill_slots|::SlotTimelineEvent { inst_idx: 4u64, kind: |runtime_spill_slots|::EVENT_EXISTING_LOAD }];
-    let new_same_slot: [|runtime_spill_slots|::InstSlotEntry; 1] = [|runtime_spill_slots|::InstSlotEntry { inst_idx: 4u64, slot_id: 10u32 }];
-    let new_other_slot: [|runtime_spill_slots|::InstSlotEntry; 1] = [|runtime_spill_slots|::InstSlotEntry { inst_idx: 4u64, slot_id: 11u32 }];
+    let existing_clobber: [|runtime_spill_slots|::SlotTimelineEvent; 1] = [make_timeline_event(4u64, |runtime_spill_slots|::EVENT_EXISTING_STORE)];
+    let existing_read_only: [|runtime_spill_slots|::SlotTimelineEvent; 1] = [make_timeline_event(4u64, |runtime_spill_slots|::EVENT_EXISTING_LOAD)];
+    let new_same_slot: [|runtime_spill_slots|::InstSlotEntry; 1] = [make_inst_slot_entry(4u64, 10u32)];
+    let new_other_slot: [|runtime_spill_slots|::InstSlotEntry; 1] = [make_inst_slot_entry(4u64, 11u32)];
     let no_closes: [u32; 0] = [];
     let no_events: [|runtime_spill_slots|::SlotTimelineEvent; 0] = [];
     let no_stores: [|runtime_spill_slots|::InstSlotEntry; 0] = [];
 
     // Blocked by existing store at 4 in [reload=2, store=7).
-    require_ok(!|runtime_spill_slots|::can_elide_same_slot_store(
-        false,
-        6u64,
-        2u64,
-        7u64,
-        10u32,
-        true,
-        @no_closes[..],
-        @load_instructions[..],
-        false,
-        @existing_clobber[..],
-        @no_stores[..]
-    ));
+    require_ok(!check_elide_slot_10(false, 6u64, 2u64, 7u64, @no_closes[..], @load_instructions[..], false, @existing_clobber[..], @no_stores[..]));
     // Blocked by newly anchored store to same slot 10 at 4 in [reload=2, store=7).
-    require_ok(!|runtime_spill_slots|::can_elide_same_slot_store(
-        false,
-        6u64,
-        2u64,
-        7u64,
-        10u32,
-        true,
-        @no_closes[..],
-        @load_instructions[..],
-        false,
-        @no_events[..],
-        @new_same_slot[..]
-    ));
+    require_ok(!check_elide_slot_10(false, 6u64, 2u64, 7u64, @no_closes[..], @load_instructions[..], false, @no_events[..], @new_same_slot[..]));
     // Allowed when slot 10 is untouched in [reload=2, store=7) (only read + write to slot 11).
-    require_ok(|runtime_spill_slots|::can_elide_same_slot_store(
-        false,
-        6u64,
-        2u64,
-        7u64,
-        10u32,
-        true,
-        @no_closes[..],
-        @load_instructions[..],
-        false,
-        @existing_read_only[..],
-        @new_other_slot[..]
-    ));
+    require_ok(check_elide_slot_10(false, 6u64, 2u64, 7u64, @no_closes[..], @load_instructions[..], false, @existing_read_only[..], @new_other_slot[..]));
     // Blocked when block has settlements.
-    require_ok(!|runtime_spill_slots|::can_elide_same_slot_store(
-        true,
-        6u64,
-        2u64,
-        7u64,
-        10u32,
-        true,
-        @no_closes[..],
-        @load_instructions[..],
-        false,
-        @existing_read_only[..],
-        @new_other_slot[..]
-    ));
+    require_ok(!check_elide_slot_10(true, 6u64, 2u64, 7u64, @no_closes[..], @load_instructions[..], false, @existing_read_only[..], @new_other_slot[..]));
 
     // Shared reload starvation guard when reload_pos == use_pos == 2:
-    // Later shared use at 6 with no close starves -> blocked.
-    require_ok(!|runtime_spill_slots|::can_elide_same_slot_store(
-        false,
-        2u64,
-        2u64,
-        3u64,
-        10u32,
-        true,
-        @no_closes[..],
-        @load_instructions[..],
-        false,
-        @no_events[..],
-        @no_stores[..]
-    ));
-    // Close at 5 (< later use 6) prevents starvation -> allowed.
-    require_ok(|runtime_spill_slots|::can_elide_same_slot_store(
-        false,
-        2u64,
-        2u64,
-        3u64,
-        10u32,
-        true,
-        @closes[..],
-        @load_instructions[..],
-        false,
-        @no_events[..],
-        @no_stores[..]
-    ));
+    // Later shared use at 6 with no close starves -> blocked; close at 5 (< 6) -> allowed.
+    require_ok(!check_elide_slot_10(false, 2u64, 2u64, 3u64, @no_closes[..], @load_instructions[..], false, @no_events[..], @no_stores[..]));
+    require_ok(check_elide_slot_10(false, 2u64, 2u64, 3u64, @closes[..], @load_instructions[..], false, @no_events[..], @no_stores[..]));
     // End-of-block live without a close starves -> blocked; with close -> allowed.
-    require_ok(!|runtime_spill_slots|::can_elide_same_slot_store(
-        false,
-        6u64,
-        6u64,
-        7u64,
-        10u32,
-        true,
-        @no_closes[..],
-        @load_instructions[..],
-        true,
-        @no_events[..],
-        @no_stores[..]
-    ));
+    require_ok(!check_elide_slot_10(false, 6u64, 6u64, 7u64, @no_closes[..], @load_instructions[..], true, @no_events[..], @no_stores[..]));
     let close_at_8: [u32; 1] = [8u32];
-    require_ok(|runtime_spill_slots|::can_elide_same_slot_store(
-        false,
-        6u64,
-        6u64,
-        7u64,
-        10u32,
-        true,
-        @close_at_8[..],
-        @load_instructions[..],
-        true,
-        @no_events[..],
-        @no_stores[..]
-    ));
+    require_ok(check_elide_slot_10(false, 6u64, 6u64, 7u64, @close_at_8[..], @load_instructions[..], true, @no_events[..], @no_stores[..]));
 }
 
 public machine test_runtime_spill_core_classification_shapes_and_ids()
@@ -626,16 +574,14 @@ public machine test_runtime_spill_core_classification_shapes_and_ids()
         0u32
     );
     let s_whole: |runtime_spill_core|::StoredTransportSize = |runtime_spill_core|::stored_transport_size(|runtime_spill_core|::TRANSPORT_WHOLE_VALUE, 24u32);
-    require_ok(s_desc.has_size && s_desc.byte_size == 16u32);
-    require_ok(s_whole.has_size && s_whole.byte_size == 24u32);
+    require_ok(s_desc.has_size && s_desc.byte_size == 16u32 && s_whole.has_size && s_whole.byte_size == 24u32);
     require_ok(!|runtime_spill_core|::stored_transport_size(|runtime_spill_core|::TRANSPORT_SCALAR_REF_CANONICAL, 16u32).has_size);
     require_ok(!|runtime_spill_core|::stored_transport_size(|runtime_spill_core|::TRANSPORT_UNUSED, 16u32).has_size);
 
-    require_ok(|runtime_spill_core|::next_chunk(15u32, 0u32) == 8u8);
-    require_ok(|runtime_spill_core|::next_chunk(15u32, 8u32) == 4u8);
-    require_ok(|runtime_spill_core|::next_chunk(15u32, 12u32) == 2u8);
-    require_ok(|runtime_spill_core|::next_chunk(15u32, 14u32) == 1u8);
-    require_ok(|runtime_spill_core|::next_chunk(15u32, 15u32) == 0u8);
+    require_ok(|runtime_spill_core|::next_chunk(15u32, 0u32) == 8u8 && |runtime_spill_core|::next_chunk(15u32, 8u32) == 4u8 && |runtime_spill_core|::next_chunk(
+        15u32,
+        12u32
+    ) == 2u8 && |runtime_spill_core|::next_chunk(15u32, 14u32) == 1u8 && |runtime_spill_core|::next_chunk(15u32, 15u32) == 0u8);
 
     // 4. `control_terminator_successors`, `next_instruction_id`, `next_register_id`
     let c0: |runtime_spill_core|::ControlSuccessors = |runtime_spill_core|::control_terminator_successors(|runtime_spill_core|::TERM_NO_SUCCESSOR, 1u32, 2u32);
@@ -663,42 +609,10 @@ public machine test_runtime_spill_class_fits_word_and_surviving_home_fast_and_fa
 {
     // Two GPR views (bits=64, units {0} and {65}) + one non-allocatable wide view (bits=128) + one allocatable wide view (bits=128).
     let views: [|runtime_spill_core|::RegisterViewRow; 4] = [
-        |runtime_spill_core|::RegisterViewRow {
-            view_id: 1u32,
-            allocatable: true,
-            bits: 64u16,
-            units_start: 0u64,
-            units_len: 1u64,
-            write_units_start: 0u64,
-            write_units_len: 1u64
-        },
-        |runtime_spill_core|::RegisterViewRow {
-            view_id: 2u32,
-            allocatable: true,
-            bits: 64u16,
-            units_start: 1u64,
-            units_len: 1u64,
-            write_units_start: 1u64,
-            write_units_len: 1u64
-        },
-        |runtime_spill_core|::RegisterViewRow {
-            view_id: 3u32,
-            allocatable: false,
-            bits: 128u16,
-            units_start: 2u64,
-            units_len: 1u64,
-            write_units_start: 2u64,
-            write_units_len: 0u64
-        },
-        |runtime_spill_core|::RegisterViewRow {
-            view_id: 4u32,
-            allocatable: true,
-            bits: 128u16,
-            units_start: 2u64,
-            units_len: 1u64,
-            write_units_start: 2u64,
-            write_units_len: 0u64
-        }
+        make_register_view_row(1u32, true, 64u16, 0u64, 1u64),
+        make_register_view_row(2u32, true, 64u16, 1u64, 1u64),
+        make_register_view_row(3u32, false, 128u16, 2u64, 0u64),
+        make_register_view_row(4u32, true, 128u16, 2u64, 0u64)
     ];
     let gpr_class_views: [u32; 3] = [1u32, 2u32, 3u32];
     let wide_class_views: [u32; 2] = [1u32, 4u32];
@@ -714,79 +628,19 @@ public machine test_runtime_spill_class_fits_word_and_surviving_home_fast_and_fa
     let block_u0_u65: [u32; 2] = [0u32, 65u32];
     let res_u10: [u32; 1] = [10u32];
 
-    require_ok(|runtime_spill_core|::surviving_home_exists(
-        true,
-        @gpr_class_views[..],
-        @views[..],
-        @units_pool[..],
-        @write_pool[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..]
-    ));
+    require_ok(check_surviving_home(@gpr_class_views[..], @views[..], @units_pool[..], @write_pool[..], @empty_u[..], @empty_u[..], @empty_u[..]));
     // Blocking unit 0 still leaves view 2 (unit 65) surviving.
-    require_ok(|runtime_spill_core|::surviving_home_exists(
-        true,
-        @gpr_class_views[..],
-        @views[..],
-        @units_pool[..],
-        @write_pool[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
-        @block_u0[..]
-    ));
+    require_ok(check_surviving_home(@gpr_class_views[..], @views[..], @units_pool[..], @write_pool[..], @empty_u[..], @empty_u[..], @block_u0[..]));
     // Blocking both unit 0 and unit 65 leaves no surviving allocatable view (view 3 is non-allocatable).
-    require_ok(!|runtime_spill_core|::surviving_home_exists(
-        true,
-        @gpr_class_views[..],
-        @views[..],
-        @units_pool[..],
-        @write_pool[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
-        @block_u0_u65[..]
-    ));
+    require_ok(!check_surviving_home(@gpr_class_views[..], @views[..], @units_pool[..], @write_pool[..], @empty_u[..], @empty_u[..], @block_u0_u65[..]));
     // Reserving write-unit 10 eliminates view 2 while blocking unit 0 eliminates view 1 -> false.
-    require_ok(!|runtime_spill_core|::surviving_home_exists(
-        true,
-        @gpr_class_views[..],
-        @views[..],
-        @units_pool[..],
-        @write_pool[..],
-        @res_u10[..],
-        @empty_u[..],
-        @block_u0[..],
-        @empty_u[..]
-    ));
+    require_ok(!check_surviving_home(@gpr_class_views[..], @views[..], @units_pool[..], @write_pool[..], @res_u10[..], @block_u0[..], @empty_u[..]));
 
     // Fallback path (unit >= 128 triggers fallback): view 4 uses unit 200.
     let block_u200: [u32; 1] = [200u32];
-    require_ok(|runtime_spill_core|::surviving_home_exists(
-        true,
-        @wide_class_views[..],
-        @views[..],
-        @units_pool[..],
-        @write_pool[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
-        @block_u200[..]
-    ));
+    require_ok(check_surviving_home(@wide_class_views[..], @views[..], @units_pool[..], @write_pool[..], @empty_u[..], @empty_u[..], @block_u200[..]));
     let block_u0_u200: [u32; 2] = [0u32, 200u32];
-    require_ok(!|runtime_spill_core|::surviving_home_exists(
-        true,
-        @wide_class_views[..],
-        @views[..],
-        @units_pool[..],
-        @write_pool[..],
-        @empty_u[..],
-        @empty_u[..],
-        @empty_u[..],
-        @block_u0_u200[..]
-    ));
+    require_ok(!check_surviving_home(@wide_class_views[..], @views[..], @units_pool[..], @write_pool[..], @empty_u[..], @empty_u[..], @block_u0_u200[..]));
 }
 
 public machine test_runtime_spill_admission_reload_synthesis_and_streams()
@@ -798,36 +652,21 @@ public machine test_runtime_spill_admission_reload_synthesis_and_streams()
     require_ok(pair1.len == 1u8 && pair1.op0 == 3u32 && pair2.len == 2u8 && pair2.op0 == 3u32 && pair2.op1 == 9u32);
 
     // 1. Indirect word reload with bits conversion (allocates addr_inst=10, load_inst=11, conv_inst=12; addr_reg=1, carrier_reg=2, reload_reg=3).
-    let spec_ind_conv: |runtime_spill_admission|::SpillAdmissionSpec = |runtime_spill_admission|::SpillAdmissionSpec {
-        width: |runtime_spill_core|::SPILL_WIDTH_WORD,
-        transfer_kind: |runtime_spill_admission|::TRANSFER_FLOAT_WORD_CARRIER_INDIRECT_LOAD,
-        direct_frame_load: false,
-        direct_frame_store: false,
-        direct_float_frame: false,
-        has_bits_conversion: true,
-        lineage: |runtime_spill_admission|::VictimLineageSpec {
-            kind: |runtime_spill_admission|::LINEAGE_SCALAR,
-            source_value: 77u64,
-            slot_id: 0u64,
-            byte_offset: 0u32
-        },
-        victim_id: 5u32,
-        victim_scalar_type: 2u64,
-        victim_class: 1u32,
-        victim_has_def_site: true,
-        victim_def_site: 4u32,
-        address_scalar_type: 1u64,
-        carrier_class: 0u32,
-        load_op0_ordinal: 0u16,
-        load_has_op1: true,
-        load_op1_ordinal: 1u16,
-        load_op1_class: 0u32,
-        store_has_op1: false,
-        store_op1_ordinal: 1u16,
-        store_op1_class: 0u32,
-        from_bits_op1_ordinal: 1u16,
-        to_bits_op1_ordinal: 1u16
+    let scalar_lineage: |runtime_spill_admission|::VictimLineageSpec = |runtime_spill_admission|::VictimLineageSpec {
+        kind: |runtime_spill_admission|::LINEAGE_SCALAR,
+        source_value: 77u64,
+        slot_id: 0u64,
+        byte_offset: 0u32
     };
+    let spec_ind_conv: |runtime_spill_admission|::SpillAdmissionSpec = make_base_spill_admission_spec(
+        |runtime_spill_admission|::TRANSFER_FLOAT_WORD_CARRIER_INDIRECT_LOAD,
+        false,
+        scalar_lineage,
+        true,
+        4u32,
+        true,
+        false
+    );
     let second_value: |runtime_spill_admission|::ReloadSynthesis = |runtime_spill_admission|::synthesize_reload(spec_ind_conv, 8u32, 5u32, 10u32, 1u32);
     require_ok(second_value.status == |runtime_spill_admission|::ADM_OK && second_value.next_instruction == 13u32 && second_value.next_register == 4u32);
     require_ok(second_value.stream_reg_count == 3u8 && second_value.stream_reg_ids[0u64] == 1u32 && second_value.stream_reg_ids[1u64] == 2u32
@@ -868,36 +707,21 @@ public machine test_runtime_spill_admission_store_synthesis_and_streams()
     satisfies RuntimeSpillSlotsTests::run
     crashes? Trap
 {
-    let base: |runtime_spill_admission|::SpillAdmissionSpec = |runtime_spill_admission|::SpillAdmissionSpec {
-        width: |runtime_spill_core|::SPILL_WIDTH_WORD,
-        transfer_kind: |runtime_spill_admission|::TRANSFER_FLOAT_WORD_CARRIER_DIRECT_FRAME,
-        direct_frame_load: true,
-        direct_frame_store: true,
-        direct_float_frame: false,
-        has_bits_conversion: true,
-        lineage: |runtime_spill_admission|::VictimLineageSpec {
-            kind: |runtime_spill_admission|::LINEAGE_STRUCTURAL,
-            source_value: 0u64,
-            slot_id: 3u64,
-            byte_offset: 16u32
-        },
-        victim_id: 5u32,
-        victim_scalar_type: 2u64,
-        victim_class: 1u32,
-        victim_has_def_site: false,
-        victim_def_site: 0u32,
-        address_scalar_type: 1u64,
-        carrier_class: 0u32,
-        load_op0_ordinal: 0u16,
-        load_has_op1: false,
-        load_op1_ordinal: 1u16,
-        load_op1_class: 0u32,
-        store_has_op1: true,
-        store_op1_ordinal: 1u16,
-        store_op1_class: 0u32,
-        from_bits_op1_ordinal: 1u16,
-        to_bits_op1_ordinal: 1u16
+    let structural_lineage: |runtime_spill_admission|::VictimLineageSpec = |runtime_spill_admission|::VictimLineageSpec {
+        kind: |runtime_spill_admission|::LINEAGE_STRUCTURAL,
+        source_value: 0u64,
+        slot_id: 3u64,
+        byte_offset: 16u32
     };
+    let base: |runtime_spill_admission|::SpillAdmissionSpec = make_base_spill_admission_spec(
+        |runtime_spill_admission|::TRANSFER_FLOAT_WORD_CARRIER_DIRECT_FRAME,
+        true,
+        structural_lineage,
+        false,
+        0u32,
+        false,
+        true
+    );
 
     // 1. Word store with bits conversion + address scratch: conv=20, store=21; carrier=5, scratch=6.
     let s1: |runtime_spill_admission|::StoreSynthesis = |runtime_spill_admission|::synthesize_store(base, 12u32, 4u32, 20u32, 5u32);
@@ -964,163 +788,79 @@ public machine test_multiword_reaching_definitions()
 {
     // 1. Multi-word diamond + loop CFG (2 words per block -> 128 definitions):
     // B0 (def 0) -> B2; B1 (def 64) -> B2; B2 (no def) -> B3; B3 (no def) -> B2.
-    let last_definition: [u32; 4] = [
-        0u32,
-        64u32,
-        |runtime_spill_slots|::NO_DEF,
-        |runtime_spill_slots|::NO_DEF
-    ];
+    let no_def: u32 = |runtime_spill_slots|::NO_DEF;
+    let last_definition: [u32; 4] = [0u32, 64u32, no_def, no_def];
     let succ_offsets: [u64; 5] = [0u64, 1u64, 2u64, 3u64, 4u64];
     let succ_targets: [u64; 4] = [2u64, 2u64, 3u64, 2u64];
     mutable entry_words: [u64; 8] = [9u64, 9u64, 9u64, 9u64, 9u64, 9u64, 9u64, 9u64];
-    mutable state_scratch: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable queued: [bool8; 4] = [false, false, false, false];
-    mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable scratch: MultiwordReachingScratch4 = zero_value::<MultiwordReachingScratch4>();
 
-    require_ok(|runtime_spill_slots|::compute_reaching_entries_multiword(
-        @last_definition[..],
-        @succ_offsets[..],
-        @succ_targets[..],
-        2u64,
-        @mutable entry_words[..],
-        @mutable state_scratch[..],
-        @mutable queued[..],
-        @mutable queue[..],
-        32u64
-    ));
-    require_ok(entry_words[0u64] == 0u64 && entry_words[1u64] == 0u64);
-    require_ok(entry_words[2u64] == 0u64 && entry_words[3u64] == 0u64);
-    require_ok(entry_words[4u64] == 1u64 && entry_words[5u64] == 1u64);
-    require_ok(entry_words[6u64] == 1u64 && entry_words[7u64] == 1u64);
+    require_ok(run_multiword_reaching_4(@last_definition[..], @succ_offsets[..], @succ_targets[..], 2u64, @mutable entry_words[..], 32u64, @mutable scratch));
+    require_ok(entry_words[0u64] == 0u64 && entry_words[1u64] == 0u64 && entry_words[2u64] == 0u64 && entry_words[3u64] == 0u64);
+    require_ok(entry_words[4u64] == 1u64 && entry_words[5u64] == 1u64 && entry_words[6u64] == 1u64 && entry_words[7u64] == 1u64);
 
     // 2. Three-word CFG: B0 (def 63) -> B2, B1 (def 130 -> word 2 bit 2) -> B2, B2 -> B3.
-    let last_def3: [u32; 4] = [
-        63u32,
-        130u32,
-        |runtime_spill_slots|::NO_DEF,
-        |runtime_spill_slots|::NO_DEF
-    ];
-    mutable entry_words3: [u64; 12] = [
-        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
-    ];
-    require_ok(|runtime_spill_slots|::compute_reaching_entries_multiword(
-        @last_def3[..],
-        @succ_offsets[..],
-        @succ_targets[..],
-        3u64,
-        @mutable entry_words3[..],
-        @mutable state_scratch[..],
-        @mutable queued[..],
-        @mutable queue[..],
-        32u64
-    ));
+    let last_def3: [u32; 4] = [63u32, 130u32, no_def, no_def];
+    mutable entry_words3: [u64; 12] = zero_value::<[u64; 12]>();
+    require_ok(run_multiword_reaching_4(@last_def3[..], @succ_offsets[..], @succ_targets[..], 3u64, @mutable entry_words3[..], 32u64, @mutable scratch));
     require_ok(entry_words3[9u64] == (1u64 << 63u64) && entry_words3[10u64] == 0u64 && entry_words3[11u64] == 4u64);
 
     // 3. Single-word fast path via compute_reaching_entries_multiword(words=1).
-    let single_definition: [u32; 4] = [
-        0u32,
-        63u32,
-        |runtime_spill_slots|::NO_DEF,
-        |runtime_spill_slots|::NO_DEF
-    ];
-    mutable single_entries: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    require_ok(|runtime_spill_slots|::compute_reaching_entries_multiword(
+    let single_definition: [u32; 4] = [0u32, 63u32, no_def, no_def];
+    mutable single_entries: [u64; 4] = zero_value::<[u64; 4]>();
+    require_ok(run_multiword_reaching_4(
         @single_definition[..],
         @succ_offsets[..],
         @succ_targets[..],
         1u64,
         @mutable single_entries[..],
-        @mutable state_scratch[..],
-        @mutable queued[..],
-        @mutable queue[..],
-        32u64
+        32u64,
+        @mutable scratch
     ));
     require_ok(single_entries[3u64] == (1u64 | (1u64 << 63u64)));
 
     // 4. replace_reaching_words positive + negative twin.
-    require_ok(|runtime_spill_slots|::replace_reaching_words(@mutable state_scratch[..], 3u64, 130u64));
-    require_ok(state_scratch[0u64] == 0u64 && state_scratch[1u64] == 0u64 && state_scratch[2u64] == 4u64);
-    require_ok(!|runtime_spill_slots|::replace_reaching_words(@mutable state_scratch[..], 2u64, 130u64));
-    require_ok(!|runtime_spill_slots|::replace_reaching_words(@mutable state_scratch[..], 0u64, 0u64));
+    require_ok(|runtime_spill_slots|::replace_reaching_words(@mutable scratch.state_scratch[..], 3u64, 130u64));
+    require_ok(scratch.state_scratch[0u64] == 0u64 && scratch.state_scratch[1u64] == 0u64 && scratch.state_scratch[2u64] == 4u64);
+    require_ok(!|runtime_spill_slots|::replace_reaching_words(@mutable scratch.state_scratch[..], 2u64, 130u64));
+    require_ok(!|runtime_spill_slots|::replace_reaching_words(@mutable scratch.state_scratch[..], 0u64, 0u64));
 }
 
 public machine test_multiword_merge_and_fail_closed()
     satisfies RuntimeSpillSlotsTests::run
     crashes? Trap
 {
-    let last_definition: [u32; 4] = [
-        0u32,
-        64u32,
-        |runtime_spill_slots|::NO_DEF,
-        |runtime_spill_slots|::NO_DEF
-    ];
+    let no_def: u32 = |runtime_spill_slots|::NO_DEF;
+    let last_definition: [u32; 4] = [0u32, 64u32, no_def, no_def];
     let succ_offsets: [u64; 5] = [0u64, 1u64, 2u64, 3u64, 4u64];
     let succ_targets: [u64; 4] = [2u64, 2u64, 3u64, 2u64];
-    mutable entry_words: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable state_scratch: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable queued: [bool8; 4] = [false, false, false, false];
-    mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable entry_words: [u64; 8] = zero_value::<[u64; 8]>();
+    mutable scratch: MultiwordReachingScratch4 = zero_value::<MultiwordReachingScratch4>();
 
     // 1. merge_reaching_words unions defs 0 and 64 across word boundary while leaving def 100 separate.
     mutable parent: [u64; 131];
     init_identity_parent(@mutable parent[..], 0u64);
     let b3_words: [u64; 2] = [1u64, 1u64];
     let rep: u64 = |runtime_spill_slots|::merge_reaching_words(@mutable parent[..], @b3_words[..]);
-    require_ok(rep == 0u64);
-    require_ok(|runtime_spill_slots|::uf_find(@parent[..], 0u64) == |runtime_spill_slots|::uf_find(@parent[..], 64u64));
-    require_ok(|runtime_spill_slots|::uf_find(@parent[..], 100u64) == 100u64);
+    require_ok(rep == 0u64 && |runtime_spill_slots|::uf_find(@parent[..], 0u64) == |runtime_spill_slots|::uf_find(@parent[..], 64u64) && |runtime_spill_slots|::uf_find(
+        @parent[..],
+        100u64
+    ) == 100u64);
 
     // 2. Fail-closed negative twins:
-    let oob_definition: [u32; 4] = [
-        0u32,
-        128u32,
-        |runtime_spill_slots|::NO_DEF,
-        |runtime_spill_slots|::NO_DEF
-    ];
-    require_ok(!|runtime_spill_slots|::compute_reaching_entries_multiword(
-        @oob_definition[..],
-        @succ_offsets[..],
-        @succ_targets[..],
-        2u64,
-        @mutable entry_words[..],
-        @mutable state_scratch[..],
-        @mutable queued[..],
-        @mutable queue[..],
-        32u64
-    ));
-    require_ok(!|runtime_spill_slots|::compute_reaching_entries_multiword(
-        @last_definition[..],
-        @succ_offsets[..],
-        @succ_targets[..],
-        0u64,
-        @mutable entry_words[..],
-        @mutable state_scratch[..],
-        @mutable queued[..],
-        @mutable queue[..],
-        32u64
-    ));
-    require_ok(!|runtime_spill_slots|::compute_reaching_entries_multiword(
+    let oob_definition: [u32; 4] = [0u32, 128u32, no_def, no_def];
+    require_ok(!run_multiword_reaching_4(@oob_definition[..], @succ_offsets[..], @succ_targets[..], 2u64, @mutable entry_words[..], 32u64, @mutable scratch));
+    require_ok(!run_multiword_reaching_4(@last_definition[..], @succ_offsets[..], @succ_targets[..], 0u64, @mutable entry_words[..], 32u64, @mutable scratch));
+    require_ok(!run_multiword_reaching_4(
         @last_definition[..],
         @succ_offsets[..],
         @succ_targets[..],
         2u64,
         @mutable entry_words[0u64..6u64],
-        @mutable state_scratch[..],
-        @mutable queued[..],
-        @mutable queue[..],
-        32u64
+        32u64,
+        @mutable scratch
     ));
-    require_ok(!|runtime_spill_slots|::compute_reaching_entries_multiword(
-        @last_definition[..],
-        @succ_offsets[..],
-        @succ_targets[..],
-        2u64,
-        @mutable entry_words[..],
-        @mutable state_scratch[..],
-        @mutable queued[..],
-        @mutable queue[..],
-        1u64
-    ));
+    require_ok(!run_multiword_reaching_4(@last_definition[..], @succ_offsets[..], @succ_targets[..], 2u64, @mutable entry_words[..], 1u64, @mutable scratch));
     mutable parent_small: [u64; 65];
     init_identity_parent(@mutable parent_small[..], 0u64);
     let oob_words: [u64; 2] = [1u64, 2u64];
@@ -1146,12 +886,7 @@ public machine test_bucket_300_windows_and_slots_above_256_via_entrypoints()
     // 1. 300 windows (> legacy 256 cap) in reverse order + 1 out-of-range window (300) ignored.
     mutable positions: [|runtime_spill_slots|::WindowPositionEntry; 301];
     init_300_positions(@mutable positions[..], 0u64);
-    positions[300u64] = |runtime_spill_slots|::WindowPositionEntry {
-        block_index: 9u32,
-        inst_index: 9u32,
-        window_index: 300u32,
-        reload_index: 9u32
-    };
+    positions[300u64] = make_window_position(9u32, 9u32, 300u32, 9u32);
     mutable win_offsets: [u64; 301];
     mutable win_cursors: [u64; 300];
     mutable win_bucketed: [|runtime_spill_slots|::WindowPositionEntry; 301];
@@ -1162,8 +897,7 @@ public machine test_bucket_300_windows_and_slots_above_256_via_entrypoints()
         @mutable win_cursors[..],
         @mutable win_bucketed[..]
     );
-    require_ok(win_valid == 300u64);
-    require_ok(win_offsets[0u64] == 0u64 && win_offsets[299u64] == 299u64 && win_offsets[300u64] == 300u64);
+    require_ok(win_valid == 300u64 && win_offsets[0u64] == 0u64 && win_offsets[299u64] == 299u64 && win_offsets[300u64] == 300u64);
     require_ok(win_bucketed[0u64].window_index == 0u32 && win_bucketed[299u64].window_index == 299u32);
 
     // 2. 300 candidate slots (> legacy 256 cap) with slot 150 invalidated + 1 out-of-range slot (300) ignored.
@@ -1171,12 +905,7 @@ public machine test_bucket_300_windows_and_slots_above_256_via_entrypoints()
     mutable raw_accesses: [|runtime_spill_slots|::RawSlotAccessEntry; 301];
     init_300_accesses(@mutable invalid_slots[..], @mutable raw_accesses[..], 0u64);
     invalid_slots[150u64] = true;
-    raw_accesses[300u64] = |runtime_spill_slots|::RawSlotAccessEntry {
-        slot_index: 300u32,
-        block_index: 1u32,
-        inst_index: 1u32,
-        event_kind: |runtime_spill_slots|::EVENT_NEW_LOAD
-    };
+    raw_accesses[300u64] = make_raw_slot_access(300u32, 1u32, 1u32, |runtime_spill_slots|::EVENT_NEW_LOAD);
     mutable slot_offsets: [u64; 301];
     mutable slot_cursors: [u64; 300];
     mutable slot_bucketed: [|runtime_spill_slots|::RawSlotAccessEntry; 301];
@@ -1188,18 +917,17 @@ public machine test_bucket_300_windows_and_slots_above_256_via_entrypoints()
         @mutable slot_cursors[..],
         @mutable slot_bucketed[..]
     );
-    require_ok(slot_valid == 299u64);
-    require_ok(slot_offsets[150u64] == 150u64 && slot_offsets[151u64] == 150u64 && slot_offsets[300u64] == 299u64);
+    require_ok(slot_valid == 299u64 && slot_offsets[150u64] == 150u64 && slot_offsets[151u64] == 150u64 && slot_offsets[300u64] == 299u64);
     require_ok(slot_bucketed[0u64].slot_index == 0u32 && slot_bucketed[298u64].slot_index == 299u32);
 
     // 3. Multiword reaching entrypoint parity check.
     let last_definition: [u32; 2] = [64u32, |runtime_spill_slots|::NO_DEF];
     let succ_offsets: [u64; 3] = [0u64, 1u64, 1u64];
     let succ_targets: [u64; 1] = [1u64];
-    mutable entry_words: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable state_scratch: [u64; 2] = [0u64, 0u64];
-    mutable queued: [bool8; 2] = [false, false];
-    mutable queue: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable entry_words: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable state_scratch: [u64; 2] = zero_value::<[u64; 2]>();
+    mutable queued: [bool8; 2] = zero_value::<[bool8; 2]>();
+    mutable queue: [u64; 4] = zero_value::<[u64; 4]>();
     require_ok(|runtime_spill_slots|::runtime_spill_slots_compute_reaching_entries_multiword(
         @last_definition[..],
         @succ_offsets[..],
@@ -1223,13 +951,7 @@ public machine test_bucket_300_windows_and_slots_above_256_via_entrypoints()
         match index == 300u64 {
             true -> {},
             false -> {
-                let win_id: u32 = (299u64 - index) as u32;
-                output[index] = |runtime_spill_slots|::WindowPositionEntry {
-                    block_index: 0u32,
-                    inst_index: index as u32,
-                    window_index: win_id,
-                    reload_index: index as u32
-                };
+                output[index] = make_window_position(0u32, index as u32, (299u64 - index) as u32, index as u32);
                 init_300_positions(output, index + 1u64)
             }
         };
@@ -1247,13 +969,7 @@ public machine test_bucket_300_windows_and_slots_above_256_via_entrypoints()
             true -> {},
             false -> {
                 inv[index] = false;
-                let slot_id: u32 = (299u64 - index) as u32;
-                accumulator[index] = |runtime_spill_slots|::RawSlotAccessEntry {
-                    slot_index: slot_id,
-                    block_index: 0u32,
-                    inst_index: index as u32,
-                    event_kind: |runtime_spill_slots|::EVENT_NEW_LOAD
-                };
+                accumulator[index] = make_raw_slot_access((299u64 - index) as u32, 0u32, index as u32, |runtime_spill_slots|::EVENT_NEW_LOAD);
                 init_300_accesses(inv, accumulator, index + 1u64)
             }
         };
