@@ -2153,6 +2153,7 @@ machine parse_module_with_scratch(
     reaches |virtual_memory|::OsPageMemory
     crashes? Abort
 {
+    |support|::audit_retired_generic_bounds(repo_relative_file, source_bytes, violations);
     let utf8_ok: bool8 = |support|::is_valid_utf8(source_bytes);
     let lex_ok: bool8 = utf8_ok && lex_source(source_bytes, scratch);
     match !lex_ok {

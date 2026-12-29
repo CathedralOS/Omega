@@ -2186,7 +2186,6 @@ pub(crate) fn lower_declarations_and_signatures(
             if !checked_files.contains_key(declaration_source_id.0)
                 || decl.bodyless
                 || decl.boundary
-                || !decl.conformance_bounds.is_empty()
                 || decl.type_parameters.is_empty()
                 || context.enclosing_machine_parameters(source).is_some()
                 || is_mathematical_proof_only_machine(context, decl)

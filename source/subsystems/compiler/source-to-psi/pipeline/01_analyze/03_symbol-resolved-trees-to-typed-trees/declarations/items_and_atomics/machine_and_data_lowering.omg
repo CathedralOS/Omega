@@ -217,7 +217,6 @@ public const CALL_SEL_COUNT_ERROR: u8 = 2u8;
 
 public data HeaderLoweringPlan [copy] {
     needs_enclosing_parameters: bool8;
-    needs_conformance_bounds: bool8;
     clones_implementation_witness: bool8;
 }
 
@@ -226,16 +225,13 @@ public data ProofOutputCallSelection [copy] {
     selected_occurrence: u32;
 }
 
-// Mirrors `lower_machine_header`: top-level machines skip `enclosing_parameters`,
-// boundless top-level machines skip `lower_conformance_bounds`, and deferred
+// Mirrors `lower_machine_header`: top-level machines skip `enclosing_parameters`, and deferred
 // headers leave `implementation_witness` empty without cloning the source witness.
 public machine plan_machine_header_fast_paths(
-    has_lexical_parent: bool8,
-    own_bounds_count: u32
+    has_lexical_parent: bool8
 ) -> HeaderLoweringPlan {
     HeaderLoweringPlan {
         needs_enclosing_parameters: has_lexical_parent,
-        needs_conformance_bounds: has_lexical_parent || own_bounds_count > 0u32,
         clones_implementation_witness: false
     }
 }

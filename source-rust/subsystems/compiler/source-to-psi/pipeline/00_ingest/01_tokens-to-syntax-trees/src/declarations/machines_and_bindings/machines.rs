@@ -83,7 +83,6 @@ pub(crate) fn parse_machine<'tokens, 'source>(
         !satisfies.is_empty(),
     )?;
     validate_machine_parameter_contracts(syntax_trees, type_parameters, next)?;
-    let conformance_bounds = generic_parameters.conformance_bounds;
     input = next;
     let machine_return_type = if machine_return_type.is_valid() {
         machine_return_type
@@ -113,9 +112,9 @@ pub(crate) fn parse_machine<'tokens, 'source>(
             body_span,
         );
         if let Some(span) = body_span
-            && (!type_parameters.is_empty() || !conformance_bounds.is_empty())
+            && !type_parameters.is_empty()
         {
-            uses.record_build_binder(syntax_trees, span, type_parameters, &conformance_bounds);
+            uses.record_build_binder(syntax_trees, span, type_parameters);
         }
     }
     let bodyless = body.is_none();
@@ -165,7 +164,6 @@ pub(crate) fn parse_machine<'tokens, 'source>(
             lifetime_parameters,
             type_parameters,
             satisfies,
-            conformance_bounds,
             terminates_guarantee: clauses.terminates_guarantee,
             ranking_subjects: clauses.ranking_subjects,
             ranking_view: clauses.ranking_view,

@@ -97,38 +97,22 @@ fn parse_data_definition<'tokens, 'source>(
     input = next;
     let raw_type_parameters = generic_parameters.type_parameters;
     let raw_lifetime_parameters = generic_parameters.lifetime_parameters;
-    let raw_conformance_bounds = generic_parameters.conformance_bounds;
     let (properties, next) = parse_property_brackets(input)?;
     input = next;
     let ((), next) = parse_machine_parameter_contracts(syntax_trees, raw_type_parameters, input)?;
     validate_machine_parameter_contracts(syntax_trees, raw_type_parameters, next)?;
     input = next;
-    let (
-        lifetime_parameters,
-        type_parameters,
-        conformance_bounds,
-        hidden,
-        own_lifetimes,
-        own_bounds,
-    ) = if owner.is_some() {
+    let (lifetime_parameters, type_parameters, hidden, own_lifetimes) = if owner.is_some() {
         let scope = DataOwner {
             leaf: leaf.clone(),
             qualified: name.clone(),
             parent: owner,
             lifetimes: &raw_lifetime_parameters,
             parameters: raw_type_parameters,
-            bounds: &raw_conformance_bounds,
         };
         let hidden = scope.hidden_parameters(syntax_trees);
-        let (lifetimes, parameters, bounds) = scope.header(syntax_trees, &hidden);
-        (
-            lifetimes,
-            parameters,
-            bounds,
-            hidden,
-            Some(raw_lifetime_parameters),
-            Some(raw_conformance_bounds),
-        )
+        let (lifetimes, parameters) = scope.header(syntax_trees, &hidden);
+        (lifetimes, parameters, hidden, Some(raw_lifetime_parameters))
     } else {
         let hidden = if raw_lifetime_parameters.len() > 1 || raw_type_parameters.len() > 1 {
             let scope = DataOwner {
@@ -137,20 +121,12 @@ fn parse_data_definition<'tokens, 'source>(
                 parent: None,
                 lifetimes: &raw_lifetime_parameters,
                 parameters: raw_type_parameters,
-                bounds: &raw_conformance_bounds,
             };
             scope.hidden_parameters(syntax_trees)
         } else {
             HiddenParameters::default()
         };
-        (
-            raw_lifetime_parameters,
-            raw_type_parameters,
-            raw_conformance_bounds,
-            hidden,
-            None,
-            None,
-        )
+        (raw_lifetime_parameters, raw_type_parameters, hidden, None)
     };
     let (mut access_policy, next) =
         crate::declarations::domains::parse_data_access_policy(syntax_trees, input)?;
@@ -212,7 +188,6 @@ fn parse_data_definition<'tokens, 'source>(
                     is_public: false,
                     lifetime_parameters,
                     type_parameters,
-                    conformance_bounds,
                     authored_expansion: carrier,
                     expansion: carrier,
                     asserted_multiplicity: (properties.multiplicity
@@ -271,7 +246,6 @@ fn parse_data_definition<'tokens, 'source>(
                 supply_mode: language_core::DataSupplyMode::CheckedShape,
                 lifetime_parameters,
                 type_parameters,
-                conformance_bounds,
                 generic_instance: None,
                 properties,
                 access_policy,
@@ -319,7 +293,6 @@ fn parse_data_definition<'tokens, 'source>(
             parent: owner,
             lifetimes: own_lifetimes.as_deref().unwrap_or(&lifetime_parameters),
             parameters: raw_type_parameters,
-            bounds: own_bounds.as_deref().unwrap_or(&conformance_bounds),
         };
         let (members, input) =
             parse_data_members(syntax_trees, input, &scope, &mut nested_names, family)?;
@@ -336,7 +309,6 @@ fn parse_data_definition<'tokens, 'source>(
             supply_mode: language_core::DataSupplyMode::CheckedShape,
             lifetime_parameters,
             type_parameters,
-            conformance_bounds,
             generic_instance: None,
             properties,
             access_policy,
@@ -381,7 +353,6 @@ pub(crate) fn parse_boundary_data_definition<'tokens, 'source>(
             supply_mode: language_core::DataSupplyMode::BoundaryOpaque,
             lifetime_parameters,
             type_parameters,
-            conformance_bounds: generic_parameters.conformance_bounds,
             generic_instance: None,
             properties,
             quotient: None,

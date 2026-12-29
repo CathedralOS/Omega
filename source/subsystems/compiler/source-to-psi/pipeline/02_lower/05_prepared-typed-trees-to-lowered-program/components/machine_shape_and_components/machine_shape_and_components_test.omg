@@ -164,7 +164,6 @@ public machine test_machine_shape_modes()
         has_enclosing_conformance: false,
         enclosing_span_empty: true,
         owned_data_count: 0u64,
-        conformance_bounds_count: 0u64,
         satisfies_count: 0u64
     };
     require_ok(|shape|::validate_machine_shape(@parameters[..], closed_proof_only) == |shape|::STATUS_OK);
@@ -195,7 +194,6 @@ public machine test_machine_shape_modes()
         has_enclosing_conformance: false,
         enclosing_span_empty: true,
         owned_data_count: 0u64,
-        conformance_bounds_count: 0u64,
         satisfies_count: 0u64
     };
     require_ok(|shape|::validate_machine_shape(@parameters[..], applied_bad_arity) == |shape|::STATUS_FOREIGN);
@@ -226,7 +224,6 @@ public machine test_machine_shape_modes()
         has_enclosing_conformance: false,
         enclosing_span_empty: true,
         owned_data_count: 0u64,
-        conformance_bounds_count: 0u64,
         satisfies_count: 1u64
     };
     require_ok(|shape|::validate_machine_shape(@parameters[..], applied_ok) == |shape|::STATUS_OK);
@@ -257,7 +254,6 @@ public machine test_machine_shape_modes()
         has_enclosing_conformance: false,
         enclosing_span_empty: true,
         owned_data_count: 0u64,
-        conformance_bounds_count: 0u64,
         satisfies_count: 1u64
     };
     require_ok(|shape|::validate_machine_shape(@parameters[..], closed_boundary_conformer) == |shape|::STATUS_VIOLATION);

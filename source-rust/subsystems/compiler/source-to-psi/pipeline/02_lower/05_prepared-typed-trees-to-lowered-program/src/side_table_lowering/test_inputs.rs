@@ -225,7 +225,6 @@ pub(super) fn data_definition(name: Identifier, members: HandleSpan<DataMember>)
         lifetime_parameters: Vec::new(),
         type_parameters: HandleSpan::empty(),
         generic_instance: None,
-        conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Unrestricted,
             erased: false,
@@ -247,7 +246,6 @@ pub(super) fn plain_trait(
         is_public: true,
         lifetime_parameters: Vec::new(),
         type_parameters: HandleSpan::empty(),
-        conformance_bounds: Vec::new(),
         parents: HandleSpan::empty(),
         requires: HandleSpan::empty(),
         machines,

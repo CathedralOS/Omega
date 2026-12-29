@@ -5,7 +5,7 @@ use source_text::Span;
 use std::cell::RefCell;
 use syntax_trees::expression::{ExpressionHandle, ExpressionNode, StaticMachineArgument};
 use syntax_trees::identifier::Identifier;
-use syntax_trees::item::{GenericConformanceBound, Item, TypeParameter, TypeParameterKind};
+use syntax_trees::item::{Item, TypeParameter, TypeParameterKind};
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 use syntax_trees::{ParsedRootItems, SyntaxTrees};
 
@@ -191,7 +191,6 @@ impl<'source> FileQualifiers<'source> {
         trees: &SyntaxTrees,
         body: Span,
         binders: arena::HandleSpan<TypeParameter>,
-        bounds: &[GenericConformanceBound],
     ) {
         if !self.has_uses.get() {
             return;
@@ -206,12 +205,7 @@ impl<'source> FileQualifiers<'source> {
         if unresolved.peek().is_none() {
             return;
         }
-        let role = if bounds
-            .iter()
-            .any(|bound| bound.binder.as_str(trees) == "Build")
-        {
-            QualifierUse::Host
-        } else {
+        let role = {
             let Some(schema) = trees
                 .items
                 .type_parameters(binders)

@@ -680,7 +680,7 @@ pub(super) fn alias(
     identity: PackageReviewNominalIdentity,
     alias: &TypeAliasDefinition,
 ) -> Result<PackagePolicyTypeAlias, Vec<Diagnostic>> {
-    if !alias.lifetime_parameters.is_empty() || !alias.conformance_bounds.is_empty() {
+    if !alias.lifetime_parameters.is_empty() {
         return Err(unavailable("the alias bounds"));
     }
     let parameters = declarations

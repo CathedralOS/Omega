@@ -179,15 +179,14 @@ public machine test_template_admission_and_domain_telescope()
         |gdsa|::DataParamKind::TypeParam,
         |gdsa|::DataParamKind::ValueParam
     ];
-    assert_true(|gdsa|::is_synthesizable_generic_data(@valid_parameters[..], false, false));
-    assert_true(!|gdsa|::is_synthesizable_generic_data(@valid_parameters[..], true, false));
-    assert_true(!|gdsa|::is_synthesizable_generic_data(@valid_parameters[..], false, true));
+    assert_true(|gdsa|::is_synthesizable_generic_data(@valid_parameters[..], false));
+    assert_true(!|gdsa|::is_synthesizable_generic_data(@valid_parameters[..], true));
 
     let pkg_parameters: [|gdsa|::DataParamKind; 2] = [
         |gdsa|::DataParamKind::TypeParam,
         |gdsa|::DataParamKind::SomeTypeParam
     ];
-    assert_true(!|gdsa|::is_synthesizable_generic_data(@pkg_parameters[..], false, false));
+    assert_true(!|gdsa|::is_synthesizable_generic_data(@pkg_parameters[..], false));
 
     let generic_dom: |gdsa|::DomainIndexTelescope = |gdsa|::classify_domain_index_telescope(@valid_parameters[..], 101u64, true, 101u64);
     assert_true(generic_dom.generic_carrier);
@@ -1667,7 +1666,7 @@ public machine test_wired_all_generic_data_substitution_entrypoints()
 
     // 4. synthesis_and_arguments.omg
     let empty_p: [|gdsa|::DataParamKind; 0] = [];
-    assert_true(!|gdse|::gds_is_synthesizable_generic_data(@empty_p[..], true, false));
+    assert_true(!|gdse|::gds_is_synthesizable_generic_data(@empty_p[..], false));
 }
 
 machine dirty_env_slots_loop(

@@ -337,6 +337,28 @@ public machine is_ascii_letter(
     (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 97u8 && byte_value <= 122u8)
 }
 
+// Review evidence still serializes bounds. Only the compiler syntax paths retired them.
+public machine audit_retired_generic_bounds(
+    relative: @[u8],
+    source: @[u8],
+    violations: @mutable |text_list|::TextList
+)
+    terminates?
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    let in_pipeline: bool8 = under(relative, "source-rust/subsystems/compiler/source-to-psi") || under(relative, "source/subsystems/compiler/source-to-psi");
+    let parts: [@[u8]; 2] = [relative, ": retired generic conformance bound syntax"];
+    let retired: bool8 = in_pipeline && (|byte_buffer|::bytes_contains(source, "GenericConformanceBound") || |byte_buffer|::bytes_contains(
+        source,
+        "conformance_bounds"
+    ) || |byte_buffer|::bytes_contains(source, "conformance_bound_count"));
+    transition retired {
+        true -> push_violation_parts(violations, @parts[..]),
+        false -> {}
+    }
+}
+
 public machine under(
     relative: @[u8],
     owner: @[u8]

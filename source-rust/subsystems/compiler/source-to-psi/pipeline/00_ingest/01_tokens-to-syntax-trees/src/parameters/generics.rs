@@ -17,7 +17,6 @@ use tokens::PunctuationKind;
 pub(crate) struct ParsedGenericParameters {
     pub(crate) lifetime_parameters: Vec<Identifier>, // Always precede type/const/value parameters.
     pub(crate) type_parameters: HandleSpan<TypeParameter>,
-    pub(crate) conformance_bounds: Vec<syntax_trees::item::GenericConformanceBound>, // @Cleanup: always empty now that `<T satisfies Trait>` binders are retired.
 }
 
 #[derive(Clone, Copy)]
@@ -38,14 +37,12 @@ fn close_generic_parameter_list<'tokens, 'source>(
     input: Input<'tokens, 'source>,
     lifetime_parameters: Vec<Identifier>,
     type_parameters: HandleSpan<TypeParameter>,
-    conformance_bounds: Vec<syntax_trees::item::GenericConformanceBound>,
 ) -> ParseResult<'tokens, 'source, ParsedGenericParameters> {
     let input = input.take_punctuation(PunctuationKind::Greater, ">")?;
     Ok((
         ParsedGenericParameters {
             lifetime_parameters,
             type_parameters,
-            conformance_bounds,
         },
         input,
     ))
@@ -77,7 +74,6 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
     input = input.take_punctuation(PunctuationKind::Less, "<")?;
     let mut type_parameters = arena::HandleSpan::empty();
     let mut lifetime_parameters: Vec<Identifier> = Vec::new();
-    let conformance_bounds = Vec::new();
     let mut saw_runtime_parameter = false;
 
     loop {
@@ -303,12 +299,7 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
         input = next;
     }
 
-    close_generic_parameter_list(
-        input,
-        lifetime_parameters,
-        type_parameters,
-        conformance_bounds,
-    )
+    close_generic_parameter_list(input, lifetime_parameters, type_parameters)
 }
 
 /// The signature of a relation family binder written as its mathematical

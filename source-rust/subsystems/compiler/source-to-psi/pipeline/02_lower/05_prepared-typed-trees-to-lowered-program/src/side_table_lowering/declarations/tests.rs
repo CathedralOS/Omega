@@ -977,7 +977,6 @@ fn user_declarations_named_like_builtin_atomics_stay_distinct() {
         is_public: true,
         lifetime_parameters: Vec::new(),
         type_parameters: Default::default(),
-        conformance_bounds: Vec::new(),
         authored_expansion: u64_expansion_ref,
         expansion: u64_expansion_ref,
         asserted_multiplicity: None,

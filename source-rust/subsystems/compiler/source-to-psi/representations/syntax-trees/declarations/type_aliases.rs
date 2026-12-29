@@ -2,7 +2,7 @@
 // and the resolved expansion handle.
 
 use crate::identifier::Identifier;
-use crate::item::{GenericConformanceBound, TypeParameter};
+use crate::item::TypeParameter;
 use crate::types::TypeReferenceHandle;
 use arena::HandleSpan;
 
@@ -18,7 +18,6 @@ pub struct TypeAliasDefinition {
     pub is_public: bool,
     pub lifetime_parameters: Vec<Identifier>,
     pub type_parameters: HandleSpan<TypeParameter>,
-    pub conformance_bounds: Vec<GenericConformanceBound>,
     pub authored_expansion: TypeReferenceHandle, // Original written RHS preserved for diagnostics and alias-origin tracking.
     pub expansion: TypeReferenceHandle, // Prepared/expanded target type reference consumed by typing.
     /// `data Count [copy] = u64;` asserts that the expansion is `copy`. The

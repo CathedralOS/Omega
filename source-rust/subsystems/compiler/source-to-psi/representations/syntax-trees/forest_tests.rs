@@ -75,7 +75,6 @@ fn single_state_machine(state: arena::Handle<StateHandle>) -> Machine {
         lifetime_parameters: Vec::new(),
         type_parameters: HandleSpan::empty(),
         satisfies: HandleSpan::empty(),
-        conformance_bounds: Vec::new(),
         terminates_guarantee: false,
         ranking_subjects: HandleSpan::empty(),
         ranking_view: HandleSpan::empty(),
@@ -329,7 +328,6 @@ fn constant_argument_origin_survives_page_adoption() {
         supply_mode: language_core::DataSupplyMode::CheckedShape,
         lifetime_parameters: Vec::new(),
         type_parameters: HandleSpan::empty(),
-        conformance_bounds: Vec::new(),
         generic_instance: Some(application),
         properties: Default::default(),
         quotient: None,
@@ -517,7 +515,6 @@ fn syntax_page_adoption_preserves_generic_instance_origin() {
         supply_mode: language_core::DataSupplyMode::CheckedShape,
         lifetime_parameters: Vec::new(),
         type_parameters: HandleSpan::empty(),
-        conformance_bounds: Vec::new(),
         generic_instance: Some(origin),
         properties: Default::default(),
         quotient: None,
@@ -531,7 +528,6 @@ fn syntax_page_adoption_preserves_generic_instance_origin() {
         panic!("adopted root must remain data");
     };
     let origin = data.generic_instance.expect("adopted generic origin");
-    assert!(data.conformance_bounds.is_empty());
     assert!(matches!(
         adopted.type_references.type_reference(origin),
         TypeReferenceNode::Generic { base_name, .. } if base_name.as_str(&adopted) == "Carrier"
@@ -547,7 +543,6 @@ fn syntax_trees_adopt_page_preserves_trait_and_data_visibility() {
         name: Identifier::generated("PublicTrait"),
         lifetime_parameters: Vec::new(),
         type_parameters: HandleSpan::empty(),
-        conformance_bounds: Vec::new(),
         parents: HandleSpan::empty(),
         requires: HandleSpan::empty(),
         machines: HandleSpan::empty(),
@@ -564,7 +559,6 @@ fn syntax_trees_adopt_page_preserves_trait_and_data_visibility() {
         supply_mode: language_core::DataSupplyMode::CheckedShape,
         lifetime_parameters: Vec::new(),
         type_parameters: arena::HandleSpan::empty(),
-        conformance_bounds: Vec::new(),
         generic_instance: None,
         properties: Default::default(),
         quotient: None,
@@ -616,7 +610,6 @@ fn syntax_trees_adopt_page_preserves_root_payload_handles() {
         lifetime_parameters: Vec::new(),
         type_parameters: HandleSpan::empty(),
         satisfies: HandleSpan::empty(),
-        conformance_bounds: Vec::new(),
         terminates_guarantee: false,
         ranking_subjects: HandleSpan::empty(),
         ranking_view: HandleSpan::empty(),
@@ -675,7 +668,6 @@ fn syntax_signature_preserves_operational_keyword_sources_through_page_adoption(
         spelling: None,
         lifetime_parameters: Vec::new(),
         type_parameters: HandleSpan::empty(),
-        conformance_bounds: Vec::new(),
         parameters: HandleSpan::empty(),
         native_callback_parameters: Vec::new(),
         return_type: TypeReferenceHandle::invalid(),
@@ -1028,7 +1020,7 @@ fn empty_receiver_path_recognizes_invalid_and_empty_name_handles() {
 
 #[test]
 fn copy_nested_data_header_renames_shadowed_binders_and_lifetimes_in_place() {
-    use crate::item::{GenericConformanceBound, TypeParameter, TypeParameterKind};
+    use crate::item::{TypeParameter, TypeParameterKind};
     use crate::types::FixedArrayLength;
 
     let mut syntax = SyntaxTrees::new(SourceId(1));
@@ -1065,19 +1057,8 @@ fn copy_nested_data_header_renames_shadowed_binders_and_lifetimes_in_place() {
     parameters.push_contiguous(param_array);
     parameters.push_contiguous(param_plain);
 
-    let bound_args = syntax
-        .type_references
-        .insert_type_reference_handles([outer_type]);
-    let bounds = vec![GenericConformanceBound {
-        binder: Identifier::generated("T"),
-        trait_name: Identifier::generated("Trait"),
-        lifetime_arguments: vec![Identifier::generated("a")],
-        arguments: bound_args,
-    }];
-
-    let (renamed_params, renamed_bounds) = syntax.copy_nested_data_header(
+    let renamed_params = syntax.copy_nested_data_header(
         parameters,
-        &bounds,
         &[
             (Box::from("T"), Identifier::generated("Outer.T")),
             (Box::from("N"), Identifier::generated("Outer.N")),
@@ -1136,24 +1117,6 @@ fn copy_nested_data_header_renames_shadowed_binders_and_lifetimes_in_place() {
     };
     assert_eq!(kept_plain, unchanged_type);
 
-    assert_eq!(renamed_bounds.len(), 1);
-    assert_eq!(renamed_bounds[0].binder.as_str(&syntax), "Outer.T");
-    assert_eq!(
-        renamed_bounds[0].lifetime_arguments[0].as_str(&syntax),
-        "Outer.a"
-    );
-    let renamed_bound_arg = syntax
-        .type_references
-        .type_reference_handles(renamed_bounds[0].arguments)[0];
-    assert_eq!(
-        syntax
-            .type_references
-            .type_reference(renamed_bound_arg)
-            .as_named()
-            .unwrap()
-            .as_str(&syntax),
-        "Outer.T"
-    );
     // Original enclosing type handle remains untouched.
     assert_eq!(
         syntax

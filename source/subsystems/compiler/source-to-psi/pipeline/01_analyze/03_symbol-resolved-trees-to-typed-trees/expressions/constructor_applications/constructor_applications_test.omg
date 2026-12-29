@@ -1002,9 +1002,8 @@ public machine test_terminal_call_prefilter_and_call_result_target_routing()
     assert_equal_bool(|constructor_inference|::should_collect_terminal_call_target(false, false, false, false, false), false);
 
     // Non-generic machines skip machine_callable_parameters allocation.
-    assert_equal_bool(|constructor_inference|::should_allocate_machine_callable_parameters(0u64, 0u64), false);
-    assert_equal_bool(|constructor_inference|::should_allocate_machine_callable_parameters(1u64, 0u64), true);
-    assert_equal_bool(|constructor_inference|::should_allocate_machine_callable_parameters(0u64, 1u64), true);
+    assert_equal_bool(|constructor_inference|::should_allocate_machine_callable_parameters(0u64), false);
+    assert_equal_bool(|constructor_inference|::should_allocate_machine_callable_parameters(1u64), true);
 
     // Call-result target lookup routing.
     assert_equal_u32(

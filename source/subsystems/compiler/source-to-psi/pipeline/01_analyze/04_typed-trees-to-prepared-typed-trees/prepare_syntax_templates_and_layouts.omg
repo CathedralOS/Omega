@@ -1168,7 +1168,7 @@ public machine prepare_machine_spec(
             _ -> {
                 let arity: u32 = static_arity(tables, resolved, typed, declaration.generics.type_parameters, machine_sym, prepared);
                 let enclosing: u32 = |prepared_syntax_side_table|::get_sym_enclosing_generic_param_count(prepared, machine_sym);
-                let has_callable_parameters: bool8 = |spec_app|::machine_has_callable_parameters((arity as u64) + (enclosing as u64), 0u64);
+                let has_callable_parameters: bool8 = |spec_app|::machine_has_callable_parameters((arity as u64) + (enclosing as u64));
                 match has_callable_parameters {
                     false -> register_closed_machine(typed, machine_sym, decl_index, false, prepared),
                     true -> validate_generic_machine_template(resolved, typed, declaration, machine_sym, prepared)
@@ -1258,7 +1258,7 @@ machine prepare_nested_machine_item(
             match |prepared_syntax_side_table|::is_ok(prepared) {
                 true -> {
                     let arity: u32 = static_arity(tables, resolved, typed, nested_declaration.generics.type_parameters, item.machine_sym, prepared);
-                    let nested_has_parameters: bool8 = |spec_app|::machine_has_callable_parameters(arity as u64, 0u64);
+                    let nested_has_parameters: bool8 = |spec_app|::machine_has_callable_parameters(arity as u64);
                     match nested_has_parameters || item.parent_generic_count > 0u32 {
                         false -> register_closed_machine(typed, item.machine_sym, item.machine_slot, true, prepared),
                         true -> validate_generic_machine_template(resolved, typed, nested_declaration, item.machine_sym, prepared)

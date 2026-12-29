@@ -5,7 +5,7 @@ use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{StaticMachineArgument, StaticSymbolApplication};
 use syntax_trees::identifier::Identifier;
-use syntax_trees::item::{GenericConformanceBound, TypeParameter};
+use syntax_trees::item::TypeParameter;
 
 /// Only a shadowed ancestor needs a new spelling in the hoisted declaration.
 /// Its source span still identifies the original binder.
@@ -31,7 +31,6 @@ pub(super) struct DataOwner<'a> {
     pub(super) parent: Option<&'a DataOwner<'a>>, // Enclosing `data` scope, if nested.
     pub(super) lifetimes: &'a [Identifier], // This declaration's own raw lifetime parameters (before ancestor inheritance).
     pub(super) parameters: HandleSpan<TypeParameter>, // This declaration's own raw static parameters (before ancestor inheritance).
-    pub(super) bounds: &'a [GenericConformanceBound], // This declaration's own conformance bounds.
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -89,21 +88,12 @@ impl DataOwner<'_> {
         &self,
         syntax: &mut SyntaxTrees,
         hidden: &HiddenParameters,
-    ) -> (
-        Vec<Identifier>,
-        HandleSpan<TypeParameter>,
-        Vec<GenericConformanceBound>,
-    ) {
+    ) -> (Vec<Identifier>, HandleSpan<TypeParameter>) {
         if self.parent.is_none() {
-            return (
-                self.lifetimes.to_vec(),
-                self.parameters,
-                self.bounds.to_vec(),
-            );
+            return (self.lifetimes.to_vec(), self.parameters);
         }
         let mut captures = Vec::new();
         let mut lifetimes = Vec::new();
-        let mut bounds = Vec::new();
         let ancestors = self.scopes().skip(1).collect::<Vec<_>>();
         for owner in ancestors.into_iter().rev() {
             lifetimes.extend(
@@ -134,18 +124,10 @@ impl DataOwner<'_> {
                     substitutions.push((Box::from(spelling), selected.clone()));
                 }
             }
-            let (parameters, requirements) = if visible.is_empty() && visible_lifetimes.is_empty() {
-                (
-                    syntax.items.type_parameters(owner.parameters).to_vec(),
-                    owner.bounds.to_vec(),
-                )
+            let parameters = if visible.is_empty() && visible_lifetimes.is_empty() {
+                syntax.items.type_parameters(owner.parameters).to_vec()
             } else {
-                syntax.copy_nested_data_header(
-                    owner.parameters,
-                    owner.bounds,
-                    &visible,
-                    &visible_lifetimes,
-                )
+                syntax.copy_nested_data_header(owner.parameters, &visible, &visible_lifetimes)
             };
             for mut parameter in parameters
                 .into_iter()
@@ -154,10 +136,8 @@ impl DataOwner<'_> {
                 parameter.name = hidden.selected(&parameter.name).clone();
                 captures.push(parameter);
             }
-            bounds.extend(requirements);
         }
         lifetimes.extend_from_slice(self.lifetimes);
-        bounds.extend_from_slice(self.bounds);
         let parameters = if captures.is_empty() {
             self.parameters
         } else {
@@ -168,7 +148,7 @@ impl DataOwner<'_> {
             }
             span
         };
-        (lifetimes, parameters, bounds)
+        (lifetimes, parameters)
     }
 
     pub(super) fn applied_member(

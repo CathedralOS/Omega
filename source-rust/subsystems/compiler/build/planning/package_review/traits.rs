@@ -34,7 +34,6 @@ pub(super) fn trait_shape(
     let incomplete = || unavailable(format!("the complete public trait of {}", identity.path));
     if !definition.is_public
         || !definition.lifetime_parameters.is_empty()
-        || !definition.conformance_bounds.is_empty()
         || !definition.requires.is_empty()
         || !definition.fields.is_empty()
         || !definition.requires_facts.is_empty()
@@ -288,7 +287,6 @@ fn trait_requirement(
     };
     // Same-stack byte budgets and native callback parameters are only meaningful on boundary requirements.
     if signature.spelling.is_some()
-        || !signature.conformance_bounds.is_empty()
         || (!is_boundary && !signature.native_callback_parameters.is_empty())
         || signature.suspend_modality.is_guaranteed()
         || signature.block_modality.is_guaranteed()

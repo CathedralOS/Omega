@@ -1,5 +1,5 @@
 // Syntax nodes for mathematical definitions and types,
-// termination measures, proof facts, `satisfies` clauses, and generic conformance bounds.
+// termination measures, proof facts, `satisfies` clauses.
 
 use crate::item::*;
 
@@ -156,19 +156,4 @@ pub struct SatisfiesClause {
     pub via: Option<ExternalBinding>, // Parsed static external binding (`syscall`/`intrinsic`); mutually exclusive with `via_expression`.
     pub via_expression: ExpressionHandle, // Authored expression form when `via` is resolved dynamically at compile time.
     pub via_keyword_source_span: Option<source_text::SourceSpan>,
-}
-
-#[derive(
-    Debug,
-    Clone,
-    Default,
-    syntax_trees_derive::SyntaxEquivalent,
-    syntax_trees_derive::SyntaxRelocate,
-    record_storage::Record,
-)]
-pub struct GenericConformanceBound {
-    pub binder: Identifier,
-    pub trait_name: Identifier,
-    pub lifetime_arguments: Vec<Identifier>,
-    pub arguments: HandleSpan<TypeReferenceHandle>,
 }

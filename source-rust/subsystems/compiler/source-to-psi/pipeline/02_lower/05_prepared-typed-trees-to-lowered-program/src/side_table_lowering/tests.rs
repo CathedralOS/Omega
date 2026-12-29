@@ -254,7 +254,6 @@ fn local_aliases_keep_source_order_and_prefer_resolved_expansions() {
             is_public: false,
             lifetime_parameters: Vec::new(),
             type_parameters: HandleSpan::empty(),
-            conformance_bounds: Vec::new(),
             authored_expansion,
             expansion,
             asserted_multiplicity: None,

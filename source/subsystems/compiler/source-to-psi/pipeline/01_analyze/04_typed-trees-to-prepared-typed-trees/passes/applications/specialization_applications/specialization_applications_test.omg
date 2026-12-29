@@ -1247,14 +1247,12 @@ public machine test_callable_parameter_gates_and_open_application_deferral()
     satisfies Stage04SpecializationApplicationsTests::run
     crashes? Trap
 {
-    assert_equal_bool(|application_dispatch|::machine_has_callable_parameters(0u64, 0u64), false);
-    assert_equal_bool(|application_dispatch|::machine_has_callable_parameters(1u64, 0u64), true);
-    assert_equal_bool(|application_dispatch|::machine_has_callable_parameters(0u64, 1u64), true);
+    assert_equal_bool(|application_dispatch|::machine_has_callable_parameters(0u64), false);
+    assert_equal_bool(|application_dispatch|::machine_has_callable_parameters(1u64), true);
 
-    assert_equal_bool(|application_dispatch|::should_probe_executable_application_template(false, 0u64, 0u64), false);
-    assert_equal_bool(|application_dispatch|::should_probe_executable_application_template(true, 1u64, 0u64), false);
-    assert_equal_bool(|application_dispatch|::should_probe_executable_application_template(true, 0u64, 2u64), false);
-    assert_equal_bool(|application_dispatch|::should_probe_executable_application_template(true, 0u64, 0u64), true);
+    assert_equal_bool(|application_dispatch|::should_probe_executable_application_template(false, 0u64), false);
+    assert_equal_bool(|application_dispatch|::should_probe_executable_application_template(true, 1u64), false);
+    assert_equal_bool(|application_dispatch|::should_probe_executable_application_template(true, 0u64), true);
 
     assert_equal_bool(|application_dispatch|::should_defer_open_application(true, false, false), true);
     assert_equal_bool(|application_dispatch|::should_defer_open_application(false, true, false), true);

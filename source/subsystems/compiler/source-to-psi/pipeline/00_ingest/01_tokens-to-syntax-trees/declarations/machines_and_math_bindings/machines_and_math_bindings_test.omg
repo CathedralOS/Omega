@@ -93,11 +93,10 @@ public machine test_math_bindings_and_arrow_domains()
     crashes? Trap
 {
     // Mathematical `let` header validation.
-    assert_true(|bindings|::validate_mathematical_let_header(true, false, false, false) == |bindings|::MATH_LET_ERR_LIFETIMES);
-    assert_true(|bindings|::validate_mathematical_let_header(false, true, false, false) == |bindings|::MATH_LET_ERR_CONFORMANCE_BOUNDS);
-    assert_true(|bindings|::validate_mathematical_let_header(false, false, true, true) == |bindings|::MATH_LET_OK_ASSUMPTION);
-    assert_true(|bindings|::validate_mathematical_let_header(false, false, false, true) == |bindings|::MATH_LET_ERR_BODYLESS_NON_BOUNDARY);
-    assert_true(|bindings|::validate_mathematical_let_header(false, false, false, false) == |bindings|::MATH_LET_OK_DEFINITION);
+    assert_true(|bindings|::validate_mathematical_let_header(true, false, false) == |bindings|::MATH_LET_ERR_LIFETIMES);
+    assert_true(|bindings|::validate_mathematical_let_header(false, true, true) == |bindings|::MATH_LET_OK_ASSUMPTION);
+    assert_true(|bindings|::validate_mathematical_let_header(false, false, true) == |bindings|::MATH_LET_ERR_BODYLESS_NON_BOUNDARY);
+    assert_true(|bindings|::validate_mathematical_let_header(false, false, false) == |bindings|::MATH_LET_OK_DEFINITION);
 
     // Dependent arrow binder prefix lookahead: `(x: ...)` and `(x [erased]: ...)` match; `(expr)` rejects before checkpointing.
     let simple_binder: [u32; 3] = [
@@ -144,7 +143,7 @@ public machine test_wired_all_machines_and_math_bindings_entrypoints()
 {
     assert_true(|bindings|::validate_machine_declaration_header(false, false, false, 0u64, false) == |bindings|::MACHINE_HEADER_OK);
     assert_true(|bindings|::validate_machine_declaration_header(true, true, false, 0u64, false) == |bindings|::MACHINE_HEADER_ERR_OPERATOR_WITH_SATISFIES);
-    assert_true(|bindings|::validate_mathematical_let_header(false, false, false, false) == |bindings|::MATH_LET_OK_DEFINITION);
+    assert_true(|bindings|::validate_mathematical_let_header(false, false, false) == |bindings|::MATH_LET_OK_DEFINITION);
 
     let page_handle_span: |spans|::PageHandleSpan = |bindings|::machines_math_facts_row_span(2u32, 5u32, 1u32);
     assert_true(page_handle_span.count == 3u32);

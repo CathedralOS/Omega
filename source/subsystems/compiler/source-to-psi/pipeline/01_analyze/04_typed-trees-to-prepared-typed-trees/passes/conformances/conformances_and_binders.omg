@@ -36,7 +36,6 @@ public data CallbackBinderSpec [copy] {
     has_non_crash_contracts: bool8;
     declares_no_crash_route: bool8;
     has_explicit_crash_routes: bool8;
-    has_conformance_bounds: bool8;
     has_native_callback_params: bool8;
     all_static_params_standard: bool8;
     suspends: bool8;
@@ -48,7 +47,6 @@ public data CallbackMachineSpec [copy] {
     static_param_count: u32;
     runtime_param_count: u32;
     has_entry: bool8;
-    has_conformance_bounds: bool8;
     has_unproved_requires: bool8;
     has_authored_crashes: bool8;
     suspends: bool8;
@@ -91,8 +89,8 @@ public machine check_callback_binder(
 ) -> u8 {
     let outcome: u8 = match {
         binder.has_invokes || binder.reaches_closed -> BINDER_UNSERVED_FULL_INTERFACE,
-        binder.has_conformance_bounds || binder.has_native_callback_params || !binder.all_static_params_standard -> BINDER_UNSERVED_FULL_INTERFACE,
-        cb.static_param_count != binder.static_param_count || cb.has_conformance_bounds -> BINDER_REJECT_STATIC_PARAMS,
+        binder.has_native_callback_params || !binder.all_static_params_standard -> BINDER_UNSERVED_FULL_INTERFACE,
+        cb.static_param_count != binder.static_param_count -> BINDER_REJECT_STATIC_PARAMS,
         !cb.has_entry -> BINDER_UNSERVED_FULL_INTERFACE,
         cb.runtime_param_count != binder.runtime_param_count -> BINDER_REJECT_RUNTIME_ARITY,
         binder.has_non_crash_contracts -> BINDER_UNSERVED_CONTRACT_PROOF,

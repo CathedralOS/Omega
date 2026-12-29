@@ -935,14 +935,6 @@ fn resolve_item_body_inner(
             if let Some(generic_instance) = data.generic_instance {
                 resolve_type_reference(ast, sink, symbols, item_scope, source_id, generic_instance);
             }
-            resolve_conformance_bounds(
-                ast,
-                sink,
-                symbols,
-                item_scope,
-                source_id,
-                &data.conformance_bounds,
-            );
             if let Some(quotient) = &data.quotient {
                 resolve_type_reference(ast, sink, symbols, item_scope, source_id, quotient.carrier);
                 for &arg in ast
@@ -1206,14 +1198,6 @@ fn resolve_item_body_inner(
                 })();
                 sink.side_table.calling_contracts.push((calling, contract));
             }
-            resolve_conformance_bounds(
-                ast,
-                sink,
-                symbols,
-                item_scope,
-                source_id,
-                &trait_def.conformance_bounds,
-            );
             if let Some(refines) = trait_def.refines {
                 resolve_type_reference(ast, sink, symbols, item_scope, source_id, refines);
             }
@@ -1338,14 +1322,6 @@ fn resolve_item_body_inner(
                 item_scope,
                 source_id,
                 alias.type_parameters,
-            );
-            resolve_conformance_bounds(
-                ast,
-                sink,
-                symbols,
-                item_scope,
-                source_id,
-                &alias.conformance_bounds,
             );
         }
         Item::Const(constant) => {
@@ -1919,14 +1895,6 @@ fn resolve_machine_body_inner(
         source_id,
         machine.type_parameters,
     );
-    resolve_conformance_bounds(
-        ast,
-        sink,
-        symbols,
-        machine_scope,
-        source_id,
-        &machine.conformance_bounds,
-    );
     // The callback contract and the supplied machine can name different declarations
     // with the same spelling. Resolve each supplied index in the machine's scope.
     for clause in ast.items.satisfies_clauses(machine.satisfies) {
@@ -2205,42 +2173,6 @@ fn resolve_state_signature(
         }
         for nested_handle in default_body.nested_machines.handles() {
             resolve_item_body(ast, sink, symbols, body_scope, nested_handle);
-        }
-    }
-}
-
-fn resolve_conformance_bounds(
-    ast: &SyntaxTrees,
-    sink: &mut ResolveSink<'_>,
-    symbols: &mut SideTableSymbolIndex,
-    scope: SymbolId,
-    source_id: SourceId,
-    bounds: &[syntax_trees::item::GenericConformanceBound],
-) {
-    for bound in bounds {
-        if let QualifiedNameLookup::Resolved {
-            symbol: required, ..
-        } = symbols.resolve_path_str(
-            sink.read_side_table(),
-            scope,
-            source_id,
-            bound.trait_name.as_str(ast),
-            NS_TYPE | NS_CONFORMANCE,
-        ) && let Some(parameter) =
-            symbols.lexical_candidate(scope, bound.binder.as_str(ast), NS_TYPE | NS_VALUE)
-        {
-            sink.side_table.parameter_bounds.push((parameter, required));
-        } else {
-            SideTableSymbolIndex::record_refusal(
-                sink.side_table,
-                ResolveRefusalKind::UndeclaredType,
-                bound.trait_name.source_span(),
-                None,
-                None,
-            );
-        }
-        for &arg in ast.type_references.type_reference_handles(bound.arguments) {
-            resolve_generic_argument_type_reference(ast, sink, symbols, scope, source_id, arg);
         }
     }
 }

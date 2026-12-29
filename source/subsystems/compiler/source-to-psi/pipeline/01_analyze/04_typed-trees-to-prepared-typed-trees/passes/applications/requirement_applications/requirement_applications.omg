@@ -27,7 +27,6 @@ public data StaticArgumentSummary [copy] {
 
 public data RequirementSelectionCheck [copy] {
     lifetime_parameter_count: u64;
-    conformance_bound_count: u64;
     requirement_symbol: u64;
 }
 
@@ -160,7 +159,7 @@ machine find_unique_requirement_row_loop(
 }
 
 // Mirrors `requirements::selections` cheap-first validation:
-// checks inline empty lifetimes and conformance bounds before scanning parameter
+// checks for empty lifetimes before scanning parameter
 // kinds, then requires exactly one implementation row with valid realization handles.
 public machine select_implementation_requirement_row(
     check: RequirementSelectionCheck,
@@ -168,8 +167,7 @@ public machine select_implementation_requirement_row(
     implementation_rows: @[ImplementationRowEntry]
 ) -> SelectionResult {
     let outcome: SelectionResult = match {
-        check.lifetime_parameter_count != 0u64 || check.conformance_bound_count != 0u64 ->
-            SelectionResult {
+        check.lifetime_parameter_count != 0u64 -> SelectionResult {
                 status: SELECTION_INVALID_BINDERS,
                 realization_machine: 0u64,
                 realization_state: 0u64

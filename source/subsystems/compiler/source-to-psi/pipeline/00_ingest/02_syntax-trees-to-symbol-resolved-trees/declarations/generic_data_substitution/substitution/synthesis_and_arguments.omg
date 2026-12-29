@@ -99,24 +99,9 @@ machine has_const_or_value_param_step(
 */
 public machine is_synthesizable_generic_data(
     params: @[DataParamKind],
-    has_conformance_bounds: bool8,
     is_core_content_builtin_algebra: bool8
 ) -> bool8 {
-    let outcome: bool8 = match params.length == 0u64 {
-        true -> false,
-        false -> {
-            match has_conformance_bounds {
-                true -> false,
-                false -> {
-                    match is_core_content_builtin_algebra {
-                        true -> false,
-                        false -> !has_blocked_param_step(params, 0u64)
-                    }
-                }
-            }
-        }
-    };
-    outcome
+    params.length != 0u64 && !is_core_content_builtin_algebra && !has_blocked_param_step(params, 0u64)
 }
 
 /*

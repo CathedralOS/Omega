@@ -5,6 +5,8 @@ use linear_pipeline.omg;
 use native_stages.omg;
 use package_dirs.omg;
 use paths.omg;
+use rust_audit.omg;
+use source_graph.omg;
 use source_packages_composition.omg;
 use source_packages_contracts.omg;
 use source_pipeline.omg;
@@ -24,6 +26,35 @@ public trait Suite {
         crashes? Trap
         crashes? Abort
         reaches |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory;
+}
+
+public machine test_retired_generic_bound_paths()
+    satisfies Suite::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable retired: |text_list|::TextList = |text_list|::text_list_create();
+    |rust_audit|::audit_rust_file_text("source-rust/subsystems/compiler/source-to-psi/tests.rs", "struct GenericConformanceBound {}", @mutable retired);
+    mutable graph: |source_graph|::SourceGraph = |source_graph|::source_graph_create();
+    |source_graph|::source_graph_parse_module_text(
+        @mutable graph,
+        @mutable retired,
+        "source/subsystems/compiler/source-to-psi/header.omg",
+        "data Header { has_conformance_bounds: bool8; }"
+    );
+    |source_graph|::source_graph_release(move graph);
+    |support|::audit_retired_generic_bounds(
+        "source-rust/subsystems/package-manager/review/evidence/model.rs",
+        "conformance_bounds: Vec<PackageReviewConformanceBound>",
+        @mutable retired
+    );
+    |support|::audit_retired_generic_bounds("source/subsystems/package-manager/review/evidence/model.omg", "conformance_bounds: u64;", @mutable retired);
+    let guarded: bool8 = |text_list|::text_list_count(@retired) == 2u64 && |x4_tests_helpers|::violations_count_matching(@retired, "tests.rs: retired") == 1u64
+        && |x4_tests_helpers|::violations_count_matching(@retired, "header.omg: retired") == 1u64;
+    |text_list|::text_list_release(move retired);
+    |x4_tests_helpers|::require_true(guarded);
 }
 
 machine test_static_tables(

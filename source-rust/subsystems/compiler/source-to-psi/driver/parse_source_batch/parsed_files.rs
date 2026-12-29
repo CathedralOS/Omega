@@ -1063,8 +1063,7 @@ impl RetainedSourceParse {
                         && !machine.boundary
                         && machine.spelling.is_none()
                         && machine.satisfies.is_empty()
-                        && machine.type_parameters.is_empty()
-                        && machine.conformance_bounds.is_empty();
+                        && machine.type_parameters.is_empty();
                 }
                 Item::Use(_) => continue,
                 Item::Data(_)
