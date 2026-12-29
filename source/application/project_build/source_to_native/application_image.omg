@@ -1573,19 +1573,29 @@ public machine emit_published_image(
 {
     let outcome: Outcome = match |native|::allocate_imports() {
         |native|::ExternalImportsOutcome::Failed -> Outcome::PublicationFailed,
-        |native|::ExternalImportsOutcome::Ok { imports as empty_imports } -> {
-            let emitted: Outcome = emit_published_prefix(
-                artifact_buf,
-                artifact_length,
-                entry,
-                fingerprint,
-                target,
-                |selections|::opt_selections_default_enabled(),
-                @empty_imports,
-                workspace,
-                image
-            );
-            |native|::release_imports(move empty_imports);
+        |native|::ExternalImportsOutcome::Ok { imports as raw_imports } -> {
+            mutable imports: |native|::ExternalImports = move raw_imports;
+            let populated: bool8 = |publication_api|::populate_external_imports(target, @workspace.publication.publication, @mutable imports);
+            let emitted: Outcome = match populated {
+                false -> Outcome::EmissionFailed {
+                        stage: |native|::BRIDGE_STAGE_DECODE,
+                        code: |native|::BRIDGE_ERR_UNSUPPORTED_SHAPE,
+                        site: 0u64
+                    },
+                true ->
+                    emit_published_prefix(
+                        artifact_buf,
+                        artifact_length,
+                        entry,
+                        fingerprint,
+                        target,
+                        |selections|::opt_selections_default_enabled(),
+                        @imports,
+                        workspace,
+                        image
+                    )
+            };
+            |native|::release_imports(move imports);
             emitted
         }
     };

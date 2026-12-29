@@ -379,6 +379,11 @@ machine run_psi_with_tables(
     ran
 }
 
+data NativeRun [copy] {
+    native: |results|::Native;
+    can_exit: bool8;
+}
+
 machine inspect_native_admission(
     artifact: @[u8],
     published: |frontend|::ApplicationPublication,
@@ -531,23 +536,12 @@ machine run_single_entry<'a>(
                         scratch
                     )
             };
-            let native: |results|::Native = match {
-                plan.native_disabled -> |results|::Native::Disabled,
-                !plan.native || (target != host && !|targets|::profile_is_wasm(target)) -> |results|::Native::Unavailable,
-                // A native-only invocation still needs service and exit
-                // checks when comparison was requested but Psi is disabled.
-                compare && plan.psi ->
-                    blocks? run_native_with_stdin(
-                        groups_streams,
-                        registration,
-                        directory,
-                        target,
-                        published,
-                        emission,
-                        @artifact_buffer[..],
-                        native_stdout,
-                        native_stderr
-                    ),
+            let native_run: NativeRun = match {
+                plan.native_disabled -> NativeRun { native: |results|::Native::Disabled, can_exit: false },
+                !plan.native || (target != host && !|targets|::profile_is_wasm(target)) -> NativeRun { native: |results|::Native::Unavailable, can_exit: false },
+                // The hosted native test launcher does not yet isolate a private
+                // fixture directory; fail closed rather than running against host CWD.
+                use_private_filesystem -> NativeRun { native: |results|::Native::Unsupported, can_exit: false },
                 _ -> {
                     let admission: |native_admission|::Result = inspect_native_admission(
                         @artifact_buffer[..published.written],
@@ -557,24 +551,27 @@ machine run_single_entry<'a>(
                         scratch
                     );
                     match admission {
-                        |native_admission|::Result::Invalid -> |results|::Native::EmissionFailed,
-                        |native_admission|::Result::Unsupported -> |results|::Native::Unsupported,
-                        |native_admission|::Result::Direct ->
-                            blocks? run_native_with_stdin(
-                                groups_streams,
-                                registration,
-                                directory,
-                                target,
-                                published,
-                                emission,
-                                @artifact_buffer[..],
-                                native_stdout,
-                                native_stderr
-                            )
+                        |native_admission|::Result::Invalid -> NativeRun { native: |results|::Native::EmissionFailed, can_exit: false },
+                        |native_admission|::Result::Unsupported -> NativeRun { native: |results|::Native::Unsupported, can_exit: false },
+                        |native_admission|::Result::Direct { can_exit } ->
+                            NativeRun {
+                                native: blocks? run_native_with_stdin(
+                                    groups_streams,
+                                    registration,
+                                    directory,
+                                    target,
+                                    published,
+                                    emission,
+                                    @artifact_buffer[..],
+                                    native_stdout,
+                                    native_stderr
+                                ),
+                                can_exit: can_exit
+                            }
                     }
                 }
             };
-            let failure: |diagnostic|::Failure = |results|::judge(
+            let failure: |diagnostic|::Failure = |results|::judge_with_native_exit(
                 groups_streams,
                 registration,
                 plan,
@@ -582,13 +579,14 @@ machine run_single_entry<'a>(
                 host,
                 target,
                 psi,
-                native,
+                native_run.native,
+                native_run.can_exit,
                 psi_stdout,
                 psi_stderr,
                 native_stdout,
                 native_stderr
             );
-            |outcomes|::for_build(failure, plan, compare, native)
+            |outcomes|::for_build(failure, plan, compare, native_run.native)
         }
     };
     outcome

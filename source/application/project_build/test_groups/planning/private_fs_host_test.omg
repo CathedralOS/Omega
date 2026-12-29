@@ -35,7 +35,15 @@ public machine test_private_filesystem_host_seeds_reads_and_isolates_siblings()
     check(|private_fs_host|::supported(|targets|::PROFILE_MACOS_ARM64));
     check(|private_fs_host|::supported(|targets|::PROFILE_MACOS_X64));
 
-    // Negative twin: unsupported targets fail closed before VM launch.
+    // Negative twin: unsupported targets (including Windows targets, which use
+    // Win32 APIs rather than POSIX syscall emulation, and WASI targets) fail
+    // closed before VM launch.
+    check(!|private_fs_host|::supported(|targets|::PROFILE_WINDOWS_X64));
+    check(!|private_fs_host|::supported(|targets|::PROFILE_WINDOWS_ARM64));
+    check(|private_fs_host|::abi_for_target(|targets|::PROFILE_WINDOWS_X64) in |private_fs_host|::TargetAbi::Unsupported);
+    check(|private_fs_host|::abi_for_target(|targets|::PROFILE_WINDOWS_ARM64) in |private_fs_host|::TargetAbi::Unsupported);
+    check(!|private_fs_host|::supported(|targets|::PROFILE_WASM32_WASI));
+    check(!|private_fs_host|::supported(|targets|::PROFILE_WASM64_WASI));
     check(!|private_fs_host|::supported(|targets|::PROFILE_LINUX_RISCV64));
     check(!|private_fs_host|::supported(|targets|::PROFILE_UEFI_X64));
     check(!|private_fs_host|::supported(|targets|::PROFILE_WASM32_FREESTANDING));
@@ -56,8 +64,12 @@ public machine test_private_filesystem_host_seeds_reads_and_isolates_siblings()
             let before_enable: |private_filesystem|::FixtureReadOutcome = |private_fs_host|::read_file(@host_slot, "work/input.txt", @mutable output[..]);
             check(before_enable.status == |private_filesystem|::FIXTURE_READ_ERROR && before_enable.errno == |private_filesystem|::ENOENT);
 
-            // Negative twin: unsupported target fails closed and keeps private fs inactive.
+            // Negative twin: unsupported targets (RISC-V and Windows) fail closed and keep private fs inactive.
             check(!|private_fs_host|::prepare_slot(@mutable host_slot, @mutable interpreter, |targets|::PROFILE_LINUX_RISCV64, true));
+            check(!|storage|::has_private_fs(@interpreter));
+            check(!|private_fs_host|::prepare_slot(@mutable host_slot, @mutable interpreter, |targets|::PROFILE_WINDOWS_X64, true));
+            check(!|storage|::has_private_fs(@interpreter));
+            check(!|private_fs_host|::prepare_slot(@mutable host_slot, @mutable interpreter, |targets|::PROFILE_WINDOWS_ARM64, true));
             check(!|storage|::has_private_fs(@interpreter));
             check(!|private_fs_host|::seed_file(@mutable host_slot, "work/input.txt", "hello"));
 
